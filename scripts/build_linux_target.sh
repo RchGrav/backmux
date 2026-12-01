@@ -88,6 +88,8 @@ if [[ -n $rust_target ]]; then
   export "CC_${rust_target//-/_}=$cc"
 fi
 
+rustup target add wasm32-unknown-unknown
+
 make clean
 make "$binary" CC="$cc" CARGO="$cargo" TH_TARGET="$rust_target" \
   TH_CARGOFLAGS="$cargo_flags" TH_EXTRA_LIBS="$extra_libraries" \

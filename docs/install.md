@@ -185,8 +185,10 @@ The archive must hold the `backmux` executable at its root. The installer reject
 
 ## Manual build
 
-Build from source with a C11 compiler, GNU Make, Bash, and a stable Rust
-toolchain with Cargo. Cargo downloads the locked dependencies on the first build.
+Build from source with a C11 compiler, GNU Make, Bash, gzip, and a stable Rust
+toolchain with Cargo and the `wasm32-unknown-unknown` target for the embedded
+recording player. Cargo downloads the locked dependencies on the first build.
+Run `rustup target add wasm32-unknown-unknown` before building from source.
 
 ```sh
 git clone --branch v1.0.0 https://github.com/RchGrav/backmux.git

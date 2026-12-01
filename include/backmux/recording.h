@@ -14,5 +14,5 @@ int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_n
                          struct backmux_snapshot *out, th_cursor *cursor);
 bool backmux_recording_snapshot(const th_state *state, struct backmux_snapshot *out);
 int backmux_recording_copy(const struct backmux_recording *recording, FILE *out);
-int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end, FILE *out);
-int backmux_recording_export_video(struct backmux_recording *recording, uint64_t start, uint64_t end, const char *path);
+int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end, FILE *out, FILE *progress);
+int backmux_recording_export_video(struct backmux_recording *recording, uint64_t start, uint64_t end, const char *path, FILE *progress);

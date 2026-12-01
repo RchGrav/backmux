@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV RUSTUP_HOME=/opt/rustup
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
     | CARGO_HOME=/tmp/rust-tools sh -s -- -y --profile minimal --no-modify-path \
+ && /tmp/rust-tools/bin/rustup target add wasm32-unknown-unknown \
  && cp /tmp/rust-tools/bin/cargo /tmp/rust-tools/bin/rustc /tmp/rust-tools/bin/rustup /usr/local/bin/ \
  && chmod -R a+rX /opt/rustup \
  && rm -rf /tmp/rust-tools

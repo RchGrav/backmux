@@ -1,8 +1,9 @@
 #include "mux.h"
+#include "mux_export.h"
 #include "recording_player.h"
 #include "backmux/recording.h"
 
-enum export_step { EXPORT_CLOSED, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_DONE };
+enum export_step { EXPORT_CLOSED, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_SAVING, EXPORT_DONE };
 enum export_kind { EXPORT_HTML, EXPORT_VIDEO, EXPORT_ARCHIVE, EXPORT_LOG };
 
 static const struct { const char *command, *label, *filename; } export_choices[] = {
@@ -91,7 +92,7 @@ bool mux_manager_moving(const struct mux *m) {
     return m->fl == FL_MANAGER && m->manager && !m->manager->export_step && recording_player_moving(m->manager->player);
 }
 
-static bool run_action(struct mux *m, char *const args[], const char *id, const char *done) {
+static void run_action(struct mux *m, char *const args[], const char *id, const char *done) {
     char error[160];
     struct mux_manager *manager = m->manager;
     char *system_args[12] = {args[0], "--system"};
@@ -102,11 +103,19 @@ static bool run_action(struct mux *m, char *const args[], const char *id, const 
     if (mux_run_self(args, error, sizeof(error), NULL, 0) == 0) {
         snprintf(manager->status, sizeof(manager->status), "%s", done);
         refresh(m, id);
-        return true;
     } else {
         snprintf(manager->status, sizeof(manager->status), "%s", *error ? error : "Operation failed.");
     }
-    return false;
+}
+
+void mux_manager_export_result(struct mux *m, bool ok, const char *error) {
+    const char *message = ok ? "Export saved." : *error ? error : "Export failed.";
+    struct mux_manager *manager = m->manager;
+    if (m->fl == FL_MANAGER && manager) {
+        snprintf(manager->status, sizeof(manager->status), "%s", message);
+        if (manager->export_step == EXPORT_SAVING) manager->export_step = ok ? EXPORT_DONE : EXPORT_FILENAME;
+    } else mux_notice(m, "%s", message);
+    m->dirty = true;
 }
 
 static void clear_input(struct mux_manager *manager) {
@@ -140,6 +149,8 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
     if (len == 1 && key[0] == 27) {
         manager->export_step = manager->export_step == EXPORT_FILENAME ? EXPORT_FORMAT : EXPORT_CLOSED;
         manager->status[0] = '\0';
+    } else if (manager->export_step == EXPORT_SAVING) {
+        return;
     } else if (manager->export_step == EXPORT_DONE) {
         if (enter) manager->export_step = EXPORT_CLOSED;
     } else if (manager->export_step == EXPORT_FORMAT) {
@@ -160,9 +171,18 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
         snprintf(run, sizeof(run), "%" PRIu64, manager->export_run);
         if (!manager->input[0]) snprintf(manager->input, sizeof(manager->input), "%s", export_choices[kind].filename);
         manager->length = strlen(manager->input);
-        char *selected_run = manager->export_run && kind <= EXPORT_VIDEO ? run : NULL;
-        char *args[] = {"manager", "export", id, (char *)export_choices[kind].command, manager->input, selected_run, NULL};
-        if (run_action(m, args, id, "Exported.")) manager->export_step = EXPORT_DONE;
+        char *args[9] = {"manager"};
+        size_t n = 1;
+        if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
+        args[n++] = "export";
+        args[n++] = id;
+        args[n++] = (char *)export_choices[kind].command;
+        args[n++] = manager->input;
+        if (manager->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
+        args[n] = "--progress";
+        const char *error = mux_export_start(m, args);
+        if (error) snprintf(manager->status, sizeof(manager->status), "%s", error);
+        else manager->export_step = EXPORT_SAVING;
     } else {
         manager->status[0] = '\0';
         edit_input(manager, key, len);
@@ -342,8 +362,10 @@ static void draw_export(struct mux *m, struct comp_want *want) {
         if (item->recording) mux_put(m, y + 6, x + 2, width, run, &ST_BOX_DIM);
         return;
     }
-    bool done = manager->export_step == EXPORT_DONE;
-    mux_draw_frame(m, y, x, 8, w, done ? "Export complete" : "Save export", done ? "Enter Close  Esc" : "Enter Save  Esc Back");
+    bool done = manager->export_step == EXPORT_DONE, saving = manager->export_step == EXPORT_SAVING;
+    const char *title = done ? "Export complete" : saving ? "Exporting" : "Save export";
+    const char *hint = done ? "Enter Close  Esc" : saving ? "Esc Hide" : "Enter Save  Esc Back";
+    mux_draw_frame(m, y, x, 8, w, title, hint);
     mux_put(m, y + 1, x + 2, width, export_choices[kind].label, &ST_HEAD);
     mux_put(m, y + 2, x + 2, width, done ? "Saved file" : "Filename", &ST_BOX);
     const char *path = manager->input[0] ? manager->input : export_choices[kind].filename;
@@ -352,14 +374,26 @@ static void draw_export(struct mux *m, struct comp_want *want) {
         path += len - (size_t)width + 1;
         while ((*path & 0xc0) == 0x80) path++;
     }
-    int used = mux_put(m, y + 3, x + 2, width, path, manager->input[0] ? &ST_NB_EDIT : &ST_BOX_DIM);
+    if (!saving && !done) comp_fill(m->comp, y + 3, x + 2, width, &ST_NB_EDIT);
+    int used = mux_put(m, y + 3, x + 2, width, path, saving || done ? &ST_BOX : &ST_NB_EDIT);
     char cwd[BACKMUX_PATH_MAX], folder[BACKMUX_PATH_MAX + 22];
     if (manager->input[0] != '/' && getcwd(cwd, sizeof(cwd))) {
         snprintf(folder, sizeof(folder), "Current folder: %s", cwd);
         mux_put(m, y + 4, x + 2, width, folder, &ST_BOX_DIM);
     }
-    if (!done) {
-        const char *detail = manager->status[0] ? manager->status : kind == EXPORT_VIDEO ? "Requires FFmpeg with libx264." : "Type a filename or an absolute path.";
+    if (saving || done) {
+        if (kind <= EXPORT_VIDEO) {
+            unsigned percent = done ? 100 : mux_export_percent(m);
+            int cells = width - 8, filled = cells * (int)percent / 100;
+            char bar[72] = {'['};
+            memset(bar + 1, '=', (size_t)filled);
+            memset(bar + 1 + filled, ' ', (size_t)(cells - filled));
+            snprintf(bar + 1 + cells, sizeof(bar) - 1 - (size_t)cells, "] %u%%", percent);
+            mux_put(m, y + 5, x + 2, width, bar, &ST_KEY);
+        }
+        if (saving) mux_put(m, y + 6, x + 2, width, "Export continues if you close this dialog.", &ST_BOX_DIM);
+    } else {
+        const char *detail = manager->status[0] ? manager->status : kind == EXPORT_VIDEO ? "Requires FFmpeg with libx264." : "Type a filename or press Enter for the suggestion.";
         mux_put(m, y + 6, x + 2, width, detail, &ST_BOX_DIM);
         want->cursor_row = y + 3;
         want->cursor_col = x + 2 + (manager->input[0] ? used : 0);

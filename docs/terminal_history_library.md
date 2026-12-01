@@ -21,6 +21,13 @@ the active pane. Drag the playhead to seek to a point in the recording.
 | HTML | `backmux manager export NAME html recording.html RUN` | A standalone page with a player for one run. |
 | MP4 | `backmux manager export NAME video recording.mp4 RUN` | A video of one run. Requires FFmpeg with the `libx264` encoder. |
 
+The HTML export embeds the selected range as a compressed terminal history
+archive. The browser applies recorded changes as you play or seek.
+
+A standalone HTML player fills the browser window and keeps the seek slider
+at the bottom. The screen scales to fit when the recording changes terminal
+size. HTML and MP4 render indexed colors with Backmux's terminal palette.
+
 For an HTML or video clip, give the start and end in elapsed seconds after
 the run number. See `backmux help manager` for the full command reference.
 

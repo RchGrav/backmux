@@ -2,6 +2,7 @@
  * frames drawn, until the last pane goes. The rest of the compositor is the
  * mux_*.c files; mux.h says which does what. */
 #include "mux.h"
+#include "mux_export.h"
 
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
@@ -172,11 +173,12 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         }
         (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
         drop_ended(m);
+        mux_export_tick(m);
         if (mux_pane_total(m) == 0 && m->fl != FL_MANAGER) break;
         /* One pane left and nothing floating: back to plain attach, the
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
-        if (!m->resident && mux_pane_total(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help &&
+        if (!m->resident && !m->export_job && mux_pane_total(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help &&
             m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->full && !m->play && !m->scroll && !m->clipboard.len &&
             !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
@@ -294,6 +296,7 @@ out:
     backmux_term_signals_restore(&sig);
     mux_play_leave(m);
     mux_manager_close(m);
+    mux_export_forget(m);
     mux_scroll_leave(m);
     free(m->clipboard.data);
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);

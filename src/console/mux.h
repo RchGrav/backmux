@@ -150,6 +150,7 @@ struct mux_copy_buffer {
 
 struct mux {
     struct mux_manager *manager;
+    struct mux_export_job *export_job;
     const struct backmux_store *store;
     char me[ALIAS_MAX_LEN + 1];
     /* The base layout: where panes really are, the pane whose home is the

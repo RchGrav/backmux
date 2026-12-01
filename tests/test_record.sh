@@ -124,7 +124,10 @@ test_manager_recording_retention() {
   local id dest archive html log
   dest=$(actor_dir) || return 1
   archive="$dest/editor.thst" html="$dest/editor.html" log="$dest/editor.log"
-  id=$("$BACKMUX_TEST_BIN" detach --name editor -- sh -c 'printf "Editor run\n"; sleep 0.6') || return 1
+  id=$("$BACKMUX_TEST_BIN" detach --name editor -- sh -c '
+    if [ -e "$HOME/editor-ran" ]; then echo "Second run"; else printf "\033[32;44mEditor run\033[0m\n"; fi
+    touch "$HOME/editor-ran"; sleep 0.6
+  ') || return 1
   "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" manager relaunch editor >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
@@ -142,9 +145,11 @@ assert all(r["end_ns"] > r["start_ns"] for r in runs), runs
 PYTEST
   "$BACKMUX_TEST_BIN" manager export editor archive "$archive" || return 1
   "$BACKMUX_TEST_BIN" manager export editor log "$log" || return 1
-  "$BACKMUX_TEST_BIN" manager export editor html "$html" 1 || return 1
+  "$BACKMUX_TEST_BIN" manager export editor html "$html" 1 --progress >"$TEST_ROOT/progress" || return 1
+  awk 'NR == 1 && $1 != "000" {exit 1} $1 < previous {exit 1} {previous = $1} END {if (NR < 3 || previous != "100") exit 1}' "$TEST_ROOT/progress" || return 1
+  python3 tests/assert_html_recording.py "$html" "$TEST_ROOT/html.thst" "$THST_TEXT" 'Editor run' 'Second run' || return 1
   grep -q 'Editor run' "$log" || return 1
-  "$THST_TEXT" "$archive" | grep -qx 'Editor run' || return 1
+  "$THST_TEXT" "$archive" | grep -qx 'Second run' || return 1
   grep -q 'CUT HERE: BEGIN BACKMUX RECORDING' "$html" && grep -q 'CUT HERE: END BACKMUX RECORDING' "$html" || return 1
   if "$BACKMUX_TEST_BIN" manager export editor archive "$archive" >/dev/null 2>&1; then return 1; fi
   if command -v ffmpeg >/dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264 ' >/dev/null; then
@@ -153,7 +158,15 @@ PYTEST
       return 1
   fi
   "$BACKMUX_TEST_BIN" detach --name holder -- sh -c 'echo HOLDER; exec cat' >/dev/null || return 1
-  start_term term holder 96 23 || return 1
+  cat >"$dest/ffmpeg" <<'SH'
+#!/bin/sh
+for output do :; done
+cat >/dev/null
+sleep 4
+printf video >"$output"
+SH
+  chmod +x "$dest/ffmpeg" || return 1
+  PATH="$dest:$PATH" start_term term holder 96 23 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k m || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   out_has 'p  Process  *Purge allowed' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -180,6 +193,16 @@ PYTEST
   cmp "$html" "$dest/from manager.html" || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term x -k Down -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term "$dest/slow.mp4" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex '\] [1-9][0-9]?%' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 2000 >/dev/null || return 1
+  [ ! -e "$dest/slow.mp4" ] || return 1
+  local i
+  for i in $(seq 1 50); do [ -e "$dest/slow.mp4" ] && break; sleep 0.1; done
+  [ "$(cat "$dest/slow.mp4")" = video ] || return 1
   "$BACKMUX_TEST_BIN" end term holder >/dev/null || return 1
 
   "$BACKMUX_TEST_BIN" manager unprotect editor recording || return 1

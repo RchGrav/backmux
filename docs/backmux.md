@@ -71,6 +71,8 @@ run. Use `[` and `]` to switch runs in playback.
 Press `x` to export. Choose a file type with Up or Down, then press Enter.
 Type a filename or accept the suggestion with Enter. Use an absolute path
 to save outside the displayed folder.
+HTML and MP4 show a progress bar. Press Esc to hide the dialog while the
+export continues.
 See `backmux help manager` for CLI operations and export formats.
 
 Press Ctrl-Space followed by `,` to open paused playback at the end of the

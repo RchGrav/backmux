@@ -1,0 +1,11 @@
+[package]
+name = "backmux-recording-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+th = { package = "libth", path = "../libth" }

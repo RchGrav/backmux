@@ -1,4 +1,5 @@
 #include "mux.h"
+#include "mux_export.h"
 
 static int panel_loop(struct mux *m) {
     struct backmux_term_saved terminal;
@@ -18,6 +19,7 @@ static int panel_loop(struct mux *m) {
         struct comp_want want = {0};
         size_t len = 0;
         m->now = mux_mono_ms();
+        mux_export_tick(m);
         if (comp_set_size(m->comp, m->trows, m->tcols) != 0) { rc = -1; break; }
         comp_begin(m->comp, NULL);
         mux_manager_draw(m, &want);
@@ -56,6 +58,7 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     else { mux_manager_open(m); ready = m->manager != NULL; }
     int rc = ready && m->comp ? panel_loop(m) : -1;
     mux_manager_close(m);
+    mux_export_forget(m);
     comp_free(m->comp);
     free(m);
     return rc;

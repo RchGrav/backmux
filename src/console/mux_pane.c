@@ -2,6 +2,7 @@
  * close), what its process is and how busy, and running backmux itself for
  * verbs the compositor borrows (rename, save, starting a process). */
 #include "mux.h"
+#include "mux_self.h"
 
 bool mux_pane_locked(const struct pane *p) {
     for (int i = 0; p && p->id[0] && i < MUX_MAX_PANES; i++)
@@ -269,34 +270,17 @@ int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, c
     return mux_run_self_input(cwd, -1, args, err, en, out, on);
 }
 
-int mux_run_self_input(const char *cwd, int input, char *const args[], char *err, size_t en, char *out, size_t on) {
-    if (err && en) err[0] = '\0';
-    if (out && on) out[0] = '\0';
+pid_t mux_spawn_self(const char *cwd, int input, char *const args[], FILE *errors, FILE *output, bool detached) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return -1;
-    /* Files, not pipes: nothing to drain while waiting, and no broker is
-     * started that could hold a pipe open. */
-    FILE *fe = tmpfile(), *fo = out ? tmpfile() : NULL;
-    if (!fe || (out && !fo)) {
-        if (fe) fclose(fe);
-        if (fo) fclose(fo);
-        return -1;
-    }
     pid_t pid = fork();
-    if (pid < 0) {
-        fclose(fe);
-        if (fo) fclose(fo);
-        return -1;
-    }
     if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            dup2(devnull, STDOUT_FILENO);
-        }
+        if (dup2(fileno(errors), STDERR_FILENO) < 0) _exit(126);
+        if (detached && setsid() < 0) _exit(126);
+        int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0 || dup2(devnull, STDOUT_FILENO) < 0) _exit(126);
         if (input >= 0 && dup2(input, STDIN_FILENO) < 0) _exit(126);
-        if (fo) dup2(fileno(fo), STDOUT_FILENO);
-        dup2(fileno(fe), STDERR_FILENO);
+        if (output && dup2(fileno(output), STDOUT_FILENO) < 0) _exit(126);
         if (cwd && chdir(cwd) != 0) { /* gone since: start where we are */
         }
         int argc = 0;
@@ -312,23 +296,39 @@ int mux_run_self_input(const char *cwd, int input, char *const args[], char *err
         fprintf(stderr, "backmux: error: cannot run %s: %s\n", self, strerror(errno));
         _exit(127);
     }
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
+    return pid;
+}
+
+void mux_read_self_line(FILE *stream, char *line, size_t size) {
+    rewind(stream);
+    size_t got = fread(line, 1, size - 1, stream);
+    line[got] = '\0';
+    line[strcspn(line, "\n")] = '\0';
+}
+
+int mux_run_self_input(const char *cwd, int input, char *const args[], char *err, size_t en, char *out, size_t on) {
+    if (err && en) err[0] = '\0';
+    if (out && on) out[0] = '\0';
+    /* Temporary streams allow the child to write without blocking on a pipe. */
+    FILE *fe = tmpfile(), *fo = out ? tmpfile() : NULL;
+    pid_t pid = fe && (!out || fo) ? mux_spawn_self(cwd, input, args, fe, fo, false) : -1;
+    if (pid < 0) {
+        if (fe) fclose(fe);
+        if (fo) fclose(fo);
+        return -1;
+    }
+    int st;
+    pid_t waited;
+    do { waited = waitpid(pid, &st, 0); } while (waited < 0 && errno == EINTR);
     if (err && en) {
-        rewind(fe);
-        size_t got = fread(err, 1, en - 1, fe);
-        err[got] = '\0';
-        err[strcspn(err, "\n")] = '\0';
+        mux_read_self_line(fe, err, en);
         const char *strip = "backmux: error: ";
         if (!strncmp(err, strip, strlen(strip))) memmove(err, err + strlen(strip), strlen(err + strlen(strip)) + 1);
     }
     fclose(fe);
     if (fo) {
-        rewind(fo);
-        size_t got = fread(out, 1, on - 1, fo);
-        out[got] = '\0';
-        out[strcspn(out, "\n")] = '\0';
+        if (on) mux_read_self_line(fo, out, on);
         fclose(fo);
     }
-    return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -1;
+    return waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -1;
 }

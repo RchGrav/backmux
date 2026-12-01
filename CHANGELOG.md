@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1
+
+- Export standalone HTML with a compressed terminal recording and an offline
+  player. The player reconstructs the screen from recorded changes as you play
+  or seek.
+- Keep the seek slider at the bottom of the browser window. Scale the terminal
+  text to fit as the recorded terminal changes size.
+- Preserve indexed terminal colors in HTML and MP4 exports. HTML playback
+  respects recorded cursor visibility and simulates blinking at playback speed.
+- Show export progress in the Record Manager. Press Esc to close the progress
+  dialog while the export continues.
+
 ## 1.0.0
 
 The first Backmux release includes installable packages for Linux and macOS.

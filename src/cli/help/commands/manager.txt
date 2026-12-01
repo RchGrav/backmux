@@ -38,15 +38,19 @@ paused. Use [ or ] to switch runs. Press x to export. Choose a file type
 with Up or Down, then press Enter. Type the filename and press Enter to
 save. Press Enter on an empty field to use the suggested name. HTML and MP4
 use the selected run in playback or the latest run from the session list.
+HTML and MP4 show the percentage processed. Esc hides a running export.
 
 To set a fixed home directory, use backmux manager set <target> home=<dir>.
 Use backmux manager unset <target> home to take the home directory from
 the selected pane at the next launch. CLI relaunch accepts a source pane
 or process. Without a source pane, it uses the caller's home directory.
 
-HTML includes a standalone player and marks the section you can copy into
-another page. Video needs FFmpeg with the libx264 encoder. Specify a run
-number to export an earlier run and elapsed seconds to export a clip.
+HTML includes the compressed recording and a standalone player. The file
+marks the section you can copy into another page. Video needs FFmpeg with
+the libx264 encoder. Specify a run number to export an earlier run and
+elapsed seconds to export a clip.
 An archive export includes all runs.
+For CLI progress, append --progress after the export arguments. Backmux
+prints percentage values on separate lines. 100 means the file was saved.
 
 See backmux help set, backmux help save, and backmux help purge.

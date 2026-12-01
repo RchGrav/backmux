@@ -18,6 +18,8 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v5
+      - name: Install the Rust WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Build static and dynamic with strict warnings, then run regression suite
@@ -34,6 +36,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Install the Rust WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Run the suite as a non-root user that sudo-elevates per test (skips are failures)
@@ -45,6 +49,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Install the Rust WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Build and run the suite as root (it acts as a throwaway user per test)
@@ -62,6 +68,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Install the Rust WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Suite with every console forced onto FIFOs
@@ -87,6 +95,8 @@ jobs:
             uname_m: x86_64
     steps:
       - uses: actions/checkout@v5
+      - name: Install the Rust WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
       - name: Validate runner architecture
         run: test "$(uname -m)" = "${{ matrix.uname_m }}"
       - name: Run macOS-specific build and runtime checks
@@ -99,6 +109,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Install the Rust WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Run tests with ASan/UBSan to catch memory and UB regressions

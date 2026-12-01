@@ -76,7 +76,7 @@ static bool export_range(struct backmux_recording *recording, int n, char **args
 }
 
 static int export_file(const struct backmux_store *store, const char *id, const char *format, const char *path,
-                       int range_args, char **range) {
+                       int range_args, char **range, FILE *progress) {
     struct stat existing;
     if (lstat(path, &existing) == 0) { errno = EEXIST; return -1; }
     if (errno != ENOENT) return -1;
@@ -99,13 +99,13 @@ static int export_file(const struct backmux_store *store, const char *id, const 
             } else if (!export_range(&recording, range_args, range, &first, &last)) {
                 errno = EINVAL;
             } else if (!strcmp(format, "html")) {
-                rc = backmux_recording_export_html(&recording, first, last, out);
+                rc = backmux_recording_export_html(&recording, first, last, out, progress);
             } else {
                 char absolute[BACKMUX_PATH_MAX];
                 int closed = fclose(out);
                 out = NULL;
                 if (!closed && realpath(temporary, absolute))
-                    rc = backmux_recording_export_video(&recording, first, last, absolute);
+                    rc = backmux_recording_export_video(&recording, first, last, absolute, progress);
             }
             backmux_recording_close(&recording);
         }
@@ -150,6 +150,8 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
     if (argc == 2 && !strcmp(argv[0], "runs")) {
         if (list_runs(store, item->id, json) == 0) return 0;
     } else if (argc >= 4 && !strcmp(argv[0], "export")) {
+        bool report = argc > 4 && !strcmp(argv[argc - 1], "--progress");
+        if (report) argc--;
         bool native = !strcmp(argv[2], "archive") || !strcmp(argv[2], "log");
         bool rendered = !strcmp(argv[2], "html") || !strcmp(argv[2], "video");
         if ((native && argc != 4) || (!native && !rendered) || argc == 6 || argc > 7) return BACKMUX_EXIT_USAGE;
@@ -158,7 +160,11 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             fputs("Install FFmpeg with libx264 to export MP4.\n", stderr);
             return 1;
         }
-        if (export_file(store, item->id, argv[2], argv[3], argc - 4, argv + 4) == 0) return 0;
+        if (report) { puts("000"); fflush(stdout); }
+        if (export_file(store, item->id, argv[2], argv[3], argc - 4, argv + 4, report ? stdout : NULL) == 0) {
+            if (report) puts("100");
+            return 0;
+        }
         if (errno == EEXIST) {
             fputs("File exists. Choose another name.\n", stderr);
             return 1;
