@@ -68,7 +68,7 @@ PY
 test_recording_resize_and_full_screen() {
   [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --size 60 10 --name rec2 -- /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send rec2 "printf '\\033[?1049h\\033[HFULL-SCREEN-HERE'; sleep 1; printf '\\033[?1049l'; echo back-again" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send rec2 "printf '\\033[?1049h\\033[HFULL-SCREEN-%s' HERE; sleep 1; printf '\\033[?1049l'; echo back-again" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait rec2 --regex '^back-again$' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek rec2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" resize rec2 72 12 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" send rec2 'echo after-resize' -k Enter || return 1
@@ -170,10 +170,16 @@ PYTEST
   "$BACKMUX_TEST_BIN" send term '[' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1 format and path' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term "html $dest/from manager.html" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Exported.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use run 1.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term "$html" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Choose another name.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-u && "$BACKMUX_TEST_BIN" send term "$dest/from manager.html" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Export complete' --timeout 5000 >/dev/null || return 1
   cmp "$html" "$dest/from manager.html" || return 1
+  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" end term holder >/dev/null || return 1
 
   "$BACKMUX_TEST_BIN" manager unprotect editor recording || return 1
@@ -368,6 +374,28 @@ test_playback_of_a_pane() {
   wait_gone pbterm 'PAUSED' || { echo "Esc did not leave playback" >&2; return 1; }
   if "$BACKMUX_TEST_BIN" logs pb | tr -d '\r' | grep -qx UNEXPECTED-RESIZE; then return 1; fi
   "$BACKMUX_TEST_BIN" end pbterm pb >/dev/null 2>&1 || true
+}
+
+test_live_clipboard() {
+  "$BACKMUX_TEST_BIN" detach --name copy-pane -- sh -c 'printf "LIVE-COPY-2\n"; exec cat' >/dev/null || return 1
+  start_term copy-workspace copy-pane 80 20 || return 1
+  "$BACKMUX_TEST_BIN" send copy-workspace -k C-Space -k Enter || return 1
+  local col row i
+  for i in $(seq 1 20); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek copy-workspace --json && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" wait copy-workspace --match 'LIVE-COPY-2' --timeout 5000 >/dev/null || return 1
+  read -r col row < <("$BACKMUX_TEST_BIN" peek copy-workspace | awk 'match($0,/LIVE-COPY-2/){print RSTART-1, NR-1; exit}') || return 1
+  local last=$((col + 10))
+  "$BACKMUX_TEST_BIN" send copy-workspace --mouse "press,$col,$row" --mouse "drag,$last,$row" --mouse "release,$last,$row" || return 1
+  "$BACKMUX_TEST_BIN" wait copy-workspace --idle 300 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" logs --plain copy-workspace | python3 -c '
+import base64, sys
+expected = b"\x1b]52;c;" + base64.b64encode(b"LIVE-COPY-2") + b"\x07"
+assert expected in sys.stdin.buffer.read(), "clipboard request missing or incorrect"
+' || return 1
+  "$BACKMUX_TEST_BIN" send copy-workspace -k C-Space -k p -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait copy-pane --idle 200 --timeout 5000 >/dev/null || return 1
+  [ "$("$BACKMUX_TEST_BIN" peek copy-pane | grep -c '^LIVE-COPY-2$')" -gt 1 ] || return 1
+  "$BACKMUX_TEST_BIN" end copy-workspace copy-pane >/dev/null 2>&1 || true
 }
 
 # The scrollback: Shift-PgUp in a pane shows its earlier text, read from the

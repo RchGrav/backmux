@@ -2,12 +2,25 @@
 #include "recording_player.h"
 #include "backmux/recording.h"
 
+enum export_step { EXPORT_CLOSED, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_DONE };
+enum export_kind { EXPORT_HTML, EXPORT_VIDEO, EXPORT_ARCHIVE, EXPORT_LOG };
+
+static const struct { const char *command, *label, *filename; } export_choices[] = {
+    [EXPORT_HTML] = {"html", "HTML page", "recording.html"},
+    [EXPORT_VIDEO] = {"video", "MP4 video", "recording.mp4"},
+    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", "recording.thst"},
+    [EXPORT_LOG] = {"log", "Output log", "output.log"},
+};
+
 struct mux_manager {
     struct backmux_session_item *items;
     size_t count, selected;
     struct recording_player *player;
     bool dragging, playback_only, runs_known;
-    char prompt, input[BACKMUX_PATH_MAX];
+    bool editing;
+    enum export_step export_step;
+    enum export_kind export_kind;
+    char input[BACKMUX_PATH_MAX];
     uint64_t export_run, run_count;
     size_t length;
     char status[160];
@@ -75,10 +88,10 @@ void mux_manager_close(struct mux *m) {
 }
 
 bool mux_manager_moving(const struct mux *m) {
-    return m->fl == FL_MANAGER && m->manager && recording_player_moving(m->manager->player);
+    return m->fl == FL_MANAGER && m->manager && !m->manager->export_step && recording_player_moving(m->manager->player);
 }
 
-static void run_action(struct mux *m, char *const args[], const char *id, const char *done) {
+static bool run_action(struct mux *m, char *const args[], const char *id, const char *done) {
     char error[160];
     struct mux_manager *manager = m->manager;
     char *system_args[12] = {args[0], "--system"};
@@ -89,50 +102,88 @@ static void run_action(struct mux *m, char *const args[], const char *id, const 
     if (mux_run_self(args, error, sizeof(error), NULL, 0) == 0) {
         snprintf(manager->status, sizeof(manager->status), "%s", done);
         refresh(m, id);
+        return true;
     } else {
         snprintf(manager->status, sizeof(manager->status), "%s", *error ? error : "Operation failed.");
     }
+    return false;
 }
 
-static void open_prompt(struct mux_manager *manager, char prompt, uint64_t run) {
-    manager->prompt = prompt;
-    manager->export_run = run;
+static void clear_input(struct mux_manager *manager) {
     manager->length = 0;
     manager->input[0] = '\0';
 }
 
-static void submit(struct mux *m, const char *id) {
+static void edit_input(struct mux_manager *manager, const unsigned char *key, size_t len) {
+    if (len == 1 && key[0] == 21) clear_input(manager);
+    else if (len == 1 && (key[0] == 8 || key[0] == 127) && manager->length) {
+        do manager->length--; while (manager->length && (manager->input[manager->length] & 0xc0) == 0x80);
+        manager->input[manager->length] = '\0';
+    } else if (key[0] >= ' ' && key[0] != 127 && len < sizeof(manager->input) - manager->length) {
+        memcpy(manager->input + manager->length, key, len);
+        manager->length += len;
+        manager->input[manager->length] = '\0';
+    }
+}
+
+static void open_export(struct mux_manager *manager, const struct backmux_session_item *item) {
+    manager->export_step = EXPORT_FORMAT;
+    manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
+    manager->export_run = manager->player ? recording_player_run(manager->player) : 0;
+    manager->status[0] = '\0';
+    manager->dragging = false;
+}
+
+static void export_key(struct mux *m, const struct backmux_session_item *item, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
-    if (!*manager->input) return;
-    if (manager->prompt == 'e') {
-        char *args[] = {"manager", strchr(manager->input, '=') ? "set" : "unset", (char *)id, manager->input, NULL};
-        run_action(m, args, id, "Saved launch settings.");
-    } else if (manager->prompt == 'x') {
-        char *path = strchr(manager->input, ' ');
-        if (!path || !path[1]) {
-            snprintf(manager->status, sizeof(manager->status), "Enter a format and destination path.");
-            return;
+    bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
+    if (len == 1 && key[0] == 27) {
+        manager->export_step = manager->export_step == EXPORT_FILENAME ? EXPORT_FORMAT : EXPORT_CLOSED;
+        manager->status[0] = '\0';
+    } else if (manager->export_step == EXPORT_DONE) {
+        if (enter) manager->export_step = EXPORT_CLOSED;
+    } else if (manager->export_step == EXPORT_FORMAT) {
+        int modifier;
+        char arrow = mux_arrow_of(key, len, &modifier, false);
+        enum export_kind first = item->recording ? EXPORT_HTML : EXPORT_LOG;
+        enum export_kind last = item->log ? EXPORT_LOG : EXPORT_ARCHIVE;
+        if (arrow == 'A' && manager->export_kind > first) manager->export_kind--;
+        if (arrow == 'B' && manager->export_kind < last) manager->export_kind++;
+        if (enter) {
+            clear_input(manager);
+            manager->export_step = EXPORT_FILENAME;
         }
-        *path++ = '\0';
-        char run[32], *selected_run = NULL;
-        if (manager->export_run && (!strcmp(manager->input, "html") || !strcmp(manager->input, "video"))) {
-            snprintf(run, sizeof(run), "%" PRIu64, manager->export_run);
-            selected_run = run;
-        }
-        char *args[] = {"manager", "export", (char *)id, manager->input, path, selected_run, NULL};
-        run_action(m, args, id, "Exported.");
+    } else if (enter) {
+        enum export_kind kind = manager->export_kind;
+        char run[32], id[ID_STR_LEN];
+        snprintf(id, sizeof(id), "%s", item->id);
+        snprintf(run, sizeof(run), "%" PRIu64, manager->export_run);
+        if (!manager->input[0]) snprintf(manager->input, sizeof(manager->input), "%s", export_choices[kind].filename);
+        manager->length = strlen(manager->input);
+        char *selected_run = manager->export_run && kind <= EXPORT_VIDEO ? run : NULL;
+        char *args[] = {"manager", "export", id, (char *)export_choices[kind].command, manager->input, selected_run, NULL};
+        if (run_action(m, args, id, "Exported.")) manager->export_step = EXPORT_DONE;
+    } else {
+        manager->status[0] = '\0';
+        edit_input(manager, key, len);
     }
 }
 
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     m->dirty = true;
+    if (!len) return;
+    if (manager->export_step) {
+        const struct backmux_session_item *item = manager->count ? &manager->items[manager->selected] : NULL;
+        if (item || manager->export_step == EXPORT_DONE) export_key(m, item, key, len);
+        else manager->export_step = EXPORT_CLOSED;
+        return;
+    }
     if (manager->player) {
         if (!manager->playback_only && len == 1 && key[0] == 'x') {
-            open_prompt(manager, 'x', recording_player_run(manager->player));
-            recording_player_close(manager->player);
-            manager->player = NULL;
-            manager->dragging = false;
+            if (recording_player_moving(manager->player))
+                (void)recording_player_key(manager->player, (const unsigned char *)" ", 1, m->now);
+            open_export(manager, &manager->items[manager->selected]);
             return;
         }
         if (!recording_player_key(manager->player, key, len, m->now)) {
@@ -144,27 +195,21 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         return;
     }
     if (len == 1 && key[0] == 27) {
-        if (manager->prompt) manager->prompt = 0;
+        if (manager->editing) manager->editing = false;
         else m->fl = FL_NONE;
         return;
     }
-    if (len == 1 && (key[0] == 'q' || key[0] == 3) && !manager->prompt) { m->fl = FL_NONE; return; }
+    if (len == 1 && (key[0] == 'q' || key[0] == 3) && !manager->editing) { m->fl = FL_NONE; return; }
     if (!manager->count) return;
     const struct backmux_session_item *item = &manager->items[manager->selected];
     char id[ID_STR_LEN];
     snprintf(id, sizeof(id), "%s", item->id);
-    if (manager->prompt) {
+    if (manager->editing) {
         if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
-            submit(m, id);
-            manager->prompt = 0;
-        } else if (len == 1 && (key[0] == 8 || key[0] == 127) && manager->length) {
-            do manager->length--; while (manager->length && (manager->input[manager->length] & 0xc0) == 0x80);
-            manager->input[manager->length] = '\0';
-        } else if (key[0] >= ' ' && key[0] != 127 && len < sizeof(manager->input) - manager->length) {
-            memcpy(manager->input + manager->length, key, len);
-            manager->length += len;
-            manager->input[manager->length] = '\0';
-        }
+            char *args[] = {"manager", strchr(manager->input, '=') ? "set" : "unset", id, manager->input, NULL};
+            if (*manager->input) run_action(m, args, id, "Saved launch settings.");
+            manager->editing = false;
+        } else edit_input(manager, key, len);
         return;
     }
     int modifier;
@@ -182,8 +227,11 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         if (recording_path(m, item, path, sizeof(path)))
             manager->player = recording_player_open(path, 0, m->now);
         if (!manager->player) snprintf(manager->status, sizeof(manager->status), "No playable recording for this session.");
-    } else if (key[0] == 'e' || key[0] == 'x') {
-        open_prompt(manager, (char)key[0], 0);
+    } else if (key[0] == 'x' && (item->recording || item->log)) {
+        open_export(manager, item);
+    } else if (key[0] == 'e' && item->has_record) {
+        clear_input(manager);
+        manager->editing = true;
     } else if (key[0] == 'p' || key[0] == 'l' || key[0] == 't') {
         const char *part = key[0] == 'p' ? "session" : key[0] == 'l' ? "log" : "recording";
         bool protected = key[0] == 'p' ? item->protected : key[0] == 'l' ? item->log_protected : item->recording_protected;
@@ -272,9 +320,61 @@ static void draw_selected(struct mux *m, int y, int x, int width) {
     mux_put(m, y + 10, x, width, "Purge all can stop running processes.", &ST_BOX_DIM);
 }
 
+static void draw_export(struct mux *m, struct comp_want *want) {
+    struct mux_manager *manager = m->manager;
+    int w = m->tcols > 72 ? 70 : m->tcols - 2;
+    if (w < 22 || m->arows < 8) return;
+    int y = (m->arows - 8) / 2, x = (m->tcols - w) / 2, width = w - 4;
+    enum export_kind kind = manager->export_kind;
+    if (manager->export_step == EXPORT_FORMAT) {
+        char run[64];
+        if (manager->export_run) snprintf(run, sizeof(run), "HTML and MP4 use run %" PRIu64 ".", manager->export_run);
+        else snprintf(run, sizeof(run), "HTML and MP4 use the latest run.");
+        mux_draw_frame(m, y, x, 8, w, "Export", "Up/Down Select  Enter  Esc");
+        const struct backmux_session_item *item = &manager->items[manager->selected];
+        mux_put(m, y + 1, x + 2, width, "Choose a file type", &ST_HEAD);
+        int row = y + 2;
+        for (int i = item->recording ? EXPORT_HTML : EXPORT_LOG; i <= (item->log ? EXPORT_LOG : EXPORT_ARCHIVE); i++) {
+            const struct comp_style *style = i == (int)kind ? &ST_SEL : &ST_BOX;
+            comp_fill(m->comp, row, x + 2, width, style);
+            mux_put(m, row++, x + 2, width, export_choices[i].label, style);
+        }
+        if (item->recording) mux_put(m, y + 6, x + 2, width, run, &ST_BOX_DIM);
+        return;
+    }
+    bool done = manager->export_step == EXPORT_DONE;
+    mux_draw_frame(m, y, x, 8, w, done ? "Export complete" : "Save export", done ? "Enter Close  Esc" : "Enter Save  Esc Back");
+    mux_put(m, y + 1, x + 2, width, export_choices[kind].label, &ST_HEAD);
+    mux_put(m, y + 2, x + 2, width, done ? "Saved file" : "Filename", &ST_BOX);
+    const char *path = manager->input[0] ? manager->input : export_choices[kind].filename;
+    size_t len = strlen(path);
+    if (len >= (size_t)width) {
+        path += len - (size_t)width + 1;
+        while ((*path & 0xc0) == 0x80) path++;
+    }
+    int used = mux_put(m, y + 3, x + 2, width, path, manager->input[0] ? &ST_NB_EDIT : &ST_BOX_DIM);
+    char cwd[BACKMUX_PATH_MAX], folder[BACKMUX_PATH_MAX + 22];
+    if (manager->input[0] != '/' && getcwd(cwd, sizeof(cwd))) {
+        snprintf(folder, sizeof(folder), "Current folder: %s", cwd);
+        mux_put(m, y + 4, x + 2, width, folder, &ST_BOX_DIM);
+    }
+    if (!done) {
+        const char *detail = manager->status[0] ? manager->status : kind == EXPORT_VIDEO ? "Requires FFmpeg with libx264." : "Type a filename or an absolute path.";
+        mux_put(m, y + 6, x + 2, width, detail, &ST_BOX_DIM);
+        want->cursor_row = y + 3;
+        want->cursor_col = x + 2 + (manager->input[0] ? used : 0);
+        want->cursor_style = 0;
+        want->cursor_visible = true;
+    }
+}
+
 void mux_manager_draw(struct mux *m, struct comp_want *want) {
     struct mux_manager *manager = m->manager;
     want->cursor_visible = false;
+    if (manager->export_step) {
+        draw_export(m, want);
+        return;
+    }
     if (manager->player) {
         if (recording_player_draw(manager->player, m->comp, want, m->arows, m->tcols, m->now,
                                   !manager->playback_only) == 0) return;
@@ -324,14 +424,8 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     else if (item->has_record) snprintf(actions, sizeof(actions), "%s  r Relaunch  e Edit settings  %s", save, export);
     else snprintf(actions, sizeof(actions), "%s", export);
     mux_put(m, y + h - 3, x + 2, w - 4, actions, &ST_BOX);
-    if (manager->prompt) {
-        const char *label = manager->prompt == 'e' ? "Setting" : "Format and path";
-        char run_label[64];
-        if (manager->export_run) {
-            snprintf(run_label, sizeof(run_label), "Run %" PRIu64 " format and path", manager->export_run);
-            label = run_label;
-        }
-        int used = mux_put(m, y + h - 2, x + 2, w - 4, label, &ST_HEAD) + 1;
+    if (manager->editing) {
+        int used = mux_put(m, y + h - 2, x + 2, w - 4, "Setting", &ST_HEAD) + 1;
         used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, manager->input, &ST_NB_EDIT);
         want->cursor_row = y + h - 2;
         want->cursor_col = x + 2 + used;
@@ -348,7 +442,7 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
 
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
-    if (!manager || !manager->player || (b & 64) != 0) return;
+    if (!manager || manager->export_step || !manager->player || (b & 64) != 0) return;
     if (!manager->dragging && !release && row == m->arows - 1 && (b & 35) == 0) manager->dragging = true;
     if (manager->dragging) {
         recording_player_seek(manager->player, col, m->tcols);

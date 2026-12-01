@@ -166,6 +166,7 @@ void mux_base_remove(struct mux *m, struct pane *p) {
     int s = mux_base_slot(m, p);
     if (s < 0) return;
     m->base[s] = NULL;
+    if (m->copying.pane == p) m->copying.pane = NULL;
     m->layout_dirty = true;
 }
 

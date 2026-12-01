@@ -241,6 +241,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         struct backmux_snapshot snap;
         if (mux_play_blit(m, p) || mux_scroll_blit(m, p)) continue; /* this pane shows its recording, or its scrollback */
         if (backmux_screen_snapshot(p->scr, &snap) == 0) {
+            mux_copy_highlight(m, p, &snap);
             comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
             backmux_snapshot_free(&snap);
         }

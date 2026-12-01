@@ -68,6 +68,9 @@ an item from purge. **Purge allowed** lets purge remove it after the process
 ends. `backmux purge all` can also stop a running process with that label.
 Select a session to see its recorded runs. Press Enter to open the latest
 run. Use `[` and `]` to switch runs in playback.
+Press `x` to export. Choose a file type with Up or Down, then press Enter.
+Type a filename or accept the suggestion with Enter. Use an absolute path
+to save outside the displayed folder.
 See `backmux help manager` for CLI operations and export formats.
 
 Press Ctrl-Space followed by `,` to open paused playback at the end of the
@@ -96,10 +99,19 @@ Press Ctrl-Space followed by PgUp to scroll back one page. Shift-PgUp also
 works when pane lock is off. In the workspace, Shift-wheel scrolls back
 even if the program has enabled mouse reporting. Scrollback reflows logical
 lines at the current pane width. Drag the right edge while the scroll thumb
-is visible to move through the history. Drag within the text to select it. For keyboard
-selection, press `v`, extend with the arrow keys, and press `y` to copy.
-Ctrl-Space followed by `p` pastes into the active pane. Both history modes
-draw their controls over the pane at its current dimensions.
+is visible to move through the history. Drag to select text, then press `y`
+to copy. For keyboard selection, press `v` and extend with the arrow keys.
+
+## Copy and paste
+
+Drag across visible text in a live pane to copy it when the program is not
+using the mouse. Backmux keeps the copy and sends an OSC 52 clipboard request
+to your terminal. When the terminal accepts it, you can paste the text in
+other apps. Copying from scrollback uses the same clipboard request.
+
+Use your terminal's usual paste shortcut to paste from the system clipboard.
+Press **Ctrl-Space**, then **p** to paste the last Backmux copy. If a program
+uses the mouse, select text with your terminal's native selection controls.
 
 ## Navigation and layout modes
 

@@ -104,7 +104,8 @@ removal can stop a target found running on that later check.
 | **picker** | List for selecting a pane or a message recipient. | `draw_jump` in `src/console/mux.c`; `draw_picker` in `src/console/chat.c` |
 | **layout** | Saved pane positions and view settings. Each pane holds a saved process ID or an inline launch recipe. | `src/console/mux_layouts.c` |
 | **scrollback** | Recorded logical lines displayed at the pane width. | `src/console/mux_scroll.c` |
-| **clipboard** | Workspace storage for text copied from scrollback. The paste command sends its contents to the active process. | `src/console/mux_copy.c` |
+| **Backmux copy buffer** | The last text copied from a pane or scrollback. Ctrl-Space `p` sends it to the active process. | `src/console/mux_copy.c` |
+| **system clipboard** | Clipboard shared with other apps. Backmux sends copied text to the terminal, which can update this clipboard. | `src/console/mux_copy.c` |
 | **playback** | Display a terminal recording at a selected time and speed. | `src/console/mux_play.c` |
 | **keyframe** | A complete screen state stored in a recording. Playback can apply or undo beat patches from a keyframe. | `crates/libth/src/writer.rs`, `crates/libth/src/reader_checkpoint.rs` |
 | **idle marker** | An hourly recording boundary during idle output. It carries a keyframe for a spatial span and an updated end time for a logical span. | `src/console/record.c` |

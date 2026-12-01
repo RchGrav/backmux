@@ -9,6 +9,8 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
+    if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
+    if (press) m->copying.pane = NULL;
     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE &&
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
     /* the bar: a press on a button does what its key does, whatever else is up */
@@ -87,10 +89,8 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         if (col >= p->box_col && col < p->box_col + p->box_w && p->id[0]) mux_prompt_open(m, PROMPT_RENAME);
         return; /* the name bar is not the program's */
     }
-    if (press && p && p != m->active) {
-        mux_set_focus(m, p);
-        return; /* the click that moves focus is not the program's */
-    }
+    bool changed_focus = press && p && p != m->active;
+    if (changed_focus) mux_set_focus(m, p);
     if (!p || p != m->active) return;
     if (row < p->row || row >= p->row + p->rows) return; /* its name bar is not the program's */
     struct backmux_screen_modes modes;
@@ -100,6 +100,8 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
      * past is shown the pointer is not the program's. */
     bool scrolled = mux_scroll_on(m, p);
     if (wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled) && mux_scroll_wheel(m, p, button == 0)) return;
+    if (!scrolled && modes.mouse == BACKMUX_MOUSE_NONE && mux_copy_mouse(m, p, b, row, col, release)) return;
+    if (changed_focus) return;
     if (scrolled || modes.mouse == BACKMUX_MOUSE_NONE) return;
     if (motion && modes.mouse == BACKMUX_MOUSE_CLICK) return;
     if (motion && modes.mouse == BACKMUX_MOUSE_DRAG && button == 3) return;
@@ -149,6 +151,11 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
 
 /* One key, not the prefix's: whoever has the keyboard gets it. */
 static void key_in(struct mux *m, const unsigned char *k, size_t n) {
+    if (m->copying.pane) {
+        m->copying.pane = NULL;
+        m->dirty = true;
+        if (n == 1 && k[0] == 27) return;
+    }
     if (m->prompt != PROMPT_NONE) {
         mux_prompt_key(m, k, n);
     } else if (m->fl != FL_NONE) {
@@ -173,7 +180,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
          * map - unless the pane is locked (its program gets them), or the
          * map ends there (then they are the program's too). The same arrows
          * with more held do more of the same: Shift goes a whole zone, and
-         * Ctrl takes the pane along (docs/workspace-design.md, section 4).
+         * Ctrl moves the pane (docs/map-spec.md).
          * The modifier is xterm's: 3 Alt, 4 Alt-Shift, 7 Ctrl-Alt, 8 all. */
         int mod = 1;
         char dir = mux_arrow_of(k, n, &mod, false);

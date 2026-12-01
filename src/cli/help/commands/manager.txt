@@ -34,8 +34,10 @@ backmux manager export editor archive editor.thst to copy the recording.
 
 Run backmux manager in a terminal, or press Ctrl-Space m in the workspace.
 Select a session to see how many runs it has. Enter opens the latest run
-paused. Press Space to play and [ or ] to switch runs. Press x in playback
-and enter html or video followed by a path to export the selected run.
+paused. Use [ or ] to switch runs. Press x to export. Choose a file type
+with Up or Down, then press Enter. Type the filename and press Enter to
+save. Press Enter on an empty field to use the suggested name. HTML and MP4
+use the selected run in playback or the latest run from the session list.
 
 To set a fixed home directory, use backmux manager set <target> home=<dir>.
 Use backmux manager unset <target> home to take the home directory from

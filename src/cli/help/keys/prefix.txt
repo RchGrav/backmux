@@ -33,7 +33,7 @@ This pane
   Ctrl-Space  Second press sends Ctrl-Space
   ,           Playback Controls
   PgUp        Open scrollback
-  p           Paste from copy buffer
+  p           Paste last Backmux copy
 
 Chat and help
   c           Open, focus, hide chat

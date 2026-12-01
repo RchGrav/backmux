@@ -7206,6 +7206,7 @@ run_test "the manager retains and exports recordings from multiple runs" test_ma
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
 run_test "pane playback opens paused and supports both speed curves and playhead dragging" test_playback_of_a_pane
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
+run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "the log viewer searches the full archive and restores the previous filter" test_archive_viewer_searches_both_ends
 run_test "end hangs up a terminal and sends SIGTERM to a process with none; stop is SIGTERM" test_end_hangs_up_a_terminal
 run_test "end on several asks all before it waits: three that ignore it take 5 seconds, not 15" test_end_several_waits_once

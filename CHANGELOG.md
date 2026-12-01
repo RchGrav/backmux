@@ -13,13 +13,16 @@ for supported targets and source builds.
   process or keep a launch recipe for a new process.
 - Record terminal screens. Open playback from a pane, drag the playhead to
   seek, and play the recording forward or backward.
+- Drag across visible text in a pane to copy it. Supported terminals can
+  share the copy through the system clipboard.
 
 ### Recordings and process history
 
 - Use the Record Manager to browse retained launch details and recordings,
   select a run, or relaunch a process.
-- Export a recording archive, standalone HTML playback, or an MP4 clip.
-  MP4 export requires FFmpeg with the `libx264` encoder.
+- Choose an export type and filename in the Record Manager. Export an archive,
+  standalone HTML playback, or an MP4 clip. MP4 requires FFmpeg with the
+  `libx264` encoder.
 - Protect process records, logs, and recordings individually from `purge`.
   Logs, recordings, and brokerless processes start protected.
 

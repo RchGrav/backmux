@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 #include "backmux/recording.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/store.h"
@@ -152,7 +153,18 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         bool native = !strcmp(argv[2], "archive") || !strcmp(argv[2], "log");
         bool rendered = !strcmp(argv[2], "html") || !strcmp(argv[2], "video");
         if ((native && argc != 4) || (!native && !rendered) || argc == 6 || argc > 7) return BACKMUX_EXIT_USAGE;
+        char ffmpeg[BACKMUX_PATH_MAX];
+        if (!strcmp(argv[2], "video") && backmux_find_binary_path("ffmpeg", ffmpeg, sizeof(ffmpeg)) != 0) {
+            fputs("Install FFmpeg with libx264 to export MP4.\n", stderr);
+            return 1;
+        }
         if (export_file(store, item->id, argv[2], argv[3], argc - 4, argv + 4) == 0) return 0;
+        if (errno == EEXIST) {
+            fputs("File exists. Choose another name.\n", stderr);
+            return 1;
+        }
+        fprintf(stderr, "Export failed: %s\n", strerror(errno));
+        return 1;
     } else if ((argc == 2 || argc == 3) && !strcmp(argv[0], "play")) {
         uint64_t run = 0;
         if (argc == 3) {

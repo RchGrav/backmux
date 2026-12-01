@@ -172,6 +172,7 @@ struct mux {
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
     struct mux_copy_buffer clipboard;
+    struct { struct pane *pane; int row, col, end_row, end_col; } copying;
     struct mux_scroll *scroll; /* a pane showing its scrollback (mux_scroll.c); NULL when none is */
     struct pane *prev;     /* the pane that was active before a zone step onto empty ground: coming back selects it */
     /* the pane being moved a place at a time, and the pane it last pushed
@@ -355,6 +356,8 @@ void mux_scroll_leave(struct mux *m);
 bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release);
 bool mux_copy_before(struct mux_copy_point a, struct mux_copy_point b);
 bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point a, struct mux_copy_point b);
+bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);
+void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap);
 void mux_paste(struct mux *m);
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up);
