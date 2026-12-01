@@ -95,6 +95,7 @@ DEPFLAGS := -MMD -MP
 
 all: backmux
 
+# Cargo's C dependencies also link into Rust tools, so keep Backmux's CFLAGS separate.
 $(TH_LIB): $(TH_SRCS)
 	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 

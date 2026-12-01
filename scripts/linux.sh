@@ -40,14 +40,16 @@ esac
 echo "linux.sh: runtime=$rt  image=$image  cmd=[$inner_cmd]${out_host:+  out=$out_host}"
 "$rt" build -t "$image" -f "$dockerfile" docker
 
-# Copy the read-only-mounted repo into the container fs so the build and any
-# test-user actor write only inside the container, leaving the host tree clean.
-inner="set -e
-cp -a /src /work/backmux
+# Preserve source edits and Git metadata without copying host build artifacts.
+inner="set -euo pipefail
+mkdir -p /work/backmux
+tar -C /src --exclude='./target' --exclude='./obj' --exclude='./obj-test' \
+  --exclude='./gen' --exclude='./dist' --exclude='./backmux' \
+  --exclude='./backmux-dynamic' --exclude='./backmux-test' \
+  --exclude='./viewer-demo' --exclude='./viewer-test' --exclude='./screen-test' \
+  -cf - . | tar -xf - -C /work/backmux
 cd /work/backmux
-# clear only build artifacts (not untracked source) so uncommitted changes are
-# testable; the copy is fresh each run anyway.
-rm -rf obj obj-test backmux backmux-dynamic 2>/dev/null || true
+git config --global --add safe.directory /work/backmux
 $inner_cmd"
 
 if [ -n "$out_host" ]; then
