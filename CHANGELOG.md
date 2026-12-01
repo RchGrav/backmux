@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1
+## 1.0.2
 
 - Export standalone HTML with a compressed terminal recording and an offline
   player. The player reconstructs the screen from recorded changes as you play
