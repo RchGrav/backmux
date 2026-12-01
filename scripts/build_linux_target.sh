@@ -76,7 +76,7 @@ if [[ $rust_arch == mipsel ]]; then
   # Rust distributes no standard library for this target. Build it from rust-src.
   nightly=nightly-2025-06-26
   if ! rustup run "$nightly" rustc --version >/dev/null 2>&1; then
-    rustup toolchain install "$nightly" --profile minimal --component rust-src
+    rustup toolchain install "$nightly" --profile minimal --component rust-src --no-self-update
   fi
   cargo="cargo +$nightly"
   cargo_flags='-Z build-std=std,panic_abort -Z build-std-features='

@@ -296,6 +296,8 @@ for name in \
   BACKMUX_FAKE_SUDO_RC \
   BACKMUX_TEST_HELP_READER \
   BACKMUX_TEST_RECORD_IDLE_SECONDS \
+  BACKMUX_TEST_UNLINK_FAILS BACKMUX_TEST_FOREGROUND_UNREADABLE BACKMUX_TEST_TERM_WRITE_FAILS \
+  TS_RUN_E \
   BACKMUX_CONSOLE_TRANSPORT \
   BACKMUX_ID \
   BACKMUX_NAME \
@@ -332,15 +334,12 @@ new_env() {
     chmod 700 "$ACTOR_HOME" || return 1
   else
     ACTOR_HOME="$TEST_ROOT/home"
-    mkdir -p "$ACTOR_HOME" || return 1
-    chmod 700 "$ACTOR_HOME" || return 1
-    # The view slides when it moves between windows; tests check where
-    # things land, so it is off here (the slide has a test of its own).
-    mkdir -p "$ACTOR_HOME/.config/backmux" && printf 'slide off\n' >"$ACTOR_HOME/.config/backmux/config" || return 1
+    mkdir -m 700 "$ACTOR_HOME" || return 1
   fi
-
-  HOME="$ACTOR_HOME"
-  export HOME TEST_ROOT BACKMUX_TEST_SYSTEM_STATE_DIR BACKMUX_BOOT_ID_PATH ROOT_HOME ACTOR_HOME
+  # Pane tests require immediate viewport changes unless they enable animation.
+  mkdir -p "$ACTOR_HOME/.config/backmux" && printf 'slide off\n' >"$ACTOR_HOME/.config/backmux/config" || return 1
+  if [ "$USER_ACTOR_NEEDS_SUDO" -eq 1 ]; then chown -R "$TEST_UID:$TEST_GID" "$ACTOR_HOME/.config" || return 1; fi
+  export HOME="$ACTOR_HOME" TEST_ROOT BACKMUX_TEST_SYSTEM_STATE_DIR BACKMUX_BOOT_ID_PATH ROOT_HOME ACTOR_HOME
   export BACKMUX_ACTOR_HOME="$ACTOR_HOME"
   export BACKMUX_ACTOR_USER="$TEST_USER"
   export BACKMUX_ACTOR_SUDO_BIN="$SUDO_BIN"

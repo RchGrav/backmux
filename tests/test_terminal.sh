@@ -215,6 +215,7 @@ test_recall_rebuilds_the_terminal() {
   local path a="$TEST_ROOT/tr A" b="$TEST_ROOT/tr B" c="$TEST_ROOT/tr C" script='echo "$TS_FOO" > out; sleep 300'
   mkdir -p "$a" "$b" "$c"
   a=$(cd "$a" && pwd -P) b=$(cd "$b" && pwd -P) c=$(cd "$c" && pwd -P)
+  if [ "$USER_ACTOR_NEEDS_SUDO" -eq 1 ]; then chown "$TEST_UID:$TEST_GID" "$c" || return 1; fi
   printf 'export TS_FOO=from-source\n' >"$TEST_ROOT/tr env.sh"
   path=$(ts_start tsr "$a") || return 1
   "$BACKMUX_TEST_BIN" set tsr source="$TEST_ROOT/tr env.sh" 2>/dev/null || return 1
@@ -222,6 +223,7 @@ test_recall_rebuilds_the_terminal() {
   ts_until "$path" "$b" workload "$c" sh -c "$script" 'a b' '' || return 1
   "$BACKMUX_TEST_BIN" end tsr >/dev/null 2>&1 || true
   : >"$c/out"
+  if [ "$USER_ACTOR_NEEDS_SUDO" -eq 1 ]; then chown "$TEST_UID:$TEST_GID" "$c/out" || return 1; fi
   "$BACKMUX_TEST_BIN" recall tsr >/dev/null 2>&1 || return 1
   ts_until "$path" "$b" workload "$c" sh -c "$script" 'a b' '' || return 1
   local i
@@ -240,14 +242,17 @@ test_recall_rebuilds_the_terminal() {
 
 # A process that says which signal ended it, in $2. On a terminal with -t.
 signal_witness() {
-  "$BACKMUX_TEST_BIN" "$1" --name "$2" -- /bin/sh -c 'trap "echo HUP >'"$TEST_ROOT/$2.sig"'; exit" HUP; trap "echo TERM >'"$TEST_ROOT/$2.sig"'; exit" TERM; echo ready; while :; do sleep 0.1; done' </dev/null >/dev/null
+  local dest
+  dest=$(actor_dir) || return 1
+  "$BACKMUX_TEST_BIN" "$1" --name "$2" -- /bin/sh -c 'trap "echo HUP >'"$dest/$2.sig"'; exit" HUP; trap "echo TERM >'"$dest/$2.sig"'; exit" TERM; echo ready; while :; do sleep 0.1; done' </dev/null >/dev/null
 }
 
 # end hangs up a process that has a terminal, as closing its terminal would,
 # and sends SIGTERM to one that has none; --print names the same signal.
 # stop is docker stop: SIGTERM, terminal or not.
 test_end_hangs_up_a_terminal() {
-  local got pgid start
+  local got dest start
+  dest=$(actor_dir) || return 1
   signal_witness -dt wt || return 1
   signal_witness -d wd || return 1
   signal_witness -dt ws || return 1
@@ -259,9 +264,9 @@ test_end_hangs_up_a_terminal() {
   case "$got" in "kill -TERM -- -"*) ;; *) echo "end --print with no terminal: [$got]" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" end wt wd >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" stop ws >/dev/null 2>&1 || return 1
-  [ "$(cat "$TEST_ROOT/wt.sig" 2>/dev/null)" = HUP ] || { echo "end sent a terminal [$(cat "$TEST_ROOT/wt.sig" 2>/dev/null)], not a hang-up" >&2; return 1; }
-  [ "$(cat "$TEST_ROOT/wd.sig" 2>/dev/null)" = TERM ] || { echo "end sent a process with no terminal [$(cat "$TEST_ROOT/wd.sig" 2>/dev/null)], not SIGTERM" >&2; return 1; }
-  [ "$(cat "$TEST_ROOT/ws.sig" 2>/dev/null)" = TERM ] || { echo "stop sent a terminal [$(cat "$TEST_ROOT/ws.sig" 2>/dev/null)], not SIGTERM as docker stop does" >&2; return 1; }
+  [ "$(cat "$dest/wt.sig" 2>/dev/null)" = HUP ] || { echo "end sent a terminal [$(cat "$dest/wt.sig" 2>/dev/null)], not a hang-up" >&2; return 1; }
+  [ "$(cat "$dest/wd.sig" 2>/dev/null)" = TERM ] || { echo "end sent a process with no terminal [$(cat "$dest/wd.sig" 2>/dev/null)], not SIGTERM" >&2; return 1; }
+  [ "$(cat "$dest/ws.sig" 2>/dev/null)" = TERM ] || { echo "stop sent a terminal [$(cat "$dest/ws.sig" 2>/dev/null)], not SIGTERM as docker stop does" >&2; return 1; }
   # a shell, which ignores SIGTERM, goes at once when hung up
   "$BACKMUX_TEST_BIN" -dt --name wsh -- bash --norc </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait wsh --idle 300 --timeout 3000 >/dev/null 2>&1 || true

@@ -49,9 +49,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Build and run the suite as root (it acts as a throwaway user per test)
         run: |
+          checkout=$(mktemp -d)
+          chmod 755 "$checkout"
+          git archive HEAD | tar -xf - -C "$checkout"
           sudo env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
             PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-            make test CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
+            make -C "$checkout" test CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
 
   fifo-console:
     name: Linux FIFO console lanes (forced, and with Unix sockets denied)
