@@ -5998,9 +5998,9 @@ test_inline_launch_keeps_the_screen() {
   sleep 0.5
   [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '^inside$')" -eq 1 ] || { echo "the last screen was reprinted" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has '^line-two$' "$BACKMUX_TEST_BIN" peek term || return 1
-  # a full-screen program, inline, then detached: the screen comes back (the
-  # marker is built at run time, so the echoed command line never shows it)
-  "$BACKMUX_TEST_BIN" send term "\"$BACKMUX_TEST_REAL_BIN\" call --name full -- sh -c 'printf \"\\033[?1049h\\033[H\\033[2JFULL-%s\" SCREEN; exec cat'" -k Enter || return 1
+  # Split the alternate-screen sequence and print the marker after both writes.
+  # Detach must restore the original screen even when the sequence spans reads.
+  "$BACKMUX_TEST_BIN" send term "\"$BACKMUX_TEST_REAL_BIN\" call --name full -- sh -c 'printf \"\\033[?104\"; sleep 0.3; printf \"9h\\033[H\\033[2JFULL-%s\" SCREEN; exec cat'" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match FULL-SCREEN --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   wait_gone term FULL-SCREEN || return 1

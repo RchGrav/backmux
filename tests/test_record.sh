@@ -121,7 +121,9 @@ test_recording_resize_and_full_screen() {
 
 # Purge can remove the process record while keeping its log and recording.
 test_manager_recording_retention() {
-  local id archive="$TEST_ROOT/editor.thst" html="$TEST_ROOT/editor.html" log="$TEST_ROOT/editor.log"
+  local id dest archive html log
+  dest=$(actor_dir) || return 1
+  archive="$dest/editor.thst" html="$dest/editor.html" log="$dest/editor.log"
   id=$("$BACKMUX_TEST_BIN" detach --name editor -- sh -c 'printf "Editor run\n"; sleep 0.6') || return 1
   "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" manager relaunch editor >/dev/null || return 1
@@ -146,8 +148,8 @@ PYTEST
   grep -q 'CUT HERE: BEGIN BACKMUX RECORDING' "$html" && grep -q 'CUT HERE: END BACKMUX RECORDING' "$html" || return 1
   if "$BACKMUX_TEST_BIN" manager export editor archive "$archive" >/dev/null 2>&1; then return 1; fi
   if command -v ffmpeg >/dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264 ' >/dev/null; then
-    "$BACKMUX_TEST_BIN" manager export editor video "$TEST_ROOT/editor.mp4" 1 0 0.5 || return 1
-    ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$TEST_ROOT/editor.mp4" | grep -qx h264 ||
+    "$BACKMUX_TEST_BIN" manager export editor video "$dest/editor.mp4" 1 0 0.5 || return 1
+    ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$dest/editor.mp4" | grep -qx h264 ||
       return 1
   fi
   "$BACKMUX_TEST_BIN" detach --name holder -- sh -c 'echo HOLDER; exec cat' >/dev/null || return 1
@@ -169,9 +171,9 @@ PYTEST
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1 format and path' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term "html $TEST_ROOT/from manager.html" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send term "html $dest/from manager.html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Exported.' --timeout 5000 >/dev/null || return 1
-  cmp "$html" "$TEST_ROOT/from manager.html" || return 1
+  cmp "$html" "$dest/from manager.html" || return 1
   "$BACKMUX_TEST_BIN" end term holder >/dev/null || return 1
 
   "$BACKMUX_TEST_BIN" manager unprotect editor recording || return 1

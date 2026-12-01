@@ -108,20 +108,14 @@ void backmux_console_term_release(void) {
 }
 
 static bool g_inline, g_was_inline;
-/* Inline: whether the program has switched the person's terminal to its own
- * alternate screen (vim, htop do), so letting go can switch it back - else
- * their prompt would land inside the program's screen. */
+/* Track alternate-screen changes sent by the inline program. */
 static bool g_prog_alt;
 
 void backmux_console_set_inline(bool on) {
     g_inline = on;
 }
 
-/* The compositor split an inline screen: from here the screen is all
- * backmux's, so it goes to the alternate screen, and letting go gives the
- * person back their own screen exactly as the launch left it - not panes,
- * split lines and stale prompts. A hand-back to one pane is then an ordinary
- * attach on the alternate screen: repainted, not a stream already replayed. */
+/* Move workspace rendering to the alternate screen after a split. */
 void backmux_console_leave_inline(void) {
     struct backmux_console_term *t = &g_console_term;
     if (!g_was_inline || !t->owned) return;
@@ -145,18 +139,26 @@ bool backmux_console_is_resident(void) {
     return g_resident;
 }
 
-/* The program's own alternate-screen switches, seen in its output. */
-static void track_alt(const char *buf, size_t n) {
+struct alt_sequence { char bytes[sizeof("\033[?1049h") - 1]; size_t len; };
+
+/* An alternate-screen switch can span multiple reads. */
+static void track_alt(struct alt_sequence *seq, const char *buf, size_t n) {
     static const struct { const char *seq; bool on; } sw[] = {
         {"\033[?1049h", true}, {"\033[?1049l", false}, {"\033[?1047h", true},
         {"\033[?1047l", false}, {"\033[?47h", true},    {"\033[?47l", false},
     };
-    for (size_t i = 0; i + 5 <= n; i++) {
-        if (buf[i] != '\033') continue;
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] == '\033') seq->len = 0;
+        else if (seq->len == 0) continue;
+        seq->bytes[seq->len++] = buf[i];
+        bool partial = false;
         for (size_t k = 0; k < sizeof(sw) / sizeof(sw[0]); k++) {
             size_t l = strlen(sw[k].seq);
-            if (i + l <= n && !memcmp(buf + i, sw[k].seq, l)) g_prog_alt = sw[k].on;
+            if (seq->len > l || memcmp(seq->bytes, sw[k].seq, seq->len) != 0) continue;
+            if (seq->len == l) g_prog_alt = sw[k].on;
+            else partial = true;
         }
+        if (!partial) seq->len = 0;
     }
 }
 
@@ -351,6 +353,7 @@ static int send_resize(int fd, const struct winsize *ws) {
 
 /* One attach, as the client loop sees it. */
 struct attach_state {
+    struct alt_sequence alt;
     int sock, writer;
     bool heard;              /* anything from the broker yet */
     int64_t detach_sent_ms;  /* when the detach keys were last sent on */
@@ -495,7 +498,7 @@ static int attach_on_output(void *ctx, const char *buf, size_t n) {
     a->heard = true;
     if (g_split_output && (a->output.started || buf[0] == CONSOLE_OUTPUT_STDOUT || buf[0] == CONSOLE_OUTPUT_STDERR))
         return backmux_console_decode_output(&a->output, buf, n) == 0 ? 0 : stdout_failed();
-    if (g_was_inline) track_alt(buf, n);
+    if (g_was_inline) track_alt(&a->alt, buf, n);
     const char *out = buf;
     size_t out_len = n;
     if (a->holding) {
@@ -565,20 +568,14 @@ static int attach_once(const char *sock_path) {
     bool interactive = !g_no_stdin && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
     struct backmux_term_saved saved;
     memset(&saved, 0, sizeof(saved));
-    bool alt_screen = false;
     struct backmux_console_term *term = &g_console_term;
     if (g_line_mode) {
         /* A program on pipes: the terminal keeps its lines and its scrollback
          * (no alternate screen); keys are read one by one so the detach keys
          * and Ctrl-C can be seen, and the line editor does the rest. */
         if (interactive) (void)backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_KEYS, &saved);
-    } else if (term->owned && g_was_inline) {
-        /* handed back by the compositor, inline: what is on the screen is
-         * the program's screen already - nothing is cleared or repainted */
     } else if (term->owned) {
-        /* handed back by the compositor: raw, on the alternate screen; the
-         * broker's repaint redraws it all */
-        (void)backmux_write_all(STDOUT_FILENO, "\033[0m\033[H\033[2J", 10);
+        if (!g_was_inline) (void)backmux_write_all(STDOUT_FILENO, "\033[0m\033[H\033[2J", 10);
     } else if (interactive && g_inline && backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_RAW, &saved) == 0 &&
                saved.saved) {
         /* A fresh launch, inline: no alternate screen and nothing cleared.
@@ -594,7 +591,6 @@ static int attach_once(const char *sock_path) {
         start_guard(term);
     } else if (interactive && backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_RAW, &saved) == 0 && saved.saved &&
                backmux_write_all(STDOUT_FILENO, "\033[?1049h\033[H\033[2J", 15) == 0) {
-        alt_screen = true;
         term->owned = true;
         term->saved = saved;
         term->alt_screen = true;
@@ -618,17 +614,20 @@ static int attach_once(const char *sock_path) {
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
     }
     enum backmux_client_end end = BACKMUX_CLIENT_OUTPUT_ENDED;
-    const char *magic = g_split_output ? CONSOLE_ATTACH_SPLIT : CONSOLE_ATTACH_MAGIC;
-    if (backmux_write_all(writer, magic, CONSOLE_ATTACH_MAGIC_LEN) != 0) {
+    unsigned char hello[CONSOLE_ATTACH_MAGIC_LEN + 2 * CONSOLE_FRAME_HEADER_LEN] = {0};
+    size_t hello_len = CONSOLE_ATTACH_MAGIC_LEN;
+    memcpy(hello, g_split_output ? CONSOLE_ATTACH_SPLIT : CONSOLE_ATTACH_MAGIC, hello_len);
+    /* Send the mode with the signature so a FIFO broker cannot repaint first. */
+    if ((g_stream && !interactive) || g_was_inline) {
+        hello[hello_len] = CONSOLE_FRAME_STREAM;
+        hello_len += CONSOLE_FRAME_HEADER_LEN;
+    }
+    if (!interactive) {
+        hello[hello_len] = CONSOLE_FRAME_NO_TERMINAL;
+        hello_len += CONSOLE_FRAME_HEADER_LEN;
+    }
+    if (backmux_write_all(writer, hello, hello_len) != 0) {
         if (errno == EPIPE || errno == ECONNRESET) g_gone = true; /* ended as we arrived */
-        rc = 3;
-    } else if (((g_stream && !interactive) || g_was_inline) && write_frame(writer, CONSOLE_FRAME_STREAM, NULL, 0) != 0) {
-        /* Not a terminal: ask for the output as a stream, not a screen. */
-        if (errno == EPIPE || errno == ECONNRESET) g_gone = true;
-        rc = 3;
-    } else if (!interactive && write_frame(writer, CONSOLE_FRAME_NO_TERMINAL, NULL, 0) != 0) {
-        /* Nobody here answers the program's terminal queries: the screen will. */
-        if (errno == EPIPE || errno == ECONNRESET) g_gone = true;
         rc = 3;
     } else {
         struct backmux_client c = {
@@ -704,7 +703,6 @@ static int attach_once(const char *sock_path) {
         if (nest_writer != nest) close(nest_writer);
         close(nest);
     }
-    (void)alt_screen;
     if (g_line_mode) {
         if (saved.saved) backmux_term_input_restore(&saved);
     } else if (!g_mux_cmd || end == BACKMUX_CLIENT_SIGNALED) {
