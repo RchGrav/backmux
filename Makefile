@@ -96,7 +96,7 @@ DEPFLAGS := -MMD -MP
 all: backmux
 
 $(TH_LIB): $(TH_SRCS)
-	$(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
 obj/vterm/%.o: third_party/libvterm/src/%.c Makefile
 	@mkdir -p $(dir $@)
@@ -151,7 +151,7 @@ backmux-test: $(TEST_OBJS) $(TH_LIB)
 # The suite reads recordings back with this (tests/test_record.sh).
 THST_TEXT := target/release/examples/thst_text
 $(THST_TEXT): crates/libth/examples/thst_text.rs $(TH_SRCS)
-	$(CARGO) build --locked --release -p libth --example thst_text
+	env -u CFLAGS $(CARGO) build --locked --release -p libth --example thst_text
 
 test: backmux-test viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh

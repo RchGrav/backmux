@@ -204,8 +204,11 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
     if (argc == 3 && !strcmp(verb, "set") && !strncmp(argv[2], "home=", 5))
         return change_home(store, selection.id, argv[2] + 5);
     if (argc >= 3 && (!strcmp(verb, "set") || !strcmp(verb, "unset"))) {
+        char *original_target = argv[1];
         argv[1] = scoped_id;
-        return backmux_cmd_set_action(inv, user_store, system, argc - 1, argv + 1, !strcmp(verb, "unset"));
+        rc = backmux_cmd_set_action(inv, user_store, system, argc - 1, argv + 1, !strcmp(verb, "unset"));
+        argv[1] = original_target;
+        return rc;
     }
     return usage();
 }

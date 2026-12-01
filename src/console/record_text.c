@@ -249,7 +249,7 @@ static int text_init(struct backmux_recorder *r, struct text_rec *t, th_line_sou
 
 int text_start(struct backmux_recorder *r, uint64_t now) {
     if (!r->text.parser) {
-        th_theme theme;
+        th_theme theme = {0};
         uint32_t theme_id;
         th_line_source source = r->pty ? TH_SOURCE_PTY : r->split_output ? TH_SOURCE_STDOUT : TH_SOURCE_MERGED;
         backmux_screen_palette(r->screen, theme.fg_rgb, theme.bg_rgb, (uint8_t(*)[3])theme.palette_rgb);

@@ -130,6 +130,11 @@ printf '%s %s %s\n' "$target" "$version" "$binary" >> "$out/packages.log"
 : > "$out/backmux-$version-$target.tar.xz"
 SHSTUB
 chmod +x "$releasecase/.github/scripts/package_tarball.sh"
+cat >"$releasecase/scripts/build_linux_target.sh" <<'SHSTUB'
+#!/usr/bin/env bash
+set -euo pipefail
+bash .github/scripts/package_tarball.sh "$1" "$2" backmux "$3"
+SHSTUB
 cat >"$releasecase/bin/git" <<'SHSTUB'
 #!/usr/bin/env bash
 set -euo pipefail
