@@ -247,7 +247,7 @@ static void test_budget_ending_mid_line_stops_on_a_line_boundary(void) {
         EXPECT_TRUE("budgeted pass succeeds", backmux_log_filter_fd(fd, &opts, &r) == 0);
         on_boundaries = on_boundaries && r.next_offset % 30 == 0;
         for (size_t k = 0; k < r.line_count; k++) {
-            char want[16];
+            char want[32];
             snprintf(want, sizeof(want), "line %d ", seen++);
             in_order = in_order && strncmp(r.lines[k], want, strlen(want)) == 0 && strlen(r.lines[k]) == 30;
         }
