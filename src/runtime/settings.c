@@ -51,12 +51,13 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
                         const struct backmux_store *system_store,
                         int argc,
                         char **argv,
-                        bool unset) {
+                        bool unset,
+                        const char *scoped_target) {
     if (argc < 2) {
         fputs(set_usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
-    const char *token = argv[0];
+    const char *token = scoped_target ? scoped_target : argv[0];
     char key[32];
     const char *value = NULL;
     const char *eq = strchr(argv[1], '=');

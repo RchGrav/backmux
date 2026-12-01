@@ -194,7 +194,8 @@ int backmux_cmd_rm_action(const struct backmux_invocation *inv, const struct bac
                        const struct backmux_store *system_store, int argc, char **argv, bool force);
 /* A process's settings and the verbs around them (src/runtime/settings.c). */
 int backmux_cmd_set_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
-                        const struct backmux_store *system_store, int argc, char **argv, bool unset);
+                        const struct backmux_store *system_store, int argc, char **argv, bool unset,
+                        const char *scoped_target);
 int backmux_cmd_info_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                          const struct backmux_store *system_store, const char *token, bool json);
 int backmux_cmd_recall_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
