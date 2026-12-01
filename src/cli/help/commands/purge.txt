@@ -1,0 +1,35 @@
+usage: backmux purge [all|lost] [-a|--all] [-s|--system] [-u|--user]
+
+Remove ended records
+
+Collect unprotected ended process records, logs, and recordings.
+The Record Manager keeps separate protection flags for each item.
+Logs, recordings, and brokerless processes start protected. Saved
+process records also start protected. Use backmux manager to change
+protection before running purge.
+
+  -a, --all        include lost processes (from an earlier boot, or whose
+                   process no longer matches); stops nothing and does not
+                   change store selection. Not the same as purge all.
+  -u, --user       select the invoking user's store (the default)
+  -s, --system     select the root-managed store; invoke sudo if needed
+
+LOST PROCESSES
+A lost process is one that is gone with no exit recorded: a restart of the
+machine took it, or its PID now belongs to another process. A plain
+purge keeps lost processes and says how many, because a lost process is one
+you did not end, and its record is what starts it again (backmux recall,
+the launcher, a layout). purge lost collects eligible lost process records.
+purge -a includes both ended and lost processes.
+
+PURGE ALL
+End all unprotected running processes, then collect eligible records,
+logs, and recordings. A running brokerless process becomes eligible
+when you clear its protection. The summary reports processes stopped,
+records removed, and protected process records kept.
+
+The aliases are prune and drop. Use backmux end to stop a process and keep
+its record. Use backmux delete for explicit removal by target.
+
+[agent]
+Tasks: backmux help cleanup

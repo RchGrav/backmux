@@ -1,0 +1,16 @@
+usage: backmux detach [--name <name>] [options] <program> [<args>...]
+
+Start a program, detached
+
+Start a terminal process in the background on a pseudoterminal (PTY).
+Use backmux attach <name> for interactive access, or peek, send, and wait
+for scripted inspection and control.
+
+Options include --name, -e <key>=<value>, --env-file, --size <cols> <rows>,
+and --rm.
+Equivalent launch: backmux run -dt. See backmux help launch for options.
+
+This launch command starts a new process. To detach an existing active pane,
+press Ctrl-Space ] while attached; its process continues running.
+[agent]
+Tasks: backmux help test, delegate, serve

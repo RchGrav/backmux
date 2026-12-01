@@ -1,0 +1,45 @@
+[agent]
+attach hands this terminal to the process until you detach; an agent's
+shell has no keyboard on it. To see and drive a process: backmux help
+look, drive.
+
+The whole page: backmux help --full attach
+[person]
+usage: backmux attach <target> [--detach-keys <keys>] [--no-stdin]
+
+Attach to a running process
+
+Connect this terminal to a running process's console. Terminal processes
+and pipe-input processes (-i without -t) support attach. console is an alias.
+Use --no-stdin to read output without forwarding terminal or piped input.
+
+TERMINAL PROCESS CONTROLS
+  Ctrl-Space ]     detach the active pane; its process keeps running
+  Ctrl-Space ?     show keyboard shortcuts
+  Ctrl-Space [   select another terminal process to attach as a pane
+
+Ctrl-Space is a prefix: press and release it, then press the next key.
+The prefix has no timeout. Press it twice to send one Ctrl-Space to the
+program. An unrecognized prefix command is discarded.
+
+--detach-keys <keys> changes the detach sequence for this attach. For example,
+--detach-keys ctrl-a,ctrl-d uses Ctrl-A as the prefix and Ctrl-D to detach.
+Two-key sequences retain pane and chat controls under the new prefix.
+A one-key sequence such as ctrl-] detaches immediately; sequences of other
+lengths do not provide pane or chat controls.
+
+Each process has one active attachment. A new attach replaces the previous
+client without stopping the process. A disconnected client releases the console.
+For nested attachments, the detach sequence acts on the innermost attachment
+first; repeating it detaches the enclosing attachment.
+
+PIPE INPUT
+Without an interactive terminal, attach forwards stdin and follows output
+until the process ends. End of stdin does not close the process's input;
+a later attach can send more input. For scripted control, see backmux help
+send, peek, and wait. For interactive controls, see backmux help panes.
+
+EXIT STATUS
+An attach returns 0 on detach. If a process launched by run or create ends
+during attachment, attach returns its recorded exit status when available.
+An attach to an already ended process returns 8.

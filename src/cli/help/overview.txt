@@ -1,0 +1,50 @@
+[inside]
+Agents reach you as {chat}: your chat name (Ctrl-Space c opens chat).
+[all]
+
+LAUNCH PROGRAMS
+  backmux                                 Open your workspace (on a terminal)
+  backmux shell [<shell>]                 The same, naming the shell to run
+  backmux call <program> [<args>]         Start a terminal program, attached
+  backmux detach <program> [<args>]       Start a terminal program, detached
+  backmux server <program> [<args>]       Start a program with no terminal
+  Put --name <name> before <program> to name it; otherwise one is made.
+
+MANAGE PROCESSES
+  backmux list [all]                      List running processes; all: ended too
+  backmux attach <target>                 Attach this terminal to it
+  backmux tail <target>                   Follow its new output
+  backmux info <target>                   Show its state, command, settings
+  backmux end <target>...                 End it: hang-up or SIGTERM, then KILL
+  backmux kill <target>...                End it now: SIGKILL
+  backmux recall <target>                 Start an ended one again, as before
+  backmux purge                           Collect unprotected ended records
+  backmux purge all                       Also stop unprotected processes
+
+AUTOMATE AND MESSAGE
+  backmux peek <target>                   Read its screen: text, JSON, or PNG
+  backmux send <target> <text>...         Type into it; -k <key> sends keys
+  backmux wait <target> [--match <text>]  Wait for text, quiet, or exit
+  backmux msg <target> <text>             Message it; it can reply to you
+  backmux help agents                     Agent command reference
+
+RETAIN PROCESSES
+  backmux save <target>                   Keep its record through purge
+  backmux set <target> <setting>=<value>  Change program, args, working, name
+  backmux unset <target> <setting>        Clear a setting
+  backmux delete <target>                 Remove an ended record, even saved
+  backmux manager                         Browse process records and recordings
+
+<target> is a process name, its ID, or its place on screen (2C): help targets.
+
+TERMINAL CONTROLS  (press Ctrl-Space, release it, then the key)
+  Ctrl-Space ]                            Detach; the process keeps running
+  Ctrl-Space c                            Open chat or move into it; again hides
+  Ctrl-Space ?                            Show the keys (backmux help keys)
+
+HELP AND REFERENCE
+  backmux help <command>                  One command: usage, options, details
+  backmux help all                        Index: commands, guides, agent tasks
+  backmux help install                    Install or update Backmux
+  backmux help panes                      Panes, windows, places, layouts, chat
+  backmux help aliases                    Docker-style commands and options

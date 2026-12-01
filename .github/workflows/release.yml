@@ -1,0 +1,240 @@
+name: Multi-arch Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      value: ${{ steps.version.outputs.value }}
+      base: ${{ steps.version.outputs.base }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Resolve version from Git tag
+        id: version
+        run: bash ./.github/scripts/resolve_version.sh --github-output
+
+  test:
+    name: Test (ubuntu amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the TUIs the screen tests drive
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+      - name: Build static and dynamic
+        run: |
+          make clean
+          make
+          make clean
+          make backmux-dynamic
+      - name: Assert release tests run as non-root
+        run: test "$(id -u)" -ne 0
+      - name: Run test suite
+        run: make test CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror -O2'
+
+  privilege-delegation-test:
+    name: Test privilege delegation (non-root, sudo per-test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the TUIs the screen tests drive
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+      - name: Run root-sensitive suite from a non-root sudoer
+        run: bash scripts/test_root.sh
+
+  build-linux:
+    name: Build Linux (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-amd64-gnu-static
+          - linux-amd64-gnu-dynamic
+          - linux-arm64-gnu-static
+          - linux-arm64-gnu-dynamic
+          - linux-armhf-gnu-static
+          - linux-armhf-gnu-dynamic
+          - linux-amd64-musl-static
+          - linux-arm64-musl-static
+          - linux-armhf-musl-static
+          - linux-mipsel-musl-static
+          - linux-riscv64-musl-static
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install compiler and emulator packages
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          packages=(qemu-user xz-utils)
+          case "$TARGET" in
+            linux-arm64-gnu-*) packages+=(gcc-aarch64-linux-gnu libc6-dev-arm64-cross) ;;
+            linux-armhf-gnu-*) packages+=(gcc-arm-linux-gnueabihf libc6-dev-armhf-cross) ;;
+          esac
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+      - name: Install pinned Zig
+        if: endsWith(matrix.target, '-musl-static')
+        env:
+          ZIG_VERSION: 0.13.0
+        run: |
+          curl -fsSL --retry 4 "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz" -o zig.tar.xz
+          tar -xf zig.tar.xz
+          echo "${PWD}/zig-linux-x86_64-${ZIG_VERSION}" >> "$GITHUB_PATH"
+          rm zig.tar.xz
+
+      - name: Build, run, and package the binary
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE_VERSION: ${{ needs.version.outputs.value }}
+          MAKEFLAGS: -j2
+        run: bash scripts/build_linux_target.sh "$TARGET" "$ARCHIVE_VERSION" dist
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.xz
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+            arch: arm64
+            uname_m: arm64
+          - target: macos-x86_64
+            runner: macos-15-intel
+            arch: x86_64
+            uname_m: x86_64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate runner architecture
+        run: test "$(uname -m)" = "${{ matrix.uname_m }}"
+
+      - name: Run macOS-specific tests
+        env:
+          BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
+        run: bash ./.github/scripts/test_macos_ci.sh
+
+      - name: Build macOS binary
+        run: |
+          make clean
+          make -j2 CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
+          file backmux
+
+      - name: Package tarball
+        run: |
+          command -v xz >/dev/null || brew install xz
+          mkdir -p dist
+          ./.github/scripts/package_tarball.sh "${{ matrix.target }}" "${{ needs.version.outputs.value }}" backmux dist
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.xz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag'
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    needs:
+      - version
+      - test
+      - privilege-delegation-test
+      - build-linux
+      - build-macos
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag matches resolved version
+        run: test "${RELEASE_TAG}" = "${{ needs.version.outputs.tag }}"
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*'
+          path: dist
+          merge-multiple: true
+
+      - name: Prepare installer
+        run: bash ./.github/scripts/prepare_installer.sh "${RELEASE_TAG}" dist
+
+      - name: Prepare release notes
+        run: bash ./.github/scripts/release_notes_from_changelog.sh "${RELEASE_TAG}" dist/RELEASE_NOTES.md
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          archives=(backmux-*.tar.xz)
+          test "${#archives[@]}" -eq 13
+          sha256sum "${archives[@]}" install.sh > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Publish release artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: dist/RELEASE_NOTES.md
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/install.sh
+            dist/backmux-*.tar.xz
+            dist/SHA256SUMS
+
+      - name: Smoke-test GitHub one-line installer
+        run: |
+          install_tmp="$(mktemp -d)"
+          trap 'rm -rf "$install_tmp"' EXIT
+          # Freshly published assets can take a couple of minutes to propagate
+          # through GitHub's CDN; poll instead of failing the release on a 404.
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/install.sh"
+          for i in $(seq 1 30); do
+            if curl -LsSf -o "$install_tmp/install.sh" "$url"; then
+              break
+            fi
+            [ "$i" -lt 30 ] || { echo "install.sh never became downloadable" >&2; exit 1; }
+            sleep 10
+          done
+          BACKMUX_INSTALL_DIR="$install_tmp/bin" BACKMUX_UPDATE_PROFILE=0 sh "$install_tmp/install.sh"
+          installed_version="$("$install_tmp/bin/backmux" --version)"
+          test "$installed_version" = "${RELEASE_TAG}"

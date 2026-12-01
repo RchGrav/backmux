@@ -1,0 +1,20 @@
+usage: backmux swap <target>,<target>
+       backmux swap <target> <target>
+
+Exchange two panes' places
+
+Exchange two panes' places, or send a pane to a free place. A target is a
+place (32C: zone 3, window 2, place C, as the name bars show it; 2C for the
+zone on screen), a process name, or a Backmux ID, each by the
+shortest prefix that is unique; anything that could mean two things is
+refused. A pane sent to a free place makes it its home (see backmux help
+panes).
+
+From inside a pane, swap selects that pane's terminal. Otherwise, exactly one
+terminal must be displaying panes; with several, run swap from the intended
+terminal's pane. Example: backmux swap editor,reviewer
+
+On the screen, Ctrl-Alt-arrows move the active pane and trade places with a
+pane in the way. See backmux help panes.
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

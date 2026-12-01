@@ -1,0 +1,9 @@
+# The Rust workspace beside the C tree. Why Rust for new parts: libth is new
+# code that a later Rust backmux uses as a crate, and the C backmux links it
+# today as a static library through its C header, so it is written once.
+[workspace]
+members = ["crates/libth"]
+resolver = "2"
+
+[profile.release]
+panic = "abort" # a static library linked into a C program must not unwind into it

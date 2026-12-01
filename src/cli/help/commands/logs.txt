@@ -1,0 +1,27 @@
+usage: backmux logs [OPTIONS] <target>
+
+Print a process's output
+
+Print captured bytes, including terminal escape sequences. Docker-style
+nonterminal launches preserve stdout and stderr. Terminal output uses a
+single stream. Backmux decodes output captured by a broker. A launch
+without a broker keeps a log that file tools can read directly.
+
+  -f, --follow          follow new output after printing retained output
+  -n, --tail N          start at the newest N lines
+  -t, --timestamps      add UTC timestamps to recorded output lines
+      --since TIME      include output captured at or after TIME
+      --until TIME      include output captured at or before TIME
+      --view            browse and search output on a terminal
+
+TIME accepts Unix seconds, an RFC 3339 timestamp, a UTC date, or a duration
+before this invocation such as 1h30m. Time filters require capture metadata.
+
+Type in the viewer to search the available output. Press Space to hide
+lines similar to the selected line. Press Ctrl-V then Space to add a
+space to the search. Backspace removes the last search character. Ctrl-R
+clears the search and exclusions. With --view --follow, this includes
+newer output in your next search. Press Ctrl-H for controls or Esc to close.
+Use peek to inspect the rendered screen.
+[agent]
+Tasks: backmux help check

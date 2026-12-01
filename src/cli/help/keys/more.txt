@@ -1,0 +1,42 @@
+
+WITHOUT THE PREFIX
+  Alt-arrows             Select adjacent pane or move the view at an edge
+  Alt-Shift-arrows       Move the view a whole zone
+  Ctrl-Alt-arrows        Move the pane one place; a pane in the way trades
+  Ctrl-Alt-Shift-arrows  Move the pane a whole zone
+  A locked pane's program gets all of these (Ctrl-Space \). Navigate
+  mode does the same through the prefix.
+
+THE LAUNCHER (Ctrl-Space [)
+  Tab, Left/Right  Step through Terminals, Consoles, Ended
+  Up/Down          Select
+  Enter            Attach the terminal, view the console, or start the
+                   ended process again, and close
+  Click            The same on the entry clicked; the launcher stays up
+  Esc              Close
+
+THE LAYOUTS LIST (Ctrl-Space l)
+  Enter           Load the selected layout
+  s               Save over the loaded layout
+  n               Save as a new name
+  d               Make it the default
+  Esc             Close
+
+CHAT (Ctrl-Space c)
+  Tab             Pick the recipient; type to filter
+  Enter           Send
+  Ctrl-J          New line
+  Ctrl-S          Toggle Assist: ask the agent about the app on screen
+  Up/Down         Scroll; PageUp/PageDown by a page
+  Esc             Hide chat
+
+RENAMING (Ctrl-Space n, or click the name on a name bar)
+  Enter           Rename
+  Esc             Keep the name
+
+MOUSE
+  Click a pane            Focus it
+  Click a bar item        Act on it (the counters open the launcher)
+  Drag chat's title bar   Move chat; its lower-right corner resizes it
+
+Next: backmux help panes (what panes, windows and places are).

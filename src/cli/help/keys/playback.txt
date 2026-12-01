@@ -1,0 +1,12 @@
+Playback
+  Left Right  Exponential steps
+  , .         Hyperbolic steps
+  Up          Increase speed 10%
+  Down        Decrease speed 10%
+  Space       Pause
+  Home        Pause at the start of the recording
+  End         Go to the end of the recording
+  Drag ●      Seek and pause
+  /           Toggle large timecode
+  ?           Show playback controls
+  Esc q       Return to the live pane

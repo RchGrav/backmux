@@ -1,0 +1,156 @@
+#include "backmux/config.h"
+#include "backmux/core.h"
+#include "backmux/term.h"
+
+/* The person's terminal, while a backmux client has it: the input mode it is
+ * put in and handed back from, and the signals that must not leave it in that
+ * mode. One copy, so the attach client and the log follower restore a
+ * terminal the same way. */
+
+int backmux_term_input_enter(int fd, enum backmux_term_input_mode mode, struct backmux_term_saved *saved) {
+    memset(saved, 0, sizeof(*saved));
+    if (mode == BACKMUX_TERM_INPUT_AS_IS || !isatty(fd) || tcgetattr(fd, &saved->t) != 0) return 0;
+    struct termios t = saved->t;
+    if (mode == BACKMUX_TERM_INPUT_RAW) {
+        cfmakeraw(&t);
+    } else {
+        /* Key by key, for a client that reads keys itself (detach keys,
+         * Ctrl-C) but leaves output as it was: no line buffering, no echo, no
+         * signals from keys, and no Ctrl-S/Ctrl-Q flow control. Output processing stays, so "\n" still starts a
+         * new line. */
+        t.c_lflag &= (tcflag_t) ~(ICANON | ECHO | ISIG | IEXTEN);
+        t.c_iflag &= (tcflag_t) ~(IXON | ICRNL);
+        t.c_cc[VMIN] = 1;
+        t.c_cc[VTIME] = 0;
+    }
+    if (tcsetattr(fd, TCSAFLUSH, &t) != 0) return -1;
+    saved->saved = true;
+    saved->fd = fd;
+    return 0;
+}
+
+void backmux_term_input_restore(struct backmux_term_saved *saved) {
+    if (!saved->saved) return;
+    (void)tcsetattr(saved->fd, TCSAFLUSH, &saved->t);
+    saved->saved = false;
+}
+
+/* ---- signals that must not leave the terminal behind ---------------------- */
+
+static volatile sig_atomic_t g_resized = 0;
+static volatile sig_atomic_t g_stop_sig = 0;
+static volatile sig_atomic_t g_interrupted = 0;
+
+static void on_winch(int signo) {
+    (void)signo;
+    g_resized = 1;
+}
+
+/* SIGTERM or SIGHUP: leave the loop, give the terminal back as it was, then
+ * die of the signal as the default action would have. */
+static void on_stop(int signo) {
+    g_stop_sig = signo;
+}
+
+static void on_interrupt(int signo) {
+    (void)signo;
+    g_interrupted = 1;
+}
+
+static bool install(int sig, void (*fn)(int), struct sigaction *old) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = fn;
+    sigemptyset(&sa.sa_mask); /* no SA_RESTART: poll and read see EINTR */
+    return sigaction(sig, &sa, old) == 0;
+}
+
+void backmux_term_signals_install(struct backmux_term_signals *s, bool want_interrupt) {
+    memset(s, 0, sizeof(*s));
+    g_resized = 1; /* the first pass reports the starting size */
+    g_stop_sig = 0;
+    g_interrupted = 0;
+    s->have_winch = install(SIGWINCH, on_winch, &s->old_winch);
+    s->have_pipe = install(SIGPIPE, SIG_IGN, &s->old_pipe);
+    s->have_term = install(SIGTERM, on_stop, &s->old_term);
+    s->have_hup = install(SIGHUP, on_stop, &s->old_hup);
+    /* A signal the caller ignores (nohup) stays ignored. */
+    if (s->have_term && s->old_term.sa_handler == SIG_IGN) sigaction(SIGTERM, &s->old_term, NULL);
+    if (s->have_hup && s->old_hup.sa_handler == SIG_IGN) sigaction(SIGHUP, &s->old_hup, NULL);
+    if (want_interrupt) s->have_int = install(SIGINT, on_interrupt, &s->old_int);
+}
+
+bool backmux_term_take_resized(void) {
+    if (!g_resized) return false;
+    g_resized = 0;
+    return true;
+}
+
+int backmux_term_stop_signal(void) {
+    return g_stop_sig;
+}
+
+bool backmux_term_take_interrupt(void) {
+    if (!g_interrupted) return false;
+    g_interrupted = 0;
+    return true;
+}
+
+void backmux_term_signals_restore(struct backmux_term_signals *s) {
+    if (s->have_winch) sigaction(SIGWINCH, &s->old_winch, NULL);
+    if (s->have_pipe) sigaction(SIGPIPE, &s->old_pipe, NULL);
+    if (s->have_term) sigaction(SIGTERM, &s->old_term, NULL);
+    if (s->have_hup) sigaction(SIGHUP, &s->old_hup, NULL);
+    if (s->have_int) sigaction(SIGINT, &s->old_int, NULL);
+    memset(s, 0, sizeof(*s));
+}
+
+void backmux_term_reraise_stop(void) {
+    int sig = g_stop_sig;
+    if (!sig) return;
+    /* The terminal is restored; now end as the signal meant us to. */
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+int backmux_term_size(struct winsize *ws) {
+    memset(ws, 0, sizeof(*ws));
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, ws) == 0 && ws->ws_row > 0 && ws->ws_col > 0) return 0;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, ws) == 0 && ws->ws_row > 0 && ws->ws_col > 0) return 0;
+    return -1;
+}
+
+/* Where the person's cursor is (1-based), asked of their terminal (DSR 6):
+ * 0 when it does not answer within a moment. Keys typed meanwhile are
+ * dropped with the answer - it takes a few milliseconds. */
+void backmux_term_ask_cursor(unsigned short *row, unsigned short *col) {
+    *row = *col = 0;
+    struct backmux_term_saved saved;
+    memset(&saved, 0, sizeof(saved));
+    if (backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_RAW, &saved) != 0 || !saved.saved) return;
+    if (backmux_write_all(STDOUT_FILENO, "\033[6n", 4) == 0) {
+        char buf[64];
+        size_t n = 0;
+        int64_t waited = 0;
+        while (n < sizeof(buf) - 1 && waited < 300) {
+            struct pollfd p = {.fd = STDIN_FILENO, .events = POLLIN};
+            if (poll(&p, 1, 50) <= 0) {
+                waited += 50;
+                continue;
+            }
+            ssize_t k = read(STDIN_FILENO, buf + n, sizeof(buf) - 1 - n);
+            if (k <= 0) break;
+            n += (size_t)k;
+            buf[n] = '\0';
+            if (memchr(buf, 'R', n)) break;
+        }
+        buf[n] = '\0';
+        const char *esc = strstr(buf, "\033[");
+        unsigned r = 0, c = 0;
+        if (esc && sscanf(esc + 2, "%u;%uR", &r, &c) == 2 && r > 0 && c > 0 && r < 10000 && c < 10000) {
+            *row = (unsigned short)r;
+            *col = (unsigned short)c;
+        }
+    }
+    backmux_term_input_restore(&saved);
+}

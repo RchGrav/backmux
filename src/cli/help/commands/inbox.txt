@@ -1,0 +1,34 @@
+usage: backmux inbox [<name>] [--wait | --monitor] [--timeout <ms>]
+
+Read replies sent to you
+
+Read replies for a sender outside Backmux. Its first backmux msg creates an
+inbox and prints the generated name. With no NAME, use the current harness's
+inbox; an explicit name reads that inbox from another terminal or harness.
+
+  (no options)     print all retained messages, oldest first; mark them read
+  --wait           print the first unread message and return; wait if empty
+  --monitor        print unread messages, then follow new ones until stopped
+                   (equivalent to backmux monitor)
+  --timeout <ms>   bound --wait or --monitor in milliseconds
+                   (0 = no limit, the default)
+  -h, --help       show this page
+
+Each message prints as [HH:MM from NAME] TEXT; text can span multiple lines.
+All readers share the inbox's unread position. Reading history marks it
+read too, so a later --wait waits for a new message.
+
+The default inbox is associated with the invoking harness when identified,
+otherwise with the user account. A different harness may have a different
+name; use the printed inbox name when reading from another harness.
+Names expire after an hour without use.
+Messages expire one hour after delivery, even if the inbox stays active.
+
+Inside a process, messages arrive as program input; there is no
+automatic outside inbox to read. Use backmux msg --received for that process's
+delivery history. An explicit outside inbox <name> can still be read.
+
+Exit status: 0 read successfully, 5 no such inbox, 7 timed out,
+8 inbox expired while waiting. See backmux help messaging for a workflow.
+[agent]
+Tasks: backmux help replies

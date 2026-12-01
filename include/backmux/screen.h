@@ -1,0 +1,184 @@
+#pragma once
+#ifndef BACKMUX_SCREEN_H
+#define BACKMUX_SCREEN_H
+
+#include "backmux/config.h"
+
+/* The screen layer: a headless terminal (vendored libvterm) that a PTY process's
+ * broker feeds every output byte into, plus the snapshot format every viewer
+ * of that screen reads. Depends on core only.
+ *
+ * A snapshot is plain data: grid size, cursor, terminal modes, and one cell
+ * per column with its characters, resolved 24-bit colors, and attributes. It
+ * serializes to a small self-describing binary blob ("HSNAP1") that travels
+ * over the console socket and is written beside the log when the process ends. */
+
+#define BACKMUX_CELL_CHARS 3 /* base character plus up to two combining marks */
+
+#define BACKMUX_ATTR_BOLD 0x01u
+#define BACKMUX_ATTR_ITALIC 0x02u
+#define BACKMUX_ATTR_UNDERLINE 0x04u
+#define BACKMUX_ATTR_REVERSE 0x08u
+#define BACKMUX_ATTR_STRIKE 0x10u
+#define BACKMUX_ATTR_BLINK 0x20u
+#define BACKMUX_ATTR_CONCEAL 0x40u
+#define BACKMUX_ATTR_DIM 0x80u /* SGR 2 faint */
+
+#define BACKMUX_CELL_FG_DEFAULT 0x01u
+#define BACKMUX_CELL_BG_DEFAULT 0x02u
+/* The color was chosen from the 256-color palette (its index is in fg_idx /
+ * bg_idx). Known only for a live screen: HSNAP1 carries resolved RGB, so a
+ * parsed snapshot never has these. A display that repaints the cell on a
+ * person's terminal uses the index, and so that terminal's own palette. */
+#define BACKMUX_CELL_FG_INDEXED 0x04u
+#define BACKMUX_CELL_BG_INDEXED 0x08u
+
+struct backmux_cell {
+    uint32_t ch[BACKMUX_CELL_CHARS]; /* ch[0] == 0: blank */
+    uint8_t width;                /* 1, 2 (wide), or 0 (right half of a wide char) */
+    uint8_t attrs;                /* BACKMUX_ATTR_* */
+    uint8_t flags;                /* BACKMUX_CELL_* */
+    uint8_t fg[3], bg[3];         /* resolved RGB, reverse NOT applied */
+    uint8_t fg_idx, bg_idx;       /* palette index, with BACKMUX_CELL_*_INDEXED */
+};
+
+enum backmux_mouse_mode { BACKMUX_MOUSE_NONE = 0, BACKMUX_MOUSE_CLICK, BACKMUX_MOUSE_DRAG, BACKMUX_MOUSE_MOVE };
+
+struct backmux_screen_modes {
+    bool cursor_visible;
+    bool alt_screen;
+    bool app_cursor_keys; /* DECCKM: arrows send ESC O x */
+    bool app_keypad;      /* DECKPAM */
+    bool bracketed_paste; /* mode 2004 */
+    bool focus_report;    /* mode 1004 */
+    uint8_t mouse;        /* enum backmux_mouse_mode */
+    bool mouse_sgr;       /* mode 1006 */
+};
+
+/* Broker-side facts about the process that travel with a snapshot. */
+struct backmux_screen_meta {
+    uint64_t output_seq;  /* total PTY output bytes seen so far */
+    uint32_t idle_ms;     /* milliseconds since the last output byte */
+    bool running;
+    bool has_exit_code;
+    int32_t exit_code;
+    bool has_mouse;       /* the last injected mouse event, for the reticle */
+    uint16_t mouse_row, mouse_col;
+    bool size_by_agent;   /* the current size was set by backmux resize */
+};
+
+struct backmux_snapshot {
+    uint16_t rows, cols;
+    uint16_t cursor_row, cursor_col;
+    struct backmux_screen_modes modes;
+    struct backmux_screen_meta meta;
+    char title[256];
+    struct backmux_cell *cells; /* rows * cols, row-major */
+};
+
+struct backmux_screen;
+
+struct backmux_screen *backmux_screen_new(int rows, int cols);
+void backmux_screen_free(struct backmux_screen *s);
+void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n);
+void backmux_screen_resize(struct backmux_screen *s, int rows, int cols);
+void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols);
+/* Whether row continues the row above: text that ran past the right edge
+ * and wrapped, rather than a line of its own. */
+bool backmux_screen_row_continues(const struct backmux_screen *s, int row);
+/* For a recorder that follows the primary screen line by line (libth
+ * Appendix A): pushline gets the top row's last content as it scrolls off;
+ * moverows says whole rows moved (count rows from src_top to dest_top). Both
+ * come while bytes are fed, in the order they happen. */
+struct backmux_screen_hooks {
+    void (*pushline)(void *ctx, int cols, const struct backmux_cell *cells);
+    void (*moverows)(void *ctx, int dest_top, int src_top, int count);
+};
+void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx);
+void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]);
+void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *out);
+
+/* Bytes the terminal wants written to the PTY: replies to the program's
+ * queries (cursor position, device attributes) and encoded input from the
+ * send helpers below. Returns the count moved into buf. */
+size_t backmux_screen_take_output(struct backmux_screen *s, char *buf, size_t cap);
+/* Drop pending output (query replies a real attached terminal will answer). */
+void backmux_screen_discard_output(struct backmux_screen *s);
+
+/* Input encoding, honoring the program's current modes (application cursor
+ * keys, bracketed paste, mouse protocol). The bytes land in the output buffer.
+ * backmux_screen_send_key: a tmux-style key name such as "Enter", "Up", "F5",
+ * "C-c", "M-x", "S-Tab", "C-Left"; returns -1 for an unknown name.
+ * backmux_screen_send_mouse: action is "press", "release", "click" (press then
+ * release), "move", "drag", "scroll-up" or "scroll-down"; button 1-3; row and
+ * col zero-indexed. Returns 1 if the program has mouse reporting off (nothing
+ * was encoded), 2 if the program's legacy encoding could not express the
+ * position (clamped to cell 222), 0 on success, -1 on a bad action. */
+int backmux_screen_send_key(struct backmux_screen *s, const char *name);
+void backmux_screen_send_paste(struct backmux_screen *s, const char *text, size_t n);
+int backmux_screen_send_mouse(struct backmux_screen *s, const char *action, int button, int row, int col);
+
+/* One mouse event from a terminal a person is using, passed on to the
+ * program: encoded in the program's own protocol, and only as far as its
+ * mouse mode asks (a program with reporting off receives nothing). button is
+ * 1-3; mods is BACKMUX_MOD_* bits; row and col are zero-indexed and clamped. */
+enum backmux_mouse_event { BACKMUX_MOUSE_PRESS, BACKMUX_MOUSE_RELEASE, BACKMUX_MOUSE_MOTION, BACKMUX_MOUSE_WHEEL_UP, BACKMUX_MOUSE_WHEEL_DOWN };
+#define BACKMUX_MOD_SHIFT 0x01
+#define BACKMUX_MOD_ALT 0x02
+#define BACKMUX_MOD_CTRL 0x04
+void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_event ev, int button, int row, int col, int mods);
+
+/* What a display mirroring this screen also needs: the window title, the
+ * cursor style the program chose (a DECSCUSR number 1-6, or 0 if it never
+ * chose one), and how many times it rang the bell since the last call. */
+const char *backmux_screen_title(const struct backmux_screen *s);
+int backmux_screen_cursor_style(const struct backmux_screen *s);
+unsigned backmux_screen_take_bells(struct backmux_screen *s);
+/* Columns a character takes on a terminal: 0 (combining), 1, or 2. */
+int backmux_char_width(uint32_t cp);
+
+/* Snapshot the current screen (allocates cells; free with backmux_snapshot_free). */
+int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out);
+void backmux_snapshot_free(struct backmux_snapshot *snap);
+
+/* HSNAP1 encoding. serialize allocates *out (free()); parse fills snap and
+ * returns -1 (errno EINVAL) on a malformed or truncated blob. */
+int backmux_snapshot_serialize(const struct backmux_snapshot *snap, unsigned char **out, size_t *out_len);
+int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_snapshot *snap);
+
+/* The visible screen as plain UTF-8, one line per row (trailing blanks
+ * trimmed; wide-character right halves skipped). With ruler, a two-line
+ * column ruler is printed first and each row is prefixed with its number. */
+int backmux_snapshot_write_text(const struct backmux_snapshot *snap, FILE *f, bool ruler);
+/* Escape sequences that repaint a terminal of the same size to this screen:
+ * clear, every cell with its colors and attributes, the program's input modes,
+ * and the cursor. Appends to *buf (realloc'd); returns -1 on allocation failure. */
+int backmux_snapshot_repaint(const struct backmux_snapshot *snap, char **buf, size_t *len, size_t *cap);
+/* One row as it looked: text with colors and styles, trailing blanks
+ * dropped, ending in a reset; no cursor movement. */
+int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char **buf, size_t *len, size_t *cap);
+/* One row's plain text into out (NUL-terminated, truncated to n). */
+void backmux_snapshot_row_text(const struct backmux_snapshot *snap, int row, char *out, size_t n);
+
+/* PNG rendering (src/screen/render.c). Cells are 8x16 pixels times scale,
+ * drawn with an embedded GNU Unifont subset; box drawing, blocks, shades and
+ * Braille are drawn procedurally. The ruler adds labeled column/row margins
+ * with the cursor's column and row marked in red; the cursor ring circles the
+ * cursor cell; the mouse marker shows the last injected mouse event; the
+ * footer, one blank cell row below the viewport, spells out the cursor
+ * position and grid size. */
+struct backmux_render_options {
+    bool ruler;        /* default true */
+    bool cursor_ring;  /* default false */
+    bool mouse_marker; /* default true (drawn only if a mouse event happened) */
+    bool footer;       /* default true: "CURSOR: col C, row R   SIZE: COLSxROWS" */
+    uint8_t cursor_shape; /* 0 block, 1 underline, 2 bar */
+    int scale;         /* 1-4; 0 (default) = 2 up to 100 columns, else 1 */
+};
+void backmux_render_options_init(struct backmux_render_options *o);
+int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct backmux_render_options *o, FILE *f);
+
+/* UTF-8 encode one codepoint; returns bytes written (1-4), 0 if n too small. */
+size_t backmux_utf8_encode(uint32_t cp, char *out, size_t n);
+
+#endif /* BACKMUX_SCREEN_H */

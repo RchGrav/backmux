@@ -1,0 +1,45 @@
+[agent inside]
+backmux agent help (inside Backmux)
+Your Agent ID: {name} ({name_raw})
+Direct parent: {parent}
+Report back: backmux msg {parent_raw} "..."
+Last message from {last_from} at {last_at}
+Reply: backmux msg {last_from_raw} "..."
+[agent outside]
+backmux agent help (outside Backmux)
+Your inbox: {inbox} ({inbox_raw})
+[person]
+backmux help agents - Agent command reference
+[all]
+
+Debugging TUI
+  look      Inspect a live screen      backmux peek editor --json
+  drive     Send keys                  backmux send editor -k Enter
+            Wait for text              backmux wait editor --match 'Ready'
+  test      Start a terminal app       backmux detach --name editor ./editor
+  assist    Help with a shared terminal
+
+Orchestrating Agents
+  delegate  Launch a subagent          backmux detach --name reviewer codex
+  reply     Assign work                backmux msg reviewer "Review main.c"
+            Check a subagent's screen  backmux peek reviewer
+[inside]
+Inside Backmux, replies reach your harness. See backmux msg --received.
+[outside]
+Outside Backmux, your first message creates an inbox. Run backmux monitor
+as a background command in your harness and wait for new output.
+  replies   Wait for one unread reply  backmux inbox --wait
+[all]
+
+Process Management (Background Processes)
+  job       Start a background job     backmux run -d --name checks make test
+            Get its exit status        backmux wait checks
+  serve     Start a service            backmux server --name api ./server
+  check     Read recent output         backmux logs checks --tail 30
+  cleanup   Stop a process             backmux stop checks
+
+  backmux help all          List all commands and help topics
+  backmux help install      Install or update Backmux
+  backmux help <topic>      Open a task or command reference
+[agent inside]
+Next: backmux help {next}

@@ -1,0 +1,50 @@
+usage: backmux manager [list | show <target> | <operation> <target> ...]
+
+Manage sessions and recordings
+
+List process records, logs, and recordings in the user store. Root with
+no invoking user uses the system store. Root can select it with --system.
+Use --json with list, show, or runs for structured output. The show JSON
+reports inventory and flags.
+
+  list                                  List sessions and protection
+  show <target>                         Show retained launch details
+  save <target>                         Save the process for reuse
+  unsave <target>                       Remove saved status
+  set <target> <setting>=<value>         Edit a retained launch setting
+  unset <target> <setting>              Clear a retained launch setting
+  relaunch <target> [<source>]           Relaunch from the process record
+  protect <target> session|log|recording  Protect one item from purge
+  unprotect <target> session|log|recording
+                                        Let purge remove one item
+  runs <target>                         List numbered runs
+  play <target> [<run>]                  Open recording playback
+  export <target> archive|log <path>      Copy a recording or raw log
+  export <target> html|video <path> [<run> [<from-seconds> <to-seconds>]]
+                                        Export standalone HTML or MP4
+
+Logs, recordings, and brokerless processes are protected by default.
+Keep means purge preserves the item. Purge allowed means backmux purge
+can remove it after the process ends. Backmux purge all can also stop a
+running process marked Purge allowed. Change process, log, and recording
+protection independently with p, l, and t in the manager.
+
+For example, use backmux manager runs editor to list captured runs. Use
+backmux manager export editor archive editor.thst to copy the recording.
+
+Run backmux manager in a terminal, or press Ctrl-Space m in the workspace.
+Select a session to see how many runs it has. Enter opens the latest run
+paused. Press Space to play and [ or ] to switch runs. Press x in playback
+and enter html or video followed by a path to export the selected run.
+
+To set a fixed home directory, use backmux manager set <target> home=<dir>.
+Use backmux manager unset <target> home to take the home directory from
+the selected pane at the next launch. CLI relaunch accepts a source pane
+or process. Without a source pane, it uses the caller's home directory.
+
+HTML includes a standalone player and marks the section you can copy into
+another page. Video needs FFmpeg with the libx264 encoder. Specify a run
+number to export an earlier run and elapsed seconds to export a clip.
+An archive export includes all runs.
+
+See backmux help set, backmux help save, and backmux help purge.

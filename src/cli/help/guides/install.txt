@@ -1,0 +1,17 @@
+backmux help install - Install or update Backmux
+
+Run this in a shell on Linux or macOS. On Windows, use a WSL shell.
+On Linux with GNU tar, install xz if it is missing.
+
+  curl -fsSL \
+    https://github.com/RchGrav/backmux/releases/latest/download/install.sh \
+    | sh
+
+The installer chooses an archive for your platform and verifies its checksum.
+Follow the printed PATH instructions if your shell cannot find backmux.
+
+  backmux --version                     Check the installed version
+  backmux help all                      List commands and help topics
+
+For pinned versions, custom directories, uninstalling, and source builds, see
+https://github.com/RchGrav/backmux/blob/main/docs/install.md

@@ -1,0 +1,51 @@
+backmux help all - Command and topic index
+
+COMMANDS  backmux help <command>
+
+LAUNCH                                    WATCH
+  shell    Start your shell, panes, chat    list     List processes
+  call     Start a program, attached        ps       List managed processes
+  detach   Start a program, detached        info     Show a process's details
+  server   Start a program, no terminal     inspect  Inspect managed processes
+  run      Run a managed host program       logs     Print a process's output
+  create   Create a managed process record  top      Show a managed process tree
+  start    Start a retained process         stats    Show process resource use
+  restart  Restart a managed process        ports    Show listening ports
+DRIVE                                       tail     Follow new output
+  attach   Attach to a running process      exec     Execute in a managed shell
+  peek     Read a process's screen        STOP AND REMOVE
+  send     Send text, keys, mouse input
+  wait     Wait for text, quiet, or exit    end      End: HUP or TERM, then KILL
+  resize   Change a terminal's size         stop     Stop a managed process
+                                            kill     Signal a managed process
+MESSAGE                                     purge    Remove ended records
+  msg      Message a process or person      delete   Remove a record, even saved
+  inbox    Read replies sent to you         rm       Docker-style removal
+  monitor  Follow replies as they come    RETENTION AND SETTINGS
+                                            recall   Restart an ended process
+PANES                                       save     Save a process for reuse
+  swap     Exchange two panes' places       rename   Rename a process
+  layout   Save and load pane layouts       set      Change a process setting
+  manager  Manage sessions and recordings   unset    Clear a process setting
+HELP                                        config   Change your defaults
+  help     Show help on a topic
+
+GUIDES  backmux help <guide>
+  install    Install or update Backmux
+  panes      Panes, windows, places, views, layouts, chat
+  keys       Every key in an attached terminal
+  tui        Inspect and control a terminal app
+  share      Work with an agent on an app
+  messaging  Send messages from outside backmux
+  service    Background services and jobs
+  launch     Launch modes and options
+  targets    Names, IDs, places, prefixes
+  system     Your store and the root-managed store
+  scripting  Output, timeouts, exit codes
+  aliases    Docker-style commands and options
+  features   A closer look at what backmux does
+  examples   Worked examples
+
+AGENT WORKFLOWS  backmux help agents
+  assist  look  drive  reply  replies  test
+  serve  job  delegate  check  cleanup

@@ -1,0 +1,11 @@
+usage: backmux ports <target>
+
+Show listening ports
+
+List network socket endpoints observed for the target's process group,
+one per line, such as 127.0.0.1:8080/tcp. This reports TCP listeners and
+unconnected bound UDP endpoints; it does not publish or forward ports.
+
+Available on Linux. On macOS, the command produces no endpoint listing.
+[agent]
+Tasks: backmux help check

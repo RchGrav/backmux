@@ -1,0 +1,84 @@
+[agent]
+Panes, windows and keys are a person's view of backmux; an agent works
+through commands instead. Its tasks: backmux help.
+The whole page: backmux help --full panes
+[person]
+backmux help panes - panes, windows, places, views and layouts
+
+A pane shows one attached terminal process; the process runs on whether
+or not a pane shows it. backmux shell starts with panes: a cleared screen,
+your shell in it, chat open, the bar along the bottom. From any attach,
+Ctrl-Space Enter adds a new terminal and Ctrl-Space [ attaches another
+process. Every key is in backmux help keys.
+
+THE MAP AND ITS PLACES
+Panes live on one map. A window is four places: A (top left), B (top
+right), C (bottom left) and D (bottom right). Nine windows make a zone, and
+nine zones make the map. A place's address is its zone, window and letter:
+32C. The name bars show it, and it names its process for every command:
+backmux peek 32C (2C means window 2 of the zone on screen).
+
+Each pane has one home place. It also takes the free places to its right
+and below it, so a pane alone fills the screen, two side by side are each
+the full height, and four make quarters. Taller is preferred to wider. The
+screen shows four places at a time and moves by one place, which is half a
+window: Alt-arrows past the screen's edge slide it, smoothly unless
+backmux config set slide off. A pane that reaches in from the next window
+stays in sight, fitted to the room there.
+
+MOVING PANES AND THE VIEW
+Ctrl-Alt-arrows move the active pane one place; a pane in the way trades
+homes with it. With a layout saved or loaded, a pane that was only passed
+over goes back to its place. Alt-Shift-arrows move the view a whole zone,
+onto empty ground too: Ctrl-Space Enter there starts that zone. With Ctrl
+as well, the pane goes along. Navigate mode (Ctrl-Space, then an arrow)
+does the same with plain arrows, for terminals that do not send those keys:
+its arrows go from pane to pane, and Space switches them to moving the pane.
+
+THE BASE AND ITS VIEWS
+Where panes really are is the base layout. Attach, split, swap, move and a
+pane leaving change it. A new or attached pane takes the closest place to
+the active pane that is not directly left, right, above or below a pane
+(diagonal is fine), and you are moved to it. A split puts the new pane to
+the right of the active one, or below it. The bar's V means a pane that
+cannot have all four quadrants grows taller; a click makes it H, wider.
+The screen shows the base through a view: by name, spread one to a window,
+or packed four to a window. A view never changes the base; turning it off
+shows the base as it was. Swapping works in any view, moving only in the
+base. Layout changes never stop a process.
+
+LAYOUTS
+backmux shell opens with one layout: the screen as you last saved it.
+Ctrl-Space s saves it, and nothing has to be named: what you see is what
+you start with next time. A * on the bar means the screen has changed
+since. Ctrl-Space S also keeps the screen under a name, in
+~/.config/backmux/layouts/<name>, as plain text, and Ctrl-Space l lists
+those to load one. Loading attaches or relaunches each saved process and
+starts a new process for each inline recipe. Panes outside the layout
+detach and keep running. See backmux help layout.
+
+THE LAUNCHER, NAME BARS AND THE BAR
+The launcher (Ctrl-Space [, or a counter on the bar) lists running
+terminals, consoles (servers and pipe-input processes, opened in a viewer
+pane that leaves no record) and ended processes, to attach, view or start
+again. With Info on, each pane's name bar shows its place and state, its
+name (click it to rename), and what it runs with its CPU and memory. The
+bar shows the counters, your chat name, Info, the grid and its windows,
+the view toggles, Zoom, Lock, Slide, ?, the machine's load and the clock;
+on a narrow terminal items shorten, then the least useful go.
+
+PROCESS RETENTION, LOCK, AND DETACH
+Ctrl-Space n renames the active process. Ctrl-Space ; saves the active
+process for reuse. Use layout save to retain the arrangement. A locked
+pane passes Alt-arrows to its program; prefix keys still work. Ctrl-Space ]
+detaches the active pane and leaves its process running; detaching the
+last pane returns to your shell. backmux attach <target> reconnects; end
+and kill stop processes.
+
+CHAT
+Chat lists agent harnesses only (claude, codex, gemini, ...). Ctrl-Space c
+opens it or moves the keyboard into it (again: hides it); there, Tab picks
+the recipient, Enter sends, Ctrl-S ticks Assist, Esc hides it. Drag its
+title bar to move it. backmux help share brings an agent into your app.
+
+See backmux help keys, layout, swap, attach, shell, and config.

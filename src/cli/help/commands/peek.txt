@@ -1,0 +1,37 @@
+usage: backmux peek <target> [--json] [--ruler] [--last-alt]
+                 [--image <file> [--no-ruler] [--cursor-ring] [--scale <n>]
+                               [--no-footer] [--no-mouse-marker] [--text]]
+
+Read a process's screen
+
+Read the visible screen as plain text, one line per row. Terminal processes
+and pipe-input processes (-i without -t) have a screen model; server
+processes (backmux server) do not. An ended process can retain its final screen.
+
+  --ruler          include zero-based column and row coordinates
+  --json           print screen text with cursor position, terminal modes,
+                   title, output counter, and idle time
+  --last-alt       read the saved alternate-screen frame from before the
+                   program returned to the primary screen
+
+IMAGE OPTIONS
+  --image <file>   write a color PNG with a coordinate ruler; the
+                   cursor's row and column are marked in red
+                   (-o <file> is equivalent; - writes the PNG to stdout)
+  --no-ruler       omit the coordinate ruler
+  --cursor-ring    draw a ring around the cursor
+  --scale <n>      scale the image by 1-4; default 2 up to 100 columns,
+                   otherwise 1
+  --no-footer      omit the cursor-position and size footer
+  --no-mouse-marker
+                   omit the marker for the last mouse event
+  --text           print screen text in addition to writing the image
+
+After sending input, use wait or send --wait before inspecting the screen
+when the program needs time to redraw. A quiet screen does not mean the program
+is right.
+[person]
+See backmux help tui for a complete workflow.
+[all]
+[agent]
+Tasks: backmux help look, assist

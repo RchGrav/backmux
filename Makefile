@@ -1,0 +1,207 @@
+CC ?= cc
+CARGO ?= cargo
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+CPPFLAGS ?=
+EXTRA_CPPFLAGS ?=
+CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -O2
+LDFLAGS ?=
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+STATIC_LDFLAGS ?=
+else
+STATIC_LDFLAGS ?= -static
+endif
+TEST_LDFLAGS ?=
+VERSION_BASE ?= $(shell bash .github/scripts/resolve_version.sh --base 2>/dev/null || printf dev)
+VERSION ?= $(shell if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git describe --tags --exact-match --dirty 2>/dev/null || printf '%s-%s%s\n' "$(VERSION_BASE)" "$$(git rev-parse --short HEAD)" "$$(git diff --quiet 2>/dev/null || echo -dirty)"; else printf '%s\n' "$(VERSION_BASE)"; fi)
+VERSION_CPPFLAG := -DBACKMUX_BUILD_VERSION=\"$(VERSION)\"
+
+TH_TARGET_DIR := target
+ifeq ($(RELEASE_SIZE),1)
+TH_TARGET_DIR := target/release-size
+override CFLAGS += -Oz -ffunction-sections -fdata-sections
+ifneq ($(UNAME_S),Darwin)
+override LDFLAGS += -s
+endif
+export CARGO_PROFILE_RELEASE_OPT_LEVEL := z
+export CARGO_PROFILE_RELEASE_LTO := fat
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS := 1
+endif
+
+# Every translation unit. wildcard is portable in GNU make; one glob per layer
+# directory (GNU make has no portable recursive **). main.c sits directly
+# under src/; the layers live in src/<layer>/.
+SRCS := $(wildcard src/*.c) \
+        $(wildcard src/core/*.c) \
+        $(wildcard src/platform/*.c) \
+        $(wildcard src/store/*.c) \
+        $(wildcard src/term/*.c) \
+        $(wildcard src/console/*.c) \
+        $(wildcard src/access/*.c) \
+        $(wildcard src/runtime/*.c) \
+        $(wildcard src/screen/*.c) \
+        $(wildcard src/viewer/*.c) \
+        $(wildcard src/cli/*.c)
+
+# Vendored libvterm (third_party/libvterm, MIT): built with its own flags so the
+# project's warning set (and CI's -Werror) applies to Backmux's code only, while
+# optimization and sanitizer flags still carry over.
+VTERM_SRCS := $(wildcard third_party/libvterm/src/*.c)
+VTERM_CFLAGS := $(filter-out -Werror -Wall -Wextra -Wpedantic -std=%,$(CFLAGS)) -std=c99 -w
+
+# Separate object trees per build "personality" so the test objects (built with
+# -DBACKMUX_TESTING and a different BACKMUX_BOOT_ID_PATH) can never be linked
+# into a release binary, and vice versa.
+VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,obj/vterm/%.o,$(VTERM_SRCS))
+# The help pages are plain text in src/cli/help (readable on GitHub); a
+# generated C file compiles them in, so backmux reads no files to print help.
+HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
+HELP_GEN := gen/help_text.c
+
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o $(VTERM_OBJS)
+
+# libth, the terminal history library (crates/libth, Rust): what the broker
+# records a terminal's screen with (src/console/record.c) and playback reads.
+# cargo builds it as a static library, linked into every backmux; th.h is its
+# C interface. TH_SYSLIBS is what Rust's standard library takes from the
+# system (cargo rustc -- --print native-static-libs names them).
+TH_TARGET ?=
+TH_CARGOFLAGS ?=
+TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
+TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
+TH_SRCS := $(wildcard crates/libth/src/*.rs) crates/libth/Cargo.toml Cargo.toml Cargo.lock
+# The linker drops what backmux never reaches. Why: the library carries all
+# of Rust's standard library; measured, a static backmux is 1.3 MB smaller
+# with this (10.1 MB, against 4.7 MB before the library). The static link
+# still warns twice about name lookups (getaddrinfo, getpwuid_r) in parts of
+# that standard library that nothing in backmux calls.
+ifeq ($(UNAME_S),Darwin)
+TH_SYSLIBS ?= -lSystem -lc -lm -Wl,-dead_strip
+else
+TH_SYSLIBS ?= -lpthread -ldl -lm -Wl,--gc-sections
+endif
+TH_LIBS := $(TH_LIB) $(TH_SYSLIBS) $(TH_EXTRA_LIBS)
+
+INCLUDES := -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include
+ALL_CPPFLAGS := $(CPPFLAGS) $(EXTRA_CPPFLAGS) $(INCLUDES) $(VERSION_CPPFLAG)
+TEST_CPPFLAGS := -DBACKMUX_TESTING -DBACKMUX_BOOT_ID_PATH='"/tmp/backmux_test_boot_id"'
+# Each object records the headers it read (obj/x.d), so editing a header
+# (font_data.h, console.h, ...) rebuilds what uses it; objects also depend on
+# this Makefile, so changed build rules (or objects from before .d files)
+# rebuild once.
+DEPFLAGS := -MMD -MP
+
+all: backmux
+
+$(TH_LIB): $(TH_SRCS)
+	$(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+
+obj/vterm/%.o: third_party/libvterm/src/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) -Ithird_party/libvterm/include $(VTERM_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
+$(HELP_GEN): $(HELP_TXT) scripts/gen_help.sh
+	@mkdir -p $(dir $@)
+	sh scripts/gen_help.sh src/cli/help $(HELP_TXT) > $@.tmp && mv $@.tmp $@
+
+obj/gen/help_text.o: $(HELP_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj-test/gen/help_text.o: $(HELP_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj/%.o: src/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+# Static builds use a paths.c variant that reads /etc/passwd instead of
+# calling getpwuid, avoiding dependence on dynamically loaded NSS modules.
+STATIC_OBJS := $(if $(strip $(STATIC_LDFLAGS)),$(filter-out obj/platform/paths.o,$(OBJS)) obj/platform/paths-static.o,$(OBJS))
+
+obj/platform/paths-static.o: src/platform/paths.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) -DBACKMUX_STATIC_LINK $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+backmux: $(STATIC_OBJS) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(STATIC_OBJS) $(TH_LIBS)
+
+backmux-dynamic: $(OBJS) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o backmux-dynamic $(OBJS) $(TH_LIBS)
+
+install: backmux
+	install -d "$(DESTDIR)$(BINDIR)"
+	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
+
+obj-test/%.o: src/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+# The suite's binary is backmux-test, never ./backmux: a -DBACKMUX_TESTING build
+# honors test-only environment (BACKMUX_TEST_SYSTEM_STATE_DIR, failure
+# injection) and is linked dynamically, so it must not be left where the
+# release binary goes - nor be taken for it by a later `make`, which would
+# call the test build up to date.
+backmux-test: $(TEST_OBJS) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o backmux-test $(TEST_OBJS) $(TH_LIBS)
+
+# The suite reads recordings back with this (tests/test_record.sh).
+THST_TEXT := target/release/examples/thst_text
+$(THST_TEXT): crates/libth/examples/thst_text.rs $(TH_SRCS)
+	$(CARGO) build --locked --release -p libth --example thst_text
+
+test: backmux-test viewer-demo $(THST_TEXT)
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
+	@$(MAKE) screen-test
+	@$(MAKE) viewer-test
+	@bash tests/test_version_makefile.sh
+	@bash tests/test_release_installer.sh
+	@$(MAKE) test-040
+
+screen-test: tests/screen_test.c src/screen/screen.c src/screen/screen_hooks.c src/console/compose.c src/console/overlay.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c src/screen/screen.c src/screen/screen_hooks.c src/console/compose.c src/term/line.c $(VTERM_OBJS)
+	@./screen-test
+
+# The legacy viewer harness exercises a plain text log without libth.
+VIEWER_SRCS := $(filter-out src/viewer/archive%.c,$(wildcard src/viewer/*.c))
+# The viewer takes one thing from another layer: how an id is shown (core).
+VIEWER_CORE := src/core/util.c src/core/json.c
+viewer-test: tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o viewer-test tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) -lm
+	@./viewer-test
+
+# The log viewer on a file, for the suite to drive (tests/test_viewer.sh).
+viewer-demo: tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o viewer-demo tests/viewer_demo.c $(VIEWER_SRCS) $(VIEWER_CORE) -lm
+
+# Use the test binary so root-run tests honor BACKMUX_TEST_SYSTEM_STATE_DIR
+# instead of writing into the real system store.
+test-040: backmux-test
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_040_dockerish.sh
+
+print-version:
+	@printf '%s\n' '$(VERSION)'
+
+check: test
+
+# Local CI checks: default-link and dynamic -Werror builds, regression tests,
+# ASan/UBSan, cppcheck, and dependency lint. Platform linking differs and
+# missing tools are reported; separate CI lanes are described in docs/CI-PARITY.md.
+ci:
+	@bash scripts/ci.sh
+
+# Layer dependency-direction lint, shared verbatim with the GitHub CI job.
+lint:
+	@bash scripts/lint_layers.sh
+	@bash scripts/lint_lines.sh
+
+-include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
+
+clean:
+	rm -f backmux backmux-dynamic backmux-test screen-test viewer-test viewer-demo
+	rm -rf obj obj-test gen
+
+.PHONY: all clean install test test-040 check ci lint screen-test viewer-test print-version

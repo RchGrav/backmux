@@ -1,0 +1,12 @@
+usage: backmux save <target>
+
+Save a process for reuse
+
+Retain the process through ordinary cleanup. Saving a terminal records its
+current program, working directory, and any observed foreground workload.
+
+Use recall to relaunch an ended process with its retained configuration.
+Use delete to remove an ended saved process.
+Use layout save to retain the arrangement of panes.
+[agent]
+Tasks: backmux help cleanup

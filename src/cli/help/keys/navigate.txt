@@ -1,0 +1,7 @@
+Navigate mode
+  arrows h j k l  Select adjacent pane
+  Shift-arrows    Go a whole zone
+  Space           Move: arrows move the pane
+  1-9             Moving: send to that window
+  ?               Show mode help
+  Esc Enter       Leave the mode

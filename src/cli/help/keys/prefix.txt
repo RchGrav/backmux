@@ -1,0 +1,40 @@
+Open
+  Enter       New terminal (shell)
+  | -         Split right / down
+  [           Attach a terminal
+  m           Open Record Manager
+
+Move around
+  Alt-arrows  Go to pane (no prefix)
+  arrows      Navigate; Space moves
+  o O         Next / previous pane
+  g           Go to a pane by name
+  t           Window mode: 1-9/arrows
+
+Arrange
+  s           Save this layout
+  S           Save it under a name
+  r           Resize mode
+  z           Toggle zoom
+  l           Open the layouts list
+
+View
+  a           Toggle sort by name
+  w           Toggle spread view
+  q           Toggle Quadrants
+  f           Toggle the bar
+  i           Toggle name bars
+
+This pane
+  n           Rename process
+  ;           Save the active process
+  \           Lock: Alt-arrows to app
+  ]           Detach, keeps running
+  Ctrl-Space  Second press sends Ctrl-Space
+  ,           Playback Controls
+  PgUp        Open scrollback
+  p           Paste from copy buffer
+
+Chat and help
+  c           Open, focus, hide chat
+  ?           Show Help Screen

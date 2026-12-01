@@ -1,0 +1,21 @@
+usage: backmux inspect [--format FORMAT] <target>...
+
+Inspect managed processes
+
+Print a JSON array with one object per available target. Fields describe the
+Backmux ID, name, state, launch arguments, working directory, retention,
+terminal observations, and log_path. Stdio identifies observed file
+descriptor destinations for a running process. Config.Env includes stored
+environment override values.
+
+  -f, --format FORMAT
+                     Print a formatted result for each target.
+
+Use .Id, .Name, .State.Status, .State.ExitCode, and .Config for Docker-style
+fields. A null exit status means the program's status is unavailable.
+Use the json function to retain JSON quoting for an object or array.
+
+  backmux inspect --format '{{.Name}} {{.State.Status}}' reviewer
+  backmux inspect --format '{{json .Config.Cmd}}' reviewer
+[agent]
+Tasks: backmux help check

@@ -1,0 +1,62 @@
+#include "backmux/config.h"
+#include "backmux/core.h"
+#include "backmux/runtime_internal.h"
+#include "backmux/store.h"
+
+static bool ended(const struct backmux_store *store, const char *id, const char *boot, bool include_lost) {
+    struct backmux_run_record record;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(store->record_dir, id, &record, path, sizeof(path)) == 0) {
+        enum run_state state = backmux_eval_state(&record, boot);
+        backmux_free_run_record(&record);
+        bool eligible = state == STATE_EXITED || state == STATE_FAILED || (include_lost && state == STATE_STALE);
+        return eligible && !backmux_existing_run_claimed(store, id);
+    }
+    struct stat st;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.json", store->record_dir, id) != 0 ||
+        lstat(path, &st) == 0 || errno != ENOENT) return false;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/.%s.reserve", store->record_dir, id) != 0) return false;
+    if (lstat(path, &st) != 0) return errno == ENOENT;
+    return time(NULL) - st.st_mtime >= 600 && !backmux_existing_run_claimed(store, id);
+}
+
+int backmux_collect_history(const struct backmux_store *store, const char *boot, bool include_lost, int *removed) {
+    DIR *dir = opendir(store->log_dir);
+    if (!dir) return errno == ENOENT ? 0 : -1;
+    int result = 0, fd = dirfd(dir);
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno) result = -1;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strlen(name) <= ID_HEX_LEN) continue;
+        const char *ext = name + ID_HEX_LEN;
+        bool log = !strcmp(ext, ".log") || !strcmp(ext, ".output");
+        bool recording = !strcmp(ext, ".thst"), metadata = !strcmp(ext, ".history");
+        if (!log && !recording && !metadata) continue;
+        char id[ID_STR_LEN];
+        memcpy(id, name, ID_HEX_LEN);
+        id[ID_HEX_LEN] = '\0';
+        if (!backmux_valid_id(id)) continue;
+
+        int lock = backmux_store_lock(store->record_dir);
+        if (lock < 0) { result = -1; break; }
+        struct backmux_history h;
+        if (backmux_history_read(store, id, &h) == 0 && ended(store, id, boot, include_lost)) {
+            if (metadata) {
+                if (!backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
+                    !backmux_media_exists(store, id, ".thst") && unlinkat(fd, name, 0) != 0 && errno != ENOENT)
+                    result = -1;
+            } else if ((log && !h.log_protected) || (recording && !h.recording_protected)) {
+                if (unlinkat(fd, name, 0) == 0) (*removed)++;
+                else if (errno != ENOENT) result = -1;
+            }
+        }
+        backmux_store_unlock(lock);
+    }
+    closedir(dir);
+    return result;
+}

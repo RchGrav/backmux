@@ -1,0 +1,118 @@
+#include "backmux/config.h"
+#include "backmux/core.h"
+#include "backmux/store.h"
+
+struct inventory {
+    struct backmux_session_item *items;
+    size_t count, capacity;
+};
+
+static struct backmux_session_item *append(struct inventory *items, const char *id) {
+    if (items->count == items->capacity) {
+        size_t cap = items->capacity ? items->capacity * 2 : 64;
+        if (cap < items->capacity || cap > SIZE_MAX / sizeof(*items->items)) return NULL;
+        void *buf = realloc(items->items, cap * sizeof(*items->items));
+        if (!buf) return NULL;
+        items->items = buf;
+        items->capacity = cap;
+    }
+    struct backmux_session_item *item = &items->items[items->count++];
+    *item = (struct backmux_session_item){0};
+    snprintf(item->id, sizeof(item->id), "%s", id);
+    return item;
+}
+
+static int saved_record(const char *id, const char *path, struct backmux_run_record *r, void *data) {
+    (void)path;
+    if (!r) return 0;
+    struct backmux_session_item *item = append(data, id);
+    if (!item) return -1;
+    item->has_record = true;
+    item->saved = r->saved;
+    item->protected = backmux_process_protected(r);
+    item->created_ns = r->created_unix_ns;
+    if (r->has_name) snprintf(item->name, sizeof(item->name), "%s", r->name);
+    return 0;
+}
+
+static int add_media(const struct backmux_store *store, struct inventory *items) {
+    DIR *dir = opendir(store->log_dir);
+    if (!dir) return errno == ENOENT ? 0 : -1;
+    int rc = 0;
+    for (;;) {
+        errno = 0;
+        const struct dirent *entry = readdir(dir);
+        if (!entry) { if (errno) rc = -1; break; }
+        if (strlen(entry->d_name) <= ID_HEX_LEN) continue;
+        const char *suffix = entry->d_name + ID_HEX_LEN;
+        bool log = !strcmp(suffix, ".log") || !strcmp(suffix, ".output");
+        bool recording = !strcmp(suffix, ".thst");
+        if (!log && !recording) continue;
+        struct stat st;
+        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
+        char id[ID_STR_LEN];
+        memcpy(id, entry->d_name, ID_HEX_LEN);
+        id[ID_HEX_LEN] = '\0';
+        if (!backmux_valid_id(id)) continue;
+        struct backmux_session_item *item = append(items, id);
+        if (!item) { rc = -1; break; }
+        item->log = log;
+        item->recording = recording;
+        uint64_t bytes = st.st_blocks > 0 && (uint64_t)st.st_blocks <= UINT64_MAX / 512 ? (uint64_t)st.st_blocks * 512 : 0;
+        if (log) item->log_bytes = bytes;
+        else item->recording_bytes = bytes;
+        item->created_ns = (int64_t)st.st_mtime * 1000000000;
+    }
+    closedir(dir);
+    return rc;
+}
+
+static int by_id(const void *a, const void *b) {
+    const struct backmux_session_item *left = a, *right = b;
+    return strcmp(left->id, right->id);
+}
+
+static int newest_first(const void *a, const void *b) {
+    const struct backmux_session_item *left = a, *right = b;
+    if (left->created_ns == right->created_ns) return by_id(a, b);
+    return left->created_ns > right->created_ns ? -1 : 1;
+}
+
+int backmux_session_list(const struct backmux_store *store, struct backmux_session_item **out, size_t *count) {
+    *out = NULL;
+    *count = 0;
+    struct inventory items = {0};
+    if (backmux_for_each_record(store->record_dir, saved_record, &items) != 0 || add_media(store, &items) != 0) {
+        free(items.items);
+        return -1;
+    }
+    if (!items.count) return 0;
+    qsort(items.items, items.count, sizeof(*items.items), by_id);
+    size_t final = 0;
+    for (size_t i = 0; i < items.count;) {
+        struct backmux_session_item item = items.items[i++];
+        while (i < items.count && !strcmp(item.id, items.items[i].id)) {
+            struct backmux_session_item next = items.items[i++];
+            bool log = item.log || next.log, recording = item.recording || next.recording;
+            uint64_t log_bytes = item.log_bytes + next.log_bytes, recording_bytes = item.recording_bytes + next.recording_bytes;
+            if (next.has_record || (!item.has_record && next.created_ns < item.created_ns)) item = next;
+            item.log = log;
+            item.recording = recording;
+            item.log_bytes = log_bytes;
+            item.recording_bytes = recording_bytes;
+        }
+        struct backmux_history history;
+        bool usable = backmux_history_read(store, item.id, &history) == 0;
+        item.log_protected = !usable || history.log_protected;
+        item.recording_protected = !usable || history.recording_protected;
+        if (!item.has_record && usable) {
+            if (history.name[0]) snprintf(item.name, sizeof(item.name), "%s", history.name);
+            if (history.created_ns > 0) item.created_ns = history.created_ns;
+        }
+        items.items[final++] = item;
+    }
+    qsort(items.items, final, sizeof(*items.items), newest_first);
+    *out = items.items;
+    *count = final;
+    return 0;
+}

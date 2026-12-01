@@ -1,0 +1,11 @@
+usage: backmux top <target> [ps options]
+
+Show a managed process tree
+
+Display the managed process group's live processes and their observable
+descendants. The target must be running in the current process namespace.
+
+Backmux uses the host's ps. It accepts -o FORMAT, -f, -l, and -ww.
+Supported columns and formatting depend on the operating system.
+
+  backmux top reviewer -o pid,ppid,command

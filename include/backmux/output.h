@@ -1,0 +1,37 @@
+#ifndef BACKMUX_OUTPUT_H
+#define BACKMUX_OUTPUT_H
+
+#include "backmux/config.h"
+
+#define BACKMUX_OUTPUT_EVENT_SIZE 24
+#define BACKMUX_OUTPUT_BLOCK_SIZE 4096u
+
+enum backmux_output_stream { BACKMUX_OUTPUT_STDOUT = 1, BACKMUX_OUTPUT_STDERR = 2, BACKMUX_OUTPUT_TERMINAL = 3 };
+
+struct backmux_output_event {
+    uint64_t offset, time_ns;
+    uint32_t length, stream;
+    bool compressed;
+};
+
+struct backmux_output_capture {
+    int log, index;
+    int pipe[2][2];
+    off_t end;
+};
+
+int backmux_output_index_open(const char *log, bool write);
+int backmux_output_index_for_writer(const char *path, int log);
+off_t backmux_output_resume(const char *path, int log, off_t compressed_from);
+int backmux_output_index_append(int fd, uint64_t offset, uint32_t stream, uint32_t length);
+bool backmux_output_event_decode(const unsigned char bytes[BACKMUX_OUTPUT_EVENT_SIZE],
+                              struct backmux_output_event *event);
+int backmux_output_write_compressed(int log, int index, uint64_t *offset, uint32_t stream, const char *bytes, size_t size);
+int backmux_output_read_compressed(int fd, const struct backmux_output_event *event, char bytes[BACKMUX_OUTPUT_BLOCK_SIZE], size_t *size);
+int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path);
+int backmux_output_capture_child(struct backmux_output_capture *capture);
+int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status,
+                              volatile sig_atomic_t *stop);
+void backmux_output_capture_close(struct backmux_output_capture *capture);
+
+#endif

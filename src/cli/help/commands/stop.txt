@@ -1,0 +1,14 @@
+usage: backmux stop [--signal SIGNAL] [--timeout SECONDS] <target>...
+
+Stop a managed process
+
+Send a signal to each target's process group and wait for it to stop.
+Backmux prints each successful target. A target that has already exited
+counts as a successful stop.
+
+  -s, --signal SIGNAL
+                     Send this signal first. The default is SIGTERM.
+  -t, --timeout SECONDS
+                     Wait before sending SIGKILL. The default is 10 seconds.
+                     Use -1 to wait indefinitely. --time is an alias.
+  --print            Print the equivalent signal command.

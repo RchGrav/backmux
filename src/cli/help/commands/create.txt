@@ -1,0 +1,17 @@
+usage: backmux create [OPTIONS] <program> [<args>...]
+
+Create a managed process record
+
+Retain the program, arguments, and launch settings without executing it.
+Backmux prints the full Backmux ID. Run backmux start <target> to execute
+the program.
+
+  -i, --interactive Retain standard input.
+  -t, --tty          Allocate a pseudoterminal at start.
+  -w, --workdir DIR  Set the working directory.
+  -e, --env KEY[=VALUE]
+                     Set an environment override.
+  --env-file FILE    Read environment overrides from FILE.
+  --name NAME        Set the process name.
+  --rm               Remove the process record after exit.
+  --restart POLICY   Set the restart policy.

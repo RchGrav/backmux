@@ -1,0 +1,19 @@
+usage: backmux stats [OPTIONS] [<target>...]
+
+Show process resource use
+
+Measure CPU use, resident memory, and process count for each target's
+process group. CPU use is relative to one core. Unavailable measurements
+appear as -- in the table and null in JSON.
+
+Without targets, show running processes in the caller's default store.
+The terminal view updates every second. Redirected output gives one sample.
+
+  -a, --all        Include inactive processes when listing the store.
+  --no-stream      Print one sample.
+  --no-trunc       Print full Backmux IDs.
+  --format FORMAT Print a template or use json for one object per line.
+
+Format fields are .ID, .Name, .CPUPerc, .MemUsage, and .PIDs.
+[agent]
+Tasks: backmux help check

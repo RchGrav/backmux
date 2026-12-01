@@ -1,0 +1,11 @@
+usage: backmux start [OPTIONS] <target>...
+
+Start a retained process
+
+Start each target with its retained launch settings. The Backmux ID stays
+the same. Without attachment, Backmux prints each successful target.
+
+  -a, --attach      Attach to one target after starting it.
+  -i, --interactive Attach to one target for input.
+  --detach-keys KEYS
+                     Set the detach sequence for the attachment.

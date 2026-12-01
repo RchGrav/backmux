@@ -1,0 +1,62 @@
+# Reproducible Linux build+test environment for backmux, mirroring the GitHub CI
+# toolchain (ubuntu-latest). Used by scripts/linux.sh to run scripts/ci.sh, the
+# privilege-delegation lane (scripts/test_root.sh), or the release build matrix
+# (scripts/release_build.sh)
+# locally on any host that has Apple `container` or docker, so "build+test on
+# Linux exactly like CI" is one command from a Mac.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      gcc-aarch64-linux-gnu \
+      gcc-arm-linux-gnueabihf \
+      libc6-dev-arm64-cross \
+      libc6-dev-armhf-cross \
+      qemu-user \
+      clang \
+      make \
+      git \
+      cppcheck \
+      procps \
+      util-linux \
+      passwd \
+      sudo \
+      ca-certificates \
+      curl \
+      xz-utils \
+      file \
+      # the programs the suite's screen tests drive: without them those tests
+      # skip, and a skipped test checks nothing
+      tmux \
+      whiptail \
+      vim-tiny \
+      micro \
+      python3 \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/opt/rustup
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+    | CARGO_HOME=/tmp/rust-tools sh -s -- -y --profile minimal --no-modify-path \
+ && cp /tmp/rust-tools/bin/cargo /tmp/rust-tools/bin/rustc /tmp/rust-tools/bin/rustup /usr/local/bin/ \
+ && chmod -R a+rX /opt/rustup \
+ && rm -rf /tmp/rust-tools
+
+# Pinned Zig for reproducible musl cross-builds, matching release.yml's
+# ZIG_VERSION. The release scripts fetch matching Rust target components.
+ARG ZIG_VERSION=0.13.0
+RUN arch="$(uname -m)" \
+ && curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-${arch}-${ZIG_VERSION}.tar.xz" -o /tmp/zig.tar.xz \
+ && mkdir -p /opt/zig \
+ && tar -C /opt/zig --strip-components=1 -xf /tmp/zig.tar.xz \
+ && ln -s /opt/zig/zig /usr/local/bin/zig \
+ && rm /tmp/zig.tar.xz \
+ && zig version
+
+# A non-root user with passwordless sudo, mirroring a GitHub Actions runner, so
+# scripts/linux.sh's privilege-delegation lane runs the suite exactly as CI does:
+# as a normal user that elevates per-test. Running it as root would erase the
+# SUDO_* provenance those tests exist to check.
+RUN useradd -m -s /bin/bash ci \
+ && echo 'ci ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ci \
+ && chmod 0440 /etc/sudoers.d/ci
+WORKDIR /work

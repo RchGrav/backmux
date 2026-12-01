@@ -1,0 +1,23 @@
+usage: backmux exec [OPTIONS] <target> PROGRAM [ARG...]
+
+Execute in a managed shell
+
+The target needs an interactive Bash shell with Backmux prompt integration.
+It must be at a prompt and have no child processes, including background jobs.
+Backmux rejects execution if it cannot confirm either condition.
+
+  -d, --detach         return after the shell begins executing the request
+  -i, --interactive    read up to 128 KiB from redirected stdin before execution
+  -w, --workdir DIR    use DIR for this execution
+  -e, --env KEY=VALUE  set an environment override for this execution
+      --env-file FILE  read environment overrides from FILE
+
+The program inherits the shell's directory and environment. Overrides apply
+only to this execution. Separate stdout and stderr are returned at completion,
+along with the program's exit status. Backmux captures up to 31 MiB per stream.
+With --detach, output goes to the shell's terminal and success is silent.
+Without -i, the program reads from /dev/null. A separate execution terminal
+(-t) is unavailable.
+
+The prompt integration starts with supported shells launched by Backmux.
+Startup code that replaces PROMPT_COMMAND can make execution unavailable.

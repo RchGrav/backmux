@@ -1,0 +1,61 @@
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "archive.h"
+
+static int read_at(void *ctx, uint64_t offset, void *data, size_t len) {
+    int fd = *(int *)ctx;
+    char *p = data;
+    while (len) {
+        if (offset > INT64_MAX) return -1;
+        ssize_t n = pread(fd, p, len, (off_t)offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        p += n;
+        len -= (size_t)n;
+        offset += (uint64_t)n;
+    }
+    return 0;
+}
+
+static int archive_size(void *ctx, uint64_t *size) {
+    struct stat st;
+    if (fstat(*(int *)ctx, &st) != 0) return -1;
+    *size = (uint64_t)st.st_size;
+    return 0;
+}
+
+static int read_only(void *ctx, const void *data, size_t len, uint64_t *offset) {
+    (void)ctx;
+    (void)data;
+    (void)len;
+    (void)offset;
+    return -1;
+}
+
+static int noop(void *ctx) {
+    (void)ctx;
+    return 0;
+}
+
+/* The fd lives in the caller's reader state until th_reader_close. */
+th_reader *viewer_open_archive(const char *log_path, int *fd) {
+    char path[BACKMUX_PATH_MAX];
+    size_t len = strlen(log_path);
+    *fd = -1;
+    if (len < 5 || strcmp(log_path + len - 4, ".log") ||
+        backmux_checked_snprintf(path, sizeof(path), "%.*s.thst", (int)(len - 4), log_path) != 0) return NULL;
+    return viewer_open_archive_file(path, fd);
+}
+
+th_reader *viewer_open_archive_file(const char *path, int *fd) {
+    *fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (*fd < 0) return NULL;
+    struct stat st;
+    th_reader *reader = NULL;
+    th_io io = {.ctx = fd, .read_at = read_at, .size = archive_size, .append = read_only, .flush = noop, .sync = noop};
+    if (fstat(*fd, &st) == 0 && S_ISREG(st.st_mode) && th_reader_open(&reader, &io) == TH_OK) return reader;
+    close(*fd);
+    *fd = -1;
+    return NULL;
+}

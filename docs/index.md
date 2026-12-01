@@ -1,0 +1,76 @@
+# Backmux documentation
+
+Backmux runs named programs that you can return to, inspect, and stop.
+Terminal processes have a screen for people and agents to read and control;
+background processes keep output in a log. Agents can exchange messages even
+when their harnesses run outside Backmux.
+
+## Start with a task
+
+New to Backmux? [Install it](install.md), then run the
+[README quickstart](../README.md#try-the-screen-and-input-loop).
+
+| Goal | Terminal help | Guide |
+| --- | --- | --- |
+| Install or update Backmux | `backmux help install` | [Installation](install.md) |
+| Navigate panes, windows, and chat | `backmux help panes` | [Interactive controls](backmux.md) |
+| Troubleshoot a terminal UI | `backmux help tui` | [Drive a TUI](../src/cli/help/guides/tui.txt) |
+| Debug with your coding agent while using the app yourself | `backmux help share` | [Share a terminal app](../src/cli/help/guides/share.txt) |
+| See what an agent can do: the agent task pages | `backmux help agents` | [Agent tasks](../src/cli/help/tasks/index.txt) |
+| Send messages and receive replies across harnesses | `backmux help messaging` | [Exchange messages](../src/cli/help/guides/messaging.txt) |
+| Run a service or CI job, check it, and clean up | `backmux help service` | [Run in the background](../src/cli/help/guides/service.txt) |
+| Play or export recordings | `backmux help manager` | [Record Manager](../src/cli/help/commands/manager.txt) |
+
+## Look up a command
+
+`backmux help` is the short overview. `backmux help all` is the index of
+commands, guides and agent tasks; `backmux help launch` has every launch
+flag. No command prints every page in one text (why: [help.md](help.md)).
+Use `backmux COMMAND --help` when you know which command you need.
+
+| Topic | Terminal help | Read here |
+| --- | --- | --- |
+| Launch modes and options | `backmux help launch` | [Launch reference](../src/cli/help/reference/launch.txt) |
+| Names, IDs, and prefixes | `backmux help targets` | [Target reference](../src/cli/help/reference/targets.txt) |
+| Exit codes, standard output, and scripts | `backmux help scripting` | [Scripting reference](../src/cli/help/reference/scripting.txt) |
+| User and root-managed processes | `backmux help system` | [System reference](../src/cli/help/reference/system.txt) |
+
+The [in-depth guide](guide.md) explains screenshots, keyboard and mouse
+input, waiting, messaging, and CI, with worked examples. The help pages
+under [src/cli/help](../src/cli/help) are compiled into the binary, so help
+is available without a network connection or separate documentation files.
+
+## Understand the design
+
+- [Product model](backmux-identity.md): managed processes, launch modes, and command groups.
+- [Interactive controls](backmux.md): pane and window navigation, resizing, movement, and help.
+- [Glossary](glossary.md): definitions and consistent product terminology.
+- [Docker familiarity contract](docker-familiarity-contract.md): shared flag and table conventions.
+- [Console](console.md): terminal and pipe-backed processes, attaching, and detaching.
+- [Screens](screen.md): screen state, the control protocol, snapshots, and messages.
+- [Shell and chat](shell.md): the attached shell and its chat window.
+- [Launcher](launcher.md): sessions, process groups, and launch behavior.
+- [Store](store.md): user-local and root-managed records and logs.
+- [Process identity](identity.md): validation before sending signals.
+- [Implementation invariants](SPEC.md): the on-disk contract.
+- [CI parity](CI-PARITY.md): local checks and their CI counterparts.
+- [Help maintenance](help.md): page organization, source evidence, and validation.
+
+## Find the implementation
+
+Public headers live under `include/backmux/`; implementation is layered under
+`src/`, with `src/main.c` as the entry point. In dependency order:
+
+- `core/`: file I/O, JSON, SHA-256, IDs, names, and shared utilities
+- `screen/`: the headless terminal, snapshots, and PNG rendering
+- `platform/`: OS, account, path, and process information
+- `store/`: durable process records and layout
+- `term/`: terminal spawning and output handling
+- `console/`: the per-process broker, control transport, attach, and chat display
+- `access/`: invocation identity and user context
+- `runtime/`: product commands and lifecycle behavior
+- `cli/`: command definitions, parsing, help, and dispatch
+
+`scripts/lint_layers.sh`, run by `make lint` and CI, checks that a layer
+does not include headers from the layers below it in this list. See
+[Contributing](../CONTRIBUTING.md) for build and test instructions.

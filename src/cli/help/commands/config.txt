@@ -1,0 +1,44 @@
+usage: backmux config get <setting>
+       backmux config set <setting> <value>
+       backmux config unset <setting>
+settings: detach-size <cols> <rows>, keyframe-seconds <seconds>,
+          chat-name <name>, agents <name>..., slide on|off
+
+Change your defaults
+
+Read or change user defaults in ~/.config/backmux/config.
+
+  detach-size <cols> <rows>
+    Default size for new detached terminal processes without --size.
+    Precedence: --size, detach-size, invoking terminal size, then 80 24.
+    Foreground launches ignore this setting. Existing processes retain
+    their size; use backmux resize to change it.
+
+  keyframe-seconds <seconds>
+    Minimum seconds between keyframes in new screen recordings. Use
+    1, 2, 4, 8, or 16. The default is 1. A screen change can trigger a
+    keyframe after the interval elapses. A resize forces a keyframe.
+    Idle screen recordings get one keyframe per hour.
+
+  chat-name <name>
+    Preferred name when creating your chat inbox, shared by your terminals.
+    An existing inbox keeps its name. If the preference is unset or the name
+    is unavailable, Backmux generates a name.
+
+  agents NAME...
+    Program names that are agent harnesses besides the ones Backmux knows
+    (claude, codex, agy, antigravity, pi, hermes, crush, opencode, gemini,
+    aider, goose, copilot). Chat lists processes that run them. A launch
+    with --agent adds its program's name; set replaces the list.
+
+  slide on|off
+    Whether the view slides when it moves between windows (on unless set
+    off). Turn it off over a slow link; Slide on the bar toggles it too.
+
+get prints the saved value and exits 1 if unset. set validates the value
+before saving it. unset removes the saved value. A sudo launch reads the
+invoking user's defaults; change those defaults without sudo.
+
+Example: backmux config set detach-size 100 30
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

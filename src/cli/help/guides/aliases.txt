@@ -1,0 +1,27 @@
+Docker-style process commands
+
+Backmux runs host programs. Its Docker-style commands use a program in place
+of an image and a managed process in place of a container.
+
+LAUNCH AND LIFECYCLE
+  run       Start a program with Docker-style launch options.
+  create    Retain launch settings without executing the program.
+  start     Execute a retained process.
+  restart   Stop and relaunch a process under its existing Backmux ID.
+  stop      Request termination and wait.
+  kill      Send a signal.
+  rm        Remove the specified processes.
+  rename    Change a process name.
+  wait      Retrieve exit status.
+
+OBSERVATION AND INPUT
+  ps        List running processes. Use ps -a to include ended processes.
+  inspect   Print structured process details.
+  top       Show the managed process tree.
+  stats     Show resource use.
+  logs      Read captured output.
+  attach    Connect to a process's input and output.
+  exec      Execute a program in an available managed shell.
+
+See backmux help COMMAND for options and output. For native inventory and
+retention commands, see backmux help list, info, save, recall, end, and purge.

@@ -1,0 +1,43 @@
+backmux help targets - places, process names, IDs, and prefixes
+
+  <target>          resolve in the current invocation context
+  user:<target>     restrict lookup to the invoking user's store
+  system:<target>   restrict lookup to the root-managed store
+
+target = place, Backmux ID, ID prefix, process name, or unique
+         name prefix
+
+A place is where a pane's home is on the terminal showing panes, as its
+name bar shows it: zone, window and letter (32C), either case. Without the
+zone (2C) it is that window of the zone on screen. It names the process
+there, for every command (backmux msg 2c "...", backmux peek 11B).
+It is read from the terminal you run it in, or the only one showing panes;
+a place that is also a process name or the start of an ID is refused (exit
+6) rather than guessed. With no terminal showing panes, the word is an
+ordinary target.
+
+The Backmux ID is a 64-character hexadecimal identifier, distinct
+from the operating-system PID, starting with a letter (so a word starting
+with a digit is never an ID). Full IDs address a record directly.
+An exact process name takes precedence over an ID prefix. If neither
+matches, a unique name prefix can select a process.
+
+Name lookup considers the command's applicable states: end/kill select
+running processes or Unknown processes with a console, logs selects records
+with logs, and inspect, delete and rm select retained records. If several
+applicable processes match, the resolver lists candidates and exits 6. Use a
+longer prefix or the full name.
+
+Inbox targets require complete inbox names. msg, inbox, and monitor accept
+those names; process-ID prefixes and user:/system: scopes apply to process
+targets. An active inbox name cannot also name a process in the same store.
+swap and layout ask the terminal showing panes; see backmux help swap.
+
+COMMAND ABBREVIATIONS
+A unique command prefix is accepted, such as backmux li for backmux list.
+Top-level resolution checks a full command name, a lone process name or ID
+prefix, an executable, then command prefixes and lone process-name prefixes.
+Multiple matches produce an ambiguity error (exit 6). Names followed by
+arguments are treated as programs, not as requests to reconnect.
+
+See backmux help system for store selection and permissions.

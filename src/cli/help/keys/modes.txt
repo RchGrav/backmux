@@ -1,0 +1,7 @@
+
+MODES
+A mode lasts until Esc or Enter. While one is on, the ? button on the bar
+is lit and the active pane's name bar shows its name (NAVIGATE, MOVE,
+WINDOW, RESIZE). Navigate mode also lights its own button on the bar, which
+reads Move while the arrows move the pane. Ctrl-Space then an arrow enters
+Navigate mode and takes the first step.

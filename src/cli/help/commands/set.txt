@@ -1,0 +1,32 @@
+usage: backmux set <target> <setting>[=<value>]
+       backmux unset <target> <setting>
+
+Change a process setting
+
+Change settings on a running or ended process.
+
+  working=<dir>        working directory for the next launch; unset uses
+                     the directory from which recall is invoked
+  program=<program>    executable path or name on PATH for the next launch;
+                     cannot be unset
+  args=<text>          replace arguments, splitting TEXT at spaces and tabs;
+                     quote the assignment when it contains spaces
+  args -- ARG...     replace arguments with the shell's argument list,
+                     preserving quoted spaces; unset args clears them
+  name=<name>          rename the process immediately; cannot be unset
+  source=<file>        shell code a terminal's shell sources when recall
+                     rebuilds it (exports, a virtualenv); not --env-file
+
+working, program, args, and source affect the next launch through recall.
+They do not change the running program. The Backmux ID remains
+unchanged. Setting working also replaces the directory last observed.
+
+Examples:
+  backmux set worker working=/srv/project
+  backmux set worker 'args=--port 8080'
+  backmux set worker args -- --title "Build results"
+  backmux unset worker working
+
+See backmux help rename and help recall.
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

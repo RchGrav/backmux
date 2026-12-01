@@ -1,0 +1,19 @@
+usage: backmux run [OPTIONS] <program> [<args>...]
+
+Run a managed host program
+
+Start the program and pass it every argument after the program operand.
+A foreground run returns the program's output and exit status. A detached
+run prints the full Backmux ID and retains the program's exit status.
+
+  -d, --detach       Start in the background.
+  -i, --interactive  Keep standard input open.
+  -t, --tty          Allocate a pseudoterminal.
+  -w, --workdir DIR  Set the working directory.
+  -e, --env KEY[=VALUE]
+                     Set an environment override.
+  --env-file FILE    Read environment overrides from FILE.
+  --name NAME        Set the process name.
+  --rm               Remove the process record after exit.
+  --restart POLICY   Set the restart policy.
+  --detach-keys KEYS Set the terminal detach sequence.

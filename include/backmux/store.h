@@ -1,0 +1,159 @@
+#pragma once
+#ifndef BACKMUX_STORE_H
+#define BACKMUX_STORE_H
+
+#include "backmux/config.h"
+#include "backmux/types.h"
+
+int backmux_init_user_store_from_home(const char *home, struct backmux_store *store);
+int backmux_ensure_user_store_for_current_user(struct backmux_store *store);
+int backmux_ensure_invoking_user_store(const struct backmux_invocation *inv, struct backmux_store *store);
+int backmux_init_system_store(struct backmux_store *store);
+int backmux_ensure_system_store(struct backmux_store *store);
+int backmux_write_record_atomic(const char *dir, const struct backmux_run_record *r, int argc, char **argv, char *out_json_path, size_t out_n);
+int backmux_write_public_index_atomic(const struct backmux_store *store, const struct backmux_run_record *r,
+                                     const char *observed_ports_csv);
+/* Stamp the exit of the run whose program is pid (0: whatever the record
+ * names). -1 when the record is not there yet - or names another pid: this
+ * run's launcher has not written it yet (a redial reuses the id), so the
+ * caller retries; 1 when it was purged (final). */
+int backmux_mark_run_finished(const struct backmux_store *store, const char *id, int status, pid_t pid);
+/* Store-wide advisory lock (see atomic.c); -1 means proceed unlocked. */
+int backmux_store_lock(const char *record_dir);
+void backmux_store_unlock(int fd);
+
+/* Two-phase creation, step 1: derive a collision-free hashed run id
+ * (backmux-run-v1 material: exe, cwd, timestamp_ns, launcher pid, argc, argv[],
+ * counter; <=1024 probes) and hold its .<id>.reserve marker (O_EXCL 0600).
+ * A candidate colliding with ANY existing store material (record, .log,
+ * .reserve, .sock, public projection) is skipped. Remove the marker with
+ * backmux_abort_run_reservation after publishing the record or aborting. */
+int backmux_reserve_run_id(const struct backmux_store *store,
+                        const char *resolved_exec_path,
+                        int argc, char **argv,
+                        const char *cwd,
+                        int64_t start_unix_ns,
+                        char out_id[ID_STR_LEN]);
+void backmux_abort_run_reservation(const struct backmux_store *store, const char *id);
+/* Redial's claim on an existing process: the same .<id>.reserve, held under an
+ * exclusive flock for the whole launch. A second redial of the process waits
+ * here, then sees the first one's record, so one id never gets two
+ * programs (checking "not running" and launching are otherwise separate
+ * steps, and a burst of redials all passed the check). A lock, not O_EXCL
+ * alone, so a launcher that died mid-launch leaves no claim behind. Release
+ * the claim with backmux_release_existing_run after publishing or aborting.
+ * Returns the locked fd, or -1 with errno. */
+int backmux_claim_existing_run(const struct backmux_store *store, const char *id);
+void backmux_release_existing_run(const struct backmux_store *store, const char *id, int fd);
+/* For purge, under the store lock: true while a redial is launching the
+ * process (its claim is held). Why: the redial wrote its running record only at
+ * the end of the launch, so a purge in between removed a process that was
+ * starting. An unheld claim is a dead launcher's litter, removed here, since
+ * the record it belongs to is about to go and nothing else would. */
+bool backmux_existing_run_claimed(const struct backmux_store *store, const char *id);
+/* Initialize common launch fields: IDs, group identity, timestamps, state,
+ * owner, and log path. Callers add recipe and observed metadata. */
+void backmux_record_init_running(struct backmux_run_record *r,
+                              const char *id,
+                              const char *log_path,
+                              pid_t pid, pid_t pgid, pid_t sid,
+                              int64_t start_unix_ns,
+                              int64_t created_unix_ns);
+int backmux_load_record(const char *path, struct backmux_run_record *r);
+void backmux_free_run_record(struct backmux_run_record *r);
+/* Initialize launch history from borrowed launch arguments and settings. */
+void backmux_record_initial_launch(struct backmux_run_record *r, int argc, char **argv, const char *cwd);
+void backmux_unlink_log_artifacts(const char *log_path);
+struct backmux_history {
+    char name[ALIAS_MAX_LEN + 1];
+    int64_t created_ns;
+    bool log_protected, recording_protected;
+};
+bool backmux_process_protected(const struct backmux_run_record *r);
+int backmux_history_read(const struct backmux_store *store, const char *id, struct backmux_history *history);
+int backmux_history_write(const struct backmux_store *store, const char *id, const struct backmux_history *history);
+int backmux_history_retain_name(const struct backmux_store *store, const struct backmux_run_record *r);
+bool backmux_media_exists(const struct backmux_store *store, const char *id, const char *suffix);
+struct backmux_session_item {
+    char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
+    int64_t created_ns;
+    uint64_t log_bytes, recording_bytes;
+    bool has_record, saved, protected, log, recording, log_protected, recording_protected;
+};
+int backmux_session_list(const struct backmux_store *store, struct backmux_session_item **out, size_t *count);
+int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *bytes);
+/* Choose a name shared by processes and operator inboxes, honoring records,
+ * pending launch reservations and live inboxes. The caller holds the store
+ * lock and records its claim before releasing it. */
+int backmux_pick_run_name_locked(const struct backmux_store *store, const char *id, const char *requested,
+                              char out[ALIAS_MAX_LEN + 1]);
+int backmux_run_name_exists(const struct backmux_store *store, const char *name, const char *ignore_id);
+int backmux_generate_run_name_for_id(const struct backmux_store *store, const char *id, const char *requested,
+                                  char out[ALIAS_MAX_LEN + 1]);
+char *backmux_render_layout_recipe(const struct backmux_run_record *r);
+int backmux_parse_layout_recipe(const char *json, struct backmux_run_record *r);
+int backmux_load_layout_member(const struct backmux_store *store, const char *id, struct backmux_run_record *r);
+const char *backmux_record_execution_type(const struct backmux_run_record *r);
+
+/* Terminal state (src/store/term_state.c). */
+bool backmux_argv_is_hosting_shell(int argc, char **argv);
+/* Look at the live terminal of r (running, on a PTY) and fill *t: 0 when
+ * observed, -1 when the process cannot be read, which says nothing about
+ * whether it is idle or has ended. */
+int backmux_observe_terminal(const struct backmux_run_record *r, struct backmux_term_state *t);
+void backmux_free_term_state(struct backmux_term_state *t);
+/* Observe a running terminal process and, when what it is doing changed,
+ * keep the observation in its record (only a record this user owns). The
+ * rewrite re-reads the record under the store lock. 0, or -1 when the
+ * record could not be written. */
+int backmux_refresh_terminal(const char *record_dir, const char *id);
+int backmux_load_public_index(const char *path, struct backmux_public_index *pi);
+int backmux_load_public_index_by_id(const struct backmux_store *store, const char *id, struct backmux_public_index *pi);
+int backmux_load_record_by_id(const char *dir, const char *id, struct backmux_run_record *r, char *path, size_t n);
+
+/* THE id resolver: exact 64-hex id if its file exists, else a prefix matching
+ * exactly one <id>.json in dir. Works on record and public-index directories. */
+/* 0 one match, -1 none (or an error), -2 several. */
+int backmux_resolve_record_id(const char *dir, const char *token, char *resolved, size_t n);
+
+/* Record iteration: fn runs per <id>.json with the loaded record, or r == NULL
+ * when the file is corrupt (unloadable, invalid, or embedded id != filename).
+ * The record is freed after fn returns; a nonzero return stops the walk and
+ * becomes backmux_for_each_record's return value. An unopenable dir walks empty. */
+typedef int (*backmux_record_fn)(const char *id, const char *path, struct backmux_run_record *r, void *ctx);
+int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *ctx);
+
+/* Per-user settings (settings.c): "<home>/.config/backmux/config", one
+ * "name value" line per setting; the person's own symlinks along that path
+ * are followed. get: 0 with the value, 1 when unset, -1 on error. put
+ * rewrites the file atomically, 0600 (value NULL removes the setting); it
+ * runs with the caller's own rights only - never as root in another user's
+ * home. */
+int backmux_settings_path(const char *home, char *out, size_t n);
+int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
+int backmux_settings_put(const char *home, const char *name, const char *value);
+
+/* Operator inboxes (inbox.c): replies for a sender outside any process, under a
+ * generated name, in <store base>/inbox/. A name and its messages expire after
+ * BACKMUX_INBOX_TTL_S unused. find: 0 and the name already given to key, 1 none
+ * (expired names are removed on the way). claim: give name to key (fails with
+ * EEXIST if it is taken). deliver: append one message (ENOENT: no live inbox).
+ * read: call fn for each live message past from_off, in order; a nonzero
+ * return from fn stops after that message; *end_off is where to read from
+ * next. Returns 1 if fn saw a message, 0 if none, -1 on error. Text handed to
+ * fn has had control characters removed. */
+typedef int (*backmux_inbox_fn)(time_t at, const char *from, const char *text, size_t len, void *ctx);
+int backmux_inbox_dir(const struct backmux_store *s, char *out, size_t n);
+bool backmux_inbox_live(const struct backmux_store *s, const char *name);
+void backmux_inbox_touch(const struct backmux_store *s, const char *name);
+int backmux_inbox_find(const struct backmux_store *s, const char *key, char *name, size_t n);
+int backmux_inbox_owner(const struct backmux_store *s, const char *name, char *program, size_t n);
+int backmux_inbox_claim(const struct backmux_store *s, const char *name, const char *key);
+int backmux_inbox_deliver(const struct backmux_store *s, const char *name, const char *from, const char *text, size_t len);
+off_t backmux_inbox_size(const struct backmux_store *s, const char *name);
+int backmux_inbox_read(const struct backmux_store *s, const char *name, off_t from_off, off_t *end_off, backmux_inbox_fn fn, void *ctx);
+/* How far into the inbox has been shown, and moving that mark forward. */
+off_t backmux_inbox_seen(const struct backmux_store *s, const char *name);
+int backmux_inbox_mark_seen(const struct backmux_store *s, const char *name, off_t off);
+
+#endif /* BACKMUX_STORE_H */

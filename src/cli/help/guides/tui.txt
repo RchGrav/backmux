@@ -1,0 +1,70 @@
+[agent]
+backmux help tui is the walkthrough for people. An agent's tasks cover
+it one page each: backmux help look, drive, test.
+The whole page: backmux help --full tui
+[person]
+backmux help tui - inspect and control a terminal application
+
+Launch an application in a detached terminal, inspect its screen, send
+input, and verify the result. Text, JSON, and image snapshots expose different
+parts of the screen state. A person can attach for interactive testing.
+
+START AND INSPECT
+  This example requires a Vim-compatible vi. It opens an empty buffer with
+  personal settings and history disabled, and mouse reporting enabled.
+
+    backmux -dt --name editor --size 80 24 -- \
+      vi -u NONE -N -i NONE -c 'set mouse=a ttymouse=sgr'
+    backmux wait editor --idle 300
+    backmux peek editor --ruler
+    backmux peek editor --image before.png --cursor-ring
+
+  -dt starts a detached terminal process. --size sets its initial dimensions.
+  peek reads the visible screen; --ruler adds zero-based coordinates, and
+  --image writes a color PNG.
+
+ACT AND VERIFY
+    backmux send editor i 'Backmux test' -k Escape --wait 300
+    backmux wait editor --match 'Backmux test'
+    backmux send editor --mouse click,4,0
+    backmux peek editor --json
+    backmux resize editor 100 30
+    backmux wait editor --idle 300
+    backmux peek editor --image after.png --cursor-ring
+
+  send applies text and keys in order. Mouse coordinates are column,row;
+  the app must enable mouse reporting (otherwise send exits 9). --json
+  reports the cursor position, input modes, size, and output counter.
+  resize changes the terminal dimensions and notifies the app with SIGWINCH.
+
+  --wait 300 requires output after input, followed by 300 ms of idle output.
+  Inspect the resulting text, cursor, or image to verify the application.
+  Input that produces no output can time out even after successful delivery.
+  Screen waits default to 30 s; send --wait defaults to 10 s.
+
+FINISH OR HAND OVER
+    backmux send editor ':q!' --enter
+    backmux wait editor
+    backmux peek editor --last-alt
+    backmux delete editor
+
+  wait without a condition waits for exit and prints the program's code.
+  --last-alt reads the saved alternate-screen frame after the app returns
+  to the primary screen.
+  delete removes the ended process and frees its name.
+
+  For your app, replace vi and its inputs with your reproduction steps.
+  If it already runs in Backmux, use its name. A person can join a running
+  terminal with backmux attach NAME; Ctrl-Space ] leaves it running.
+  Backmux cannot adopt a process that was started outside it.
+
+WHEN A SCREEN IS MISLEADING
+  To require output after input, capture the output counter before delivery:
+
+    seq=$(backmux send app -k Down --seq)
+    backmux wait app --since "$seq" --idle 300
+
+  Use backmux logs app | cat -v to inspect the raw output. Some apps read
+  Escape followed quickly by another key as Alt: send Escape separately.
+
+Next: backmux help share. Details: backmux help peek, send, wait, resize.

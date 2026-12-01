@@ -1,0 +1,14 @@
+usage: backmux info [--json] <target>
+
+Show a process's details
+
+Show a managed process's identity, execution type, state, recorded exit
+information, command, arguments, working directory, retention state,
+timestamps, and log paths. For a terminal, show the observed program,
+working directory, size, and any hosting shell or foreground workload.
+For a running process, show process group resources when available.
+
+Use --json for process details as a JSON object. The text view shows
+environment override names. Inspect also reports stored override values.
+[agent]
+Tasks: backmux help check

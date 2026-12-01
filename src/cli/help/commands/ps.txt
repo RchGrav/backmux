@@ -1,0 +1,27 @@
+usage: backmux ps [OPTIONS]
+
+List managed processes
+
+Show running processes across the stores visible to the caller. The table
+shows the Backmux ID, execution type, launch command, creation age, status,
+observed host ports, and name.
+
+  -a, --all          Include inactive processes.
+  -q, --quiet        Print one ID per line.
+  --no-trunc         Show full IDs and launch commands.
+  -f, --filter KEY=VALUE
+                     Filter by id prefix, name substring, status, or type.
+  --format FORMAT    Print fields using a template or JSON objects.
+
+Combine -a and -q as -aq. Matching any value for a key satisfies that key.
+When you specify several keys, each key must match.
+
+Format fields are .ID, .Type, .Command, .Created, .Status, .Ports, and .Names.
+Prefix a template with "table " for headings. Use --format json for one JSON
+object per line.
+
+Example
+
+  backmux ps -a --filter type=Terminal --format '{{.ID}} {{.Names}}'
+[agent]
+Tasks: backmux help check

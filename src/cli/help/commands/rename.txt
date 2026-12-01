@@ -1,0 +1,9 @@
+usage: backmux rename <target> <name>
+
+Rename a process
+
+Change the name of a running or ended process. The Backmux ID and
+retention state stay the same. Success produces no output.
+The name must be unused by another process or active inbox in the same store.
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

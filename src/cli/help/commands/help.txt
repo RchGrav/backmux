@@ -1,0 +1,27 @@
+[agent]
+usage: backmux help [--full] [<task>|<command>]
+
+backmux help, backmux -h, and backmux --help open the agent workflows.
+backmux help all lists all commands and help topics.
+backmux help install shows how to install or update Backmux.
+backmux help <topic> opens a task or command reference.
+--full shows the whole page, every reader's part.
+[person]
+usage: backmux help [--full] [<topic>]
+
+Show help on a topic
+
+Show help without starting or changing a process. With no topic, show the
+overview. backmux -h and backmux --help show the same overview.
+
+Backmux checks parent processes for a known agent harness, such as claude
+or codex. A detected agent sees workflows for its location inside or
+outside Backmux. Run backmux help agents to open the workflow reference
+from the regular overview.
+--full shows the whole page.
+
+Run backmux help all for the index, backmux help keys for controls, or
+backmux help install for installation instructions.
+
+Topic aliases include users for share, comms for messaging, and services
+for service. Command aliases open the same help page as their commands.

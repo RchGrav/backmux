@@ -1,0 +1,61 @@
+#include "backmux/config.h"
+#include "backmux/recording.h"
+#include "archive.h"
+
+static int read_at(void *ctx, uint64_t offset, void *data, size_t size) {
+    if (offset > INT64_MAX || size > (uint64_t)INT64_MAX - offset) return -1;
+    int fd = *(int *)ctx;
+    size_t done = 0;
+    while (done < size) {
+        ssize_t n = pread(fd, (char *)data + done, size - done, (off_t)(offset + done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+int backmux_recording_open(struct backmux_recording *recording, const char *path) {
+    *recording = (struct backmux_recording){.fd = -1};
+    recording->reader = viewer_open_archive_file(path, &recording->fd);
+    return recording->reader ? 0 : -1;
+}
+
+void backmux_recording_close(struct backmux_recording *recording) {
+    if (recording->reader) th_reader_close(recording->reader);
+    if (recording->layout) th_state_destroy(recording->layout);
+    if (recording->fd >= 0) close(recording->fd);
+    *recording = (struct backmux_recording){.fd = -1};
+}
+
+int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_ns, unsigned cols, unsigned rows,
+                         struct backmux_snapshot *out, th_cursor *cursor) {
+    th_seek_result position;
+    if (th_seek_time(recording->reader, time_ns, &position) != TH_OK) return -1;
+    const th_state *state;
+    if (position.representation == TH_REPR_LOGICAL) {
+        if (!recording->layout && th_state_create(&recording->layout, cols, rows) != TH_OK) return -1;
+        if (th_layout_viewport(recording->reader, 0, 0, cols, rows, position.selected_time_ns, recording->layout) != TH_OK)
+            return -1;
+        state = recording->layout;
+    } else if (th_get_state(recording->reader, &state) != TH_OK) return -1;
+    if (!backmux_recording_snapshot(state, out)) return -1;
+    *cursor = (th_cursor){0};
+    (void)th_state_get_cursor(state, out->modes.alt_screen, cursor);
+    out->cursor_row = cursor->row;
+    out->cursor_col = cursor->column;
+    out->modes.cursor_visible = cursor->visible != 0;
+    return 0;
+}
+
+int backmux_recording_copy(const struct backmux_recording *recording, FILE *out) {
+    uint64_t end = 0;
+    if (th_reader_committed_end(recording->reader, &end) != TH_OK) return -1;
+    unsigned char buf[65536];
+    for (uint64_t at = 0; at < end;) {
+        size_t len = end - at < sizeof(buf) ? (size_t)(end - at) : sizeof(buf);
+        if (read_at((void *)&recording->fd, at, buf, len) != 0 || fwrite(buf, 1, len, out) != len) return -1;
+        at += len;
+    }
+    return 0;
+}

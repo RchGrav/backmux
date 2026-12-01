@@ -1,0 +1,55 @@
+backmux help features - a closer look at Backmux
+
+RUN PROGRAMS WITHOUT A CENTRAL DAEMON
+  Backmux records each process on disk. A plain -d launch leaves the program
+  and its log with no Backmux helper. Terminals, input pipes, exit tracking,
+  and restart policies keep a broker, waiter, or supervisor as needed.
+  Linux releases include static binaries; macOS builds use system libraries.
+
+INSPECT A TERMINAL WITHOUT ATTACHING
+  A terminal process runs on a PTY, a virtual terminal owned by its broker.
+  The broker feeds output into libvterm, keeping the visible cells, colors,
+  attributes, cursor, and input modes. peek reads that screen as text,
+  JSON, or a PNG with a ruler, cursor marker, and embedded fonts.
+  --last-alt reads the saved alternate-screen frame after the app returns
+  to the primary screen.
+
+SEND INPUT AND CHECK THE RESULT
+  send encodes keys, mouse events, and pasted text for the app's current
+  modes. wait checks screen text, a regular expression, quiet output, or
+  process exit. --seq and --since let a script require output after input.
+  The screen is a terminal model, not a guarantee that an app rendered or
+  completed its task correctly; inspect the result you care about.
+
+WORK TOGETHER ON ONE SCREEN
+  A person can stay attached while an agent uses peek, send, and resize.
+  While attached, Ctrl-Space [ puts another process beside it as a pane and
+  Ctrl-Space c opens the chat window. Pane decorations and chat are composed
+  by the attach client; each process's log and snapshot contain its own
+  output. Every message arrives behind a header naming the sender and how
+  to reply. Outside harnesses
+  receive replies in an inbox and can follow them with monitor.
+
+RECALL A PROCESS
+  Processes retain their command, launch mode, explicit environment settings,
+  and initial size. A process's name reconnects while it runs and restarts
+  its recorded command after it ends. Logs accumulate across runs.
+  Restart policies can supervise non-terminal programs; by default retries
+  back off from 1 s to 30 s. --restart-delay sets a fixed delay instead.
+
+MANAGE NAMED PROCESSES
+  Processes have generated or chosen names and stable Backmux IDs.
+  General target lookup rejects ambiguous prefixes. end hangs up a process
+  that has a terminal and sends SIGTERM to one that has none, then SIGKILL
+  after five seconds if needed, to the process group.
+  Identity checks use boot and process metadata before signaling.
+  save protects a process record from ordinary purge.
+
+USE RESTRICTED AND SHARED ENVIRONMENTS
+  Console transport falls back to FIFOs when Unix sockets are blocked.
+  The broker can answer liveness checks across PID namespaces.
+  Root-managed processes expose a redacted public listing; their records and
+  logs stay private.
+  See help system for store selection and sudo behavior.
+
+Start with backmux help; help all is the index of every page.

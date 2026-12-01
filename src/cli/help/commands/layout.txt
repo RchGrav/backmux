@@ -1,0 +1,40 @@
+usage: backmux layout list | save <name> | load <name> | rm <name>
+       backmux layout default [<name>]
+
+Save and load pane layouts
+
+A layout records pane positions, split lines, and the view. Each pane
+stores a saved process ID or an inline launch recipe. Named layouts live
+under ~/.config/backmux/layouts/.
+
+  list           list saved layouts, window and pane counts, and save times
+  save <name>      keep the panes of the terminal showing them as NAME
+                 (a view on - sort, spread, pack - is saved as it shows)
+  load <name>      load the saved references and start the inline recipes
+                 detach panes outside the layout and leave them running
+  rm <name>        remove the saved layout (no process is touched)
+  default <name>   make NAME the layout backmux shell opens with (its own
+                 shell joins it); default alone prints the name, and exits
+                 1 when unset
+
+save and load act on the terminal showing panes: run them inside one of its
+panes when several terminals have panes.
+
+A saved reference attaches to the same process or relaunches its ID with
+its retained state. Loading clears references to removed saved processes.
+An unsaved pane contributes its launch recipe at save time. Each load
+starts it with a new name and ID. Save again to update the recipe.
+
+backmux shell opens with one layout, kept in ~/.config/backmux/slot. In the
+terminal, Ctrl-Space s saves the screen into it: what you see is what you
+start with next time, and nothing has to be named. Ctrl-Space S saves the
+screen under a name as well, and Ctrl-Space l lists the named layouts to
+load one. Loading a named layout or default <name> changes what is opened
+only as said above; a * on the bar means the screen differs from what
+backmux will open with.
+
+To save and select a default layout, run backmux layout save work and then
+backmux layout default work.
+See backmux help panes.
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

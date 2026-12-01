@@ -1,0 +1,154 @@
+# Backmux terminology
+
+Use these terms consistently in first-party product language. The definitions
+describe the implementation; identifiers and required command syntax retain
+their exact spelling. Source references identify where to verify each concept.
+
+## Processes and records
+
+| Term | Meaning and usage | Implementation evidence |
+| --- | --- | --- |
+| **Backmux** | Product name in prose. Use `backmux` for the executable. | `src/cli/main.c`, `Makefile` |
+| **program** | Executable and arguments selected for a launch. | `src/term/spawn.c`, `src/runtime/start.c` |
+| **managed process** / **process** | Durable identity tracked by Backmux. It can exist before execution starts and after execution ends. Use **process** for an executing program and **process record** for its stored data. | `src/runtime/start.c`, `src/runtime/signal.c`, `include/backmux/types.h` |
+| **process group** | Operating-system group identified by a PGID; the target of group signaling. | `src/runtime/signal.c`, `src/term/spawn.c` |
+| **session** | Operating-system session identified by a session ID (SID). | `src/platform/process.c`, `src/runtime/state.c` |
+| **PID** | Numeric operating-system process identifier. | `include/backmux/types.h`, `src/runtime/state.c` |
+| **Backmux ID** / **ID** | Durable identifier of a managed process. Recall and restart preserve it. Use **BACKMUX ID** in tables. | `src/store/lifecycle.c`, `src/runtime/call.c` |
+| **name** | Human-readable identifier of a managed process. Renaming preserves the Backmux ID and retention state. | `src/runtime/start.c`, `src/runtime/call.c` |
+| **target** / `<target>` | Command argument identifying a managed process: its name, its ID or a unique ID prefix, the place it is on screen (2C), or its polite form ("Sleek Carbon" for sleek_carbon), or an inbox where supported. Written `<target>` in usage lines (it replaced `<name\|id>` when places became targets). Use `backmux help targets` for exact syntax. | `src/runtime/resolve.c`, `src/store/resolve.c`, `src/runtime/inbox.c` |
+| **process record** | Stored metadata for a managed process, including identity, launch recipe, and lifecycle information. Records can outlive the process. | `include/backmux/types.h`, `src/store/record.c`, `src/store/record_read.c` |
+| **launch recipe** | Program and arguments, directory, environment overrides, and other retained launch settings. The internal field is `recipe`. | `struct backmux_recipe` in `include/backmux/types.h`, `src/runtime/call.c` |
+| **saved process** | Managed process explicitly retained for reuse. Saving enables default purge protection and allows a layout to reference the process ID. | `src/runtime/call.c`, `src/runtime/manager.c` |
+| **protection** | Retention flag for a process record, log, or recording. Purge collects eligible items with cleared protection. | `src/store/history.c`, `src/runtime/history_gc.c` |
+| **working directory** | Current directory of the named process. Distinguish the launch directory, the hosting shell's directory, and the workload's directory. | `src/runtime/settings.c`, `src/runtime/call.c` |
+| **environment override** | Assignment supplied through `-e KEY=VALUE` or `--env-file` and stored for subsequent launches. `info` reports override names; `inspect` includes stored values. | `src/cli/main.c`, `src/runtime/settings.c`, `src/runtime/observe.c` |
+| **execution** | One run of a managed process. Its start and end times describe that run. | `src/runtime/start.c`, `src/store/lifecycle.c` |
+| **managed root process** | Program directly tracked by Backmux, such as a hosting shell or a direct application. | `include/backmux/types.h` |
+| **execution type** | I/O and execution arrangement. Tables display **Terminal**, **Pipe**, or **Service**. | `src/store/record.c` |
+| **terminal state** | Last observed managed program, hosting shell, directory, and foreground workload. | `src/store/term_state.c` |
+| **restoration configuration** | Retained terminal state and launch settings used to reconstruct a terminal. | `src/runtime/restore.c`, `src/store/layout_members.c` |
+| **hosting shell** | Shell that remains available to run a user's commands. Use **SHELL** in tables. | `src/store/term_state.c` |
+| **foreground workload** | Program or process group running in the terminal foreground within a hosting shell. | `src/store/term_state.c` |
+| **child process** | An immediate child of a process. The shell execution check includes background children. | `src/platform/procinfo.c`, `src/console/shell_exec.c` |
+| **environment source** | Shell initialization file sourced during reconstruction. Set its path with `set TARGET source=FILE`. | `src/runtime/settings.c`, `src/runtime/restore.c` |
+| **environment file** | File of environment assignments supplied through `--env-file`. | `src/cli/launch_values.c` |
+
+`call` is the launch command. Use its exact spelling in commands and when
+discussing an existing identifier; use **process** or **process record** for the
+object in explanatory prose. Preserve internal identifiers such as
+`backmux_cmd_redial`; describe the public `recall` operation separately from the
+bare-target reconnect-or-restart behavior.
+
+## Operations and states
+
+| Term | Meaning and usage | Implementation evidence |
+| --- | --- | --- |
+| **launch** | Start a program under Backmux and establish its tracking and I/O resources. | `src/runtime/start.c` |
+| **recall** | Start a new execution using the retained configuration and existing Backmux ID. A confirmed running process cannot be recalled. | `src/runtime/settings.c`, `src/runtime/call.c` |
+| **attach** | Connect the current terminal to a process console. A newer attach replaces the previous client. | `src/console/attach.c`, `src/console/broker.c` |
+| **detach** | Disconnect the terminal while leaving the process running. In pane controls it removes the active pane. The `detach` launch command starts a detached terminal process. Detach is the act; what the process becomes is a **background process**. |
+| **background process** | A process with no terminal attached to it: one detached, or started with `detach` or `server`. A server differs by never having a terminal at all, so describe `server` as "a program with no terminal", not as a background process. | `src/console/mux.c`, `src/console/attach.c`, `src/cli/main.c` |
+| **follow** | Read new output as it is appended to a log. | `src/runtime/observe.c`, `src/console/client.c` |
+| **end** | Hang up (SIGHUP) a process that has a terminal, or send SIGTERM to one that has none; wait up to five seconds, then send SIGKILL if the validated process group remains running. `stop` is `docker stop`: SIGTERM for every kind of process. | `src/runtime/signal.c`, `src/cli/specs.c` |
+| **kill** | Send a signal to the target process group. The default signal is SIGKILL. | `src/runtime/signal.c` |
+| **save** | Mark the process record as saved. | `src/runtime/call.c` |
+| **delete** | Remove an ended managed process and its artifacts. A running target is refused at the initial check. | `src/runtime/settings.c`, `src/runtime/list.c` |
+| **purge** | Collect unprotected ended process records, logs, and recordings. `purge all` ends unprotected running processes before collection. | `src/runtime/list.c`, `src/runtime/purge_all.c` |
+| **purge protection** | Applies separately to the process, log, and recording. The Record Manager shows **Keep** when purge preserves an item and **Purge allowed** when purge can collect it. | `src/store/history.c`, `src/console/mux_manager.c` |
+| **created** | Launch settings have been retained. Execution has yet to start. | `src/runtime/create.c` |
+| **running** | Liveness checks find a matching process/group, or the supported cross-namespace supervision evidence. | `src/runtime/state.c` |
+| **exited** | Liveness or recorded completion evidence shows execution ended. An exit code is available only when recorded. | `src/runtime/state.c`, `src/store/lifecycle.c` |
+| **lost** | The recorded execution cannot be matched to a process and its exit is unavailable. The internal state identifier is `STATE_STALE`. | `src/runtime/state.c` |
+| **failed** | Record identifies a launch failure. Do not use this state to mean every nonzero program exit. | `src/runtime/state.c` |
+| **unknown** | Available evidence is insufficient to determine the process state. | `src/runtime/state.c` |
+
+Keep literal state values and machine-readable fields unchanged. Distinguish
+**console closed** from **process exited**: a program can close its terminal
+output and continue running.
+
+The initial `recall` and `delete` checks reject the **running** state, not every
+uncertain state. An **unknown** target can reach the underlying relaunch or
+purge operation, where further identity and liveness checks apply. `delete`'s
+removal can stop a target found running on that later check.
+
+## Terminals, panes, and controls
+
+| Term | Meaning and usage | Implementation evidence |
+| --- | --- | --- |
+| **terminal process** | Managed process connected to a pseudoterminal (PTY). It can appear in a pane. | `src/runtime/start.c`, `src/console/mux.c` |
+| **PTY** / **pseudoterminal** | Operating-system terminal device pair used for terminal input, output, size, and modes. Explain the abbreviation in introductory material. | `src/term/spawn.c`, `src/term/tty.c` |
+| **pipe-input process** | Process launched with `-i` without `-t`; on the non-restart path, a broker relays input/output through pipes. It is not a terminal process. | `src/runtime/start.c`, `src/console/broker.c` |
+| **console** | Connection providing a managed process's input and output through its broker. The endpoint may be a Unix-domain socket or FIFO. In new text people read, keep the word for the launcher's list of processes without a terminal (servers, pipe input) and say "input" for the connection, so one word has one meaning. | `src/console/broker.c`, `src/console/socket.c`, `src/console/fifo.c` |
+| **broker** | Process that owns the program's terminal or pipes, maintains its screen model and log, and serves attach/control clients. | `src/console/broker.c` |
+| **pane** | Display region for a terminal attachment. | `src/console/mux.c` |
+| **active pane** | Selected pane receiving forwarded program input. The chat window or a control mode may temporarily own keyboard focus. | `focused`, `key_in`, and `set_focus` in `src/console/mux.c` |
+| **window** | Four places (2 by 2), numbered 1–9 in its zone and selected with keys 1–9. It is part of an address, not a container: a pane can lie across its border. Use **window**, not **tab**, for this object; `MODE_TAB` remains an internal identifier. | `MUX_MAX_WINDOWS` in `src/console/mux.h` |
+| **zone** | Nine windows (3 by 3), numbered 1–9 on the map. A part of an address, not a container. | `MUX_ZONE` in `src/console/mux.h`, `docs/map-spec.md` |
+| **map** | All nine zones: 18 by 18 places, on which every pane has its home. | `MUX_MAP` in `src/console/mux.h`, `src/console/mux_shape.c` |
+| **home** | The one place a pane lives at. The pane holds a rectangle of up to 2 by 2 places from it. | `mux_pane_rect` in `src/console/mux_shape.c` |
+| **auto layout** | Placement of a new or attached pane. When space allows, it chooses a free upper-left home with no pane home immediately above, below, left or right. | `mux_base_add` in `src/console/mux_shape.c` |
+| **place** | A spot on the map, addressed by zone, window and letter: `11A`–`99D` (A top left, B top right, C bottom left, D bottom right). `2C` is window 2 of the zone on screen. | `mux_place_address`, `mux_parse_position` in `src/console/mux_shape.c` |
+| **base layout** | Where panes really are; only attach, split, swap, move and a pane leaving change it. | `base` in `src/console/mux.h`, `src/console/mux_shape.c` |
+| **view** | How the workspace displays the base layout. Sort orders panes by name. Spread assigns each pane a window. Quadrants assigns each pane one quarter of a window. View changes preserve the base layout. | `mux_view_compute` in `src/console/mux_shape.c`, `src/console/mux_layout.c` |
+| **grid** | The windows of a zone as a 3×3 grid (reading order); the screen moves over the map in half-window steps. | `src/console/mux_layout.c` |
+| **name bar** | Line above a pane (Info): its letter and state, its name in a box (click to rename), and what it runs with its CPU and memory. | `draw_name_bar` in `src/console/mux.c` |
+| **bar** | Row along the bottom of the compositor's screen: process counters, the person's chat name, Info, windows, toggles, the machine's load. Ctrl-Space f hides it. | `draw_bar` in `src/console/mux.c` |
+| **launcher** | Window listing running terminals, consoles that scroll, and ended processes, to attach, view, or start again. | `draw_procs` and `launch_pick` in `src/console/mux.c` |
+| **agent harness** | A program chat talks to: a known harness (claude, codex, ...) or one named with `--agent`. | `src/console/agents.c` |
+| **Assist** | Chat's checkbox: the next message asks the agent to inspect the app on screen with `peek` and answer with `msg`. | `with_assist` in `src/console/chat.c` |
+| **zoom** | The active pane filling the screen (Ctrl-Space z; Zoom on the bar). Use zoom, the bar's word and tmux's, not "full-screen view". Keep **full-screen** for programs, as in “full-screen program.” | `relayout` and `command` in `src/console/mux.c` |
+| **lock** / **pane lock** | Setting that forwards Alt-arrow keys to the active program instead of using them for adjacent-pane focus. Prefix commands remain available. Say what it locks: "Lock: Alt-arrows to app". | `pane_locked` and `key_in` in `src/console/mux.c` |
+| **prefix** | First key of a control sequence, normally Ctrl-Space. A command key follows it. Repeating the prefix forwards one prefix byte to the program. | `src/term/pump.c`, `src/console/attach.c`, `src/console/mux.c` |
+| **control mode** | Navigate, window, or resize mode. Subsequent keys act within that mode; `?` shows its help. Navigate mode's arrows go from pane to pane, and after Space they move the active pane. | `mode_key` in `src/console/mux.c` |
+| **picker** | List for selecting a pane or a message recipient. | `draw_jump` in `src/console/mux.c`; `draw_picker` in `src/console/chat.c` |
+| **layout** | Saved pane positions and view settings. Each pane holds a saved process ID or an inline launch recipe. | `src/console/mux_layouts.c` |
+| **scrollback** | Recorded logical lines displayed at the pane width. | `src/console/mux_scroll.c` |
+| **clipboard** | Workspace storage for text copied from scrollback. The paste command sends its contents to the active process. | `src/console/mux_copy.c` |
+| **playback** | Display a terminal recording at a selected time and speed. | `src/console/mux_play.c` |
+| **keyframe** | A complete screen state stored in a recording. Playback can apply or undo beat patches from a keyframe. | `crates/libth/src/writer.rs`, `crates/libth/src/reader_checkpoint.rs` |
+| **idle marker** | An hourly recording boundary during idle output. It carries a keyframe for a spatial span and an updated end time for a logical span. | `src/console/record.c` |
+| **beat** | A 62.5 millisecond interval in a screen recording. An idle beat holds the existing state. | `crates/libth/src/beats.rs` |
+| **alternate screen** | Terminal screen buffer used by many full-screen programs and by the compositor after a split. It is distinct from the main terminal screen. | `src/console/attach.c`, `src/screen/screen.c` |
+| **screen snapshot** | Captured screen state. Text, JSON, and image representations are available through `peek`; it is not the same as the output log. | `src/runtime/screen_cmds.c`, `src/screen/render.c` |
+| **idle output** | No new program output for the requested interval, subject to the wait command's sequence conditions. It does not mean the program is ready for input or has completed a task. | `check_wait` in `src/console/broker.c` |
+
+Name the control modes as the screen shows them: **Navigate mode** (its button reads Move while the arrows move the pane), **Window mode**
+and **Resize mode**. Use **select** for making a pane the active one, never "go to it": that is not a technical term and does not say what happens ("focus" is a programmer's word). In the list of terminals, Enter's label is the one word **attach**, also for a terminal that is already a pane here. Use
+**move** for relocating a pane, and **swap** for exchanging two panes.
+
+## Messaging and storage
+
+| Term | Meaning and usage | Implementation evidence |
+| --- | --- | --- |
+| **chat window** | Floating message interface drawn over the program display. **Overlay** describes how it is rendered. | `src/console/chat.c`, `src/console/mux.c` |
+| **recipient** | Managed process or named inbox addressed by a message. | `src/runtime/inbox.c`, `src/console/chat.c` |
+| **chat name** | Per-user sender identity for the floating chat window and its inbox. | `backmux_person_chat_name` in `src/runtime/inbox.c`, `src/runtime/config_cmd.c` |
+| **inbox** | File-backed destination for messages to a sender outside a managed process. | `src/store/inbox.c`, `src/runtime/inbox.c` |
+| **conversation** | Chat-window history associated with a process ID or inbox name. | `struct chat_thread` in `src/console/chat.c` |
+| **sender header** | `[msg from NAME; reply: backmux msg NAME "..."]`, put before every message typed into a process. It is an address, not proof of who sent it. | `deliver_msg` in `src/console/broker.c` |
+| **delivered** | Message transport accepted the message for program input or its destination inbox. It does not establish that an agent read, understood, or acted on it. | `src/console/broker.c`, `src/console/chat.c`, `src/runtime/inbox.c` |
+| **output log** | Captured program output. A broker writes compressed output. Brokerless launches write plain output. Terminal output uses one stream. Docker-style nonterminal launches record standard output and standard error separately. | `src/console/broker.c`, `src/runtime/start.c`, `src/term/output.c` |
+| **log viewer** | Interactive output browser opened by `logs --view`. Type to search. Press Space to exclude lines similar to the selected line. | `src/runtime/logs.c`, `src/viewer/archive_tty.c` |
+| **user store** | Per-user records and artifacts. | `src/store/layout.c`, `src/access/invocation.c` |
+| **system store** | Root-managed records and artifacts, with a separate public index for limited visibility. | `src/store/layout.c`, `src/store/public_index.c` |
+| **public index** | Limited metadata for system-managed processes, without private command arguments or logs. | `src/store/public_index.c`, `src/runtime/list.c` |
+
+## Writing and notation
+
+- Keep literal commands, flags, setting keys, environment variables, and paths
+  in code formatting in Markdown. Explain `working` as “working directory” and
+  `args` as “arguments”; do not change their accepted syntax.
+- Write key names as `Ctrl-Space`, `Alt-arrows`, `Shift-arrows`, `Enter`, `Esc`,
+  and `Tab`. Spaces in `Ctrl-Space [` mean sequential keypresses; `Ctrl-`
+  identifies a chord. Preserve parser spelling such as `--detach-keys ctrl-space,]`.
+- Use concise operation/object labels: “Focus adjacent pane,” “Open attach
+  picker,” “Select recipient.” Put conditions and side effects in the related
+  help entry when a label cannot carry them clearly.
+- Screen coordinates in JSON/snapshots and `send --mouse ACTION,COL,ROW` are
+  zero-based. State the coordinate order where it matters; mouse arguments
+  use column, then row.
+- Follow each surface's heading convention; use sentence case for descriptions.
+  Use punctuation for sentences and omit final periods in compact labels.
+
+See [Help maintenance](help.md) for help organization and validation.

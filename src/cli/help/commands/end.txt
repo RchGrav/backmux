@@ -1,0 +1,16 @@
+usage: backmux end [--print] <target>...
+
+End: HUP or TERM, then KILL
+
+End each target's process group. A process that has a terminal is hung up
+(SIGHUP), as closing its terminal would do: a shell ignores SIGTERM, and
+exits at once when hung up. A process that has no terminal is sent SIGTERM.
+One still running after five seconds is sent SIGKILL. Several targets are
+all asked first and waited for together. Records and logs are retained
+unless the process was launched with --rm.
+
+--print displays the signal command without executing it. stop is docker
+stop: it sends SIGTERM to every kind of process.
+Use kill for immediate SIGKILL, or purge to remove ended process records.
+[agent]
+Tasks: backmux help cleanup

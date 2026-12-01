@@ -1,0 +1,13 @@
+usage: backmux kill [--signal SIGNAL] [--print] <target>...
+
+Signal a managed process
+
+Send a signal to each target's process group. Backmux prints each
+successfully signaled target. An exited target returns an error.
+Use stop to wait for termination.
+
+  -s, --signal SIGNAL
+                     Send this signal. The default is SIGKILL.
+  --print            Print the equivalent signal command.
+[agent]
+Tasks: backmux help cleanup
