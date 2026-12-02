@@ -27,7 +27,7 @@ static void archive_progress(void *context, uint64_t at) {
 
 static bool base64(FILE *out, const unsigned char *p, size_t len) {
     static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char encoded[4096];
+    char encoded[4096] = {0};
     while (len) {
         size_t pos = 0;
         for (; len && pos < sizeof(encoded); pos += 4) {
