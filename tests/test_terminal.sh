@@ -371,8 +371,8 @@ assert t["cols"] < 100 and t["rows"] < 16, t
 # Local clipboard helpers, wrapped OAuth URLs, pane OSC 52, and Alt-drag over
 # mouse-enabled programs all reach the system clipboard without line breaks.
 test_clipboard_helpers_and_program_osc52() {
-  local bin="$TEST_ROOT/clipbin" out="$TEST_ROOT/xclip.out" url col row end_col end_row i
-  mkdir -p "$bin" || return 1
+  local bin="$TEST_ROOT/clipbin" out="$TEST_ROOT/clipbin/xclip.out" url col row end_col end_row i # out: where the root lane's throwaway user can write
+  mkdir -p "$bin" && chmod 777 "$bin" || return 1
   cat >"$bin/xclip" <<EOF || return 1
 #!/bin/sh
 printf '%s:' "\$*" >"$out.tmp"
