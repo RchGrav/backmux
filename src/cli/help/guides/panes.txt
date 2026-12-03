@@ -8,8 +8,8 @@ backmux help panes - panes, windows, places, views and layouts
 A pane shows one attached terminal process; the process runs on whether
 or not a pane shows it. backmux shell starts with panes: a cleared screen,
 your shell in it, chat open, the bar along the bottom. From any attach,
-Ctrl-Space Enter adds a new terminal and Ctrl-Space [ attaches another
-process. Every key is in backmux help keys.
+Ctrl-Space Enter adds a new terminal and the Record Manager (Ctrl-Space r)
+attaches another process. Every key is in backmux help keys.
 
 THE MAP AND ITS PLACES
 Panes live on one map. A window is four places: A (top left), B (top
@@ -26,21 +26,22 @@ window: Alt-arrows past the screen's edge slide it, smoothly unless
 backmux config set slide off. A pane that reaches in from the next window
 stays in sight, fitted to the room there.
 
-MOVING PANES AND THE VIEW
+SELECTING AND MOVING PANES
+Alt-arrows select the adjacent pane, in every view and with zoom on.
 Ctrl-Alt-arrows move the active pane one place; a pane in the way trades
 homes with it. With a layout saved or loaded, a pane that was only passed
-over goes back to its place. Alt-Shift-arrows move the view a whole zone,
-onto empty ground too: Ctrl-Space Enter there starts that zone. With Ctrl
-as well, the pane goes along. Navigate mode (Ctrl-Space, then an arrow)
-does the same with plain arrows, for terminals that do not send those keys:
-its arrows go from pane to pane, and Space switches them to moving the pane.
+over goes back to its place. For terminals that do not send those keys,
+Ctrl-Space then an arrow selects the adjacent pane, and Ctrl-Space m makes
+the arrows move the active pane. Either lasts until Enter, Esc, or another
+key. Ctrl-Space 1-9 shows that window of the zone on screen. Zoom
+(Ctrl-Space z) stays on until you turn it off: selecting another pane
+zooms that pane.
 
 THE BASE AND ITS VIEWS
-Where panes really are is the base layout. Attach, split, swap, move and a
-pane leaving change it. A new or attached pane takes the closest place to
+Where panes really are is the base layout. Attach, swap, move and a pane
+leaving change it. A new or attached pane takes the closest place to
 the active pane that is not directly left, right, above or below a pane
-(diagonal is fine), and you are moved to it. A split puts the new pane to
-the right of the active one, or below it. The bar's V means a pane that
+(diagonal is fine), and you are moved to it. The bar's V means a pane that
 cannot have all four quadrants grows taller; a click makes it H, wider.
 The screen shows the base through a view: by name, spread one to a window,
 or packed four to a window. A view never changes the base; turning it off
@@ -49,23 +50,26 @@ base. Layout changes never stop a process.
 
 LAYOUTS
 backmux shell opens with one layout: the screen as you last saved it.
-Ctrl-Space s saves it, and nothing has to be named: what you see is what
-you start with next time. A * on the bar means the screen has changed
-since. Ctrl-Space S also keeps the screen under a name, in
-~/.config/backmux/layouts/<name>, as plain text, and Ctrl-Space l lists
-those to load one. Loading attaches or relaunches each saved process and
-starts a new process for each inline recipe. Panes outside the layout
-detach and keep running. See backmux help layout.
+Ctrl-Space s saves it, and nothing has to be named: what you see is what you
+start with next time. A * on the bar means the screen has changed since.
+Ctrl-Space S also keeps the screen under a name, in
+~/.config/backmux/layouts/<name>, as plain text. The Record Manager
+(Ctrl-Space r, or Layout on the bar) lists those: Enter loads one. Loading
+attaches or relaunches each saved process and starts a new process for each
+inline recipe. Panes outside the layout detach and keep running. See backmux
+help layout.
 
-THE LAUNCHER, NAME BARS AND THE BAR
-The launcher (Ctrl-Space [, or a counter on the bar) lists running
-terminals, consoles (servers and pipe-input processes, opened in a viewer
-pane that leaves no record) and ended processes, to attach, view or start
-again. With Info on, each pane's name bar shows its place and state, its
-name (click it to rename), and what it runs with its CPU and memory. The
-bar shows the counters, your chat name, Info, the grid and its windows,
-the view toggles, Zoom, Lock, Slide, ?, the machine's load and the clock;
-on a narrow terminal items shorten, then the least useful go.
+THE RECORD MANAGER, NAME BARS AND THE BAR
+The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
+process record, log, and recording. Enter attaches a running terminal as a
+pane, or opens a running process without a terminal (a server, a
+pipe-input process) in a viewer pane that leaves no record. r relaunches
+an ended process, and a comma plays a recording. With Info on, each
+pane's name bar shows its place and state, its name (click it to rename),
+and what it runs with its CPU and memory. The bar shows the counters, your
+chat name, Info, the window and zone maps, the windows, view toggles,
+Zoom, Move, Lock, Slide, ?, load and the clock; on a narrow terminal items
+shorten, then the least useful go.
 
 PROCESS RETENTION, LOCK, AND DETACH
 Ctrl-Space n renames the active process. Ctrl-Space ; saves the active

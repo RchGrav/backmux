@@ -1,20 +1,20 @@
-/* console/mux_help.c - the keys panel (prefix ?): the prefix's keys, or the
- * active mode's, framed. */
+/* console/mux_help.c - the keys panel (prefix ?): the prefix's keys, or
+ * playback's or the scrollback's while the active pane shows one, framed. */
 #include "mux.h"
 #include "backmux/help_text.h"
 
-/* Keyboard help: the keys after the prefix, or the active mode's, in a
- * framed panel - sections in two columns when the terminal is wide enough. */
+/* Keyboard help in a framed panel - sections in two columns when the
+ * terminal is wide enough. */
 struct help_line {
     const char *key, *what; /* key NULL: a section heading (what) */
 };
-/* The keys come from the help pages src/cli/help/keys/ (prefix.txt, and
- * one per mode): the same text backmux help keys prints, so the panel and
- * the page cannot disagree. A line at the margin is a section; an indented
+/* The keys come from the help pages src/cli/help/keys/ (prefix.txt,
+ * playback.txt, scrollback.txt): the same text backmux help keys prints, so
+ * the panel and the page cannot disagree. A line at the margin is a section; an indented
  * one is a key, then two or more spaces, then what it does. The ] and
  * Ctrl-Space entries stand for the detach key and the prefix, and show the
  * configured ones. Entries are grouped by what they do and worded as a verb
- * and its object, so a key is found by the action wanted; a mode has its own. */
+ * and its object, so a key is found by the action wanted. */
 #define KEYS_MAX 48
 static struct help_line g_keys[KEYS_MAX];
 static char g_text[KEYS_MAX][2][48];
@@ -91,19 +91,14 @@ void mux_draw_help(struct mux *m) {
     char pk[16], dk[16];
     mux_key_label(m->prefix, pk);
     mux_key_label(m->detach_key, dk);
-    const char *page = m->mode == MODE_NAV            ? "keys/navigate"
-                       : m->mode == MODE_TAB          ? "keys/window"
-                       : m->mode == MODE_RESIZE       ? "keys/resize"
-                       : mux_play_on(m, m->active)    ? "keys/playback"
-                       : mux_scroll_on(m, m->active)  ? "keys/scrollback"
-                                                      : "keys/prefix";
+    bool pane_keys = mux_play_on(m, m->active) || mux_scroll_on(m, m->active);
+    const char *page = mux_play_on(m, m->active) ? "keys/playback" : mux_scroll_on(m, m->active) ? "keys/scrollback" : "keys/prefix";
     int n = load_keys(page, pk, dk);
     const struct help_line *l = g_keys;
     if (n == 0) return;
     char title[64];
-    if (m->mode == MODE_NONE && !mux_play_on(m, m->active) && !mux_scroll_on(m, m->active))
-        snprintf(title, sizeof(title), "Keys after %s", pk);
-    else if (!l[0].key) { /* a mode: its name is the title, not a heading too */
+    if (!pane_keys) snprintf(title, sizeof(title), "Keys after %s", pk);
+    else if (!l[0].key) { /* playback or the scrollback: its name is the title, not a heading too */
         snprintf(title, sizeof(title), "%s", l[0].what);
         l++, n--;
     } else snprintf(title, sizeof(title), "Keys");
@@ -134,7 +129,7 @@ void mux_draw_help(struct mux *m) {
         if (left.key_width > left.width / 2) left.key_width = left.width / 2;
     }
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, last = y + h - 3;
-    mux_draw_frame(m, y, x, h, w, title, m->mode == MODE_NONE ? "any key closes  \xc2\xb7  in a mode, ? lists its keys" : "? or Esc closes");
+    mux_draw_frame(m, y, x, h, w, title, "any key closes");
     draw_help_lines(m, l, split, y + 2, x + 2, left.width, left.key_width, last);
     if (split < n) draw_help_lines(m, l + split, n - split, y + 2, x + left.width + 4, right.width, right.key_width, last);
 }

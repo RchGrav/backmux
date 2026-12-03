@@ -71,8 +71,8 @@ Run `backmux` in a terminal to open the workspace. Press **Ctrl-Space**, then
 see the available controls.
 
 Press **Ctrl-Space**, then **,** to open playback paused for the active pane.
-Drag the playhead to seek. Use `backmux manager` to browse retained process
-records and recordings. The manager can export standalone HTML or MP4 video.
+Drag on the progress bar to seek. Press **Ctrl-Space**, then **r**, or run
+`backmux manager`, to browse retained process records and recordings. The manager can export standalone HTML or MP4 video.
 Video export requires FFmpeg with the `libx264` encoder.
 
 ## Find a workflow

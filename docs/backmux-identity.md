@@ -121,15 +121,16 @@ See [Store](store.md) and [Docker-style syntax](docker-familiarity-contract.md).
 ## Chat, panes, and help
 
 Interactive terminal controls use Ctrl-Space followed by a command key.
-Ctrl-Space [ opens the list of running terminals to attach one; Ctrl-Space
-then an arrow enters Navigate mode; Ctrl-Space ] detaches.
+Ctrl-Space r opens the Record Manager, which attaches a running process as
+a pane; Ctrl-Space then an arrow selects the adjacent pane; Ctrl-Space ]
+detaches.
 Ctrl-Space c opens the person's chat window over the attached process; it
 lists agent harnesses only. `backmux shell` starts with chat open and the bar
 along the bottom, which the mouse can reach every control from.
 Chat uses its own inbox name; it is not the shell process's message receiver.
 
-Ctrl-Space ? shows the command help. Within Pane, Window, Resize, or Move
-mode (as the bar names them), `?` shows that mode's controls.
+Ctrl-Space ? shows the command help. During playback or in the scrollback,
+`?` shows the keys of that view.
 The [interactive reference](backmux.md) lists the implemented shortcuts.
 The [shell and chat guide](shell.md) covers messaging and display behavior.
 

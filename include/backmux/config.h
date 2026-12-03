@@ -61,7 +61,7 @@
 #define BACKMUX_PATH_MAX PATH_MAX
 #define MAX_RECORD_BYTES (1024 * 1024)
 #define MAX_LAYOUT_BYTES (40u * MAX_RECORD_BYTES)
-/* A saved screen (HSNAP1, about 21 bytes a cell): room for 1000x1000. */
+/* A saved screen (HSNAP2, 23 bytes a cell): room for 1000x1000. */
 #define MAX_SCREEN_FILE_BYTES (32 * 1024 * 1024)
 #ifndef BACKMUX_BOOT_ID_PATH
 #define BACKMUX_BOOT_ID_PATH "/proc/sys/kernel/random/boot_id"

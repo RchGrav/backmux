@@ -16,7 +16,8 @@ Use --no-stdin to read output without forwarding terminal or piped input.
 TERMINAL PROCESS CONTROLS
   Ctrl-Space ]     detach the active pane; its process keeps running
   Ctrl-Space ?     show keyboard shortcuts
-  Ctrl-Space [   select another terminal process to attach as a pane
+  Ctrl-Space [     open the Record Manager to attach a process as a pane
+  Ctrl-Space x     exit; every pane detaches and its process keeps running
 
 Ctrl-Space is a prefix: press and release it, then press the next key.
 The prefix has no timeout. Press it twice to send one Ctrl-Space to the

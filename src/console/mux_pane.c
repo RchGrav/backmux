@@ -131,9 +131,7 @@ void mux_pane_forget(struct mux *m, struct pane *p) {
     if (mux_play_on(m, p)) mux_play_leave(m);
     if (mux_scroll_on(m, p)) mux_scroll_leave(m);
     if (m->active == p) m->active = NULL;
-    if (m->prev == p) m->prev = NULL;
     if (m->mover == p || m->displaced == p) m->mover = m->displaced = NULL;
-    if (m->full == p) m->full = NULL;
     if (m->app == p) m->app = NULL;
     if (m->glide == p) m->glide = NULL;
     if (m->prompt_pane == p) {
@@ -331,4 +329,34 @@ int mux_run_self_input(const char *cwd, int input, char *const args[], char *err
         fclose(fo);
     }
     return waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -1;
+}
+
+/* Follows the program's synchronized updates (CSI ? 2026 h ... l) in its
+ * output. Why: a full-screen program sends one frame in several reads;
+ * drawn as each read arrives, the frame appears from the top down. */
+void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now) {
+    static const char mode[] = "\033[?2026";
+    for (size_t i = 0; i < n; i++) {
+        char c = buf[i];
+        if (p->sync_at == (int)sizeof(mode) - 1) {
+            if (c == 'h' && !p->sync_since) p->sync_since = now ? now : 1;
+            if (c == 'l') p->sync_since = 0;
+            p->sync_at = 0;
+        }
+        p->sync_at = c == mode[p->sync_at] ? p->sync_at + 1 : c == mode[0];
+    }
+}
+
+/* How long (ms) to hold the screen for a visible pane's synchronized
+ * update; 0 when none is open or the oldest has had MUX_SYNC_MS. */
+int mux_sync_wait(const struct mux *m) {
+    int64_t wait = 0;
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        const struct pane *p = m->base[i];
+        if (!p || !p->visible || p->ended || !p->sync_since) continue;
+        int64_t left = p->sync_since + MUX_SYNC_MS - m->now;
+        if (left <= 0) return 0;
+        if (!wait || left < wait) wait = left;
+    }
+    return (int)wait;
 }

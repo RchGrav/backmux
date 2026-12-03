@@ -4,7 +4,8 @@
 
 Backmux help proceeds from functional command groups to command usage,
 workflow guides, and detailed reference. Interactive help describes the
-controls available in the current mode. Use the [glossary](glossary.md)
+keys after the prefix, or the keys of playback or the scrollback while the
+active pane shows one. Use the [glossary](glossary.md)
 throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 
 ## Where the text lives
@@ -16,7 +17,7 @@ throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 | Agent tasks | [tasks/](../src/cli/help/tasks/) | `help agents` (the index) and `help assist`, `look`, `drive`, `reply`, `replies`, `test`, `serve`, `job`, `delegate`, `check`, `cleanup`. |
 | Task guides and command aliases | [guides/](../src/cli/help/guides/) | `help install`, `tui`, `share`, `messaging`, `service`, `panes`, and `aliases`. |
 | One command | [commands/](../src/cli/help/commands/) | `help COMMAND` or `COMMAND --help`; aliases share the canonical page. |
-| Keys: `help keys` and the Ctrl-Space ? panel | [keys/](../src/cli/help/keys/) | `help keys` prints the pages in order; [console/mux_help.c](../src/console/mux_help.c) draws the panel from `keys/prefix` and one page per mode, so the panel and the page cannot disagree. A line at the margin is a section; an indented line is a key, two or more spaces, then what it does. |
+| Keys: `help keys` and the Ctrl-Space ? panel | [keys/](../src/cli/help/keys/) | `help keys` prints the pages in order; [console/mux_help.c](../src/console/mux_help.c) draws the panel from `keys/prefix`, `keys/playback`, or `keys/scrollback`, so the panel and the page cannot disagree. A line at the margin is a section; an indented line is a key, two or more spaces, then what it does. |
 | Additional examples and background | [extra/](../src/cli/help/extra/) | `help examples` and `help features`, listed by `help help`. |
 
 [scripts/gen_help.sh](../scripts/gen_help.sh) converts the text pages into
@@ -53,7 +54,8 @@ plain text under [src/cli/help/](../src/cli/help/).
 - **Labels and one-line descriptions:** use familiar names for screens and
   describe actions in terms of what the reader sees or does. Name the key
   when a shortcut sends a keystroke to the program.
-- **Mode names** are the ones the bar shows: Pane, Window, Resize, Move.
+- **Selecting and moving** after the prefix are named by the operation
+  ("Select adjacent pane", "Move pane with arrows"), not as modes.
 - **The panel** must fit 80x24. Check that its labels fit in both columns
   and stay inside the frame.
 

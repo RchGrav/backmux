@@ -24,5 +24,6 @@ A shell opens on a cleared screen of its own (your lines come back when you
 leave), with the bar along the bottom, its name bar, and chat open with the
 keyboard on the shell. Ctrl-Space c moves the keyboard into chat (again:
 hides it), and Esc there hides it;
-Ctrl-Space [ attaches another process as a pane. Reattaching to a shell
+Ctrl-Space r opens the Record Manager, which attaches another process as
+a pane. Reattaching to a shell
 brings all of it back. See backmux help panes for interactive controls.

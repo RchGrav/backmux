@@ -30,7 +30,7 @@ User-local layout, directly under the base:
 
 - process records (`<64hex>.json`, 0600) and logs (`<64hex>.log`, 0600);
 - beside each log of a terminal process: its last screen (`<64hex>.screen`) and its
-  last full-screen frame (`<64hex>.altscreen`), both HSNAP1 (see
+  last full-screen frame (`<64hex>.altscreen`), both HSNAP2 (see
   [screen.md](screen.md)), and its delivered-message log (`<64hex>.msgs`);
 - beside each log of a terminal process: its screen recording (`<64hex>.thst`,
   0600). The broker writes it from the moment the terminal starts, with

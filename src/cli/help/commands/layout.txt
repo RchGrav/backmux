@@ -3,7 +3,7 @@ usage: backmux layout list | save <name> | load <name> | rm <name>
 
 Save and load pane layouts
 
-A layout records pane positions, split lines, and the view. Each pane
+A layout records pane positions and the view. Each pane
 stores a saved process ID or an inline launch recipe. Named layouts live
 under ~/.config/backmux/layouts/.
 
@@ -28,10 +28,10 @@ starts it with a new name and ID. Save again to update the recipe.
 backmux shell opens with one layout, kept in ~/.config/backmux/slot. In the
 terminal, Ctrl-Space s saves the screen into it: what you see is what you
 start with next time, and nothing has to be named. Ctrl-Space S saves the
-screen under a name as well, and Ctrl-Space l lists the named layouts to
-load one. Loading a named layout or default <name> changes what is opened
-only as said above; a * on the bar means the screen differs from what
-backmux will open with.
+screen under a name as well. The Record Manager (Ctrl-Space r, or Layout on
+the bar) lists the named layouts: Enter loads one. Loading a named layout or
+default <name> changes what is opened only as said above; a * on the bar
+means the screen differs from what backmux will open with.
 
 To save and select a default layout, run backmux layout save work and then
 backmux layout default work.

@@ -1,6 +1,7 @@
 /* Playback reconstructs the active pane's recording at the playhead.
- * The transport and scrubber overlay pane cells at the existing size. */
+ * The playback bar (play_bar.c) covers the pane's last row. */
 #include "mux.h"
+#include "play_bar.h"
 #include "backmux/recording.h"
 #include "backmux/vcr.h"
 #include "backmux/timecode.h"
@@ -18,25 +19,22 @@ struct mux_play {
     vcr_transport vcr;
     int64_t wall_ms;      /* when the playhead last moved */
     int64_t refreshed_ms; /* when the recording was last looked at again */
-    bool big_clock;
+    bool big_clock, remaining;
     bool have_frame, dragging;
+    struct play_bar_hit hit; /* the bar as last drawn */
     int frame_cols, frame_rows;
     struct backmux_snapshot frame; /* the screen at the playhead */
     th_cursor cursor;
     th_state *lines;            /* lines laid out at the pane's size, at the playhead */
     struct mux_history_pending pending;
     bool start_at_first;
+    bool start_paused; /* a key came before the recording was read: no rewind on its own */
 };
 
-static const struct comp_style ST_PLAY_BAR = {0, 250, 236};
-static const struct comp_style ST_PLAY_FWD = {BACKMUX_ATTR_BOLD, 114, 236};  /* green: forward */
-static const struct comp_style ST_PLAY_REV = {BACKMUX_ATTR_BOLD, 80, 236};   /* cyan: backward */
-static const struct comp_style ST_PLAY_STOP = {BACKMUX_ATTR_BOLD, 221, 236}; /* yellow: stopped */
-static const struct comp_style ST_PLAY_CODE = {BACKMUX_ATTR_BOLD, 231, 236};
-static const struct comp_style ST_PLAY_DIM = {0, 243, 236};
 static const struct comp_style ST_PLAY_BIG = {0, 231, -1};
 
-static int content_rows(const struct pane *p) { return p->rows - (p->rows >= 3 ? 2 : 1); }
+/* The pane's rows above the playback bar. */
+static int content_rows(const struct pane *p) { return p->rows - 1; }
 
 static const struct backmux_big_font *clock_font(const struct mux_play *pl, int rows, int cols, char text[16]) {
     if (rows < BACKMUX_BIG_ROWS + 3) return NULL;
@@ -100,6 +98,8 @@ static void load_playback(struct mux *m) {
         return;
     }
     pl->wall_ms = pl->refreshed_ms = mux_mono_ms();
+    /* Opened at the end, there is only the past to see: it starts going back at 1x. */
+    if (!pl->start_at_first && !pl->start_paused) pl->vcr = (vcr_transport){.mode = VCR_PLAYING, .dir = -1, .v = VCR_V0};
     m->dirty = true;
 }
 
@@ -158,6 +158,18 @@ static bool key_is(const unsigned char *k, size_t n, const char *key) {
     return strlen(key) == n && memcmp(k, key, n) == 0;
 }
 
+/* Space and the Play button: pause, or play forward at 1x. */
+static void toggle_play(struct mux *m, struct mux_play *pl) {
+    if (pl->vcr.mode == VCR_PLAYING) jump_to(pl, pl->at_ns);
+    else {
+        /* at the end there is nothing ahead: Play starts from the beginning */
+        (void)refresh_range(pl);
+        if (pl->at_ns >= pl->through_ns) jump_to(pl, pl->first_ns);
+        pl->vcr = (vcr_transport){.mode = VCR_PLAYING, .dir = 1, .v = VCR_V0};
+    }
+    pl->wall_ms = m->now;
+}
+
 /* A key while a pane plays back. True when playback took it. */
 bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_play *pl = m->play;
@@ -168,7 +180,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         char arrow = mux_arrow_of(k, n, &mod, false);
         if (arrow && mod == 1) {
             if (arrow == 'C' || arrow == 'D')
-                vcr_step_direction(&pl->vcr, arrow == 'C' ? 1 : -1, VCR_EXPONENTIAL);
+                vcr_step_direction(&pl->vcr, arrow == 'C' ? 1 : -1);
             else
                 vcr_scale_speed(&pl->vcr, arrow == 'A' ? 1.10 : 0.90);
             pl->wall_ms = m->now;
@@ -187,23 +199,31 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         }
         return true;
     }
+    if (pl->pending.deadline && k[0] != 0x1b && k[0] != 'q' && k[0] != '\r' && k[0] != '\n') {
+        pl->start_paused = k[0] == ' '; /* Space before it has opened: open paused */
+        return true;
+    }
     switch (k[0]) {
     case ',':
     case '.':
-        vcr_step_direction(&pl->vcr, k[0] == '.' ? 1 : -1, VCR_HYPERBOLIC);
+        vcr_shuttle(&pl->vcr, k[0] == '.' ? 1 : -1);
         pl->wall_ms = m->now;
         break;
     case ' ':
-        if (pl->vcr.mode == VCR_PLAYING) jump_to(pl, pl->at_ns);
-        pl->wall_ms = m->now;
+        toggle_play(m, pl);
         break;
     case '/':
         pl->big_clock = !pl->big_clock;
         break;
-    case '?': /* playback's own keys, as ? in a mode shows that mode's */
+    case 't':
+        pl->remaining = !pl->remaining;
+        break;
+    case '?': /* playback's own keys */
         m->help = true;
         break;
     case 0x1b:
+    case '\r':
+    case '\n':
     case 'q':
         mux_play_leave(m);
         break;
@@ -213,6 +233,9 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     return true;
 }
 
+/* A press on the playback bar: a transport button does what its key
+ * does, the timecode changes between elapsed and remaining time, and the
+ * progress bar seeks and pauses, for as long as the button is held. */
 bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     struct mux_play *pl = m->play;
     if (!pl || pl->pane != m->active) return false;
@@ -223,22 +246,32 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     if ((b & 64) != 0) return inside;
     if (!pl->dragging) {
         if (!inside) return false;
-        if (release || (b & 35) != 0 || row != p->row + p->rows - 1) return true;
+        if (release || (b & 35) != 0 || row != pl->hit.row) return true;
+        m->dirty = true;
+        switch (play_bar_part_at(&pl->hit, col)) {
+        case PLAY_BAR_REWIND:
+        case PLAY_BAR_FORWARD:
+            return mux_play_key(m, (const unsigned char *)(play_bar_part_at(&pl->hit, col) == PLAY_BAR_REWIND ? "," : "."), 1);
+        case PLAY_BAR_TOGGLE:
+            toggle_play(m, pl);
+            return true;
+        case PLAY_BAR_TIME:
+            pl->remaining = !pl->remaining;
+            return true;
+        case PLAY_BAR_SEEK:
+            break;
+        default:
+            return true;
+        }
         (void)refresh_range(pl);
         pl->dragging = true;
     }
-    int x = col - p->col;
-    int last = p->cols - 1;
-    if (x < 0) x = 0;
-    if (x > last) x = last;
-    uint64_t span = pl->through_ns - pl->first_ns;
-    uint64_t offset = last > 0 ? span / (uint64_t)last * (uint64_t)x +
-                                span % (uint64_t)last * (uint64_t)x / (uint64_t)last : 0;
-    jump_to(pl, pl->first_ns + offset);
+    double fraction = play_bar_fraction(&pl->hit, col);
+    jump_to(pl, pl->first_ns + (uint64_t)((double)(pl->through_ns - pl->first_ns) * fraction));
     m->dirty = true;
     if (release) {
         pl->dragging = false;
-        if (last > 0 && x == last && !p->ended) mux_play_leave(m);
+        if (fraction >= 1.0 && !p->ended) mux_play_leave(m); /* the end of a running pane's recording is the live pane */
     }
     return true;
 }
@@ -289,32 +322,6 @@ void mux_play_tick(struct mux *m) {
     m->dirty = true; /* the timecode rolls: the next frame is due */
 }
 
-/* The transport row over the pane's last row: which way and how fast, the
- * timecode, where the playhead is in the recording, and its length. */
-static void draw_transport(struct mux *m, const struct mux_play *pl, int row, int col, int width) {
-    char what[32], rate[8], now[16], total[16];
-    const struct comp_style *st = &ST_PLAY_STOP;
-    if (pl->vcr.mode != VCR_PLAYING) {
-        snprintf(what, sizeof(what), "PAUSED");
-    } else {
-        if (pl->vcr.v > VCR_VMIN && pl->vcr.v < 0.01) snprintf(rate, sizeof(rate), "%.4f", pl->vcr.v);
-        else backmux_rate_text(pl->vcr.v, rate);
-        snprintf(what, sizeof(what), "%s %s\xc3\x97", pl->vcr.dir > 0 ? "\xe2\x96\xb6" : "\xe2\x97\x80",
-                 rate[0] == '0' ? rate + 1 : rate);
-        st = pl->vcr.dir > 0 ? &ST_PLAY_FWD : &ST_PLAY_REV;
-    }
-    uint64_t span = pl->through_ns - pl->first_ns, done = pl->at_ns - pl->first_ns;
-    backmux_timecode(done / 1000, now);
-    backmux_timecode(span / 1000, total);
-    comp_fill(m->comp, row, col, width, &ST_PLAY_BAR);
-    if (width < 2) return;
-    int x = col;
-    if (width >= 21) x += mux_put(m, row, x, 8, what, st) + 1;
-    x += mux_put(m, row, x, col + width - x, now, &ST_PLAY_CODE);
-    if (col + width - x > (int)strlen(total) + 2)
-        mux_put(m, row, col + width - (int)strlen(total), (int)strlen(total), total, &ST_PLAY_DIM);
-}
-
 /* The large timecode over the middle of the pane, on a cleared band. */
 static void draw_big_clock(struct mux *m, const struct mux_play *pl, int row, int col, int rows, int cols) {
     char text[16];
@@ -334,29 +341,16 @@ static void draw_big_clock(struct mux *m, const struct mux_play *pl, int row, in
     }
 }
 
-static void draw_scrubber(struct mux *m, const struct mux_play *pl, const struct pane *p) {
-    uint64_t span = pl->through_ns - pl->first_ns;
-    double position = span ? (double)(pl->at_ns - pl->first_ns) / (double)span : 1.0;
-    int head = (int)lround(position * (p->cols - 1));
-    const struct comp_style *style = pl->vcr.mode == VCR_PAUSED ? &ST_PLAY_STOP :
-                                     pl->vcr.dir < 0 ? &ST_PLAY_REV : &ST_PLAY_FWD;
-    int row = p->row + p->rows - 1;
-    comp_fill(m->comp, row, p->col, p->cols, &ST_PLAY_BAR);
-    for (int col = 0; col < p->cols; col++) {
-        if (col == head) comp_put(m->comp, row, p->col + col, 0x25cf, &ST_PLAY_CODE);
-        else comp_put(m->comp, row, p->col + col, col < head ? 0x2501 : 0x2500,
-                      col < head ? style : &ST_PLAY_DIM);
-    }
-}
-
 /* Draws p as its recording when it is the pane playing back. False for a
  * live pane, which the caller draws. */
 bool mux_play_blit(struct mux *m, const struct pane *p) {
-    const struct mux_play *pl = m->play;
+    struct mux_play *pl = m->play;
     if (!pl || pl->pane != p || !pl->have_frame) return false;
     comp_blit(m->comp, &pl->frame, p->row, p->col, p->rows, p->cols);
     if (pl->big_clock) draw_big_clock(m, pl, p->row, p->col, p->rows, p->cols);
-    if (p->rows >= 3) draw_transport(m, pl, p->row + p->rows - 2, p->col, p->cols);
-    draw_scrubber(m, pl, p);
+    struct play_bar bar = {.playing = pl->vcr.mode == VCR_PLAYING, .dir = pl->vcr.dir, .speed = pl->vcr.v,
+                           .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->through_ns - pl->first_ns,
+                           .remaining = pl->remaining};
+    play_bar_draw(m->comp, p->row + p->rows - 1, p->col, p->cols, &bar, &pl->hit);
     return true;
 }

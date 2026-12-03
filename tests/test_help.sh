@@ -100,7 +100,7 @@ for name, alias in commands:
 
 # help keys is the keys pages in order; the Ctrl-Space ? panel reads the
 # same pages, and every key there is one the prefix code handles.
-order = ["about", "prefix", "modes", "navigate", "window", "resize", "playback", "scrollback", "more"]
+order = ["about", "prefix", "playback", "scrollback", "more"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
 assert help_output("help", "keys") == b"".join(person(pages / "keys" / (n + ".txt")) for n in order)
 mux = Path("src/console/mux_keys.c").read_text()
@@ -111,8 +111,8 @@ listed = set()
 for line in lines(pages / "keys" / "prefix.txt"):
     if line.startswith("  "):
         key = line.strip().split("  ")[0]
-        if key in ("Alt-arrows", "arrows", "PgUp", "Ctrl-Space", "]"):
-            continue  # no prefix; two sequences, read before the keys; the prefix; the detach key
+        if key in ("Alt-arrows", "arrows", "PgUp", "Ctrl-Space", "]", "1-9"):
+            continue  # no prefix; two sequences, read before the keys; the prefix; the detach key; the default case
         for k in key.split():
             listed.add("\r" if k == "Enter" else k)
 assert listed == handled, ("panel and prefix code differ", sorted(listed ^ handled))

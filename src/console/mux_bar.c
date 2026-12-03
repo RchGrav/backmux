@@ -35,8 +35,9 @@ void mux_draw_bar(struct mux *m) {
 #define ITEM(g, r, s, a, x) (memset(&it[n], 0, sizeof(it[n])), it[n].group = (g), it[n].rank = (r), it[n].st = (s), \
                              it[n].act = (a), it[n].arg = (x), &it[n++])
     struct bar_item *b;
-    /* left: the counters (each opens its list in the launcher), the person's
-     * chat, Info */
+    /* left: the counters of running terminals, running processes without a
+     * terminal, and ended processes (each opens the Record Manager at the
+     * first of its kind), the person's chat, Info */
     b = ITEM(0, 9, &ST_CNT_TTY, BA_TTY, 0);
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_tty);
     b = ITEM(0, 7, &ST_CNT_SCROLL, BA_SCROLL, 0);
@@ -55,24 +56,12 @@ void mux_draw_bar(struct mux *m) {
             snprintf(b->brief, sizeof(b->brief), " %.8s ", m->me);
         }
     }
-    b = ITEM(0, 8, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO, 0);
+    b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO, 0);
     snprintf(b->full, sizeof(b->full), " Info ");
     snprintf(b->brief, sizeof(b->brief), " i ");
-    /* middle: what is happening now, then the windows */
-    const char *mode = m->mode == MODE_NAV      ? (m->moving ? "MOVE" : "NAVIGATE")
-                       : m->mode == MODE_TAB    ? "WINDOW"
-                       : m->mode == MODE_RESIZE ? "RESIZE"
-                                                : NULL;
-    /* The prefix waiting or a mode lights the ? button (the keys); no text.
-     * Why: printed state moved and shortened the buttons each time it came
-     * and went, and colour says it without touching the layout. In a mode,
-     * ? shows that mode's keys under its name. */
-    bool keys_lit = m->lead || mode;
-    /* Where the view is, as two maps of 3 by 3 dots, each in two braille
-     * cells (columns 1-2, then 3): the zones in view, then the windows in
-     * view of the zone the view starts in. A view across a border lights
-     * two dots, or four. Why two maps: one says which part of the map this
-     * is, the other where in it. */
+    /* Where the view is, pinned next to Info so changing windows or load
+     * never shifts it: two 3x3 braille maps, windows in view of the current
+     * zone on the left and the zones in view on the right. */
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
     for (int q = 0; q < 4; q++) {
@@ -82,17 +71,22 @@ void mux_draw_bar(struct mux *m) {
         if (z == zone) in_view[((y % MUX_ZONE) / 2) * 3 + (x % MUX_ZONE) / 2] = true;
     }
     static const unsigned bit[2][3] = {{0x01, 0x02, 0x04}, {0x08, 0x10, 0x20}};
-    b = ITEM(1, 7, &ST_WIN, BA_NONE, 0);
-    char *o = b->full;
     for (int map = 0; map < 2; map++) {
-        const bool *lit = map == 0 ? z_view : in_view;
+        const bool *lit = map == 0 ? in_view : z_view;
         unsigned dots[2] = {0, 0};
         for (int w = 0; w < 9; w++)
             if (lit[w]) dots[(w % 3) / 2] |= bit[(w % 3) % 2][w / 3];
+        b = ITEM(0, 8, &ST_WIN, BA_NONE, 0);
+        char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
-        if (map == 0) *o++ = ' ';
+        *o = '\0';
     }
-    *o = '\0';
+    /* middle: what is happening now, then the windows */
+    /* The prefix waiting, or arrows that select panes after it, light the ?
+     * button; no text. Why: printed state moved and shortened the buttons
+     * each time it came and went, and colour says it without touching the
+     * layout. */
+    bool keys_lit = m->lead || m->mode == MODE_NAV;
     /* the selected pane's address and name, while the name bars are off
      * (with Info on each pane says its own) */
     if (!mux_info_on(m) && m->active) {
@@ -133,19 +127,18 @@ void mux_draw_bar(struct mux *m) {
         for (int d = 0; d < c; d++) seen = seen || m->cell[d] == m->cell[c];
         on_screen += m->cell[c] && !seen;
     }
-    if (on_screen > 1 || m->full) {
-        b = ITEM(2, 4, m->full ? &ST_BTN_ON : &ST_BTN_OFF, BA_ZOOM, 0);
+    if (on_screen > 1 || m->zoom) {
+        b = ITEM(2, 4, m->zoom ? &ST_BTN_ON : &ST_BTN_OFF, BA_ZOOM, 0);
         snprintf(b->full, sizeof(b->full), " Zoom ");
         snprintf(b->brief, sizeof(b->brief), " Z ");
     }
-    /* Navigate mode's own button: lit while the mode is on, and it reads
-     * Move while the arrows move the pane. Both words are padded to one
-     * width, so the bar never moves. Why a button and not only the lit ?:
-     * in this mode the arrows no longer reach the program, and a person
-     * who forgot would move a pane when they meant shell history. */
-    b = ITEM(2, 5, m->mode != MODE_NAV ? &ST_BTN_OFF : m->moving ? &ST_MODE : &ST_BTN_ON, BA_NAV, 0);
-    snprintf(b->full, sizeof(b->full), "%s", m->mode == MODE_NAV && m->moving ? "   Move   " : " Navigate ");
-    snprintf(b->brief, sizeof(b->brief), "%s", m->mode == MODE_NAV && m->moving ? " Mov " : " Nav ");
+    /* Move (Ctrl-Space m): lit while the arrows move the active pane. Why a
+     * button and not only the lit ?: the arrows then do not reach the
+     * program, and a person who forgot would move a pane when they meant
+     * shell history. */
+    b = ITEM(2, 5, m->mode == MODE_MOVE ? &ST_MODE : &ST_BTN_OFF, BA_MOVE, 0);
+    snprintf(b->full, sizeof(b->full), " Move ");
+    snprintf(b->brief, sizeof(b->brief), " M ");
     /* the way panes grow when they cannot go full: V taller, H wider (a click changes it) */
     b = ITEM(2, 4, g_wide ? &ST_BTN_ON : &ST_BTN_OFF, BA_DIR, 0);
     snprintf(b->full, sizeof(b->full), " %c ", g_wide ? 'H' : 'V');
@@ -227,8 +220,8 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
     switch (act) {
     case BA_TTY: case BA_SCROLL: case BA_ENDED:
         m->fl = FL_NONE;
-        m->pick_cat = act == BA_TTY ? PK_TTY : act == BA_SCROLL ? PK_SCROLL : PK_ENDED;
-        mux_open_floater(m, FL_PROCS);
+        mux_open_floater(m, FL_MANAGER);
+        mux_manager_select_kind(m, act == BA_TTY ? PK_TTY : act == BA_SCROLL ? PK_SCROLL : PK_ENDED);
         return;
     case BA_CHAT: /* the person's name: chat open, or put away */
         m->fl = FL_NONE;
@@ -237,16 +230,17 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
         return;
     case BA_INFO: (void)mux_command(m, 'i'); return;
     case BA_WINDOW:
-        if (mux_window_count(m, arg) > 0) mux_align(m, arg);
-        if (m->cell[0] && !(m->active && m->active->visible)) mux_set_focus(m, m->cell[0]);
+        if (mux_window_count(m, arg) > 0) {
+            mux_align(m, arg);
+            mux_focus_in_view(m);
+        }
         return;
     case BA_SORT: (void)mux_command(m, 'a'); return;
     case BA_SPREAD: (void)mux_command(m, 'w'); return;
     case BA_QUADRANTS: mux_toggle_quadrants(m); return;
-    case BA_NAV: /* off: Navigate; Navigate: Move; Move: off */
-        if (m->mode != MODE_NAV) m->mode = MODE_NAV, m->moving = false;
-        else if (!m->moving) m->moving = true;
-        else m->mode = MODE_NONE, m->moving = false;
+    case BA_MOVE:
+        if (m->mode == MODE_MOVE) m->mode = MODE_NONE;
+        else (void)mux_command(m, 'm');
         return;
     case BA_DIR:
         g_wide = !g_wide;
@@ -255,7 +249,8 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
     case BA_ZOOM: (void)mux_command(m, 'z'); return;
     case BA_LOCK: (void)mux_command(m, '\\'); return;
     case BA_LAYOUT:
-        mux_open_floater(m, FL_LAYOUTS);
+        mux_open_floater(m, FL_MANAGER); /* the saved layouts are rows of the Record Manager */
+        mux_manager_select_kind(m, MUX_MANAGER_LAYOUT);
         return;
     case BA_SLIDE: /* the slide on or off, kept in the config for next time */
         g_slide = !g_slide;
@@ -263,6 +258,7 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
         return; /* the button shows on or off: no notice repeats it */
     case BA_HELP:
         m->fl = FL_NONE;
+        m->mode = MODE_NONE;
         m->help = true;
         return;
     default: return;

@@ -179,7 +179,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
         if (!m->resident && !m->export_job && mux_pane_total(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help &&
-            m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->full && !m->play && !m->scroll && !m->clipboard.len &&
+            m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !m->clipboard.len &&
             !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
              * be in the first */
@@ -202,7 +202,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_serve_requests(m); /* backmux swap and backmux layout, from anywhere */
         mux_chat_look(m);
         if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
-        mux_render(m);
+        int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
+        if (!hold) mux_render(m);
 
         struct pollfd pfds[1 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND];
         int idx[MUX_SLOTS], write_idx[MUX_SLOTS];
@@ -235,6 +236,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             int64_t due = chat_due_in(m->chat, m->now);
             if (due >= 0 && due < timeout) timeout = (int)due;
         }
+        if (hold && hold < timeout) timeout = hold;
         int pr = poll(pfds, nf, timeout);
         if (pr < 0 && errno != EINTR) {
             rc = 1;
@@ -263,8 +265,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             ssize_t k = read(p->rfd, buf, sizeof(buf));
             if (k > 0) {
                 backmux_screen_feed(p->scr, buf, (size_t)k);
+                mux_pane_sync_scan(p, buf, (size_t)k, m->now);
                 backmux_screen_discard_output(p->scr); /* its broker answers queries */
                 (void)backmux_screen_take_bells(p->scr);
+                mux_pane_take_clipboard(m, p);
                 if (p->visible) m->dirty = true;
             } else if (k == 0 || (errno != EAGAIN && errno != EINTR)) {
                 p->ended = true;

@@ -11,6 +11,9 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool press = !motion && !release && !wheel;
     if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
     if (press) m->copying.pane = NULL;
+    /* a press ends the arrows selecting panes, as any key but an arrow does:
+     * after a click, the arrows are the program's again */
+    if (press && m->mode == MODE_NAV) m->mode = MODE_NONE, m->dirty = true;
     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE &&
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
     /* the bar: a press on a button does what its key does, whatever else is up */
@@ -40,40 +43,9 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         mux_manager_mouse(m, b, col, row, release);
         return;
     }
-    if (m->fl == FL_JUMP || m->fl == FL_LAYOUTS) {
+    if (m->fl == FL_JUMP) {
         /* a click anywhere puts the list away */
         if (!motion && !release) {
-            m->fl = FL_NONE;
-            m->dirty = true;
-        }
-        return;
-    } else if (m->fl == FL_PROCS) {
-        /* a click on a list's name shows that list; on an entry, opens it
-         * and leaves the launcher up; anywhere else closes the launcher */
-        if (motion || release) return;
-        if (row == m->pick_tabs_row && col >= m->pick_tab_x[0] && col < m->pick_tab_x[PK_CATS]) {
-            for (int c = 0; c < PK_CATS; c++)
-                if (col >= m->pick_tab_x[c] && col < m->pick_tab_x[c + 1]) {
-                    m->pick_cat = (enum pick_cat)c;
-                    mux_load_picks(m);
-                }
-            m->dirty = true;
-            return;
-        }
-        int k = row - m->pick_top + m->pick_first;
-        if (row >= m->pick_top && row < m->pick_top + m->pick_rows && col >= m->pick_x && col < m->pick_x + m->pick_w &&
-            k >= 0 && k < m->npicks) {
-            /* The launcher stays until Esc or a click outside it, so several
-             * entries can be opened one after another: closing on every
-             * click made opening three terminals three trips through it.
-             * The list is read again: the entry now has a place on the map,
-             * or has moved to another list. */
-            struct pick p = m->picks[k];
-            m->pick_sel = k;
-            mux_launch_pick(m, &p);
-            m->next_stats = 0; /* mux_refresh_stats reads the records again at once */
-            m->dirty = true;
-        } else {
             m->fl = FL_NONE;
             m->dirty = true;
         }
@@ -81,6 +53,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     } else if (m->fl != FL_NONE) {
         return;
     }
+    if (mux_adjust_mouse(m, b, row, col, release)) return; /* a line is being dragged */
     /* A click changes focus; pointer motion alone does not. A click on a
      * name box types a new name over it. */
     struct pane *p = mux_pane_at(m, row, col);
@@ -100,7 +73,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
      * past is shown the pointer is not the program's. */
     bool scrolled = mux_scroll_on(m, p);
     if (wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled) && mux_scroll_wheel(m, p, button == 0)) return;
-    if (!scrolled && modes.mouse == BACKMUX_MOUSE_NONE && mux_copy_mouse(m, p, b, row, col, release)) return;
+    if (!scrolled && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 12)) && mux_copy_mouse(m, p, b, row, col, release)) return;
     if (changed_focus) return;
     if (scrolled || modes.mouse == BACKMUX_MOUSE_NONE) return;
     if (motion && modes.mouse == BACKMUX_MOUSE_CLICK) return;
@@ -142,7 +115,7 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
         return n >= 32 ? n : 0;
     }
     if (s[1] == 'O') return n >= 3 ? 3 : 0;
-    if (s[1] == 0x1b && n >= 3 && s[2] == '[') { /* Esc-prefixed arrow: Alt on some terminals */
+    if (s[1] == 0x1b && n >= 3 && (s[2] == '[' || s[2] == 'O')) { /* Esc-prefixed arrow: Alt on some terminals */
         size_t k = esc_len(s + 1, n - 1, at_end);
         return k ? k + 1 : 0;
     }
@@ -160,8 +133,8 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         mux_prompt_key(m, k, n);
     } else if (m->fl != FL_NONE) {
         mux_floater_key(m, k, n);
-    } else if (m->mode != MODE_NONE) {
-        mux_mode_key(m, k, n);
+    } else if (m->mode != MODE_NONE && mux_mode_key(m, k, n)) {
+        /* the arrows select or move: this was one of their keys */
     } else if (m->help) {
         m->help = false; /* any key puts the keys away */
         m->dirty = true;
@@ -175,27 +148,24 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     } else if (m->chat && chat_has_keyboard(m->chat)) {
         chat_input(m->chat, k, n, m->now);
     } else {
-        /* Alt-arrows move between panes without the prefix, and past the
-         * screen's edge the view slides half a window that way, across the
-         * map - unless the pane is locked (its program gets them), or the
-         * map ends there (then they are the program's too). The same arrows
-         * with more held do more of the same: Shift goes a whole zone, and
-         * Ctrl moves the pane (docs/map-spec.md).
-         * The modifier is xterm's: 3 Alt, 4 Alt-Shift, 7 Ctrl-Alt, 8 all. */
+        /* Alt-arrows select the adjacent pane without the prefix, and past
+         * the screen's edge the view slides half a window that way, across
+         * the map - unless the pane is locked (its program gets them), or
+         * the map ends there (then they are the program's too). Ctrl-Alt-
+         * arrows move the pane (docs/map-spec.md). Arrows with Shift held
+         * are the program's. The modifier is xterm's: 3 Alt, 7 Ctrl-Alt. */
         int mod = 1;
         char dir = mux_arrow_of(k, n, &mod, false);
-        bool mine = dir && (mod == 3 || mod == 4 || mod == 7 || mod == 8) && !mux_pane_locked(m->active);
+        bool mine = dir && (mod == 3 || mod == 7) && !mux_pane_locked(m->active);
         struct pane *to = mine && mod == 3 ? mux_neighbor(m, dir) : NULL;
         if (to) {
             flush_keys(m);
             mux_set_focus(m, to);
         } else if (mine && mod == 3 && (flush_keys(m), mux_shift(m, dir))) {
             /* moved: the view went that way */
-        } else if (mine && mod == 4 && (flush_keys(m), mux_zone_step(m, dir))) {
-            /* a zone over */
-        } else if (mine && mod >= 7) {
+        } else if (mine && mod == 7) {
             flush_keys(m);
-            (void)mux_move_pane(m, dir, mod == 8); /* says why when it cannot */
+            (void)mux_move_pane(m, dir); /* says why when it cannot */
         } else {
             mux_to_pane(m, k, n);
         }
@@ -244,22 +214,41 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
+            if (m->prefix == KEY_PREFIX && m->fl != FL_MANAGER &&
+                ((k == 7 && memcmp(s, "\x1b[32;5u", 7) == 0) || (k == 10 && memcmp(s, "\x1b[27;5;32~", 10) == 0))) {
+                if (m->lead) {
+                    m->lead = false;
+                    m->dirty = true;
+                    flush_keys(m);
+                    rc = mux_command(m, KEY_PREFIX);
+                } else {
+                    m->lead = true;
+                    m->dirty = true;
+                }
+                continue;
+            }
             if (m->lead) {
-                /* A sequence after the prefix: an arrow enters Navigate
-                 * mode and is its first step (you enter by doing the
-                 * thing); PgUp scrolls back; anything else cancels the
-                 * prefix. */
+                /* A sequence after the prefix: an arrow selects the
+                 * adjacent pane, and arrows go on selecting until another
+                 * key (MODE_NAV); PgUp scrolls back; anything else cancels
+                 * the prefix. */
                 int amod = 1;
                 m->lead = false;
                 m->dirty = true;
-                if (mux_arrow_of(s, k, &amod, false) && m->fl == FL_NONE && m->prompt == PROMPT_NONE) {
+                if (mux_arrow_of(s, k, &amod, false) && amod == 1 && m->fl != FL_MANAGER) {
                     flush_keys(m);
+                    m->fl = FL_NONE;
+                    m->prompt = PROMPT_NONE;
+                    m->prompt_pane = NULL;
                     m->mode = MODE_NAV;
-                    m->moving = false;
                     m->help = false;
-                    mux_mode_key(m, s, k);
-                } else if (k == 4 && memcmp(s, "\x1b[5~", 4) == 0 && m->fl == FL_NONE && m->prompt == PROMPT_NONE) {
+                    (void)mux_mode_key(m, s, k);
+                } else if (k == 4 && memcmp(s, "\x1b[5~", 4) == 0 && m->fl != FL_MANAGER) {
                     flush_keys(m); /* the prefix then PgUp: into the scrollback, a page up */
+                    m->fl = FL_NONE;
+                    m->prompt = PROMPT_NONE;
+                    m->prompt_pane = NULL;
+                    m->mode = MODE_NONE;
                     if (mux_scroll_on(m, m->active)) (void)mux_scroll_key(m, s, k);
                     else mux_scroll_enter(m, -1);
                 }
@@ -284,6 +273,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
         }
         if (k == 1 && b == m->prefix && m->fl != FL_MANAGER) {
             m->lead = true; /* waits for the next key, however long it takes */
+            m->dirty = true;
             continue;
         }
         key_in(m, s, k);

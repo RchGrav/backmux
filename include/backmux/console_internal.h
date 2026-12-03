@@ -55,12 +55,13 @@ int backmux_console_decode_output(struct backmux_console_output_decoder *decoder
 int backmux_console_write_wait(int fd, const void *buf, size_t size);
 int backmux_console_emit_output(int fd, bool framed, unsigned stream, const char *buf, size_t size);
 int backmux_console_replay_output(int fd, bool framed, const char *path, off_t start);
+void backmux_console_copy_external(int tty_fd, const char *data, size_t len);
 
 /* Control clients (backmux peek/send/wait/resize) open with this magic, then
  * send one be32-length-prefixed text request; the broker answers with one
  * be32-length-prefixed reply ("ok ...\n" | "error ...\n" | "timeout ...\n",
  * optionally followed by a binary body) and closes. Requests:
- *   peek [alt=1]                 -> "ok\n" + HSNAP1 snapshot (alt=1: the last
+ *   peek [alt=1]                 -> "ok\n" + HSNAP2 snapshot (alt=1: the last
  *                                   alternate-screen frame the program left)
  *   send\n<op>\n...              -> "ok seq=N [mouse=off]\n"
  *        ops: text <hex> | paste <hex> | key <name> | mouse <action> <btn> <row> <col>

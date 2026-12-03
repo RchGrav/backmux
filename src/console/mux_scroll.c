@@ -47,6 +47,13 @@ struct mux_scroll {
     int select_row, select_col;
     bool dragging, dragging_thumb, ready;
     int64_t shown_ms;             /* when the bar was last shown */
+    /* What frame was laid out for. The reader sees new text only in
+     * refresh(), so until then the same place gives the same frame, and
+     * the pane's output arriving meanwhile costs no layout. */
+    struct mux_copy_point drawn_top, drawn_anchor, drawn_cursor;
+    bool drawn;
+    uint64_t end_at; /* the recording's committed end, and the size, end_line was found for */
+    int end_cols, end_rows;
     struct mux_history_pending pending;
     int initial_step;
 };
@@ -83,7 +90,13 @@ static uint64_t row_of(struct mux_scroll *s, uint64_t line, uint64_t g) {
 
 /* Reads what the broker has written since, and where the end is now. */
 static bool refresh(struct mux_scroll *s) {
-    if (th_reader_refresh(s->r) != TH_OK || th_reader_line_range(s->r, &s->first, &s->last) != TH_OK) return false;
+    uint64_t at = 0;
+    if (th_reader_refresh(s->r) != TH_OK || th_reader_committed_end(s->r, &at) != TH_OK) return false;
+    /* Nothing new and the same size: the end is where it was. Finding it
+     * lays out a screen, the larger part of a wheel step's cost. */
+    if (at && at == s->end_at && s->cols == s->end_cols && s->rows == s->end_rows) return true;
+    s->drawn = false;
+    if (th_reader_line_range(s->r, &s->first, &s->last) != TH_OK) return false;
     th_state *end = NULL;
     if (th_state_create(&end, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) return false;
     if (th_layout_viewport(s->r, 0, 0, (uint32_t)s->cols, (uint32_t)s->rows, TH_NO_TIME, end) != TH_OK) {
@@ -99,6 +112,9 @@ static bool refresh(struct mux_scroll *s) {
         s->end_glyph = meta.start_glyph;
     }
     th_state_destroy(end);
+    s->end_at = at;
+    s->end_cols = s->cols;
+    s->end_rows = s->rows;
     return true;
 }
 
@@ -282,7 +298,12 @@ bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
         s->anchor = s->cursor;
         s->dragging = true;
     }
-    if (release) s->dragging = false;
+    if (release) {
+        s->dragging = false;
+        if (s->anchor.line && (s->anchor.line != s->cursor.line || s->anchor.glyph != s->cursor.glyph))
+            (void)mux_copy_selection(m, s->r, s->anchor, s->cursor);
+        else s->anchor.line = 0;
+    }
     m->dirty = true;
     return true;
 }
@@ -424,10 +445,19 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
         s->top_glyph = row_of(s, s->top_line, s->top_glyph);
         (void)refresh(s);
     }
-    if (th_layout_viewport(s->r, s->top_line, s->top_glyph, (uint32_t)s->cols, (uint32_t)s->rows, TH_NO_TIME, s->view) != TH_OK ||
-        !backmux_recording_snapshot(s->view, &s->frame))
-        return false;
-    highlight(s);
+    struct mux_copy_point top = {s->top_line, s->top_glyph};
+    if (!s->drawn || !s->frame.cells || memcmp(&top, &s->drawn_top, sizeof(top)) ||
+        memcmp(&s->anchor, &s->drawn_anchor, sizeof(top)) || memcmp(&s->cursor, &s->drawn_cursor, sizeof(top))) {
+        s->drawn = false;
+        if (th_layout_viewport(s->r, s->top_line, s->top_glyph, (uint32_t)s->cols, (uint32_t)s->rows, TH_NO_TIME, s->view) != TH_OK ||
+            !backmux_recording_snapshot(s->view, &s->frame))
+            return false;
+        highlight(s);
+        s->drawn_top = top;
+        s->drawn_anchor = s->anchor;
+        s->drawn_cursor = s->cursor;
+        s->drawn = true;
+    }
     comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
     if (m->now - s->shown_ms < SCROLL_BAR_MS) draw_bar(m, s, p);
     return true;

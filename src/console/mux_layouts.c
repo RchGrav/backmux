@@ -109,7 +109,6 @@ static bool save_file(struct mux *m, const char *path, const char **why) {
         return false;
     }
     fprintf(file, "# Backmux layout 2\nview %d %d\n", m->vx, m->vy);
-    if (m->colpct || m->rowpct) fprintf(file, "lines %d %d\n", m->colpct, m->rowpct);
 
     int lock = backmux_store_lock(m->store->record_dir);
     bool written = lock >= 0;
@@ -192,7 +191,7 @@ static bool session_missing(const struct mux *m, const char *id) {
 struct layout_load {
     struct pane *placed[MUX_SLOTS];
     bool typed;
-    int vx, vy, colpct, rowpct, got, relocated, relaunched, attached, detached, fresh, cleared, failed;
+    int vx, vy, got, relocated, relaunched, attached, detached, fresh, cleared, failed;
     char failures[3600];
 };
 
@@ -200,8 +199,9 @@ struct layout_load {
 static bool load_line(struct mux *m, struct layout_load *load, char *line, bool keep) {
     char place[8], id[ID_STR_LEN + 2], name[ALIAS_MAX_LEN + 2] = "";
     if (!strcmp(line, "# Backmux layout 2")) { load->typed = true; return true; }
-    if (sscanf(line, "view %d %d", &load->vx, &load->vy) == 2 ||
-        sscanf(line, "lines %d %d", &load->colpct, &load->rowpct) == 2) return true;
+    /* "lines" held divider positions that Resize mode set; layouts saved
+     * then still load, and the line is ignored. */
+    if (sscanf(line, "view %d %d", &load->vx, &load->vy) == 2 || !strncmp(line, "lines ", 6)) return true;
     int offset = 0;
     bool inline_recipe = sscanf(line, "recipe %7s %n", place, &offset) == 1 && offset > 0;
     bool legacy = false;
@@ -314,8 +314,6 @@ static bool load_file(struct mux *m, const char *path, const char *name, struct 
     /* loaded: these homes are where the panes belong (mux_base_step) */
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) m->base[i]->saved = i;
-    m->colpct = load.colpct >= MUX_PCT_MIN && load.colpct <= MUX_PCT_MAX ? load.colpct : 0;
-    m->rowpct = load.rowpct >= MUX_PCT_MIN && load.rowpct <= MUX_PCT_MAX ? load.rowpct : 0;
     m->sort = false;
     m->arr = ARR_BASE;
     m->vx = load.vx >= 0 && load.vx <= MUX_VIEW_MAX ? load.vx : 0;
@@ -330,13 +328,15 @@ static bool load_file(struct mux *m, const char *path, const char *name, struct 
     return true;
 }
 
-/* ---- the panel (prefix L, or the layout's name on the bar) ---------------- */
+/* ---- the saved layouts, for the Record Manager (mux_manager_layouts.c) ---- */
 
 static int by_name(const void *a, const void *b) {
     return strcmp((const char *)a, (const char *)b);
 }
 
-static void load_names(struct mux *m) {
+/* Reads the saved layouts' names, sorted, and which one backmux shell
+ * opens with. */
+void mux_layouts_read(struct mux *m) {
     char dir[BACKMUX_PATH_MAX];
     m->nlay = 0;
     const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
@@ -348,99 +348,17 @@ static void load_names(struct mux *m) {
         if (backmux_valid_alias(e->d_name)) snprintf(m->lay_names[m->nlay++], sizeof(m->lay_names[0]), "%.*s", ALIAS_MAX_LEN, e->d_name);
     if (d) closedir(d);
     qsort(m->lay_names, (size_t)m->nlay, sizeof(m->lay_names[0]), by_name);
-    if (m->lay_sel >= m->nlay) m->lay_sel = m->nlay ? m->nlay - 1 : 0;
 }
 
-void mux_layouts_open(struct mux *m) {
-    m->lay_sel = 0;
-    m->lay_naming = false;
-    load_names(m);
-    for (int i = 0; i < m->nlay; i++)
-        if (!strcmp(m->lay_names[i], m->layout_name)) m->lay_sel = i;
-}
-
-void mux_draw_layouts(struct mux *m) {
-    int w = m->tcols - 6 < 60 ? m->tcols - 6 : 60, h = m->nlay + 7 < m->arows - 2 ? m->nlay + 7 : m->arows - 2;
-    if (h < 8) h = 8 < m->arows ? 8 : m->arows;
-    if (w < 30 || h < 6) return;
-    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2;
-    mux_draw_frame(m, y, x, h, w, "Layouts", m->lay_naming ? "Enter: save  Esc: cancel"
-                                                           : "Enter load  s save  n new  d default  Esc");
-    char line[160];
-    /* whether the screen is what backmux will open with (the slot), and the
-     * named layout it came from, if any */
-    snprintf(line, sizeof(line), "Now: %s%s", m->layout_name[0] ? m->layout_name : "this screen",
-             m->layout_dirty ? " - changed, not saved (Ctrl-Space s)" : " - saved");
-    mux_put(m, y + 1, x + 3, w - 6, line, &ST_HEAD);
-    if (m->lay_naming) {
-        snprintf(line, sizeof(line), "Save as: %s", m->in);
-        int used = mux_put(m, y + 3, x + 3, w - 6, line, &ST_NB_EDIT);
-        (void)used;
-        return;
-    }
-    if (m->nlay == 0) mux_put(m, y + 3, x + 3, w - 6, "No layouts yet: n saves this one.", &ST_BOX_DIM);
-    for (int i = 0; i < m->nlay && 3 + i < h - 1; i++) {
-        bool sel = i == m->lay_sel;
-        const struct comp_style *st = sel ? &ST_SEL : &ST_BOX;
-        comp_fill(m->comp, y + 3 + i, x + 1, w - 2, st);
-        snprintf(line, sizeof(line), "%s %-24s %s%s", sel ? "\xe2\x96\xb8" : " ", m->lay_names[i],
-                 !strcmp(m->lay_names[i], m->layout_name) ? "loaded " : "", !strcmp(m->lay_names[i], m->lay_default) ? "default" : "");
-        mux_put(m, y + 3 + i, x + 2, w - 4, line, st);
-    }
-}
-
-void mux_layouts_key(struct mux *m, const unsigned char *k, size_t n) {
-    const char *why = NULL;
-    m->dirty = true;
-    if (m->lay_naming) { /* typing a name for "save as" */
-        if (n == 1 && k[0] == 0x1b) m->lay_naming = false;
-        else if (n == 1 && (k[0] == '\r' || k[0] == '\n')) {
-            m->lay_naming = false;
-            if (mux_layout_save(m, m->in, &why)) mux_notice(m, "saved layout %s", m->in), m->fl = FL_NONE;
-            else mux_notice(m, "not saved: %s", why);
-        } else if (n == 1 && (k[0] == 0x7f || k[0] == 0x08)) {
-            if (m->in_len) m->in[--m->in_len] = '\0';
-        } else if (n == 1 && (isalnum(k[0]) || k[0] == '-' || k[0] == '_') && m->in_len < ALIAS_MAX_LEN) {
-            m->in[m->in_len++] = (char)k[0];
-            m->in[m->in_len] = '\0';
-        }
-        return;
-    }
-    bool up = n == 3 && k[0] == 0x1b && k[2] == 'A', down = n == 3 && k[0] == 0x1b && k[2] == 'B';
-    const char *sel = m->nlay ? m->lay_names[m->lay_sel] : NULL;
-    if (n == 1 && k[0] == 0x1b) m->fl = FL_NONE;
-    else if (up && m->lay_sel > 0) m->lay_sel--;
-    else if (down && m->lay_sel + 1 < m->nlay) m->lay_sel++;
-    else if (n == 1 && (k[0] == '\r' || k[0] == '\n') && sel) {
-        char name[ALIAS_MAX_LEN + 1];
-        snprintf(name, sizeof(name), "%s", sel);
-        m->fl = FL_NONE;
-        if (mux_layout_load(m, name, NULL, &why)) mux_notice(m, "%s", m->layout_result);
-        else mux_notice(m, "%s", why);
-    } else if (n == 1 && k[0] == 's') { /* save over the loaded one (or the one chosen) */
-        char name[ALIAS_MAX_LEN + 1];
-        snprintf(name, sizeof(name), "%s", m->layout_name[0] ? m->layout_name : sel ? sel : "");
-        if (!name[0]) {
-            m->lay_naming = true, m->in_len = 0, m->in[0] = '\0';
-            return;
-        }
-        if (mux_layout_save(m, name, &why)) mux_notice(m, "saved layout %s", name), m->fl = FL_NONE;
-        else mux_notice(m, "not saved: %s", why);
-    } else if (n == 1 && k[0] == 'n') {
-        m->lay_naming = true;
-        m->in_len = 0;
-        m->in[0] = '\0';
-    } else if (n == 1 && k[0] == 'd' && sel) { /* the one backmux shell opens with */
-        const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
-        char from[BACKMUX_PATH_MAX], slot[BACKMUX_PATH_MAX], *text = NULL;
-        size_t tlen = 0;
-        bool copied = layout_path(sel, from, sizeof(from)) == 0 && slot_path(slot, sizeof(slot)) == 0 &&
-                      backmux_read_owned_file_capped(from, MAX_LAYOUT_BYTES, &text, &tlen) == 0 && mux_write_small(slot, text, tlen);
-        free(text);
-        if (copied && home && backmux_settings_put(home, "layout", sel) == 0) mux_notice(m, "%s opens with backmux shell", sel);
-        else mux_notice(m, "cannot make %s the default", sel);
-        load_names(m);
-    }
+/* Makes a saved layout the one backmux shell opens with. */
+bool mux_layout_make_default(const char *name) {
+    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    char from[BACKMUX_PATH_MAX], slot[BACKMUX_PATH_MAX], *text = NULL;
+    size_t tlen = 0;
+    bool copied = layout_path(name, from, sizeof(from)) == 0 && slot_path(slot, sizeof(slot)) == 0 &&
+                  backmux_read_owned_file_capped(from, MAX_LAYOUT_BYTES, &text, &tlen) == 0 && mux_write_small(slot, text, tlen);
+    free(text);
+    return copied && home && backmux_settings_put(home, "layout", name) == 0;
 }
 
 /* ---- requests from the command line (backmux swap, backmux layout) ------- */

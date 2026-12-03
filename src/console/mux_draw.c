@@ -172,12 +172,9 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     int nf = 0;
     if (editing) snprintf(flags[nf++], 40, " %s ", m->prompt == PROMPT_SAVE ? "Save as" : "Rename");
     if (mux_pane_locked(p)) snprintf(flags[nf++], 40, " LOCKED ");
-    if (m->full == p) snprintf(flags[nf++], 40, " ZOOM ");
+    if (m->zoom && p == m->active) snprintf(flags[nf++], 40, " ZOOM ");
     if (focus && !mux_bar_on(m)) {
-        const char *mode = m->mode == MODE_NAV      ? (m->moving ? "MOVE" : "NAVIGATE")
-                           : m->mode == MODE_TAB    ? "WINDOW"
-                           : m->mode == MODE_RESIZE ? "RESIZE"
-                                                    : NULL;
+        const char *mode = m->mode == MODE_NAV ? "NAVIGATE" : m->mode == MODE_MOVE ? "MOVE" : NULL;
         if (mode && nf < 4) snprintf(flags[nf++], 40, " %s ", mode);
         int unread = m->chat && !chat_visible(m->chat) ? chat_unread(m->chat) : 0;
         if (unread && nf < 4) snprintf(flags[nf++], 40, " chat %d ", unread);
@@ -227,7 +224,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
 void mux_compose_panes(struct mux *m, struct comp_want *want) {
     comp_begin(m->comp, NULL);
     struct pane *f = m->active && m->active->visible ? m->active : NULL;
-    bool full = m->full && m->full == f;
+    bool full = m->zoom && f != NULL;
     /* the panes in view, each once */
     struct pane *vis[4];
     int n = 0;
@@ -239,7 +236,8 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     for (int k = 0; k < n; k++) {
         struct pane *p = vis[k];
         struct backmux_snapshot snap;
-        if (mux_play_blit(m, p) || mux_scroll_blit(m, p)) continue; /* this pane shows its recording, or its scrollback */
+        /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
+        if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p))) continue;
         if (backmux_screen_snapshot(p->scr, &snap) == 0) {
             mux_copy_highlight(m, p, &snap);
             comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
@@ -247,8 +245,8 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         }
     }
     if (!full) draw_separators(m);
-    if (n == 0 && m->arows > 2) { /* nothing in this part of the grid */
-        static const char empty[] = "Nothing here: Ctrl-Space [ opens a process, Alt-arrows move";
+    if (n == 0 && m->arows > 2 && !m->dry) { /* nothing in this part of the grid */
+        static const char empty[] = "No panes here. Ctrl-Space r opens the Record Manager.";
         int el = mux_text_cols(empty);
         mux_put(m, m->arows / 2, el < m->tcols ? (m->tcols - el) / 2 : 0, m->tcols, empty, &ST_NB_STAT);
         /* a notice has no name bar to show in here: under that line */
@@ -298,16 +296,11 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
  * is up at a time anyway), the keys, the bar; then the frame goes out. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     if (m->chat) chat_draw(m->chat, m->comp, m->now, want);
-    if (m->fl == FL_PROCS) {
-        mux_draw_procs(m);
-        want->cursor_visible = false;
-    } else if (m->fl == FL_JUMP) {
+    if (m->fl == FL_JUMP) {
         draw_jump(m);
         want->cursor_visible = false;
-    } else if (m->fl == FL_LAYOUTS) {
-        mux_draw_layouts(m);
-        want->cursor_visible = false;
     } else if (m->fl == FL_MANAGER) {
+        mux_manager_look(m);
         mux_manager_draw(m, want);
     }
     if (m->help) {
@@ -331,6 +324,7 @@ void mux_render(struct mux *m) {
     m->dirty = false;
     struct comp_want want;
     if (mux_slide_frame(m, &want)) return; /* sliding: that drew the frame */
+    mux_panes_fit(m); /* at rest: panes take the size they have here */
     mux_compose_panes(m, &want);
     mux_finish_frame(m, &want);
 }

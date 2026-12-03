@@ -1,5 +1,68 @@
-/* Adapt libvterm's whole-row movement and eviction callbacks. */
+/* Adapt libvterm's whole-row movement, eviction, and clipboard callbacks. */
 #include "screen_impl.h"
+
+#define SCREEN_CLIP_LIMIT (1024u * 1024u)
+
+static int selection_set_cb(VTermSelectionMask mask, VTermStringFragment frag, void *user) {
+    struct backmux_screen *s = user;
+    if (!s->live || !(mask & (VTERM_SELECTION_CLIPBOARD | VTERM_SELECTION_SELECT | VTERM_SELECTION_PRIMARY))) return 1;
+    if (frag.initial) {
+        s->clip_len = 0;
+        s->clip_bad = false;
+    } else if (!frag.str && !frag.final) {
+        s->clip_len = 0;
+        s->clip_bad = true;
+        return 1;
+    }
+    if (!s->clip_bad && frag.str && frag.len > 0) {
+        if (frag.len > SCREEN_CLIP_LIMIT - s->clip_len) {
+            s->clip_len = 0;
+            s->clip_bad = true;
+            return 1;
+        }
+        if (s->clip_len + frag.len > s->clip_cap) {
+            size_t cap = s->clip_cap ? s->clip_cap : 1024;
+            while (cap < s->clip_len + frag.len) cap *= 2;
+            char *p = realloc(s->clip, cap);
+            if (!p) {
+                s->clip_bad = true;
+                return 1;
+            }
+            s->clip = p;
+            s->clip_cap = cap;
+        }
+        memcpy(s->clip + s->clip_len, frag.str, frag.len);
+        s->clip_len += frag.len;
+    }
+    if (frag.final && !s->clip_bad && s->clip_len > 0) {
+        char *copy = malloc(s->clip_len);
+        if (copy) {
+            memcpy(copy, s->clip, s->clip_len);
+            free(s->clip_ready);
+            s->clip_ready = copy;
+            s->clip_ready_len = s->clip_len;
+        }
+        s->clip_len = 0;
+    }
+    return 1;
+}
+
+static const VTermSelectionCallbacks selection_callbacks = {
+    .set = selection_set_cb,
+};
+
+void backmux_screen_init_selection(struct backmux_screen *s) {
+    vterm_state_set_selection_callbacks(s->state, &selection_callbacks, s, s->sel_scratch, sizeof(s->sel_scratch));
+}
+
+bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t *len) {
+    if (!s || !s->clip_ready) return false;
+    *out = s->clip_ready;
+    *len = s->clip_ready_len;
+    s->clip_ready = NULL;
+    s->clip_ready_len = 0;
+    return true;
+}
 
 static void color_rgb(const VTermScreen *vs, VTermColor c, uint8_t out[3]) {
     vterm_screen_convert_color_to_rgb(vs, &c);

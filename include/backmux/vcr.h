@@ -14,7 +14,6 @@
 #define VCR_EXP_STEP 1.25
 
 typedef enum { VCR_LIVE = 0, VCR_PAUSED = 1, VCR_PLAYING = 2 } vcr_mode;
-typedef enum { VCR_EXPONENTIAL, VCR_HYPERBOLIC } vcr_curve;
 
 typedef struct {
     vcr_mode mode;
@@ -60,18 +59,37 @@ static inline void vcr_stop(vcr_transport *t) {
     t->v    = 0.0;
 }
 
-/* Pane direction keys step through the minimum speed and a full stop. */
-static inline void vcr_step_direction(vcr_transport *t, int dir, vcr_curve curve) {
+/* Fine control (Left and Right): steps of a quarter, through the minimum
+ * speed and a full stop. */
+static inline void vcr_step_direction(vcr_transport *t, int dir) {
     if (t->mode != VCR_PLAYING) {
         *t = (vcr_transport){.mode = VCR_PLAYING, .dir = dir, .v = VCR_VMIN};
     } else if (t->dir != dir && t->v <= VCR_VMIN) {
         vcr_stop(t);
-    } else if (curve == VCR_EXPONENTIAL) {
-        t->v = t->dir == dir ? fmin(t->v * VCR_EXP_STEP, VCR_VMAX) : fmax(t->v / VCR_EXP_STEP, VCR_VMIN);
-    } else if (t->dir == dir) {
-        t->v = vcr_gas(t->v);
     } else {
-        t->v = t->v <= vcr_gas(VCR_VMIN) ? VCR_VMIN : sinh(asinh(t->v) - VCR_DU);
+        t->v = t->dir == dir ? fmin(t->v * VCR_EXP_STEP, VCR_VMAX) : fmax(t->v / VCR_EXP_STEP, VCR_VMIN);
+    }
+}
+
+/* Shuttle (, and .): the speeds 1/8 1/4 1/2 1 2 4 ... 256. From a stop the
+ * key plays at 1x its way. While playing, the key of the way it plays takes
+ * the next speed up and the other key the next one down; below 1/8 it
+ * stops. A speed between two of these, set by the fine keys, goes to the
+ * nearest one in the direction of the step. */
+static inline void vcr_shuttle(vcr_transport *t, int dir) {
+    static const double speeds[] = {0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256};
+    enum { COUNT = sizeof(speeds) / sizeof(speeds[0]) };
+    if (t->mode != VCR_PLAYING) {
+        *t = (vcr_transport){.mode = VCR_PLAYING, .dir = dir, .v = VCR_V0};
+    } else if (t->dir == dir) {
+        int i = 0;
+        while (i < COUNT - 1 && speeds[i] <= t->v * 1.0001) i++;
+        t->v = speeds[i];
+    } else {
+        int i = COUNT - 1;
+        while (i >= 0 && speeds[i] >= t->v * 0.9999) i--;
+        if (i < 0) vcr_stop(t);
+        else t->v = speeds[i];
     }
 }
 

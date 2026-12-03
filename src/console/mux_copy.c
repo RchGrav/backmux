@@ -23,27 +23,110 @@ static bool append(struct mux_copy_buffer *b, const char *text, size_t len) {
 }
 
 /* OSC 52 asks the outer terminal to copy the selected text into its clipboard. */
-static void copy_to_terminal(const struct mux_copy_buffer *b) {
+static void copy_to_terminal(int tty_fd, const char *data, size_t len) {
+    if (tty_fd < 0 || !len) return;
     static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     static const char prefix[] = "\033]52;c;";
     size_t header = sizeof(prefix) - 1;
-    char *message = malloc(header + 4 * ((b->len + 2) / 3) + 1);
+    char *message = malloc(header + 4 * ((len + 2) / 3) + 1);
     if (!message) return;
     memcpy(message, prefix, header);
     size_t out = header;
-    for (size_t i = 0; i < b->len; i += 3) {
-        unsigned a = (unsigned char)b->data[i];
-        bool two = i + 1 < b->len, three = i + 2 < b->len;
-        unsigned x = two ? (unsigned char)b->data[i + 1] : 0;
-        unsigned y = three ? (unsigned char)b->data[i + 2] : 0;
+    for (size_t i = 0; i < len; i += 3) {
+        unsigned a = (unsigned char)data[i];
+        bool two = i + 1 < len, three = i + 2 < len;
+        unsigned x = two ? (unsigned char)data[i + 1] : 0;
+        unsigned y = three ? (unsigned char)data[i + 2] : 0;
         message[out++] = alphabet[a >> 2];
         message[out++] = alphabet[((a & 3) << 4) | (x >> 4)];
         message[out++] = two ? alphabet[((x & 15) << 2) | (y >> 6)] : '=';
         message[out++] = three ? alphabet[y & 63] : '=';
     }
     message[out++] = '\a';
-    (void)backmux_write_all(STDOUT_FILENO, message, out);
+    (void)backmux_console_write_wait(tty_fd, message, out);
     free(message);
+}
+
+/* Also feed local clipboard tools for terminals that ignore OSC 52. */
+static void copy_to_system_clipboard(const char *data, size_t len) {
+    if (!len) return;
+#ifdef BACKMUX_TESTING
+    if (!getenv("BACKMUX_TEST_CLIPBOARD")) return;
+#endif
+    const char *wayland = getenv("WAYLAND_DISPLAY");
+    const char *xdisplay = getenv("DISPLAY");
+    char paths[4][BACKMUX_PATH_MAX];
+    char *argv[4][4] = {{0}};
+    int ncmds = 0;
+    if (backmux_find_binary_path("pbcopy", paths[ncmds], sizeof(paths[0])) == 0) {
+        argv[ncmds][0] = "pbcopy";
+        ncmds++;
+    }
+    if (wayland && *wayland && backmux_find_binary_path("wl-copy", paths[ncmds], sizeof(paths[0])) == 0) {
+        argv[ncmds][0] = "wl-copy";
+        ncmds++;
+    }
+    if (xdisplay && *xdisplay && backmux_find_binary_path("xclip", paths[ncmds], sizeof(paths[0])) == 0) {
+        argv[ncmds][0] = "xclip";
+        argv[ncmds][1] = "-selection";
+        argv[ncmds][2] = "clipboard";
+        ncmds++;
+    }
+    if (xdisplay && *xdisplay && ncmds < 4 && backmux_find_binary_path("xsel", paths[ncmds], sizeof(paths[0])) == 0) {
+        argv[ncmds][0] = "xsel";
+        argv[ncmds][1] = "--clipboard";
+        argv[ncmds][2] = "--input";
+        ncmds++;
+    }
+    if (!ncmds) return;
+    pid_t mid = fork();
+    if (mid < 0) return;
+    if (mid > 0) {
+        while (waitpid(mid, NULL, 0) < 0 && errno == EINTR) {}
+        return;
+    }
+    if (fork() != 0) _exit(0);
+    (void)setsid();
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGALRM, SIG_DFL);
+    int devnull = open("/dev/null", O_RDWR);
+    if (devnull >= 0) {
+        (void)dup2(devnull, STDIN_FILENO);
+        (void)dup2(devnull, STDOUT_FILENO);
+        (void)dup2(devnull, STDERR_FILENO);
+    }
+    for (int fd = 3; fd < 1024; fd++) close(fd);
+    alarm(5);
+    for (int i = 0; i < ncmds; i++) {
+        int p[2];
+        if (pipe(p) != 0) _exit(1);
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(p[1]);
+            if (dup2(p[0], STDIN_FILENO) < 0) _exit(126);
+            close(p[0]);
+            execv(paths[i], argv[i]);
+            _exit(127);
+        }
+        close(p[0]);
+        if (pid > 0) {
+            (void)backmux_write_all(p[1], data, len);
+            close(p[1]);
+            int st = 0;
+            while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+            if (WIFEXITED(st) && WEXITSTATUS(st) == 0) _exit(0);
+        } else {
+            close(p[1]);
+        }
+    }
+    _exit(0);
+}
+
+void backmux_console_copy_external(int tty_fd, const char *data, size_t len) {
+    copy_to_terminal(tty_fd, data, len);
+    copy_to_system_clipboard(data, len);
 }
 
 static bool finish_copy(struct mux *m, struct mux_copy_buffer next, bool ok) {
@@ -54,9 +137,17 @@ static bool finish_copy(struct mux *m, struct mux_copy_buffer next, bool ok) {
     }
     free(m->clipboard.data);
     m->clipboard = next;
-    copy_to_terminal(&next);
+    backmux_console_copy_external(STDOUT_FILENO, next.data, next.len);
     mux_notice(m, "Copied %zu bytes", next.len);
     return true;
+}
+
+void mux_pane_take_clipboard(struct mux *m, struct pane *p) {
+    char *data = NULL;
+    size_t len = 0;
+    if (!backmux_screen_take_clipboard(p->scr, &data, &len)) return;
+    struct mux_copy_buffer next = {.data = data, .len = len, .cap = len};
+    (void)finish_copy(m, next, true);
 }
 
 static bool copy_range(struct mux_copy_buffer *b, th_reader *reader,
@@ -131,7 +222,8 @@ static bool copy_screen(struct mux_copy_buffer *b, const struct mux *m, const st
         size_t end = next <= last ? next : last + 1;
         bool wraps = next <= last && backmux_screen_row_continues(p->scr, (int)row + 1);
         if (next <= last && !wraps)
-            while (end > at && !snap->cells[end - 1].ch[0] && snap->cells[end - 1].width) end--;
+            while (end > at && (!snap->cells[end - 1].ch[0] || snap->cells[end - 1].ch[0] == ' ') && snap->cells[end - 1].width)
+                end--;
         for (; at < end; at++) {
             const struct backmux_cell *cell = &snap->cells[at];
             if (!cell->width) continue;

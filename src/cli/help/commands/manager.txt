@@ -32,10 +32,14 @@ protection independently with p, l, and t in the manager.
 For example, use backmux manager runs editor to list captured runs. Use
 backmux manager export editor archive editor.thst to copy the recording.
 
-Run backmux manager in a terminal, or press Ctrl-Space m in the workspace.
-Select a session to see how many runs it has. Enter opens the latest run
-paused. Use [ or ] to switch runs. Press x to export. Choose a file type
-with Up or Down, then press Enter. Type the filename and press Enter to
+Run backmux manager in a terminal, or press Ctrl-Space r in the workspace.
+Select a session to see its state and how many runs it has. In the
+workspace, Enter attaches a running terminal as a pane and opens a running
+process without a terminal in a pane; r relaunches the process and attaches
+its terminal, and Enter on an ended process does the same. A comma on any
+session opens the latest run paused. In backmux manager, Enter always opens
+the latest run. Use [ or ] to switch runs. Press x to export. Choose a file
+type with Up or Down, then press Enter. Type the filename and press Enter to
 save. Press Enter on an empty field to use the suggested name. HTML and MP4
 use the selected run in playback or the latest run from the session list.
 HTML and MP4 show the percentage processed. Esc hides a running export.

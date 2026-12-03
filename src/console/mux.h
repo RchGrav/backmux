@@ -5,28 +5,14 @@
  * shared by the mux_*.c files (each says what it holds).
  *
  * A single process uses plain attach (attach.c) until a compositor command
- * is requested. Ctrl-Space p a opens the attach picker; Ctrl-Space c opens
+ * is requested. Ctrl-Space r opens the Record Manager; Ctrl-Space c opens
  * chat; Ctrl-Space ? opens keyboard help. The compositor returns to plain
- * attach when one pane remains with no floating window or active mode.
- *
- * Each pane attaches to one broker. The broker owns the authoritative
- * screen and answers terminal queries for NO_TERMINAL clients. This layer
- * mirrors each process's output and composes the panes and overlays, then
- * writes only changed cells (compose.c).
+ * attach when one pane remains with no floating window, zoom, or arrows
+ * that select or move after the prefix.
  *
  * Panes live on a map of places (mux_shape.c, docs/map-spec.md): each has
  * one home place and holds a rectangle of up to 2 by 2 places from it. The
- * screen shows 2 by 2 places and moves over the map one place at a time.
- *
- * The bar along the bottom (prefix f hides it) is the mouse's way to
- * everything the keys do: counters that open the process launcher, the
- * person's chat, Info, the windows, toggles, and the machine's load. Info
- * (prefix i) gives each pane a name bar - its name in a box in the middle,
- * what it runs and its load at the right - drawn on the line above the pane
- * (the split line, where there is one), so it costs a row only at the top
- * of the screen. Both show while the screen is the compositor's for good -
- * backmux shell, or more than one pane - never for a moment's chat over one
- * program, whose size would change twice for nothing. */
+ * screen shows 2 by 2 places and moves over the map one place at a time. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/console.h"
@@ -46,26 +32,24 @@
 #define MUX_SLOTS (MUX_MAP * MUX_MAP) /* places */
 #define MUX_VIEW_MAX (MUX_MAP - 2)    /* the furthest the view's top-left place goes */
 #define MUX_MAX_WINDOWS 9             /* windows in a zone, numbered 1-9 in reading order */
+#define MUX_CAM_TILES 12              /* windows kept drawn while the view travels */
 #define MUX_MAX_PANES 36              /* panes on one terminal (the limit before the map: unchanged) */
 /* The view's arrangement: the base as it is, spread over every window, or
  * packed four to a window from the first. */
 enum arrangement { ARR_BASE, ARR_SPREAD, ARR_PACK };
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
+#define MUX_SYNC_MS 100      /* the longest a program's synchronized update holds the screen */
 #define MUX_LOOK_MS 250      /* how often chat looks at the inbox and its owner */
 /* How often a FIFO pane is read without poll saying so. Why: macOS's poll
  * never reports a FIFO's writer closing (Linux says POLLHUP), so a pane whose
  * process ended would stay on screen; a read returning 0 is the only sign.
  * The same interval as the attach client's probe. */
 #define MUX_FIFO_PROBE_MS 250
-#define MUX_PICK_MAX 64
 #define MUX_STATS_MS 1000 /* how often the counts, the load and the panes' stats are read */
 #define MUX_BAR_ITEMS 40
 
 /* Ctrl-Space sends NUL; the following unmodified key selects a command. */
 #define KEY_PREFIX 0x00 /* the default; --detach-keys may name another lead key */
-#define MUX_RESIZE_STEP 5 /* percentage points per resize keypress */
-#define MUX_PCT_MIN 10    /* no pane narrower or shorter than this share */
-#define MUX_PCT_MAX 90
 
 struct pane {
     char id[ID_STR_LEN];
@@ -76,6 +60,8 @@ struct pane {
     size_t out_start, out_end, out_cap;
     struct backmux_screen *scr;
     int row, col, rows, cols; /* where its program is drawn, on its window */
+    int sync_at;         /* how much of ESC [ ? 2026 its output has matched */
+    int64_t sync_since;  /* its program began a synchronized update then (ms); 0: none */
     bool ended;
     char held[96];            /* opening bytes that may be a refusal */
     size_t held_len;
@@ -97,21 +83,23 @@ struct pane {
     int saved;    /* its home in the layout last saved or loaded, -1 none: where it goes back to */
 };
 
-/* FL_PROCS: the process launcher - running terminals to attach as panes,
- * consoles that scroll to open in a viewer pane, ended processes to start
- * again. FL_JUMP: the panes by name. */
-enum floater { FL_NONE, FL_PROCS, FL_JUMP, FL_LAYOUTS, FL_MANAGER };
+/* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
+ * every process record and attaches, starts, plays, and exports them. */
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
+/* What a process record is now: a running terminal (a pane can show it), a
+ * running process without a terminal (its output opens in a viewer pane),
+ * or ended (it can be started again). */
 enum pick_cat { PK_TTY, PK_SCROLL, PK_ENDED, PK_CATS };
+#define MUX_MANAGER_LAYOUT (-2) /* a Record Manager row that is a saved layout, not a record */
 
-/* A mode keeps the keyboard until Esc or Enter, so moving around takes no
- * prefix before every press. ? in a mode shows that mode's keys. Navigate
- * mode is entered by the prefix then an arrow: its arrows go from pane to
- * pane, and after Space they move the active pane instead (m->moving). Why
- * one mode for both: they are the same arrows, and the mode is the prefix
- * form of Alt-arrows and Ctrl-Alt-arrows for terminals that do not send
- * those (docs/workspace-design.md, section 4). */
-enum mode { MODE_NONE, MODE_NAV, MODE_TAB, MODE_RESIZE };
+/* The prefix forms of Alt-arrows and Ctrl-Alt-arrows, for terminals that
+ * do not send those. MODE_NAV (the prefix then an arrow): arrows select the
+ * adjacent pane. MODE_MOVE (the prefix then m): arrows move the active
+ * pane and 1-9 send it to a window. Enter or Esc ends either one. Any other
+ * key ends it too and is then handled as usual, so neither holds the
+ * keyboard. */
+enum mode { MODE_NONE, MODE_NAV, MODE_MOVE };
 
 /* Profile name prompt in the active pane's footer: Enter confirms, Esc cancels. */
 enum prompt { PROMPT_NONE, PROMPT_RENAME, PROMPT_SAVE };
@@ -132,7 +120,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_WINDOW, BA_ZOOM, BA_LOCK, BA_HELP,
-               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_LAYOUT, BA_SLIDE, BA_NAV, BA_DIR };
+               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_LAYOUT, BA_SLIDE, BA_MOVE, BA_DIR };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -154,7 +142,7 @@ struct mux {
     const struct backmux_store *store;
     char me[ALIAS_MAX_LEN + 1];
     /* The base layout: where panes really are, the pane whose home is the
-     * place (x, y) at base[y * MUX_MAP + x]. Only attach, split, swap, move
+     * place (x, y) at base[y * MUX_MAP + x]. Only attach, swap, move
      * and a pane leaving change it (mux_shape.c). shown is the base through
      * the view. */
     struct pane *base[MUX_SLOTS];
@@ -168,26 +156,28 @@ struct mux {
     /* the Layouts panel (mux_layouts.c) */
     char lay_names[MUX_LAYOUT_MAX][ALIAS_MAX_LEN + 1];
     char lay_default[ALIAS_MAX_LEN + 1];
-    int nlay, lay_sel;
-    bool lay_naming; /* typing a name for "save as" (into in) */
+    int nlay;
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
     struct mux_copy_buffer clipboard;
     struct { struct pane *pane; int row, col, end_row, end_col; } copying;
     struct mux_scroll *scroll; /* a pane showing its scrollback (mux_scroll.c); NULL when none is */
-    struct pane *prev;     /* the pane that was active before a zone step onto empty ground: coming back selects it */
     /* the pane being moved a place at a time, and the pane it last pushed
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
-    struct pane *full;     /* the pane toggled full screen, NULL none */
+    bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
     /* the view's top-left place on the map (0..MUX_VIEW_MAX each): even =
      * on a window, odd = between two */
     int vx, vy;
-    bool roam; /* a zone step landed on an empty view: nothing pulls it back to a pane */
     /* the screen as laid out last: the pane owning each quarter (top-left,
      * top-right, bottom-left, bottom-right) and where the lines are */
     struct pane *cell[4];
     int gx, gyl, gyr;
+    /* the lines as dragged with the mouse (mux_adjust.c): 0 is the middle.
+     * For the panes in adj_cell only; never saved. */
+    int adj_x, adj_y, adj_drag, adj_last;
+    int64_t adj_press_ms;
+    struct pane *adj_cell[4];
     /* the slide (mux_slide.c): the frame before the view moved, the one
      * after, how far it moved (quadrants) and since when */
     struct backmux_snapshot slide_from, slide_to;
@@ -195,20 +185,22 @@ struct mux {
     int slide_dx, slide_dy;
     int64_t slide_start;
     /* a pane moved while the view stayed: it glides from where it was */
+    /* the view travelling over the map (mux_slide.c): where it left and
+     * where it lands, in places, and the windows drawn so far on the way */
+    bool cam;
+    int cam_fx, cam_fy, cam_tx, cam_ty;
+    struct mux_tile { int wx, wy; struct backmux_snapshot snap; } cam_tile[MUX_CAM_TILES];
+    int cam_n;
+    bool dry; /* laying a window out to draw it only: nothing is resized or told */
     struct pane *glide;
-    int glide_row, glide_col;
+    int glide_row, glide_col, glide_h, glide_w;
+    int zooming; /* the pane in glide is zooming: 1 to the whole screen, -1 back to its place */
     enum mode mode;
-    bool moving; /* Navigate mode: the arrows move the active pane (Space switches) */
-    bool help;   /* keyboard help for the active mode or prefix commands */
+    bool help;   /* keyboard help: the prefix commands, playback's keys, or the scrollback's */
     enum prompt prompt;
     struct pane *prompt_pane;
     char in[ALIAS_MAX_LEN + 1];
     size_t in_len;
-    /* where the screen's two lines are, in percent, 0 the middle: the line
-     * between left and right and the line between top and bottom (resize
-     * mode moves them). Why the screen's and not a window's: a pane can lie
-     * across windows, so no window owns a line. */
-    int colpct, rowpct;
     int64_t fifo_probe_at; /* the next read of FIFO panes poll said nothing of */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
@@ -223,14 +215,10 @@ struct mux {
     int64_t window_note_until;
     int64_t names_until;
     bool advertise; /* the panes changed: rewrite chat/mux.<pid> for backmux swap */
-    /* the launcher's list, as last drawn (a click picks a row, or a category) */
-    int pick_x, pick_w, pick_top, pick_first, pick_rows, pick_tabs_row;
-    int pick_tab_x[PK_CATS + 1];
     /* the floating window that is not chat */
     enum floater fl;
-    enum pick_cat pick_cat;
-    struct pick picks[MUX_PICK_MAX];
-    int npicks, pick_sel;
+    int pick_sel; /* the selected row of the pane list (FL_JUMP) */
+    bool panel;   /* the Record Manager alone on a terminal (backmux manager): no panes to attach to */
     /* backmux shell: the compositor from the start, for good (never handed
      * back to plain attach), with the bar and chat */
     bool resident;
@@ -359,6 +347,7 @@ bool mux_copy_before(struct mux_copy_point a, struct mux_copy_point b);
 bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point a, struct mux_copy_point b);
 bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);
 void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap);
+void mux_pane_take_clipboard(struct mux *m, struct pane *p);
 void mux_paste(struct mux *m);
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up);
@@ -393,16 +382,15 @@ bool mux_base_add(struct mux *m, struct pane *p);
 void mux_base_remove(struct mux *m, struct pane *p);
 const char *mux_base_send(struct mux *m, struct pane *p, int to);
 const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy);
-bool mux_can_split(const struct mux *m, char dir);
-bool mux_base_split(struct mux *m, struct pane *np, char dir);
 const char *mux_base_to_window(struct mux *m, struct pane *p, int w);
 void mux_view_compute(struct mux *m);
 int mux_pane_total(const struct mux *m);
-/* mux_layout.c */
+/* mux_layout.c & mux_nav.c */
 int mux_view_window(const struct mux *m);
 int mux_view_zone(const struct mux *m);
-bool mux_view_aligned(const struct mux *m);
 int mux_window_key(int w);
+struct pane *mux_view_place(const struct mux *m, int qx, int qy);
+void mux_base_cells(const struct mux *m, struct pane *cell[4]);
 void mux_go_alt(struct mux *m);
 bool mux_decorated(const struct mux *m);
 bool mux_bar_on(const struct mux *m);
@@ -417,11 +405,8 @@ int mux_add_pane(struct mux *m, struct pane *p);
 struct pane *mux_pane_at(const struct mux *m, int row, int col);
 struct pane *mux_neighbor(const struct mux *m, char dir);
 bool mux_shift(struct mux *m, char dir);
-bool mux_zone_step(struct mux *m, char dir);
-bool mux_move_pane(struct mux *m, char dir, bool zone);
-int mux_window_step(const struct mux *m, int w, int step);
-void mux_cycle(struct mux *m, int step);
-bool mux_resize_toward(struct mux *m, char dir, bool grow);
+bool mux_move_allowed(struct mux *m);
+bool mux_move_pane(struct mux *m, char dir);
 /* mux_find.c */
 struct pane *mux_find(const struct mux *m, const char *word, int *slot, const char **why);
 /* mux_slide.c */
@@ -430,6 +415,8 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why);
 bool mux_slot_save(struct mux *m, const char **why);
 bool mux_slot_load(struct mux *m, struct pane *keep, const char **why);
 void mux_manager_open(struct mux *m);
+void mux_manager_select_kind(struct mux *m, int kind);
+void mux_manager_look(struct mux *m);
 bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run);
 void mux_manager_close(struct mux *m);
 bool mux_manager_moving(const struct mux *m);
@@ -437,21 +424,32 @@ void mux_manager_draw(struct mux *m, struct comp_want *want);
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release);
 bool mux_layout_load(struct mux *m, const char *name, struct pane *keep, const char **why);
-void mux_layouts_open(struct mux *m);
-void mux_draw_layouts(struct mux *m);
-void mux_layouts_key(struct mux *m, const unsigned char *k, size_t n);
+void mux_adjust_lines(const struct mux *m, int rows, int cols, int *x, int *y);
+void mux_adjust_keep(struct mux *m);
+bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
+void mux_panes_fit(struct mux *m);
+void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now);
+int mux_sync_wait(const struct mux *m);
+void mux_layouts_read(struct mux *m);
+bool mux_layout_make_default(const char *name);
+void mux_manager_name_layout(struct mux *m);
 void mux_serve_requests(struct mux *m);
 void mux_slide_begin(struct mux *m, int nx, int ny);
 void mux_glide_begin(struct mux *m, struct pane *p);
+void mux_zoom_begin(struct mux *m);
 bool mux_slide_frame(struct mux *m, struct comp_want *want);
 bool mux_sliding(const struct mux *m);
 void mux_slide_stop(struct mux *m);
 /* mux_procs.c */
-void mux_load_picks(struct mux *m);
 void mux_refresh_stats(struct mux *m);
-void mux_draw_procs(struct mux *m);
-void mux_launch_pick(struct mux *m, const struct pick *p);
-void mux_new_terminal(struct mux *m, char split);
+/* What the record `id` is now (enum pick_cat), -1 when it has no record.
+ * *p, when given, is filled for mux_launch_pick. */
+int mux_record_pick(const struct mux *m, const char *id, struct pick *p);
+/* Attach a running terminal as a pane (select it when it is one already),
+ * open a process without a terminal in a viewer pane, or start an ended
+ * process again. False, with a notice, when nothing was opened. */
+bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
+void mux_new_terminal(struct mux *m);
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
 struct pane *mux_layout_launch(struct mux *m, const char *recipe, const char **why);
@@ -484,7 +482,7 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg);
 void mux_prompt_open(struct mux *m, enum prompt kind);
 void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n);
 char mux_arrow_of(const unsigned char *k, size_t n, int *mod, bool letters);
-void mux_mode_key(struct mux *m, const unsigned char *k, size_t n);
+bool mux_mode_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_open_floater(struct mux *m, enum floater f);
 void mux_toggle_quadrants(struct mux *m);

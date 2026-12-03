@@ -51,6 +51,7 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     if (!m) return -1;
     m->store = store;
     m->fl = FL_MANAGER;
+    m->panel = true;
     m->now = mux_mono_ms();
     m->comp = comp_new();
     bool ready = false;

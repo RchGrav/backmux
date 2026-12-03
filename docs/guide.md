@@ -330,9 +330,11 @@ control. **Ctrl-S** includes the active pane's screen in the next message.
 The chat window is an overlay; it does not appear in `peek`, the program log,
 or saved program screens.
 
-Use **Ctrl-Space [** to attach another running terminal process as a pane.
+Use **Ctrl-Space r** to open the Record Manager and attach another running
+terminal process as a pane.
 The terminal supports nine windows with up to four panes each. Ctrl-Space ?
-shows the command reference, and `?` within a mode shows contextual controls.
+shows the command reference; during playback or in the scrollback, `?`
+shows the keys of that view.
 See [Interactive controls](backmux.md) and [Shell and chat](shell.md).
 
 ## Give your agent backmux

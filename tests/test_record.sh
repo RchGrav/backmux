@@ -167,7 +167,7 @@ printf video >"$output"
 SH
   chmod +x "$dest/ffmpeg" || return 1
   PATH="$dest:$PATH" start_term term holder 96 23 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k m || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   out_has 'p  Process  *Purge allowed' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has '1 recorded run' "$BACKMUX_TEST_BIN" peek term || return 1
@@ -176,12 +176,12 @@ SH
   out_has 'p  Process  *Keep' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term p || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Purge allowed for this item.' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k Down || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '2 recorded runs' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 2 of 2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  for _ in 1 2 3 4 5 6 7 8; do out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.2; done
+  out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term ',' || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 2/2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term '[' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use run 1.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
@@ -192,13 +192,13 @@ SH
   "$BACKMUX_TEST_BIN" wait term --match 'Export complete' --timeout 5000 >/dev/null || return 1
   cmp "$html" "$dest/from manager.html" || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x -k Down -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term "$dest/slow.mp4" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '\] [1-9][0-9]?%' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1 of 2' --timeout 2000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 2000 >/dev/null || return 1
   [ ! -e "$dest/slow.mp4" ] || return 1
   local i
   for i in $(seq 1 50); do [ -e "$dest/slow.mp4" ] && break; sleep 0.1; done
@@ -294,35 +294,35 @@ for path, label, anchors in ((logical, 'idle line', 0), (spatial, 'idle screen',
 PY
 
   start_term idle-view idle-screen 96 22 || return 1
-  "$BACKMUX_TEST_BIN" send idle-view -k C-Space -k ',' || return 1
+  "$BACKMUX_TEST_BIN" send idle-view -k C-Space -k ',' ' ' || return 1
   "$BACKMUX_TEST_BIN" wait idle-view --match PAUSED --timeout 5000 >/dev/null || return 1
   local col row
   read -r col row < <(screen_pos idle-view PAUSED) || return 1
-  row=$((row + 1))
+  col=$((col + 22)) # the progress bar starts 22 columns after PAUSED, on its row
   wait_mouse idle-view || return 1
-  "$BACKMUX_TEST_BIN" send idle-view --mouse "press,3,$row" --mouse "release,3,$row" || return 1
+  "$BACKMUX_TEST_BIN" send idle-view --mouse "press,$((col + 2)),$row" --mouse "release,$((col + 2)),$row" || return 1
   "$BACKMUX_TEST_BIN" wait idle-view --idle 200 --timeout 5000 >/dev/null || return 1
   out_has '"cursor": {"row": 4, "col": 6, "visible": true}' "$BACKMUX_TEST_BIN" peek idle-view --json || return 1
-  "$BACKMUX_TEST_BIN" send idle-view --mouse "press,8,$row" --mouse "release,8,$row" || return 1
+  "$BACKMUX_TEST_BIN" send idle-view --mouse "press,$((col + 5)),$row" --mouse "release,$((col + 5)),$row" || return 1
   "$BACKMUX_TEST_BIN" wait idle-view --idle 200 --timeout 5000 >/dev/null || return 1
   out_has '"cursor": {"row": 4, "col": 6, "visible": false}' "$BACKMUX_TEST_BIN" peek idle-view --json || return 1
   start_term idle-line-view idle-lines 96 22 || return 1
-  "$BACKMUX_TEST_BIN" send idle-line-view -k C-Space -k ',' || return 1
+  "$BACKMUX_TEST_BIN" send idle-line-view -k C-Space -k ',' ' ' || return 1
   "$BACKMUX_TEST_BIN" wait idle-line-view --match PAUSED --timeout 5000 >/dev/null || return 1
   read -r col row < <(screen_pos idle-line-view PAUSED) || return 1
-  row=$((row + 1))
+  col=$((col + 22))
   wait_mouse idle-line-view || return 1
-  "$BACKMUX_TEST_BIN" send idle-line-view --mouse "press,3,$row" --mouse "release,3,$row" || return 1
+  "$BACKMUX_TEST_BIN" send idle-line-view --mouse "press,$((col + 2)),$row" --mouse "release,$((col + 2)),$row" || return 1
   "$BACKMUX_TEST_BIN" wait idle-line-view --idle 200 --timeout 5000 >/dev/null || return 1
   out_has '"cursor": {"row": 0, "col": 9, "visible": true}' "$BACKMUX_TEST_BIN" peek idle-line-view --json || return 1
-  "$BACKMUX_TEST_BIN" send idle-line-view --mouse "press,12,$row" --mouse "release,12,$row" || return 1
+  "$BACKMUX_TEST_BIN" send idle-line-view --mouse "press,$((col + 8)),$row" --mouse "release,$((col + 8)),$row" || return 1
   "$BACKMUX_TEST_BIN" wait idle-line-view --idle 200 --timeout 5000 >/dev/null || return 1
   out_has '"cursor": {.*"visible": false}' "$BACKMUX_TEST_BIN" peek idle-line-view --json || return 1
   "$BACKMUX_TEST_BIN" end idle-line-view idle-view idle-screen idle-lines >/dev/null || return 1
 }
 
 # Playback opens at the newest recorded frame. Verify speed adjustments,
-# reversal, playhead dragging, and return to the live pane.
+# reversal, seeking on the progress bar, and return to the live pane.
 test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" detach --size 90 20 --name pb -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pb 'trap "echo UNEXPECTED-RESIZE" WINCH' -k Enter || return 1
@@ -330,7 +330,8 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" wait pb --regex '^LOOP-OVER$' --timeout 15000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pb >&2; return 1; }
   wait_ms pb 3500 # a second is written two seconds after it ends
   start_term pbterm pb 90 20 || return 1
-  "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' || return 1
+  # it opens going back at 1x; Space pauses
+  "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ 1.00×' --timeout 5000 >/dev/null && "$BACKMUX_TEST_BIN" send pbterm ' ' || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
   out_has '^LOOP-OVER$' "$BACKMUX_TEST_BIN" peek pbterm || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
@@ -343,7 +344,11 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" wait pbterm --match '◀ .001×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Right || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send pbterm ',' ',' ',' ',' || return 1
+  # , and . take the shuttle speeds: 1x from a stop, the next one up or down while playing, a stop below 1/8x
+  "$BACKMUX_TEST_BIN" send pbterm ',' ',' ',' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ 4.00×' --timeout 5000 >/dev/null || { echo ", did not step up to 4x" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm '.' '.' '.' '.' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ .250×' --timeout 5000 >/dev/null || { echo ". did not step down to 1/4x" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm '.' '.' && "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || { echo "stepping below 1/8x did not stop" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm ',' || return 1
   # it is going back: what the program printed last leaves the screen
   wait_gone pbterm 'LOOP-OVER' || { echo "playback did not move back" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm ' ' || return 1
@@ -366,33 +371,29 @@ test_playback_of_a_pane() {
     echo "the large timecode stayed on screen" >&2
     return 1
   fi
-  # The playhead follows the pointer even when it leaves the track row.
+  # The 55-column progress bar follows the pointer off its row: half is 27 cells and a half cell.
   local col row track
   wait_mouse pbterm || return 1
-  read -r col row < <(screen_pos pbterm '●') || return 1
-  "$BACKMUX_TEST_BIN" send pbterm --mouse "press,$col,$row" --mouse "drag,42,$((row - 2))" || return 1
-  track=$(printf '━%.0s' $(seq 1 42))●
-  "$BACKMUX_TEST_BIN" wait pbterm --match "$track" --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send pbterm --mouse "release,42,$((row - 2))" || return 1
+  read -r col row < <(screen_pos pbterm PAUSED) && col=$((col + 22)) || return 1
+  "$BACKMUX_TEST_BIN" send pbterm --mouse "press,$col,$row" --mouse "drag,$((col + 27)),$((row - 2))" || return 1
+  track=" $(printf '█%.0s' $(seq 1 27))▌"
+  "$BACKMUX_TEST_BIN" wait pbterm --match "$track" --timeout 5000 >/dev/null || { echo "the progress bar is not at half" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm --mouse "release,$((col + 27)),$((row - 2))" || return 1
   out_has 'PAUSED' "$BACKMUX_TEST_BIN" peek pbterm || return 1
 
-  "$BACKMUX_TEST_BIN" send pbterm -k Right || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match '▶ .001×' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match '◀ .001×' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pbterm -k Right && "$BACKMUX_TEST_BIN" wait pbterm --match '▶ .001×' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pbterm -k Left && "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pbterm -k Left && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ .001×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm '.' || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send pbterm '.' || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match '▶ .001×' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pbterm ' ' || return 1 # Space plays forward at 1x from a stop
+  "$BACKMUX_TEST_BIN" wait pbterm --match '▶ 1.00×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm '.' '.' '.' '.' '.' '.' || return 1
   wait_gone pbterm '▶' || { echo "playing forward off the end did not leave playback" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait pbterm --regex '^LOOP-OVER$' --timeout 5000 >/dev/null || { echo "the live pane is not back" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
   ! out_has 'zzz' "$BACKMUX_TEST_BIN" peek pb || { echo "keys typed during playback reached the program" >&2; "$BACKMUX_TEST_BIN" peek pb >&2; return 1; }
   # Esc leaves at once
-  "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' ' ' && "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Escape || return 1
   wait_gone pbterm 'PAUSED' || { echo "Esc did not leave playback" >&2; return 1; }
   if "$BACKMUX_TEST_BIN" logs pb | tr -d '\r' | grep -qx UNEXPECTED-RESIZE; then return 1; fi

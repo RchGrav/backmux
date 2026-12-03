@@ -10,7 +10,7 @@
  *
  * A snapshot is plain data: grid size, cursor, terminal modes, and one cell
  * per column with its characters, resolved 24-bit colors, and attributes. It
- * serializes to a small self-describing binary blob ("HSNAP1") that travels
+ * serializes to a small self-describing binary blob ("HSNAP2") that travels
  * over the console socket and is written beside the log when the process ends. */
 
 #define BACKMUX_CELL_CHARS 3 /* base character plus up to two combining marks */
@@ -27,11 +27,12 @@
 #define BACKMUX_CELL_FG_DEFAULT 0x01u
 #define BACKMUX_CELL_BG_DEFAULT 0x02u
 /* The color was chosen from the 256-color palette (its index is in fg_idx /
- * bg_idx). Known only for a live screen: HSNAP1 carries resolved RGB, so a
- * parsed snapshot never has these. A display that repaints the cell on a
- * person's terminal uses the index, and so that terminal's own palette. */
+ * bg_idx). A display that repaints the cell on a person's terminal uses the
+ * index, and so that terminal's own palette. */
 #define BACKMUX_CELL_FG_INDEXED 0x04u
 #define BACKMUX_CELL_BG_INDEXED 0x08u
+/* Row col 0: this row soft-wrapped from the row above (live snapshots only). */
+#define BACKMUX_CELL_WRAPPED 0x10u
 
 struct backmux_cell {
     uint32_t ch[BACKMUX_CELL_CHARS]; /* ch[0] == 0: blank */
@@ -134,6 +135,8 @@ void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_eve
 const char *backmux_screen_title(const struct backmux_screen *s);
 int backmux_screen_cursor_style(const struct backmux_screen *s);
 unsigned backmux_screen_take_bells(struct backmux_screen *s);
+/* Latest OSC 52 clipboard text emitted by the program (*out is malloc'd). */
+bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t *len);
 /* Columns a character takes on a terminal: 0 (combining), 1, or 2. */
 int backmux_char_width(uint32_t cp);
 
@@ -141,7 +144,7 @@ int backmux_char_width(uint32_t cp);
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out);
 void backmux_snapshot_free(struct backmux_snapshot *snap);
 
-/* HSNAP1 encoding. serialize allocates *out (free()); parse fills snap and
+/* HSNAP2 encoding. serialize allocates *out (free()); parse fills snap and
  * returns -1 (errno EINVAL) on a malformed or truncated blob. */
 int backmux_snapshot_serialize(const struct backmux_snapshot *snap, unsigned char **out, size_t *out_len);
 int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_snapshot *snap);

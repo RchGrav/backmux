@@ -22,6 +22,10 @@ struct backmux_screen {
     int cursor_shape;  /* VTERM_PROP_CURSORSHAPE_*; 0 until the program picks one */
     bool cursor_blink;
     unsigned bells;
+    char sel_scratch[256];
+    char *clip, *clip_ready;
+    size_t clip_len, clip_cap, clip_ready_len;
+    bool clip_bad;
     const struct backmux_screen_hooks *hooks; /* screen_hooks.c; NULL when nobody follows the rows */
     VTermScreenCallbacks hooks_callbacks;
     void *hooks_ctx;
@@ -34,5 +38,6 @@ void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCel
 /* libvterm's callbacks for every screen (screen.c); screen_hooks.c adds the
  * two for rows that move and leave, only to a screen that has hooks. */
 extern const VTermScreenCallbacks backmux_screen_callbacks;
+void backmux_screen_init_selection(struct backmux_screen *s);
 
 #endif

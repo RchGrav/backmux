@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# The suite never inherits a backmux identity. Why: run from inside a backmux
-# process (an agent's shell), BACKMUX_ID named a process no test store holds,
-# and tests that send messages or read help as "this process" failed there.
+# Never inherit BACKMUX_* identity from an enclosing process.
 unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT
 
-# The test build (make backmux-test, or make test), never the release
-# binary: only a -DBACKMUX_TESTING build honors BACKMUX_TEST_SYSTEM_STATE_DIR, so
-# the sudo tests would otherwise write into the machine's real system store.
+# Only -DBACKMUX_TESTING builds honor BACKMUX_TEST_SYSTEM_STATE_DIR.
 BACKMUX_TEST_REAL_BIN="${BACKMUX_TEST_BIN:-./backmux-test}"
 case "$BACKMUX_TEST_REAL_BIN" in
   /*) ;;
@@ -418,7 +414,6 @@ sha256_stdin() {
     return 127
   fi
 }
-
 
 root_grep() {
   local pattern="$1" path="$2"
@@ -5889,22 +5884,25 @@ wait_launched() {
   "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 5000 >/dev/null 2>&1 || true
 }
 
-# The prefix, p (pane mode), a, then the process whose arguments show MARK
-# in the launcher's lower half, then Enter: it joins as a pane.
+# The Record Manager (prefix r), then the entry whose details show MARK
+# (in its command), then Enter: the process joins as a pane and the manager closes.
 pick_pane() {
   local term="$1" mark="$2" i
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k '[' || return 1
-  "$BACKMUX_TEST_BIN" wait "$term" --regex 'Processes|Terminals [0-9]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
-  for i in $(seq 1 20); do
-    if "$BACKMUX_TEST_BIN" peek "$term" | grep -q "Arguments .*$mark"; then
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait "$term" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
+  # the list opens on the active pane's entry: start from the top
+  "$BACKMUX_TEST_BIN" send "$term" -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
+  for i in $(seq 1 24); do
+    if "$BACKMUX_TEST_BIN" peek "$term" | grep -qF -- "$mark"; then
       "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
+      wait_gone "$term" 'Record Manager' || return 1
       "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
       return 0
     fi
     "$BACKMUX_TEST_BIN" send "$term" -k Down || return 1
     sleep 0.1
   done
-  echo "the picker never showed $mark" >&2
+  echo "the Record Manager never showed $mark" >&2
   "$BACKMUX_TEST_BIN" peek "$term" >&2
   return 1
 }
@@ -6008,9 +6006,9 @@ test_inline_launch_keeps_the_screen() {
   "$BACKMUX_TEST_BIN" end full term >/dev/null 2>&1 || true
 }
 
-# The attach list (the prefix, p, a) holds only what can be attached: a process whose broker and
-# program were killed outright (record and console file left behind) is not
-# in the list; a living one is.
+# The Record Manager offers to attach only what can be attached: a process
+# whose broker and program were killed outright (record and console file
+# left behind) is listed as ended; a living one as a terminal.
 test_attach_list_only_living() {
   local bpid
   "$BACKMUX_TEST_BIN" detach --name alive -- sh -c 'echo ALIVE; exec cat' mark-alive >/dev/null || return 1
@@ -6021,10 +6019,10 @@ test_attach_list_only_living() {
   sleep 0.3
   "$BACKMUX_TEST_BIN" detach --name host -- sh -c 'exec cat' >/dev/null || return 1
   start_term term host || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k '[' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Terminals ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' alive' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is missing" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term | grep -q ' corpse'; then echo "a dead process is listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' alive  *terminal ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as a terminal" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' corpse  *ended ' "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is not listed as ended" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" end alive host term >/dev/null 2>&1 || true
 }
@@ -6122,7 +6120,7 @@ arrange_panes() {
   local term="$1" last="" n k
   shift
   while [ $# -ge 2 ]; do "$BACKMUX_TEST_BIN" swap "$1" "$2" 2>/dev/null || return 1; last="$1"; shift 2; done
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k t -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k 1 || return 1
   sleep 0.3
   # the last pane named is made the active one (Ctrl-Space g lists panes by address)
   n=$(mux_slots | tr ' ' '\n' | grep -n ":$last\$" | cut -d: -f1)
@@ -6238,7 +6236,7 @@ test_panes_windows_and_swap() {
   arrange_panes term w2 1B w3 1C w4 1D w5 2A || return 1
   [ "$(mux_slots)" = "11A:w1 11B:w2 11C:w3 11D:w4 12A:w5 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
   # back to window 1, where the four sit A B / C D
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k t -k 1 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" wait term --match W4-UP --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   c1=$(screen_pos term W1-UP | cut -d' ' -f1); c2=$(screen_pos term W2-UP | cut -d' ' -f1)
@@ -6266,14 +6264,14 @@ test_panes_windows_and_swap() {
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:w5 11C:w3 11D:w4 12A:w1 12B:w2 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:w5 11C:w3 11D:w4 12A:w1 12B:w2 " ] || { echo "swap b 2b: $(mux_slots)" >&2; return 1; }
   [ "$(mux_view)" = 0 ] || { echo "the view followed the pane sent away" >&2; return 1; }
-  # window mode: an empty window says so; a window with panes is gone to
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k t -k 7 || return 1
+  # Ctrl-Space 1-9: an empty window says so; a window with panes is shown
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k 7 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'window 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k 2 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 1 ] && break; sleep 0.1; done
-  [ "$(mux_view)" = 1 ] || { echo "window mode 2 did not go to window 2" >&2; return 1; }
-  # move mode: the active pane to window 3; the view stays on window 2
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Up -k Space -k 3 || return 1
+  [ "$(mux_view)" = 1 ] || { echo "Ctrl-Space 2 did not show window 2" >&2; return 1; }
+  # Ctrl-Space m, then 3: the active pane to window 3; the view stays on window 2
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k m -k 3 || return 1
   for i in $(seq 1 20); do mux_slots | grep -q '13A:' && break; sleep 0.1; done
   mux_slots | grep -Eq '(^| )13A:w[0-9]' || { echo "the move did not reach window 3: $(mux_slots)" >&2; return 1; }
   [ "$(mux_view)" = 1 ] || { echo "the view followed the moved pane" >&2; return 1; }
@@ -6463,10 +6461,10 @@ test_lead_key_commands_and_cancel() {
   sleep 0.5
   "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
   "$BACKMUX_TEST_BIN" wait kp --match '^@' --timeout 5000 >/dev/null || { echo "the prefix twice did not send one" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text x || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text k || return 1
   "$BACKMUX_TEST_BIN" send term --text y || return 1
   "$BACKMUX_TEST_BIN" wait kp --match '^@y' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'x'; then echo "a cancelled key reached the program" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'k'; then echo "a cancelled key reached the program" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; fi
   if "$BACKMUX_TEST_BIN" peek kp | grep -q '\^@\^@'; then echo "the prefix twice sent two" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { echo "the prefix then ? showed no keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -6949,7 +6947,6 @@ test_attach_repaints_live_screen() {
   "$BACKMUX_TEST_BIN" end painted >/dev/null 2>&1 || true
 }
 
-
 # the screen tests (grid, splits, shell, chat for agents, the bar)
 # shellcheck source=tests/test_screen.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
@@ -7167,22 +7164,21 @@ run_test "peek --image writes a well-formed PNG" test_peek_image_png
 run_test "--size is the terminal the program first sees; redial replays it" test_size_flag_sets_first_size
 run_test "initial size: --size, saved detach-size, invoking terminal, 80x24" test_detach_size_default_and_precedence
 run_test "an invalid size starts nothing and replaces nothing" test_invalid_sizes_start_nothing
-run_test "panes: the prefix then [ attaches a process diagonal to the active pane; put beside, keys and clicks; one pane is plain attach again" test_panes_attach_beside_and_hand_back
+run_test "panes: the Record Manager attaches a process diagonal to the active pane; put beside, keys and clicks; one pane is plain attach again" test_panes_attach_beside_and_hand_back
 run_test "kill -9 of the client: a guard gives the terminal back" test_kill_9_gives_the_terminal_back
 run_test "the attach list holds only living processes" test_attach_list_only_living
-run_test "detach says so, one pane at a time; a split is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
+run_test "detach says so, one pane at a time; a second pane is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
 run_test "a launch on a terminal is inline: the screen stays, chat is no eraser" test_inline_launch_keeps_the_screen
-run_test "panes: A B / C D; swap by letter, past the window to the next; window and move modes; z; backmux swap by name" test_panes_windows_and_swap
+run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
 run_test "footers, f, lock and Alt-arrows, w a d rearranging, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
 run_test "the grid: half-window slides, o and O, a new terminal at the next place" test_grid_new_terminals_and_splits
-run_test "splits: the active pane halved, the window takes the shape named (AE, ACD)" test_splits_make_the_shape_named
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 run_test "layouts: save, load back (nothing ended, ended ones started), the default for backmux shell" test_layouts_save_load_default
 run_test "places name panes for every verb (peek 1B, msg 1b); a place that is also a name is refused" test_places_name_panes_for_every_verb
 run_test "a new terminal still starts after an install replaced the running binary" test_new_terminal_after_reinstall
 run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
-run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, zone steps, addresses" test_map_moves_and_zones
+run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, Ctrl-Space m, addresses" test_map_moves_and_zones
 run_test "bare backmux opens the workspace on a terminal; help inside it and with no terminal" test_bare_backmux_opens_the_workspace
 run_test "the map: a pane moved on purpose is not pulled back when another passes its saved home" test_map_move_leaves_a_pane_moved_on_purpose
 run_test "the map: new panes make a checkerboard out from the active pane, never directly beside one" test_map_zone_fills_before_the_next
@@ -7193,7 +7189,7 @@ run_test "the log viewer: follows a growing log, leaves and returns to the tail,
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
 run_test "backmux shell: a cleared screen of its own, chat up, the bar, f, Esc, the keys framed" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
-run_test "the bar's counters open the launcher: attach, open a log, start again" test_bar_counters_launch
+run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch
 run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_key_commands_and_cancel
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
 run_test "backmux shell is a process: no chat, messages behind the header, never headless" test_shell_is_a_call
@@ -7204,13 +7200,17 @@ run_test "a recording holds a resize and a full-screen program" test_recording_r
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
-run_test "pane playback opens paused and supports both speed curves and playhead dragging" test_playback_of_a_pane
+run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
+run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
+run_test "dragging a line resizes panes for this screen only" test_dragging_a_line_is_not_kept
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
+run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52
+run_test "zoom stays on across pane and window selection, including PuTTY keys" test_zoom_navigation_and_putty_keys
 run_test "the log viewer searches the full archive and restores the previous filter" test_archive_viewer_searches_both_ends
 run_test "end hangs up a terminal and sends SIGTERM to a process with none; stop is SIGTERM" test_end_hangs_up_a_terminal
 run_test "end on several asks all before it waits: three that ignore it take 5 seconds, not 15" test_end_several_waits_once
-run_test "the launcher: a click opens an entry and leaves the launcher up; Esc puts it away" test_launcher_click_stays_open
+run_test "the Record Manager: a click selects an entry, a second click attaches it" test_manager_click_selects_and_attaches
 run_test "the verbs say how it runs; run and start are Docker's spellings" test_verbs_and_docker_spellings
 run_test "backmux -it exits as its command did and leaves its last screen" test_tty_foreground_exit_status_and_last_screen
 run_test "however an attach ends, the last screen stays and backmux says how" test_attach_endings_leave_the_last_screen

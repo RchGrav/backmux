@@ -83,7 +83,7 @@ struct broker {
     bool target_done;
     int64_t eof_ms; /* when the program's output ended (0: not yet); its terminal is not read after that */
     int target_status;
-    unsigned char *last_alt; /* HSNAP1 of the last full-screen frame left */
+    unsigned char *last_alt; /* HSNAP2 of the last full-screen frame left */
     size_t last_alt_len;
     uint64_t next_gen;
     struct pending_msg {
@@ -1650,11 +1650,19 @@ static void broker_serve(struct broker *b) {
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
                 backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
+                char *clip = NULL;
+                size_t clip_len = 0;
                 if (b->chat) {
                     /* The broker answers screen queries in a composited shell. */
                     flush_screen_output(b);
+                    if (backmux_screen_take_clipboard(b->screen, &clip, &clip_len)) {
+                        backmux_console_copy_external(cl.fd >= 0 && !cl.needs_repaint && !cl.no_terminal ? cl.output : -1,
+                                                      clip, clip_len);
+                        free(clip);
+                    }
                     chat_screen_changed(b->chat);
                 } else {
+                    if (backmux_screen_take_clipboard(b->screen, &clip, &clip_len)) free(clip);
                     if (cl.fd >= 0 && !cl.no_terminal) backmux_screen_discard_output(b->screen);
                     else flush_screen_output(b);
                     /* Before the repaint, the client gets nothing: the repaint

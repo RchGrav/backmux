@@ -232,29 +232,6 @@ const char *mux_base_to_window(struct mux *m, struct pane *p, int w) {
     return NULL;
 }
 
-/* A split of the active pane: the new pane lives in the place to its right
- * ('r') or below it ('d'). Free means no pane's home: the active pane gives
- * up that part of its own block. */
-static int split_place(const struct mux *m, char dir) {
-    int s = mux_base_slot(m, m->active);
-    if (s < 0) return -1;
-    int x = s % MUX_MAP + (dir == 'r'), y = s / MUX_MAP + (dir == 'd');
-    return is_free(m->base, x, y) ? y * MUX_MAP + x : -1;
-}
-
-bool mux_can_split(const struct mux *m, char dir) {
-    return split_place(m, dir) >= 0;
-}
-
-bool mux_base_split(struct mux *m, struct pane *np, char dir) {
-    int to = split_place(m, dir);
-    if (to < 0) return false;
-    m->base[to] = np;
-    np->saved = -1;
-    m->layout_dirty = true;
-    return true;
-}
-
 /* ---- the views ---------------------------------------------------------- */
 
 static int by_name(const void *a, const void *b) {

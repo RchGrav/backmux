@@ -23,11 +23,11 @@ SEND INPUT AND CHECK THE RESULT
 
 WORK TOGETHER ON ONE SCREEN
   A person can stay attached while an agent uses peek, send, and resize.
-  While attached, Ctrl-Space [ puts another process beside it as a pane and
-  Ctrl-Space c opens the chat window. Pane decorations and chat are composed
-  by the attach client; each process's log and snapshot contain its own
-  output. Every message arrives behind a header naming the sender and how
-  to reply. Outside harnesses
+  While attached, Ctrl-Space r opens the Record Manager, which attaches
+  another process as a pane, and Ctrl-Space c opens the chat window. Pane
+  decorations and chat are composed by the attach client; each process's
+  log and snapshot contain its own output. Every message arrives behind a
+  header naming the sender and how to reply. Outside harnesses
   receive replies in an inbox and can follow them with monitor.
 
 RECALL A PROCESS

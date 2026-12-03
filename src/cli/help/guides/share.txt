@@ -26,9 +26,9 @@ BRING AN AGENT IN
 
   Assist asks the agent to look at the app in the pane you were last in
   and points it to backmux help assist. Its replies show in chat, and it
-  reaches you by your chat name. Ctrl-Space [ puts the agent beside the
-  app as a pane, to watch both. Your keys and the agent's reach the same
-  app: take turns.
+  reaches you by your chat name. The Record Manager (Ctrl-Space r) attaches
+  the agent as a pane, to watch both. Your keys and the agent's reach the
+  same app: take turns.
 
 REBUILD AND TEST TOGETHER
   Quit the app normally so the agent can rebuild it. When it says the

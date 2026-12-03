@@ -6,8 +6,15 @@
 
 /* ---- the live terminal --------------------------------------------------- */
 
+/* The emulator's reply that it does not know synchronized output, and the
+ * reply sent in its place: known, and off. Why: the terminal a person sees
+ * honors it (their own, or the workspace's compositor), and a program told
+ * otherwise sends frames that are drawn part by part. */
+static const char sync_unknown[] = "\033[?2026;0$y", sync_known[] = "\033[?2026;2$y";
+
 static void screen_output_cb(const char *s, size_t len, void *user) {
     struct backmux_screen *scr = user;
+    if (len == sizeof(sync_unknown) - 1 && !memcmp(s, sync_unknown, len)) s = sync_known;
     if (scr->out_len + len > scr->out_cap) {
         size_t cap = scr->out_cap ? scr->out_cap : 1024;
         while (cap < scr->out_len + len) cap *= 2;
@@ -72,6 +79,7 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
     vterm_screen_set_callbacks(s->vs, &backmux_screen_callbacks, s);
     vterm_screen_reset(s->vs, 1);
     s->live = true;
+    backmux_screen_init_selection(s);
     /* Set the first 16 ANSI palette entries for screen rendering. Bright white
      * is distinct from normal white; other indexed and truecolor values
      * retain their existing values. */
@@ -93,6 +101,8 @@ void backmux_screen_free(struct backmux_screen *s) {
     if (!s) return;
     vterm_free(s->vt);
     free(s->out);
+    free(s->clip);
+    free(s->clip_ready);
     free(s->pushrow);
     free(s);
 }
@@ -336,6 +346,8 @@ int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snaps
             if (vterm_screen_get_cell(s->vs, (VTermPos){.row = r, .col = c}, &vc))
                 backmux_screen_cell_of(s, &vc, &out->cells[(size_t)r * cols + c]);
         }
+        if (r > 0 && backmux_screen_row_continues(s, r))
+            out->cells[(size_t)r * cols].flags |= BACKMUX_CELL_WRAPPED;
     }
     return 0;
 }
@@ -346,15 +358,21 @@ void backmux_snapshot_free(struct backmux_snapshot *snap) {
     snap->cells = NULL;
 }
 
-/* ---- HSNAP1 wire format (little-endian) ----------------------------------
- *   "HSNAP1\0\0" | u16 rows cols cursor_row cursor_col | u8 mode_bits mouse
+/* ---- HSNAP2 wire format (little-endian) ----------------------------------
+ *   "HSNAP2\0\0" | u16 rows cols cursor_row cursor_col | u8 mode_bits mouse
  *   | u64 output_seq | u32 idle_ms | u8 meta_bits | i32 exit_code
  *   | u16 mouse_row mouse_col | u16 title_len, title | cells:
- *   rows*cols x (u32 ch[3] | u8 width attrs flags | u8 fg[3] bg[3]) */
+ *   rows*cols x (u32 ch[3] | u8 width attrs flags | u8 fg[3] bg[3]
+ *   | u8 fg_idx bg_idx)
+ * HSNAP1, still read, has no index bytes and only the default-color flags:
+ * a screen repainted from it has the screen's own RGB for palette colors,
+ * not the colors of the terminal it is painted on. */
 
-#define SNAP_MAGIC "HSNAP1\0\0"
+#define SNAP_MAGIC "HSNAP2\0\0"
+#define SNAP_MAGIC_1 "HSNAP1\0\0"
 #define SNAP_MAGIC_LEN 8
-#define SNAP_CELL_BYTES (4 * BACKMUX_CELL_CHARS + 3 + 6)
+#define SNAP_CELL_BYTES_1 (4 * BACKMUX_CELL_CHARS + 3 + 6)
+#define SNAP_CELL_BYTES (SNAP_CELL_BYTES_1 + 2)
 
 struct wbuf {
     unsigned char *p;
@@ -398,9 +416,11 @@ int backmux_snapshot_serialize(const struct backmux_snapshot *snap, unsigned cha
         for (int k = 0; k < BACKMUX_CELL_CHARS; k++) put32(&w, c->ch[k]);
         put8(&w, c->width);
         put8(&w, c->attrs);
-        put8(&w, c->flags & (BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT)); /* the index is live-only */
+        put8(&w, c->flags);
         for (int k = 0; k < 3; k++) put8(&w, c->fg[k]);
         for (int k = 0; k < 3; k++) put8(&w, c->bg[k]);
+        put8(&w, c->fg_idx);
+        put8(&w, c->bg_idx);
     }
     *out = w.p;
     *out_len = w.len;
@@ -423,7 +443,8 @@ static uint64_t get64(struct rbuf *r) { uint64_t lo = get32(r); return lo | (uin
 
 int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_snapshot *snap) {
     memset(snap, 0, sizeof(*snap));
-    if (len < SNAP_MAGIC_LEN || memcmp(buf, SNAP_MAGIC, SNAP_MAGIC_LEN) != 0) {
+    bool v1 = len >= SNAP_MAGIC_LEN && memcmp(buf, SNAP_MAGIC_1, SNAP_MAGIC_LEN) == 0;
+    if (len < SNAP_MAGIC_LEN || (!v1 && memcmp(buf, SNAP_MAGIC, SNAP_MAGIC_LEN) != 0)) {
         errno = EINVAL;
         return -1;
     }
@@ -461,7 +482,7 @@ int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_
     snap->title[tl] = '\0';
     r.pos += tl;
     size_t ncells = (size_t)snap->rows * snap->cols;
-    if (len - r.pos != ncells * SNAP_CELL_BYTES) {
+    if (len - r.pos != ncells * (v1 ? SNAP_CELL_BYTES_1 : SNAP_CELL_BYTES)) {
         errno = EINVAL;
         return -1;
     }
@@ -475,6 +496,8 @@ int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_
         c->flags = get8(&r);
         for (int k = 0; k < 3; k++) c->fg[k] = get8(&r);
         for (int k = 0; k < 3; k++) c->bg[k] = get8(&r);
+        if (v1) c->flags &= BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
+        else c->fg_idx = get8(&r), c->bg_idx = get8(&r);
     }
     if (snap->cursor_row >= snap->rows) snap->cursor_row = (uint16_t)(snap->rows - 1);
     if (snap->cursor_col >= snap->cols) snap->cursor_col = (uint16_t)(snap->cols - 1);
@@ -657,20 +680,41 @@ int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char
     return buf_append(buf, len, cap, "\033[0m", 4);
 }
 
+static int row_last_used(const struct backmux_snapshot *snap, int r) {
+    int last = snap->cols - 1;
+    while (last >= 0) {
+        const struct backmux_cell *c = &snap->cells[(size_t)r * snap->cols + last];
+        if (c->ch[0] != 0 || c->width == 0 || c->attrs || (c->flags & BACKMUX_CELL_BG_DEFAULT) == 0) break;
+        last--;
+    }
+    return last;
+}
+
+static bool row_can_soft_wrap(const struct backmux_snapshot *snap, int r) {
+    if (r + 1 >= snap->rows || !(snap->cells[(size_t)(r + 1) * snap->cols].flags & BACKMUX_CELL_WRAPPED)) return false;
+    if (row_last_used(snap, r + 1) < 0) return false;
+    for (int c = 0; c < snap->cols; c++) {
+        const struct backmux_cell *cell = &snap->cells[(size_t)r * snap->cols + c];
+        if (cell->width != 1 || cell->ch[0] >= 0x80 || cell->ch[1] != 0) return false;
+    }
+    return true;
+}
+
 int backmux_snapshot_repaint(const struct backmux_snapshot *snap, char **buf, size_t *len, size_t *cap) {
     static const char clear[] = "\033[0m\033[H\033[2J";
     if (buf_append(buf, len, cap, clear, sizeof(clear) - 1) != 0) return -1;
+    bool soft_wrapped = false;
     for (int r = 0; r < snap->rows; r++) {
         const struct backmux_cell *pen = NULL;
-        /* Stop at the last non-blank default cell: the clear covers the rest. */
-        int last = snap->cols - 1;
-        while (last >= 0) {
-            const struct backmux_cell *c = &snap->cells[(size_t)r * snap->cols + last];
-            if (c->ch[0] != 0 || c->width == 0 || c->attrs || (c->flags & BACKMUX_CELL_BG_DEFAULT) == 0) break;
-            last--;
+        bool wraps_next = row_can_soft_wrap(snap, r);
+        /* Stop at the last non-blank default cell unless soft-wrapping to r+1. */
+        int last = wraps_next ? snap->cols - 1 : row_last_used(snap, r);
+        if (last < 0) {
+            soft_wrapped = false;
+            continue;
         }
-        if (last < 0) continue; /* blank row: the clear already drew it */
-        if (buf_printf(buf, len, cap, "\033[%d;1H", r + 1) != 0) return -1;
+        if (!soft_wrapped && buf_printf(buf, len, cap, "\033[%d;1H", r + 1) != 0) return -1;
+        soft_wrapped = wraps_next;
         for (int col = 0; col <= last; col++) {
             const struct backmux_cell *c = &snap->cells[(size_t)r * snap->cols + col];
             if (c->width == 0) continue;

@@ -1,0 +1,112 @@
+/* console/play_bar.c - draws the one-row playback bar and maps a column on
+ * it to a part. */
+#include "play_bar.h"
+#include "backmux/console.h"
+#include "backmux/timecode.h"
+#include "backmux/vcr.h"
+#include <math.h>
+#include <string.h>
+
+#define BUTTON_W 4     /* each of the three transport buttons */
+#define SPEED_W 8      /* "PAUSED", or an arrow and the rate */
+#define BAR_MIN 8      /* a progress bar shorter than this is not worth a part's room */
+
+static const struct comp_style ST_BAR = {0, 250, 236};
+static const struct comp_style ST_BUTTON = {BACKMUX_ATTR_BOLD, 252, 238};
+static const struct comp_style ST_FWD = {BACKMUX_ATTR_BOLD, 114, 236};  /* green: forward */
+static const struct comp_style ST_REV = {BACKMUX_ATTR_BOLD, 80, 236};   /* cyan: backward */
+static const struct comp_style ST_STOP = {BACKMUX_ATTR_BOLD, 221, 236}; /* yellow: stopped */
+static const struct comp_style ST_CODE = {BACKMUX_ATTR_BOLD, 231, 238};
+static const struct comp_style ST_DIM = {0, 243, 236};
+
+static int put(struct compositor *comp, int row, int col, int max, const char *text, const struct comp_style *st) {
+    return max > 0 ? comp_text(comp, row, col, max, text, strlen(text), st) : 0;
+}
+
+/* The progress bar: full cells up to the playhead, then one cell filled
+ * from the left in eighths (U+258F one eighth to U+2589 seven), so the
+ * playhead moves an eighth of a column at a time. The rest is the track. */
+static void draw_progress(struct compositor *comp, int row, int col, int width, double fraction, const struct comp_style *fill) {
+    const struct comp_style track = {0, fill->fg, 239};
+    long eighths = lround(fraction * width * 8);
+    if (eighths < 0) eighths = 0;
+    if (eighths > (long)width * 8) eighths = (long)width * 8;
+    for (int x = 0; x < width; x++) {
+        long part = eighths - (long)x * 8;
+        if (part >= 8) comp_put(comp, row, col + x, 0x2588, &track);
+        else if (part > 0) comp_put(comp, row, col + x, (uint32_t)(0x2590 - part), &track);
+        else comp_put(comp, row, col + x, ' ', &track);
+    }
+}
+
+void play_bar_draw(struct compositor *comp, int row, int col, int width, const struct play_bar *bar, struct play_bar_hit *hit) {
+    *hit = (struct play_bar_hit){.row = row};
+    comp_fill(comp, row, col, width, &ST_BAR);
+    if (width < 1) return;
+    const struct comp_style *state = !bar->playing ? &ST_STOP : bar->dir < 0 ? &ST_REV : &ST_FWD;
+    char speed[32], rate[8], code[20], run[32] = "";
+    if (!bar->playing) {
+        snprintf(speed, sizeof(speed), "PAUSED");
+    } else {
+        /* between the slowest speed and .01, a fourth digit tells the steps apart */
+        if (bar->speed > VCR_VMIN && bar->speed < 0.01) snprintf(rate, sizeof(rate), "%.4f", bar->speed);
+        else backmux_rate_text(bar->speed, rate);
+        snprintf(speed, sizeof(speed), "%s %s\xc3\x97", bar->dir > 0 ? "\xe2\x96\xb6" : "\xe2\x97\x80", rate[0] == '0' ? rate + 1 : rate);
+    }
+    uint64_t shown = bar->remaining && bar->total_ns > bar->done_ns ? bar->total_ns - bar->done_ns : bar->remaining ? 0 : bar->done_ns;
+    code[0] = bar->remaining ? '-' : ' ';
+    backmux_timecode(shown / 1000, code + 1);
+    if (bar->run_count > 1) snprintf(run, sizeof(run), "Run %llu/%llu", (unsigned long long)bar->run, (unsigned long long)bar->run_count);
+
+    /* What fits, in the order it is given up: the run label, the buttons
+     * (their keys still work), the speed, the timecode. The progress bar
+     * takes what is left. */
+    int time_w = (int)strlen(code) + 1, run_w = run[0] ? (int)strlen(run) + 1 : 0;
+    int buttons_w = 3 * BUTTON_W + 1, speed_w = SPEED_W + 1;
+    if (width < buttons_w + speed_w + time_w + run_w + BAR_MIN) run_w = 0;
+    if (width < buttons_w + speed_w + time_w + BAR_MIN) buttons_w = 0;
+    if (width < speed_w + time_w + BAR_MIN) speed_w = 0;
+    if (width < time_w + BAR_MIN) time_w = 0;
+
+    int x = col;
+    if (buttons_w) {
+        hit->buttons_x = x, hit->buttons_w = 3 * BUTTON_W;
+        put(comp, row, x, BUTTON_W, " \xe2\x97\x80\xe2\x97\x80 ", &ST_BUTTON);
+        put(comp, row, x + BUTTON_W, BUTTON_W, bar->playing ? " || " : " \xe2\x96\xb6  ", &ST_BUTTON);
+        put(comp, row, x + 2 * BUTTON_W, BUTTON_W, " \xe2\x96\xb6\xe2\x96\xb6 ", &ST_BUTTON);
+        x += buttons_w;
+    }
+    if (speed_w) {
+        put(comp, row, x, SPEED_W, speed, state);
+        x += speed_w;
+    }
+    if (time_w) {
+        hit->time_x = x, hit->time_w = time_w - 1;
+        comp_fill(comp, row, x, time_w - 1, &ST_CODE);
+        put(comp, row, x, time_w - 1, code, &ST_CODE);
+        x += time_w;
+    }
+    if (run_w) {
+        put(comp, row, x, run_w - 1, run, &ST_DIM);
+        x += run_w;
+    }
+    hit->bar_x = x, hit->bar_w = col + width - x;
+    double fraction = bar->total_ns ? (double)bar->done_ns / (double)bar->total_ns : 1.0;
+    draw_progress(comp, row, hit->bar_x, hit->bar_w, fraction, state);
+}
+
+enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {
+    if (hit->buttons_w && col >= hit->buttons_x && col < hit->buttons_x + hit->buttons_w) {
+        int which = (col - hit->buttons_x) / BUTTON_W;
+        return which == 0 ? PLAY_BAR_REWIND : which == 1 ? PLAY_BAR_TOGGLE : PLAY_BAR_FORWARD;
+    }
+    if (hit->time_w && col >= hit->time_x && col < hit->time_x + hit->time_w) return PLAY_BAR_TIME;
+    if (hit->bar_w > 0 && col >= hit->bar_x && col < hit->bar_x + hit->bar_w) return PLAY_BAR_SEEK;
+    return PLAY_BAR_NONE;
+}
+
+double play_bar_fraction(const struct play_bar_hit *hit, int col) {
+    int last = hit->bar_w - 1, x = col - hit->bar_x;
+    if (last < 1 || x >= last) return 1.0;
+    return x <= 0 ? 0.0 : (double)x / (double)last;
+}

@@ -95,7 +95,7 @@ void backmux_run_console_broker(int parent_pipe,
 
 /* One control request to a process's broker (backmux peek/send/wait/resize): the
  * reply (NUL-terminated, malloc'd) begins with a text status line; peek's
- * carries an HSNAP1 snapshot after it. -1 with errno on connect/IO failure
+ * carries an HSNAP2 snapshot after it. -1 with errno on connect/IO failure
  * (EMSGSIZE: longer than BACKMUX_CONSOLE_MAX_REQUEST). */
 int backmux_console_request(const char *sock_path, const char *request, size_t request_len,
                          unsigned char **reply, size_t *reply_len);

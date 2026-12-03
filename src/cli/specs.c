@@ -253,8 +253,7 @@ int backmux_show_help_for(const char *topic, bool full) {
     if (!strcmp(topic, "index") || !strcmp(topic, "tasks/index"))
         return backmux_help_print_view(topic, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "keys")) { /* the keys pages, one source with the Ctrl-Space ? panel */
-        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/modes", "keys/navigate",
-                                           "keys/window", "keys/resize", "keys/playback", "keys/scrollback", "keys/more"};
+        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/more"};
         for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]) && (i == 0 || view.full || !view.agent); i++)
             if (backmux_help_print_view(keys[i], &view) != 0) return BACKMUX_EXIT_USAGE;
         return 0;

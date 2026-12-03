@@ -8,10 +8,11 @@ the recorded cursor position and visibility.
 
 1. Run `backmux manager runs NAME` to list the available runs.
 2. Run `backmux manager play NAME RUN` to open playback at the selected run.
-3. Press `?` in playback to see the controls.
+3. Use the playback keys listed by `backmux help keys`. `[` and `]` change
+   runs, and Enter or Esc closes playback.
 
 In the workspace, press **Ctrl-Space**, then **,** to open paused playback for
-the active pane. Drag the playhead to seek to a point in the recording.
+the active pane. Drag on the progress bar to seek to a point in the recording.
 
 ## Export
 

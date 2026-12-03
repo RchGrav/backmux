@@ -1,26 +1,35 @@
 
 WITHOUT THE PREFIX
-  Alt-arrows             Select adjacent pane or move the view at an edge
-  Alt-Shift-arrows       Move the view a whole zone
-  Ctrl-Alt-arrows        Move the pane one place; a pane in the way trades
-  Ctrl-Alt-Shift-arrows  Move the pane a whole zone
-  A locked pane's program gets all of these (Ctrl-Space \). Navigate
-  mode does the same through the prefix.
+  Alt-arrows       Select adjacent pane or move the view at an edge
+  Ctrl-Alt-arrows  Move the pane one place; a pane in the way trades
+  A locked pane's program gets these (Ctrl-Space \).
 
-THE LAUNCHER (Ctrl-Space [)
-  Tab, Left/Right  Step through Terminals, Consoles, Ended
-  Up/Down          Select
-  Enter            Attach the terminal, view the console, or start the
-                   ended process again, and close
-  Click            The same on the entry clicked; the launcher stays up
-  Esc              Close
+SELECT AND MOVE WITH THE PREFIX
+  Ctrl-Space arrow  Select adjacent pane; arrows keep selecting
+  Ctrl-Space m      Move the active pane with the arrows
+  1-9               While moving: send the pane to that window
+  Enter Esc         End selecting or moving
+  Any other key ends selecting or moving and goes to the program.
+  Zoom stays on while panes are selected or moved.
 
-THE LAYOUTS LIST (Ctrl-Space l)
-  Enter           Load the selected layout
-  s               Save over the loaded layout
-  n               Save as a new name
-  d               Make it the default
-  Esc             Close
+THE RECORD MANAGER (Ctrl-Space r)
+  Up/Down         Select
+  Enter           Attach a running terminal as a pane, open a running
+                  process without a terminal in a pane, or relaunch an
+                  ended process
+  ,               Play the latest recorded run
+  r               Relaunch; a terminal is attached as a pane
+  s  e  x         Save or unsave, edit settings, export
+  p  l  t         Toggle purge protection: process, log, recording
+  Click           Select the entry; click it again for Enter
+  Esc q           Close
+  In playback: the playback keys, except / and ?. Space also starts
+  playback, [ ] change runs, x exports, Enter or Esc returns to the list.
+  n               Save the screen as a new layout (Ctrl-Space S)
+  On a layout's row (Layout on the bar selects the first):
+  Enter           Load the layout
+  s               Save the screen over the layout
+  d               Open backmux shell with the layout
 
 CHAT (Ctrl-Space c)
   Tab             Pick the recipient; type to filter
@@ -35,8 +44,13 @@ RENAMING (Ctrl-Space n, or click the name on a name bar)
   Esc             Keep the name
 
 MOUSE
-  Click a pane            Focus it
-  Click a bar item        Act on it (the counters open the launcher)
+  Click a pane            Select the pane
+  Drag in a pane          Copy text; hold Alt or Shift if the app uses mouse
+  Drag a divider          Resize the panes beside it; not saved, and ends
+                          when the screen shows other panes
+  Press a divider twice   Put it back in the middle
+  Click a bar item        Act on the item; the counters open the Record
+                          Manager
   Drag chat's title bar   Move chat; its lower-right corner resizes it
 
 Next: backmux help panes (what panes, windows and places are).

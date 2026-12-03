@@ -1,5 +1,5 @@
 /* Unit tests for the screen layer (src/screen): the headless terminal, input
- * encoding by mode, HSNAP1 round trips, and repaint fidelity. */
+ * encoding by mode, HSNAP2 round trips, and repaint fidelity. */
 #include "backmux/config.h"
 #include "backmux/screen.h"
 #include "../src/console/overlay.h"
@@ -162,19 +162,19 @@ static void test_roundtrip_and_repaint(void) {
     CHECK(!strcmp(b.title, "my title"), "title '%s'", b.title);
     CHECK(b.meta.output_seq == 12345 && b.meta.running && b.meta.has_mouse && b.meta.mouse_col == 7, "meta");
     CHECK(b.modes.app_cursor_keys && b.modes.bracketed_paste, "modes");
-    /* Every field HSNAP1 carries survives; the palette index does not travel
-     * (a live screen knows it, a parsed snapshot has resolved RGB only). */
-    bool wire_same = true, index_leaked = false;
-    const uint8_t dflt = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
+    /* Every field survives, the palette index included: a screen repainted
+     * from a parsed snapshot uses the terminal's own palette colors. */
+    bool wire_same = true;
     for (size_t i = 0; i < 6u * 30u; i++) {
         const struct backmux_cell *x = &a.cells[i], *y = &b.cells[i];
         if (memcmp(x->ch, y->ch, sizeof(x->ch)) || x->width != y->width || x->attrs != y->attrs ||
-            (x->flags & dflt) != (y->flags & dflt) || memcmp(x->fg, y->fg, 3) || memcmp(x->bg, y->bg, 3))
+            x->flags != y->flags || memcmp(x->fg, y->fg, 3) || memcmp(x->bg, y->bg, 3) || x->fg_idx != y->fg_idx ||
+            x->bg_idx != y->bg_idx)
             wire_same = false;
-        if ((y->flags & ~dflt) || y->fg_idx || y->bg_idx) index_leaked = true;
     }
     CHECK(wire_same, "cells identical");
-    CHECK(!index_leaked, "a parsed snapshot carries no palette index");
+    CHECK((b.cells[1].flags & BACKMUX_CELL_FG_INDEXED) && b.cells[1].fg_idx == 15 && b.cells[1].bg_idx == 4,
+          "a parsed snapshot keeps the palette index");
     CHECK((a.cells[1].flags & BACKMUX_CELL_BG_INDEXED) && a.cells[1].bg_idx == 4 &&
           (a.cells[1].flags & BACKMUX_CELL_FG_INDEXED) && a.cells[1].fg_idx == 15,
           "a live snapshot knows the palette index (bg %u fg %u)", a.cells[1].bg_idx, a.cells[1].fg_idx);
@@ -448,6 +448,34 @@ static void test_line_editor(void) {
     CHECK(strstr(echo, "abx\b \bc\n") != NULL, "echo of the first line");
 }
 
+static void test_clipboard_and_soft_wrap(void) {
+    struct backmux_screen *s = backmux_screen_new(4, 10);
+    char *clip = NULL;
+    size_t clen = 0;
+    feed(s, "\033]52;c;aGVsbG8");
+    CHECK(!backmux_screen_take_clipboard(s, &clip, &clen), "partial OSC 52 held");
+    feed(s, "td29ybGQ=\a");
+    CHECK(backmux_screen_take_clipboard(s, &clip, &clen) && clen == 11 && !memcmp(clip, "hello-world", 11),
+          "OSC 52 decoded");
+    free(clip);
+    CHECK(!backmux_screen_take_clipboard(s, &clip, &clen), "OSC 52 consumed once");
+
+    feed(s, "https://example.test/ab");
+    struct backmux_snapshot snap;
+    CHECK(backmux_screen_snapshot(s, &snap) == 0, "snapshot");
+    char *rep = NULL;
+    size_t rlen = 0, rcap = 0;
+    CHECK(backmux_snapshot_repaint(&snap, &rep, &rlen, &rcap) == 0, "repaint");
+    struct backmux_screen *s2 = backmux_screen_new(4, 10);
+    backmux_screen_feed(s2, rep, rlen);
+    CHECK(backmux_screen_row_continues(s2, 1) && backmux_screen_row_continues(s2, 2) && !backmux_screen_row_continues(s2, 3),
+          "soft wrap preserved across repaint");
+    free(rep);
+    backmux_snapshot_free(&snap);
+    backmux_screen_free(s2);
+    backmux_screen_free(s);
+}
+
 int main(void) {
     test_text_and_cursor();
     test_dim_attribute();
@@ -459,6 +487,7 @@ int main(void) {
     test_compositor_frames();
     test_compositor_cursor_visibility();
     test_line_editor();
+    test_clipboard_and_soft_wrap();
     if (failures) {
         fprintf(stderr, "screen-test: %d failure(s)\n", failures);
         return 1;

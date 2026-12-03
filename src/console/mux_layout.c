@@ -14,10 +14,6 @@
  * is fitted to the part in view. */
 #include "mux.h"
 
-static int pct_or_half(int pct) {
-    return pct ? pct : 50;
-}
-
 /* The window (0-8, in its zone) and the zone (0-8) the view's top-left
  * place is in. */
 int mux_view_window(const struct mux *m) {
@@ -28,17 +24,14 @@ int mux_view_zone(const struct mux *m) {
     return (m->vy / MUX_ZONE) * 3 + m->vx / MUX_ZONE;
 }
 
-bool mux_view_aligned(const struct mux *m) {
-    return !(m->vx & 1) && !(m->vy & 1);
-}
-
 int mux_window_key(int w) {
     return w + 1;
 }
 
 /* The pane holding the place (qx, qy), as the view shows the map. */
-static struct pane *quad_owner(const struct mux *m, int qx, int qy) {
-    return mux_place_owner(m->shown, qx, qy);
+struct pane *mux_view_place(const struct mux *m, int qx, int qy) {
+    if (qx < 0 || qy < 0 || qx >= MUX_MAP || qy >= MUX_MAP) return NULL;
+    return m->arr == ARR_PACK ? m->shown[qy * MUX_MAP + qx] : mux_place_owner(m->shown, qx, qy);
 }
 
 /* Spare cells go to the panes beside them: a pane one cell high takes the
@@ -73,6 +66,11 @@ static void share_spare(struct pane *cell[4]) {
             }
         }
     }
+}
+
+void mux_base_cells(const struct mux *m, struct pane *cell[4]) {
+    for (int c = 0; c < 4; c++) cell[c] = mux_view_place(m, m->vx + c % 2, m->vy + c / 2);
+    if (m->arr != ARR_PACK) share_spare(cell);
 }
 
 /* Inline, leaving the person's screen for the alternate one: first one
@@ -121,13 +119,13 @@ bool mux_info_on(const struct mux *m) {
 }
 
 /* Where the screen's two lines are: the column between left and right and
- * the row between top and bottom, in the middle unless resize mode moved
- * them. One row for both columns: a pane across the top or the bottom
- * needs its edge straight. */
+ * the row between top and bottom, each in the middle unless dragged
+ * (mux_adjust.c). One row for both columns: a pane across the top or the
+ * bottom needs its edge straight. */
 static void view_lines(const struct mux *m, int rows, int cols, int *x, int *yl, int *yr) {
-    int cp = pct_or_half(m->colpct), rp = pct_or_half(m->rowpct);
-    *x = (cols - 1) * cp / 100;
-    *yl = (rows - 1) * rp / 100;
+    *x = (cols - 1) / 2;
+    *yl = (rows - 1) / 2;
+    mux_adjust_lines(m, rows, cols, x, yl);
     *yr = *yl;
     if (*x < 1) *x = 1;
     if (*x > cols - 2) *x = cols - 2;
@@ -141,18 +139,27 @@ void mux_relayout(struct mux *m) {
     /* An inline terminal still shows the person's lines above the launch,
      * which no pane holds: once a second pane splits the screen it is all
      * ours - on the alternate screen, so leaving gives theirs back. */
-    if (m->assumed && mux_pane_total(m) > 1) mux_go_alt(m);
+    if (m->assumed && mux_pane_total(m) > 1 && !m->dry) mux_go_alt(m);
     mux_view_compute(m);
     m->arows = m->trows - (mux_bar_on(m) ? 1 : 0);
-    if (m->chat) chat_terminal_resized(m->chat, m->arows, m->tcols); /* chat stays clear of the bar */
+    if (m->chat && !m->dry) chat_terminal_resized(m->chat, m->arows, m->tcols); /* chat stays clear of the bar */
     int rows = m->arows, cols = m->tcols;
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) m->base[i]->visible = false;
-    for (int c = 0; c < 4; c++) m->cell[c] = m->arr == ARR_PACK ? m->shown[(m->vy + c / 2) * MUX_MAP + m->vx + c % 2]
-                                                               : quad_owner(m, m->vx + c % 2, m->vy + c / 2);
-    if (m->arr != ARR_PACK) share_spare(m->cell);
-    if (m->full && mux_base_slot(m, m->full) >= 0 && m->full == m->active)
-        for (int c = 0; c < 4; c++) m->cell[c] = m->full;
+    mux_base_cells(m, m->cell);
+    if (!m->dry) mux_adjust_keep(m);
+    /* Zoom: the active pane has the whole screen, or, when it is not in
+     * view, the first pane that is. Only Ctrl-Space z and the bar's Zoom
+     * turn zoom off, so it follows the selection from pane to pane; with
+     * one pane left there is nothing to zoom from. */
+    if (m->zoom && mux_pane_total(m) <= 1) m->zoom = false;
+    if (m->zoom) {
+        struct pane *zp = NULL;
+        for (int c = 0; c < 4 && !zp; c++)
+            if (m->active && m->cell[c] == m->active) zp = m->active;
+        for (int c = 0; c < 4 && !zp; c++) zp = m->cell[c];
+        for (int c = 0; c < 4 && zp; c++) m->cell[c] = zp;
+    }
     if (cols < 3 || rows < 3) /* too small to split: the active pane alone */
         for (int c = 0; c < 4; c++) m->cell[c] = m->active ? m->active : m->cell[0];
     int x, yl, yr;
@@ -174,13 +181,26 @@ void mux_relayout(struct mux *m) {
         if (info && r0 == 0 && r1 - r0 > 1) r0++;
         p->visible = true;
         p->row = r0, p->col = c0;
-        if (p->rows != r1 - r0 || p->cols != c1 - c0) {
-            p->rows = r1 - r0, p->cols = c1 - c0;
-            mux_pane_resize(p, p->rows, p->cols);
-        }
+        p->rows = r1 - r0, p->cols = c1 - c0; /* its program is told when the screen is next drawn (mux_panes_fit) */
     }
     m->dirty = true;
-    m->advertise = true;
+    if (!m->dry) m->advertise = true;
+}
+
+/* Tells each pane in view the size it has now, if that is not the size its
+ * program has. Called when the screen is drawn at rest, not from
+ * mux_relayout. Why: one key can lay the screen out more than once, and
+ * the view passes other layouts on its way; a pane that ends at the size
+ * it began with was never resized, so its program does not redraw and its
+ * recording holds no shrink and regrow. */
+void mux_panes_fit(struct mux *m) {
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        struct pane *p = m->base[i];
+        int rows, cols;
+        if (!p || !p->visible) continue;
+        backmux_screen_size(p->scr, &rows, &cols);
+        if (rows != p->rows || cols != p->cols) mux_pane_resize(p, p->rows, p->cols);
+    }
 }
 
 /* ---- focus ---------------------------------------------------------------- */
@@ -213,17 +233,22 @@ void mux_set_focus(struct mux *m, struct pane *p) {
     if (!p || mux_base_slot(m, p) < 0) return;
     if (m->active != p) focus_told(m, p);
     m->active = p;
-    m->roam = false;
-    if (!p->visible) {
+    mux_view_compute(m);
+    struct pane *base[4];
+    mux_base_cells(m, base);
+    bool in_view = base[0] == p || base[1] == p || base[2] == p || base[3] == p;
+    if (!in_view) {
         int s = mux_shown_slot(m, p);
         if (s >= 0) view_to(m, (s % MUX_MAP) & ~1, (s / MUX_MAP) & ~1);
+    } else {
+        mux_relayout(m);
     }
     m->dirty = true;
     m->advertise = true;
 }
 
 /* Bring a place into view, moving the view the fewest places. Why not to
- * its window: after a split or a move the pane you came from should stay
+ * its window: after a pane is added or moved, the pane you came from should stay
  * in sight. */
 void mux_view_show(struct mux *m, int slot) {
     if (slot < 0) return;
@@ -248,9 +273,8 @@ void mux_settle(struct mux *m) {
     if (m->active && mux_base_slot(m, m->active) < 0) m->active = NULL;
     if (!m->active)
         for (int c = 0; c < 4 && !m->active; c++) m->active = m->cell[c];
-    /* nothing in view: the first pane anywhere, and the view goes to it -
-     * unless a zone step put the view on empty ground on purpose */
-    for (int r = 0; r < MUX_SLOTS && !m->active && !m->roam; r++) m->active = m->shown[mux_rank_slot(r)];
+    /* nothing in view: the first pane anywhere, and the view goes to it */
+    for (int r = 0; r < MUX_SLOTS && !m->active; r++) m->active = m->shown[mux_rank_slot(r)];
     bool app_here = m->app && mux_base_slot(m, m->app) >= 0;
     if (!app_here) m->app = m->active && !m->active->agent[0] ? m->active : NULL;
     if (m->active) mux_set_focus(m, m->active);
@@ -265,13 +289,14 @@ void mux_settle(struct mux *m) {
  * a pane away is not going after it - so focus stays in view: on the active
  * pane if it is still here, else the first pane in view. */
 void mux_focus_in_view(struct mux *m) {
-    if (m->active && m->active->visible) return;
+    struct pane *base[4];
+    mux_base_cells(m, base);
+    if (m->active && (base[0] == m->active || base[1] == m->active || base[2] == m->active || base[3] == m->active)) return;
     for (int c = 0; c < 4; c++)
-        if (m->cell[c]) {
-            focus_told(m, m->cell[c]);
-            m->active = m->cell[c];
-            m->roam = false; /* a pane is selected: the view is no longer on empty ground on purpose */
-            m->dirty = true;
+        if (base[c]) {
+            focus_told(m, base[c]);
+            m->active = base[c];
+            mux_relayout(m);
             return;
         }
 }
@@ -297,204 +322,4 @@ struct pane *mux_pane_at(const struct mux *m, int row, int col) {
         if (row >= top && row < p->row + p->rows && col >= p->col && col < p->col + p->cols) return p;
     }
     return NULL;
-}
-
-/* ---- moving between panes and windows --------------------------------------- */
-
-/* The pane on screen next to the active one that way ('A' up, 'B' down, 'C'
- * right, 'D' left), NULL if none. */
-struct pane *mux_neighbor(const struct mux *m, char dir) {
-    const struct pane *f = m->active;
-    if (!f || !f->visible || (m->full && m->full == f)) return NULL;
-    struct pane *best = NULL;
-    int bestd = INT_MAX;
-    for (int c = 0; c < 4; c++) {
-        struct pane *p = m->cell[c];
-        if (!p || p == f) continue;
-        bool rows = p->row < f->row + f->rows && f->row < p->row + p->rows;
-        bool cols = p->col < f->col + f->cols && f->col < p->col + p->cols;
-        int d = INT_MAX;
-        if (dir == 'D' && rows && p->col + p->cols <= f->col) d = f->col - (p->col + p->cols);
-        if (dir == 'C' && rows && p->col >= f->col + f->cols) d = p->col - (f->col + f->cols);
-        if (dir == 'A' && cols && p->row + p->rows <= f->row) d = f->row - (p->row + p->rows);
-        if (dir == 'B' && cols && p->row >= f->row + f->rows) d = p->row - (f->row + f->rows);
-        if (d < bestd) bestd = d, best = p;
-    }
-    return best;
-}
-
-/* A pane that would come into view there: not one on screen already. Why:
- * a pane in view reaches into the next window, and counting it slid the
- * view off a plain split when nothing new lay that way. */
-static bool incoming(const struct mux *m, int qx, int qy) {
-    const struct pane *p = quad_owner(m, qx, qy);
-    return p && !p->visible;
-}
-
-static bool column_has(const struct mux *m, int qx) {
-    return incoming(m, qx, m->vy) || incoming(m, qx, m->vy + 1);
-}
-
-static bool row_has(const struct mux *m, int qy) {
-    return incoming(m, m->vx, qy) || incoming(m, m->vx + 1, qy);
-}
-
-/* Past the edge of the screen: the view moves half a window that way (past
- * quadrants with nothing in them), and the pane that comes into view next
- * to where you were becomes the active one. false at the grid's edge. */
-bool mux_shift(struct mux *m, char dir) {
-    int nx = m->vx, ny = m->vy;
-    bool found = false;
-    if (dir == 'C')
-        for (nx = m->vx + 1; nx <= MUX_VIEW_MAX && !found; nx++) found = column_has(m, nx + 1);
-    else if (dir == 'D')
-        for (nx = m->vx - 1; nx >= 0 && !found; nx--) found = column_has(m, nx);
-    else if (dir == 'B')
-        for (ny = m->vy + 1; ny <= MUX_VIEW_MAX && !found; ny++) found = row_has(m, ny + 1);
-    else if (dir == 'A')
-        for (ny = m->vy - 1; ny >= 0 && !found; ny--) found = row_has(m, ny);
-    if (!found) return false;
-    if (dir == 'C') nx--;
-    if (dir == 'D') nx++;
-    if (dir == 'B') ny--;
-    if (dir == 'A') ny++;
-    if (dir == 'C' || dir == 'D') ny = m->vy;
-    else nx = m->vx;
-    int old_mid = m->active ? m->active->row + m->active->rows / 2 : 0;
-    int old_cmid = m->active ? m->active->col + m->active->cols / 2 : 0;
-    mux_slide_begin(m, nx, ny);
-    m->vx = nx, m->vy = ny;
-    mux_relayout(m);
-    /* the pane on the side that came in, nearest where you were */
-    struct pane *best = NULL;
-    int bestd = INT_MAX;
-    for (int c = 0; c < 4; c++) {
-        bool incoming = (dir == 'C' && c % 2 == 1) || (dir == 'D' && c % 2 == 0) || (dir == 'B' && c / 2 == 1) ||
-                        (dir == 'A' && c / 2 == 0);
-        struct pane *p = m->cell[c];
-        if (!incoming || !p) continue;
-        int d = dir == 'C' || dir == 'D' ? abs(p->row + p->rows / 2 - old_mid) : abs(p->col + p->cols / 2 - old_cmid);
-        if (d < bestd) bestd = d, best = p;
-    }
-    if (best) mux_set_focus(m, best);
-    return true;
-}
-
-/* A zone step: the view moves a whole zone that way and lands on the same
- * spot there, whether or not anything is there - arriving on empty ground
- * and opening a terminal is how a new zone is started. The pane in the
- * same spot on the screen becomes the active one; on empty ground none is.
- * false at the map's edge. */
-bool mux_zone_step(struct mux *m, char dir) {
-    int nx = m->vx + (dir == 'C' ? MUX_ZONE : dir == 'D' ? -MUX_ZONE : 0);
-    int ny = m->vy + (dir == 'B' ? MUX_ZONE : dir == 'A' ? -MUX_ZONE : 0);
-    if (nx < 0 || ny < 0 || nx > MUX_VIEW_MAX || ny > MUX_VIEW_MAX) return false;
-    int was = -1;
-    m->full = NULL; /* zoom shows one pane; a zone step goes somewhere else */
-    for (int c = 0; c < 4 && was < 0; c++)
-        if (m->active && m->cell[c] == m->active) was = c;
-    struct pane *prev = m->active ? m->active : m->prev;
-    mux_slide_begin(m, nx, ny);
-    m->vx = nx, m->vy = ny;
-    mux_relayout(m);
-    struct pane *to = was >= 0 ? m->cell[was] : NULL;
-    /* back from empty ground: the pane you left, when it is in view again */
-    if (!to && prev && mux_base_slot(m, prev) >= 0 && prev->visible) to = prev;
-    for (int c = 0; c < 4 && !to; c++) to = m->cell[c];
-    if (to) mux_set_focus(m, to);
-    else {
-        m->prev = prev;
-        m->active = NULL;
-        m->roam = true;
-    }
-    m->dirty = true;
-    return true;
-}
-
-/* Move the active pane one place that way, or a whole zone. A pane in the
- * way trades homes with it (mux_base_step). The view follows: by the same
- * zone on a zone move, else the fewest places that keep the pane in view.
- * The move is shown, never jumped: the screen slides when the view moves,
- * and the pane glides when the view stays. false when it cannot move. */
-bool mux_move_pane(struct mux *m, char dir, bool zone) {
-    struct pane *f = m->active;
-    int s = mux_base_slot(m, f);
-    if (s < 0) return mux_notice(m, "no pane here to move"), false;
-    if (m->sort || m->arr != ARR_BASE) {
-        mux_notice(m, "panes move in the base: turn off %s first", m->sort ? "Sort" : m->arr == ARR_SPREAD ? "Spread" : "Pack");
-        return false;
-    }
-    int n = zone ? MUX_ZONE : 1;
-    int dx = dir == 'C' ? n : dir == 'D' ? -n : 0, dy = dir == 'B' ? n : dir == 'A' ? -n : 0;
-    int bx = s % MUX_MAP + dx, by = s / MUX_MAP + dy;
-    if (bx < 0 || by < 0 || bx >= MUX_MAP || by >= MUX_MAP) {
-        mux_notice(m, "the map ends there");
-        return false;
-    }
-    int nx = m->vx + (zone ? dx : 0), ny = m->vy + (zone ? dy : 0);
-    if (bx < nx) nx = bx;
-    if (bx > nx + 1) nx = bx - 1;
-    if (by < ny) ny = by;
-    if (by > ny + 1) ny = by - 1;
-    if (nx < 0) nx = 0;
-    if (ny < 0) ny = 0;
-    if (nx > MUX_VIEW_MAX) nx = MUX_VIEW_MAX;
-    if (ny > MUX_VIEW_MAX) ny = MUX_VIEW_MAX;
-    if (m->full == f) m->full = NULL; /* a zoomed pane has no place to be seen moving from */
-    if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
-    else mux_glide_begin(m, f);
-    (void)mux_base_step(m, f, dx, dy);
-    m->vx = nx, m->vy = ny;
-    mux_relayout(m);
-    mux_set_focus(m, f);
-    return true;
-}
-
-/* The next (step 1) or previous (-1) window that has panes, from w, in the
- * zone the view is in. */
-int mux_window_step(const struct mux *m, int w, int step) {
-    for (int i = 1; i <= MUX_MAX_WINDOWS; i++) {
-        int c = ((w + step * i) % MUX_MAX_WINDOWS + MUX_MAX_WINDOWS) % MUX_MAX_WINDOWS;
-        if (mux_window_count(m, c) > 0) return c;
-    }
-    return w;
-}
-
-/* The next pane (step 1) or the one before (-1), in the reading order of
- * addresses across the whole map, round again. */
-void mux_cycle(struct mux *m, int step) {
-    int s0 = mux_shown_slot(m, m->active);
-    int at = s0 >= 0 ? mux_slot_rank(s0) : -1;
-    for (int i = 1; i <= MUX_SLOTS; i++) {
-        int s = mux_rank_slot(((at + step * i) % MUX_SLOTS + MUX_SLOTS) % MUX_SLOTS);
-        if (m->shown[s]) {
-            mux_set_focus(m, m->shown[s]);
-            mux_relayout(m);
-            return;
-        }
-    }
-}
-
-static int clamp_pct(int v) {
-    return v < MUX_PCT_MIN ? MUX_PCT_MIN : v > MUX_PCT_MAX ? MUX_PCT_MAX : v;
-}
-
-/* Resize: the active pane grows toward a side, or shrinks from it, by
- * moving the screen's line on that side. Returns false when there is no
- * line that way. */
-bool mux_resize_toward(struct mux *m, char dir, bool grow) {
-    struct pane *f = m->active;
-    if (!f || !f->visible || (m->full && m->full == f)) return false;
-    int step = grow ? MUX_RESIZE_STEP : -MUX_RESIZE_STEP;
-    bool left = f->col == 0, top = f->row == 0 || f->brow == 0, right = f->col + f->cols >= m->tcols,
-         bottom = f->row + f->rows >= m->arows;
-    if ((dir == 'C' && right) || (dir == 'D' && left) || (dir == 'A' && top) || (dir == 'B' && bottom)) return false;
-    /* growing right moves the line on its right rightward; growing left
-     * moves the line on its left leftward (shrinking: the other way) */
-    if (dir == 'C') m->colpct = clamp_pct(pct_or_half(m->colpct) + step);
-    else if (dir == 'D') m->colpct = clamp_pct(pct_or_half(m->colpct) - step);
-    else m->rowpct = clamp_pct(pct_or_half(m->rowpct) + (dir == 'B' ? step : -step));
-    m->layout_dirty = true;
-    mux_relayout(m);
-    return true;
 }

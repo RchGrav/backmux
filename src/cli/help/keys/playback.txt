@@ -1,12 +1,13 @@
 Playback
-  Left Right  Exponential steps
-  , .         Hyperbolic steps
+  Space       Pause, or play at 1x
+  , .         Rewind / forward: 1/8x to 256x
+  Left Right  Fine speed steps
   Up          Increase speed 10%
   Down        Decrease speed 10%
-  Space       Pause
   Home        Pause at the start of the recording
   End         Go to the end of the recording
-  Drag ●      Seek and pause
+  t           Toggle elapsed / remaining time
   /           Toggle large timecode
+  Click       Use a button, or seek on the bar
   ?           Show playback controls
-  Esc q       Return to the live pane
+  Enter Esc   Return to the live pane (also q)
