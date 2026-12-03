@@ -54,7 +54,7 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
     if (manager->naming) {
         if (key[0] == '\r' || key[0] == '\n') {
             char name[ALIAS_MAX_LEN + 1];
-            snprintf(name, sizeof(name), "%s", manager->input);
+            snprintf(name, sizeof(name), "%.*s", ALIAS_MAX_LEN, manager->input);
             manager->naming = false;
             if (!name[0]) return true;
             save_layout(m, name);
