@@ -1,0 +1,157 @@
+# The suite's test runner: run_test and finish_tests. Sourced by
+# tests/test_backmux.sh, which defines new_env, cleanup_env and the rest.
+#
+# run_test DESC FN runs FN in a fresh environment (new_env) with a deadline
+# of BACKMUX_TEST_TIMEOUT seconds, and reports PASS, FAIL or SKIP.
+#
+# BACKMUX_TEST_JOBS=N runs up to N tests at once. The default is the CPU
+# count. It is 1 when the test user needs sudo, because those tests share one
+# home directory; otherwise each test has its own TEST_ROOT and HOME. A test
+# running alongside others has its output held in a file and printed whole
+# when it ends, in the order the tests finish. With 1 job, output is live.
+#
+# Each test's run time is kept, and finish_tests lists the slowest
+# BACKMUX_TEST_SLOWEST tests (default 10; 0 lists none). With several jobs,
+# tests share the CPUs, so a time is longer than the test alone would take.
+#
+# Written for bash 3.2 (macOS): no wait -n and no associative arrays.
+
+TEST_JOBS=""
+TEST_PIDS=()
+TEST_OUTS=()
+TEST_SEQ=0
+
+# Milliseconds since the epoch; whole seconds where bash has no EPOCHREALTIME.
+now_ms() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    local t=${EPOCHREALTIME/,/.}
+    echo $((${t%.*} * 1000 + 10#$(printf '%.3s' "${t#*.}")))
+  else
+    echo $((SECONDS * 1000))
+  fi
+}
+
+# One test, start to end. The verdict goes to the file $1 as one line:
+# pass, fail or skip, a tab, the run time in milliseconds, a tab, then the
+# description.
+run_one() {
+  local verdict_file="$1" desc="$2" fn="$3" rc="" pid deadline verdict started
+  echo "RUN: $desc"
+  started=$(now_ms)
+  if ! new_env; then
+    printf 'fail\t0\t%s\n' "$desc" >"$verdict_file"
+    return
+  fi
+  export HOME TEST_ROOT BACKMUX_TEST_BIN BACKMUX_TEST_REAL_BIN BACKMUX_TEST_SYSTEM_STATE_DIR ROOT_HOME ACTOR_HOME
+  export TEST_USER TEST_UID TEST_GID USER_ACTOR_NEEDS_SUDO ROOT_ACTOR_AVAILABLE SUDO_BIN
+  export BACKMUX_ACTOR_HOME BACKMUX_ACTOR_USER BACKMUX_ACTOR_SUDO_BIN BACKMUX_USER_ACTOR_NEEDS_SUDO
+  # Help is for its reader (runtime/help_reader.c); the suite reads the
+  # person's pages whoever runs it, an agent included. Reader tests set it.
+  export BACKMUX_TEST_HELP_READER=person
+  set +e
+  ( set -Eeuo pipefail; "$fn" ) &
+  pid=$!
+  deadline=$((SECONDS + BACKMUX_TEST_TIMEOUT))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      print_timeout_diagnostics "$desc" "$fn"
+      terminate_pid_tree "$pid" TERM
+      sleep 0.5
+      terminate_pid_tree "$pid" KILL
+      wait "$pid" 2>/dev/null || true
+      rc=124
+      break
+    fi
+    sleep 0.1
+  done
+  if [ -z "$rc" ]; then
+    wait "$pid"
+    rc=$?
+  fi
+  set -e
+  if [ "$rc" -eq 0 ]; then
+    verdict=pass
+  elif [ "$rc" -eq 78 ]; then
+    verdict=skip
+  elif [ "$rc" -eq 77 ]; then
+    if [ "${BACKMUX_REQUIRE_ROOT_TESTS:-0}" -eq 1 ]; then
+      verdict=fail desc="$desc (skipped, but BACKMUX_REQUIRE_ROOT_TESTS=1)"
+    else
+      verdict=skip
+    fi
+  else
+    verdict=fail
+  fi
+  printf '%s\t%s\t%s\n' "$verdict" "$(($(now_ms) - started))" "$desc" >"$verdict_file"
+  cleanup_env
+}
+
+# Counts a finished test's verdict and prints its PASS, FAIL or SKIP line.
+report_verdict() {
+  local verdict ms desc
+  if ! IFS=$'\t' read -r verdict ms desc <"$1"; then
+    fail "$2 (no verdict)"
+    return
+  fi
+  printf '%s\t%s\n' "$ms" "$desc" >>"$SUITE_ROOT/test-times"
+  case "$verdict" in
+    pass) pass "$desc" ;;
+    skip) skip_note "$desc" ;;
+    *) fail "$desc" ;;
+  esac
+}
+
+# Prints and counts every test that has finished.
+collect_tests() {
+  local i pid pids=() outs=()
+  for i in "${!TEST_PIDS[@]}"; do
+    pid=${TEST_PIDS[$i]}
+    if kill -0 "$pid" 2>/dev/null; then
+      pids+=("$pid")
+      outs+=("${TEST_OUTS[$i]}")
+      continue
+    fi
+    wait "$pid" 2>/dev/null || true
+    cat "${TEST_OUTS[$i]}"
+    report_verdict "${TEST_OUTS[$i]}.verdict" "${TEST_OUTS[$i]}"
+  done
+  TEST_PIDS=(${pids[@]+"${pids[@]}"})
+  TEST_OUTS=(${outs[@]+"${outs[@]}"})
+}
+
+run_test() {
+  local desc="$1" fn="$2" out
+  # BACKMUX_TEST_ONLY=<regex>: run only tests whose function or description match.
+  if [ -n "${BACKMUX_TEST_ONLY:-}" ] && ! [[ "$fn $desc" =~ $BACKMUX_TEST_ONLY ]]; then return 0; fi
+  if [ -z "$TEST_JOBS" ]; then
+    TEST_JOBS=${BACKMUX_TEST_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+    [ "$USER_ACTOR_NEEDS_SUDO" -ne 1 ] || TEST_JOBS=1
+  fi
+  TEST_SEQ=$((TEST_SEQ + 1))
+  out="$SUITE_ROOT/test-output.$TEST_SEQ"
+  if [ "$TEST_JOBS" -le 1 ]; then
+    run_one "$out.verdict" "$desc" "$fn"
+    report_verdict "$out.verdict" "$desc"
+    return 0
+  fi
+  while [ "${#TEST_PIDS[@]}" -ge "$TEST_JOBS" ]; do
+    collect_tests
+    [ "${#TEST_PIDS[@]}" -lt "$TEST_JOBS" ] || sleep 0.1
+  done
+  ( run_one "$out.verdict" "$desc" "$fn" ) >"$out" 2>&1 &
+  TEST_PIDS+=("$!")
+  TEST_OUTS+=("$out")
+}
+
+# Waits for every test still running, printing each as it finishes.
+finish_tests() {
+  local n=${BACKMUX_TEST_SLOWEST:-10}
+  while [ "${#TEST_PIDS[@]}" -gt 0 ]; do
+    collect_tests
+    [ "${#TEST_PIDS[@]}" -eq 0 ] || sleep 0.1
+  done
+  [ "$n" -gt 0 ] && [ -s "$SUITE_ROOT/test-times" ] || return 0
+  echo "slowest tests (seconds, $TEST_JOBS at a time):"
+  sort -t "$(printf '\t')" -k1,1nr "$SUITE_ROOT/test-times" | head -n "$n" |
+    awk -F '\t' '{ printf "  %6.1f  %s\n", $1 / 1000, $2 }'
+}

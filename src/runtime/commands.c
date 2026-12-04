@@ -96,7 +96,7 @@ static bool program_ended(enum run_state st) {
 }
 
 static enum run_state after_attach(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  const struct backmux_run_record *r, const char *label, bool on_terminal, bool unseen,
+                                  const struct backmux_run_record *r, const char *label, bool unseen,
                                   bool *console_closed) {
     struct stat st;
     enum run_state state = program_state(store, r->id);
@@ -110,11 +110,11 @@ static enum run_state after_attach(const struct backmux_invocation *inv, const s
         state = program_state(store, r->id);
     }
     if (program_ended(state)) await_exit_record(store, r->id);
-    if (closed) {
-        /* Inline, the last screen is on the person's terminal already. */
-        if (on_terminal && !backmux_console_was_inline()) (void)backmux_print_final_screen(store, r->id, stdout);
-        else if (unseen) (void)backmux_print_run_log(r);
-    }
+    /* The terminal stays as the attach left it: the screen from before the
+     * attach, or inline, what the program wrote. The program's saved last
+     * screen is not printed over it; backmux peek and backmux logs show it.
+     * Output that no attach showed is printed from the log. */
+    if (closed && unseen) (void)backmux_print_run_log(r);
     if (state == STATE_RUNNING && closed)
         backmux_sig_note(inv, "backmux: %s is still running but its console is unavailable; see 'backmux logs %s'\n",
                       label, label);
@@ -135,8 +135,8 @@ static enum run_state after_attach(const struct backmux_invocation *inv, const s
 }
 
 bool backmux_after_attach(const struct backmux_invocation *inv, const struct backmux_store *store,
-                       const struct backmux_run_record *r, const char *label, bool on_terminal, bool unseen) {
-    return program_ended(after_attach(inv, store, r, label, on_terminal, unseen, NULL));
+                       const struct backmux_run_record *r, const char *label, bool unseen) {
+    return program_ended(after_attach(inv, store, r, label, unseen, NULL));
 }
 
 static int attach_exit_status(const struct backmux_store *store, const struct backmux_run_record *attached) {
@@ -186,9 +186,6 @@ static int attach_console_record(const struct backmux_invocation *inv,
      * line mode. */
     backmux_console_set_line_mode(!r->recipe.mode_tty, r->recipe.split_output);
     backmux_console_set_forward_term(r->recipe.split_output);
-    /* A process on pipes printed its output into this terminal as it went:
-     * there is no screen to print again when it ends. */
-    bool on_terminal = r->recipe.mode_tty && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
     backmux_prepare_mux(inv, store);
     /* a backmux shell comes back as it started: the compositor's, with the bar */
     backmux_console_set_resident(r->recipe.mode_shell && r->recipe.mode_tty);
@@ -199,13 +196,13 @@ static int attach_console_record(const struct backmux_invocation *inv,
         rc = 3;
     } else if (backmux_console_was_gone()) {
         /* Its console closed between the look at its record and the attach. */
-        enum run_state state = after_attach(inv, store, r, label, on_terminal, true, NULL);
+        enum run_state state = after_attach(inv, store, r, label, true, NULL);
         bool ended = program_ended(state);
         if (ended) backmux_sig_note(inv, "backmux: %s has ended - see 'backmux logs %s'\n", label, label);
         rc = ended ? attach_exit_status(store, r) : state == STATE_UNKNOWN ? 3 : 0;
     } else if (rc == 0) {
         bool closed = false;
-        enum run_state state = after_attach(inv, store, r, label, on_terminal, false, &closed);
+        enum run_state state = after_attach(inv, store, r, label, false, &closed);
         rc = program_ended(state) ? attach_exit_status(store, r) : state == STATE_UNKNOWN && closed ? 3 : 0;
     }
     return rc;

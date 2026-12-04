@@ -215,6 +215,7 @@ void mux_draw_bar(struct mux *m) {
 
 /* A button on the bar: what its key does. */
 void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
+    bool help_was_shown = m->help;
     m->help = false;
     m->dirty = true;
     switch (act) {
@@ -256,7 +257,8 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
         g_slide = !g_slide;
         if (backmux_console_home()) (void)backmux_settings_put(backmux_console_home(), "slide", g_slide ? "on" : "off");
         return; /* the button shows on or off: no notice repeats it */
-    case BA_HELP:
+    case BA_HELP: /* shows keyboard help, or closes it when it is shown */
+        if (help_was_shown) return;
         m->fl = FL_NONE;
         m->mode = MODE_NONE;
         m->help = true;

@@ -24,7 +24,8 @@ mux_viewport() {
 # The windows are a 3x3 grid and the view moves over it in half-window
 # steps: Alt-Right past the right edge slides half a window, so the right
 # column of window 1 and the left column of window 2 share the screen. A
-# click selects a pane. Ctrl-Space 1-9
+# click selects a pane; with help shown, a click or ? on the bar only
+# closes help. Ctrl-Space 1-9
 # shows a window. Ctrl-Space Enter opens your shell as the next pane.
 test_grid_new_terminals_and_splits() {
   local i names c r
@@ -50,6 +51,15 @@ test_grid_new_terminals_and_splits() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" || return 1
   "$BACKMUX_TEST_BIN" send term to-g4 --enter || return 1
   "$BACKMUX_TEST_BIN" wait g4 --match 'to-g4' --timeout 5000 >/dev/null || { echo "a click did not select the pane" >&2; return 1; }
+  # help shown: a click on g2 closes help and g4 stays active; ? on the bar closes help too
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
+  read -r c r < <(screen_pos term '┤ g2 ├') || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" && wait_gone term 'click closes' || { echo "a click did not close help" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term still-g4 --enter || return 1
+  "$BACKMUX_TEST_BIN" wait g4 --match 'still-g4' --timeout 5000 >/dev/null || { echo "a click that closed help selected a pane" >&2; return 1; }
+  read -r c r < <(screen_pos term ' ? ') || { echo "no ? on the bar" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'click closes' || { echo "? on the bar did not close help" >&2; return 1; }
   # Enter: a new terminal (your shell) at the closest place to the active
   # pane (g4, at 11D) that is not directly beside a pane: 15A, diagonal to it
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
@@ -60,7 +70,7 @@ test_grid_new_terminals_and_splits() {
 }
 
 # backmux shell is the person's own screen: it starts on a cleared screen
-# (the alternate one: their lines come back when they leave), with chat up
+# (the alternate one: their lines come back as they were when they leave), with chat up
 # but the keyboard on the shell, the shell's name bar, and the bar along the
 # bottom - counters, the person's name, Info. The prefix then f hides the
 # bar; Esc puts chat away (keyboard only); the prefix then c and the name on
@@ -70,7 +80,7 @@ test_shell_is_the_persons_screen() {
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name sterm -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sterm 'echo BEFORE-LINE' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sterm --regex '^BEFORE-LINE$' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send sterm "\"$BACKMUX_TEST_REAL_BIN\" shell --name sh1 /bin/sh" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send sterm "\"$BACKMUX_TEST_REAL_BIN\" shell --name sh1 /bin/sh; echo SHELL-LEFT" -k Enter || return 1
   wait_call sh1 || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match 'chat ->' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
@@ -98,9 +108,9 @@ test_shell_is_the_persons_screen() {
   out_has '╭' "$BACKMUX_TEST_BIN" peek sterm || { echo "the keys are not framed" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm -k Escape || return 1
   wait_gone sterm 'Keys after' || return 1
-  # leaving gives the person's screen back
-  "$BACKMUX_TEST_BIN" send sterm -k C-Space -k ']' || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --regex '^BEFORE-LINE$' --timeout 5000 >/dev/null || { echo "the person's screen did not come back" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  # exit gives the person's screen back as it was: no pane's last screen printed on it
+  "$BACKMUX_TEST_BIN" send sterm 'exit' -k Enter && "$BACKMUX_TEST_BIN" wait sterm --regex '^SHELL-LEFT$' --timeout 8000 >/dev/null || { echo "the shell did not end" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  out_has '^BEFORE-LINE$' "$BACKMUX_TEST_BIN" peek sterm && ! "$BACKMUX_TEST_BIN" peek sterm | grep -q 'TYPED-IN-SHELL' || { echo "the person's screen did not come back as it was" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" end sh1 sterm >/dev/null 2>&1 || true
 }
 
@@ -175,8 +185,7 @@ test_bar_counters_launch() {
   # blue: the second counter
   c=$(printf '%s\n' "$line" | python3 -c 'import sys; l=sys.stdin.read(); i=l.index("]"); print(l.index("[", i))')
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),29" || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Enter  Open output in a pane' --timeout 5000 >/dev/null || { echo "the blue counter did not select a process without a terminal" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has 'Running, no terminal' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Enter Open output' --timeout 5000 >/dev/null || { echo "the blue counter did not select a process without a terminal" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┤ srv-log ├' --timeout 8000 >/dev/null || { echo "the log did not open in a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex 'SRV-[0-9]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -184,7 +193,7 @@ test_bar_counters_launch() {
   line=$("$BACKMUX_TEST_BIN" peek term | tail -1)
   c=$(printf '%s\n' "$line" | python3 -c 'import sys; l=sys.stdin.read(); i=l.index("]"); j=l.index("]", i + 1); print(l.index("[", j))')
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),29" || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^.* Ended +│' --timeout 5000 >/dev/null || { echo "the red counter did not select an ended process" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Enter Launch' --timeout 5000 >/dev/null || { echo "the red counter did not select an ended process" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   for r in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep -q 'mark-gone1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term r || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┤ gone1 ├' --timeout 8000 >/dev/null || { echo "the ended process did not come back as a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -327,9 +336,9 @@ test_map_moves_and_zones() {
   # the Record Manager shows the place of a pane that is already here;
   # Enter selects that pane
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex 'm1 +11A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's place" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'm1 +Pane 11A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's place" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   for i in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep -q 'mark-m1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
-  out_has 'Enter  Select its pane' "$BACKMUX_TEST_BIN" peek term || { echo "the details do not say Enter selects the pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'Enter Select pane' "$BACKMUX_TEST_BIN" peek term || { echo "the keys do not say Enter selects the pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send term to-m1 --enter || return 1

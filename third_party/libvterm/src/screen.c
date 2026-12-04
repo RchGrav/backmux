@@ -38,7 +38,12 @@ typedef struct
 /* Internal representation of a screen cell */
 typedef struct
 {
-  uint32_t chars[VTERM_MAX_CHARS_PER_CELL];
+  /* backmux patch: the base character (0 erased, (uint32_t)-1 behind a
+   * double-width character), and its combining characters as an id in the
+   * screen's mark table, 0 for none. Upstream kept VTERM_MAX_CHARS_PER_CELL
+   * characters in every cell. */
+  uint32_t ch;
+  uint32_t marks;
   ScreenPen pen;
 } ScreenCell;
 
@@ -72,12 +77,50 @@ struct VTermScreen
   VTermScreenCell *sb_buffer;
 
   ScreenPen pen;
+
+  /* backmux patch: the combining characters of the cells (src/marks.c) */
+  VTermMarks *marks;
 };
 
 static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
 {
-  cell->chars[0] = 0;
+  cell->ch = 0;
+  cell->marks = 0;
   cell->pen = screen->pen;
+}
+
+/* backmux patch: the id of a cell's n combining characters. When the table
+ * is full it is rebuilt from the cells on the screen, if `compact`, and the
+ * characters are dropped if it is still full. Not compacted while a resize
+ * holds cells outside the screen's buffers. SCREEN_MARK_CHARS (4 MiB of
+ * characters) bounds what a screen's marks take. */
+#define SCREEN_MARK_CHARS (1u << 20)
+
+static uint32_t intern_marks(VTermScreen *screen, const uint32_t *chars, size_t n, int compact)
+{
+  if(n == 0)
+    return 0;
+  uint32_t id = vterm_marks_intern(screen->marks, chars, n);
+  if(id || !compact)
+    return id;
+  VTermMarks *fresh = vterm_marks_new(SCREEN_MARK_CHARS);
+  if(!fresh)
+    return 0;
+  for(int b = 0; b < 2; b++) {
+    if(!screen->buffers[b])
+      continue;
+    for(int i = 0; i < screen->rows * screen->cols; i++) {
+      ScreenCell *cell = &screen->buffers[b][i];
+      const uint32_t *old = vterm_marks_get(screen->marks, cell->marks);
+      size_t len = 0;
+      while(old[len])
+        len++;
+      cell->marks = vterm_marks_intern(fresh, old, len);
+    }
+  }
+  vterm_marks_free(screen->marks);
+  screen->marks = fresh;
+  return vterm_marks_intern(screen->marks, chars, n);
 }
 
 static inline ScreenCell *getcell(const VTermScreen *screen, int row, int col)
@@ -179,16 +222,17 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
   if(!cell)
     return 0;
 
-  int i;
-  for(i = 0; i < VTERM_MAX_CHARS_PER_CELL && info->chars[i]; i++) {
-    cell->chars[i] = info->chars[i];
-    cell->pen = screen->pen;
-  }
-  if(i < VTERM_MAX_CHARS_PER_CELL)
-    cell->chars[i] = 0;
+  size_t n = 0;
+  while(n < VTERM_MAX_CHARS_PER_CELL && info->chars[n])
+    n++;
+  cell->ch = info->chars[0];
+  cell->marks = n > 1 ? intern_marks(screen, info->chars + 1, n - 1, 1) : 0;
+  cell->pen = screen->pen;
 
-  for(int col = 1; col < info->width; col++)
-    getcell(screen, pos.row, pos.col + col)->chars[0] = (uint32_t)-1;
+  for(int col = 1; col < info->width; col++) {
+    getcell(screen, pos.row, pos.col + col)->ch = (uint32_t)-1;
+    getcell(screen, pos.row, pos.col + col)->marks = 0;
+  }
 
   VTermRect rect = {
     .start_row = pos.row,
@@ -281,7 +325,8 @@ static int erase_internal(VTermRect rect, int selective, void *user)
       if(selective && cell->pen.protected_cell)
         continue;
 
-      cell->chars[0] = 0;
+      cell->ch = 0;
+      cell->marks = 0;
       cell->pen = (ScreenPen){
         /* Only copy .fg and .bg; leave things like rv in reset state */
         .fg = screen->pen.fg,
@@ -501,7 +546,7 @@ static int bell(void *user)
 static int line_popcount(ScreenCell *buffer, int row, int rows, int cols)
 {
   int col = cols - 1;
-  while(col >= 0 && buffer[row * cols + col].chars[0] == 0)
+  while(col >= 0 && buffer[row * cols + col].ch == 0)
     col--;
   return col + 1;
 }
@@ -689,11 +734,11 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
         VTermScreenCell *src = &screen->sb_buffer[pos.col];
         ScreenCell *dst = &new_buffer[pos.row * new_cols + pos.col];
 
-        for(int i = 0; i < VTERM_MAX_CHARS_PER_CELL; i++) {
-          dst->chars[i] = src->chars[i];
-          if(!src->chars[i])
-            break;
-        }
+        size_t n = 0;
+        while(n < VTERM_MAX_CHARS_PER_CELL && src->chars[n])
+          n++;
+        dst->ch = src->chars[0];
+        dst->marks = n > 1 ? intern_marks(screen, src->chars + 1, n - 1, 0) : 0;
 
         dst->pen.bold      = src->attrs.bold;
         dst->pen.underline = src->attrs.underline;
@@ -710,8 +755,10 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
         dst->pen.fg = src->fg;
         dst->pen.bg = src->bg;
 
-        if(src->width == 2 && pos.col < (new_cols-1))
-          (dst + 1)->chars[0] = (uint32_t) -1;
+        if(src->width == 2 && pos.col < (new_cols-1)) {
+          (dst + 1)->ch = (uint32_t) -1;
+          (dst + 1)->marks = 0;
+        }
       }
       for( ; pos.col < new_cols; pos.col++)
         clearcell(screen, &new_buffer[pos.row * new_cols + pos.col]);
@@ -882,6 +929,7 @@ static VTermScreen *screen_new(VTerm *vt)
   screen->callbacks = NULL;
   screen->cbdata    = NULL;
 
+  screen->marks = vterm_marks_new(SCREEN_MARK_CHARS);
   screen->buffers[BUFIDX_PRIMARY] = alloc_buffer(screen, rows, cols);
 
   screen->buffer = screen->buffers[BUFIDX_PRIMARY];
@@ -900,6 +948,7 @@ INTERNAL void vterm_screen_free(VTermScreen *screen)
     vterm_allocator_free(screen->vt, screen->buffers[BUFIDX_ALTSCREEN]);
 
   vterm_allocator_free(screen->vt, screen->sb_buffer);
+  vterm_marks_free(screen->marks);
 
   vterm_allocator_free(screen->vt, screen);
 }
@@ -936,10 +985,10 @@ static size_t _get_chars(const VTermScreen *screen, const int utf8, void *buffer
     for(int col = rect.start_col; col < rect.end_col; col++) {
       ScreenCell *cell = getcell(screen, row, col);
 
-      if(cell->chars[0] == 0)
+      if(cell->ch == 0)
         // Erased cell, might need a space
         padding++;
-      else if(cell->chars[0] == (uint32_t)-1)
+      else if(cell->ch == (uint32_t)-1)
         // Gap behind a double-width char, do nothing
         ;
       else {
@@ -947,9 +996,9 @@ static size_t _get_chars(const VTermScreen *screen, const int utf8, void *buffer
           PUT(UNICODE_SPACE);
           padding--;
         }
-        for(int i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell->chars[i]; i++) {
-          PUT(cell->chars[i]);
-        }
+        PUT(cell->ch);
+        for(const uint32_t *mark = vterm_marks_get(screen->marks, cell->marks); *mark; mark++)
+          PUT(*mark);
       }
     }
 
@@ -979,11 +1028,13 @@ int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCe
   if(!intcell)
     return 0;
 
-  for(int i = 0; i < VTERM_MAX_CHARS_PER_CELL; i++) {
-    cell->chars[i] = intcell->chars[i];
-    if(!intcell->chars[i])
-      break;
-  }
+  cell->chars[0] = intcell->ch;
+  const uint32_t *marks = vterm_marks_get(screen->marks, intcell->marks);
+  int n = 1;
+  for(; n < VTERM_MAX_CHARS_PER_CELL && marks[n - 1]; n++)
+    cell->chars[n] = marks[n - 1];
+  if(n < VTERM_MAX_CHARS_PER_CELL)
+    cell->chars[n] = 0;
 
   cell->attrs.bold      = intcell->pen.bold;
   cell->attrs.underline = intcell->pen.underline;
@@ -1004,7 +1055,7 @@ int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCe
   cell->bg = intcell->pen.bg;
 
   if(pos.col < (screen->cols - 1) &&
-     getcell(screen, pos.row, pos.col + 1)->chars[0] == (uint32_t)-1)
+     getcell(screen, pos.row, pos.col + 1)->ch == (uint32_t)-1)
     cell->width = 2;
   else
     cell->width = 1;
@@ -1017,7 +1068,7 @@ int vterm_screen_is_eol(const VTermScreen *screen, VTermPos pos)
   /* This cell is EOL if this and every cell to the right is black */
   for(; pos.col < screen->cols; pos.col++) {
     ScreenCell *cell = getcell(screen, pos.row, pos.col);
-    if(cell->chars[0] != 0)
+    if(cell->ch != 0)
       return 0;
   }
 

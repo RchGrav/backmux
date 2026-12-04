@@ -1,8 +1,10 @@
 /* console/mux_manager.c - the Record Manager: every process record, log,
- * and recording in one list. It attaches a running terminal as a pane,
- * opens a running process without a terminal in a viewer pane, relaunches
- * an ended process, plays recorded runs, exports, and sets purge
- * protection. Drawing is in mux_manager_draw.c. */
+ * and recording in one grid, with what the filter shows. Enter attaches a
+ * running terminal as a pane, opens a running process without a terminal in
+ * a viewer pane, launches an ended process, or plays a recorded run; with
+ * rows tagged, it does that for each. Cells and tags are in
+ * mux_manager_grid.c, keys in mux_manager_keys.c, drawing in
+ * mux_manager_draw.c. */
 #include "mux_manager.h"
 
 #define MANAGER_KINDS_MS 1000 /* how often the list reads again which processes run */
@@ -18,7 +20,7 @@ static bool recording_path(const struct mux *m, const struct backmux_session_ite
     return item->recording && backmux_checked_snprintf(path, size, "%s/%s.thst", m->store->log_dir, item->id) == 0;
 }
 
-static void read_selected_runs(struct mux *m) {
+void mux_manager_selected(struct mux *m) {
     struct mux_manager *manager = m->manager;
     manager->run_count = 0;
     manager->runs_known = false;
@@ -53,19 +55,46 @@ static int by_kind(const void *a, const void *b) {
     return (x->order > y->order) - (x->order < y->order);
 }
 
-/* Reads the list again. The entry `selected` (an ID) stays selected, or
- * else the one selected now. */
-static void refresh(struct mux *m, const char *selected) {
+/* Whether the filter shows a row: its name holds the filter's text, in any
+ * case. A row with no name is matched by its short ID. */
+static bool shown(const struct mux_manager *manager, const struct backmux_session_item *item) {
+    if (!manager->filter[0]) return true;
+    char display[ID_DISPLAY_HEX_LEN + 1];
+    const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
+    size_t n = strlen(manager->filter);
+    for (const char *at = name; *at; at++) {
+        size_t i = 0;
+        while (i < n && at[i] && tolower((unsigned char)at[i]) == tolower((unsigned char)manager->filter[i])) i++;
+        if (i == n) return true;
+    }
+    return false;
+}
+
+/* What the next purge removes, in bytes: logs and recordings not kept, of
+ * processes that are not running. */
+static uint64_t purge_frees(const struct backmux_session_item *items, const int *kinds, size_t count) {
+    uint64_t bytes = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (kinds[i] == PK_TTY || kinds[i] == PK_SCROLL || kinds[i] == MUX_MANAGER_LAYOUT) continue;
+        if (items[i].log && !items[i].log_protected) bytes += items[i].log_bytes;
+        if (items[i].recording && !items[i].recording_protected) bytes += items[i].recording_bytes;
+    }
+    return bytes;
+}
+
+void mux_manager_refresh(struct mux *m, const char *selected) {
     struct mux_manager *manager = m->manager;
     struct backmux_session_item *items;
     size_t count;
-    char current[ID_STR_LEN] = "";
+    char current[ID_STR_LEN] = "", layout[ALIAS_MAX_LEN + 1] = "";
     if (!selected && manager->selected < manager->count) {
         snprintf(current, sizeof(current), "%s", manager->items[manager->selected].id);
+        if (manager->kinds[manager->selected] == MUX_MANAGER_LAYOUT)
+            snprintf(layout, sizeof(layout), "%s", manager->items[manager->selected].name);
         selected = current;
     }
     if (backmux_session_list(m->store, &items, &count) != 0) {
-        snprintf(manager->status, sizeof(manager->status), "Could not read sessions.");
+        snprintf(manager->status, sizeof(manager->status), "Could not read the process records.");
         return;
     }
     struct listed *list = calloc(count ? count : 1, sizeof(*list));
@@ -85,16 +114,27 @@ static void refresh(struct mux *m, const char *selected) {
     }
     free(list);
     mux_manager_add_layouts(m, &items, &kinds, &count);
+    manager->purge_frees = purge_frees(items, kinds, count);
+    size_t kept = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (!shown(manager, &items[i])) continue;
+        items[kept] = items[i];
+        kinds[kept++] = kinds[i];
+    }
+    count = kept;
     manager->selected = count && manager->selected >= count ? count - 1 : manager->selected;
-    for (size_t i = 0; selected && *selected && i < count; i++)
-        if (!strcmp(items[i].id, selected)) { manager->selected = i; break; }
+    for (size_t i = 0; i < count; i++) {
+        bool same = layout[0] ? kinds[i] == MUX_MANAGER_LAYOUT && !strcmp(items[i].name, layout)
+                              : selected && *selected && !strcmp(items[i].id, selected);
+        if (same) { manager->selected = i; break; }
+    }
     free(manager->items);
     free(manager->kinds);
     manager->items = items;
     manager->kinds = kinds;
     manager->count = count;
     manager->kinds_at = m->now;
-    read_selected_runs(m);
+    mux_manager_selected(m);
 }
 
 /* A process started or ended while the list was up: read it again, at most
@@ -103,28 +143,28 @@ void mux_manager_look(struct mux *m) {
     struct mux_manager *manager = m->manager;
     if (!manager || manager->playback_only || manager->player || manager->export_step || manager->editing || manager->naming) return;
     if (m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
-    refresh(m, NULL);
+    mux_manager_refresh(m, NULL);
 }
 
 void mux_manager_reread(struct mux *m) {
-    refresh(m, NULL);
+    mux_manager_refresh(m, NULL);
 }
 
 void mux_manager_open(struct mux *m) {
     mux_manager_close(m);
     m->manager = calloc(1, sizeof(*m->manager));
-    if (m->manager) refresh(m, m->active ? m->active->id : NULL);
+    if (m->manager) mux_manager_refresh(m, m->active ? m->active->id : NULL);
     else m->fl = FL_NONE;
 }
 
-/* Select the first entry of a kind (enum pick_cat): a counter on the bar
+/* Select the first row of a kind (enum pick_cat): a counter on the bar
  * opens the list there. */
 void mux_manager_select_kind(struct mux *m, int kind) {
     struct mux_manager *manager = m->manager;
     for (size_t i = 0; manager && i < manager->count; i++)
         if (manager->kinds[i] == kind) {
             manager->selected = i;
-            read_selected_runs(m);
+            mux_manager_selected(m);
             return;
         }
 }
@@ -142,6 +182,7 @@ void mux_manager_close(struct mux *m) {
     recording_player_close(m->manager->player);
     free(m->manager->items);
     free(m->manager->kinds);
+    free(m->manager->tags);
     free(m->manager);
     m->manager = NULL;
 }
@@ -150,7 +191,7 @@ bool mux_manager_moving(const struct mux *m) {
     return m->fl == FL_MANAGER && m->manager && !m->manager->export_step && recording_player_moving(m->manager->player);
 }
 
-static bool run_action(struct mux *m, char *const args[], const char *id, const char *done) {
+bool mux_manager_run(struct mux *m, const char *cwd, char *const args[], char *out, size_t on) {
     char error[160];
     struct mux_manager *manager = m->manager;
     char *system_args[12] = {args[0], "--system"};
@@ -158,12 +199,10 @@ static bool run_action(struct mux *m, char *const args[], const char *id, const 
         for (size_t i = 1; args[i] && i + 2 < sizeof(system_args) / sizeof(*system_args); i++) system_args[i + 1] = args[i];
         args = system_args;
     }
-    if (mux_run_self(args, error, sizeof(error), NULL, 0) != 0) {
+    if (mux_run_self_in(cwd, args, error, sizeof(error), out, on) != 0) {
         snprintf(manager->status, sizeof(manager->status), "%s", *error ? error : "Operation failed.");
         return false;
     }
-    snprintf(manager->status, sizeof(manager->status), "%s", done);
-    refresh(m, id);
     return true;
 }
 
@@ -174,12 +213,12 @@ bool mux_manager_enter_opens(const struct mux *m) {
     return kind == PK_TTY || kind == PK_SCROLL || kind == PK_ENDED || kind == MUX_MANAGER_LAYOUT;
 }
 
-static void play_selected(struct mux *m) {
+void mux_manager_play(struct mux *m) {
     struct mux_manager *manager = m->manager;
     char path[BACKMUX_PATH_MAX];
     if (recording_path(m, &manager->items[manager->selected], path, sizeof(path)))
         manager->player = recording_player_open(path, 0, m->now);
-    if (!manager->player) snprintf(manager->status, sizeof(manager->status), "No playable recording for this session.");
+    if (!manager->player) snprintf(manager->status, sizeof(manager->status), "No playable recording for this row.");
 }
 
 /* A pane was attached or selected from the list: the list closes so the
@@ -189,24 +228,101 @@ static void close_for_pane(struct mux *m) {
     m->next_stats = 0;
 }
 
-/* Enter on a running process: a terminal is attached as a pane (or its
- * pane selected), a process without a terminal opens in a viewer pane. */
-static void open_selected(struct mux *m) {
+/* A running process as a pane: a terminal is attached (or its pane
+ * selected), a process without a terminal opens in a viewer pane. False,
+ * with the status saying why, when it cannot be shown. */
+static bool open_running(struct mux *m, const char *id, int kind) {
     struct mux_manager *manager = m->manager;
-    const char *id = manager->items[manager->selected].id, *here = getenv("BACKMUX_ID");
+    const char *here = getenv("BACKMUX_ID");
     struct pick pick;
-    int kind = mux_record_pick(m, id, &pick);
     if (here && !strcmp(here, id)) {
         /* shown inside itself, it would draw itself forever */
         snprintf(manager->status, sizeof(manager->status), "This terminal runs inside that process.");
-    } else if (kind != PK_TTY && kind != PK_SCROLL) {
-        refresh(m, id);
-        snprintf(manager->status, sizeof(manager->status), "The process has ended. Press r to relaunch it.");
-    } else if (mux_launch_pick(m, &pick, kind)) {
-        close_for_pane(m);
-    } else {
-        snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
+        return false;
     }
+    if (mux_record_pick(m, id, &pick) != kind) {
+        snprintf(manager->status, sizeof(manager->status), "The process has ended. Press Enter to launch it.");
+        return false;
+    }
+    if (mux_launch_pick(m, &pick, kind)) return true;
+    snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
+    return false;
+}
+
+/* Launches the record `id`: in the active pane's folder, as a new terminal
+ * is. With multi=on the launch is a new process, so the pane opens the ID
+ * the launch prints. A terminal it started becomes a pane (*paned). */
+static bool launch_one(struct mux *m, const char *id, bool *paned, bool *copy) {
+    char cwd[BACKMUX_PATH_MAX], started[ID_STR_LEN + 8];
+    *paned = *copy = false;
+    mux_active_cwd(m, cwd, sizeof(cwd));
+    char *args[] = {"manager", "launch", (char *)id, m->active ? m->active->id : NULL, NULL};
+    if (!mux_manager_run(m, cwd[0] ? cwd : NULL, args, started, sizeof(started))) return false;
+    const char *now = backmux_valid_id(started) ? started : id;
+    *copy = strcmp(now, id) != 0;
+    struct pick pick;
+    *paned = !m->panel && mux_record_pick(m, now, &pick) == PK_TTY && mux_launch_pick(m, &pick, PK_TTY);
+    return true;
+}
+
+void mux_manager_launch(struct mux *m) {
+    struct mux_manager *manager = m->manager;
+    char id[ID_STR_LEN];
+    bool paned, copy;
+    snprintf(id, sizeof(id), "%s", manager->items[manager->selected].id);
+    if (!launch_one(m, id, &paned, &copy)) return;
+    if (paned) {
+        close_for_pane(m);
+        return;
+    }
+    snprintf(manager->status, sizeof(manager->status), "%s",
+             copy ? "Launched a new process from the launch recipe." : "Launched the process.");
+    mux_manager_refresh(m, id);
+}
+
+/* Enter with tagged rows: each running one opens as a pane and each ended
+ * one launches. A row with no process record is skipped. */
+static void enter_tagged(struct mux *m) {
+    struct mux_manager *manager = m->manager;
+    size_t n = 0;
+    char (*ids)[ID_STR_LEN] = calloc(manager->count, sizeof(*ids));
+    int *kinds = calloc(manager->count, sizeof(*kinds));
+    for (size_t i = 0; ids && kinds && i < manager->count; i++) {
+        int kind = manager->kinds[i];
+        if (kind < 0 || !mux_manager_tagged(manager, manager->items[i].id) || (m->panel && kind != PK_ENDED)) continue;
+        memcpy(ids[n], manager->items[i].id, ID_STR_LEN);
+        kinds[n++] = kind;
+    }
+    int opened = 0, launched = 0, failed = 0;
+    bool any_pane = false;
+    for (size_t i = 0; i < n; i++) {
+        bool paned = false, copy;
+        bool ok = kinds[i] == PK_ENDED ? launch_one(m, ids[i], &paned, &copy) : (paned = open_running(m, ids[i], kinds[i]));
+        if (!ok) failed++;
+        else if (kinds[i] == PK_ENDED) launched++;
+        else opened++;
+        any_pane = any_pane || paned;
+    }
+    free(ids);
+    free(kinds);
+    if (any_pane && !failed) {
+        close_for_pane(m);
+        mux_notice(m, "Opened %d and launched %d tagged processes.", opened, launched);
+        return;
+    }
+    if (!failed) snprintf(manager->status, sizeof(manager->status), "Opened %d and launched %d tagged processes.", opened, launched);
+    mux_manager_refresh(m, NULL);
+}
+
+void mux_manager_enter(struct mux *m) {
+    struct mux_manager *manager = m->manager;
+    const struct backmux_session_item *item = &manager->items[manager->selected];
+    int kind = manager->kinds[manager->selected];
+    if (mux_manager_tagged(manager, item->id) && mux_manager_tag_count(manager) > 1) enter_tagged(m);
+    else if (!mux_manager_enter_opens(m)) mux_manager_play(m);
+    else if (kind == PK_ENDED) mux_manager_launch(m);
+    else if (open_running(m, item->id, kind)) close_for_pane(m);
+    else mux_manager_refresh(m, item->id);
 }
 
 void mux_manager_export_result(struct mux *m, bool ok, const char *error) {
@@ -217,186 +333,4 @@ void mux_manager_export_result(struct mux *m, bool ok, const char *error) {
         if (manager->export_step == EXPORT_SAVING) manager->export_step = ok ? EXPORT_DONE : EXPORT_FILENAME;
     } else mux_notice(m, "%s", message);
     m->dirty = true;
-}
-
-static void clear_input(struct mux_manager *manager) {
-    manager->length = 0;
-    manager->input[0] = '\0';
-}
-
-static void edit_input(struct mux_manager *manager, const unsigned char *key, size_t len) {
-    if (len == 1 && key[0] == 21) clear_input(manager);
-    else if (len == 1 && (key[0] == 8 || key[0] == 127) && manager->length) {
-        do manager->length--; while (manager->length && (manager->input[manager->length] & 0xc0) == 0x80);
-        manager->input[manager->length] = '\0';
-    } else if (key[0] >= ' ' && key[0] != 127 && len < sizeof(manager->input) - manager->length) {
-        memcpy(manager->input + manager->length, key, len);
-        manager->length += len;
-        manager->input[manager->length] = '\0';
-    }
-}
-
-static void open_export(struct mux_manager *manager, const struct backmux_session_item *item) {
-    manager->export_step = EXPORT_FORMAT;
-    manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
-    manager->export_run = manager->player ? recording_player_run(manager->player) : 0;
-    manager->status[0] = '\0';
-    manager->dragging = false;
-}
-
-static void export_key(struct mux *m, const struct backmux_session_item *item, const unsigned char *key, size_t len) {
-    struct mux_manager *manager = m->manager;
-    bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
-    if (len == 1 && key[0] == 27) {
-        manager->export_step = manager->export_step == EXPORT_FILENAME ? EXPORT_FORMAT : EXPORT_CLOSED;
-        manager->status[0] = '\0';
-    } else if (manager->export_step == EXPORT_SAVING) {
-        return;
-    } else if (manager->export_step == EXPORT_DONE) {
-        if (enter) manager->export_step = EXPORT_CLOSED;
-    } else if (manager->export_step == EXPORT_FORMAT) {
-        int modifier;
-        char arrow = mux_arrow_of(key, len, &modifier, false);
-        enum export_kind first = item->recording ? EXPORT_HTML : EXPORT_LOG;
-        enum export_kind last = item->log ? EXPORT_LOG : EXPORT_ARCHIVE;
-        if (arrow == 'A' && manager->export_kind > first) manager->export_kind--;
-        if (arrow == 'B' && manager->export_kind < last) manager->export_kind++;
-        if (enter) {
-            clear_input(manager);
-            manager->export_step = EXPORT_FILENAME;
-        }
-    } else if (enter) {
-        enum export_kind kind = manager->export_kind;
-        char run[32], id[ID_STR_LEN];
-        snprintf(id, sizeof(id), "%s", item->id);
-        snprintf(run, sizeof(run), "%" PRIu64, manager->export_run);
-        if (!manager->input[0]) snprintf(manager->input, sizeof(manager->input), "%s", export_choices[kind].filename);
-        manager->length = strlen(manager->input);
-        char *args[9] = {"manager"};
-        size_t n = 1;
-        if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
-        args[n++] = "export";
-        args[n++] = id;
-        args[n++] = (char *)export_choices[kind].command;
-        args[n++] = manager->input;
-        if (manager->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
-        args[n] = "--progress";
-        const char *error = mux_export_start(m, args);
-        if (error) snprintf(manager->status, sizeof(manager->status), "%s", error);
-        else manager->export_step = EXPORT_SAVING;
-    } else {
-        manager->status[0] = '\0';
-        edit_input(manager, key, len);
-    }
-}
-
-void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
-    struct mux_manager *manager = m->manager;
-    m->dirty = true;
-    if (!len) return;
-    if (manager->export_step) {
-        const struct backmux_session_item *item = manager->count ? &manager->items[manager->selected] : NULL;
-        if (item || manager->export_step == EXPORT_DONE) export_key(m, item, key, len);
-        else manager->export_step = EXPORT_CLOSED;
-        return;
-    }
-    if (manager->player) {
-        if (!manager->playback_only && len == 1 && key[0] == 'x') {
-            if (recording_player_moving(manager->player))
-                (void)recording_player_key(manager->player, (const unsigned char *)" ", 1, m->now);
-            open_export(manager, &manager->items[manager->selected]);
-            return;
-        }
-        if (!recording_player_key(manager->player, key, len, m->now)) {
-            recording_player_close(manager->player);
-            manager->player = NULL;
-            manager->dragging = false;
-            if (manager->playback_only) m->fl = FL_NONE;
-        }
-        return;
-    }
-    if (len == 1 && key[0] == 27) {
-        if (manager->editing || manager->naming) manager->editing = manager->naming = false;
-        else m->fl = FL_NONE;
-        return;
-    }
-    if (manager->naming || !manager->count) {
-        (void)mux_manager_layout_key(m, key, len);
-        return;
-    }
-    if (len == 1 && (key[0] == 'q' || key[0] == 3) && !manager->editing) { m->fl = FL_NONE; return; }
-    const struct backmux_session_item *item = &manager->items[manager->selected];
-    char id[ID_STR_LEN];
-    snprintf(id, sizeof(id), "%s", item->id);
-    if (manager->editing) {
-        if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
-            char *args[] = {"manager", strchr(manager->input, '=') ? "set" : "unset", id, manager->input, NULL};
-            if (*manager->input) (void)run_action(m, args, id, "Saved launch settings.");
-            manager->editing = false;
-        } else edit_input(manager, key, len);
-        return;
-    }
-    int modifier;
-    char arrow = mux_arrow_of(key, len, &modifier, false);
-    size_t previous = manager->selected;
-    if (arrow == 'A' && manager->selected > 0) manager->selected--;
-    if (arrow == 'B' && manager->selected + 1 < manager->count) manager->selected++;
-    if (arrow == 'A' || arrow == 'B') {
-        manager->status[0] = '\0';
-        if (manager->selected != previous) read_selected_runs(m);
-    }
-    if (len != 1 || mux_manager_layout_key(m, key, len)) return;
-    bool enter = key[0] == '\r' || key[0] == '\n';
-    if (enter && !(mux_manager_enter_opens(m) && manager->kinds[manager->selected] == PK_ENDED)) {
-        if (mux_manager_enter_opens(m)) open_selected(m);
-        else play_selected(m);
-    } else if (key[0] == ',') {
-        play_selected(m);
-    } else if (key[0] == 'x' && (item->recording || item->log)) {
-        open_export(manager, item);
-    } else if (key[0] == 'e' && item->has_record) {
-        clear_input(manager);
-        manager->editing = true;
-    } else if (key[0] == 'p' || key[0] == 'l' || key[0] == 't') {
-        const char *part = key[0] == 'p' ? "session" : key[0] == 'l' ? "log" : "recording";
-        bool protected = key[0] == 'p' ? item->protected : key[0] == 'l' ? item->log_protected : item->recording_protected;
-        char *args[] = {"manager", protected ? "unprotect" : "protect", id, (char *)part, NULL};
-        (void)run_action(m, args, id, protected ? "Purge allowed for this item." : "Purge will keep this item.");
-    } else if (key[0] == 's') {
-        char *args[] = {"manager", item->saved ? "unsave" : "save", id, NULL};
-        (void)run_action(m, args, id, "Updated saved status.");
-    } else if (key[0] == 'r' || enter) { /* Enter on an ended process relaunches it, as r does */
-        char *args[] = {"manager", "relaunch", id, m->active ? m->active->id : NULL, NULL};
-        /* relaunched with a terminal: it becomes a pane, as a new terminal does */
-        if (run_action(m, args, id, "Relaunched process.") && !m->panel) {
-            struct pick pick;
-            if (mux_record_pick(m, id, &pick) == PK_TTY && mux_launch_pick(m, &pick, PK_TTY)) close_for_pane(m);
-        }
-    }
-}
-
-/* A click on a list row selects it; a click on the selected row does what
- * Enter does. In playback, a press on the bar's row seeks. */
-void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
-    struct mux_manager *manager = m->manager;
-    if (!manager || manager->export_step || (b & 64) != 0) return;
-    if (!manager->player) {
-        if (release || (b & 35) != 0 || manager->editing || !manager->list_rows) return;
-        size_t at = manager->list_first + (size_t)(row - manager->list_top);
-        if (row < manager->list_top || row >= manager->list_top + manager->list_rows || col < manager->list_x ||
-            col >= manager->list_x + manager->list_w || at >= manager->count) return;
-        m->dirty = true;
-        if (at == manager->selected) {
-            mux_manager_key(m, (const unsigned char *)"\r", 1);
-            return;
-        }
-        manager->selected = at;
-        manager->status[0] = '\0';
-        read_selected_runs(m);
-        return;
-    }
-    m->dirty = true;
-    if (manager->dragging) recording_player_seek(manager->player, col);
-    else if (!release && (b & 35) == 0) manager->dragging = recording_player_press(manager->player, row, col, m->now);
-    if (release) manager->dragging = false;
 }

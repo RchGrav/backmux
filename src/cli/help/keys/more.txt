@@ -2,7 +2,8 @@
 WITHOUT THE PREFIX
   Alt-arrows       Select adjacent pane or move the view at an edge
   Ctrl-Alt-arrows  Move the pane one place; a pane in the way trades
-  A locked pane's program gets these (Ctrl-Space \).
+  Shift-PgUp       Scroll back one page
+  With pane lock on (Ctrl-Space \), the pane's program receives these keys.
 
 SELECT AND MOVE WITH THE PREFIX
   Ctrl-Space arrow  Select adjacent pane; arrows keep selecting
@@ -13,16 +14,26 @@ SELECT AND MOVE WITH THE PREFIX
   Zoom stays on while panes are selected or moved.
 
 THE RECORD MANAGER (Ctrl-Space r)
-  Up/Down         Select
+  Up/Down         Select a row
+  Left/Right      Select the name or a cell: Launch Recipe (saved), Logs
+                  and Recordings (kept), Keep Running
+  Space           On the name: tag the row. On a cell: toggle it; on a
+                  tagged row, toggle it on every tagged row
+  Shift-Up/Down   Tag the rows from the last row tagged
+  Ctrl-A          Tag every row shown; press again to untag them
+  /               Filter the rows by name; Esc clears the filter
   Enter           Attach a running terminal as a pane, open a running
-                  process without a terminal in a pane, or relaunch an
-                  ended process
-  ,               Play the latest recorded run
-  r               Relaunch; a terminal is attached as a pane
-  s  e  x         Save or unsave, edit settings, export
-  p  l  t         Toggle purge protection: process, log, recording
-  Click           Select the entry; click it again for Enter
+                  process without a terminal in a pane, or launch an
+                  ended process; on a tagged row, every tagged row
+  r               Launch; with multi=on, a new process each time
+  e  p  x         Edit the launch recipe in a form, play the latest run,
+                  export
+  Click           Select a row and cell; click again for Enter or to
+                  toggle the cell. Ctrl-click tags the row
   Esc q           Close
+  A launch starts in the active pane's current directory unless the
+  record's working setting names one. A toggle deletes nothing: purge
+  removes what is not kept once its process has ended.
   In playback: the playback keys, except / and ?. Space also starts
   playback, [ ] change runs, x exports, Enter or Esc returns to the list.
   n               Save the screen as a new layout (Ctrl-Space S)
@@ -52,5 +63,7 @@ MOUSE
   Click a bar item        Act on the item; the counters open the Record
                           Manager
   Drag chat's title bar   Move chat; its lower-right corner resizes it
+  Click while help shows  Close help. A click on a bar item also acts on
+                          the item; a click on ? only closes help
 
 Next: backmux help panes (what panes, windows and places are).

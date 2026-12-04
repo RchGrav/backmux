@@ -18,7 +18,7 @@ command's syntax and options.
 | --- | --- |
 | Managed process | A program and its managed process group, identified by a Backmux ID and name. Its record can remain after the program exits. |
 | Process record | Stored launch settings, identity information, and recorded status. |
-| Saved process | A process record protected from ordinary purge operations by `save`. |
+| Saved process | A process record that purge keeps, set by `save`. Saving does not stop `purge all` from ending the running process. |
 | Terminal process | A managed process running on a pseudoterminal (PTY), with a console broker and a headless terminal screen. |
 | Pane | An attached view of a terminal process within the compositor. |
 | Window | A numbered group of up to four panes. One terminal can contain nine windows. |
@@ -90,7 +90,7 @@ process group resources and marks unavailable measurements in its output.
 | `args=ARGS` or `args -- ARG...` | Change arguments for the next launch. The `args=...` form splits on spaces and tabs; `args --` preserves shell argument boundaries. | Launch without arguments. |
 | `name=NAME` | Rename the process immediately and retain its current retention state. | Rejected; the record retains a name. |
 
-`save NAME` protects a process from ordinary cleanup.
+`save NAME` keeps a process record through purge.
 `rename NAME NEWNAME` preserves the process's retention state.
 `delete NAME` removes an ended process. `rm -f NAME` can stop and remove a
 running process.

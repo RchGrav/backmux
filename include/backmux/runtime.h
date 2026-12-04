@@ -171,7 +171,7 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, int argc, ch
 /* The saved detach-size default: 0 with the size, 1 when unset, -1 (message
  * printed) when what is saved does not read as a size. */
 int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, int *rows);
-unsigned backmux_saved_keyframe_seconds(const struct backmux_invocation *inv);
+struct backmux_recording_settings backmux_saved_recording(const struct backmux_invocation *inv);
 int backmux_cmd_console_action(const struct backmux_invocation *inv,
                               const struct backmux_store *user_store,
                               const struct backmux_store *system_store,

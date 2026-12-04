@@ -2,6 +2,35 @@
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
 
+/* The bar item drawn at a cell, or NULL. */
+static const struct bar_hit *bar_item_at(const struct mux *m, int row, int col) {
+    if (!mux_bar_on(m) || row != m->trows - 1) return NULL;
+    for (int i = 0; i < m->nhits; i++)
+        if (col >= m->hits[i].x0 && col < m->hits[i].x1) return &m->hits[i];
+    return NULL;
+}
+
+/* A pointer report while keyboard help is shown, or while the press that
+ * closed it is still held. True when the report was used here. A press
+ * closes help, as any key does, and goes no further: it selects no pane,
+ * starts no copy or drag, and is not the program's. The rest of that click
+ * is dropped too, so no program gets a release without its press. A press
+ * on a bar item is left to the item, which closes help itself. */
+static bool help_mouse(struct mux *m, int b, int row, int col, bool release) {
+    bool wheel = (b & 64) != 0;
+    if (!release && !wheel && (b & 32) == 0) {
+        m->help_press = false; /* a new press: the last one's release never came */
+        if (!m->help || bar_item_at(m, row, col)) return false;
+        m->help = false;
+        m->help_press = true;
+        m->dirty = true;
+        return true;
+    }
+    if (!m->help_press || wheel) return false;
+    if (release) m->help_press = false;
+    return true;
+}
+
 /* A pointer report, SGR form: b;x;y then M (press, motion) or m (release). */
 void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     int row = y - 1, col = x - 1;
@@ -18,13 +47,11 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
     /* the bar: a press on a button does what its key does, whatever else is up */
     if (mux_bar_on(m) && row == m->trows - 1) {
-        if (!press) return;
-        for (int i = 0; i < m->nhits; i++)
-            if (col >= m->hits[i].x0 && col < m->hits[i].x1) {
-                m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
-                mux_bar_click(m, m->hits[i].act, m->hits[i].arg);
-                return;
-            }
+        const struct bar_hit *hit = press ? bar_item_at(m, row, col) : NULL;
+        if (hit) {
+            m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
+            mux_bar_click(m, hit->act, hit->arg);
+        }
         return;
     }
     if (m->prompt != PROMPT_NONE) {
@@ -206,11 +233,14 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 tmp[tl] = '\0';
                 if (sscanf(tmp, "%d;%d;%d", &mb, &mx, &my) == 3) {
                     flush_keys(m);
+                    bool release = s[k - 1] == 'm';
+                    /* help is drawn over chat: a press that closes it is not chat's either */
+                    if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     /* chat picks out what is its own (its window, a drag
                      * of it) and hands the rest back */
                     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE && m->chat)
                         chat_input(m->chat, s, k, m->now);
-                    else mux_handle_mouse(m, mb, mx, my, s[k - 1] == 'm');
+                    else mux_handle_mouse(m, mb, mx, my, release);
                 }
                 continue;
             }

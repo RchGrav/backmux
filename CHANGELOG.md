@@ -1,5 +1,80 @@
 # Changelog
 
+## 1.0.4
+
+- Recordings use version 4 of libth's archive format. Backmux no longer
+  plays or exports recordings made by 1.0.3 or earlier; delete them. A
+  64-minute session that exported to 45.0 MB of HTML with 1.0.3 exported
+  to 2.2 MB with version 3. Version 4 stores each change's fields beside
+  the same fields of other changes, and made exports another 31% to 45%
+  smaller.
+- The recorder finds a scroll that a program draws by repainting its rows,
+  as many full-screen programs do, and records it as one scroll. Exports of
+  recordings that scroll were 14% to 27% smaller again.
+- The recorder records the screen on its own clock, at most 32 times a
+  second. `backmux config set recording-rate 16` records 16 times a second,
+  which makes a recording of a screen that changes constantly about half
+  the size. A synchronized update is recorded once the program ends it.
+- `keyframe-seconds` defaults to 16 (it was 1). A keyframe also comes once
+  the changes recorded since the last one take 32 times its size, which
+  bounds how much a jump in playback replays. Exports place their own
+  keyframes about 16 seconds apart.
+- Playback changes one screen in place instead of copying it for each
+  frame. With the exported player's decoder at 32 frames a second, a frame
+  took 0.8 to 6.4 ms on the recordings measured, from 3.7 to 10.7 ms.
+- A wide character with one half overwritten no longer breaks a recording.
+  Later moments could not be rebuilt and showed an earlier screen.
+- The exported player draws box-drawing, block, and Braille characters as
+  shapes that fill their cells, so lines and blocks join. It draws text
+  with the viewer's monospace and emoji fonts. Play at the start of an
+  export could stop at once; it plays.
+- Character widths follow Unicode 18.0.0; they followed tables of about
+  2007. A cell keeps up to 30 combining characters, such as stacked
+  accents, where it kept 2. `peek`, saved screens, the workspace, and
+  recordings keep them all.
+- Saved screens use the HSNAP3 format, 16 bytes a cell where HSNAP2 took
+  23. `backmux peek` does not read a screen saved by an earlier version,
+  and fails with "malformed screen snapshot" for a process whose broker
+  still runs an earlier version, until that process restarts.
+- The Record Manager is a grid: a row for each process record, and the
+  cells Launch Recipe (saved), Logs and Recordings (kept), and Keep
+  Running. Left and Right select a cell, and Space toggles it. Space on the
+  name, Shift-Up and Shift-Down, and Ctrl-A tag rows, and a toggle on a
+  tagged row applies to every tagged row. `/` filters the rows by name. A
+  toggle deletes nothing.
+- In the Record Manager, `e` edits the launch recipe in a form, `p` plays
+  the latest run (`,` too), and `r` launches. A launch starts in the active
+  pane's current directory, unless the record's `working` setting names
+  one. `backmux manager launch` launches as the Record Manager does.
+- `backmux set NAME multi=on`: each Record Manager launch starts a new
+  process from the launch recipe, with a new Backmux ID and name. With
+  `multi` off, the default, a launch starts the process again under its
+  own Backmux ID.
+- A new process's log and recordings start not kept: `purge` removes them
+  once the process has ended, unless the Logs or Recordings cell keeps
+  them. Logs and recordings from before this rule stay kept. `purge` never
+  removes a saved process record.
+- `purge all` ends every running process without Keep Running, then
+  removes what `purge` removes. Keep Running starts on for a process
+  without a console (`backmux server`, `-d`, `-dw`) and off for every
+  other process; saving a process does not change it, and a relaunch
+  starts with the default. Run inside a managed terminal, `purge all` ends
+  that terminal last.
+- A copy goes to the system clipboard only; Backmux keeps no copy of its
+  own. Ctrl-Space p is removed: paste with the terminal's paste key.
+- A locked pane (`Ctrl-Space \`) also passes Ctrl-Alt-arrows and
+  Shift-PgUp to its program.
+- A click while keyboard help shows closes help and goes no further. A
+  click on a bar item also acts on the item.
+- When an attach on the alternate screen ends, such as `backmux shell` or
+  `backmux attach`, the terminal shows the screen from before the attach.
+  Backmux no longer prints the process's last screen over it; `backmux
+  peek` shows that screen.
+- libth, the terminal history library, is its own repository
+  (https://github.com/RchGrav/libth), checked out at `crates/libth` as a
+  git submodule. Clone with `--recurse-submodules` to build from source,
+  or run `git submodule update --init` in an existing clone.
+
 ## 1.0.3
 
 - Zoom stays on until Ctrl-Space z or Zoom on the bar turns it off.

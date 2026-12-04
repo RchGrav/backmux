@@ -91,20 +91,13 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
     return true; /* a record's keys do nothing on a layout */
 }
 
-/* The selected layout's details. */
-void mux_manager_draw_layout(struct mux *m, int y, int x, int width) {
+/* The selected layout: what it is (loaded, the default), and what is on
+ * screen now. */
+void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *screen, size_t sn) {
     const struct mux_manager *manager = m->manager;
     const char *name = manager->items[manager->selected].name;
-    char text[160];
-    mux_put(m, y, x, width, name, &ST_HEAD);
-    snprintf(text, sizeof(text), "Saved layout%s%s", !strcmp(name, m->layout_name) ? ", loaded" : "",
+    snprintf(what, wn, "Saved layout%s%s", !strcmp(name, m->layout_name) ? ", loaded" : "",
              !strcmp(name, m->lay_default) ? ", opens with backmux shell" : "");
-    mux_put(m, y + 1, x, width, text, &ST_BOX);
-    snprintf(text, sizeof(text), "On screen: %s%s", m->layout_name[0] ? m->layout_name : "not a saved layout",
+    snprintf(screen, sn, "On screen: %s%s", m->layout_name[0] ? m->layout_name : "not a saved layout",
              m->layout_dirty ? ", changed since it was saved" : "");
-    mux_put(m, y + 2, x, width, text, &ST_BOX_DIM);
-    mux_put(m, y + 3, x, width, "Enter  Load this layout", &ST_KEY);
-    mux_put(m, y + 5, x, width, "s  Save the screen over this layout", &ST_BOX);
-    mux_put(m, y + 6, x, width, "d  Open backmux shell with this layout", &ST_BOX);
-    mux_put(m, y + 7, x, width, "n  Save the screen as a new layout", &ST_BOX);
 }

@@ -83,7 +83,7 @@ struct broker {
     bool target_done;
     int64_t eof_ms; /* when the program's output ended (0: not yet); its terminal is not read after that */
     int target_status;
-    unsigned char *last_alt; /* HSNAP2 of the last full-screen frame left */
+    unsigned char *last_alt; /* HSNAP3 of the last full-screen frame left */
     size_t last_alt_len;
     uint64_t next_gen;
     struct pending_msg {
@@ -790,7 +790,7 @@ static void handle_signal(struct broker *b, struct control_client *c, const char
 static bool screen_matches(struct broker *b, struct wait_request *w) {
     struct backmux_snapshot snap;
     if (backmux_screen_snapshot(b->screen, &snap) != 0) return false;
-    size_t cap = (size_t)snap.rows * ((size_t)snap.cols * 4 * BACKMUX_CELL_CHARS + 1) + 1;
+    size_t cap = (size_t)snap.rows * ((size_t)snap.cols * BACKMUX_CELL_UTF8 + 1) + 1;
     char *text = malloc(cap);
     bool hit = false;
     if (text) {
@@ -1874,7 +1874,7 @@ void backmux_run_console_broker(int parent_pipe,
     /* Report the target PID before closing the launch handshake. */
     b.program_pid = b.target;
     b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output,
-                               options ? options->keyframe_seconds : 1);
+                               options ? options->recording : (struct backmux_recording_settings){0});
     if (target_pid_fd >= 0) {
         if (backmux_write_all(target_pid_fd, &b.target, sizeof(b.target)) != 0) {
             broker_fail_errno(&b, errno);

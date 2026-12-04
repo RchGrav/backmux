@@ -10,10 +10,15 @@
  *
  * A snapshot is plain data: grid size, cursor, terminal modes, and one cell
  * per column with its characters, resolved 24-bit colors, and attributes. It
- * serializes to a small self-describing binary blob ("HSNAP2") that travels
+ * serializes to a small self-describing binary blob ("HSNAP3") that travels
  * over the console socket and is written beside the log when the process ends. */
 
-#define BACKMUX_CELL_CHARS 3 /* base character plus up to two combining marks */
+/* The most characters a cell holds: its base character and up to 30 marks
+ * after it (combining marks, variation selectors, joiners), as many as the
+ * Unicode Stream-Safe Text Format (UAX #15) allows in a row. Further marks
+ * are dropped. A cell's text in UTF-8 takes at most BACKMUX_CELL_UTF8 bytes. */
+#define BACKMUX_CELL_MAX_CHARS 31
+#define BACKMUX_CELL_UTF8 (4 * BACKMUX_CELL_MAX_CHARS)
 
 #define BACKMUX_ATTR_BOLD 0x01u
 #define BACKMUX_ATTR_ITALIC 0x02u
@@ -35,13 +40,28 @@
 #define BACKMUX_CELL_WRAPPED 0x10u
 
 struct backmux_cell {
-    uint32_t ch[BACKMUX_CELL_CHARS]; /* ch[0] == 0: blank */
+    uint32_t ch;                  /* the base character; 0: blank */
+    uint32_t marks;               /* the characters after it: 0, or an id for backmux_marks() */
     uint8_t width;                /* 1, 2 (wide), or 0 (right half of a wide char) */
     uint8_t attrs;                /* BACKMUX_ATTR_* */
     uint8_t flags;                /* BACKMUX_CELL_* */
     uint8_t fg[3], bg[3];         /* resolved RGB, reverse NOT applied */
     uint8_t fg_idx, bg_idx;       /* palette index, with BACKMUX_CELL_*_INDEXED */
 };
+
+/* The characters a cell holds after its base character, ended by 0; none
+ * for 0. A process stores each distinct sequence once, in a side table
+ * (src/screen/marks.c), so a cell without marks carries no room for them.
+ * The table keeps about four million characters of distinct sequences;
+ * past that, new sequences are dropped. */
+const uint32_t *backmux_marks(uint32_t id);
+/* The id of n characters (n may be 0), the same id for the same characters. */
+uint32_t backmux_marks_of(const uint32_t *chars, size_t n);
+/* The id of `id`'s characters with `cp` after them: how a mark joins a cell. */
+uint32_t backmux_marks_add(uint32_t id, uint32_t cp);
+/* A cell's characters in UTF-8, base first, into `buf` of BACKMUX_CELL_UTF8
+ * bytes; returns how many bytes. A blank cell writes none. */
+size_t backmux_cell_utf8(const struct backmux_cell *c, char *buf);
 
 enum backmux_mouse_mode { BACKMUX_MOUSE_NONE = 0, BACKMUX_MOUSE_CLICK, BACKMUX_MOUSE_DRAG, BACKMUX_MOUSE_MOVE };
 
@@ -144,7 +164,7 @@ int backmux_char_width(uint32_t cp);
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out);
 void backmux_snapshot_free(struct backmux_snapshot *snap);
 
-/* HSNAP2 encoding. serialize allocates *out (free()); parse fills snap and
+/* HSNAP3 encoding (src/screen/snapshot_format.c). serialize allocates *out (free()); parse fills snap and
  * returns -1 (errno EINVAL) on a malformed or truncated blob. */
 int backmux_snapshot_serialize(const struct backmux_snapshot *snap, unsigned char **out, size_t *out_len);
 int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_snapshot *snap);

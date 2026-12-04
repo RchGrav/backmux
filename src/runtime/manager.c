@@ -127,7 +127,11 @@ static int change_home(const struct backmux_store *store, const char *id, const 
     return rc == 0 ? 0 : 1;
 }
 
-static int relaunch(const struct backmux_invocation *inv, const struct backmux_store *store, const char *id, const char *source) {
+/* relaunch: the process again under its ID, in its own folder (layout
+ * restore). launch (the Record Manager): in the caller's folder unless the
+ * record pins one, and with multi=on a new process from the launch recipe. */
+static int relaunch(const struct backmux_invocation *inv, const struct backmux_store *store, const char *id, const char *source,
+                    bool launch) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], home[BACKMUX_PATH_MAX] = "";
     if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return backmux_report_not_found(id);
@@ -143,7 +147,9 @@ static int relaunch(const struct backmux_invocation *inv, const struct backmux_s
             backmux_free_run_record(&origin);
         }
     }
-    int rc = backmux_start_retained_home(inv, store, &r, home[0] ? home : getenv("HOME"));
+    const char *use = home[0] ? home : getenv("HOME");
+    int rc = launch && r.recipe.allow_multi ? backmux_launch_copy(inv, store, &r, use)
+                                            : backmux_start_retained_home(inv, store, &r, use, launch);
     backmux_free_run_record(&r);
     return rc;
 }
@@ -175,7 +181,7 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
                          ? target_id : argc > 1 ? argv[1] : NULL;
     int rc = target ? find_session(items, count, target, &selection) : usage();
     struct backmux_session_item source;
-    if (!rc && argc == 3 && !strcmp(argv[0], "relaunch")) {
+    if (!rc && argc == 3 && (!strcmp(argv[0], "relaunch") || !strcmp(argv[0], "launch"))) {
         const char *origin = backmux_place_to_id(store, argv[2], source_id, sizeof(source_id), name, sizeof(name)) == 0
                              ? source_id : argv[2];
         rc = find_session(items, count, origin, &source);
@@ -197,8 +203,8 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
         return change_protection(store, selection.id, argv[2], false, !strcmp(verb, "protect"));
     if (argc == 2 && !strcmp(verb, "unsave")) return change_protection(store, selection.id, NULL, true, false);
     if (argc == 2 && !strcmp(verb, "save")) return backmux_cmd_save_action(inv, user_store, system, scoped_id);
-    if ((argc == 2 || argc == 3) && !strcmp(verb, "relaunch"))
-        return relaunch(inv, store, selection.id, argc == 3 ? source.id : getenv("BACKMUX_ID"));
+    if ((argc == 2 || argc == 3) && (!strcmp(verb, "relaunch") || !strcmp(verb, "launch")))
+        return relaunch(inv, store, selection.id, argc == 3 ? source.id : getenv("BACKMUX_ID"), !strcmp(verb, "launch"));
     if (argc == 3 && !strcmp(verb, "unset") && !strcmp(argv[2], "home"))
         return change_home(store, selection.id, NULL);
     if (argc == 3 && !strcmp(verb, "set") && !strncmp(argv[2], "home=", 5))

@@ -1,5 +1,5 @@
 /* Unit tests for the screen layer (src/screen): the headless terminal, input
- * encoding by mode, HSNAP2 round trips, and repaint fidelity. */
+ * encoding by mode, HSNAP3 round trips, and repaint fidelity. */
 #include "backmux/config.h"
 #include "backmux/screen.h"
 #include "../src/console/overlay.h"
@@ -48,7 +48,7 @@ static void test_text_and_cursor(void) {
     CHECK(backmux_screen_snapshot(s, &snap) == 0, "snapshot");
     CHECK(snap.cursor_row == 1 && snap.cursor_col == 12, "cursor %u,%u", snap.cursor_row, snap.cursor_col);
     const struct backmux_cell *r = &snap.cells[1 * 20 + 0];
-    CHECK(r->ch[0] == 'r' && (r->attrs & BACKMUX_ATTR_BOLD) && !(r->flags & BACKMUX_CELL_FG_DEFAULT), "red cell attrs");
+    CHECK(r->ch == 'r' && (r->attrs & BACKMUX_ATTR_BOLD) && !(r->flags & BACKMUX_CELL_FG_DEFAULT), "red cell attrs");
     CHECK(r->fg[0] > 150 && r->fg[1] < 100, "red fg %u,%u,%u", r->fg[0], r->fg[1], r->fg[2]);
     CHECK(snap.cells[1 * 20 + 9].width == 2 && snap.cells[1 * 20 + 10].width == 0, "wide char cells");
     backmux_snapshot_free(&snap);
@@ -167,7 +167,7 @@ static void test_roundtrip_and_repaint(void) {
     bool wire_same = true;
     for (size_t i = 0; i < 6u * 30u; i++) {
         const struct backmux_cell *x = &a.cells[i], *y = &b.cells[i];
-        if (memcmp(x->ch, y->ch, sizeof(x->ch)) || x->width != y->width || x->attrs != y->attrs ||
+        if (x->ch != y->ch || x->marks != y->marks || x->width != y->width || x->attrs != y->attrs ||
             x->flags != y->flags || memcmp(x->fg, y->fg, 3) || memcmp(x->bg, y->bg, 3) || x->fg_idx != y->fg_idx ||
             x->bg_idx != y->bg_idx)
             wire_same = false;
@@ -194,9 +194,9 @@ static void test_roundtrip_and_repaint(void) {
     bool same = true;
     for (size_t i = 0; i < 6u * 30u; i++) {
         const struct backmux_cell *x = &a.cells[i], *y = &c.cells[i];
-        if (x->ch[0] != y->ch[0] || x->attrs != y->attrs || memcmp(x->fg, y->fg, 3) || memcmp(x->bg, y->bg, 3)) {
+        if (x->ch != y->ch || x->attrs != y->attrs || memcmp(x->fg, y->fg, 3) || memcmp(x->bg, y->bg, 3)) {
             same = false;
-            fprintf(stderr, "  cell %zu differs: %u/%u attrs %u/%u\n", i, x->ch[0], y->ch[0], x->attrs, y->attrs);
+            fprintf(stderr, "  cell %zu differs: %u/%u attrs %u/%u\n", i, x->ch, y->ch, x->attrs, y->attrs);
             break;
         }
     }
@@ -239,9 +239,9 @@ static bool shows(struct backmux_screen *term, const struct backmux_snapshot *wa
     const uint8_t dflt = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
     for (size_t i = 0; same && i < (size_t)want->rows * want->cols; i++) {
         const struct backmux_cell *x = &want->cells[i], *y = &got.cells[i];
-        uint32_t xc = x->ch[0] ? x->ch[0] : ' ', yc = y->ch[0] ? y->ch[0] : ' ';
+        uint32_t xc = x->ch ? x->ch : ' ', yc = y->ch ? y->ch : ' ';
         if (x->width == 0 && y->width == 0) continue;
-        if (xc != yc || x->ch[1] != y->ch[1] || x->width != y->width || x->attrs != y->attrs ||
+        if (xc != yc || x->marks != y->marks || x->width != y->width || x->attrs != y->attrs ||
             (x->flags & dflt) != (y->flags & dflt) ||
             (!(x->flags & BACKMUX_CELL_FG_DEFAULT) && memcmp(x->fg, y->fg, 3)) ||
             (!(x->flags & BACKMUX_CELL_BG_DEFAULT) && memcmp(x->bg, y->bg, 3))) {

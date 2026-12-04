@@ -125,12 +125,12 @@ static const struct backmux_cell *cell_at(const struct backmux_snapshot *s, int 
 
 static void blank_cell(struct backmux_cell *cell) {
     memset(cell, 0, sizeof(*cell));
-    cell->ch[0] = ' ', cell->width = 1, cell->flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
+    cell->ch = ' ', cell->width = 1, cell->flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
 }
 
 static void edge_cell(struct backmux_cell *cell, uint32_t line) {
     blank_cell(cell);
-    cell->ch[0] = line;
+    cell->ch = line;
 }
 
 /* Zoom at e (0 to 1) of the way: the pane's rectangle between its place
@@ -299,7 +299,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
                 if (br < 0 || br >= rows || bc < 0 || bc >= cols) continue;
                 struct backmux_cell *blank = &frame.cells[(size_t)br * cols + (size_t)bc];
                 memset(blank, 0, sizeof(*blank));
-                blank->ch[0] = ' ', blank->width = 1, blank->flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
+                blank->ch = ' ', blank->width = 1, blank->flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
             }
         for (int rr = 0; rr < h; rr++)
             for (int cc = 0; cc < w; cc++) {
@@ -327,7 +327,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
             bool cut = row[c].width == 2 && (c + 1 >= cols || row[c + 1].width != 0);
             if (orphan || cut) {
                 memset(&row[c], 0, sizeof(row[c]));
-                row[c].ch[0] = ' ';
+                row[c].ch = ' ';
                 row[c].width = 1;
                 row[c].flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
             }

@@ -129,7 +129,7 @@ void mux_draw_help(struct mux *m) {
         if (left.key_width > left.width / 2) left.key_width = left.width / 2;
     }
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, last = y + h - 3;
-    mux_draw_frame(m, y, x, h, w, title, "any key closes");
+    mux_draw_frame(m, y, x, h, w, title, "any key or click closes");
     draw_help_lines(m, l, split, y + 2, x + 2, left.width, left.key_width, last);
     if (split < n) draw_help_lines(m, l + split, n - split, y + 2, x + left.width + 4, right.width, right.key_width, last);
 }

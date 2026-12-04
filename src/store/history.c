@@ -3,10 +3,10 @@
 #include "backmux/store.h"
 #include "store_internal.h"
 
-bool backmux_process_protected(const struct backmux_run_record *r) {
+bool backmux_process_keep_running(const struct backmux_run_record *r) {
     if (r->has_protected) return r->protected;
     bool brokered = r->has_console || r->recipe.mode_tty || (r->recipe.mode_interactive && !r->has_started_at);
-    return r->saved || !brokered;
+    return !brokered;
 }
 
 static int history_path(const struct backmux_store *store, const char *id, char *path, size_t size) {

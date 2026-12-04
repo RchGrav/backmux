@@ -452,54 +452,8 @@ print_timeout_diagnostics() {
   } >&2
 }
 
-run_test() {
-  local desc="$1" fn="$2" rc="" pid deadline
-  # BACKMUX_TEST_ONLY=<regex>: run only tests whose function or description match.
-  if [ -n "${BACKMUX_TEST_ONLY:-}" ] && ! [[ "$fn $desc" =~ $BACKMUX_TEST_ONLY ]]; then return 0; fi
-  echo "RUN: $desc"
-  new_env || { fail "$desc"; return; }
-  export HOME TEST_ROOT BACKMUX_TEST_BIN BACKMUX_TEST_REAL_BIN BACKMUX_TEST_SYSTEM_STATE_DIR ROOT_HOME ACTOR_HOME
-  export TEST_USER TEST_UID TEST_GID USER_ACTOR_NEEDS_SUDO ROOT_ACTOR_AVAILABLE SUDO_BIN
-  export BACKMUX_ACTOR_HOME BACKMUX_ACTOR_USER BACKMUX_ACTOR_SUDO_BIN BACKMUX_USER_ACTOR_NEEDS_SUDO
-  # Help is for its reader (runtime/help_reader.c); the suite reads the
-  # person's pages whoever runs it, an agent included. Reader tests set it.
-  export BACKMUX_TEST_HELP_READER=person
-  set +e
-  ( set -Eeuo pipefail; "$fn" ) &
-  pid=$!
-  deadline=$((SECONDS + BACKMUX_TEST_TIMEOUT))
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      print_timeout_diagnostics "$desc" "$fn"
-      terminate_pid_tree "$pid" TERM
-      sleep 0.5
-      terminate_pid_tree "$pid" KILL
-      wait "$pid" 2>/dev/null || true
-      rc=124
-      break
-    fi
-    sleep 0.1
-  done
-  if [ -z "$rc" ]; then
-    wait "$pid"
-    rc=$?
-  fi
-  set -e
-  if [ "$rc" -eq 0 ]; then
-    pass "$desc"
-  elif [ "$rc" -eq 78 ]; then
-    skip_note "$desc"
-  elif [ "$rc" -eq 77 ]; then
-    if [ "${BACKMUX_REQUIRE_ROOT_TESTS:-0}" -eq 1 ]; then
-      fail "$desc (skipped, but BACKMUX_REQUIRE_ROOT_TESTS=1)"
-    else
-      skip_note "$desc"
-    fi
-  else
-    fail "$desc"
-  fi
-  cleanup_env
-}
+# shellcheck source=tests/lib_runner.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib_runner.sh"
 
 setup_suite_actors
 require_tools
@@ -1023,7 +977,7 @@ test_persistent_stale_records() {
   record_exists "$id" "$store" && log_exists "$id" "$store" || return 1
   # purge lost removes the lost one, and says so
   BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" purge lost >/dev/null 2>"$TEST_ROOT/purge-lost2.err" || return 1
-  grep -q 'Removed 1 lost, unprotected process\.' "$TEST_ROOT/purge-lost2.err" || { cat "$TEST_ROOT/purge-lost2.err" >&2; return 1; }
+  grep -q 'Removed 1 lost, unsaved process\.' "$TEST_ROOT/purge-lost2.err" || { cat "$TEST_ROOT/purge-lost2.err" >&2; return 1; }
   ! record_exists "$id" "$store" || { echo "purge lost left the lost process" >&2; return 1; }
 }
 
@@ -1712,7 +1666,7 @@ test_failed_record_unlink_is_no_removal() {
   [ "$rc" -ne 0 ] && grep -q 'cannot delete stuck: its record could not be removed' "$TEST_ROOT/ul.err" &&
     ! grep -q '^Removed' "$TEST_ROOT/ul.err" || { echo "delete: rc=$rc" >&2; cat "$TEST_ROOT/ul.err" >&2; return 1; }
   rc=0; BACKMUX_TEST_UNLINK_FAILS=1 "$BACKMUX_TEST_BIN" purge 2>"$TEST_ROOT/ul.err" || rc=$?
-  [ "$rc" -ne 0 ] && grep -qx 'Removed 0 ended, unprotected processes.' "$TEST_ROOT/ul.err" &&
+  [ "$rc" -ne 0 ] && grep -qx 'Removed 0 ended, unsaved processes.' "$TEST_ROOT/ul.err" &&
     grep -q 'could not be removed' "$TEST_ROOT/ul.err" || { echo "purge: rc=$rc" >&2; cat "$TEST_ROOT/ul.err" >&2; return 1; }
   out_has ' stuck$' "$BACKMUX_TEST_BIN" list all || { echo "a refused unlink lost the record" >&2; return 1; }
   "$BACKMUX_TEST_BIN" delete stuck 2>/dev/null || return 1
@@ -2757,7 +2711,7 @@ test_concurrent_purges_count_once() {
   for i in 1 2 3 4; do "$BACKMUX_TEST_BIN" purge >"$TEST_ROOT/purge$i.out" 2>&1 & done
   wait
   # each says how many it cleaned up, in one line; together, every one once
-  total=$(cat "$TEST_ROOT"/purge[1-4].out | sed -n 's/^Removed \([0-9]*\) ended, unprotected process.*/\1/p' | awk '{s+=$1} END {print s+0}')
+  total=$(cat "$TEST_ROOT"/purge[1-4].out | sed -n 's/^Removed \([0-9]*\) ended, unsaved process.*/\1/p' | awk '{s+=$1} END {print s+0}')
   [ "$total" -eq 12 ] || { echo "purges reported $total removals of 12" >&2; cat "$TEST_ROOT"/purge[1-4].out >&2; return 1; }
 }
 
@@ -6021,8 +5975,8 @@ test_attach_list_only_living() {
   start_term term host || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' alive  *terminal ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as a terminal" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' corpse  *ended ' "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is not listed as ended" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' alive  *Running ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as running" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' corpse  *Ended ' "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is not listed as ended" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" end alive host term >/dev/null 2>&1 || true
 }
@@ -6520,9 +6474,9 @@ test_shell_is_a_call() {
 # A process's settings: working is the working directory used by recall
 # (unset: where recall is run); program and args change what the next recall
 # runs; name renames at once; info shows it all; program and name cannot be
-# unset. delete rejects a confirmed running process; purge all ends unsaved
-# processes that have a console, leaves a running server, and removes
-# eligible records without prompting.
+# unset. delete rejects a confirmed running process; purge all ends processes
+# that have a console, saved or not, keeps saved records, leaves a running
+# server, and removes eligible records without prompting.
 test_settings_recall_delete_purge_all() {
   local rc a b
   # Physical paths: the working directory is recorded as getcwd() sees it (on
@@ -6556,18 +6510,17 @@ test_settings_recall_delete_purge_all() {
   [ "$rc" -eq 1 ] && grep -q 'run backmux end live1 before deleting it$' "$TEST_ROOT/del.err" || { cat "$TEST_ROOT/del.err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" delete job2 2>/dev/null || return 1
   ! out_has ' job2$' "$BACKMUX_TEST_BIN" list all || { echo "delete left the process" >&2; return 1; }
-  # purge all ends what has a console, leaves a running server (live1) alone,
-  # and reports the processes it stopped, removed and left.
+  # purge all ends what has a console (a saved terminal too, keeping its
+  # record), leaves running servers (live1, saved kept) alone, and says so.
   "$BACKMUX_TEST_BIN" server --name kept -- sleep 60 >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" save kept 2>/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name term1 -- sleep 60 >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" save kept 2>/dev/null && "$BACKMUX_TEST_BIN" save term1 2>/dev/null || return 1
   "$BACKMUX_TEST_BIN" -di --name pipe1 -- sleep 60 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" purge all </dev/null 2>"$TEST_ROOT/pa.err" || { cat "$TEST_ROOT/pa.err" >&2; return 1; }
-  grep -qx 'Stopped 2 processes. Removed 2 unprotected processes.' "$TEST_ROOT/pa.err" || { cat "$TEST_ROOT/pa.err" >&2; return 1; }
-  grep -qx 'Kept 2 protected processes.' "$TEST_ROOT/pa.err" || { cat "$TEST_ROOT/pa.err" >&2; return 1; }
-  ! out_has ' (term1|pipe1)$' "$BACKMUX_TEST_BIN" list all || { echo "purge all left a process that has a console" >&2; return 1; }
-  out_has 'Running .* live1$' "$BACKMUX_TEST_BIN" list || { echo "purge all took a running server" >&2; return 1; }
-  out_has 'Running .* kept$' "$BACKMUX_TEST_BIN" list || { echo "purge all took a saved process" >&2; return 1; }
+  grep -qx 'Stopped 2 processes. Removed 1 unsaved process.' "$TEST_ROOT/pa.err" || { cat "$TEST_ROOT/pa.err" >&2; return 1; }
+  grep -qx 'Left 2 processes running: Keep Running is on.' "$TEST_ROOT/pa.err" && grep -qx 'Kept 1 saved process.' "$TEST_ROOT/pa.err" || { cat "$TEST_ROOT/pa.err" >&2; return 1; }
+  ! out_has ' pipe1$' "$BACKMUX_TEST_BIN" list all && out_has 'Exited .* term1$' "$BACKMUX_TEST_BIN" list all || { echo "purge all did not end both, or removed the saved record" >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
+  out_has 'Running .* live1$' "$BACKMUX_TEST_BIN" list && out_has 'Running .* kept$' "$BACKMUX_TEST_BIN" list || { echo "purge all ended a running server" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end live1 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" manager unprotect live1 session || return 1
   "$BACKMUX_TEST_BIN" purge all </dev/null 2>/dev/null || return 1
@@ -6610,8 +6563,8 @@ test_verbs_and_docker_spellings() {
 }
 
 # backmux -it is docker run -it: when the program ends, backmux exits as it did, and
-# what it printed is still there to read - also when it is over before the
-# attach gets to it (that used to be an error, with the output lost).
+# inline, what it printed stays where it wrote it - also when it is over before
+# the attach gets to it (shown from the log; that used to be an error).
 test_tty_foreground_exit_status_and_last_screen() {
   local rc
   cat > "$TEST_ROOT/it-rc.sh" <<EOF
@@ -6629,7 +6582,7 @@ EOF
   grep -q '^IT_SLOW_RC=4$' "$TEST_ROOT/it-rc.out" || { echo "-it did not exit as its command did" >&2; cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
   grep -q '^IT_TRUE_RC=0$' "$TEST_ROOT/it-rc.out" || { cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
   grep -q '^inner-quick$' "$TEST_ROOT/it-rc.out" || { echo "a fast -it command's output was lost" >&2; cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
-  grep -q '^inner-slow$' "$TEST_ROOT/it-rc.out" || { echo "an -it command's last screen was not left on the terminal" >&2; cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
+  grep -q '^inner-slow$' "$TEST_ROOT/it-rc.out" || { echo "an inline -it command's output did not stay on the terminal" >&2; cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
   if grep -q 'no such file\|No such file\|error' "$TEST_ROOT/it-rc.out"; then cat "$TEST_ROOT/it-rc.out" >&2; return 1; fi
   # with no terminal to attach, the output is the log's and the status still the command's
   rc=0
@@ -6638,10 +6591,10 @@ EOF
   grep -q 'piped-quick' "$TEST_ROOT/it-pipe.out" || { echo "-it without a terminal lost the output" >&2; cat "$TEST_ROOT/it-pipe.err" >&2; return 1; }
 }
 
-# However an attach ends, what the program last showed stays on the terminal
-# and backmux says which ending it was: the process ended while attached, or had
-# ended already, or closed its terminal and runs on (its client is then let
-# go at once, not left on a dead screen until the program exits).
+# However an attach ends, the screen from before it returns with no last screen
+# printed on it, and backmux says which ending it was: the process ended while
+# attached, or had ended already, or closed its terminal and runs on (its client
+# is then let go at once, not left on a dead screen until the program exits).
 test_attach_endings_leave_the_last_screen() {
   cat > "$TEST_ROOT/endings.sh" <<EOF
 #!/bin/sh
@@ -6655,7 +6608,7 @@ EOF
   "$BACKMUX_TEST_BIN" -dt --size 110 20 --name endterm -- "$TEST_ROOT/endings.sh" </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait endterm --match ENDINGS_DONE --timeout 30000 || { "$BACKMUX_TEST_BIN" peek endterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" peek endterm > "$TEST_ROOT/endings.out" || return 1
-  grep -q '^bg-last-words$' "$TEST_ROOT/endings.out" || { echo "the last screen of a process that ended while attached was lost" >&2; cat "$TEST_ROOT/endings.out" >&2; return 1; }
+  if grep -q '^bg-last-words$' "$TEST_ROOT/endings.out"; then echo "the last screen of a process that ended while attached was printed" >&2; cat "$TEST_ROOT/endings.out" >&2; return 1; fi
   # it ended while attached: attach exits 8, as wait does for an ended process
   grep -q '^ATTACH_RC=8$' "$TEST_ROOT/endings.out" || { cat "$TEST_ROOT/endings.out" >&2; return 1; }
   grep -q '^AGAIN_RC=8$' "$TEST_ROOT/endings.out" || { cat "$TEST_ROOT/endings.out" >&2; return 1; }
@@ -6673,7 +6626,7 @@ EOF
   "$BACKMUX_TEST_BIN" -dt --size 110 12 --name closeterm -- "$TEST_ROOT/closing.sh" </dev/null >/dev/null || return 1
   # well before the program's own 60 s are up
   "$BACKMUX_TEST_BIN" wait closeterm --match 'CLOSER_RC=0' --timeout 15000 || { echo "an attach to a program that closed its terminal was not let go" >&2; "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
-  out_has '^before-closing$' "$BACKMUX_TEST_BIN" peek closeterm || { echo "its last screen was lost" >&2; "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
+  out_has '^before-closing$' "$BACKMUX_TEST_BIN" peek closeterm || { echo "its inline output was lost" >&2; "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
   out_has 'closer is still running but its console is unavailable' "$BACKMUX_TEST_BIN" peek closeterm || { "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
   out_has ' closer$' "$BACKMUX_TEST_BIN" list -l || { echo "the program did not run on" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill closer >/dev/null 2>&1 || true
@@ -6960,6 +6913,14 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_viewer.sh"
 # shellcheck source=tests/test_record.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_record.sh"
+# shellcheck source=tests/test_record_cells.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_record_cells.sh"
+# shellcheck source=tests/test_record_rate.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_record_rate.sh"
+# shellcheck source=tests/test_launch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_launch.sh"
+# shellcheck source=tests/test_manager_grid.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_manager_grid.sh"
 
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
@@ -7055,7 +7016,7 @@ run_test "exec uses an existing childless shell and returns output and status" t
 run_test "rm follows docker rm's contract" test_rm_docker_contract
 run_test "rm resolves as docker rm: exact ID, exact name, unique ID prefix" test_rm_docker_resolution
 run_test "a refused record unlink is no removal: rm, delete, purge" test_failed_record_unlink_is_no_removal
-run_test "rename of a saved process keeps purge protection" test_rename_of_saved_call_keeps_protection
+run_test "rename of a saved process keeps it saved through purge" test_rename_of_saved_call_keeps_protection
 run_test "rename preserves cleared protection and is silent" test_rename_keeps_an_unsaved_call_unsaved
 run_test "redial honors a recorded foreground recipe (and -d overrides)" test_redial_honors_recorded_foreground_mode
 run_test "redial honors a recorded detached recipe" test_redial_honors_recorded_detached_mode
@@ -7187,19 +7148,24 @@ run_test "the log viewer: type to filter, Space excludes lines like the selected
 run_test "the log viewer: help for its mode; numbers and times come from the index, none shown without one" test_viewer_help_and_index
 run_test "the log viewer: follows a growing log, leaves and returns to the tail, says how the process ended" test_viewer_follows_a_growing_log
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
-run_test "backmux shell: a cleared screen of its own, chat up, the bar, f, Esc, the keys framed" test_shell_is_the_persons_screen
+run_test "backmux shell: a cleared screen of its own, chat up, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch
 run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_key_commands_and_cancel
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
 run_test "backmux shell is a process: no chat, messages behind the header, never headless" test_shell_is_a_call
 run_test "settings: working, program, args, name; recall, delete, purge all" test_settings_recall_delete_purge_all
-run_test "purge all ends a board of shells at once" test_purge_all_waits_once
+run_test "purge all ends a board of shells at once, and finishes when run inside one" test_purge_all_waits_once
 run_test "a terminal is recorded from its start: each moment reads back" test_terminal_is_recorded
 run_test "a recording holds a resize and a full-screen program" test_recording_resize_and_full_screen
+run_test "a wide glyph with one half overwritten records as empty; later moments rebuild" test_recording_overwritten_wide_glyph
+run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
+run_test "the recorder records at most 32 screens a second, or 16 with recording-rate 16" test_recording_rate
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
+run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
+run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
@@ -7213,7 +7179,7 @@ run_test "end on several asks all before it waits: three that ignore it take 5 s
 run_test "the Record Manager: a click selects an entry, a second click attaches it" test_manager_click_selects_and_attaches
 run_test "the verbs say how it runs; run and start are Docker's spellings" test_verbs_and_docker_spellings
 run_test "backmux -it exits as its command did and leaves its last screen" test_tty_foreground_exit_status_and_last_screen
-run_test "however an attach ends, the last screen stays and backmux says how" test_attach_endings_leave_the_last_screen
+run_test "however an attach ends, the earlier screen returns and backmux says how" test_attach_endings_leave_the_last_screen
 run_test "a mistyped command line is a usage error and acts on nothing" test_cli_mistakes_are_usage_errors
 run_test "help stays concise, matches its source, and exposes the full reference" test_help_pages_fit_and_say_it
 run_test "help is for its reader: an agent gets its tasks, by name, nothing else" test_help_for_its_reader
@@ -7263,6 +7229,7 @@ run_test "FIFO console: root drives a user's process; others get nothing" test_f
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
 run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame
 
+finish_tests
 echo "----------------------------------------------------------------"
 echo "summary: $PASSES passed, $FAILS failed, $SKIPS skipped"
 if [ "$SKIPS" -ne 0 ]; then

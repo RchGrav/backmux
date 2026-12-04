@@ -358,152 +358,6 @@ void backmux_snapshot_free(struct backmux_snapshot *snap) {
     snap->cells = NULL;
 }
 
-/* ---- HSNAP2 wire format (little-endian) ----------------------------------
- *   "HSNAP2\0\0" | u16 rows cols cursor_row cursor_col | u8 mode_bits mouse
- *   | u64 output_seq | u32 idle_ms | u8 meta_bits | i32 exit_code
- *   | u16 mouse_row mouse_col | u16 title_len, title | cells:
- *   rows*cols x (u32 ch[3] | u8 width attrs flags | u8 fg[3] bg[3]
- *   | u8 fg_idx bg_idx)
- * HSNAP1, still read, has no index bytes and only the default-color flags:
- * a screen repainted from it has the screen's own RGB for palette colors,
- * not the colors of the terminal it is painted on. */
-
-#define SNAP_MAGIC "HSNAP2\0\0"
-#define SNAP_MAGIC_1 "HSNAP1\0\0"
-#define SNAP_MAGIC_LEN 8
-#define SNAP_CELL_BYTES_1 (4 * BACKMUX_CELL_CHARS + 3 + 6)
-#define SNAP_CELL_BYTES (SNAP_CELL_BYTES_1 + 2)
-
-struct wbuf {
-    unsigned char *p;
-    size_t len;
-};
-
-static void put8(struct wbuf *w, uint8_t v) { w->p[w->len++] = v; }
-static void put16(struct wbuf *w, uint16_t v) { put8(w, (uint8_t)v); put8(w, (uint8_t)(v >> 8)); }
-static void put32(struct wbuf *w, uint32_t v) { put16(w, (uint16_t)v); put16(w, (uint16_t)(v >> 16)); }
-static void put64(struct wbuf *w, uint64_t v) { put32(w, (uint32_t)v); put32(w, (uint32_t)(v >> 32)); }
-
-int backmux_snapshot_serialize(const struct backmux_snapshot *snap, unsigned char **out, size_t *out_len) {
-    size_t ncells = (size_t)snap->rows * snap->cols;
-    size_t title_len = strnlen(snap->title, sizeof(snap->title) - 1);
-    size_t cap = SNAP_MAGIC_LEN + 8 + 2 + 8 + 4 + 1 + 4 + 4 + 2 + title_len + ncells * SNAP_CELL_BYTES;
-    struct wbuf w = {malloc(cap), 0};
-    if (!w.p) return -1;
-    memcpy(w.p, SNAP_MAGIC, SNAP_MAGIC_LEN);
-    w.len = SNAP_MAGIC_LEN;
-    put16(&w, snap->rows);
-    put16(&w, snap->cols);
-    put16(&w, snap->cursor_row);
-    put16(&w, snap->cursor_col);
-    const struct backmux_screen_modes *m = &snap->modes;
-    put8(&w, (uint8_t)(m->cursor_visible | m->alt_screen << 1 | m->app_cursor_keys << 2 |
-                       m->app_keypad << 3 | m->bracketed_paste << 4 | m->focus_report << 5 |
-                       m->mouse_sgr << 6));
-    put8(&w, m->mouse);
-    const struct backmux_screen_meta *mt = &snap->meta;
-    put64(&w, mt->output_seq);
-    put32(&w, mt->idle_ms);
-    put8(&w, (uint8_t)(mt->running | mt->has_exit_code << 1 | mt->has_mouse << 2 | mt->size_by_agent << 3));
-    put32(&w, (uint32_t)mt->exit_code);
-    put16(&w, mt->mouse_row);
-    put16(&w, mt->mouse_col);
-    put16(&w, (uint16_t)title_len);
-    memcpy(w.p + w.len, snap->title, title_len);
-    w.len += title_len;
-    for (size_t i = 0; i < ncells; i++) {
-        const struct backmux_cell *c = &snap->cells[i];
-        for (int k = 0; k < BACKMUX_CELL_CHARS; k++) put32(&w, c->ch[k]);
-        put8(&w, c->width);
-        put8(&w, c->attrs);
-        put8(&w, c->flags);
-        for (int k = 0; k < 3; k++) put8(&w, c->fg[k]);
-        for (int k = 0; k < 3; k++) put8(&w, c->bg[k]);
-        put8(&w, c->fg_idx);
-        put8(&w, c->bg_idx);
-    }
-    *out = w.p;
-    *out_len = w.len;
-    return 0;
-}
-
-struct rbuf {
-    const unsigned char *p;
-    size_t len, pos;
-    bool bad;
-};
-
-static uint8_t get8(struct rbuf *r) {
-    if (r->pos + 1 > r->len) { r->bad = true; return 0; }
-    return r->p[r->pos++];
-}
-static uint16_t get16(struct rbuf *r) { uint16_t lo = get8(r); return (uint16_t)(lo | (uint16_t)get8(r) << 8); }
-static uint32_t get32(struct rbuf *r) { uint32_t lo = get16(r); return lo | (uint32_t)get16(r) << 16; }
-static uint64_t get64(struct rbuf *r) { uint64_t lo = get32(r); return lo | (uint64_t)get32(r) << 32; }
-
-int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_snapshot *snap) {
-    memset(snap, 0, sizeof(*snap));
-    bool v1 = len >= SNAP_MAGIC_LEN && memcmp(buf, SNAP_MAGIC_1, SNAP_MAGIC_LEN) == 0;
-    if (len < SNAP_MAGIC_LEN || (!v1 && memcmp(buf, SNAP_MAGIC, SNAP_MAGIC_LEN) != 0)) {
-        errno = EINVAL;
-        return -1;
-    }
-    struct rbuf r = {buf, len, SNAP_MAGIC_LEN, false};
-    snap->rows = get16(&r);
-    snap->cols = get16(&r);
-    snap->cursor_row = get16(&r);
-    snap->cursor_col = get16(&r);
-    uint8_t mb = get8(&r);
-    snap->modes.cursor_visible = mb & 1;
-    snap->modes.alt_screen = mb >> 1 & 1;
-    snap->modes.app_cursor_keys = mb >> 2 & 1;
-    snap->modes.app_keypad = mb >> 3 & 1;
-    snap->modes.bracketed_paste = mb >> 4 & 1;
-    snap->modes.focus_report = mb >> 5 & 1;
-    snap->modes.mouse_sgr = mb >> 6 & 1;
-    snap->modes.mouse = get8(&r);
-    snap->meta.output_seq = get64(&r);
-    snap->meta.idle_ms = get32(&r);
-    uint8_t xb = get8(&r);
-    snap->meta.running = xb & 1;
-    snap->meta.has_exit_code = xb >> 1 & 1;
-    snap->meta.has_mouse = xb >> 2 & 1;
-    snap->meta.size_by_agent = xb >> 3 & 1;
-    snap->meta.exit_code = (int32_t)get32(&r);
-    snap->meta.mouse_row = get16(&r);
-    snap->meta.mouse_col = get16(&r);
-    uint16_t tl = get16(&r);
-    if (r.bad || r.pos + tl > len || tl >= sizeof(snap->title) || snap->rows == 0 || snap->cols == 0 ||
-        snap->rows > 1000 || snap->cols > 1000) {
-        errno = EINVAL;
-        return -1;
-    }
-    memcpy(snap->title, buf + r.pos, tl);
-    snap->title[tl] = '\0';
-    r.pos += tl;
-    size_t ncells = (size_t)snap->rows * snap->cols;
-    if (len - r.pos != ncells * (v1 ? SNAP_CELL_BYTES_1 : SNAP_CELL_BYTES)) {
-        errno = EINVAL;
-        return -1;
-    }
-    snap->cells = calloc(ncells, sizeof(*snap->cells));
-    if (!snap->cells) return -1;
-    for (size_t i = 0; i < ncells; i++) {
-        struct backmux_cell *c = &snap->cells[i];
-        for (int k = 0; k < BACKMUX_CELL_CHARS; k++) c->ch[k] = get32(&r);
-        c->width = get8(&r);
-        c->attrs = get8(&r);
-        c->flags = get8(&r);
-        for (int k = 0; k < 3; k++) c->fg[k] = get8(&r);
-        for (int k = 0; k < 3; k++) c->bg[k] = get8(&r);
-        if (v1) c->flags &= BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
-        else c->fg_idx = get8(&r), c->bg_idx = get8(&r);
-    }
-    if (snap->cursor_row >= snap->rows) snap->cursor_row = (uint16_t)(snap->rows - 1);
-    if (snap->cursor_col >= snap->cols) snap->cursor_col = (uint16_t)(snap->cols - 1);
-    return 0;
-}
-
 /* ---- text ---------------------------------------------------------------- */
 
 size_t backmux_utf8_encode(uint32_t cp, char *out, size_t n) {
@@ -540,24 +394,23 @@ void backmux_snapshot_row_text(const struct backmux_snapshot *snap, int row, cha
     for (int c = 0; c < snap->cols && row >= 0 && row < snap->rows; c++) {
         const struct backmux_cell *cell = &snap->cells[(size_t)row * snap->cols + c];
         if (cell->width == 0) continue;
-        if (cell->ch[0] == 0) {
+        if (cell->ch == 0) {
             if (len + 1 >= n) break;
             out[len++] = ' ';
             continue;
         }
-        for (int k = 0; k < BACKMUX_CELL_CHARS && cell->ch[k]; k++) {
-            size_t w = backmux_utf8_encode(cell->ch[k], out + len, n - 1 - len);
-            if (w == 0) goto done;
-            len += w;
-        }
-        if (cell->ch[0] != ' ') keep = len; /* explicit trailing spaces trim too */
+        char u[BACKMUX_CELL_UTF8];
+        size_t w = backmux_cell_utf8(cell, u);
+        if (len + w >= n) break;
+        memcpy(out + len, u, w);
+        len += w;
+        if (cell->ch != ' ') keep = len; /* explicit trailing spaces trim too */
     }
-done:
     out[keep] = '\0';
 }
 
 int backmux_snapshot_write_text(const struct backmux_snapshot *snap, FILE *f, bool ruler) {
-    size_t cap = (size_t)snap->cols * 4 * BACKMUX_CELL_CHARS + 1;
+    size_t cap = (size_t)snap->cols * BACKMUX_CELL_UTF8 + 1;
     char *line = malloc(cap);
     if (!line) return -1;
     int digits = snap->rows > 100 ? 3 : 2;
@@ -645,6 +498,13 @@ static int emit_pen(const struct backmux_cell *c, char **buf, size_t *len, size_
     return buf_append(buf, len, cap, sgr, (size_t)n < sizeof(sgr) ? (size_t)n : sizeof(sgr) - 1);
 }
 
+/* A cell's characters, or a space for a blank cell. */
+static int emit_text(const struct backmux_cell *c, char **buf, size_t *len, size_t *cap) {
+    char u[BACKMUX_CELL_UTF8];
+    size_t n = backmux_cell_utf8(c, u);
+    return n ? buf_append(buf, len, cap, u, n) : buf_append(buf, len, cap, " ", 1);
+}
+
 /* One row as it looked: its text with its colors and styles (palette
  * colors as palette indexes), trailing blanks dropped, then a reset - no
  * cursor movement, so it can be printed into a terminal's scrollback. */
@@ -654,7 +514,7 @@ int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char
     int end = snap->cols;
     while (end > 0) {
         const struct backmux_cell *c = &cells[end - 1];
-        bool blank = (c->ch[0] == 0 || c->ch[0] == ' ') && c->width != 0 && (c->flags & BACKMUX_CELL_BG_DEFAULT) &&
+        bool blank = (c->ch == 0 || c->ch == ' ') && c->width != 0 && (c->flags & BACKMUX_CELL_BG_DEFAULT) &&
                      !(c->attrs & (BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_UNDERLINE | BACKMUX_ATTR_STRIKE));
         if (!blank) break;
         end--;
@@ -667,15 +527,7 @@ int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char
             if (emit_pen(c, buf, len, cap) != 0) return -1;
             pen = c;
         }
-        if (c->ch[0] == 0) {
-            if (buf_append(buf, len, cap, " ", 1) != 0) return -1;
-            continue;
-        }
-        for (int k = 0; k < BACKMUX_CELL_CHARS && c->ch[k]; k++) {
-            char u[4];
-            size_t w = backmux_utf8_encode(c->ch[k], u, sizeof(u));
-            if (buf_append(buf, len, cap, u, w) != 0) return -1;
-        }
+        if (emit_text(c, buf, len, cap) != 0) return -1;
     }
     return buf_append(buf, len, cap, "\033[0m", 4);
 }
@@ -684,7 +536,7 @@ static int row_last_used(const struct backmux_snapshot *snap, int r) {
     int last = snap->cols - 1;
     while (last >= 0) {
         const struct backmux_cell *c = &snap->cells[(size_t)r * snap->cols + last];
-        if (c->ch[0] != 0 || c->width == 0 || c->attrs || (c->flags & BACKMUX_CELL_BG_DEFAULT) == 0) break;
+        if (c->ch != 0 || c->width == 0 || c->attrs || (c->flags & BACKMUX_CELL_BG_DEFAULT) == 0) break;
         last--;
     }
     return last;
@@ -695,7 +547,7 @@ static bool row_can_soft_wrap(const struct backmux_snapshot *snap, int r) {
     if (row_last_used(snap, r + 1) < 0) return false;
     for (int c = 0; c < snap->cols; c++) {
         const struct backmux_cell *cell = &snap->cells[(size_t)r * snap->cols + c];
-        if (cell->width != 1 || cell->ch[0] >= 0x80 || cell->ch[1] != 0) return false;
+        if (cell->width != 1 || cell->ch >= 0x80 || cell->marks != 0) return false;
     }
     return true;
 }
@@ -722,15 +574,7 @@ int backmux_snapshot_repaint(const struct backmux_snapshot *snap, char **buf, si
                 if (emit_pen(c, buf, len, cap) != 0) return -1;
                 pen = c;
             }
-            if (c->ch[0] == 0) {
-                if (buf_append(buf, len, cap, " ", 1) != 0) return -1;
-                continue;
-            }
-            for (int k = 0; k < BACKMUX_CELL_CHARS && c->ch[k]; k++) {
-                char u[4];
-                size_t w = backmux_utf8_encode(c->ch[k], u, sizeof(u));
-                if (buf_append(buf, len, cap, u, w) != 0) return -1;
-            }
+            if (emit_text(c, buf, len, cap) != 0) return -1;
         }
         if (pen && buf_append(buf, len, cap, "\033[0m", 4) != 0) return -1;
     }

@@ -34,7 +34,7 @@ sending either byte to the program.
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
 | New terminal | Ctrl-Space Enter | Start your shell in the active pane's directory, as the next pane (see Placement). |
 | Attach a pane | Ctrl-Space [ | Open the Record Manager at the first running terminal; Enter attaches the selected one as a pane. Ctrl-Space ] detaches a pane. |
-| Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process as a pane, relaunch an ended one, play a recording, export, set purge protection. |
+| Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process as a pane, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the screen into the slot: it is what `backmux shell` opens with next time. Nothing is named. |
 | Save under a name | Ctrl-Space S | Keep the screen as a named layout as well. |
 | Layouts | Ctrl-Space r, or Layout on the bar | Named layouts are rows of the Record Manager, after the records: Enter loads one, s saves the screen over it, d makes it the one `backmux shell` opens with, n saves the screen as a new layout. |
@@ -49,7 +49,7 @@ sending either byte to the program.
 | Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. |
-| Pane lock | Ctrl-Space \\ | Forward Alt-arrow shortcuts and Shift-PgUp to the active program instead of the workspace. Prefix commands remain available. |
+| Pane lock | Ctrl-Space \\ | With lock on, pass Alt-arrows, Ctrl-Alt-arrows, and Shift-PgUp to the pane's program. Prefix commands remain available. |
 | Sort (view) | Ctrl-Space a | Show panes by name, in the base's places. Again: the base's order. |
 | Spread (view) | Ctrl-Space w | Show panes over every window, as evenly as they go. Again: the base. |
 | Quadrants (view) | Ctrl-Space q | Show one pane per quarter, up to four per window. Toggle again to restore the base arrangement. |
@@ -64,33 +64,50 @@ their listed meanings.
 ## Playback and scrollback
 
 Open the **Record Manager** with Ctrl-Space r, a counter on the bar, or
-`backmux manager`. It lists every process record, log, and recording:
-running terminals first, then running processes without a terminal, then
-ended processes. Each row ends with the entry's state, or with its place
-when a pane here shows it. The details show the command, the working
-directory, the recorded runs, and purge protection. In the workspace, named
-layouts follow the records, each on a row marked `layout`.
+`backmux manager`. It shows a grid with a row for each process record, and
+for each log or recording with no process record: running processes first,
+then ended ones. In the workspace, named layouts follow, each with the state
+`Layout`. The columns are the name, the state (`Pane 11A` when a pane here
+shows the process, `Running`, `Ended`, or `No record`), and four cells:
+
+| Column | `[X]` means | Cleared |
+| --- | --- | --- |
+| Launch Recipe | The process is saved. Purge never removes a saved process record. | The next purge removes the record once the process has ended. |
+| Logs, Recordings | Kept. | The next purge removes the item once its process has ended. |
+| Keep Running | `purge all` leaves the running process running. Only a running process has this cell. | `purge all` ends the process. |
+
+A cell shows a dash when its row has no such item. A new process starts
+with every cell cleared, except Keep Running for a process without a
+console. A toggle deletes nothing. Under the grid, a line shows the
+selected row's command and working directory, and a second line shows what
+the cell under the cursor holds, or a message. The last line lists the keys
+for that cell.
 
 | Key | Operation |
 | --- | --- |
-| Up, Down | Select an entry. A click selects it; a click on the selected entry does what Enter does. |
-| Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: relaunch it, as `r` does. Entry with no process record: play its latest recorded run. |
-| `,` | Play the latest recorded run of any entry. |
-| `r` | Relaunch the process from its record. A terminal process is attached as a pane. |
-| `s`, `e`, `x` | Save or unsave the process, edit a launch setting, export. |
-| `p`, `l`, `t` | Toggle purge protection of the process record, the log, the recording. |
-| Esc, `q` | Close. |
+| Up, Down | Select a row. |
+| Left, Right | Select the name or a cell. |
+| Space | On the name: tag or untag the row. On a cell: toggle it. When the row is tagged, every tagged row where the item exists gets the same value. |
+| Shift-Up, Shift-Down | Tag the rows from the last row tagged to the cursor. |
+| Ctrl-A | Tag every row the filter shows; press again to untag them. |
+| `/` | Type a filter: the rows whose name holds the text. Enter keeps the filter, and Esc clears it. |
+| Click | Select a row and the cell under the pointer. A click on the selected name does what Enter does; a click on the selected cell toggles it. Ctrl-click tags or untags the row. |
+| Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row. |
+| `p` | Play the latest recorded run. `,` does the same. |
+| `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and name. A terminal process is attached as a pane. |
+| `e` | Edit the launch recipe in a form: Name, Program, Arguments, Working folder, Environment source, and Multiple instances. Up and Down (or Tab) move between fields, Ctrl-U clears one, Space switches Multiple instances, Enter saves, and Esc closes the form without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are split at spaces and tabs, as `backmux set NAME args=` splits them. Saving runs `backmux manager set` or `unset` for each field that changed. |
+| `x` | Export. |
+| Esc, `q` | Clear the filter; with no filter, close. |
 
 A viewer pane is a terminal process running `backmux attach` (a program on
 pipes: its input too) or `backmux logs --view -f` (a server), named
 `NAME-view` or `NAME-log`, started with `--rm` so it leaves no record once
 closed. Attaching a terminal that is attached in another terminal
 transfers its console here. `backmux manager` has no panes: there, Enter
-always plays the latest run, and `r` relaunches without attaching.
+always plays the latest run, and `r` launches without attaching, in the
+directory that `backmux manager` was run from.
 
-**Keep** protects an item from purge. **Purge allowed** lets purge remove
-it after the process ends. `backmux purge all` can also stop a running
-process with that label. Use `[` and `]` to switch runs in playback.
+Use `[` and `]` to switch runs in playback.
 Press `x` to export. Choose a file type with Up or Down, then press Enter.
 Type a filename or accept the suggestion with Enter. Use an absolute path
 to save outside the displayed folder.
@@ -143,13 +160,13 @@ release, or press `v`, extend with the arrow keys, and press `y` to copy.
 
 Drag across visible text in a live pane to copy it when the program is not
 using the mouse. If the program uses the mouse, hold `Alt` or `Shift` while
-dragging to copy within that pane. Backmux keeps the copy, sends an Operating
-System Command 52, `OSC 52`, request to your terminal, and writes to `pbcopy`,
-`wl-copy`, `xclip`, or `xsel` when available. Backmux also forwards `OSC 52`
+dragging to copy within that pane. Backmux sends the copy to the system
+clipboard: it sends an Operating System Command 52, `OSC 52`, request to your
+terminal, and writes to `pbcopy`, `wl-copy`, `xclip`, or `xsel` when
+available. Backmux keeps no copy of its own. It also forwards `OSC 52`
 clipboard writes emitted by programs inside a pane.
 
-Use your terminal's paste shortcut to paste from the system clipboard. Press
-`Ctrl-Space` `p` to paste the Backmux copy buffer into the active pane.
+Paste with your terminal's paste shortcut.
 
 ## Select and move panes
 
@@ -176,10 +193,10 @@ selecting. While the arrows select, the `?` button on the bar is lit.
 While they move the pane, Move on the bar is lit. With the bar hidden, the active pane's name bar shows NAVIGATE
 or MOVE instead. Arrows with Shift held go to the program.
 
-At the map's edge, or when the active pane is locked, Alt-arrows and
-Ctrl-Alt-arrows go to the program. The terminal must encode an Alt-arrow
-sequence recognized by Backmux; ordinary Escape-b/Escape-f word movement
-sequences are not pane navigation.
+When the active pane is locked, Alt-arrows and Ctrl-Alt-arrows go to its
+program. Alt-arrows also go to the program at the map's edge. The terminal
+must encode an Alt-arrow sequence recognized by Backmux. Backmux passes
+Escape-b and Escape-f to the program.
 
 The view's two dividers are in the middle of the screen: a pane's size
 follows from the places it holds in view. Drag a divider with the mouse to

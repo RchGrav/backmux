@@ -35,11 +35,16 @@ static void cell_to(const th_cell *c, struct backmux_cell *out) {
     memset(out, 0, sizeof(*out));
     out->width = c->role == TH_ROLE_CONTINUATION ? 0 : c->role == TH_ROLE_LEADING ? c->width : 1;
     if (c->role == TH_ROLE_LEADING) {
-        size_t at = 0;
-        for (int i = 0; i < BACKMUX_CELL_CHARS && at < c->utf8_len; i++) {
+        uint32_t chars[BACKMUX_CELL_MAX_CHARS];
+        size_t at = 0, n = 0;
+        while (n < BACKMUX_CELL_MAX_CHARS && at < c->utf8_len) {
             size_t used = 1;
-            out->ch[i] = utf8_take((const unsigned char *)c->utf8 + at, c->utf8_len - at, &used);
+            chars[n++] = utf8_take((const unsigned char *)c->utf8 + at, c->utf8_len - at, &used);
             at += used;
+        }
+        if (n > 0) {
+            out->ch = chars[0];
+            out->marks = backmux_marks_of(chars + 1, n - 1);
         }
     }
     uint32_t f = c->style.flags;

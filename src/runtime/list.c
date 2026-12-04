@@ -595,11 +595,11 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
      * the process is starting or running, not ended. */
     struct backmux_run_record cur;
     char cur_path[BACKMUX_PATH_MAX];
-    bool running_now = false, protected_now = false;
+    bool running_now = false, saved_now = false;
     bool purge = op && !strcmp(op, "purge");
     if (backmux_load_record_by_id(store->record_dir, id, &cur, cur_path, sizeof(cur_path)) == 0) {
         running_now = backmux_eval_state(&cur, boot ? boot : NULL) == STATE_RUNNING;
-        protected_now = backmux_process_protected(&cur);
+        saved_now = cur.saved;
         backmux_free_run_record(&cur);
     }
     if (running_now || backmux_existing_run_claimed(store, id)) {
@@ -608,7 +608,7 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
         backmux_free_run_record(&r);
         return 2;
     }
-    if (purge && protected_now) {
+    if (purge && saved_now) {
         backmux_store_unlock(lock_fd);
         backmux_free_run_record(&r);
         return 0;
@@ -708,10 +708,11 @@ static int prune_record_cb(const char *id, const char *path, struct backmux_run_
     }
     enum run_state st = backmux_eval_state(r, w->boot_id);
     /* The sweep accounts for everything it sees: live processes are end's
-     * business, stale needs -a, and saved processes need a targeted --force. */
+     * business, stale needs -a, and housekeeping never removes a saved
+     * process record (delete does). */
     if (st == STATE_RUNNING) {
         w->stats->kept_live++;
-    } else if (backmux_process_protected(r) && (st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE)) {
+    } else if (r->saved && (st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE)) {
         w->stats->kept_saved++;
     } else if (w->only_stale && st != STATE_STALE) {
         /* purge lost: the ended ones are a plain purge's */
@@ -726,7 +727,7 @@ static int prune_record_cb(const char *id, const char *path, struct backmux_run_
         struct backmux_run_record cur;
         char cur_path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(w->store->record_dir, r->id, &cur, cur_path, sizeof(cur_path)) == 0) {
-            bool saved_now = backmux_process_protected(&cur);
+            bool saved_now = cur.saved;
             /* A redial since the look above made it live again. */
             bool running_now = backmux_eval_state(&cur, w->boot_id) == STATE_RUNNING;
             backmux_free_run_record(&cur);
@@ -786,10 +787,11 @@ static int cmd_prune_store_all(const struct backmux_store *store, int lost, stru
     sweep_tmp_litter(store->public_dir);
     int collected = 0;
     if (backmux_collect_history(store, w.boot_id, lost != 0, &collected) != 0) {
-        fprintf(stderr, "backmux: error: could not collect all unprotected logs and recordings\n");
+        fprintf(stderr, "backmux: error: could not remove every log and recording that is not kept\n");
         return 4;
     }
-    if (collected) fprintf(stderr, "Removed %d unprotected log or recording file%s.\n", collected, collected == 1 ? "" : "s");
+    if (collected) fprintf(stderr, "Removed %d log or recording file%s that %s not kept.\n", collected, collected == 1 ? "" : "s",
+                           collected == 1 ? "was" : "were");
     return 0;
 }
 
@@ -806,12 +808,12 @@ int backmux_cmd_purge_action(const struct backmux_invocation *inv, const struct 
     struct prune_sweep_stats stats;
     int rc = cmd_prune_store_all(store, lost, &stats);
     if (rc == 0)
-        backmux_sig_note(inv, "Removed %d %s, unprotected process%s.\n", stats.removed, lost == 2 ? "lost" : "ended",
+        backmux_sig_note(inv, "Removed %d %s, unsaved process%s.\n", stats.removed, lost == 2 ? "lost" : "ended",
                       stats.removed == 1 ? "" : "es");
     if (rc == 0 && stats.orphaned)
         backmux_sig_note(inv, "Removed %d orphaned artifact%s.\n", stats.orphaned, stats.orphaned == 1 ? "" : "s");
     if (rc == 0 && stats.kept_saved)
-        backmux_sig_note(inv, "Kept %d protected process%s.\n", stats.kept_saved, stats.kept_saved == 1 ? "" : "es");
+        backmux_sig_note(inv, "Kept %d saved process%s.\n", stats.kept_saved, stats.kept_saved == 1 ? "" : "es");
     /* A plain purge keeps the lost ones, and says so. Why kept: a lost
      * process is one the person did not end - a restart took it - and its
      * record is what starts it again (recall, the launcher, a layout), so
@@ -823,7 +825,7 @@ int backmux_cmd_purge_action(const struct backmux_invocation *inv, const struct 
         backmux_sig_note(inv, "Kept %d lost process%s (gone with no exit recorded, as after a restart): backmux purge lost removes %s.\n",
                       stats.kept_stale, stats.kept_stale == 1 ? "" : "es", stats.kept_stale == 1 ? "it" : "them");
     if (rc == 0 && stats.failed > 0) {
-        fprintf(stderr, "backmux: error: %d ended, unprotected process%s could not be removed: %s\n", stats.failed,
+        fprintf(stderr, "backmux: error: %d ended, unsaved process%s could not be removed: %s\n", stats.failed,
                 stats.failed == 1 ? "" : "es", strerror(stats.failed_errno));
         rc = 4;
     }

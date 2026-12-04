@@ -16,8 +16,14 @@ bool backmux_render_json_format(FILE *f, const char *format, const char *doc);
 int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker);
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
                         const struct backmux_run_record *r, bool attached, int signal, int timeout_ms);
+/* A new process from record's launch recipe (multi=on): new ID, generated
+ * name, unsaved, in the caller's folder unless the record pins one. */
+int backmux_launch_copy(const struct backmux_invocation *inv, const struct backmux_store *store,
+                        const struct backmux_run_record *record, const char *home);
+/* The retained process again, under its Backmux ID. here: start in the
+ * caller's folder unless the record pins one; otherwise in its own. */
 int backmux_start_retained_home(const struct backmux_invocation *inv, const struct backmux_store *store,
-                             const struct backmux_run_record *r, const char *home);
+                             const struct backmux_run_record *r, const char *home, bool here);
 int backmux_signal_one_timeout(const struct backmux_store *store, const char *id, int sig, int wait, bool print_cmd,
                             int timeout_ms, bool *already_done);
 int backmux_signal_one(const struct backmux_store *store, const char *id, int sig, int wait, bool print_cmd,
@@ -36,12 +42,10 @@ void backmux_note_enclosing_call(const struct backmux_store *a, const struct bac
 void backmux_note_attached_elsewhere(const char *label, pid_t by, const struct backmux_store *a, const struct backmux_store *b);
 /* An attach to a TTY process has come back (rc 0), or found its console already
  * gone (unseen). Says what that was - detached, or a program that closed its
- * terminal and runs on - and, when the screen is over for good, leaves the
- * process's last screen on the terminal (the attach's alternate screen went
- * with it); with no terminal, output never streamed is printed from the log.
- * Returns true when the process has ended. */
+ * terminal and runs on. Output that no attach showed (unseen) is printed from
+ * the log. Returns true when the process has ended. */
 bool backmux_after_attach(const struct backmux_invocation *inv, const struct backmux_store *store,
-                       const struct backmux_run_record *r, const char *label, bool on_terminal, bool unseen);
+                       const struct backmux_run_record *r, const char *label, bool unseen);
 /* Is the process running right now? (An attach that ended while its process runs
  * on was a detach.) */
 bool backmux_call_still_running(const struct backmux_store *store, const char *id);
@@ -52,9 +56,6 @@ int backmux_report_ambiguous(const struct backmux_store *store, const char *toke
  * NULL: any). matched gets the last one's id. */
 int backmux_count_name_prefix(const struct backmux_store *store, const char *prefix, const char *command,
                            char matched[ID_STR_LEN]);
-/* Print the saved final screen, omitting trailing blank rows. Terminal output
- * retains styles; redirected output is plain text. -1 if no frame is available. */
-int backmux_print_final_screen(const struct backmux_store *store, const char *id, FILE *f);
 enum run_state backmux_eval_state(const struct backmux_run_record *r, const char *current_boot);
 /* A place ("2C") on the terminal showing panes, as its process (mux_cmd.c). */
 int backmux_place_to_id(const struct backmux_store *user_store, const char *word, char *id, size_t idn, char *name, size_t nn);

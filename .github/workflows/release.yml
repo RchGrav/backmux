@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -56,6 +57,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -86,6 +88,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          submodules: true
 
       - name: Install compiler and emulator packages
         env:
@@ -143,6 +146,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          submodules: true
 
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown

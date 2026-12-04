@@ -52,7 +52,8 @@ static int restart_existing_run(const struct backmux_invocation *inv,
                                 int restart_delay_seconds,
                                 int size_cols,
                                 int size_rows,
-                                const char *id, bool suppress_launch_id, int signal, int timeout_ms, const char *home) {
+                                const char *id, bool suppress_launch_id, int signal, int timeout_ms, const char *home,
+                                bool here) {
     struct backmux_run_record old;
     char record_path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, id, &old, record_path, sizeof(record_path)) != 0) {
@@ -99,8 +100,12 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         return 1;
     }
     if (plan.note[0]) backmux_sig_note(inv, "backmux: %s: %s\n", old.has_name ? old.name : id, plan.note);
+    /* here: start in the caller's folder (the Record Manager runs this in the
+     * active pane's), unless the record pins one with -w or set working=. */
+    bool stay = here && !old.recipe.explicit_working;
+    if (stay) plan.dir[0] = '\0';
     if (plan.dir[0] && chdir(plan.dir) != 0) plan.dir[0] = '\0';
-    if (!plan.dir[0] && old.recipe.has_working && chdir(old.recipe.working) != 0) {
+    if (!stay && !plan.dir[0] && old.recipe.has_working && chdir(old.recipe.working) != 0) {
         fprintf(stderr, "backmux: error: cannot start %s in %s: %s\n"
                         "  backmux set %s working=DIR changes the directory; backmux unset %s working uses the current directory\n",
                 old.has_name ? old.name : id, old.recipe.working, strerror(errno),
@@ -225,7 +230,7 @@ int backmux_cmd_redial(const struct backmux_invocation *inv,
     }
     return restart_existing_run(inv, restart_store, tail, console_mode, auto_remove, wait,
                                 interactive_stdin, explicit_session_mode, restart_policy,
-                                restart_delay_seconds, size_cols, size_rows, restart_id, false, 0, 0, NULL);
+                                restart_delay_seconds, size_cols, size_rows, restart_id, false, 0, 0, NULL, false);
 }
 
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
@@ -234,17 +239,17 @@ int backmux_start_retained(const struct backmux_invocation *inv, const struct ba
     if (cwd < 0) return 3;
     int rc = restart_existing_run(inv, store, attached, r->recipe.mode_tty, r->auto_remove,
                                   r->recipe.mode_wait, r->recipe.mode_interactive, true, NULL,
-                                  BACKMUX_RESTART_BACKOFF, 0, 0, r->id, true, signal, timeout_ms, NULL);
+                                  BACKMUX_RESTART_BACKOFF, 0, 0, r->id, true, signal, timeout_ms, NULL, false);
     if (fchdir(cwd) != 0 && rc == 0) rc = 3;
     close(cwd);
     return rc;
 }
 
 int backmux_start_retained_home(const struct backmux_invocation *inv, const struct backmux_store *store,
-                             const struct backmux_run_record *r, const char *home) {
+                             const struct backmux_run_record *r, const char *home, bool here) {
     return restart_existing_run(inv, store, false, r->recipe.mode_tty, r->auto_remove,
                                 r->recipe.mode_wait, r->recipe.mode_interactive, true, NULL,
-                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, false, 0, 0, home);
+                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, false, 0, 0, home, here);
 }
 
 /* Resolve and atomically update the saved flag and optional name, then refresh

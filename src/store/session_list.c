@@ -29,7 +29,7 @@ static int saved_record(const char *id, const char *path, struct backmux_run_rec
     if (!item) return -1;
     item->has_record = true;
     item->saved = r->saved;
-    item->protected = backmux_process_protected(r);
+    item->protected = backmux_process_keep_running(r);
     item->created_ns = r->created_unix_ns;
     if (r->has_name) snprintf(item->name, sizeof(item->name), "%s", r->name);
     return 0;

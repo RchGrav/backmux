@@ -418,7 +418,7 @@ backmux logs web -f                        # follow its output (-n 100: newest l
 backmux ports web                          # listening sockets in use (Linux)
 backmux end web                            # TERM, then KILL after 5 s if still running
 backmux recall web                         # relaunch using its recorded settings
-backmux save web                           # protect it from cleanup
+backmux save web                           # keep its record through purge
 backmux rename web api                     # rename and save the process record
 backmux purge                              # sweep ended processes
 ```

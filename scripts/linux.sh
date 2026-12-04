@@ -46,7 +46,7 @@ mkdir -p /work/backmux
 tar -C /src --exclude='./target' --exclude='./obj' --exclude='./obj-test' \
   --exclude='./gen' --exclude='./dist' --exclude='./backmux' \
   --exclude='./backmux-dynamic' --exclude='./backmux-test' \
-  --exclude='./viewer-demo' --exclude='./viewer-test' --exclude='./screen-test' \
+  --exclude='./viewer-demo' --exclude='./viewer-test' --exclude='./screen-test' --exclude='./marks-test' \
   -cf - . | tar -xf - -C /work/backmux
 cd /work/backmux
 git config --global --add safe.directory /work/backmux

@@ -18,14 +18,32 @@ extern "C" {
 #define VTERM_CHECK_VERSION \
         vterm_check_version(VTERM_VERSION_MAJOR, VTERM_VERSION_MINOR)
 
-/* Any cell can contain at most one basic printing character and 5 combining
- * characters. This number could be changed but will be ABI-incompatible if
- * you do */
-#define VTERM_MAX_CHARS_PER_CELL 6
+/* Any cell can contain at most one basic printing character and 30
+ * combining characters. This number could be changed but will be
+ * ABI-incompatible if you do.
+ *
+ * backmux patch: upstream allowed 5 combining characters. 30 is as many as
+ * the Unicode Stream-Safe Text Format (UAX #15) allows in a row. The screen
+ * stores a cell's combining characters in its mark table (VTermMarks), not
+ * in the cell, so the larger number costs a plain cell nothing. */
+#define VTERM_MAX_CHARS_PER_CELL 31
 
 typedef struct VTerm VTerm;
 typedef struct VTermState VTermState;
 typedef struct VTermScreen VTermScreen;
+
+/* backmux patch: a table of the combining characters cells hold after their
+ * base character, each distinct sequence stored once and named by an id
+ * (src/marks.c). A table holds up to max_chars characters, each sequence's
+ * end counted as one. vterm_marks_intern gives the id of n characters, the
+ * same id for the same characters, or 0 when n is 0 or the table is full.
+ * vterm_marks_get gives an id's characters ended by 0, good until the table
+ * is freed; none for 0. */
+typedef struct VTermMarks VTermMarks;
+VTermMarks *vterm_marks_new(size_t max_chars);
+void vterm_marks_free(VTermMarks *marks);
+uint32_t vterm_marks_intern(VTermMarks *marks, const uint32_t *chars, size_t n);
+const uint32_t *vterm_marks_get(const VTermMarks *marks, uint32_t id);
 
 typedef struct {
   int row;

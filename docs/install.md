@@ -191,11 +191,16 @@ recording player. Cargo downloads the locked dependencies on the first build.
 Run `rustup target add wasm32-unknown-unknown` before building from source.
 
 ```sh
-git clone --branch v1.0.0 https://github.com/RchGrav/backmux.git
+git clone --recurse-submodules --branch v1.0.0 https://github.com/RchGrav/backmux.git
 cd backmux
 make
 ./backmux --version
 ```
+
+The terminal history library, libth, is its own repository
+([RchGrav/libth](https://github.com/RchGrav/libth)), checked out at
+`crates/libth` as a git submodule. If you cloned without
+`--recurse-submodules`, run `git submodule update --init` before `make`.
 
 Install the binary into your user directory with `make install PREFIX="$HOME/.local"`.
 Add `$HOME/.local/bin` to `PATH` if your shell cannot find `backmux`.

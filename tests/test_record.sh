@@ -131,7 +131,7 @@ test_manager_recording_retention() {
   "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" manager relaunch editor >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" purge >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" manager protect editor log && "$BACKMUX_TEST_BIN" manager protect editor recording && "$BACKMUX_TEST_BIN" purge >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" inspect "$id" >/dev/null 2>&1; then return 1; fi
   out_has 'editor  *No record  *Keep  *Keep' "$BACKMUX_TEST_BIN" manager list || { "$BACKMUX_TEST_BIN" manager list >&2; return 1; }
   "$BACKMUX_TEST_BIN" manager show editor --json > "$TEST_ROOT/editor.json" || return 1
@@ -169,13 +169,13 @@ SH
   PATH="$dest:$PATH" start_term term holder 96 23 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
-  out_has 'p  Process  *Purge allowed' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '1 recorded run' "$BACKMUX_TEST_BIN" peek term || return 1
-  "$BACKMUX_TEST_BIN" send term p || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Purge will keep this item.' --timeout 5000 >/dev/null || return 1
-  out_has 'p  Process  *Keep' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term p || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Purge allowed for this item.' --timeout 5000 >/dev/null || return 1
+  out_has '1 recorded run' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # the Keep Running cell: off for a terminal; Space turns it on, then off
+  "$BACKMUX_TEST_BIN" send term -k Right -k Right -k Right -k Right || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is on: purge all leaves the process running.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k Left -k Left -k Left -k Left || return 1
   for _ in 1 2 3 4 5 6 7 8; do out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.2; done
   out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term ',' || return 1
@@ -223,8 +223,7 @@ test_manager_service_and_home() {
   "$BACKMUX_TEST_BIN" manager unprotect keeper session || return 1
   "$BACKMUX_TEST_BIN" purge all >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" inspect keeper >/dev/null 2>&1; then return 1; fi
-  "$BACKMUX_TEST_BIN" manager show keeper --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["log_protected"]' ||
-    return 1
+  if "$BACKMUX_TEST_BIN" manager show keeper >/dev/null 2>&1; then echo "purge all left a new log that was not kept" >&2; return 1; fi
 
   "$BACKMUX_TEST_BIN" detach --name homesource -e "HOME=$b" -- sh -c 'echo source; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name homeuser -e "HOME=$a" -- sh -c 'printf "HOME=%s\n" "$HOME"' >/dev/null || return 1
@@ -416,9 +415,6 @@ import base64, sys
 expected = b"\x1b]52;c;" + base64.b64encode(b"LIVE-COPY-2") + b"\x07"
 assert expected in sys.stdin.buffer.read(), "clipboard request missing or incorrect"
 ' || return 1
-  "$BACKMUX_TEST_BIN" send copy-workspace -k C-Space -k p -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait copy-pane --idle 200 --timeout 5000 >/dev/null || return 1
-  [ "$("$BACKMUX_TEST_BIN" peek copy-pane | grep -c '^LIVE-COPY-2$')" -gt 1 ] || return 1
   "$BACKMUX_TEST_BIN" end copy-workspace copy-pane >/dev/null 2>&1 || true
 }
 
@@ -453,9 +449,11 @@ test_scrollback_of_a_pane() {
   "$BACKMUX_TEST_BIN" wait sbterm --regex '^p in a narrow pane' --timeout 5000 >/dev/null || return 1
   # The first six characters of the first visible line are "old-li".
   "$BACKMUX_TEST_BIN" send sbterm -k v -k Right -k Right -k Right -k Right -k Right -k y || return 1
-  "$BACKMUX_TEST_BIN" send sbterm -k C-Space -k p || return 1
-  "$BACKMUX_TEST_BIN" wait sb --regex '^.*old-li$' --timeout 5000 >/dev/null || return 1
-  wait_gone sbterm 'p in a narrow pane' || { echo "scrolling down past the end did not go back to the live pane" >&2; return 1; }
+  # the copy goes to the system clipboard; End is the live pane again
+  "$BACKMUX_TEST_BIN" wait sbterm --match 'Copied' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" logs --plain sbterm | python3 -c 'import base64, sys; assert b"\x1b]52;c;" + base64.b64encode(b"old-li") + b"\x07" in sys.stdin.buffer.read(), "no clipboard request"' || return 1
+  "$BACKMUX_TEST_BIN" send sbterm -k End || return 1
+  wait_gone sbterm 'p in a narrow pane' || { echo "End did not go back to the live pane" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end sbterm sb >/dev/null 2>&1 || true
 }
 

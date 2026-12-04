@@ -7,12 +7,13 @@ no invoking user uses the system store. Root can select it with --system.
 Use --json with list, show, or runs for structured output. The show JSON
 reports inventory and flags.
 
-  list                                  List sessions and protection
+  list                                  List records and what purge keeps
   show <target>                         Show retained launch details
   save <target>                         Save the process for reuse
   unsave <target>                       Remove saved status
   set <target> <setting>=<value>         Edit a retained launch setting
   unset <target> <setting>              Clear a retained launch setting
+  launch <target> [<source>]            Launch as the Record Manager does
   relaunch <target> [<source>]           Relaunch from the process record
   protect <target> session|log|recording  Protect one item from purge
   unprotect <target> session|log|recording
@@ -23,20 +24,29 @@ reports inventory and flags.
   export <target> html|video <path> [<run> [<from-seconds> <to-seconds>]]
                                         Export standalone HTML or MP4
 
-Logs, recordings, and brokerless processes are protected by default.
-Keep means purge preserves the item. Purge allowed means backmux purge
-can remove it after the process ends. Backmux purge all can also stop a
-running process marked Purge allowed. Change process, log, and recording
-protection independently with p, l, and t in the manager.
+protect and unprotect set what purge keeps. For log and recording, Keep
+means purge keeps the item; a new process's log and recordings start not
+kept. For session, the setting is Keep Running: whether purge all leaves
+the running process running. It starts on for a process without a
+console and off for any other, and a relaunch starts with that default.
+Saving does not change it. Change them with p, l, and t in the manager.
 
 For example, use backmux manager runs editor to list captured runs. Use
 backmux manager export editor archive editor.thst to copy the recording.
 
 Run backmux manager in a terminal, or press Ctrl-Space r in the workspace.
-Select a session to see its state and how many runs it has. In the
-workspace, Enter attaches a running terminal as a pane and opens a running
-process without a terminal in a pane; r relaunches the process and attaches
-its terminal, and Enter on an ended process does the same. A comma on any
+It shows a grid: a row for each process record, and columns Launch Recipe
+(saved), Logs and Recordings (kept), and Keep Running. Left and Right
+select a cell, and Space toggles it. Space on the name tags the row, and a
+toggle on a tagged row applies to every tagged row. A toggle deletes
+nothing. In the workspace, Enter attaches a running terminal as a pane and
+opens a running process without a terminal in a pane; r launches the
+process and attaches its terminal, and Enter on an ended process does the
+same. A launch starts
+in the active pane's current directory, unless the record's working setting
+names a directory. With multi=on, each launch starts a new process from the
+launch recipe, with a new Backmux ID and name. With multi off, a launch
+starts the process again under its own Backmux ID. A comma on any
 session opens the latest run paused. In backmux manager, Enter always opens
 the latest run. Use [ or ] to switch runs. Press x to export. Choose a file
 type with Up or Down, then press Enter. Type the filename and press Enter to
@@ -46,8 +56,10 @@ HTML and MP4 show the percentage processed. Esc hides a running export.
 
 To set a fixed home directory, use backmux manager set <target> home=<dir>.
 Use backmux manager unset <target> home to take the home directory from
-the selected pane at the next launch. CLI relaunch accepts a source pane
-or process. Without a source pane, it uses the caller's home directory.
+the selected pane at the next launch. CLI launch and relaunch accept a
+source pane or process. Without a source pane, they use the caller's home
+directory. launch starts in the caller's current directory. relaunch starts
+in the directory that recall uses and ignores multi.
 
 HTML includes the compressed recording and a standalone player. The file
 marks the section you can copy into another page. Video needs FFmpeg with

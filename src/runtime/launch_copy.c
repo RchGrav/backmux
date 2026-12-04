@@ -1,0 +1,42 @@
+/* A new process from a record's launch recipe: what a launch does for a
+ * record whose multi setting is on. The record itself is not touched. The
+ * new process gets its own Backmux ID and a generated name, starts unsaved,
+ * and runs in the caller's folder unless the record pins one. */
+#include "backmux/config.h"
+#include "backmux/core.h"
+#include "backmux/runtime_internal.h"
+#include "backmux/store.h"
+
+int backmux_launch_copy(const struct backmux_invocation *inv, const struct backmux_store *store,
+                        const struct backmux_run_record *record, const char *home) {
+    const struct backmux_recipe *r = &record->recipe;
+    if (r->argc <= 0 || !r->argv || !r->argv[0]) {
+        fprintf(stderr, "backmux: error: %s has no program to launch\n", record->has_name ? record->name : record->id);
+        return 5;
+    }
+    if (r->explicit_working && r->has_working && chdir(r->working) != 0) {
+        fprintf(stderr, "backmux: error: cannot enter %s: %s\n", r->working, strerror(errno));
+        return 5;
+    }
+    struct backmux_start_options opts = {
+        .console_mode = r->mode_tty,
+        .wait = r->mode_wait,
+        .interactive_stdin = r->mode_interactive,
+        .split_output = r->split_output,
+        .argc = r->argc,
+        .argv = r->argv,
+        .exec_path = r->has_executable ? r->executable : r->argv[0],
+        .envc = r->envc,
+        .env = r->env,
+        .restart_policy = r->has_restart_policy ? r->restart_policy : NULL,
+        .restart_delay_seconds = r->has_restart_delay ? r->restart_delay_seconds : BACKMUX_RESTART_BACKOFF,
+        .size_cols = r->has_size ? r->size_cols : 0,
+        .size_rows = r->has_size ? r->size_rows : 0,
+        .working = r->explicit_working && r->has_working ? r->working : NULL,
+        .env_source = r->has_env_source ? r->env_source : NULL,
+        .chat_key = r->has_chat_key ? (unsigned char)r->chat_key : 0,
+        .auto_remove = record->auto_remove,
+        .inherited_home = record->dynamic_home ? home : NULL,
+    };
+    return backmux_perform_start_options(inv, store, &opts) ? 1 : 0;
+}

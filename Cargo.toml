@@ -1,6 +1,8 @@
 # The Rust workspace beside the C tree. Why Rust for new parts: libth is new
 # code that a later Rust backmux uses as a crate, and the C backmux links it
 # today as a static library through its C header, so it is written once.
+# crates/libth is a git submodule: libth's own repository,
+# https://github.com/RchGrav/libth.
 [workspace]
 members = ["crates/libth", "crates/recording-web"]
 resolver = "2"

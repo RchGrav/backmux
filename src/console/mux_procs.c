@@ -217,6 +217,16 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
     return true;
 }
 
+/* The active pane's working directory now: its foreground program's, else
+ * its own process's. Empty when there is no active pane or it cannot be read. */
+void mux_active_cwd(const struct mux *m, char *cwd, size_t n) {
+    cwd[0] = '\0';
+    if (!m->active || m->active->pid <= 0) return;
+    pid_t fg = 0, at = m->active->pid;
+    if (backmux_proc_foreground_group(at, &fg) == 0 && fg > 0) at = fg;
+    if (backmux_proc_cwd(at, cwd, n) != 0 && backmux_proc_cwd(m->active->pid, cwd, n) != 0) cwd[0] = '\0';
+}
+
 /* A new terminal (prefix Enter): the person's shell, started in the
  * background in the active pane's working directory, then attached where
  * the view puts the next pane. Why the active pane's directory: the pane
@@ -229,12 +239,8 @@ void mux_new_terminal(struct mux *m) {
     }
     const char *shell = getenv("SHELL");
     if (!shell || shell[0] != '/' || access(shell, X_OK) != 0) shell = "/bin/sh";
-    char cwd[BACKMUX_PATH_MAX] = "";
-    if (m->active && m->active->pid > 0) {
-        pid_t fg = 0, at = m->active->pid;
-        if (backmux_proc_foreground_group(at, &fg) == 0 && fg > 0) at = fg;
-        if (backmux_proc_cwd(at, cwd, sizeof(cwd)) != 0 && backmux_proc_cwd(m->active->pid, cwd, sizeof(cwd)) != 0) cwd[0] = '\0';
-    }
+    char cwd[BACKMUX_PATH_MAX];
+    mux_active_cwd(m, cwd, sizeof(cwd));
     char err[200], id[ID_STR_LEN + 8];
     char *args[] = {"-dt", "--", (char *)shell, NULL};
     if (mux_run_self_in(cwd[0] ? cwd : NULL, args, err, sizeof(err), id, sizeof(id)) != 0 || !id[0]) {

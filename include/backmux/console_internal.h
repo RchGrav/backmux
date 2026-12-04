@@ -6,6 +6,7 @@
  * (serve side) and attach (client side) translation units. Not part of the
  * public console.h surface. */
 #include "backmux/config.h"
+#include "backmux/console.h"
 
 /* Framed attach clients send a version signature before their first frame.
  * Keep these bytes stable so clients can attach to brokers across upgrades. */
@@ -61,7 +62,7 @@ void backmux_console_copy_external(int tty_fd, const char *data, size_t len);
  * send one be32-length-prefixed text request; the broker answers with one
  * be32-length-prefixed reply ("ok ...\n" | "error ...\n" | "timeout ...\n",
  * optionally followed by a binary body) and closes. Requests:
- *   peek [alt=1]                 -> "ok\n" + HSNAP2 snapshot (alt=1: the last
+ *   peek [alt=1]                 -> "ok\n" + HSNAP3 snapshot (alt=1: the last
  *                                   alternate-screen frame the program left)
  *   send\n<op>\n...              -> "ok seq=N [mouse=off]\n"
  *        ops: text <hex> | paste <hex> | key <name> | mouse <action> <btn> <row> <col>
@@ -167,13 +168,16 @@ int backmux_connect_console_socket(const char *sock_path);
  * takes the broker's pointer to it and does nothing when that is NULL; a
  * recorder that fails frees itself and sets the pointer NULL, so the
  * terminal goes on unrecorded. read is called after every read from the
- * terminal was fed to the screen. tick is called before the broker waits:
- * it tells libth the time and returns the timeout, shortened while a second
- * is still to be written. close records the last screen and how it ended. */
+ * terminal was fed to the screen: it records a resize at once and otherwise
+ * marks the interval the output arrived in (recording-rate). tick is called
+ * before the broker waits: it records the screen once that interval has
+ * passed, tells libth the time and returns the timeout, shortened while a
+ * screen or a second is still to be written. close records the last screen
+ * and how it ended. */
 struct backmux_screen;
 struct backmux_recorder;
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
-                                         bool pty, bool split_output, unsigned keyframe_seconds);
+                                         bool pty, bool split_output, struct backmux_recording_settings recording);
 void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen *screen,
                           void (*feed)(void *, const char *, size_t), void *context,
                           unsigned channel, const char *buf, size_t len);

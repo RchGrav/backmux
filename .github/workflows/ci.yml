@@ -18,6 +18,8 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -36,6 +38,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -49,6 +53,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -58,6 +64,7 @@ jobs:
           checkout=$(mktemp -d)
           chmod 755 "$checkout"
           git archive HEAD | tar -xf - -C "$checkout"
+          git -C crates/libth archive --prefix=crates/libth/ HEAD | tar -xf - -C "$checkout"
           sudo env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
             PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
             make -C "$checkout" test CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
@@ -68,6 +75,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -95,6 +104,8 @@ jobs:
             uname_m: x86_64
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Validate runner architecture
@@ -109,6 +120,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install the Rust WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
@@ -133,6 +146,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Install cppcheck
         run: sudo apt-get update && sudo apt-get install -y cppcheck
       - name: Static analysis for suspicious patterns before release
@@ -144,5 +159,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - name: Check layer dependencies and file sizes
         run: make lint

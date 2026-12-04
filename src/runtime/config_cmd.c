@@ -12,7 +12,8 @@ static const char config_usage[] =
     "usage: backmux config get <setting>\n"
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
-    "settings: detach-size COLS ROWS, keyframe-seconds SECONDS, chat-name NAME, agents NAME..., slide on|off\n";
+    "settings: detach-size COLS ROWS, keyframe-seconds SECONDS, recording-rate RATE, chat-name NAME,\n"
+    "          agents NAME..., slide on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -106,6 +107,19 @@ static int parse_keyframe_seconds(int argc, char **argv, char *out, size_t n) {
     return 0;
 }
 
+static unsigned recording_rate(const char *value) {
+    return !strcmp(value, "16") ? 16 : !strcmp(value, "32") ? 32 : 0;
+}
+
+static int parse_recording_rate(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1 || !recording_rate(argv[0])) {
+        fprintf(stderr, "backmux: error: recording-rate accepts 16 or 32\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
 static const struct setting {
     const char *name;
     setting_parse parse;
@@ -113,7 +127,8 @@ static const struct setting {
 } settings[] = {
     {"detach-size", parse_size_value,
      "detach-size is unset: detached terminal processes use the invoking terminal's size, or 80 columns by 24 rows without one"},
-    {"keyframe-seconds", parse_keyframe_seconds, "keyframe-seconds is unset. New recordings use one second."},
+    {"keyframe-seconds", parse_keyframe_seconds, "keyframe-seconds is unset. New recordings use 16 seconds."},
+    {"recording-rate", parse_recording_rate, "recording-rate is unset. New recordings record 32 screens a second."},
     {"chat-name", parse_name_value, "chat-name is unset: new chat inboxes receive generated names"},
     {"agents", parse_agents_value, "agents is unset: chat lists only the harnesses backmux knows"},
     {"slide", parse_slide_value, "slide is unset: the view slides when it moves"},
@@ -133,12 +148,15 @@ static const char *settings_home(const struct backmux_invocation *inv) {
     return getenv("HOME");
 }
 
-unsigned backmux_saved_keyframe_seconds(const struct backmux_invocation *inv) {
+/* An unset or unreadable setting is 0, its default (console.h). */
+struct backmux_recording_settings backmux_saved_recording(const struct backmux_invocation *inv) {
     const char *home = settings_home(inv);
     char value[32];
-    unsigned seconds = home && *home && backmux_settings_get(home, "keyframe-seconds", value, sizeof(value)) == 0
-                       ? keyframe_seconds(value) : 0;
-    return seconds ? seconds : 1;
+    struct backmux_recording_settings s = {0};
+    if (!home || !*home) return s;
+    if (backmux_settings_get(home, "keyframe-seconds", value, sizeof(value)) == 0) s.keyframe_seconds = keyframe_seconds(value);
+    if (backmux_settings_get(home, "recording-rate", value, sizeof(value)) == 0) s.rate = recording_rate(value);
+    return s;
 }
 
 int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, int *rows) {

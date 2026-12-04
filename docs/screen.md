@@ -13,7 +13,9 @@ headless screen, with line feeds translated for display.
 
 | Code | Role |
 | --- | --- |
-| `src/screen/screen.c` | The terminal wrapper: feed, resize, snapshot, mode-aware key/paste/mouse encoding, the HSNAP2 format, plain text, repaint. Depends on core only. |
+| `src/screen/screen.c` | The terminal wrapper: feed, resize, snapshot, mode-aware key/paste/mouse encoding, plain text, repaint. Depends on core only. |
+| `src/screen/snapshot_format.c` | The HSNAP3 snapshot format. |
+| `src/screen/marks.c` | The process's table of combining characters, which cells name by an ID. |
 | `src/screen/render.c` | Snapshot to PNG: 8x16 cells (GNU Unifont subset, Noto Emoji subset for wide emoji, procedural box drawing/blocks/Braille), ruler, cursor ring, mouse reticle, footer, and a small fixed-Huffman deflate encoder. |
 | `src/console/broker.c` | Owns the PTY; one attach client plus up to 64 control clients (more are answered `error busy`, which is safe to retry because nothing was done; clients retry with backoff for up to 10 s); waits, queued messages, the final screen. |
 | `src/console/mux.c`, `compose.c`, `chat.c` | The attach-client pane compositor, interactive help, and chat window ([shell.md](shell.md)). |
@@ -35,7 +37,7 @@ instead, and a control client sends no magic.
 This table is the protocol:
 
 ```text
-peek [alt=1]                 -> ok\n + HSNAP2 snapshot (alt=1: last full-screen frame)
+peek [alt=1]                 -> ok\n + HSNAP3 snapshot (alt=1: last full-screen frame)
 send\n text <hex> | paste <hex> | key <name> | mouse <action> <btn> <row> <col>
                              -> ok seq=N [mouse=off] [mouse=clamped]
 resize rows=R cols=C         -> ok rows=R cols=C
@@ -106,22 +108,44 @@ indefinitely for a terminal reply. Stored broker-chat mode also uses the
 headless terminal's replies. A normal interactive reattach repaints the
 current screen rather than replaying the entire output log.
 
-## HSNAP2
+## HSNAP3
 
-The snapshot format, little-endian: magic `HSNAP2\0\0`; u16 rows, cols,
+The snapshot format, little-endian: magic `HSNAP3\0\0`; u16 rows, cols,
 cursor row, cursor col; a mode byte (cursor visible, alternate screen,
 application cursor keys, application keypad, bracketed paste, focus
 reporting, SGR mouse) and the mouse tracking mode; the broker's metadata
 (u64 output counter, u32 idle ms, flags for running / has exit code / has
 mouse / size set by resize, i32 exit code, u16 last mouse row and col); a
-u16-length title; then rows x cols cells of `u32 ch[3]` (base character and
-two combining marks; 0 = blank), u8 width (1, 2, or 0 for the right half of
-a wide character), u8 attributes, u8 color flags (default, or chosen from the palette), RGB
-foreground, RGB background, u8 foreground and background palette index.
+u16-length title; then rows x cols cells. Each cell is a u32 base character
+(0 = blank), u8 width (1, 2, or 0 for the right half of a wide character),
+u8 attributes, u8 color flags (default, or chosen from the palette), RGB
+foreground, RGB background, and u8 foreground and background palette
+index. Then come a u8 count of the cell's combining characters (at most 30)
+and each as a u32. A cell with no combining characters takes 16 bytes.
 The RGB is the screen's own color with reverse video not applied. A
 repaint on a person's terminal sends a palette color as its index, so that
-terminal draws it in its own colors. `HSNAP1`, which is still read, has no
-index bytes.
+terminal draws it in its own colors. Backmux reads only HSNAP3: a screen
+saved in an earlier format is refused as malformed.
+
+### Combining characters
+
+A cell holds its base character and up to 30 combining characters after
+it: accents and other combining marks, variation selectors, and joiners.
+Thirty is the most that the Unicode Stream-Safe Text Format (UAX #15)
+allows in a row. The terminal drops combining characters past the 30th.
+Character widths and the set of combining characters follow Unicode 18.0.0
+([third_party/libvterm/README.md](../third_party/libvterm/README.md)).
+
+A cell does not hold its combining characters itself. It holds an ID in a
+table that stores each distinct sequence once. Why: almost no cell has
+combining characters, and room for 30 in every cell would multiply the
+memory of every screen. libvterm keeps one table for each screen and
+rebuilds it from the cells on the screen when it fills. Backmux keeps one
+table for each process (`src/screen/marks.c`), because snapshots, compositor
+frames and saved screens copy cells freely. That table is never rebuilt:
+past about four million characters of distinct sequences, Backmux's copies
+of new sequences lose their combining characters. The program's screen in
+libvterm keeps them.
 
 When no more output can come, the broker writes the final snapshot to
 `<id>.screen` beside `<id>.log`. It rewrites it once the program is reaped,

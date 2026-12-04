@@ -27,9 +27,15 @@ int backmux_console_set_detach_keys(const unsigned char *keys, size_t len);
  * what detach does; q, the key before, reads as quit. */
 #define BACKMUX_DETACH_KEY_DEFAULT ']'
 #define BACKMUX_CHAT_KEY_DEFAULT 'c'    /* the prefix then c: chat */
+/* How new screen recordings are made: the keyframe-seconds and
+ * recording-rate settings (backmux config). 0 is the default of each. */
+struct backmux_recording_settings {
+    unsigned keyframe_seconds; /* 1, 2, 4, 8 or 16; default 16 */
+    unsigned rate;             /* screens recorded a second: 16 or 32; default 32 */
+};
 struct backmux_console_options {
     unsigned short rows, cols;
-    unsigned keyframe_seconds;
+    struct backmux_recording_settings recording;
     /* A fresh launch on the person's terminal starts inline: the screen
      * model's cursor starts where theirs is (1-based; 0 = top, as before). */
     unsigned short start_row, start_col;
@@ -95,7 +101,7 @@ void backmux_run_console_broker(int parent_pipe,
 
 /* One control request to a process's broker (backmux peek/send/wait/resize): the
  * reply (NUL-terminated, malloc'd) begins with a text status line; peek's
- * carries an HSNAP2 snapshot after it. -1 with errno on connect/IO failure
+ * carries an HSNAP3 snapshot after it. -1 with errno on connect/IO failure
  * (EMSGSIZE: longer than BACKMUX_CONSOLE_MAX_REQUEST). */
 int backmux_console_request(const char *sock_path, const char *request, size_t request_len,
                          unsigned char **reply, size_t *reply_len);

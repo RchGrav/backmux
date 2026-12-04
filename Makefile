@@ -68,8 +68,9 @@ TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o o
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
-# cargo builds it as a static library, linked into every backmux; th.h is its
-# C interface. TH_SYSLIBS is what Rust's standard library takes from the
+# It is its own repository (https://github.com/RchGrav/libth), checked out at
+# crates/libth as a git submodule. cargo builds it as a static library,
+# linked into every backmux; th.h is its C interface. TH_SYSLIBS is what Rust's standard library takes from the
 # system (cargo rustc -- --print native-static-libs names them).
 TH_TARGET ?=
 TH_CARGOFLAGS ?=
@@ -98,6 +99,12 @@ TEST_CPPFLAGS := -DBACKMUX_TESTING -DBACKMUX_BOOT_ID_PATH='"/tmp/backmux_test_bo
 DEPFLAGS := -MMD -MP
 
 all: backmux
+
+# A clone made without --recurse-submodules has an empty crates/libth, and
+# cargo's error (a missing manifest) does not say why.
+crates/libth/Cargo.toml:
+	@echo 'backmux: crates/libth is empty. libth is a git submodule: run "git submodule update --init".' >&2
+	@exit 1
 
 # Cargo's C dependencies also link into Rust tools, so keep Backmux's CFLAGS separate.
 $(TH_LIB): $(TH_SRCS)
@@ -170,20 +177,27 @@ backmux-test: $(TEST_OBJS) $(TH_LIB)
 
 # The suite reads recordings back with this (tests/test_record.sh).
 THST_TEXT := target/release/examples/thst_text
-$(THST_TEXT): crates/libth/examples/thst_text.rs $(TH_SRCS)
+$(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 	env -u CFLAGS $(CARGO) build --locked --release -p libth --example thst_text
 
 test: backmux-test viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@$(MAKE) screen-test
+	@$(MAKE) marks-test
 	@$(MAKE) viewer-test
 	@bash tests/test_version_makefile.sh
 	@bash tests/test_release_installer.sh
 	@$(MAKE) test-040
 
-screen-test: tests/screen_test.c src/screen/screen.c src/screen/screen_hooks.c src/console/compose.c src/console/overlay.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c src/screen/screen.c src/screen/screen_hooks.c src/console/compose.c src/term/line.c $(VTERM_OBJS)
+# The screen layer without the renderer and the recording frame.
+SCREEN_TEST_SRCS := src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/snapshot_format.c
+screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
 	@./screen-test
+
+marks-test: tests/marks_test.c $(SCREEN_TEST_SRCS) $(wildcard include/backmux/*.h) $(VTERM_OBJS)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o marks-test tests/marks_test.c $(SCREEN_TEST_SRCS) $(VTERM_OBJS) -lpthread
+	@./marks-test
 
 # The legacy viewer harness exercises a plain text log without libth.
 VIEWER_SRCS := $(filter-out src/viewer/archive%.c,$(wildcard src/viewer/*.c))
@@ -221,7 +235,7 @@ lint:
 -include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test screen-test viewer-test viewer-demo
+	rm -f backmux backmux-dynamic backmux-test screen-test marks-test viewer-test viewer-demo
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test viewer-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test viewer-test print-version

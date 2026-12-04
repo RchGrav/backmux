@@ -18,8 +18,8 @@ MANAGE PROCESSES
   backmux end <target>...                 End it: hang-up or SIGTERM, then KILL
   backmux kill <target>...                End it now: SIGKILL
   backmux recall <target>                 Start an ended one again, as before
-  backmux purge                           Collect unprotected ended records
-  backmux purge all                       Also stop unprotected processes
+  backmux purge                           Remove ended, unsaved records
+  backmux purge all                       End all but Keep Running, then purge
 
 AUTOMATE AND MESSAGE
   backmux peek <target>                   Read its screen: text, JSON, or PNG

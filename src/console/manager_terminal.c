@@ -20,6 +20,8 @@ static int panel_loop(struct mux *m) {
         size_t len = 0;
         m->now = mux_mono_ms();
         mux_export_tick(m);
+        /* a process that started or ended while the list is up */
+        if (m->manager) mux_manager_look(m);
         if (comp_set_size(m->comp, m->trows, m->tcols) != 0) { rc = -1; break; }
         comp_begin(m->comp, NULL);
         mux_manager_draw(m, &want);

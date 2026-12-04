@@ -2,11 +2,12 @@ usage: backmux purge [all|lost] [-a|--all] [-s|--system] [-u|--user]
 
 Remove ended records
 
-Collect unprotected ended process records, logs, and recordings.
-The Record Manager keeps separate protection flags for each item.
-Logs, recordings, and brokerless processes start protected. Saved
-process records also start protected. Use backmux manager to change
-protection before running purge.
+Remove the records of ended processes that are not saved, and the logs
+and recordings that are not kept. purge never removes a saved process
+record; backmux delete does. A new process's log and recordings start
+not kept: keep them in the Logs and Recordings columns of the Record
+Manager, or with backmux manager protect <target> log|recording. Logs and
+recordings from before this rule stay kept.
 
   -a, --all        include lost processes (from an earlier boot, or whose
                    process no longer matches); stops nothing and does not
@@ -23,10 +24,14 @@ the launcher, a layout). purge lost collects eligible lost process records.
 purge -a includes both ended and lost processes.
 
 PURGE ALL
-End all unprotected running processes, then collect eligible records,
-logs, and recordings. A running brokerless process becomes eligible
-when you clear its protection. The summary reports processes stopped,
-records removed, and protected process records kept.
+End every running process without Keep Running, then remove what purge
+removes. Keep Running starts on for a process without a console (backmux
+server, -d, -dw) and off for every other process, saved or not. Change it
+for a running process with p in the Record Manager, or with backmux
+manager protect|unprotect <target> session. Run inside a managed
+terminal, purge all ends that terminal last. The summary reports the
+processes stopped, records removed, processes left running, and saved
+records kept.
 
 The aliases are prune and drop. Use backmux end to stop a process and keep
 its record. Use backmux delete for explicit removal by target.

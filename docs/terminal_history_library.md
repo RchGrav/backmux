@@ -29,14 +29,26 @@ A standalone HTML player fills the browser window and keeps the seek slider
 at the bottom. The screen scales to fit when the recording changes terminal
 size. HTML and MP4 render indexed colors with Backmux's terminal palette.
 
+The HTML player embeds no font. It draws text with fonts installed on the
+viewing system, monospaced text fonts first, then symbol fonts, then the
+color emoji fonts (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A
+character that no installed font has shows as an empty box. Each character
+is centered in its cells and narrowed to fit them. The player draws box
+drawing (U+2500-257F), block elements (U+2580-259F), and Braille
+(U+2800-28FF) as shapes that fill the cell, so that lines and blocks in
+neighboring cells join, as the MP4 renderer does.
+
 For an HTML or video clip, give the start and end in elapsed seconds after
 the run number. See `backmux help manager` for the full command reference.
 
-A recording starts protected from `purge`. Run
-`backmux manager unprotect NAME recording` to let `purge` remove it when
-the process has ended and the recording is eligible.
+A new recording is not kept: `purge` removes it once the process has
+ended. Run `backmux manager protect NAME recording` to keep it.
 
 ## Implementation
 
 The history library specification describes the archive format, keyframes,
-and playback timing. [libth specification](../crates/libth/SPEC.md)
+and playback timing. [libth specification](https://github.com/RchGrav/libth/blob/main/SPEC.md)
+
+libth is its own repository, [RchGrav/libth](https://github.com/RchGrav/libth).
+Backmux checks it out at `crates/libth` as a git submodule, so a Backmux
+checkout has the specification at `crates/libth/SPEC.md`.

@@ -159,44 +159,6 @@ static int read_saved_screen(const struct screen_target *t, struct backmux_snaps
     return read_saved_frame(t, ".screen", snap);
 }
 
-int backmux_print_final_screen(const struct backmux_store *store, const char *id, FILE *f) {
-    char path[BACKMUX_PATH_MAX];
-    char *buf = NULL;
-    size_t len = 0;
-    struct backmux_snapshot snap;
-    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.screen", store->log_dir, id) != 0 ||
-        backmux_read_owned_file_capped(path, MAX_SCREEN_FILE_BYTES, &buf, &len) != 0 || !buf)
-        return -1;
-    int rc = backmux_snapshot_parse((unsigned char *)buf, len, &snap);
-    free(buf);
-    if (rc != 0) return -1;
-    size_t cap = (size_t)snap.cols * 4 * BACKMUX_CELL_CHARS + 1;
-    char *line = malloc(cap);
-    int last = snap.rows - 1;
-    for (; line && last >= 0; last--) {
-        backmux_snapshot_row_text(&snap, last, line, cap);
-        if (line[0]) break;
-    }
-    /* Preserve terminal styles for terminal output; use plain text for pipes
-     * and files. */
-    bool colors = isatty(fileno(f));
-    for (int r = 0; line && r <= last; r++) {
-        if (colors) {
-            char *row = NULL;
-            size_t rl = 0, rc2 = 0;
-            if (backmux_snapshot_row_ansi(&snap, r, &row, &rl, &rc2) == 0 && row) fprintf(f, "%.*s\n", (int)rl, row);
-            free(row);
-        } else {
-            backmux_snapshot_row_text(&snap, r, line, cap);
-            fprintf(f, "%s\n", line);
-        }
-    }
-    free(line);
-    backmux_snapshot_free(&snap);
-    fflush(f);
-    return 0;
-}
-
 /* Live screen from the broker, else the saved final frame. With last_alt,
  * the last full-screen (alternate) frame the program left instead. */
 static int load_snapshot(const struct screen_target *t, struct backmux_snapshot *snap, bool last_alt) {
@@ -384,7 +346,7 @@ static void write_peek_json(const struct screen_target *t, const struct backmux_
         fputs("\",\n", f);
     }
     fputs("  \"lines\": [", f);
-    size_t cap = (size_t)s->cols * 4 * BACKMUX_CELL_CHARS + 1;
+    size_t cap = (size_t)s->cols * BACKMUX_CELL_UTF8 + 1;
     char *line = malloc(cap);
     for (int r = 0; line && r < s->rows; r++) {
         backmux_snapshot_row_text(s, r, line, cap);

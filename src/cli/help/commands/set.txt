@@ -6,7 +6,9 @@ Change a process setting
 Change settings on a running or ended process.
 
   working=<dir>        working directory for the next launch; unset uses
-                     the directory from which recall is invoked
+                     the directory from which recall is invoked. A
+                     Record Manager launch uses the active pane's
+                     directory unless working is set
   program=<program>    executable path or name on PATH for the next launch;
                      cannot be unset
   args=<text>          replace arguments, splitting TEXT at spaces and tabs;
@@ -16,6 +18,9 @@ Change settings on a running or ended process.
   name=<name>          rename the process immediately; cannot be unset
   source=<file>        shell code a terminal's shell sources when recall
                      rebuilds it (exports, a virtualenv); not --env-file
+  multi=on|off         on: each Record Manager launch starts a new process
+                     from the launch recipe, with a new Backmux ID and
+                     name; off (the default) starts this process again
 
 working, program, args, and source affect the next launch through recall.
 They do not change the running program. The Backmux ID remains
@@ -25,6 +30,7 @@ Examples:
   backmux set worker working=/srv/project
   backmux set worker 'args=--port 8080'
   backmux set worker args -- --title "Build results"
+  backmux set codex multi=on
   backmux unset worker working
 
 See backmux help rename and help recall.

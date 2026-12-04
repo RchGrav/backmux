@@ -2,9 +2,9 @@ Scrollback
   Esc End q     Return to the live pane
   v             Toggle selection
   Arrows        Extend the selection
-  y Enter       Copy selected text
-  Ctrl-Space p  Paste into the active pane
+  y Enter       Copy selected text to the system clipboard
   PgUp PgDn   Scroll by a page
   Up Down     Scroll by a row
   Home        Show the first line
   Drag        Select and copy text
+  Paste with the terminal's paste key.

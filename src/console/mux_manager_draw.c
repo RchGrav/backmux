@@ -1,135 +1,179 @@
-/* console/mux_manager_draw.c - the Record Manager on screen: the list of
- * entries with what each is now, the selected entry's details, and the
- * export dialog. Keys and actions are in mux_manager.c. */
+/* console/mux_manager_draw.c - the Record Manager on screen: a grid with a
+ * row for each process record, each log or recording with no record, and
+ * each saved layout; under it the selected row's command and the cell
+ * under the cursor; then the keys for that cell. Also the export dialog.
+ * Keys are in mux_manager_keys.c. */
 #include "mux_manager.h"
 
-static const char *session_name(const struct backmux_session_item *item, char *display) {
-    return item->name[0] ? item->name : backmux_run_id_display(item->id, display);
-}
+static const char *const wide_heads[COL_COUNT] = {"Name", "Launch Recipe", "Logs", "Recordings", "Keep Running"};
+static const char *const narrow_heads[COL_COUNT] = {"Name", "Recipe", "Log", "Rec", "Keep"};
 
-static void run_summary(const struct mux_manager *manager, char *text, size_t size) {
-    if (!manager->runs_known) snprintf(text, size, "Run count unavailable");
-    else if (!manager->run_count) snprintf(text, size, "No recorded runs");
-    else snprintf(text, size, "%" PRIu64 " recorded run%s", manager->run_count, manager->run_count == 1 ? "" : "s");
+struct grid {
+    const char *const *heads;
+    int name, state; /* widths */
+    bool letter;     /* the state as one letter */
+};
+
+/* The widest form that leaves the name room: full headings; short
+ * headings; then the state as one letter; then no Keep Running column.
+ * Records where each column is drawn, for a click. */
+static struct grid grid_of(struct mux_manager *g, int x, int width) {
+    static const struct { bool wide, letter, keep; int min_name; } forms[] = {
+        {true, false, true, 12}, {false, false, true, 10}, {false, true, true, 8}, {false, true, false, 0},
+    };
+    struct grid out = {0};
+    for (size_t f = 0; f < sizeof(forms) / sizeof(*forms); f++) {
+        const char *const *heads = forms[f].wide ? wide_heads : narrow_heads;
+        int state = forms[f].letter ? 1 : 9, fixed = 2 + 2 + state;
+        for (int c = COL_RECIPE; c < COL_COUNT; c++)
+            if (c != COL_RUNNING || forms[f].keep) fixed += 2 + (int)strlen(heads[c]);
+        out = (struct grid){heads, width - fixed, state, forms[f].letter};
+        if (out.name < 4) out.name = 4;
+        int at = x + 2;
+        g->col_x[COL_NAME] = at, g->col_w[COL_NAME] = out.name;
+        at += out.name + 2 + state;
+        for (int c = COL_RECIPE; c < COL_COUNT; c++) {
+            bool on = c != COL_RUNNING || forms[f].keep;
+            g->col_x[c] = at + 2, g->col_w[c] = on ? (int)strlen(heads[c]) : 0;
+            if (on) at += 2 + (int)strlen(heads[c]);
+        }
+        if (width - fixed >= forms[f].min_name) break;
+    }
+    if (!mux_manager_column_shown(g, g->column)) g->column = COL_NAME;
+    return out;
 }
 
 /* The place of the pane that shows this process here, "" when none does. */
 static void pane_place(const struct mux *m, const char *id, char out[4]) {
     out[0] = '\0';
     for (int s = 0; s < MUX_SLOTS; s++)
-        if (m->base[s] && !strcmp(m->base[s]->id, id)) mux_place_address(s, out);
+        if (m->base[s] && id[0] && !strcmp(m->base[s]->id, id)) mux_place_address(s, out);
 }
 
-/* One or two words for what the entry is now, for the end of its row. */
-static void kind_tag(const struct mux *m, size_t index, char *out, size_t size) {
-    const struct mux_manager *manager = m->manager;
-    int kind = manager->kinds[index];
+static void state_text(const struct mux *m, size_t row, bool letter, char *out, size_t size) {
+    const struct mux_manager *g = m->manager;
+    int kind = g->kinds[row];
     char place[4];
-    pane_place(m, manager->items[index].id, place);
-    if (kind == PK_TTY) snprintf(out, size, "%s", place[0] ? place : "terminal");
-    else if (kind == PK_SCROLL) snprintf(out, size, "running");
-    else if (kind == PK_ENDED) snprintf(out, size, "ended");
-    else if (kind == MUX_MANAGER_LAYOUT) snprintf(out, size, "layout");
-    else out[0] = '\0';
+    pane_place(m, g->items[row].id, place);
+    const char *word = kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
+                       : kind == MUX_MANAGER_LAYOUT ? "Layout" : "No record";
+    if (place[0]) snprintf(out, size, letter ? "P" : "Pane %s", place);
+    else snprintf(out, size, "%.*s", letter ? 1 : 9, word);
 }
 
-static void draw_sessions(struct mux *m, int y, int x, int rows, int width, bool compact) {
-    struct mux_manager *manager = m->manager;
-    int name_width = width - 15;
-    if (compact) {
-        char heading[96];
-        snprintf(heading, sizeof(heading), " %-*.*s Proc Log Rec", name_width, name_width, "Session");
-        mux_put(m, y, x, width, heading, &ST_HEAD);
+static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int width, size_t row) {
+    const struct mux_manager *g = m->manager;
+    const struct backmux_session_item *item = &g->items[row];
+    bool selected = row == g->selected;
+    const struct comp_style *style = selected ? &ST_SEL : &ST_BOX;
+    comp_fill(m->comp, y, x, width, style);
+    char display[ID_DISPLAY_HEX_LEN + 1], state[16];
+    bool layout = g->kinds[row] == MUX_MANAGER_LAYOUT;
+    mux_put(m, y, x, 2, layout ? " " : mux_manager_tagged(g, item->id) ? "\u25a0" : "\u25a1", style);
+    const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
+    const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : style;
+    if (cursor != style) comp_fill(m->comp, y, g->col_x[COL_NAME], grid->name, cursor);
+    mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
+    state_text(m, row, grid->letter, state, sizeof(state));
+    bool quiet = g->kinds[row] < 0 || g->kinds[row] == PK_ENDED;
+    mux_put(m, y, g->col_x[COL_NAME] + grid->name + 2, grid->state, state, quiet && !selected ? &ST_BOX_DIM : style);
+    for (int c = COL_RECIPE; c < COL_COUNT; c++) {
+        if (!g->col_w[c]) continue;
+        bool kept, exists = mux_manager_cell(g, row, c, &kept);
+        const char *box = !exists ? "\u2014" : kept ? "[X]" : "[ ]";
+        int boxw = exists ? 3 : 1, at = g->col_x[c] + (g->col_w[c] - boxw) / 2;
+        const struct comp_style *cell = selected && g->column == c ? &ST_LETTER : !exists && !selected ? &ST_BOX_DIM : style;
+        mux_put(m, y, at, boxw, box, cell);
+    }
+}
+
+/* The keys for the cell under the cursor, as many as fit, then Esc. */
+static void draw_footer(struct mux *m, int y, int x, int width) {
+    const struct mux_manager *g = m->manager;
+    const char *keys[12], *labels[12];
+    int n = 0;
+#define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
+    if (!g->count) {
+        if (!m->panel) KEY("n", "New layout");
+    } else if (mux_manager_on_layout(m)) {
+        KEY("Enter", "Load"), KEY("s", "Save over"), KEY("d", "Default"), KEY("n", "New layout");
     } else {
-        mux_put(m, y, x, width, m->nlay && !m->panel ? "Sessions and layouts" : "Sessions", &ST_HEAD);
+        const struct backmux_session_item *item = &g->items[g->selected];
+        int kind = g->kinds[g->selected];
+        char place[4];
+        bool kept;
+        pane_place(m, item->id, place);
+        const char *enter = mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
+                            : !mux_manager_enter_opens(m) ? (g->run_count ? "Play" : NULL)
+                            : kind == PK_SCROLL ? "Open output" : kind == PK_ENDED ? "Launch"
+                            : place[0] ? "Select pane" : "Attach";
+        /* most used first: what does not fit is left out from the end */
+        if (g->column != COL_NAME && mux_manager_cell(g, g->selected, g->column, &kept)) KEY("Space", "Toggle");
+        if (enter) KEY("Enter", enter);
+        if (g->column == COL_NAME) KEY("Space", "Tag");
+        if (item->has_record) KEY("e", "Edit");
+        if (item->recording && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
+        if (item->recording || item->log) KEY("x", "Export");
     }
-    size_t visible = (size_t)rows, first = manager->selected >= visible ? manager->selected + 1 - visible : 0;
-    manager->list_x = x, manager->list_w = width, manager->list_top = y + 1, manager->list_rows = rows;
-    manager->list_first = first;
-    for (size_t i = 0; i < visible && first + i < manager->count; i++) {
-        const struct backmux_session_item *item = &manager->items[first + i];
-        char text[160], display[ID_DISPLAY_HEX_LEN + 1];
-        const char *name = session_name(item, display);
-        const struct comp_style *style = first + i == manager->selected ? &ST_SEL : &ST_BOX;
-        if (compact) {
-            snprintf(text, sizeof(text), "%c%-*.*s  %c   %c   %c", item->saved ? '*' : ' ', name_width, name_width, name,
-                     !item->has_record ? ' ' : item->protected ? '+' : '-',
-                     !item->log ? ' ' : item->log_protected ? '+' : '-',
-                     !item->recording ? ' ' : item->recording_protected ? '+' : '-');
-        } else {
-            snprintf(text, sizeof(text), " %s%s", item->saved ? "* " : "", name);
-        }
-        int row = y + 1 + (int)i;
-        comp_fill(m->comp, row, x, width, style);
-        int used = mux_put(m, row, x, width, text, style);
-        char tag[16];
-        kind_tag(m, first + i, tag, sizeof(tag));
-        int tag_width = mux_text_cols(tag);
-        /* the state at the end of the row, when the name leaves room */
-        if (!compact && tag[0] && used + 2 + tag_width < width)
-            mux_put(m, row, x + width - 1 - tag_width, tag_width, tag, first + i == manager->selected ? style : &ST_BOX_DIM);
+    KEY("/", "Filter");
+    if (g->count && !mux_manager_on_layout(m))
+        KEY("\u2190\u2192", "Column"), KEY("Shift-\u2191\u2193", "Range"), KEY("Ctrl-A", "All");
+#undef KEY
+    int esc = mux_text_cols("Esc Close"), used = 0;
+    for (int i = 0; i < n; i++) {
+        int need = mux_text_cols(keys[i]) + 1 + mux_text_cols(labels[i]) + 2;
+        if (used + need + esc > width) continue;
+        used += mux_put(m, y, x + used, width - used, keys[i], &ST_KEY) + 1;
+        used += mux_put(m, y, x + used, width - used, labels[i], &ST_BOX_DIM) + 2;
     }
+    used += mux_put(m, y, x + used, width - used, "Esc", &ST_KEY) + 1;
+    mux_put(m, y, x + used, width - used, "Close", &ST_BOX_DIM);
 }
 
-/* The selected entry's details, on at most `rows` rows. */
-static void draw_selected(struct mux *m, int y, int x, int width, int rows) {
-    const struct mux_manager *manager = m->manager;
-    const struct backmux_session_item *item = &manager->items[manager->selected];
-    char text[320], display[ID_DISPLAY_HEX_LEN + 1], log[16], recording[16];
-    const char *name = session_name(item, display);
-    snprintf(text, sizeof(text), "%s%s", name, item->saved ? "  [Saved]" : "");
-    mux_put(m, y, x, width, text, &ST_HEAD);
-    int kind = manager->kinds[manager->selected];
-    char place[4];
-    pane_place(m, item->id, place);
-    if (kind == PK_TTY && place[0]) snprintf(text, sizeof(text), "Running terminal, pane %s", place);
-    else snprintf(text, sizeof(text), "%s", kind == PK_TTY ? "Running terminal" : kind == PK_SCROLL ? "Running, no terminal"
-                                            : kind == PK_ENDED ? "Ended" : "No process record");
-    mux_put(m, y + 1, x, width, text, &ST_BOX);
-    run_summary(manager, text, sizeof(text));
-    if (item->created_ns > 0) {
-        char stamp[40] = "";
-        size_t used = strlen(text);
-        backmux_format_rfc3339_utc_from_ns(item->created_ns, stamp, sizeof(stamp));
-        if (strlen(stamp) >= 19) snprintf(text + used, sizeof(text) - used, ", created %.10s", stamp);
+/* The selected row's command and directory, or what a layout is. */
+static void detail_text(const struct mux *m, char *text, size_t size) {
+    const struct mux_manager *g = m->manager;
+    const struct backmux_session_item *item = &g->items[g->selected];
+    char log[16], recording[16], screen[160];
+    if (mux_manager_on_layout(m)) {
+        mux_manager_layout_text(m, text, size, screen, sizeof(screen));
+        return;
     }
-    mux_put(m, y + 2, x, width, text, &ST_BOX_DIM);
-    const char *enter = !mux_manager_enter_opens(m) ? (manager->run_count ? "Enter  Play latest run" : NULL)
-                        : kind == PK_SCROLL ? "Enter  Open output in a pane"
-                        : kind == PK_ENDED ? "Enter  Relaunch (, plays the latest run)"
-                        : place[0] ? "Enter  Select its pane" : "Enter  Attach as a pane";
-    if (enter) mux_put(m, y + 3, x, width, enter, &ST_KEY);
-
-    mux_put(m, y + 4, x, width, "Purge protection", &ST_HEAD);
-    snprintf(text, sizeof(text), "%c  Process     %s", item->has_record ? 'p' : ' ',
-             !item->has_record ? "No record" : item->protected ? "Keep" : "Purge allowed");
-    mux_put(m, y + 5, x, width, text, &ST_BOX);
+    if (g->detail.id[0]) {
+        const struct pick *d = &g->detail;
+        snprintf(text, size, "%.120s%s%.200s  in %.200s", d->program, d->args[0] ? " " : "", d->args, d->working);
+        return;
+    }
     mux_human_bytes(item->log_bytes, log, sizeof(log));
-    snprintf(text, sizeof(text), "%c  Log         %-13s  %s", item->log ? 'l' : ' ',
-             !item->log ? "No log" : item->log_protected ? "Keep" : "Purge allowed", item->log ? log : "");
-    mux_put(m, y + 6, x, width, text, &ST_BOX);
     mux_human_bytes(item->recording_bytes, recording, sizeof(recording));
-    snprintf(text, sizeof(text), "%c  Recording   %-13s  %s", item->recording ? 't' : ' ',
-             !item->recording ? "No recording" : item->recording_protected ? "Keep" : "Purge allowed", item->recording ? recording : "");
-    mux_put(m, y + 7, x, width, text, &ST_BOX);
-    mux_put(m, y + 8, x, width, "Purge can remove ended items.", &ST_BOX_DIM);
-    mux_put(m, y + 9, x, width, "Purge all can stop running processes.", &ST_BOX_DIM);
-    if (!manager->detail.id[0] || rows < 14) return;
-    const struct pick *d = &manager->detail;
-    snprintf(text, sizeof(text), "Directory  %.200s", d->working);
-    mux_put(m, y + 11, x, width, text, &ST_BOX);
-    /* the command on two rows, broken at a space when it has one in reach */
-    snprintf(text, sizeof(text), "Command    %.120s%s%.180s", d->program, d->args[0] ? " " : "", d->args);
-    int length = (int)strlen(text), first = length;
-    if (length > width && width > 0) {
-        first = width;
-        for (int i = width; i > width / 2; i--)
-            if (text[i] == ' ') { first = i; break; }
+    snprintf(text, size, "No process record. Log %s, recording %s.", item->log ? log : "none",
+             item->recording ? recording : "none");
+}
+
+/* The line under the command: what is typed, a message, or the cell under
+ * the cursor. */
+static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int width) {
+    struct mux_manager *g = m->manager;
+    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : NULL;
+    if (label) {
+        int used = mux_put(m, y, x, width, label, &ST_HEAD) + 1;
+        used += mux_put(m, y, x + used, width - used, g->filtering ? g->filter : g->input, &ST_NB_EDIT);
+        want->cursor_row = y;
+        want->cursor_col = x + used;
+        want->cursor_style = 0;
+        want->cursor_visible = used < width;
+        return;
     }
-    char head[320];
-    snprintf(head, sizeof(head), "%.*s", first, text);
-    mux_put(m, y + 12, x, width, head, &ST_BOX);
-    if (first < length) mux_put(m, y + 13, x, width, text + first + (text[first] == ' '), &ST_BOX);
+    char text[320], screen[160];
+    if (g->status[0]) {
+        mux_put(m, y, x, width, g->status, &ST_BOX);
+        return;
+    }
+    if (!g->count) snprintf(text, sizeof(text), "%s", g->filter[0] ? "No row matches the filter. Esc clears it." :
+                                                    "No process records, logs, recordings, or layouts.");
+    else if (mux_manager_on_layout(m)) mux_manager_layout_text(m, screen, sizeof(screen), text, sizeof(text));
+    else mux_manager_cell_text(m, text, sizeof(text));
+    mux_put(m, y, x, width, text, &ST_BOX_DIM);
 }
 
 static void draw_export(struct mux *m, struct comp_want *want) {
@@ -195,82 +239,47 @@ static void draw_export(struct mux *m, struct comp_want *want) {
 }
 
 void mux_manager_draw(struct mux *m, struct comp_want *want) {
-    struct mux_manager *manager = m->manager;
+    struct mux_manager *g = m->manager;
     want->cursor_visible = false;
-    manager->list_rows = 0;
-    if (manager->export_step) {
+    g->list_rows = 0;
+    if (g->export_step) {
         draw_export(m, want);
         return;
     }
-    if (manager->player) {
-        if (recording_player_draw(manager->player, m->comp, want, m->arows, m->tcols, m->now) == 0) return;
-        recording_player_close(manager->player);
-        manager->player = NULL;
-        if (manager->playback_only) { m->fl = FL_NONE; return; }
-        snprintf(manager->status, sizeof(manager->status), "Could not read the recording.");
+    if (g->player) {
+        if (recording_player_draw(g->player, m->comp, want, m->arows, m->tcols, m->now) == 0) return;
+        recording_player_close(g->player);
+        g->player = NULL;
+        if (g->playback_only) { m->fl = FL_NONE; return; }
+        snprintf(g->status, sizeof(g->status), "Could not read the recording.");
     }
-    int w = m->tcols > 92 ? 90 : m->tcols - 2, h = m->arows - 2;
-    if (w < 22 || h < 7) return;
-    int x = (m->tcols - w) / 2;
-    if (!manager->count) {
-        int y = (m->arows - 4) / 2;
-        mux_draw_frame(m, y, x, 4, w, "Record Manager", "Esc Close");
-        char name[BACKMUX_PATH_MAX + 16];
-        snprintf(name, sizeof(name), "Layout name %s", manager->input);
-        mux_put(m, y + 1, x + 2, w - 4, manager->naming ? name : manager->status[0] ? manager->status : "No sessions", &ST_BOX_DIM);
-        return;
+    /* the frame: title; headings; rows; command; status; keys */
+    int w = m->tcols > 102 ? 100 : m->tcols - 2, h = m->arows - 2, chrome = 6;
+    if (w < 22 || h < chrome + 1) return;
+    if ((size_t)h > g->count + (size_t)chrome) h = (int)g->count + chrome + (g->count ? 0 : 1);
+    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, inner = w - 4;
+    char title[ALIAS_MAX_LEN + 40], text[560];
+    if (g->filter[0] || g->filtering) snprintf(title, sizeof(title), "Record Manager \u00b7 filter %s", g->filter);
+    else snprintf(title, sizeof(title), "Record Manager");
+    mux_draw_frame(m, y, x, h, w, title, NULL);
+    struct grid grid = grid_of(g, x + 2, inner);
+    if (g->count) {
+        int at = 0;
+        char head[256];
+        snprintf(head, sizeof(head), "  %-*.*s  %-*.*s", grid.name, grid.name, grid.heads[COL_NAME], grid.state, grid.state,
+                 grid.letter ? "S" : "State");
+        at = (int)strlen(head);
+        for (int c = COL_RECIPE; c < COL_COUNT && at < (int)sizeof(head) - 20; c++)
+            if (g->col_w[c]) at += snprintf(head + at, sizeof(head) - (size_t)at, "  %s", grid.heads[c]);
+        mux_put(m, y + 1, x + 2, inner, head, &ST_HEAD);
+        int rows = h - chrome;
+        size_t first = g->selected >= (size_t)rows ? g->selected + 1 - (size_t)rows : 0;
+        g->list_x = x + 2, g->list_w = inner, g->list_top = y + 2, g->list_rows = rows, g->list_first = first;
+        for (int i = 0; i < rows && first + (size_t)i < g->count; i++) draw_row(m, &grid, y + 2 + i, x + 2, inner, first + (size_t)i);
+        detail_text(m, text, sizeof(text));
+        mux_put(m, y + h - 4, x + 2, inner, text, &ST_BOX_DIM);
     }
-    bool compact = w < 66 || h < 15, show_legend = compact && h >= 8;
-    int reserved = compact ? 6 + show_legend : 5;
-    int minimum = compact ? reserved + 1 : h < 18 ? h : 18; /* 18: room for the details' 14 rows */
-    if (manager->count < (size_t)(h - reserved)) {
-        int needed = (int)manager->count + reserved;
-        h = needed < minimum ? minimum : needed;
-    }
-    int y = (m->arows - h) / 2;
-    const char *enter = mux_manager_enter_opens(m) ? "Enter Open" : "Enter Play";
-    char hint[64];
-    if (!compact) snprintf(hint, sizeof(hint), m->panel ? "Up/Down Select  Esc Close" : "Up/Down Select  n Save layout  Esc Close");
-    else snprintf(hint, sizeof(hint), w >= 38 ? "Up/Down Select  %s  Esc" : "%s  Esc", enter);
-    mux_draw_frame(m, y, x, h, w, "Record Manager", hint);
-    if (compact) {
-        draw_sessions(m, y + 1, x + 2, h - reserved, w - 4, true);
-        if (show_legend) {
-            const char *legend = w >= 36 ? "+ Keep  - Purge allowed  * Saved" : w >= 27 ? "+ Keep  - Purge allowed" : "+ Keep  - Purge";
-            mux_put(m, y + h - 5, x + 2, w - 4, legend, &ST_BOX_DIM);
-        }
-        mux_put(m, y + h - 4, x + 2, w - 4, "p Proc l Log t Rec s Save/unsave", &ST_BOX);
-    } else {
-        int list_width = (w - 4) * 2 / 5, separator = x + 3 + list_width;
-        draw_sessions(m, y + 1, x + 2, h - 5, list_width, false);
-        for (int row = y + 1; row <= y + h - 4; row++)
-            comp_put(m->comp, row, separator, 0x2502, &ST_FRAME);
-        if (mux_manager_on_layout(m)) mux_manager_draw_layout(m, y + 1, separator + 2, w - 7 - list_width);
-        else draw_selected(m, y + 1, separator + 2, w - 7 - list_width, h - 4);
-    }
-    const struct backmux_session_item *item = &manager->items[manager->selected];
-    const char *export = item->recording || item->log ? "x Export" : "";
-    const char *play = item->recording ? ", Play  " : "";
-    char actions[128];
-    const char *save = item->saved ? "s Unsave session" : "s Save session";
-    if (mux_manager_on_layout(m)) snprintf(actions, sizeof(actions), "Enter Load  s Save over  d Default  n New layout");
-    else if (compact) snprintf(actions, sizeof(actions), "%s%s%s", item->has_record ? "r Relaunch  e Edit  " : "", play, export);
-    else if (item->has_record) snprintf(actions, sizeof(actions), "%s  r Relaunch  e Edit settings  %s%s", save, play, export);
-    else snprintf(actions, sizeof(actions), "%s%s", play, export);
-    mux_put(m, y + h - 3, x + 2, w - 4, actions, &ST_BOX);
-    if (manager->editing || manager->naming) {
-        int used = mux_put(m, y + h - 2, x + 2, w - 4, manager->naming ? "Layout name" : "Setting", &ST_HEAD) + 1;
-        used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, manager->input, &ST_NB_EDIT);
-        want->cursor_row = y + h - 2;
-        want->cursor_col = x + 2 + used;
-        want->cursor_style = 0;
-        want->cursor_visible = want->cursor_col < x + w - 1;
-    } else if (manager->status[0]) {
-        mux_put(m, y + h - 2, x + 2, w - 4, manager->status, &ST_BOX_DIM);
-    } else if (compact) {
-        char text[80];
-        run_summary(manager, text, sizeof(text));
-        mux_put(m, y + h - 2, x + 2, w - 4, text, &ST_BOX_DIM);
-    }
+    draw_status(m, want, y + h - 3, x + 2, inner);
+    draw_footer(m, y + h - 2, x + 2, inner);
+    if (g->editing) mux_manager_form_draw(m, want);
 }
-

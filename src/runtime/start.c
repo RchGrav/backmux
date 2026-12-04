@@ -622,7 +622,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
      * The broker runs with /dev/null stdio and cannot ask a terminal, so the
      * launcher samples it here, while the real one is still on its stdio. */
     struct backmux_console_options console_options = {.chat = opts->chat, .pipe = pipe_mode, .program = !opts->shell,
-                                                   .keyframe_seconds = brokered ? backmux_saved_keyframe_seconds(inv) : 0,
+                                                   .recording = brokered ? backmux_saved_recording(inv) : (struct backmux_recording_settings){0},
                                                    .split_output = opts->split_output && pipe_mode,
                                                    .initial_input = opts->initial_input};
     if (opts->chat) {
@@ -1111,15 +1111,14 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         /* A redial replaces the record, but what the person set on the process
          * (backmux save, rename) is the process's, not the run's: carried over
          * from the record as it is now, under the lock save and rename
-         * write under, so one made during this launch is kept too. Why: a
-         * relaunch preserves its retention settings and name. */
+         * write under, so one made during this launch is kept too. Keep
+         * Running belongs to the run, so a relaunch starts with its default. */
         record_lock = backmux_store_lock(store->record_dir);
         struct backmux_run_record cur;
         char cur_path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(store->record_dir, id, &cur, cur_path, sizeof(cur_path)) == 0) {
             r.saved = cur.saved;
-            r.protected = cur.protected;
-            r.has_protected = cur.has_protected;
+            r.recipe.allow_multi = cur.recipe.allow_multi;
             r.dynamic_home = cur.dynamic_home;
             r.has_name = cur.has_name;
             r.name[0] = '\0';
@@ -1135,8 +1134,14 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     if (write_rc != 0) {
         launch_die(&u, "backmux: failed to write record");
     }
+    char history_path[BACKMUX_PATH_MAX] = "";
     if (!restarting_existing) {
         u.record_path = record_path;
+        /* A new process's log and recordings start not kept. Media with no
+         * history file stay kept, as everything was before this rule. */
+        struct backmux_history fresh = {.created_ns = r.created_unix_ns};
+        if (backmux_history_write(store, id, &fresh) == 0)
+            (void)backmux_checked_snprintf(history_path, sizeof(history_path), "%s/%s.history", store->log_dir, id);
     }
     if (u.reserved) backmux_abort_run_reservation(store, id);
     backmux_release_existing_run(store, id, u.claim_fd);
@@ -1149,7 +1154,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             lchown(record_path, inv->invoking_uid, inv->invoking_gid) != 0) {
             chown_rc = -1;
         }
-        if (lchown(log_path, inv->invoking_uid, inv->invoking_gid) != 0) {
+        if (lchown(log_path, inv->invoking_uid, inv->invoking_gid) != 0 ||
+            (history_path[0] && lchown(history_path, inv->invoking_uid, inv->invoking_gid) != 0)) {
             chown_rc = -1;
         }
         if (console_sock[0] && backmux_path_exists(console_sock) &&
@@ -1210,9 +1216,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             backmux_console_set_line_mode(pipe_mode, opts->split_output);
             backmux_console_set_stream(!(isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)));
             backmux_console_set_forward_term(true);
-            /* A program on pipes printed its output into this terminal as it
-             * went; there is no screen to print again when it ends. */
-            bool on_terminal = console_mode && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
             backmux_prepare_mux(inv, store);
             backmux_console_set_inline(console_options.start_row > 0);
             backmux_console_set_resident(opts->shell);
@@ -1242,7 +1245,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             /* Detached, or over (an attach that failed has said so itself).
              * An ended process's exit status is backmux's own, as for a launch
              * without -t. */
-            if (tail_rc == 0 && backmux_after_attach(inv, store, &r, r.has_name ? r.name : display_id, on_terminal, unseen))
+            if (tail_rc == 0 && backmux_after_attach(inv, store, &r, r.has_name ? r.name : display_id, unseen))
                 tail_rc = foreground_exit_status(store, r.id);
         } else {
             tail_rc = backmux_follow_launched_call(inv, &r, r.has_name ? r.name : display_id);

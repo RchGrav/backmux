@@ -77,7 +77,10 @@ void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCel
         hc->width = 0;
     } else {
         hc->width = (uint8_t)vc->width;
-        for (int i = 0; i < BACKMUX_CELL_CHARS && i < VTERM_MAX_CHARS_PER_CELL && vc->chars[i]; i++) hc->ch[i] = vc->chars[i];
+        hc->ch = vc->chars[0];
+        size_t n = 0;
+        while (hc->ch && n + 1 < VTERM_MAX_CHARS_PER_CELL && vc->chars[n + 1]) n++;
+        hc->marks = backmux_marks_of(vc->chars + 1, n);
     }
     if (vc->attrs.bold) hc->attrs |= BACKMUX_ATTR_BOLD;
     if (vc->attrs.italic) hc->attrs |= BACKMUX_ATTR_ITALIC;

@@ -1,4 +1,6 @@
-/* Copy logical glyph ranges so reflow does not insert line breaks. */
+/* Copy logical glyph ranges so reflow does not insert line breaks. A copy
+ * goes to the system clipboard (OSC 52 and the local clipboard tools) and
+ * is not kept: the terminal's own paste key pastes it. */
 #include "mux.h"
 
 #define MUX_COPY_LIMIT (1024u * 1024u)
@@ -132,13 +134,12 @@ void backmux_console_copy_external(int tty_fd, const char *data, size_t len) {
 static bool finish_copy(struct mux *m, struct mux_copy_buffer next, bool ok) {
     if (!ok || !next.len) {
         free(next.data);
-        if (!ok) mux_notice(m, "Cannot copy selection. The copy buffer holds up to 1 MiB.");
+        if (!ok) mux_notice(m, "Cannot copy the selection: a copy holds up to 1 MiB.");
         return false;
     }
-    free(m->clipboard.data);
-    m->clipboard = next;
     backmux_console_copy_external(STDOUT_FILENO, next.data, next.len);
     mux_notice(m, "Copied %zu bytes", next.len);
+    free(next.data);
     return true;
 }
 
@@ -222,17 +223,15 @@ static bool copy_screen(struct mux_copy_buffer *b, const struct mux *m, const st
         size_t end = next <= last ? next : last + 1;
         bool wraps = next <= last && backmux_screen_row_continues(p->scr, (int)row + 1);
         if (next <= last && !wraps)
-            while (end > at && (!snap->cells[end - 1].ch[0] || snap->cells[end - 1].ch[0] == ' ') && snap->cells[end - 1].width)
+            while (end > at && (!snap->cells[end - 1].ch || snap->cells[end - 1].ch == ' ') && snap->cells[end - 1].width)
                 end--;
         for (; at < end; at++) {
             const struct backmux_cell *cell = &snap->cells[at];
             if (!cell->width) continue;
-            if (!cell->ch[0] && !append(b, " ", 1)) return false;
-            for (size_t i = 0; i < BACKMUX_CELL_CHARS && cell->ch[i]; i++) {
-                char utf8[4];
-                size_t n = backmux_utf8_encode(cell->ch[i], utf8, sizeof(utf8));
-                if (!append(b, utf8, n)) return false;
-            }
+            char utf8[BACKMUX_CELL_UTF8];
+            size_t n = backmux_cell_utf8(cell, utf8);
+            if (n == 0 && !append(b, " ", 1)) return false;
+            if (!append(b, utf8, n)) return false;
         }
         if (next <= last && !wraps && !append(b, "\n", 1)) return false;
         at = next;
@@ -271,36 +270,4 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
         m->copying.pane = NULL;
     }
     return true;
-}
-
-void mux_paste(struct mux *m) {
-    struct pane *p = m->active;
-    if (!p || p->ended) return;
-    if (!m->clipboard.len) {
-        mux_notice(m, "Copy buffer is empty");
-        return;
-    }
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(p->scr, &modes);
-    size_t len = m->clipboard.len;
-    const char *text = m->clipboard.data;
-    char *wrapped = NULL;
-    if (modes.bracketed_paste) {
-        wrapped = malloc(len + 12);
-        if (!wrapped) {
-            mux_notice(m, "Cannot prepare paste for %s.", p->name);
-            return;
-        }
-        memcpy(wrapped, "\x1b[200~", 6);
-        memcpy(wrapped + 6, text, len);
-        memcpy(wrapped + 6 + len, "\x1b[201~", 6);
-        text = wrapped;
-        len += 12;
-    }
-    int rc = mux_pane_send(p, text, len);
-    free(wrapped);
-    if (rc == 0) {
-        mux_play_leave(m);
-        mux_scroll_leave(m);
-    } else mux_notice(m, "Cannot queue paste for %s.", p->name);
 }

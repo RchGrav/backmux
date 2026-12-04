@@ -159,7 +159,6 @@ struct mux {
     int nlay;
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
-    struct mux_copy_buffer clipboard;
     struct { struct pane *pane; int row, col, end_row, end_col; } copying;
     struct mux_scroll *scroll; /* a pane showing its scrollback (mux_scroll.c); NULL when none is */
     /* the pane being moved a place at a time, and the pane it last pushed
@@ -197,6 +196,7 @@ struct mux {
     int zooming; /* the pane in glide is zooming: 1 to the whole screen, -1 back to its place */
     enum mode mode;
     bool help;   /* keyboard help: the prefix commands, playback's keys, or the scrollback's */
+    bool help_press; /* the press that closed help is held: its motion and release are dropped */
     enum prompt prompt;
     struct pane *prompt_pane;
     char in[ALIAS_MAX_LEN + 1];
@@ -348,7 +348,6 @@ bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point 
 bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);
 void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap);
 void mux_pane_take_clipboard(struct mux *m, struct pane *p);
-void mux_paste(struct mux *m);
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up);
 bool mux_scroll_blit(struct mux *m, const struct pane *p);
@@ -449,6 +448,7 @@ int mux_record_pick(const struct mux *m, const char *id, struct pick *p);
  * open a process without a terminal in a viewer pane, or start an ended
  * process again. False, with a notice, when nothing was opened. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
+void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m);
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);

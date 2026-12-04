@@ -27,7 +27,7 @@ struct compositor {
 };
 
 static const struct backmux_cell blank_cell = {
-    .ch = {' ', 0, 0},
+    .ch = ' ',
     .width = 1,
     .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT,
 };
@@ -124,18 +124,18 @@ void comp_begin(struct compositor *c, const struct backmux_snapshot *base) {
             }
             row[col] = base->cells[(size_t)r * base->cols + col];
             if (row[col].width > 2) row[col].width = 1;
-            if (row[col].ch[0] == 0 && row[col].width != 0) row[col].ch[0] = ' ';
+            if (row[col].ch == 0 && row[col].width != 0) row[col].ch = ' ';
         }
         /* A wide character the terminal's edge cuts in half, or a right half
          * with nothing to its left, cannot be drawn. */
         if (row[c->cols - 1].width == 2) {
-            row[c->cols - 1].ch[0] = ' ';
-            row[c->cols - 1].ch[1] = row[c->cols - 1].ch[2] = 0;
+            row[c->cols - 1].ch = ' ';
+            row[c->cols - 1].marks = 0;
             row[c->cols - 1].width = 1;
         }
         for (int col = 0; col < c->cols; col++) {
             if (row[col].width == 0 && (col == 0 || row[col - 1].width != 2)) {
-                row[col].ch[0] = ' ';
+                row[col].ch = ' ';
                 row[col].width = 1;
             }
         }
@@ -157,11 +157,11 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
             if (fc < 0 || fc >= c->cols) continue;
             struct backmux_cell cell = snap->cells[(size_t)r * snap->cols + k];
             if (cell.width > 2) cell.width = 1;
-            if (cell.ch[0] == 0 && cell.width != 0) cell.ch[0] = ' ';
+            if (cell.ch == 0 && cell.width != 0) cell.ch = ' ';
             bool cut = (cell.width == 2 && (k == cols - 1 || fc == c->cols - 1)) || (cell.width == 0 && k == 0);
             if (cut) {
-                cell.ch[0] = ' ';
-                cell.ch[1] = cell.ch[2] = 0;
+                cell.ch = ' ';
+                cell.marks = 0;
                 cell.width = 1;
             }
             dst[fc] = cell;
@@ -191,13 +191,13 @@ static void style_cell(struct backmux_cell *cell, const struct comp_style *st) {
  * there takes its other half with it. */
 static void unpair(struct compositor *c, struct backmux_cell *row, int col) {
     if (row[col].width == 0 && col > 0 && row[col - 1].width == 2) {
-        row[col - 1].ch[0] = ' ';
-        row[col - 1].ch[1] = row[col - 1].ch[2] = 0;
+        row[col - 1].ch = ' ';
+        row[col - 1].marks = 0;
         row[col - 1].width = 1;
     }
     if (row[col].width == 2 && col + 1 < c->cols && row[col + 1].width == 0) {
-        row[col + 1].ch[0] = ' ';
-        row[col + 1].ch[1] = row[col + 1].ch[2] = 0;
+        row[col + 1].ch = ' ';
+        row[col + 1].marks = 0;
         row[col + 1].width = 1;
     }
 }
@@ -216,13 +216,13 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
     }
     unpair(c, cells, col);
     if (w == 2) unpair(c, cells, col + 1);
-    cells[col].ch[0] = cp;
-    cells[col].ch[1] = cells[col].ch[2] = 0;
+    cells[col].ch = cp;
+    cells[col].marks = 0;
     cells[col].width = (uint8_t)w;
     style_cell(&cells[col], st);
     if (w == 2) {
         cells[col + 1] = cells[col];
-        cells[col + 1].ch[0] = 0;
+        cells[col + 1].ch = 0;
         cells[col + 1].width = 0;
     }
 }
@@ -262,12 +262,7 @@ int comp_text(struct compositor *c, int row, int col, int max_cols, const char *
         int w = cp < 0x80 ? 1 : backmux_char_width(cp);
         if (w == 0) {
             /* a combining mark rides on the character before it */
-            if (last && cp >= 0x80)
-                for (int k = 1; k < BACKMUX_CELL_CHARS; k++)
-                    if (!last->ch[k]) {
-                        last->ch[k] = cp;
-                        break;
-                    }
+            if (last && cp >= 0x80) last->marks = backmux_marks_add(last->marks, cp);
             continue;
         }
         if (used + w > max_cols) break;
@@ -335,7 +330,8 @@ static bool pen_eq(const struct backmux_cell *a, const struct backmux_cell *b) {
 }
 
 static bool cell_eq(const struct backmux_cell *a, const struct backmux_cell *b) {
-    return a->width == b->width && !memcmp(a->ch, b->ch, sizeof(a->ch)) && pen_eq(a, b);
+    /* One id names one sequence of marks (backmux_marks_of). */
+    return a->width == b->width && a->ch == b->ch && a->marks == b->marks && pen_eq(a, b);
 }
 
 /* One SGR that sets the whole pen. A palette color is sent as its index, so
@@ -397,14 +393,11 @@ static void paint(struct compositor *c, struct obuf *o) {
                 emit_pen(o, cell);
                 pen = cell;
             }
-            bool plain = true;
-            if (cell->ch[0] == 0) ob_add(o, " ", 1);
-            for (int k = 0; k < BACKMUX_CELL_CHARS && cell->ch[k]; k++) {
-                char u[4];
-                size_t w = backmux_utf8_encode(cell->ch[k], u, sizeof(u));
-                ob_add(o, u, w);
-                if (cell->ch[k] >= 0x80 || k > 0) plain = false;
-            }
+            char u[BACKMUX_CELL_UTF8];
+            size_t n = backmux_cell_utf8(cell, u);
+            if (n == 0) ob_add(o, " ", 1);
+            ob_add(o, u, n);
+            bool plain = cell->ch < 0x80 && cell->marks == 0;
             drawn = col;
             col += cell->width == 2 ? 2 : 1;
             at = plain ? col : -1;

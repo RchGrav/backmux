@@ -249,16 +249,20 @@ records until you include them with `purge lost` or `purge -a`. The sweep
 also collects obsolete console endpoints, screen snapshots, public
 entries, and temporary files after their launch reservations expire.
 
-`purge all` ends running processes with cleared protection, then collects
-eligible ended records and artifacts. Every log and recording starts
-protected. Brokerless processes, including those with a waiter for the
-exit status, also start protected. Saved processes have protection by
-default. The Record Manager can override each flag independently.
+`purge all` ends every running process without Keep Running, then
+collects as `purge` does. Keep Running starts on for a brokerless process,
+including one with a waiter for the exit status, and off for any other; a
+relaunch starts with that default, and saving does not change it. Purge
+never removes a saved process record. A new process's log and recordings
+start not kept (`purge` removes them once the process ends); the Record
+Manager can keep each one.
 
 The store keeps a `<id>.history` file beside retained media. It carries
 the session name, creation time, and protection flags after the process
 record is gone. An older artifact without the file uses the protected
-defaults. Purge uses paths derived from the store and the process ID.
+defaults (kept), which is how media from before the not-kept rule stay
+kept. A new launch writes the file with both flags clear. Purge uses paths
+derived from the store and the process ID.
 The store lock protects removal from concurrent launch and flag updates.
 
 ## Implementation map

@@ -27,11 +27,10 @@ View
 This pane
   n           Rename process
   ;           Save the active process
-  \           Lock: Alt-arrows to app
+  \           Toggle pane key passthrough
   Ctrl-Space  Second press sends Ctrl-Space
   ,           Playback Controls
   PgUp        Open scrollback
-  p           Paste last Backmux copy
 
 Chat and help
   c           Open, focus, hide chat

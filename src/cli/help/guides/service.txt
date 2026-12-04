@@ -65,7 +65,7 @@ CHOOSE THE MODE YOU NEED
     backmux -d --restart on-failure --name api -- ./server --port 8080
 
   end stops it; backmux recall api restarts its recorded command. save api
-  protects its record from ordinary purge. Restart policies do not install
+  keeps its record through purge. Restart policies do not install
   a boot service; see backmux help launch for policies and retry timing.
 
 Next: backmux help scripting for exit codes and output conventions.

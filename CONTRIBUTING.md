@@ -2,6 +2,10 @@
 
 Backmux uses C11 for the command line and workspace, and Rust for terminal
 history. See [Build and install from source](docs/install.md#manual-build).
+The terminal history library, libth, is its own repository
+([RchGrav/libth](https://github.com/RchGrav/libth)), checked out at
+`crates/libth` as a git submodule. To change libth, commit and push the
+change in that repository, then commit the new submodule commit in Backmux.
 Validate changes
 with checks that exercise the affected behavior. Product wording follows
 [AGENTS.md](AGENTS.md), the [glossary](docs/glossary.md), and
@@ -52,9 +56,18 @@ installer in a temporary directory.
 - `tests/test_backmux.sh` is the black-box regression suite. It runs the built
   binary and checks stdout, stderr, exit codes, and the filesystem.
   `BACKMUX_TEST_ONLY='<regex>'` runs only the tests whose function name or
-  description match.
+  description match. Tests run in parallel, one per CPU by default;
+  `BACKMUX_TEST_JOBS=N` sets the number, and `BACKMUX_TEST_JOBS=1` runs them
+  one at a time with live output. A run as root, where tests share one test
+  user's home, is always one at a time. Before the summary, the runner lists
+  the 10 slowest tests; `BACKMUX_TEST_SLOWEST=N` changes the number, and 0
+  turns the list off. In a parallel run, the times include waiting for a
+  CPU. The runner is `tests/lib_runner.sh`.
 - `tests/screen_test.c` unit-tests the terminal screen, snapshots, input
   encoding, and the chat compositor (`make screen-test`).
+- `tests/marks_test.c` unit-tests the combining characters a cell holds:
+  stacked marks, the 30-character limit, the tables that store them, and
+  their snapshot format (`make marks-test`).
 - `tests/test_040_dockerish.sh` checks the Docker-style command surface against
   `backmux-test` (`make test-040`).
 - `tests/test_version_makefile.sh` and `tests/test_release_installer.sh` cover

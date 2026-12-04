@@ -30,16 +30,18 @@ User-local layout, directly under the base:
 
 - process records (`<64hex>.json`, 0600) and logs (`<64hex>.log`, 0600);
 - beside each log of a terminal process: its last screen (`<64hex>.screen`) and its
-  last full-screen frame (`<64hex>.altscreen`), both HSNAP2 (see
+  last full-screen frame (`<64hex>.altscreen`), both HSNAP3 (see
   [screen.md](screen.md)), and its delivered-message log (`<64hex>.msgs`);
 - beside each log of a terminal process: its screen recording (`<64hex>.thst`,
   0600). The broker writes it from the moment the terminal starts, with
   nothing asked for, so that any moment of the terminal can be played back.
-  It is libth's archive ([crates/libth/SPEC.md](../crates/libth/SPEC.md)):
-  the screen as it changed, one transaction for every read from the
-  terminal. A relaunch of the process goes on in the same file as its next
-  run. It is removed with the process, as the log is. A program on pipes and
-  a server have none: their text log is their record;
+  It is libth's archive ([libth's SPEC.md](https://github.com/RchGrav/libth/blob/main/SPEC.md),
+  `crates/libth/SPEC.md` in a checkout):
+  the screen as it changed, recorded at most 32 times a second (16 with
+  `backmux config set recording-rate 16`). A relaunch of the process goes
+  on in the same file as its next run. It is removed with the process, as
+  the log is. A program on pipes and a server have none: their text log is
+  their record;
 - transient dot-files: `.<id>.reserve` while a process is being created, and
   `.<id>.exit.tmp` after an `--rm` process ends, so `backmux wait` can
   report its exit code; a later sweep removes notes older than one minute;
@@ -86,8 +88,10 @@ Current mode fields include `interactive`, `tty`, `detach`, `wait`, and
 also retain `mode.chat`, `lead_key`, `detach_key`, and `chat_key` for the
 older broker-chat path. Current launch commands do not enable that path;
 chat is drawn by the attach-client compositor. A console-backed record
-identifies its broker through `broker_pid`. `saved: true` protects the
-record from ordinary purge sweeps.
+identifies its broker through `broker_pid`. `saved: true` keeps the
+record through purge sweeps. `protected` is Keep Running, the person's
+setting for the current run; without it, a brokerless process keeps
+running under `purge all` and any other is ended.
 
 A target matching several records is reported as ambiguous (exit 6).
 Names, ID prefixes, command abbreviations, and bare program names have

@@ -347,7 +347,7 @@ static void draw_cell(struct fb *fb, const struct backmux_snapshot *snap, int r,
     if (cell->attrs & BACKMUX_ATTR_CONCEAL) fg = bg;
     int x = ox + c * cw, y = oy + r * ch;
     fill(fb, x, y, cw * span, ch, bg);
-    uint32_t cp = cell->ch[0];
+    uint32_t cp = cell->ch;
     int emoji = span == 2 ? emoji_find(cp) : -1;
     if (emoji >= 0) {
         draw_emoji(fb, x, y, cw * 2, ch, emoji, fg); /* its variation selector / modifiers add nothing drawable */
@@ -355,10 +355,9 @@ static void draw_cell(struct fb *fb, const struct backmux_snapshot *snap, int r,
         bool bold = cell->attrs & BACKMUX_ATTR_BOLD;
         if (!draw_procedural(fb, x, y, cw * span, ch, s, cp, fg)) {
             if (draw_font_glyph(fb, x, y, s, span, cp, fg, bold)) {
-                for (int k = 1; k < BACKMUX_CELL_CHARS && cell->ch[k]; k++)
-                    if (!default_ignorable(cell->ch[k]))
-                        (void)draw_font_glyph(fb, x, y + combining_shift(cp, cell->ch[k]) * s, s, span, cell->ch[k], fg,
-                                              bold);
+                for (const uint32_t *mark = backmux_marks(cell->marks); *mark; mark++)
+                    if (!default_ignorable(*mark))
+                        (void)draw_font_glyph(fb, x, y + combining_shift(cp, *mark) * s, s, span, *mark, fg, bold);
             } else {
                 draw_missing(fb, x, y, cw * span, ch, s, fg);
             }

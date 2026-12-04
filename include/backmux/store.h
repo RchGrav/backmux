@@ -69,7 +69,10 @@ struct backmux_history {
     int64_t created_ns;
     bool log_protected, recording_protected;
 };
-bool backmux_process_protected(const struct backmux_run_record *r);
+/* Keep Running: whether purge all leaves this process running. The person's
+ * setting for this run when there is one; otherwise on for a process without
+ * a broker (a service) and off for any other. Saving does not change it. */
+bool backmux_process_keep_running(const struct backmux_run_record *r);
 int backmux_history_read(const struct backmux_store *store, const char *id, struct backmux_history *history);
 int backmux_history_write(const struct backmux_store *store, const char *id, const struct backmux_history *history);
 int backmux_history_retain_name(const struct backmux_store *store, const struct backmux_run_record *r);

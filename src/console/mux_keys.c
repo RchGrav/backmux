@@ -274,9 +274,6 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_open_floater(m, FL_MANAGER);
         mux_manager_name_layout(m);
         return 0;
-    case 'p':
-        mux_paste(m);
-        return 0;
     case 'r': /* the Record Manager: every process record, to attach, start, play, or export */
         mux_open_floater(m, FL_MANAGER);
         return 0;

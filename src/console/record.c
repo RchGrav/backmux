@@ -2,15 +2,6 @@
  * beside the output log. */
 #include "record_internal.h"
 
-/* After this many changed cells in one second, the rest of that second is
- * recorded once a beat (62.5 ms) and not once a read. Why: libth holds a
- * second's changes in memory for two more seconds (amendment A2), and its
- * spool for a second that outgrows memory is not built. A program pouring
- * text scrolls the whole screen on every read; at a thousand reads a second
- * that would be hundreds of megabytes. 100,000 cells is about twenty full
- * screens of 120 by 40: more than that in a second cannot be read by eye,
- * and its order inside a beat is what is given up. */
-#define RECORD_CELLS_PER_SECOND 100000u
 /* How long after the last change the broker keeps telling libth the time.
  * libth writes a second two seconds after it ends (A2); four seconds covers
  * the second the change fell in and that delay, and then a still terminal
@@ -114,24 +105,30 @@ th_style record_style_of(const struct backmux_cell *c) {
     return s;
 }
 
-/* One cell of the broker's screen as libth's cell. `left` is the cell before
- * it on the row: the second half of a wide glyph carries the first half's
- * style, so both halves draw one background. */
-static void set_cell(struct backmux_recorder *r, int row, int col, const struct backmux_cell *c, const struct backmux_cell *left) {
-    char text[4 * BACKMUX_CELL_CHARS];
+/* One cell of the broker's screen as libth's cell. `left` and `right` are
+ * its neighbours on the row, or NULL at an edge: the second half of a wide
+ * glyph carries the first half's style, so both halves draw one background.
+ * The screen keeps a half whose other half was overwritten; libth requires
+ * the halves as a pair (§5.7), and a terminal erases a wide glyph when
+ * either half is overwritten, so such a half is recorded as empty. */
+static void set_cell(struct backmux_recorder *r, int row, int col, const struct backmux_cell *c,
+                     const struct backmux_cell *left, const struct backmux_cell *right) {
+    char text[BACKMUX_CELL_UTF8];
     th_cell cell = {0};
-    if (c->width == 0 && left) {
+    bool first_half = left && left->width == 2 && left->ch;
+    bool second_half = right && right->width == 0;
+    if (c->width == 0 && first_half) {
         cell.role = TH_ROLE_CONTINUATION;
         cell.meaningful = 1;
         cell.style = record_style_of(left);
-    } else if (c->ch[0] == 0 || c->width == 0) {
-        /* Never written, or erased: only its background shows. */
+    } else if (c->ch == 0 || c->width == 0 || (c->width == 2 && !second_half)) {
+        /* Never written, erased, or half a wide glyph: only its background
+         * shows. */
         cell.role = TH_ROLE_EMPTY;
         cell.width = 1;
         cell.style.bg = color_of(c, false);
     } else {
-        size_t n = 0;
-        for (int i = 0; i < BACKMUX_CELL_CHARS && c->ch[i]; i++) n += backmux_utf8_encode(c->ch[i], text + n, sizeof(text) - n);
+        size_t n = backmux_cell_utf8(c, text);
         cell.role = TH_ROLE_LEADING;
         cell.width = c->width == 2 ? 2 : 1;
         cell.meaningful = 1;
@@ -186,12 +183,14 @@ static long take_screen(struct backmux_recorder *r, const struct backmux_screen 
         const struct backmux_cell *was = all || !r->prev ? NULL : r->prev + (size_t)row * snap.cols;
         if (was && memcmp(now, was, (size_t)snap.cols * sizeof(*now)) == 0) continue;
         for (int col = 0; col < snap.cols; col++) {
-            /* The cell after a changed one is set too: a second half takes
-             * its style from the first. */
+            /* The cells beside a changed one are set too: a second half
+             * takes its style from the first, and each half is recorded
+             * only with the other. */
             bool differs = !was || memcmp(&now[col], &was[col], sizeof(*now)) != 0 ||
-                           (col > 0 && memcmp(&now[col - 1], &was[col - 1], sizeof(*now)) != 0);
+                           (col > 0 && memcmp(&now[col - 1], &was[col - 1], sizeof(*now)) != 0) ||
+                           (col + 1 < snap.cols && memcmp(&now[col + 1], &was[col + 1], sizeof(*now)) != 0);
             if (!differs) continue;
-            set_cell(r, row, col, &now[col], col > 0 ? &now[col - 1] : NULL);
+            set_cell(r, row, col, &now[col], col > 0 ? &now[col - 1] : NULL, col + 1 < snap.cols ? &now[col + 1] : NULL);
             changed++;
         }
     }
@@ -245,18 +244,37 @@ static uint64_t archive_through(int *fd) {
     return through;
 }
 
+/* A move of rows since the screen was last recorded. Moves of one region
+ * in one direction add up to one (a program scrolling line by line), so the
+ * recording can store one scroll. After any other second move the writer
+ * compares the two screens, and its motion search can still find a scroll
+ * there (libth SPEC.md A15). */
 static void record_rows_moved(void *context, int dest, int source, int count) {
     struct backmux_recorder *r = context;
     if (r->text.active || dest < 0 || source < 0 || count <= 0 || dest == source) return;
     if (r->row_moves >= 2) return;
-    r->row_moves++;
+    if (r->row_moves == 1) {
+        int top = source < dest ? source : dest, was_top = r->source_row < r->dest_row ? (int)r->source_row : (int)r->dest_row;
+        int extent = count + abs(source - dest), was_extent = (int)r->moved_rows + abs((int)r->source_row - (int)r->dest_row);
+        int distance = abs(source - dest) + abs((int)r->source_row - (int)r->dest_row);
+        bool up = source > dest, was_up = r->source_row > r->dest_row;
+        if (top != was_top || extent != was_extent || up != was_up || distance >= extent) {
+            r->row_moves = 2;
+            return;
+        }
+        source = up ? top + distance : top;
+        dest = up ? top : top + distance;
+        count = extent - distance;
+    } else {
+        r->row_moves = 1;
+    }
     r->source_row = (uint32_t)source;
     r->dest_row = (uint32_t)dest;
     r->moved_rows = (uint32_t)count;
 }
 
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
-                                         bool pty, bool split_output, unsigned keyframe_seconds) {
+                                         bool pty, bool split_output, struct backmux_recording_settings recording) {
     size_t ll = log_path ? strlen(log_path) : 0;
     char path[BACKMUX_PATH_MAX];
     if (ll < 5 || strcmp(log_path + ll - 4, ".log") != 0 ||
@@ -294,6 +312,8 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
      * next run. The terminal's model is left empty: the broker does not
      * know what TERM the program reads, and a guess would be recorded as
      * if observed. */
+    r->sample_ns = TH_SECOND_NS / (recording.rate ? recording.rate : 32);
+    unsigned keyframe_seconds = recording.keyframe_seconds ? recording.keyframe_seconds : 16;
     if (th_writer_open(&r->w, &io, NULL) != TH_OK || th_set_keyframe_seconds(r->w, keyframe_seconds) != TH_OK ||
         th_state_create(&r->state, (uint32_t)cols, (uint32_t)rows) != TH_OK ||
         mark_rows(r->state, rows) != 0)
@@ -329,7 +349,6 @@ static void record_screen(struct backmux_recorder **rp, const struct backmux_scr
         record_stop(rp);
         return;
     }
-    r->cells_this_second += (uint64_t)changed;
     r->settle_until_ns = now + RECORD_SETTLE_NS;
     r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
 }
@@ -348,7 +367,7 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
         return th_begin_spatial_span(r->w, now, r->state, NULL) == TH_OK ? 0 : -1;
     }
     if (th_end_span(r->w, now) != TH_OK) return -1;
-    r->pending = r->sync_pending = false;
+    r->pending = false;
     r->sync_until_ns = 0;
     return text_start(r, now);
 }
@@ -368,29 +387,12 @@ void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_sc
     int rows, cols;
     backmux_screen_size(screen, &rows, &cols);
     if (rows != r->rows || cols != r->cols) {
-        r->pending = r->sync_pending = false;
+        r->pending = false;
         record_screen(rp, screen, now);
         return;
     }
-    if (now < r->sync_until_ns) {
-        r->sync_pending = true;
-        return;
-    }
-    if (r->sync_pending) {
-        r->sync_pending = r->pending = false;
-        record_screen(rp, screen, now);
-        return;
-    }
-    if (now / TH_SECOND_NS != r->second) {
-        r->second = now / TH_SECOND_NS;
-        r->cells_this_second = 0;
-    }
-    if (r->cells_this_second > RECORD_CELLS_PER_SECOND) {
-        if (!r->pending) r->pending_beat = now / TH_BEAT_NS;
-        r->pending = true; /* backmux_recorder_tick records it when the beat has passed */
-        return;
-    }
-    record_screen(rp, screen, now);
+    if (!r->pending) r->pending_sample = now / r->sample_ns;
+    r->pending = true; /* backmux_recorder_tick records it when its interval has passed */
 }
 
 static int publish_recording(struct backmux_recorder *r, uint64_t now) {
@@ -408,15 +410,6 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
     struct backmux_recorder *r = *rp;
     if (!r) return timeout_ms;
     uint64_t now = record_now(r);
-    if (r->sync_pending) {
-        if (now < r->sync_until_ns) {
-            int64_t due = (int64_t)((r->sync_until_ns - now) / 1000000) + 1;
-            return due < timeout_ms ? due : timeout_ms;
-        }
-        r->sync_pending = r->pending = false;
-        record_screen(rp, screen, now);
-        if (!(r = *rp)) return timeout_ms;
-    }
     if (now >= r->next_idle_marker_ns) {
         if ((r->text.active && th_advance_time(r->w, now) != TH_OK) || publish_recording(r, now) != 0) {
             record_stop(rp);
@@ -430,7 +423,9 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
         if (due < 0) record_stop(rp);
         return due < 0 ? timeout_ms : due;
     }
-    if (r->pending && now / TH_BEAT_NS != r->pending_beat) {
+    /* A synchronized update is recorded once it is drawn: the interval waits
+     * for its end, or for its time limit. */
+    if (r->pending && now / r->sample_ns != r->pending_sample && now >= r->sync_until_ns) {
         r->pending = false;
         record_screen(rp, screen, now);
         if (!(r = *rp)) return timeout_ms;
@@ -440,9 +435,12 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
         record_stop(rp);
         return timeout_ms;
     }
-    /* Wake for the next beat while a change waits for it; otherwise four
-     * times a second until the last seconds are written. */
-    int64_t due = r->pending ? (int64_t)((TH_BEAT_NS - now % TH_BEAT_NS) / 1000000ULL) + 1 : 250;
+    /* Wake at the end of the interval, or of a synchronized update, while a
+     * change waits; otherwise four times a second until the last seconds
+     * are written. */
+    int64_t due = 250;
+    if (r->pending && now < r->sync_until_ns) due = (int64_t)((r->sync_until_ns - now) / 1000000ULL) + 1;
+    else if (r->pending) due = (int64_t)((r->sample_ns - now % r->sample_ns) / 1000000ULL) + 1;
     return due < timeout_ms ? due : timeout_ms;
 }
 
@@ -471,12 +469,12 @@ void backmux_recorder_commit(struct backmux_recorder **rp) {
     struct backmux_recorder *r = *rp;
     if (!r) return;
     uint64_t now = record_now(r);
-    bool idle = r->text.active ? !r->dirty_since : !r->pending && !r->sync_pending && now >= r->settle_until_ns;
+    bool idle = r->text.active ? !r->dirty_since : !r->pending && now >= r->settle_until_ns;
     if (idle) {
         if (th_publish_idle_time(r->w, now) != TH_OK) record_stop(rp);
         return;
     }
-    if (!r->text.active && r->pending && !r->sync_pending) {
+    if (!r->text.active && r->pending && now >= r->sync_until_ns) {
         r->pending = false;
         record_screen(rp, r->screen, now);
         if (!(r = *rp)) return;

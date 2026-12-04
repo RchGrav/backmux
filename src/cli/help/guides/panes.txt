@@ -73,9 +73,10 @@ shorten, then the least useful go.
 
 PROCESS RETENTION, LOCK, AND DETACH
 Ctrl-Space n renames the active process. Ctrl-Space ; saves the active
-process for reuse. Use layout save to retain the arrangement. A locked
-pane passes Alt-arrows to its program; prefix keys still work. Ctrl-Space ]
-detaches the active pane and leaves its process running; detaching the
+process for reuse. Use layout save to retain the arrangement. Ctrl-Space \
+toggles pane lock. A locked pane passes Alt-arrows, Ctrl-Alt-arrows, and
+Shift-PgUp to its program. Prefix keys still work. Ctrl-Space ] detaches
+the active pane and leaves its process running; detaching the
 last pane returns to your shell. backmux attach <target> reconnects; end
 and kill stop processes.
 

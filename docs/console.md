@@ -36,10 +36,21 @@ listener cannot impersonate the broker. The broker:
 
 ## Terminal history
 
-Set `backmux config set keyframe-seconds 16` to change the minimum time between keyframes in new screen recordings.
-The setting accepts 1, 2, 4, 8, or 16 seconds and defaults to 1.
+The recorder keeps its own time.
+Program output marks the interval it arrives in, and the broker records the screen as it is when that interval ends.
+Set `backmux config set recording-rate 16` to record 16 screens a second (one a beat) instead of the default 32 (two a beat).
+Changes within one interval are recorded as one change.
+A synchronized update (`CSI ? 2026 h` to `CSI ? 2026 l`) is recorded once the program ends it, or after one second.
+A resize is recorded when it happens.
+
+Set `backmux config set keyframe-seconds 4` to change the time between keyframes in new screen recordings.
+The setting accepts 1, 2, 4, 8, or 16 seconds and defaults to 16.
 After the interval, the next change to recorded screen state triggers a keyframe.
-A resize forces one on its recorded beat and starts a new interval on the same timeline.
+A keyframe comes sooner when the changes recorded since the last one take 32 times the keyframe's size, which bounds how much a jump replays.
+A shorter interval makes a jump in playback faster, because the reader replays fewer beats from the preceding keyframe, and makes the recording larger.
+Continuous playback carries the screen from one second to the next and does not depend on the interval.
+An HTML or archive export places its own keyframes about 16 seconds apart, and sooner by the same size rule, and compresses the beats between two keyframes together.
+A resize forces a keyframe on its recorded beat and starts a new interval on the same timeline.
 Idle beats hold the preceding screen state. After each hour without program
 output or a recorded resize, the broker publishes an idle marker. It starts
 a new spatial span with a keyframe or advances the time of a logical span.
@@ -102,12 +113,14 @@ input. The socket waits for protocol bytes before selecting an attachment or
 control request.
 
 When the program of a foreground `-it` launch ends, `backmux` exits with its
-exit status, as a launch without `-t` does. The alternate screen goes with
-the attach, so the process's last screen (the frame its broker saved) is then
-printed on the terminal's own screen, where it stays to be read; the same
-when a process ends under `backmux attach`. An attached Docker-style launch
-returns the program's exit status when available. An attach to an already
-ended process returns status 8. Use `backmux logs` for its retained output.
+exit status, as a launch without `-t` does. An inline `-it` launch leaves the
+program's output where the program wrote it. When an attach on the alternate
+screen ends, such as `backmux shell` or `backmux attach`, the terminal shows
+the screen from before the attach. Backmux does not print the process's last
+screen over it; `backmux peek` shows that screen, and `backmux logs` shows the
+output. An attached Docker-style launch returns the program's exit status
+when available. An attach to an already ended process returns status 8. Use
+`backmux logs` for its retained output.
 
 A program that closes its terminal and runs on (a daemon dropping its
 stdio) has nothing more to show, and nothing typed can reach it. Its broker

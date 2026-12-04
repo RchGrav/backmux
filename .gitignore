@@ -70,6 +70,7 @@ dkms.conf
 
 # Standalone unit-test binaries
 /screen-test
+/marks-test
 /viewer-test
 /viewer-demo
 

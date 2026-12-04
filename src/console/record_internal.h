@@ -48,13 +48,18 @@ struct backmux_recorder {
     uint64_t last_ns;       /* the last time told to libth: its time never goes back */
     uint64_t settle_until_ns;
     uint64_t idle_marker_interval_ns, next_idle_marker_ns;
-    uint64_t second, cells_this_second;
-    bool pending;           /* over the budget: a change is waiting for the next beat */
-    uint64_t pending_beat;
+    /* The recorder keeps its own time: it records the screen at most once
+     * in sample_ns, 1/16 or 1/32 of a second (recording-rate). Output marks
+     * the interval it arrives in, and the screen as it is when that interval
+     * has passed is recorded. Why: a program can write thousands of times a
+     * second, and each recording compares the whole screen; playback spaces
+     * a beat's recordings evenly. */
+    uint64_t sample_ns;
+    bool pending;            /* a change waits for the end of its interval */
+    uint64_t pending_sample; /* that interval: time / sample_ns */
     unsigned row_moves;
     uint32_t source_row, dest_row, moved_rows;
     uint64_t sync_until_ns;
-    bool sync_pending;
     struct {
         unsigned state, len;
         char args[48];

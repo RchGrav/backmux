@@ -18,7 +18,8 @@
 static const char set_usage[] =
     "usage: backmux set <target> <setting>[=<value>]\n"
     "       backmux unset <target> <setting>\n"
-    "settings: working=DIR, program=PROGRAM, args=ARGS (or: args -- ARG...), name=NAME, source=FILE\n";
+    "settings: working=DIR, program=PROGRAM, args=ARGS (or: args -- ARG...), name=NAME, source=FILE,\n"
+    "          multi=on|off\n";
 
 static const char *label_of(const struct backmux_run_record *r, char *display, size_t n) {
     if (r->has_name && r->name[0]) return r->name;
@@ -77,7 +78,8 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
         fputs(set_usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
-    if (strcmp(key, "working") && strcmp(key, "program") && !is_args && strcmp(key, "name") && strcmp(key, "source")) {
+    if (strcmp(key, "working") && strcmp(key, "program") && !is_args && strcmp(key, "name") && strcmp(key, "source") &&
+        strcmp(key, "multi")) {
         fprintf(stderr, "backmux: error: unknown setting '%s'\n%s", key, set_usage);
         return BACKMUX_EXIT_USAGE;
     }
@@ -94,6 +96,10 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
     if (!unset && (!strcmp(key, "working") || !strcmp(key, "program") || !strcmp(key, "name") || !strcmp(key, "source")) &&
         (!value || !*value)) {
         fprintf(stderr, "backmux: error: %s requires a value: backmux set %s %s=...\n", key, token, key);
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (!unset && !strcmp(key, "multi") && (!value || (strcmp(value, "on") && strcmp(value, "off")))) {
+        fprintf(stderr, "backmux: error: multi is on or off: backmux set %s multi=on\n", token);
         return BACKMUX_EXIT_USAGE;
     }
     /* Renaming releases the previous name for reuse. */
@@ -165,6 +171,9 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
          * word is newer. (A later observation of the running terminal is
          * newer still.) */
         if (r.has_term) snprintf(r.term.cwd, sizeof(r.term.cwd), "%s", unset ? "" : new_working);
+    } else if (!strcmp(key, "multi")) {
+        /* on: each launch from the Record Manager starts a new process. */
+        r.recipe.allow_multi = !unset && !strcmp(value, "on");
     } else if (!strcmp(key, "source")) {
         r.recipe.has_env_source = !unset;
         snprintf(r.recipe.env_source, sizeof(r.recipe.env_source), "%s", unset ? "" : new_source);
@@ -365,6 +374,7 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     if (r.has_observed && r.observed_cwd[0]) printf("started in: %s\n", r.observed_cwd);
     if (r.recipe.has_size) printf("launch size: %dx%d\n", r.recipe.size_cols, r.recipe.size_rows);
     if (r.recipe.has_env_source) printf("source:    %s\n", r.recipe.env_source);
+    if (r.recipe.allow_multi) printf("multi:     on (each launch starts a new process)\n");
     if (r.recipe.has_restart_policy) printf("restart:   %s\n", r.recipe.restart_policy);
     /* Omit environment values from this summary; inspect shows the record. */
     for (int i = 0; i < r.recipe.envc; i++) {

@@ -53,7 +53,6 @@ struct Playback {
     reader: Reader<Archive>,
     start: u64,
     end: u64,
-    current: Option<State>,
     viewport: Vec<u8>,
 }
 
@@ -75,7 +74,6 @@ pub extern "C" fn open_recording(length: u64) -> i32 {
                 reader,
                 start: run.start_ns,
                 end,
-                current: None,
                 viewport: Vec::new(),
             });
         });
@@ -130,12 +128,13 @@ pub extern "C" fn seek_recording(elapsed: u64) -> i32 {
         let mut slot = slot.borrow_mut();
         let p = slot.as_mut().ok_or(Error::InvalidArg)?;
         let at = p.start.saturating_add(elapsed).min(p.end);
-        let state = p.reader.playback_viewport(at, 80, 24)?;
-        if p.current.as_ref() == Some(&state) {
+        // The reader lends its working screen and says whether it changed
+        // since the last frame, so an unchanged frame costs nothing more.
+        let frame = p.reader.playback_frame(at, 80, 24)?;
+        if !frame.changed {
             return Ok(0);
         }
-        serialize(&state, &mut p.viewport)?;
-        p.current = Some(state);
+        serialize(frame.state, &mut p.viewport)?;
         Ok(1)
     });
     result.unwrap_or_else(Error::code)

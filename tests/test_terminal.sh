@@ -300,21 +300,8 @@ test_end_several_waits_once() {
   "$BACKMUX_TEST_BIN" delete stub1 stub2 stub3 >/dev/null 2>&1 || true
 }
 
-# purge all ends a board of shells at once: each is hung up, and all are
-# asked before any is waited for (33 shells once took 3 minutes).
-test_purge_all_waits_once() {
-  local i start took
-  for i in 1 2 3; do
-    "$BACKMUX_TEST_BIN" -dt --name "pa$i" -- bash --norc </dev/null >/dev/null || return 1
-  done
-  "$BACKMUX_TEST_BIN" wait pa3 --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  start=$(steady_s)
-  "$BACKMUX_TEST_BIN" purge all </dev/null >/dev/null 2>"$TEST_ROOT/paw.err" || { cat "$TEST_ROOT/paw.err" >&2; return 1; }
-  took=$(($(steady_s) - start))
-  out_has 'Stopped 3 processes' cat "$TEST_ROOT/paw.err" || { echo "purge all did not say it stopped the three" >&2; cat "$TEST_ROOT/paw.err" >&2; return 1; }
-  ! out_has ' pa[123]$' "$BACKMUX_TEST_BIN" list all || { echo "purge all left a shell" >&2; return 1; }
-  [ "$took" -lt 4 ] || { echo "purge all took $took s for three shells" >&2; return 1; }
-}
+# shellcheck source=tests/test_purge.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_purge.sh"
 
 # In the Record Manager, a click on an entry selects it, and a click on the
 # selected entry does what Enter does: a running terminal is attached as a
@@ -329,8 +316,8 @@ test_manager_click_selects_and_attaches() {
   wait_mouse lkterm || return 1
   read -r c r < <(screen_pos lkterm 'lkone ') || { echo "no lkone in the Record Manager" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkterm --mouse "click,$((c + 1)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait lkterm --regex '│ lkone' --timeout 5000 >/dev/null || { echo "a click did not select lkone" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
-  out_has 'Enter  Attach as a pane' "$BACKMUX_TEST_BIN" peek lkterm || { echo "the details do not offer to attach" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lkterm --match "echo LKONE-UP; exec cat'  in" --timeout 5000 >/dev/null || { echo "a click did not select lkone" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  out_has 'Enter Attach' "$BACKMUX_TEST_BIN" peek lkterm || { echo "the keys do not offer to attach" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkterm --mouse "click,$((c + 1)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait lkterm --match 'LKONE-UP' --timeout 5000 >/dev/null || { echo "a click on the selected entry did not attach it" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
   wait_gone lkterm 'Record Manager' || { echo "the Record Manager stayed up after attaching" >&2; return 1; }
