@@ -32,7 +32,7 @@ static void put64(struct wbuf *w, uint64_t v) { put32(w, (uint32_t)v); put32(w, 
 
 static size_t mark_count(const uint32_t *marks) {
     size_t n = 0;
-    while (marks[n] && n < BACKMUX_CELL_MAX_CHARS - 1) n++;
+    while (n < BACKMUX_CELL_MAX_CHARS - 1 && marks[n]) n++;
     return n;
 }
 

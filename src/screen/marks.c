@@ -44,7 +44,7 @@ uint32_t backmux_marks_add(uint32_t id, uint32_t cp) {
     uint32_t chars[BACKMUX_CELL_MAX_CHARS];
     const uint32_t *marks = backmux_marks(id);
     size_t n = 0;
-    while (marks[n] && n < BACKMUX_CELL_MAX_CHARS - 1) chars[n] = marks[n], n++;
+    while (n < BACKMUX_CELL_MAX_CHARS - 1 && marks[n]) chars[n] = marks[n], n++;
     if (n == BACKMUX_CELL_MAX_CHARS - 1) return id;
     chars[n++] = cp;
     return backmux_marks_of(chars, n);

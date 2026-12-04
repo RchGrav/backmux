@@ -2551,6 +2551,8 @@ test_pipe_input_enter_is_a_newline() {
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg liner 'hello agent' || return 1
   "$BACKMUX_TEST_BIN" send liner sent-text --enter || return 1
   "$BACKMUX_TEST_BIN" wait liner --match 'got:[sent-text]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek liner >&2; return 1; }
+  # The screen shows a line before the log reader can: look again for up to 5 s.
+  local i; for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" logs liner | grep -q 'hello agent\]' && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" logs liner | grep -q 'hello agent\]' || { echo "msg did not end its line" >&2; "$BACKMUX_TEST_BIN" logs liner >&2; return 1; }
   "$BACKMUX_TEST_BIN" end liner >/dev/null 2>&1 || true
 }
@@ -5846,7 +5848,9 @@ pick_pane() {
   "$BACKMUX_TEST_BIN" wait "$term" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
   # the list opens on the active pane's entry: start from the top
   "$BACKMUX_TEST_BIN" send "$term" -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
+  # Each step waits for the screen to settle: a slow runner stepped past the row between two looks.
   for i in $(seq 1 24); do
+    "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 2000 >/dev/null 2>&1 || true
     if "$BACKMUX_TEST_BIN" peek "$term" | grep -qF -- "$mark"; then
       "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
       wait_gone "$term" 'Record Manager' || return 1
@@ -5854,7 +5858,6 @@ pick_pane() {
       return 0
     fi
     "$BACKMUX_TEST_BIN" send "$term" -k Down || return 1
-    sleep 0.1
   done
   echo "the Record Manager never showed $mark" >&2
   "$BACKMUX_TEST_BIN" peek "$term" >&2
