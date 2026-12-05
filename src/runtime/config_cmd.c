@@ -38,7 +38,8 @@ static int parse_size_value(int argc, char **argv, char *out, size_t n) {
     return 0;
 }
 
-/* Preferred name when creating the account's chat inbox. */
+/* The person's chat name: the name a new one is given, and setting it
+ * renames the one there is at once (backmux_person_chat_rename). */
 static int parse_name_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1 || !backmux_valid_alias(argv[0])) {
         fprintf(stderr, "backmux: error: chat-name requires 1-%d letters, digits, underscores, or hyphens. "
@@ -179,7 +180,8 @@ int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, i
     return 0;
 }
 
-int backmux_cmd_config_action(const struct backmux_invocation *inv, int argc, char **argv) {
+int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc,
+                           char **argv) {
     for (int i = 0; i < argc; i++)
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return BACKMUX_RC_SHOW_HELP;
     if (argc < 2) {
@@ -221,11 +223,27 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, int argc, ch
                 inv->invoking_user, verb);
         return 2;
     }
+    char was[ALIAS_MAX_LEN + 1] = "";
+    int renamed = 1;
+    if (set && !strcmp(s->name, "chat-name") && user_store && user_store->base[0]) {
+        renamed = backmux_person_chat_rename(user_store, value, was, sizeof(was));
+        if (renamed < 0 && errno == EEXIST) {
+            fprintf(stderr, "backmux: error: %s is already the name of a process or another chat name\n", value);
+            return BACKMUX_EXIT_NAME_TAKEN;
+        }
+        if (renamed < 0) {
+            fprintf(stderr, "backmux: error: cannot rename your chat name: %s\n", strerror(errno));
+            return 3;
+        }
+    }
     if (backmux_settings_put(home, s->name, set ? value : NULL) != 0) {
         fprintf(stderr, "backmux: error: cannot save settings: %s\n", strerror(errno));
         return 3;
     }
-    if (set) backmux_sig_note(inv, "Updated %s to %s.\n", s->name, value);
+    if (renamed == 0 && strcmp(was, value) != 0)
+        backmux_sig_note(inv, "Renamed your chat name from %s to %s. Messages to %s still arrive until Backmux restarts.\n",
+                         was, value, was);
+    else if (set) backmux_sig_note(inv, "Updated %s to %s.\n", s->name, value);
     else backmux_sig_note(inv, "Reset %s to its default.\n", s->name);
     return 0;
 }

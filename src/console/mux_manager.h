@@ -6,10 +6,13 @@
  * mux_manager_layouts.c. */
 #include "mux.h"
 #include "mux_export.h"
+#include "mux_field.h"
 #include "recording_player.h"
 #include "backmux/recording.h"
 
-enum export_step { EXPORT_CLOSED, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_SAVING, EXPORT_DONE };
+/* RANGE: the part of the run to export, on the player's bar (a recording
+ * only); then the file type, then the filename. */
+enum export_step { EXPORT_CLOSED, EXPORT_RANGE, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_SAVING, EXPORT_DONE };
 enum export_kind { EXPORT_HTML, EXPORT_VIDEO, EXPORT_ARCHIVE, EXPORT_LOG };
 
 struct export_choice { const char *command, *label, *filename; };
@@ -34,20 +37,27 @@ struct mux_manager {
     size_t ntags;
     char anchor[ID_STR_LEN];    /* the row last tagged: Shift-Up and Shift-Down tag from it */
     char filter[ALIAS_MAX_LEN + 1];
+    size_t filter_cursor;       /* where typing goes in the filter (mux_field.h) */
     bool filtering;             /* the filter is being typed */
     struct recording_player *player;
     bool dragging, playback_only, runs_known;
     bool editing; /* the edit form is open */
     int form_field;
+    size_t form_cursor; /* where typing goes in the form's field */
     char form_value[FORM_FIELDS][BACKMUX_PATH_MAX], form_before[FORM_FIELDS][BACKMUX_PATH_MAX];
     bool naming; /* typing a name for a new layout (into input) */
     enum export_step export_step;
     enum export_kind export_kind;
     char input[BACKMUX_PATH_MAX];
     uint64_t export_run, run_count;
-    size_t length;
+    bool export_player;               /* the player was opened for the export: it closes with it */
+    bool export_part;                 /* a part of the run, export_from to export_to (from its start) */
+    uint64_t export_from, export_to;
+    size_t cursor; /* where typing goes in input */
     char status[160];
     struct pick detail; /* the selected row's process record; detail.id is "" when it has none */
+    /* the window as last drawn (box_w 0: not drawn): a press outside it closes it */
+    int box_x, box_y, box_w, box_h;
     /* the grid as last drawn: a click picks a row and a cell */
     int list_x, list_w, list_top, list_rows;
     size_t list_first;

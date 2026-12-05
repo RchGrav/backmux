@@ -1,0 +1,56 @@
+# tests/test_export.sh - exporting from the Record Manager: x chooses the
+# part of the run on the player's bar ((S)tart and (E)nd), then the file
+# type, then the filename, which starts as the suggestion and is a text
+# field. Sourced by test_backmux.sh, which registers these with run_test;
+# its helpers (start_term, wait_ms, wait_gone, out_has) are used here. Why a
+# file of its own: the 500-line rule (AGENTS.md).
+
+# The column and row of text $2 on terminal $1's screen.
+text_at() {
+  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+import json, sys
+for row, line in enumerate(json.load(sys.stdin)["lines"]):
+    col = line.find(sys.argv[1])
+    if col >= 0:
+        print(col, row)
+        sys.exit(0)
+sys.exit(1)' "$2"
+}
+
+# x on a recording's row opens its latest run with all of it chosen. A
+# click on (E)nd and on the middle of the bar makes the first half the
+# part; the file type step names it, Esc steps back to it, and the export
+# holds that part only. Esc on the bar cancels, back to the list.
+test_export_part_of_a_run() {
+  local sc ec row mid
+  "$BACKMUX_TEST_BIN" detach --name exp -- sh -c 'for i in $(seq 1 20); do echo "exp line $i"; sleep 0.1; done; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait exp --match 'exp line 20' --timeout 10000 >/dev/null || return 1
+  wait_ms exp 3500 # a second is written two seconds after it ends
+  start_term expterm exp 100 24 || return 1
+  "$BACKMUX_TEST_BIN" send expterm -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait expterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm x && "$BACKMUX_TEST_BIN" wait expterm --match '(S)tart' --timeout 5000 >/dev/null || { echo "x did not open the part to export" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  read -r sc row < <(text_at expterm '(S)tart') && read -r ec _ < <(text_at expterm '(E)nd') || return 1
+  mid=$(( (sc + 8 + ec - 2) / 2 ))
+  "$BACKMUX_TEST_BIN" send expterm --mouse "click,$((ec + 1)),$row" --mouse "click,$mid,$row" || return 1
+  "$BACKMUX_TEST_BIN" send expterm -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait expterm --regex 'HTML and MP4 use run 1, 00:00:00:00 to 00:00:0[0-9]:[0-9]{2}\.' --timeout 5000 >/dev/null || { echo "the file type step does not name the part" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm -k Escape && "$BACKMUX_TEST_BIN" wait expterm --match '(S)tart' --timeout 5000 >/dev/null || { echo "Esc did not go back to the part" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm -k Enter -k Enter || return 1
+  # the filename starts as the suggestion, and is edited in place
+  "$BACKMUX_TEST_BIN" wait expterm --match 'recording.html' --timeout 5000 >/dev/null || { echo "the filename did not start as the suggestion" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm -k Home --text part- -k End -k BSpace --text l || return 1
+  "$BACKMUX_TEST_BIN" wait expterm --match 'part-recording.html ' --timeout 5000 >/dev/null || { echo "the filename was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm -k C-u --text "$TEST_ROOT/part.html" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait expterm --match 'Export complete' --timeout 10000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  # opened from the list: Enter goes back to it
+  "$BACKMUX_TEST_BIN" send expterm -k Enter && wait_gone expterm 'Export complete' || return 1
+  out_has 'Export saved' "$BACKMUX_TEST_BIN" peek expterm || { echo "the list is not back after the export" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" manager export exp html "$TEST_ROOT/whole.html" 1 || return 1
+  [ "$(wc -c <"$TEST_ROOT/part.html")" -lt "$(wc -c <"$TEST_ROOT/whole.html")" ] || { echo "the part is not smaller than the whole run" >&2; return 1; }
+  # Esc on the bar cancels the export
+  "$BACKMUX_TEST_BIN" send expterm x && "$BACKMUX_TEST_BIN" wait expterm --match '(S)tart' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send expterm -k Escape && wait_gone expterm '(S)tart' || { echo "Esc did not cancel the export" >&2; return 1; }
+  out_has 'Record Manager' "$BACKMUX_TEST_BIN" peek expterm || return 1
+  "$BACKMUX_TEST_BIN" end expterm exp >/dev/null 2>&1 || true
+}

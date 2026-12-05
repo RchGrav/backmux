@@ -1,44 +1,85 @@
 /* console/mux_manager_keys.c - the Record Manager's keys and mouse: the
- * filter, the export dialog, a launch setting typed after e, and the keys of
- * a row. The grid's own keys (arrows, Space, Ctrl-A) are in
- * mux_manager_grid.c. */
+ * filter, the export dialog, and the keys of a row. The grid's own keys
+ * (arrows, Space, Ctrl-A) are in mux_manager_grid.c, the edit form's (e) in
+ * mux_manager_form.c, and the keys of every text field in mux_field.c. */
 #include "mux_manager.h"
 
-static void clear_input(struct mux_manager *manager) {
-    manager->length = 0;
-    manager->input[0] = '\0';
+/* A recording's export begins on the player, choosing the part of the run;
+ * a row with no recording, or one that cannot be played, at the file type. */
+static void open_export(struct mux *m, const struct backmux_session_item *item) {
+    struct mux_manager *manager = m->manager;
+    manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
+    manager->export_part = false;
+    manager->export_run = 0;
+    manager->status[0] = '\0';
+    manager->dragging = false;
+    manager->export_step = EXPORT_FORMAT;
+    if (!item->recording) return;
+    if (!manager->player) {
+        mux_manager_play(m);
+        manager->export_player = manager->player != NULL;
+    }
+    if (!manager->player) return;
+    recording_player_range_begin(manager->player);
+    manager->status[0] = '\0';
+    manager->export_step = EXPORT_RANGE;
 }
 
-static void edit_input(struct mux_manager *manager, const unsigned char *key, size_t len) {
-    if (len == 1 && key[0] == 21) clear_input(manager);
-    else if (len == 1 && (key[0] == 8 || key[0] == 127) && manager->length) {
-        do manager->length--; while (manager->length && (manager->input[manager->length] & 0xc0) == 0x80);
-        manager->input[manager->length] = '\0';
-    } else if (key[0] >= ' ' && key[0] != 127 && len < sizeof(manager->input) - manager->length) {
-        memcpy(manager->input + manager->length, key, len);
-        manager->length += len;
-        manager->input[manager->length] = '\0';
+/* The export is over or cancelled: the player is as it was before x. */
+static void close_export(struct mux_manager *manager) {
+    manager->export_step = EXPORT_CLOSED;
+    manager->dragging = false;
+    if (manager->player) recording_player_range_end(manager->player);
+    if (manager->export_player) {
+        recording_player_close(manager->player);
+        manager->player = NULL;
+        manager->export_player = false;
     }
 }
 
-static void open_export(struct mux_manager *manager, const struct backmux_session_item *item) {
-    manager->export_step = EXPORT_FORMAT;
-    manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
-    manager->export_run = manager->player ? recording_player_run(manager->player) : 0;
-    manager->status[0] = '\0';
-    manager->dragging = false;
+/* The part of the run: S and E pick the end the playback keys move, Enter
+ * goes on to the file type, and Esc cancels the export. */
+static void range_key(struct mux *m, const unsigned char *key, size_t len) {
+    struct mux_manager *manager = m->manager;
+    if (len == 1 && key[0] == 27) {
+        close_export(manager);
+    } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
+        manager->export_run = recording_player_run(manager->player);
+        manager->export_part = recording_player_range_part(manager->player, &manager->export_from, &manager->export_to);
+        manager->export_step = EXPORT_FORMAT;
+    } else if (len == 1 && (key[0] == 's' || key[0] == 'S' || key[0] == 'e' || key[0] == 'E')) {
+        recording_player_range_pick(manager->player, key[0] == 'e' || key[0] == 'E');
+    } else if (!(len == 1 && (key[0] == 'q' || key[0] == 3 || key[0] == 'x'))) {
+        (void)recording_player_key(manager->player, key, len, m->now);
+    }
+}
+
+/* The part's ends as seconds from the run's start, for manager export, to
+ * the millisecond: rounded down, and an end on a whole millisecond one
+ * less, as its decimal could read past the run's end. */
+static void part_text(const struct mux_manager *manager, char from[32], char to[32]) {
+    uint64_t a = manager->export_from / 1000000, b = manager->export_to / 1000000;
+    if (b && b * 1000000 == manager->export_to) b--;
+    if (a > b) a = b;
+    snprintf(from, 32, "%" PRIu64 ".%03u", a / 1000, (unsigned)(a % 1000));
+    snprintf(to, 32, "%" PRIu64 ".%03u", b / 1000, (unsigned)(b % 1000));
 }
 
 static void export_key(struct mux *m, const struct backmux_session_item *item, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
-    if (len == 1 && key[0] == 27) {
-        manager->export_step = manager->export_step == EXPORT_FILENAME ? EXPORT_FORMAT : EXPORT_CLOSED;
+    if (manager->export_step == EXPORT_RANGE) {
+        if (manager->player) range_key(m, key, len);
+        else close_export(manager);
+    } else if (len == 1 && key[0] == 27) {
         manager->status[0] = '\0';
+        if (manager->export_step == EXPORT_FILENAME) manager->export_step = EXPORT_FORMAT;
+        else if (manager->export_step == EXPORT_FORMAT && item && item->recording && manager->player) manager->export_step = EXPORT_RANGE;
+        else close_export(manager);
     } else if (manager->export_step == EXPORT_SAVING) {
         return;
     } else if (manager->export_step == EXPORT_DONE) {
-        if (enter) manager->export_step = EXPORT_CLOSED;
+        if (enter) close_export(manager);
     } else if (manager->export_step == EXPORT_FORMAT) {
         int modifier;
         char arrow = mux_arrow_of(key, len, &modifier, false);
@@ -46,18 +87,20 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
         enum export_kind last = item->log ? EXPORT_LOG : EXPORT_ARCHIVE;
         if (arrow == 'A' && manager->export_kind > first) manager->export_kind--;
         if (arrow == 'B' && manager->export_kind < last) manager->export_kind++;
-        if (enter) {
-            clear_input(manager);
+        if (enter) { /* the suggested filename, ready to edit */
+            snprintf(manager->input, sizeof(manager->input), "%s", export_choices[manager->export_kind].filename);
+            manager->cursor = strlen(manager->input);
             manager->export_step = EXPORT_FILENAME;
         }
     } else if (enter) {
         enum export_kind kind = manager->export_kind;
-        char run[32], id[ID_STR_LEN];
+        char run[32], from[32], to[32], id[ID_STR_LEN];
         snprintf(id, sizeof(id), "%s", item->id);
         snprintf(run, sizeof(run), "%" PRIu64, manager->export_run);
+        part_text(manager, from, to);
         if (!manager->input[0]) snprintf(manager->input, sizeof(manager->input), "%s", export_choices[kind].filename);
-        manager->length = strlen(manager->input);
-        char *args[9] = {"manager"};
+        manager->cursor = strlen(manager->input);
+        char *args[12] = {"manager"};
         size_t n = 1;
         if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
         args[n++] = "export";
@@ -65,38 +108,41 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
         args[n++] = (char *)export_choices[kind].command;
         args[n++] = manager->input;
         if (manager->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
+        if (manager->export_run && kind <= EXPORT_VIDEO && manager->export_part) args[n++] = from, args[n++] = to;
         args[n] = "--progress";
         const char *error = mux_export_start(m, args);
         if (error) snprintf(manager->status, sizeof(manager->status), "%s", error);
         else manager->export_step = EXPORT_SAVING;
     } else {
         manager->status[0] = '\0';
-        edit_input(manager, key, len);
+        (void)mux_field_key(manager->input, sizeof(manager->input) - 1, &manager->cursor, key, len, NULL);
     }
 }
 
-/* The filter while it is typed: letters, digits, and punctuation add to
- * it, Backspace takes one back, Enter keeps it, and Esc clears it. Arrows
- * still move through the rows it shows. */
+/* The filter matches ASCII names, without spaces. */
+static bool filter_byte(unsigned char b) {
+    return b > ' ' && b < 127;
+}
+
+/* The filter while it is typed: a text field (mux_field.h). Enter keeps
+ * it, and Esc clears it. Space, Up, Down, and the other keys a field does
+ * not take still act on the rows it shows. */
 static void filter_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
-    size_t n = strlen(manager->filter);
     if (len == 1 && key[0] == 27) {
         manager->filter[0] = '\0';
         manager->filtering = false;
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
         manager->filtering = false;
         return;
-    } else if (len == 1 && (key[0] == 8 || key[0] == 127)) {
-        if (n) manager->filter[n - 1] = '\0';
-    } else if (len == 1 && key[0] > ' ' && key[0] < 127) {
-        if (n + 1 < sizeof(manager->filter)) {
-            manager->filter[n] = (char)key[0];
-            manager->filter[n + 1] = '\0';
-        }
-    } else {
-        (void)mux_manager_grid_key(m, key, len);
+    } else if (len == 1 && key[0] == ' ') {
+        (void)mux_manager_grid_key(m, key, len); /* a name the filter matches has no space */
         return;
+    } else {
+        enum field_result r = mux_field_key(manager->filter, sizeof(manager->filter) - 1, &manager->filter_cursor, key,
+                                            len, filter_byte);
+        if (r == FIELD_OTHER) (void)mux_manager_grid_key(m, key, len);
+        if (r != FIELD_CHANGED) return;
     }
     mux_manager_refresh(m, NULL);
 }
@@ -108,14 +154,14 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     if (manager->export_step) {
         const struct backmux_session_item *item = manager->count ? &manager->items[manager->selected] : NULL;
         if (item || manager->export_step == EXPORT_DONE) export_key(m, item, key, len);
-        else manager->export_step = EXPORT_CLOSED;
+        else close_export(manager);
         return;
     }
     if (manager->player) {
         if (!manager->playback_only && len == 1 && key[0] == 'x') {
             if (recording_player_moving(manager->player))
                 (void)recording_player_key(manager->player, (const unsigned char *)" ", 1, m->now);
-            open_export(manager, &manager->items[manager->selected]);
+            open_export(m, &manager->items[manager->selected]);
             return;
         }
         if (!recording_player_key(manager->player, key, len, m->now)) {
@@ -148,6 +194,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     }
     if (len == 1 && key[0] == '/') {
         manager->filtering = true;
+        manager->filter_cursor = strlen(manager->filter);
         manager->status[0] = '\0';
         return;
     }
@@ -164,7 +211,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     } else if (key[0] == 'p' || key[0] == ',') {
         mux_manager_play(m);
     } else if (key[0] == 'x' && (item->recording || item->log)) {
-        open_export(manager, item);
+        open_export(m, item);
     } else if (key[0] == 'e' && item->has_record) {
         mux_manager_form_open(m);
     } else if (key[0] == 'r' && item->has_record) {
@@ -185,7 +232,25 @@ static int column_at(const struct mux_manager *manager, int col) {
  * row seeks. */
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
-    if (!manager || manager->export_step || (b & 64) != 0) return;
+    if (!manager || (manager->export_step && manager->export_step != EXPORT_RANGE)) return;
+    bool busy = manager->player || manager->editing || manager->naming;
+    if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */
+        if (!busy && !manager->filtering) (void)mux_manager_grid_key(m, (const unsigned char *)((b & 1) ? "\x1b[B" : "\x1b[A"), 3);
+        m->dirty = true;
+        return;
+    }
+    bool press = !release && (b & 35) == 0;
+    bool outside = manager->box_w > 0 && (row < manager->box_y || row >= manager->box_y + manager->box_h ||
+                                          col < manager->box_x || col >= manager->box_x + manager->box_w);
+    if (press && outside && !busy) {
+        /* A press outside the window closes it, as q does, and goes no
+         * further: the rest of that click is not a pane's. Not while a
+         * form or a name is being typed, which the click would discard. */
+        m->fl = FL_NONE;
+        m->dismiss_press = true;
+        m->dirty = true;
+        return;
+    }
     if (!manager->player) {
         if (release || (b & 35) != 0 || manager->editing || !manager->list_rows) return;
         size_t at = manager->list_first + (size_t)(row - manager->list_top);

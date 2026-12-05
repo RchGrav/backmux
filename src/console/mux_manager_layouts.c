@@ -34,7 +34,7 @@ void mux_manager_name_layout(struct mux *m) {
     struct mux_manager *manager = m->manager;
     if (!manager || m->panel) return;
     manager->naming = true;
-    manager->length = 0;
+    manager->cursor = 0;
     manager->input[0] = '\0';
     manager->status[0] = '\0';
 }
@@ -46,13 +46,19 @@ static void save_layout(struct mux *m, const char *name) {
     else snprintf(manager->status, sizeof(manager->status), "Not saved: %s", why ? why : "cannot write it");
 }
 
-/* The keys of a layout's name while it is typed, n on any row, and Enter,
- * s and d on a layout's row. True when the key was a layout's. */
+/* A layout's name is letters, digits, - and _ (backmux_valid_alias). */
+static bool name_byte(unsigned char b) {
+    return isalnum(b) || b == '-' || b == '_';
+}
+
+/* The keys of a layout's name while it is typed (a text field,
+ * mux_field.h), n on any row, and Enter, s and d on a layout's row. True
+ * when the key was a layout's. */
 bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
-    if (len != 1 || m->panel) return manager->naming;
+    if (m->panel) return manager->naming;
     if (manager->naming) {
-        if (key[0] == '\r' || key[0] == '\n') {
+        if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
             char name[ALIAS_MAX_LEN + 1];
             snprintf(name, sizeof(name), "%.*s", ALIAS_MAX_LEN, manager->input);
             manager->naming = false;
@@ -61,14 +67,12 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
             mux_manager_reread(m);
             for (size_t i = 0; i < manager->count; i++) /* the new layout's row is the one selected */
                 if (manager->kinds[i] == MUX_MANAGER_LAYOUT && !strcmp(manager->items[i].name, name)) manager->selected = i;
-        } else if ((key[0] == 8 || key[0] == 127) && manager->length) {
-            manager->input[--manager->length] = '\0';
-        } else if ((isalnum(key[0]) || key[0] == '-' || key[0] == '_') && manager->length < ALIAS_MAX_LEN) {
-            manager->input[manager->length++] = (char)key[0];
-            manager->input[manager->length] = '\0';
+        } else {
+            (void)mux_field_key(manager->input, ALIAS_MAX_LEN, &manager->cursor, key, len, name_byte);
         }
         return true;
     }
+    if (len != 1) return false;
     if (key[0] == 'n') {
         mux_manager_name_layout(m);
         return true;
@@ -99,5 +103,5 @@ void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *s
     snprintf(what, wn, "Saved layout%s%s", !strcmp(name, m->layout_name) ? ", loaded" : "",
              !strcmp(name, m->lay_default) ? ", opens with backmux shell" : "");
     snprintf(screen, sn, "On screen: %s%s", m->layout_name[0] ? m->layout_name : "not a saved layout",
-             m->layout_dirty ? ", changed since it was saved" : "");
+             m->layout_name[0] && m->layout_changed ? ", changed since it was saved" : "");
 }

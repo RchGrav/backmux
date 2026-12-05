@@ -794,7 +794,7 @@ int backmux_cli_main(int argc, char **argv) {
     } else if (!strcmp(canon, "resize")) {
         rc = backmux_cmd_resize_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "config")) {
-        rc = backmux_cmd_config_action(&inv, cmd_argc, cmd_argv);
+        rc = backmux_cmd_config_action(&inv, &user_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "attach")) {
         backmux_console_set_no_stdin(oo.no_stdin);
         rc = backmux_cmd_console_action(&inv, &user_store, &system_store, cmd_argv[0]);

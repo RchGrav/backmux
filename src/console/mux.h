@@ -102,7 +102,7 @@ enum pick_cat { PK_TTY, PK_SCROLL, PK_ENDED, PK_CATS };
 enum mode { MODE_NONE, MODE_NAV, MODE_MOVE };
 
 /* Profile name prompt in the active pane's footer: Enter confirms, Esc cancels. */
-enum prompt { PROMPT_NONE, PROMPT_RENAME, PROMPT_SAVE };
+enum prompt { PROMPT_NONE, PROMPT_RENAME, PROMPT_SAVE, PROMPT_CHAT }; /* CHAT: the person's chat name, on the bar */
 
 struct pick {
     char id[ID_STR_LEN];
@@ -120,7 +120,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_WINDOW, BA_ZOOM, BA_LOCK, BA_HELP,
-               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_LAYOUT, BA_SLIDE, BA_MOVE, BA_DIR };
+               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_RECORDS, BA_SLIDE, BA_MOVE, BA_DIR };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -149,7 +149,7 @@ struct mux {
     struct pane *shown[MUX_SLOTS];
     bool sort;             /* the view: by name (prefix a) */
     enum arrangement arr;  /* base, Spread (prefix w), or Quadrants (prefix q) */
-    bool layout_dirty;     /* the screen differs from the slot: what backmux will open with next time */
+    bool layout_changed;   /* the base has changed since layout_name was loaded or saved */
     char layout_result[4096];
     bool layout_partial;
     char layout_name[ALIAS_MAX_LEN + 1]; /* the layout last loaded or saved, "" none */
@@ -196,11 +196,11 @@ struct mux {
     int zooming; /* the pane in glide is zooming: 1 to the whole screen, -1 back to its place */
     enum mode mode;
     bool help;   /* keyboard help: the prefix commands, playback's keys, or the scrollback's */
-    bool help_press; /* the press that closed help is held: its motion and release are dropped */
+    bool dismiss_press; /* the press that closed help or the Record Manager is held: its motion and release are dropped */
     enum prompt prompt;
     struct pane *prompt_pane;
     char in[ALIAS_MAX_LEN + 1];
-    size_t in_len;
+    size_t in_cur; /* where typing goes in in (mux_field.h) */
     int64_t fifo_probe_at; /* the next read of FIFO panes poll said nothing of */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
@@ -241,6 +241,7 @@ struct mux {
     struct chat *chat;
     bool chat_loaded; /* the conversation log is replayed into it */
     off_t inbox_off;
+    struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */
     int64_t next_look;
     /* input not yet whole: an escape sequence split across reads */
     unsigned char esc[64];
@@ -460,6 +461,7 @@ bool mux_write_small(const char *path, const char *text, size_t len); /* false: 
 size_t mux_read_small(const char *path, char *out, size_t cap);
 void mux_on_sent(void *app, const char *label, const char *text, size_t len);
 void mux_chat_look(struct mux *m);
+void mux_chat_release(struct mux *m); /* at the end: the old chat names kept go */
 void mux_chat_to_app(void *app, const unsigned char *bytes, size_t n);
 void mux_chat_pointer(void *app, int b, int x, int y, bool release);
 void mux_chat_key_pressed(struct mux *m);

@@ -139,18 +139,52 @@ static int inbox_cb(time_t at, const char *from, const char *text, size_t len, v
     return 0;
 }
 
+/* New messages in inbox name from *off on go into chat; *off moves past
+ * them. Reading also keeps the name in use. */
+static void read_inbox(struct mux *m, const char *name, off_t *off) {
+    off_t end = 0;
+    backmux_inbox_touch(m->store, name);
+    if (backmux_inbox_size(m->store, name) <= *off) return;
+    (void)backmux_inbox_read(m->store, name, *off, &end, inbox_cb, m);
+    if (end > *off) {
+        *off = end;
+        (void)backmux_inbox_mark_seen(m->store, name, end);
+    }
+}
+
+/* The chat name was renamed (backmux config set chat-name, here or in
+ * another terminal): answer to the new one, and keep the old one in memory,
+ * still read, until this workspace ends. Why: an agent that was told the old
+ * name can still reply to it. */
+static void follow_rename(struct mux *m) {
+    char key[64], name[ALIAS_MAX_LEN + 1];
+    if (!backmux_inbox_renamed(m->store, m->me)) return;
+    backmux_inbox_person_key(key, sizeof(key));
+    if (backmux_inbox_find(m->store, key, name, sizeof(name)) != 0) return;
+    memmove(&m->was[1], &m->was[0], sizeof(m->was) - sizeof(m->was[0])); /* the oldest goes when all are kept */
+    snprintf(m->was[0].name, sizeof(m->was[0].name), "%s", m->me);
+    m->was[0].off = m->inbox_off;
+    for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)
+        if (!strcmp(m->was[i].name, name)) m->was[i].name[0] = '\0'; /* an old name taken back starts afresh */
+    snprintf(m->me, sizeof(m->me), "%s", name);
+    m->inbox_off = 0;
+    if (m->chat) chat_ready(m->chat, m->trows, m->tcols, m->now); /* chat reads the name again (its title) */
+    m->dirty = true;
+}
+
+/* The workspace ends: the old chat names it kept go with it. */
+void mux_chat_release(struct mux *m) {
+    for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)
+        if (m->was[i].name[0]) backmux_inbox_release(m->store, m->was[i].name);
+}
+
 void mux_chat_look(struct mux *m) {
     if (!m->me[0] || m->now < m->next_look) return;
     m->next_look = m->now + MUX_LOOK_MS;
-    backmux_inbox_touch(m->store, m->me); /* in use: keep the name */
-    off_t end = 0;
-    if (backmux_inbox_size(m->store, m->me) > m->inbox_off) {
-        (void)backmux_inbox_read(m->store, m->me, m->inbox_off, &end, inbox_cb, m);
-        if (end > m->inbox_off) {
-            m->inbox_off = end;
-            (void)backmux_inbox_mark_seen(m->store, m->me, end);
-        }
-    }
+    follow_rename(m);
+    read_inbox(m, m->me, &m->inbox_off);
+    for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)
+        if (m->was[i].name[0]) read_inbox(m, m->was[i].name, &m->was[i].off);
     /* Another terminal opened chat: it moved there. */
     if (m->chat && chat_visible(m->chat) && !chat_mine(m)) {
         chat_put_away(m->chat);

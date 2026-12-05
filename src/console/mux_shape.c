@@ -158,7 +158,7 @@ bool mux_base_add(struct mux *m, struct pane *p) {
     if (to < 0) return false;
     m->base[to] = p;
     p->saved = -1; /* not in the saved layout: nowhere to go back to */
-    m->layout_dirty = true;
+    m->layout_changed = true;
     return true;
 }
 
@@ -167,7 +167,7 @@ void mux_base_remove(struct mux *m, struct pane *p) {
     if (s < 0) return;
     m->base[s] = NULL;
     if (m->copying.pane == p) m->copying.pane = NULL;
-    m->layout_dirty = true;
+    m->layout_changed = true;
 }
 
 /* Swap, by places: two panes trade homes, or a pane goes to a free place.
@@ -178,7 +178,7 @@ const char *mux_base_send(struct mux *m, struct pane *p, int to) {
     if (from == to) return NULL;
     m->base[from] = m->base[to];
     m->base[to] = p;
-    m->layout_dirty = true;
+    m->layout_changed = true;
     return NULL;
 }
 
@@ -210,7 +210,7 @@ const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy) {
     }
     if (z) m->base[hole] = z;
     m->base[b] = p;
-    m->layout_dirty = true;
+    m->layout_changed = true;
     return NULL;
 }
 
@@ -228,7 +228,7 @@ const char *mux_base_to_window(struct mux *m, struct pane *p, int w) {
     if (to < 0) return "that window is full";
     m->base[from] = NULL;
     m->base[to] = p;
-    m->layout_dirty = true;
+    m->layout_changed = true;
     return NULL;
 }
 

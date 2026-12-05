@@ -1,16 +1,34 @@
 /* console/mux_keys.c - the prefix's commands, the arrows that follow the
  * prefix (select, move), the name prompt, and the pane list's keys. */
 #include "mux.h"
+#include "mux_field.h"
 
+/* A name typed in place: the active pane's (rename, save), or with
+ * PROMPT_CHAT the person's chat name, on the bar (a right-click on it). */
 void mux_prompt_open(struct mux *m, enum prompt kind) {
-    struct pane *p = m->active;
-    if (!p || !p->id[0]) return;
+    struct pane *p = kind == PROMPT_CHAT ? NULL : m->active;
+    if (kind == PROMPT_CHAT ? !m->me[0] : !p || !p->id[0]) return;
     m->prompt = kind;
     m->prompt_pane = p;
-    snprintf(m->in, sizeof(m->in), "%s", p->name);
-    m->in_len = strlen(m->in);
+    snprintf(m->in, sizeof(m->in), "%s", p ? p->name : m->me);
+    m->in_cur = strlen(m->in);
     m->in_fresh = true; /* the first key typed replaces the name; Enter or Esc keeps it */
     m->dirty = true;
+}
+
+/* A new chat name: backmux config set chat-name renames it at once, and
+ * keeps it for next time. This workspace keeps the old one until it ends
+ * (mux_chat.c). */
+static void chat_name_done(struct mux *m) {
+    char err[200];
+    char *args[] = {"config", "set", "chat-name", m->in, NULL};
+    if (!m->in[0] || !strcmp(m->in, m->me)) return;
+    if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) {
+        mux_notice(m, "not renamed: %s", err[0] ? err : "backmux config failed");
+        return;
+    }
+    m->next_look = 0; /* the rename is followed on the next pass */
+    mux_notice(m, "Your chat name is %s; messages to %s still arrive", m->in, m->me);
 }
 
 /* Save applies even when the process name changed in the prompt. */
@@ -19,9 +37,12 @@ static void prompt_done(struct mux *m) {
     enum prompt kind = m->prompt;
     m->prompt = PROMPT_NONE;
     m->prompt_pane = NULL;
+    if (kind == PROMPT_CHAT) {
+        chat_name_done(m);
+        return;
+    }
     if (!p || mux_base_slot(m, p) < 0) return;
-    m->in[m->in_len] = '\0';
-    bool changed = m->in_len > 0 && strcmp(m->in, p->name) != 0;
+    bool changed = m->in[0] && strcmp(m->in, p->name) != 0;
     char err[200];
     if (changed) {
         char *args[] = {"rename", p->id, m->in, NULL};
@@ -44,6 +65,19 @@ static void prompt_done(struct mux *m) {
     }
 }
 
+/* A pane's name is printable text without spaces. */
+static bool name_byte(unsigned char b) {
+    return b > 0x20 && b != 0x7f;
+}
+
+/* A chat name is letters, digits, - and _ (backmux_valid_alias). */
+static bool chat_byte(unsigned char b) {
+    return isalnum(b) || b == '-' || b == '_';
+}
+
+/* The name is a text field (mux_field.h). It shows the name as it is
+ * until a key edits it: a character typed first replaces the whole name,
+ * and the other keys of a field (Backspace, the arrows) edit it in place. */
 void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n) {
     m->dirty = true;
     if (n == 1 && k[0] == 0x1b) { /* Esc: nothing renamed, nothing saved */
@@ -55,29 +89,12 @@ void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n) {
         prompt_done(m);
         return;
     }
-    if (n == 1 && (k[0] == 0x7f || k[0] == 0x08)) {
-        m->in_fresh = false; /* Backspace edits the name rather than replacing it */
-        if (m->in_len > 0) m->in[--m->in_len] = '\0';
-        return;
-    }
-    if (n == 1 && k[0] == 0x15) { /* Ctrl-U */
-        m->in_len = 0;
+    bool (*allowed)(unsigned char) = m->prompt == PROMPT_CHAT ? chat_byte : name_byte;
+    if (m->in_fresh && n && allowed(k[0])) {
         m->in[0] = '\0';
-        return;
+        m->in_cur = 0;
     }
-    /* a name is short printable text: anything else is not part of one */
-    for (size_t i = 0; i < n; i++)
-        if (k[i] < 0x21 || k[i] == 0x7f) return;
-    if (m->in_fresh) {
-        m->in_fresh = false;
-        m->in_len = 0;
-        m->in[0] = '\0';
-    }
-    if (m->in_len + n < sizeof(m->in) && m->in_len + n <= ALIAS_MAX_LEN) {
-        memcpy(m->in + m->in_len, k, n);
-        m->in_len += n;
-        m->in[m->in_len] = '\0';
-    }
+    if (mux_field_key(m->in, ALIAS_MAX_LEN, &m->in_cur, k, n, allowed) != FIELD_OTHER) m->in_fresh = false;
 }
 
 /* An arrow, plain or with a modifier: 'A' up 'B' down 'C' right 'D' left,

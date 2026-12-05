@@ -14,6 +14,11 @@
  *   <name>.seen   how far into .msgs has been shown (a byte offset), so
  *                 "the next message" means the next unread one
  *
+ * The person's chat name is one too, under the key "person uid N". A rename
+ * (backmux_inbox_rename) claims the new name and marks the old .who
+ * "renamed": the workspace that answered to it keeps the old name in memory
+ * and reads it until it restarts (console/mux_chat.c), then releases it.
+ *
  * Why files and no daemon: the sender may not be running when a reply comes,
  * and backmux keeps no process for it. A name and its messages expire after
  * BACKMUX_INBOX_TTL_S unused; nothing is rewritten in place (messages are only
@@ -42,12 +47,15 @@ static bool fresh(const struct stat *st) {
     return time(NULL) - st->st_mtime <= BACKMUX_INBOX_TTL_S;
 }
 
+/* A name a rename gave up lives only while a workspace reads it (four times
+ * a second): once none does - it ended, crashed, or the rename came from the
+ * command line with no workspace open - it takes no more messages. */
 bool backmux_inbox_live(const struct backmux_store *s, const char *name) {
     char path[BACKMUX_PATH_MAX];
     struct stat st;
     if (inbox_path(s, name, ".who", path, sizeof(path)) != 0) return false;
     if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
-    return fresh(&st);
+    return fresh(&st) && (time(NULL) - st.st_mtime <= 10 || !backmux_inbox_renamed(s, name));
 }
 
 void backmux_inbox_touch(const struct backmux_store *s, const char *name) {
@@ -126,6 +134,51 @@ int backmux_inbox_claim(const struct backmux_store *s, const char *name, const c
         errno = saved;
     }
     return rc;
+}
+
+void backmux_inbox_person_key(char *key, size_t n) {
+    snprintf(key, n, "person uid %ld", (long)getuid());
+}
+
+/* Whether name was given up by a rename: its .who says "renamed". */
+bool backmux_inbox_renamed(const struct backmux_store *s, const char *name) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    size_t tlen = 0;
+    if (inbox_path(s, name, ".who", path, sizeof(path)) != 0 || backmux_read_owned_file_capped(path, 512, &text, &tlen) != 0)
+        return false;
+    bool renamed = !strncmp(text, "renamed ", 8);
+    free(text);
+    return renamed;
+}
+
+int backmux_inbox_rename(const struct backmux_store *s, const char *from, const char *to, const char *key) {
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX], line[ALIAS_MAX_LEN + 16];
+    if (!backmux_valid_alias(from) || !backmux_valid_alias(to) || backmux_inbox_dir(s, dir, sizeof(dir)) != 0 ||
+        inbox_path(s, from, ".who", path, sizeof(path)) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!strcmp(from, to)) return 0;
+    if (backmux_inbox_renamed(s, to)) drop_inbox(s, to); /* an old name of this account's, taken back */
+    if (backmux_run_name_exists(s, to, NULL)) {
+        errno = EEXIST;
+        return -1;
+    }
+    if (backmux_inbox_claim(s, to, key) != 0) return -1;
+    /* the old name: no longer found by key, still live while a workspace
+     * touches it; written whole, so a reader never sees half a line */
+    int n = snprintf(line, sizeof(line), "renamed %s\n", to);
+    int fd = backmux_open_unique_temp(dir, "who", 0600, tmp, sizeof(tmp));
+    if (fd < 0) return -1;
+    int rc = backmux_write_all(fd, line, (size_t)n);
+    if (close(fd) != 0) rc = -1;
+    if (rc == 0 && rename(tmp, path) != 0) rc = -1;
+    if (rc != 0) unlink(tmp);
+    return rc;
+}
+
+void backmux_inbox_release(const struct backmux_store *s, const char *name) {
+    if (backmux_inbox_renamed(s, name)) drop_inbox(s, name);
 }
 
 int backmux_inbox_deliver(const struct backmux_store *s, const char *name, const char *from, const char *text, size_t len) {

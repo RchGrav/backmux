@@ -158,5 +158,14 @@ int backmux_inbox_read(const struct backmux_store *s, const char *name, off_t fr
 /* How far into the inbox has been shown, and moving that mark forward. */
 off_t backmux_inbox_seen(const struct backmux_store *s, const char *name);
 int backmux_inbox_mark_seen(const struct backmux_store *s, const char *name, off_t off);
+/* The person's chat name: the key it is claimed under. rename (the caller
+ * holds the store lock) claims to under key and marks from "renamed": live
+ * while touched, never found by key. A name a rename gave up can be taken
+ * back. EEXIST: to is a process's name or another inbox's. release removes
+ * a name a rename gave up, and nothing else. */
+void backmux_inbox_person_key(char *key, size_t n);
+bool backmux_inbox_renamed(const struct backmux_store *s, const char *name);
+int backmux_inbox_rename(const struct backmux_store *s, const char *from, const char *to, const char *key);
+void backmux_inbox_release(const struct backmux_store *s, const char *name);
 
 #endif /* BACKMUX_STORE_H */

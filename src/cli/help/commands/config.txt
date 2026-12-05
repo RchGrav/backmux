@@ -34,9 +34,12 @@ Read or change user defaults in ~/.config/backmux/config.
     recordings about half the size and takes less processor time.
 
   chat-name <name>
-    Preferred name when creating your chat inbox, shared by your terminals.
-    An existing inbox keeps its name. If the preference is unset or the name
-    is unavailable, Backmux generates a name.
+    Your chat name, shared by your terminals. Setting it renames your chat
+    name at once in every open workspace (so does a right-click on it on
+    the bar); messages sent to the old name still arrive until the
+    workspace ends. A name that a process or another chat name has is
+    refused (exit 11). With no chat name yet, this is the name the first
+    one gets; if it is unset or taken then, Backmux generates a name.
 
   agents NAME...
     Program names that are agent harnesses besides the ones Backmux knows

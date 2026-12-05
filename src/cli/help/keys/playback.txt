@@ -5,7 +5,7 @@ Playback
   Up          Increase speed 10%
   Down        Decrease speed 10%
   Home        Pause at the start of the recording
-  End         Go to the end of the recording
+  End         Pause at the end of the recording
   t           Toggle elapsed / remaining time
   /           Toggle large timecode
   Click       Use a button, or seek on the bar

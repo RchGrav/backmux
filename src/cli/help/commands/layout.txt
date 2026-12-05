@@ -28,10 +28,11 @@ starts it with a new name and ID. Save again to update the recipe.
 backmux shell opens with one layout, kept in ~/.config/backmux/slot. In the
 terminal, Ctrl-Space s saves the screen into it: what you see is what you
 start with next time, and nothing has to be named. Ctrl-Space S saves the
-screen under a name as well. The Record Manager (Ctrl-Space r, or Layout on
-the bar) lists the named layouts: Enter loads one. Loading a named layout or
-default <name> changes what is opened only as said above; a * on the bar
-means the screen differs from what backmux will open with.
+screen under a name as well. The Record Manager (Ctrl-Space r, or Records
+on the bar) lists the named layouts: Enter loads one. Loading a named layout
+or default <name> changes what is opened only as said above. A layout's row
+in the Record Manager names the layout last loaded or saved and says whether
+panes have been added, removed or moved since.
 
 To save and select a default layout, run backmux layout save work and then
 backmux layout default work.

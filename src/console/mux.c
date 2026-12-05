@@ -178,7 +178,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         /* One pane left and nothing floating: back to plain attach, the
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
-        if (!m->resident && !m->export_job && mux_pane_total(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->help_press &&
+        if (!m->resident && !m->export_job && mux_pane_total(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
             m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll &&
             !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
@@ -303,6 +303,7 @@ out:
     mux_export_forget(m);
     mux_scroll_leave(m);
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
+    mux_chat_release(m);
     chat_free(m->chat);
     comp_free(m->comp);
     char mux_path[BACKMUX_PATH_MAX];

@@ -237,57 +237,6 @@ test_slide_shows_frames_between() {
   "$BACKMUX_TEST_BIN" end l1 x1 term >/dev/null 2>&1 || true
 }
 
-# Layouts: save keeps the base by name; after panes move, load puts them
-# back. Loading never ends anything: a pane not in the layout is let go and
-# runs on, and an ended member is started again. The bar shows the layout
-# with * once panes moved. backmux shell opens with the default layout, its
-# own shell joining it.
-test_layouts_save_load_default() {
-  local i f c r
-  for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "y$i" -- sh -c "echo Y$i-UP; exec cat" "mark-y$i" >/dev/null && "$BACKMUX_TEST_BIN" save "y$i" >/dev/null || return 1; done
-  start_term term y1 120 30 || return 1
-  pick_pane term mark-y2 || return 1
-  pick_pane term mark-y3 || return 1
-  arrange_panes term y2 1B y3 1C || return 1
-  "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
-  f="$HOME/.config/backmux/layouts/work"
-  grep -Eq '^session 11A [0-9a-f]{64} y1$' "$f" || { echo "the layout does not hold y1 at 1A" >&2; cat "$f" >&2; return 1; }
-  out_has '^ *1 *3 .* work$' "$BACKMUX_TEST_BIN" layout list || return 1
-  # the prefix then s saves the screen into the slot, what backmux opens
-  # with: no star on the bar until the screen changes again
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k s || return 1
-  "$BACKMUX_TEST_BIN" wait term --match ' work ' --timeout 5000 >/dev/null || { echo "the bar does not name the layout, unstarred after s" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  [ -f "$HOME/.config/backmux/slot" ] || { echo "s did not write the slot" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" swap y1 y3 2>/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait term --match ' work* ' --timeout 5000 >/dev/null || { echo "no * after panes moved" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # a pane not in the layout, and a member that ends
-  "$BACKMUX_TEST_BIN" detach --name extra -- sh -c 'echo EXTRA-UP; exec cat' mark-extra >/dev/null || return 1
-  pick_pane term mark-extra || return 1
-  "$BACKMUX_TEST_BIN" end y2 >/dev/null 2>&1 || return 1
-  for i in $(seq 1 30); do mux_slots | grep -q 'y2' || break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" layout load work 2>/dev/null || { echo "load failed" >&2; return 1; }
-  for i in $(seq 1 50); do [ "$(mux_slots)" = "11A:y1 11B:y2 11C:y3 " ] && break; sleep 0.1; done
-  [ "$(mux_slots)" = "11A:y1 11B:y2 11C:y3 " ] || { echo "load did not put the panes back: $(mux_slots)" >&2; return 1; }
-  out_has 'Running .* extra$' "$BACKMUX_TEST_BIN" list || { echo "the pane not in the layout stopped" >&2; return 1; }
-  out_has 'Running .* y2$' "$BACKMUX_TEST_BIN" list || { echo "the ended member was not started again" >&2; return 1; }
-  # the default, and backmux shell opening with it
-  "$BACKMUX_TEST_BIN" layout default work 2>/dev/null || return 1
-  [ "$("$BACKMUX_TEST_BIN" layout default)" = work ] || return 1
-  "$BACKMUX_TEST_BIN" end term >/dev/null 2>&1 || true
-  for i in $(seq 1 30); do [ -z "$(mux_slots)" ] && break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
-  for i in $(seq 1 50); do mux_slots | grep -q 'myshell' && break; sleep 0.1; done
-  mux_slots | grep -Eq '^11A:y1 11B:y2 11C:y3 12C:myshell $' || { echo "the shell did not open with its layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  # Layout on the bar: the Record Manager, at the first layout
-  read -r c r < <(screen_pos sterm ' Layout ') || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send sterm --mouse "click,$((c + 2)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --match 'Saved layout, opens with backmux shell' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send sterm -k Escape || return 1
-  "$BACKMUX_TEST_BIN" layout rm work 2>/dev/null || return 1
-  [ ! -e "$f" ] || return 1
-  "$BACKMUX_TEST_BIN" end y1 y2 y3 extra myshell sterm >/dev/null 2>&1 || true
-}
-
 # A place is a target for every verb: 1B is the process at 1B on the
 # terminal showing panes. A place that is also a process's name is refused,
 # not guessed; with no terminal showing panes, the word is just a word.

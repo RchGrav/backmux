@@ -148,6 +148,7 @@ int backmux_operator_name(const struct backmux_store *store, bool create, char *
 void backmux_operator_first_note(const char *name);
 int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each, long timeout_ms);
 int backmux_person_chat_name(const struct backmux_store *store, const char *own, char *name, size_t n);
+int backmux_person_chat_rename(const struct backmux_store *store, const char *to, char *from, size_t n);
 int backmux_operator_name_peek(const struct backmux_store *store, bool person, char *name, size_t n);
 bool backmux_inbox_target(const struct backmux_store *store, const char **word);
 /* Help for whoever runs it (runtime/help_reader.c): fills view for this
@@ -167,7 +168,7 @@ int backmux_cmd_monitor_action(const struct backmux_invocation *inv, const struc
 int backmux_cmd_msg_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                         const struct backmux_store *system_store, int argc, char **argv);
 /* backmux config get|set|unset <setting> [value] (src/runtime/config_cmd.c). */
-int backmux_cmd_config_action(const struct backmux_invocation *inv, int argc, char **argv);
+int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 /* The saved detach-size default: 0 with the size, 1 when unset, -1 (message
  * printed) when what is saved does not read as a size. */
 int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, int *rows);

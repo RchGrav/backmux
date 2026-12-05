@@ -6906,6 +6906,8 @@ test_attach_repaints_live_screen() {
 # the screen tests (grid, splits, shell, chat for agents, the bar)
 # shellcheck source=tests/test_screen.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
+# shellcheck source=tests/test_layouts.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_layouts.sh"
 # shellcheck source=tests/test_help.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_help.sh"
 # shellcheck source=tests/test_terminal.sh
@@ -6920,6 +6922,14 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_record_cells.sh"
 # shellcheck source=tests/test_record_rate.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_record_rate.sh"
+# shellcheck source=tests/test_playback_bar.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_playback_bar.sh"
+# shellcheck source=tests/test_fields.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_fields.sh"
+# shellcheck source=tests/test_chat_name.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_chat_name.sh"
+# shellcheck source=tests/test_export.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_export.sh"
 # shellcheck source=tests/test_launch.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_launch.sh"
 # shellcheck source=tests/test_manager_grid.sh
@@ -7170,6 +7180,10 @@ run_test "the manager protects wait-only services and inherits a selected home" 
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
+run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
+run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
+run_test "the chat name renames at once; old names deliver until the workspace ends" test_chat_name_rename
+run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a line resizes panes for this screen only" test_dragging_a_line_is_not_kept

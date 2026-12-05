@@ -481,8 +481,8 @@ test_scrollback_holds_and_playback_buttons() {
   "$BACKMUX_TEST_BIN" wait holdterm --regex '\|\|  ▶▶  ◀ ' --timeout 5000 >/dev/null || { echo "Rewind did not play backward" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send holdterm --mouse "click,6,$row" --mouse "click,25,$row" || return 1
   "$BACKMUX_TEST_BIN" wait holdterm --regex 'PAUSED +-[0-9][0-9]:' --timeout 5000 >/dev/null || { echo "Pause or the timecode button failed" >&2; return 1; }
-  # From the start: played forward into the live end, playback closes, and
-  # paused near the end, 2x reached it before a slow runner saw the bar.
+  # From the start: played forward at 2x. (Paused near the end, 2x reached
+  # the live end, and paused there, before a slow runner saw the bar.)
   "$BACKMUX_TEST_BIN" send holdterm -k Home --mouse "click,6,$row" --mouse "click,10,$row" || return 1
   "$BACKMUX_TEST_BIN" wait holdterm --regex '▶ 2\.00×' --timeout 5000 >/dev/null || { echo "Play and Forward did not play forward" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end holdterm hold >/dev/null 2>&1 || true

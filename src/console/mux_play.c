@@ -16,6 +16,11 @@ struct mux_play {
     th_reader *r;
     uint64_t first_ns, through_ns; /* what the recording covers */
     uint64_t at_ns;                /* the playhead */
+    /* The progress bar's end: through_ns when playback opened, then the
+     * playhead once it passes that. Why not through_ns: a pane still
+     * printing makes the recording longer while it plays back, and the
+     * bar jumped back at each refresh. */
+    uint64_t bar_end_ns;
     vcr_transport vcr;
     int64_t wall_ms;      /* when the playhead last moved */
     int64_t refreshed_ms; /* when the recording was last looked at again */
@@ -92,6 +97,7 @@ static void load_playback(struct mux *m) {
     struct mux_play *pl = m->play;
     bool ok = refresh_range(pl);
     pl->at_ns = pl->start_at_first ? pl->first_ns : pl->through_ns;
+    pl->bar_end_ns = pl->through_ns;
     if (!ok || !take_frame(pl)) {
         mux_play_leave(m);
         mux_notice(m, "No recording is available for this pane.");
@@ -148,9 +154,14 @@ bool mux_play_moving(const struct mux *m) {
     return m->play && (m->play->pending.deadline || m->play->vcr.mode == VCR_PLAYING);
 }
 
+static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
+    pl->at_ns = time_ns;
+    if (pl->bar_end_ns < time_ns) pl->bar_end_ns = time_ns;
+}
+
 static void jump_to(struct mux_play *pl, uint64_t time_ns) {
     vcr_stop(&pl->vcr);
-    pl->at_ns = time_ns;
+    set_playhead(pl, time_ns);
     (void)take_frame(pl);
 }
 
@@ -190,12 +201,8 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
                 vcr_stop(&pl->vcr);
             } else jump_to(pl, pl->first_ns);
         } else if (key_is(k, n, "\x1b[F") || key_is(k, n, "\x1bOF") || key_is(k, n, "\x1b[4~")) {
-            if (pl->pane->ended) {
-                (void)refresh_range(pl);
-                jump_to(pl, pl->through_ns);
-            } else {
-                mux_play_leave(m);
-            }
+            (void)refresh_range(pl);
+            jump_to(pl, pl->through_ns);
         }
         return true;
     }
@@ -267,12 +274,9 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
         pl->dragging = true;
     }
     double fraction = play_bar_fraction(&pl->hit, col);
-    jump_to(pl, pl->first_ns + (uint64_t)((double)(pl->through_ns - pl->first_ns) * fraction));
+    jump_to(pl, pl->first_ns + (uint64_t)((double)(pl->bar_end_ns - pl->first_ns) * fraction));
     m->dirty = true;
-    if (release) {
-        pl->dragging = false;
-        if (fraction >= 1.0 && !p->ended) mux_play_leave(m); /* the end of a running pane's recording is the live pane */
-    }
+    if (release) pl->dragging = false;
     return true;
 }
 
@@ -305,18 +309,15 @@ void mux_play_tick(struct mux *m) {
     th_seek_result where;
     if (th_advance_playhead(pl->r, elapsed, vcr_signed_rate(&pl->vcr), NULL, &where) != TH_OK) return;
     bool moved = pl->at_ns != where.selected_time_ns;
-    pl->at_ns = where.selected_time_ns;
+    set_playhead(pl, where.selected_time_ns);
     if (pl->vcr.dir < 0 && pl->at_ns == pl->first_ns) {
         vcr_stop(&pl->vcr);
     } else if (pl->vcr.dir > 0 && pl->at_ns == pl->through_ns) {
+        /* Caught up with what has been recorded: it pauses there, and
+         * playback stays until Esc, Enter, or q. Why: leaving on its own
+         * took the person out of playback while they were watching. */
         (void)refresh_range(pl);
-        if (pl->at_ns == pl->through_ns) {
-            if (pl->pane->ended) vcr_stop(&pl->vcr);
-            else {
-                mux_play_leave(m);
-                return;
-            }
-        }
+        if (pl->at_ns == pl->through_ns) vcr_stop(&pl->vcr);
     }
     if (moved) (void)take_position(pl, &where);
     m->dirty = true; /* the timecode rolls: the next frame is due */
@@ -349,7 +350,7 @@ bool mux_play_blit(struct mux *m, const struct pane *p) {
     comp_blit(m->comp, &pl->frame, p->row, p->col, p->rows, p->cols);
     if (pl->big_clock) draw_big_clock(m, pl, p->row, p->col, p->rows, p->cols);
     struct play_bar bar = {.playing = pl->vcr.mode == VCR_PLAYING, .dir = pl->vcr.dir, .speed = pl->vcr.v,
-                           .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->through_ns - pl->first_ns,
+                           .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->bar_end_ns - pl->first_ns,
                            .remaining = pl->remaining};
     play_bar_draw(m->comp, p->row + p->rows - 1, p->col, p->cols, &bar, &pl->hit);
     return true;

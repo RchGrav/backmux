@@ -182,20 +182,20 @@ SH
   "$BACKMUX_TEST_BIN" wait term --match 'Run 2/2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term '[' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term x || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use run 1.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term x && "$BACKMUX_TEST_BIN" wait term --match '(S)tart' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k Enter && "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use all of run 1.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term "$html" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-u --text "$html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Choose another name.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-u && "$BACKMUX_TEST_BIN" send term "$dest/from manager.html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Export complete' --timeout 5000 >/dev/null || return 1
   cmp "$html" "$dest/from manager.html" || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term x -k Down -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send term x -k Enter -k Down -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term "$dest/slow.mp4" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-u --text "$dest/slow.mp4" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '\] [1-9][0-9]?%' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 2000 >/dev/null || return 1
@@ -388,7 +388,9 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send pbterm ' ' || return 1 # Space plays forward at 1x from a stop
   "$BACKMUX_TEST_BIN" wait pbterm --match '▶ 1.00×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm '.' '.' '.' '.' '.' '.' || return 1
-  wait_gone pbterm '▶' || { echo "playing forward off the end did not leave playback" >&2; return 1; }
+  # caught up with the live end: paused there, still open after a reread (0.5 s), until Esc
+  "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null && sleep 0.6 && out_has 'PAUSED' "$BACKMUX_TEST_BIN" peek pbterm || { echo "playback did not stay paused at the live end" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm -k Escape && wait_gone pbterm 'PAUSED' || { echo "Esc did not leave playback at the live end" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait pbterm --regex '^LOOP-OVER$' --timeout 5000 >/dev/null || { echo "the live pane is not back" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
   ! out_has 'zzz' "$BACKMUX_TEST_BIN" peek pb || { echo "keys typed during playback reached the program" >&2; "$BACKMUX_TEST_BIN" peek pb >&2; return 1; }
   # Esc leaves at once

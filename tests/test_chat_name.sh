@@ -1,0 +1,62 @@
+# tests/test_chat_name.sh - the person's chat name: renamed at once, by a
+# right-click on it on the bar or by backmux config set chat-name; the old
+# name still delivers until the workspace ends. Sourced by test_backmux.sh,
+# which registers these with run_test; its helper out_has and
+# chat_name_on_bar (test_screen.sh) are used here. Why a file of
+# its own: the 500-line rule (AGENTS.md).
+
+# The column of text $2 on terminal $1's bar, its last row. (backmux shell
+# opens with chat up, and its title holds the chat name too.)
+bar_col() {
+  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+import json, sys
+col = json.load(sys.stdin)["lines"][-1].find(sys.argv[1])
+print(col)
+sys.exit(col < 0)' "$2"
+}
+
+# A right-click on the chat name types a new one; Enter renames at once, in
+# the config too. backmux config set chat-name renames a running workspace
+# as well, and a name a process has is refused. Messages to every old name
+# arrive until the workspace ends, and then the old names are gone.
+test_chat_name_rename() {
+  local c i rc
+  # no chat name yet: the setting is the name the first one gets
+  "$BACKMUX_TEST_BIN" config set chat-name firstme >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name cterm -- "$BACKMUX_TEST_REAL_BIN" shell --name cshell /bin/sh </dev/null >/dev/null || return 1
+  for i in $(seq 1 50); do [ "$(chat_name_on_bar cterm)" = firstme ] && break; sleep 0.1; done
+  [ "$(chat_name_on_bar cterm)" = firstme ] || { echo "the chat name is not firstme" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
+  # a right-click on it: the name shows as it is, and typing replaces it
+  c=$(bar_col cterm ' firstme ') || return 1
+  "$BACKMUX_TEST_BIN" send cterm --mouse "click,$((c + 2)),29,3" || return 1
+  sleep 0.3
+  "$BACKMUX_TEST_BIN" send cterm --text newme -k Enter || return 1
+  for i in $(seq 1 50); do [ "$(chat_name_on_bar cterm)" = newme ] && break; sleep 0.1; done
+  [ "$(chat_name_on_bar cterm)" = newme ] || { echo "a right-click and Enter did not rename the chat name" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
+  out_has '^newme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "the config does not keep the new name" >&2; return 1; }
+  # the command line renames the running workspace too
+  "$BACKMUX_TEST_BIN" config set chat-name thirdme 2>"$TEST_ROOT/rename.err" || { cat "$TEST_ROOT/rename.err" >&2; return 1; }
+  grep -q 'from newme to thirdme' "$TEST_ROOT/rename.err" || { cat "$TEST_ROOT/rename.err" >&2; return 1; }
+  for i in $(seq 1 50); do [ "$(chat_name_on_bar cterm)" = thirdme ] && break; sleep 0.1; done
+  [ "$(chat_name_on_bar cterm)" = thirdme ] || { echo "the workspace did not follow config set chat-name" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
+  # a process's name is refused, and nothing changes
+  rc=0; "$BACKMUX_TEST_BIN" config set chat-name cshell >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 11 ] || { echo "a process's name was not refused: exit $rc" >&2; return 1; }
+  out_has '^thirdme$' "$BACKMUX_TEST_BIN" config get chat-name || return 1
+  # chat (up since backmux shell opened) says the new name too
+  "$BACKMUX_TEST_BIN" wait cterm --match 'thirdme chat' --timeout 5000 >/dev/null || { echo "chat's title kept the old name" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
+  # messages to both old names and the new one arrive: three new in chat
+  for i in firstme newme thirdme; do
+    BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg "$i" "to $i" >/dev/null 2>&1 || { echo "a message to $i was not delivered" >&2; return 1; }
+  done
+  "$BACKMUX_TEST_BIN" wait cterm --match '3 new' --timeout 5000 >/dev/null || { echo "messages to the old names did not arrive" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
+  # the workspace ends: the old names go with it, the current one stays
+  "$BACKMUX_TEST_BIN" send cterm 'exit' -k Enter || return 1
+  for i in $(seq 1 50); do [ ! -e "$HOME/.local/state/backmux/inbox/firstme.who" ] && break; sleep 0.1; done
+  rc=0; BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg firstme "late" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || { echo "the old name still took messages after the workspace ended" >&2; return 1; }
+  rc=0; BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg newme "late" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || { echo "the second old name still took messages after the workspace ended" >&2; return 1; }
+  [ -e "$HOME/.local/state/backmux/inbox/thirdme.who" ] || { echo "the current chat name went too" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end cshell cterm >/dev/null 2>&1 || true
+}

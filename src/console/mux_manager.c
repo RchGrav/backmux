@@ -188,7 +188,8 @@ void mux_manager_close(struct mux *m) {
 }
 
 bool mux_manager_moving(const struct mux *m) {
-    return m->fl == FL_MANAGER && m->manager && !m->manager->export_step && recording_player_moving(m->manager->player);
+    return m->fl == FL_MANAGER && m->manager && (!m->manager->export_step || m->manager->export_step == EXPORT_RANGE) &&
+           recording_player_moving(m->manager->player);
 }
 
 bool mux_manager_run(struct mux *m, const char *cwd, char *const args[], char *out, size_t on) {

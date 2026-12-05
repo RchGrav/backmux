@@ -41,6 +41,7 @@ void mux_manager_form_open(struct mux *m) {
     backmux_free_run_record(&r);
     memcpy(g->form_before, g->form_value, sizeof(g->form_value));
     g->form_field = FORM_NAME;
+    g->form_cursor = strlen(v[FORM_NAME]);
     g->status[0] = '\0';
     g->editing = true;
 }
@@ -66,10 +67,12 @@ static bool save(struct mux *m) {
     return true;
 }
 
+/* Up, Down, Tab and Shift-Tab move between fields, and typing goes at the
+ * end of the field moved to. Each field is a text field (mux_field.h),
+ * but Multiple instances, which Space switches. */
 void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
     char *value = g->form_value[g->form_field];
-    size_t n = strlen(value);
     int modifier;
     char arrow = mux_arrow_of(key, len, &modifier, false);
     if (len == 1 && key[0] == 27) {
@@ -77,8 +80,10 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
         g->status[0] = '\0';
     } else if (arrow == 'A' || (len == 3 && !memcmp(key, "\033[Z", 3))) {
         g->form_field = (g->form_field + FORM_FIELDS - 1) % FORM_FIELDS;
+        g->form_cursor = strlen(g->form_value[g->form_field]);
     } else if (arrow == 'B' || (len == 1 && key[0] == '\t')) {
         g->form_field = (g->form_field + 1) % FORM_FIELDS;
+        g->form_cursor = strlen(g->form_value[g->form_field]);
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
         char id[ID_STR_LEN];
         snprintf(id, sizeof(id), "%s", g->items[g->selected].id);
@@ -88,14 +93,8 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
         mux_manager_refresh(m, id);
     } else if (g->form_field == FORM_MULTI) {
         if (len == 1 && key[0] == ' ') snprintf(value, BACKMUX_PATH_MAX, "%s", strcmp(value, "On") ? "On" : "Off");
-    } else if (len == 1 && key[0] == 21) {
-        value[0] = '\0';
-    } else if (len == 1 && (key[0] == 8 || key[0] == 127)) {
-        while (n && (value[--n] & 0xc0) == 0x80) continue;
-        value[n] = '\0';
-    } else if (key[0] >= ' ' && key[0] != 127 && n + len < BACKMUX_PATH_MAX) {
-        memcpy(value + n, key, len);
-        value[n + len] = '\0';
+    } else {
+        (void)mux_field_key(value, BACKMUX_PATH_MAX - 1, &g->form_cursor, key, len, NULL);
     }
 }
 
@@ -112,20 +111,11 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
         const char *value = g->form_value[f];
         const char *shown = value[0] ? value : f == FORM_WORKING ? "Active pane" : f == FORM_SOURCE ? "None" : "";
         mux_put(m, y + 1 + f, x + 2, label, field_label[f], on ? &ST_HEAD : &ST_BOX);
-        /* the end of a long value, where typing goes */
-        size_t length = strlen(shown);
-        if (on && (int)length >= width) {
-            shown += length - (size_t)width + 1;
-            while ((*shown & 0xc0) == 0x80) shown++;
-        }
         if (on) comp_fill(m->comp, y + 1 + f, x + 2 + label, width, &ST_NB_EDIT);
-        int used = mux_put(m, y + 1 + f, x + 2 + label, width, shown, on ? &ST_NB_EDIT : value[0] ? &ST_BOX : &ST_BOX_DIM);
-        if (on && f != FORM_MULTI) {
-            want->cursor_row = y + 1 + f;
-            want->cursor_col = x + 2 + label + (value[0] ? used : 0);
-            want->cursor_style = 0;
-            want->cursor_visible = true;
-        }
+        if (on && f != FORM_MULTI) /* empty: what empty means, with the cursor at its start */
+            mux_field_draw(m, want, y + 1 + f, x + 2 + label, width, shown, value[0] ? g->form_cursor : 0, &ST_NB_EDIT);
+        else
+            mux_put(m, y + 1 + f, x + 2 + label, width, shown, on ? &ST_NB_EDIT : value[0] ? &ST_BOX : &ST_BOX_DIM);
     }
     const char *hint = g->form_field == FORM_WORKING ? "Empty: the active pane's current directory at each launch."
                        : g->form_field == FORM_ARGS ? "Arguments are split at spaces and tabs."

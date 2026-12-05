@@ -87,9 +87,11 @@ reply appears in the chat conversation. `backmux msg work TEXT`, by
 contrast, addresses the managed shell process named `work` and delivers
 input to that process.
 
-`backmux config set chat-name NAME` sets the preferred name used when a
-chat identity is created. It does not rename an existing live inbox. The
-current chat name is displayed in the window.
+`backmux config set chat-name NAME`, or a right-click on your chat name on
+the bar, renames your chat name at once in every open workspace. Messages
+sent to the old name still arrive until the workspace ends, so an agent that
+was given the old name can still reply. The current chat name is displayed
+in the window.
 
 ## Chat controls
 

@@ -37,7 +37,7 @@ sending either byte to the program.
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process as a pane, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the screen into the slot: it is what `backmux shell` opens with next time. Nothing is named. |
 | Save under a name | Ctrl-Space S | Keep the screen as a named layout as well. |
-| Layouts | Ctrl-Space r, or Layout on the bar | Named layouts are rows of the Record Manager, after the records: Enter loads one, s saves the screen over it, d makes it the one `backmux shell` opens with, n saves the screen as a new layout. |
+| Layouts | Ctrl-Space r, or Records on the bar | Named layouts are rows of the Record Manager, after the records: Enter loads one, s saves the screen over it, d makes it the one `backmux shell` opens with, n saves the screen as a new layout. |
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one place, and 1–9 send it to a window, until Enter, Esc, or another key. |
@@ -63,8 +63,10 @@ their listed meanings.
 
 ## Playback and scrollback
 
-Open the **Record Manager** with Ctrl-Space r, a counter on the bar, or
-`backmux manager`. It shows a grid with a row for each process record, and
+Open the **Record Manager** with Ctrl-Space r, Records or a counter on the
+bar, or `backmux manager`. In the workspace, Records on the bar closes it
+again. A press outside it also closes it, except while its edit form is
+open or a layout name is being typed. It shows a grid with a row for each process record, and
 for each log or recording with no process record: running processes first,
 then ended ones. In the workspace, named layouts follow, each with the state
 `Layout`. The columns are the name, the state (`Pane 11A` when a pane here
@@ -95,9 +97,19 @@ for that cell.
 | Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row. |
 | `p` | Play the latest recorded run. `,` does the same. |
 | `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and name. A terminal process is attached as a pane. |
-| `e` | Edit the launch recipe in a form: Name, Program, Arguments, Working folder, Environment source, and Multiple instances. Up and Down (or Tab) move between fields, Ctrl-U clears one, Space switches Multiple instances, Enter saves, and Esc closes the form without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are split at spaces and tabs, as `backmux set NAME args=` splits them. Saving runs `backmux manager set` or `unset` for each field that changed. |
-| `x` | Export. |
+| `e` | Edit the launch recipe in a form: Name, Program, Arguments, Working folder, Environment source, and Multiple instances. Up and Down (or Tab) move between fields, which take the text-field keys below. Space switches Multiple instances, Enter saves, and Esc closes the form without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are split at spaces and tabs, as `backmux set NAME args=` splits them. Saving runs `backmux manager set` or `unset` for each field that changed. |
+| `x` | Export: the part of the run (a recording), the file type, then the filename. |
+| Wheel | Select the row above or below, as Up and Down do. |
 | Esc, `q` | Clear the filter; with no filter, close. |
+
+**Text fields.** The filter, the edit form's fields, the export filename, a
+new layout's name, a pane's name, and your chat name take the same keys. Left and Right
+move one character, and with Ctrl or Alt one word. Home and End move to the
+start or the end. Backspace and Delete remove the character before or
+after the cursor. Ctrl-W or Alt-Backspace removes the word before the
+cursor, Ctrl-Delete the word after it, and Ctrl-U clears the field. Typed
+or pasted text goes in at the cursor. While the filter is typed, Up, Down
+and Space still act on the rows.
 
 A viewer pane is a terminal process running `backmux attach` (a program on
 pipes: its input too) or `backmux logs --view -f` (a server), named
@@ -108,9 +120,18 @@ always plays the latest run, and `r` launches without attaching, in the
 directory that `backmux manager` was run from.
 
 Use `[` and `]` to switch runs in playback.
-Press `x` to export. Choose a file type with Up or Down, then press Enter.
-Type a filename or accept the suggestion with Enter. Use an absolute path
-to save outside the displayed folder.
+Press `x` to export. For a recording, the export starts on the playback
+bar with all of the run chosen: `(S)tart` is at the left end of the
+progress bar and `(E)nd` at the right, and the bar is filled between them.
+`S`, or a click on `(S)tart`, moves the playhead to the start; `E`, or a
+click on `(E)nd`, to the end. The playback keys, and a press or drag on the
+bar, then move that end, which is highlighted; the start and end do not
+cross. `[` and `]` change runs and choose all of the new run. Enter goes on;
+Esc cancels the export. HTML and MP4 export the chosen part; an archive
+holds every run, and an output log the whole log. Choose a file type with
+Up or Down, then press Enter. The filename starts as the suggestion and
+takes the text-field keys; Enter saves. Esc goes back a step. Use an
+absolute path to save outside the displayed folder.
 HTML and MP4 show a progress bar. Press Esc to hide the dialog while the
 export continues.
 See `backmux help manager` for CLI operations and export formats.
@@ -138,11 +159,18 @@ the timecode; in the Record Manager, the run number when there are several;
 and the progress bar, which fills in eighths of a column. Rewind and
 Forward do what `,` and `.` do. Play starts forward playback at 1×. A
 click on the timecode, or `t`, switches it between elapsed and remaining
-time. Press or drag on the progress bar to seek and pause. A narrow pane
+time. Press or drag on the progress bar to seek and pause. In pane
+playback, the progress bar ends where the recording ended when playback
+opened, and that end moves only when the playhead passes it. Seeking and
+the remaining time use the same end. Why: a pane that goes on printing
+makes its recording longer during playback, and a bar measured against the
+whole recording jumped back each time playback read the recording again. A narrow pane
 drops the run number, then the buttons, then the speed, then the timecode.
-Use Home to pause at the start of the recording. Enter, Esc, or q returns
-to the live pane. End does the same while the process is running. Releasing a drag at the right end
-of the progress bar also returns to the live pane.
+Home pauses at the start of the recording, and End at its latest moment.
+Playing forward pauses when it reaches the latest moment, as does a drag
+to the right end of the progress bar; playback stays open until Enter,
+Esc, or q returns to the live pane. Why: leaving on its own took the
+person out of playback while they were watching.
 
 Playback shows the cursor at its recorded position when it fits above the
 controls. A cursor hidden by the program stays hidden. A blinking cursor
@@ -189,9 +217,9 @@ Ctrl-Alt-arrows for themselves, and stock macOS Terminal does not send
 Alt-arrows. After the prefix, Enter and Esc end selecting or moving and are
 not sent to the program. Any other key ends it and is handled as usual:
 typing after selecting a pane goes to that pane. A mouse press also ends
-selecting. While the arrows select, the `?` button on the bar is lit.
-While they move the pane, Move on the bar is lit. With the bar hidden, the active pane's name bar shows NAVIGATE
-or MOVE instead. Arrows with Shift held go to the program.
+selecting. While the arrows move the pane, Move on the bar is lit. With the
+bar hidden, the active pane's name bar shows NAVIGATE while the arrows
+select, or MOVE while they move the pane. Arrows with Shift held go to the program.
 
 When the active pane is locked, Alt-arrows and Ctrl-Alt-arrows go to its
 program. Alt-arrows also go to the program at the map's edge. The terminal
@@ -311,8 +339,7 @@ programs are not asked anything); over a slow link, turn it off with
 
 **Layouts and the slot.** `backmux shell` opens with the layout in
 `~/.config/backmux/slot`. Ctrl-Space s writes the current workspace there.
-The bar shows `*` when the screen differs from the slot. Ctrl-Space S or
-`backmux layout save <name>` writes a named layout under
+Ctrl-Space S or `backmux layout save <name>` writes a named layout under
 `~/.config/backmux/layouts/`. Saving a view makes its pane positions the
 base layout.
 
@@ -324,10 +351,12 @@ removed saved processes. An unsaved pane contributes its launch recipe at
 save time. Each load starts the recipe with a fresh name and ID. Save the
 layout again to update the recipe.
 
-The Record Manager lists named layouts after the records; Layout on the
-bar opens it at the first one. `backmux layout default <name>` copies one
-into the slot. Loading a named layout detaches panes outside it and leaves
-their processes running. See `backmux help layout`.
+The Record Manager (Ctrl-Space r, or Records on the bar) lists named
+layouts after the records. A layout's row also names the layout last
+loaded or saved and says whether panes have been added, removed or moved
+since. `backmux layout default <name>` copies one into the slot. Loading a
+named layout detaches panes outside it and leaves their processes running.
+See `backmux help layout`.
 
 **One way to name a pane.** Every command takes a place as a target
 (`backmux msg 2c "..."`, `backmux peek 1B`), read from the terminal it runs
@@ -351,8 +380,10 @@ only at the top of the screen. Why: the name is what `msg`, `attach` and every
 agent take, and status belongs in one steady place per pane; nothing else
 puts names on the screen (no names on attach, focus or click).
 
-Click the name box or press Ctrl-Space n to edit the process name.
-Press Enter to apply the name or Esc to close the prompt. Ctrl-Space ;
+Click the name box or press Ctrl-Space n to edit the process name. The
+name shows as it is: a character typed first replaces it, and the keys of
+a text field (see the Record Manager) edit it in place. Press Enter to
+apply the name or Esc to close the prompt. Ctrl-Space ;
 opens the save prompt and retains the process through ordinary cleanup.
 Use `backmux layout save` to retain pane positions.
 
@@ -371,22 +402,21 @@ the keys do. From the left:
 | `[N]` green | Running terminal processes | The Record Manager, at the first running terminal |
 | `[N]` blue | Running processes without a terminal (`-i`, servers) | The Record Manager, at the first of them |
 | `[N]` red | Ended processes | The Record Manager, at the first ended process |
-| Your chat name | Chat: highlighted while open, red with a count while messages wait | Open or put away chat |
+| Your chat name | Chat: highlighted while open, red with a count while messages wait | Open or put away chat. Right-click: type a new chat name (a text field); Enter renames you at once, and messages to the old name still arrive until the workspace ends. |
 | Info | Highlighted while name bars are on | Name bars on or off |
 | Maps | Two maps of 3 by 3 dots next to Info: the windows in view of that zone, then the zones in view | |
 | Active pane | Shown when Info is off: the active pane's address and name | |
 | Window numbers | Windows with panes; those in view highlighted (1, 2 or 4) | Go to that window |
-| Layout | The layout loaded (`*`: changed since) | The Record Manager, at the first layout |
+| Records | Highlighted while the Record Manager is open | Open or close the Record Manager |
 | Sort, Spread, Pack | The view; highlighted while on | Toggle it |
 | Slide | Whether the view slides when it moves | Toggle it (kept in the config) |
 | Zoom, Lock | Highlighted while on, for the active pane | Toggle |
 | Move | Highlighted while the arrows move the active pane | Start or end moving |
-| `?` | | The keys |
+| `?` | Highlighted while keyboard help is shown | Show or close keyboard help |
 | CPU, MEM, time | The machine's load and memory | |
 
 Nothing passing is printed on or above the bar, so its layout never
-changes: the prefix waiting, or arrows that select after it, light the `?` button;
-a notice (an error, or a result
+changes: a notice (an error, or a result
 with nothing else to show it) shows for three seconds in the blank part of
 the active pane's name bar. Toggles print nothing: their button's colour
 shows on or off. Why: printed text re-centered and shortened the buttons

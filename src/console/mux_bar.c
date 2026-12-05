@@ -44,7 +44,12 @@ void mux_draw_bar(struct mux *m) {
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_scroll);
     b = ITEM(0, 6, &ST_CNT_ENDED, BA_ENDED, 0);
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_ended);
-    if (m->chat && m->me[0]) {
+    if (m->chat && m->me[0] && m->prompt == PROMPT_CHAT) {
+        /* a new chat name being typed (mux_keys.c): room for it, and the
+         * cursor is drawn by mux_draw.c */
+        b = ITEM(0, 12, m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT, BA_CHAT, 0);
+        snprintf(b->full, sizeof(b->full), " %-12s ", m->in);
+    } else if (m->chat && m->me[0]) {
         bool open = chat_visible(m->chat);
         int unread = open ? 0 : chat_unread(m->chat);
         b = ITEM(0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT, 0);
@@ -82,11 +87,6 @@ void mux_draw_bar(struct mux *m) {
         *o = '\0';
     }
     /* middle: what is happening now, then the windows */
-    /* The prefix waiting, or arrows that select panes after it, light the ?
-     * button; no text. Why: printed state moved and shortened the buttons
-     * each time it came and went, and colour says it without touching the
-     * layout. */
-    bool keys_lit = m->lead || m->mode == MODE_NAV;
     /* the selected pane's address and name, while the name bars are off
      * (with Info on each pane says its own) */
     if (!mux_info_on(m) && m->active) {
@@ -101,15 +101,10 @@ void mux_draw_bar(struct mux *m) {
         b = ITEM(1, in_view[w] ? 8 : 5, in_view[w] ? &ST_WIN_CUR : &ST_WIN, BA_WINDOW, w);
         snprintf(b->full, sizeof(b->full), " %d ", mux_window_key(w));
     }
-    /* the layout: its name, starred when the base has changed since */
-    b = ITEM(1, 6, m->layout_dirty && m->layout_name[0] ? &ST_BTN_ON : &ST_BTN_OFF, BA_LAYOUT, 0);
-    if (m->layout_name[0]) {
-        snprintf(b->full, sizeof(b->full), " %s%s ", m->layout_name, m->layout_dirty ? "*" : "");
-        snprintf(b->brief, sizeof(b->brief), " %.6s%s ", m->layout_name, m->layout_dirty ? "*" : "");
-    } else {
-        snprintf(b->full, sizeof(b->full), " Layout ");
-        snprintf(b->brief, sizeof(b->brief), " Lay ");
-    }
+    /* the Record Manager: highlighted while it is open */
+    b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
+    snprintf(b->full, sizeof(b->full), " Records ");
+    snprintf(b->brief, sizeof(b->brief), " R ");
     /* the view: sorted by name, spread or packed (each on until clicked off) */
     b = ITEM(1, 4, m->sort ? &ST_BTN_ON : &ST_BTN_OFF, BA_SORT, 0);
     snprintf(b->full, sizeof(b->full), " Sort ");
@@ -149,7 +144,7 @@ void mux_draw_bar(struct mux *m) {
     b = ITEM(2, 1, g_slide ? &ST_BTN_ON : &ST_BTN_OFF, BA_SLIDE, 0);
     snprintf(b->full, sizeof(b->full), " Slide ");
     snprintf(b->brief, sizeof(b->brief), " ~ ");
-    b = ITEM(2, 6, keys_lit ? &ST_MODE : &ST_BTN_OFF, BA_HELP, 0);
+    b = ITEM(2, 6, m->help ? &ST_BTN_ON : &ST_BTN_OFF, BA_HELP, 0); /* highlighted while keyboard help is shown */
     snprintf(b->full, sizeof(b->full), " ? ");
     if (m->sys_cpu >= 0) {
         b = ITEM(2, 5, &ST_BAR, BA_NONE, 0);
@@ -249,9 +244,9 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
         return;
     case BA_ZOOM: (void)mux_command(m, 'z'); return;
     case BA_LOCK: (void)mux_command(m, '\\'); return;
-    case BA_LAYOUT:
-        mux_open_floater(m, FL_MANAGER); /* the saved layouts are rows of the Record Manager */
-        mux_manager_select_kind(m, MUX_MANAGER_LAYOUT);
+    case BA_RECORDS: /* the Record Manager, as Ctrl-Space r opens it, or closes it when it is open */
+        if (m->fl == FL_MANAGER) m->fl = FL_NONE;
+        else (void)mux_command(m, 'r');
         return;
     case BA_SLIDE: /* the slide on or off, kept in the config for next time */
         g_slide = !g_slide;

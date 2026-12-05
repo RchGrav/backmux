@@ -72,7 +72,7 @@ int backmux_operator_name_peek(const struct backmux_store *store, bool person, c
     char dir[BACKMUX_PATH_MAX], key[128], comm[32] = "";
     struct stat st;
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/inbox", store->base) != 0 || stat(dir, &st) != 0) return 1;
-    if (person) snprintf(key, sizeof(key), "person uid %ld", (long)getuid());
+    if (person) backmux_inbox_person_key(key, sizeof(key));
     else if (!harness_key(key, sizeof(key), comm, sizeof(comm)))
         snprintf(key, sizeof(key), "operator uid %ld", (long)getuid());
     return backmux_inbox_find(store, key, name, n);
@@ -84,8 +84,35 @@ int backmux_operator_name_peek(const struct backmux_store *store, bool person, c
  * to it with backmux msg. */
 int backmux_person_chat_name(const struct backmux_store *store, const char *own, char *name, size_t n) {
     char key[64];
-    snprintf(key, sizeof(key), "person uid %ld", (long)getuid());
+    backmux_inbox_person_key(key, sizeof(key));
     return operator_name_for(store, key, own && *own ? own : NULL, true, name, n, NULL);
+}
+
+/* The person's chat name changed to TO at once (backmux config set
+ * chat-name, or a right-click on it on the bar). The conversation log and
+ * which terminal shows chat (chat/<name>.log, .active) go with it. A
+ * workspace that answered to the old name moves to the new one and keeps
+ * the old one until it restarts (console/mux_chat.c). 0: renamed, from the
+ * old name (to itself when nothing changed); 1: no chat name yet; -1: errno
+ * says why (EEXIST: a process or another inbox has the name). */
+int backmux_person_chat_rename(const struct backmux_store *store, const char *to, char *from, size_t n) {
+    char key[64];
+    backmux_inbox_person_key(key, sizeof(key));
+    int lock = backmux_store_lock(store->record_dir);
+    if (lock < 0) return -1;
+    int rc = backmux_inbox_find(store, key, from, n);
+    if (rc == 0 && strcmp(from, to) != 0) rc = backmux_inbox_rename(store, from, to, key);
+    for (int i = 0; rc == 0 && i < 2 && strcmp(from, to) != 0; i++) {
+        const char *what = i ? "active" : "log";
+        char a[BACKMUX_PATH_MAX], b[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(a, sizeof(a), "%s/chat/%s.%s", store->base, from, what) == 0 &&
+            backmux_checked_snprintf(b, sizeof(b), "%s/chat/%s.%s", store->base, to, what) == 0 && access(b, F_OK) != 0)
+            (void)rename(a, b);
+    }
+    int saved = errno;
+    backmux_store_unlock(lock);
+    errno = saved;
+    return rc;
 }
 
 static int operator_name_for(const struct backmux_store *store, const char *key, const char *own, bool create,

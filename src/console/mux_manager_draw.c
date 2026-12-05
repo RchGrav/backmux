@@ -4,6 +4,7 @@
  * under the cursor; then the keys for that cell. Also the export dialog.
  * Keys are in mux_manager_keys.c. */
 #include "mux_manager.h"
+#include "backmux/timecode.h"
 
 static const char *const wide_heads[COL_COUNT] = {"Name", "Launch Recipe", "Logs", "Recordings", "Keep Running"};
 static const char *const narrow_heads[COL_COUNT] = {"Name", "Recipe", "Log", "Rec", "Keep"};
@@ -157,11 +158,8 @@ static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int
     const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : NULL;
     if (label) {
         int used = mux_put(m, y, x, width, label, &ST_HEAD) + 1;
-        used += mux_put(m, y, x + used, width - used, g->filtering ? g->filter : g->input, &ST_NB_EDIT);
-        want->cursor_row = y;
-        want->cursor_col = x + used;
-        want->cursor_style = 0;
-        want->cursor_visible = used < width;
+        mux_field_draw(m, want, y, x + used, width - used, g->filtering ? g->filter : g->input,
+                       g->filtering ? g->filter_cursor : g->cursor, &ST_NB_EDIT);
         return;
     }
     char text[320], screen[160];
@@ -183,8 +181,12 @@ static void draw_export(struct mux *m, struct comp_want *want) {
     int y = (m->arows - 8) / 2, x = (m->tcols - w) / 2, width = w - 4;
     enum export_kind kind = manager->export_kind;
     if (manager->export_step == EXPORT_FORMAT) {
-        char run[64];
-        if (manager->export_run) snprintf(run, sizeof(run), "HTML and MP4 use run %" PRIu64 ".", manager->export_run);
+        char run[96], from[16], to[16];
+        backmux_timecode(manager->export_from / 1000, from);
+        backmux_timecode(manager->export_to / 1000, to);
+        if (manager->export_run && manager->export_part)
+            snprintf(run, sizeof(run), "HTML and MP4 use run %" PRIu64 ", %s to %s.", manager->export_run, from, to);
+        else if (manager->export_run) snprintf(run, sizeof(run), "HTML and MP4 use all of run %" PRIu64 ".", manager->export_run);
         else snprintf(run, sizeof(run), "HTML and MP4 use the latest run.");
         mux_draw_frame(m, y, x, 8, w, "Export", "Up/Down Select  Enter  Esc");
         const struct backmux_session_item *item = &manager->items[manager->selected];
@@ -205,13 +207,17 @@ static void draw_export(struct mux *m, struct comp_want *want) {
     mux_put(m, y + 1, x + 2, width, export_choices[kind].label, &ST_HEAD);
     mux_put(m, y + 2, x + 2, width, done ? "Saved file" : "Filename", &ST_BOX);
     const char *path = manager->input[0] ? manager->input : export_choices[kind].filename;
-    size_t len = strlen(path);
-    if (len >= (size_t)width) {
-        path += len - (size_t)width + 1;
-        while ((*path & 0xc0) == 0x80) path++;
+    if (!saving && !done) { /* emptied: the suggestion, with the cursor at its start */
+        comp_fill(m->comp, y + 3, x + 2, width, &ST_NB_EDIT);
+        mux_field_draw(m, want, y + 3, x + 2, width, path, manager->input[0] ? manager->cursor : 0, &ST_NB_EDIT);
+    } else { /* the end of a long path: the filename */
+        size_t len = strlen(path);
+        if (len >= (size_t)width) {
+            path += len - (size_t)width + 1;
+            while ((*path & 0xc0) == 0x80) path++;
+        }
+        mux_put(m, y + 3, x + 2, width, path, &ST_BOX);
     }
-    if (!saving && !done) comp_fill(m->comp, y + 3, x + 2, width, &ST_NB_EDIT);
-    int used = mux_put(m, y + 3, x + 2, width, path, saving || done ? &ST_BOX : &ST_NB_EDIT);
     char cwd[BACKMUX_PATH_MAX], folder[BACKMUX_PATH_MAX + 22];
     if (manager->input[0] != '/' && getcwd(cwd, sizeof(cwd))) {
         snprintf(folder, sizeof(folder), "Current folder: %s", cwd);
@@ -229,12 +235,8 @@ static void draw_export(struct mux *m, struct comp_want *want) {
         }
         if (saving) mux_put(m, y + 6, x + 2, width, "Export continues if you close this dialog.", &ST_BOX_DIM);
     } else {
-        const char *detail = manager->status[0] ? manager->status : kind == EXPORT_VIDEO ? "Requires FFmpeg with libx264." : "Type a filename or press Enter for the suggestion.";
+        const char *detail = manager->status[0] ? manager->status : kind == EXPORT_VIDEO ? "Requires FFmpeg with libx264." : "Edit the filename, then press Enter to save.";
         mux_put(m, y + 6, x + 2, width, detail, &ST_BOX_DIM);
-        want->cursor_row = y + 3;
-        want->cursor_col = x + 2 + (manager->input[0] ? used : 0);
-        want->cursor_style = 0;
-        want->cursor_visible = true;
     }
 }
 
@@ -242,7 +244,8 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     struct mux_manager *g = m->manager;
     want->cursor_visible = false;
     g->list_rows = 0;
-    if (g->export_step) {
+    g->box_w = 0;
+    if (g->export_step && g->export_step != EXPORT_RANGE) { /* the range is chosen on the player */
         draw_export(m, want);
         return;
     }
@@ -262,6 +265,7 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     if (g->filter[0] || g->filtering) snprintf(title, sizeof(title), "Record Manager \u00b7 filter %s", g->filter);
     else snprintf(title, sizeof(title), "Record Manager");
     mux_draw_frame(m, y, x, h, w, title, NULL);
+    g->box_x = x, g->box_y = y, g->box_w = w, g->box_h = h;
     struct grid grid = grid_of(g, x + 2, inner);
     if (g->count) {
         int at = 0;

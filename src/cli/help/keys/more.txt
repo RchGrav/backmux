@@ -30,14 +30,20 @@ THE RECORD MANAGER (Ctrl-Space r)
                   export
   Click           Select a row and cell; click again for Enter or to
                   toggle the cell. Ctrl-click tags the row
-  Esc q           Close
+  Wheel           Select the row above or below
+  Esc q           Close; so does a click outside it, except while the
+                  form or a new layout name is being typed
   A launch starts in the active pane's current directory unless the
   record's working setting names one. A toggle deletes nothing: purge
   removes what is not kept once its process has ended.
   In playback: the playback keys, except / and ?. Space also starts
   playback, [ ] change runs, x exports, Enter or Esc returns to the list.
+  Export of a recording starts on the playback bar, all of the run
+  chosen: S or a click on (S)tart moves the playhead to the start, E or
+  (E)nd to the end, and the playback keys then move that end. Enter
+  chooses the file type, then the filename; Esc goes back a step.
   n               Save the screen as a new layout (Ctrl-Space S)
-  On a layout's row (Layout on the bar selects the first):
+  On a layout's row:
   Enter           Load the layout
   s               Save the screen over the layout
   d               Open backmux shell with the layout
@@ -53,6 +59,15 @@ CHAT (Ctrl-Space c)
 RENAMING (Ctrl-Space n, or click the name on a name bar)
   Enter           Rename
   Esc             Keep the name
+  A character typed first replaces the name; the keys below edit it.
+
+TEXT FIELDS (filter, form, filename, layout, pane or chat name)
+  Left/Right      Move a character; with Ctrl or Alt, a word
+  Home/End        Move to the start or the end
+  Backspace/Del   Delete the character before or after the cursor
+  Ctrl-W          Delete the word before the cursor; Alt-Backspace too
+  Ctrl-Delete     Delete the word after the cursor
+  Ctrl-U          Clear the field
 
 MOUSE
   Click a pane            Select the pane
@@ -60,8 +75,9 @@ MOUSE
   Drag a divider          Resize the panes beside it; not saved, and ends
                           when the screen shows other panes
   Press a divider twice   Put it back in the middle
-  Click a bar item        Act on the item; the counters open the Record
-                          Manager
+  Click a bar item        Act on the item; Records and the counters open
+                          the Record Manager
+  Right-click chat name   Type a new chat name; Enter renames you at once
   Drag chat's title bar   Move chat; its lower-right corner resizes it
   Click while help shows  Close help. A click on a bar item also acts on
                           the item; a click on ? only closes help

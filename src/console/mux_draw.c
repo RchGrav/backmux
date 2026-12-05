@@ -1,6 +1,7 @@
 /* console/mux_draw.c - drawing a frame: panes, split lines, name bars,
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
+#include "mux_field.h"
 
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st) {
     return max > 0 ? comp_text(m->comp, row, col, max, text, strlen(text), st) : 0;
@@ -151,13 +152,10 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     const struct comp_style *nst = editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT) : focus ? &ST_NB_NAME_F : &ST_NB_NAME;
     comp_put(m->comp, row, bx, 0x2524, line); /* ┤ */
     comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
-    int used = mux_put(m, row, bx + 2, bw - 4, shown, nst);
+    /* typing: a text field, its cursor allowed the cell before ├ */
+    if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
+    else mux_put(m, row, bx + 2, bw - 4, shown, nst);
     comp_put(m->comp, row, bx + bw - 1, 0x251c, line); /* ├ */
-    if (editing) {
-        want->cursor_visible = true;
-        want->cursor_row = row;
-        want->cursor_col = bx + 2 + used < bx + bw - 1 ? bx + 2 + used : bx + bw - 2;
-    }
     /* left: its place in the base ("1A" - the same in every view, the
      * name swap and every command take), then what is true of it now */
     int lx = col + 1, lend = bx - 1;
@@ -307,8 +305,13 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         mux_draw_help(m);
         want->cursor_visible = false;
     }
-    if (mux_bar_on(m)) mux_draw_bar(m);
-    else if (!(m->active && m->active->visible) && m->now < m->notice_until)
+    if (mux_bar_on(m)) {
+        mux_draw_bar(m);
+        for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */
+            if (m->hits[i].act == BA_CHAT)
+                mux_field_draw(m, want, m->trows - 1, m->hits[i].x0 + 1, m->hits[i].x1 - m->hits[i].x0 - 1, m->in, m->in_cur,
+                               m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT);
+    } else if (!(m->active && m->active->visible) && m->now < m->notice_until)
         mux_put(m, m->trows - 1, 0, m->tcols, m->notice, &ST_BAD); /* no pane to say it in */
     char *buf = NULL;
     size_t len = 0, cap = 0;

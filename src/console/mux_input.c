@@ -11,23 +11,24 @@ static const struct bar_hit *bar_item_at(const struct mux *m, int row, int col) 
 }
 
 /* A pointer report while keyboard help is shown, or while the press that
- * closed it is still held. True when the report was used here. A press
- * closes help, as any key does, and goes no further: it selects no pane,
- * starts no copy or drag, and is not the program's. The rest of that click
- * is dropped too, so no program gets a release without its press. A press
- * on a bar item is left to the item, which closes help itself. */
+ * closed help or the Record Manager (mux_manager_mouse) is still held.
+ * True when the report was used here. A press closes help, as any key
+ * does, and goes no further: it selects no pane, starts no copy or drag,
+ * and is not the program's. The rest of that click is dropped too, so no
+ * program gets a release without its press. A press on a bar item is left
+ * to the item, which closes help itself. */
 static bool help_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool wheel = (b & 64) != 0;
     if (!release && !wheel && (b & 32) == 0) {
-        m->help_press = false; /* a new press: the last one's release never came */
+        m->dismiss_press = false; /* a new press: the last one's release never came */
         if (!m->help || bar_item_at(m, row, col)) return false;
         m->help = false;
-        m->help_press = true;
+        m->dismiss_press = true;
         m->dirty = true;
         return true;
     }
-    if (!m->help_press || wheel) return false;
-    if (release) m->help_press = false;
+    if (!m->dismiss_press || wheel) return false;
+    if (release) m->dismiss_press = false;
     return true;
 }
 
@@ -48,6 +49,12 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     /* the bar: a press on a button does what its key does, whatever else is up */
     if (mux_bar_on(m) && row == m->trows - 1) {
         const struct bar_hit *hit = press ? bar_item_at(m, row, col) : NULL;
+        /* a right-click on the person's chat name types a new one over it;
+         * a click in it while that is typed keeps typing */
+        if (hit && hit->act == BA_CHAT && (button == 2 || m->prompt == PROMPT_CHAT)) {
+            if (m->prompt != PROMPT_CHAT) mux_prompt_open(m, PROMPT_CHAT);
+            return;
+        }
         if (hit) {
             m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
             mux_bar_click(m, hit->act, hit->arg);

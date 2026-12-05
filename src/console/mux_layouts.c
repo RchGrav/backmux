@@ -34,8 +34,8 @@ static int slot_path(char *out, size_t n) {
 static bool save_file(struct mux *m, const char *path, const char **why);
 static bool load_file(struct mux *m, const char *path, const char *label, struct pane *keep, const char **why);
 
-/* Save the screen as NAME: a copy. The slot is not touched, so the star on
- * the bar (the screen differs from the slot) stays as it was. */
+/* Save the screen as NAME. The slot (what backmux shell opens with) is not
+ * touched. */
 bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
     if (!backmux_valid_alias(name)) {
@@ -49,6 +49,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     }
     if (!save_file(m, path, why)) return false;
     snprintf(m->layout_name, sizeof(m->layout_name), "%s", name);
+    m->layout_changed = false;
     mux_relayout(m);
     return true;
 }
@@ -61,7 +62,6 @@ bool mux_slot_save(struct mux *m, const char **why) {
         return false;
     }
     if (!save_file(m, path, why)) return false;
-    m->layout_dirty = false;
     mux_relayout(m);
     return true;
 }
@@ -70,9 +70,7 @@ bool mux_slot_save(struct mux *m, const char **why) {
 bool mux_slot_load(struct mux *m, struct pane *keep, const char **why) {
     char path[BACKMUX_PATH_MAX];
     if (slot_path(path, sizeof(path)) != 0 || !backmux_path_exists(path)) return false;
-    if (!load_file(m, path, "the saved layout", keep, why)) return false;
-    m->layout_dirty = false;
-    return true;
+    return load_file(m, path, "the saved layout", keep, why);
 }
 
 static bool write_pane(FILE *file, const struct mux *m, const struct pane *p, int index) {
@@ -134,8 +132,8 @@ static bool save_file(struct mux *m, const char *path, const char **why) {
     return true;
 }
 
-/* Load NAME onto the screen. The slot is not touched, so the screen now
- * differs from it (the star on the bar) until the person saves. */
+/* Load NAME onto the screen. The slot (what backmux shell opens with) is
+ * not touched. */
 bool mux_layout_load(struct mux *m, const char *name, struct pane *keep, const char **why) {
     char path[BACKMUX_PATH_MAX];
     if (layout_path(name, path, sizeof(path)) != 0) {
@@ -144,7 +142,7 @@ bool mux_layout_load(struct mux *m, const char *name, struct pane *keep, const c
     }
     if (!load_file(m, path, name, keep, why)) return false;
     snprintf(m->layout_name, sizeof(m->layout_name), "%s", name);
-    m->layout_dirty = true;
+    m->layout_changed = false;
     m->dirty = true;
     return true;
 }
