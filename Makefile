@@ -59,12 +59,8 @@ VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,obj/vterm/%.o,$(VTERM_SRCS
 HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
 
-WEB_CARGO ?= cargo
-WEB_WASM := target/web/wasm32-unknown-unknown/release/backmux_recording_web.wasm
-WEB_GEN := gen/recording_web.c
-
-OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/recording_web.o $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/recording_web.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -110,20 +106,6 @@ crates/libth/Cargo.toml:
 $(TH_LIB): $(TH_SRCS)
 	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
-WEB_SRCS := $(TH_SRCS) crates/recording-web/Cargo.toml $(wildcard crates/recording-web/src/*.rs) Makefile
-$(WEB_WASM): $(WEB_SRCS)
-	+env -u CFLAGS CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-	  CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_STRIP=symbols \
-	  $(WEB_CARGO) build --locked --release --target-dir target/web --target wasm32-unknown-unknown -p backmux-recording-web
-
-$(WEB_GEN): $(WEB_WASM) src/viewer/web/player.html src/viewer/web/player.js third_party/ruzstd/LICENSE scripts/gen_recording_web.sh
-	@mkdir -p $(dir $@)
-	gzip -n -9 -c $(WEB_WASM) > $@.wasm.gz
-	sh scripts/gen_recording_web.sh $@.wasm.gz $(word 2,$^) $(word 3,$^) $(word 4,$^) > $@.tmp && mv $@.tmp $@
-
-obj/gen/recording_web.o obj-test/gen/recording_web.o: $(WEB_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
 obj/vterm/%.o: third_party/libvterm/src/%.c Makefile
 	@mkdir -p $(dir $@)

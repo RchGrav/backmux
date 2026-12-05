@@ -3941,7 +3941,7 @@ PY
 # delete the binary this suite is running and leave a test build where the
 # release binary goes.
 test_build_artifact_coexistence() {
-  local src="$TEST_ROOT/tree" jobs wasm="$PWD/target/web/wasm32-unknown-unknown/release/backmux_recording_web.wasm"
+  local src="$TEST_ROOT/tree" jobs
   mkdir "$src" || return 1
   cp -R Makefile src include third_party scripts "$src/" || return 1
   mkdir -p "$src/.github/scripts" "$src/crates/libth" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
@@ -3952,10 +3952,10 @@ test_build_artifact_coexistence() {
   # build on a two-core runner outlasted the per-test timeout.
   jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
   MAKEFLAGS= make -j"$jobs" -C "$src" backmux CFLAGS='-std=c11 -O0' LDFLAGS= STATIC_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= WEB_WASM="$wasm" WEB_SRCS= >/dev/null || return 1
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] || return 1
   MAKEFLAGS= make -j"$jobs" -C "$src" backmux-dynamic backmux-test CFLAGS='-std=c11 -O0' LDFLAGS= TEST_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= WEB_WASM="$wasm" WEB_SRCS= >/dev/null || return 1
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] && [ -x "$src/backmux-dynamic" ] && [ -x "$src/backmux-test" ]
 }
 

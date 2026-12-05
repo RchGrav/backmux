@@ -4,7 +4,7 @@
 # crates/libth is a git submodule: libth's own repository,
 # https://github.com/RchGrav/libth.
 [workspace]
-members = ["crates/libth", "crates/recording-web"]
+members = ["crates/libth"]
 resolver = "2"
 
 [profile.release]
