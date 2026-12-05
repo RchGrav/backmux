@@ -48,7 +48,7 @@ sending either byte to the program.
 | Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
 | Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
-| Save process | Ctrl-Space ; | Save the active pane's process for reuse. |
+| Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
 | Pane lock | Ctrl-Space \\ | With lock on, pass Alt-arrows, Ctrl-Alt-arrows, and Shift-PgUp to the pane's program. Prefix commands remain available. |
 | Sort (view) | Ctrl-Space a | Show panes by name, in the base's places. Again: the base's order. |
 | Spread (view) | Ctrl-Space w | Show panes over every window, as evenly as they go. Again: the base. |
@@ -386,7 +386,9 @@ Click the name box or press Ctrl-Space n to edit the process name. The
 name shows as it is: a character typed first replaces it, and the keys of
 a text field (see the Record Manager) edit it in place. Press Enter to
 apply the name or Esc to close the prompt. Ctrl-Space ;
-opens the save prompt and retains the process through ordinary cleanup.
+opens the save prompt and retains the process through ordinary cleanup. On
+a process already saved, Ctrl-Space ; updates its saved launch record at
+once, with no prompt.
 Use `backmux layout save` to retain pane positions.
 
 Name bars and the bar show while the screen is the compositor's for good -

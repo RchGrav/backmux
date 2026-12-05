@@ -26,7 +26,7 @@ View
 
 This pane
   n           Rename process
-  ;           Save the active process
+  ;           Save, or update if saved
   \           Toggle pane key passthrough
   Ctrl-Space  Second press sends Ctrl-Space
   ,           Playback Controls

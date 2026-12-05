@@ -31,6 +31,27 @@ static void chat_name_done(struct mux *m) {
     mux_notice(m, "Your chat name is %s; messages to %s still arrive", m->in, m->me);
 }
 
+/* backmux save: the launch record keeps the shell's current directory and
+ * what runs in it. again: it was saved already, so this brings it up to
+ * date. */
+static void save_pane(struct mux *m, struct pane *p, bool again) {
+    char err[200];
+    char *args[] = {"save", p->id, NULL};
+    if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) mux_notice(m, "not saved: %s", err[0] ? err : "backmux save failed");
+    else if (again) mux_notice(m, "updated"); /* short: the name bar's blank space is all it has */
+    else mux_notice(m, "saved");
+}
+
+/* Whether the pane's launch record is saved. */
+static bool pane_saved(const struct mux *m, const struct pane *p) {
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) != 0) return false;
+    bool saved = r.saved;
+    backmux_free_run_record(&r);
+    return saved;
+}
+
 /* Save applies even when the process name changed in the prompt. */
 static void prompt_done(struct mux *m) {
     struct pane *p = m->prompt_pane;
@@ -58,11 +79,7 @@ static void prompt_done(struct mux *m) {
             return;
         }
     }
-    if (kind == PROMPT_SAVE) {
-        char *args[] = {"save", p->id, NULL};
-        if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) mux_notice(m, "not saved: %s", err[0] ? err : "backmux save failed");
-        else mux_notice(m, "saved");
-    }
+    if (kind == PROMPT_SAVE) save_pane(m, p, false);
 }
 
 /* A pane's name is printable text without spaces. */
@@ -330,8 +347,9 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'n':
         mux_prompt_open(m, PROMPT_RENAME);
         return 0;
-    case ';':
-        mux_prompt_open(m, PROMPT_SAVE);
+    case ';': /* the first save asks for a name; saved already, it updates at once */
+        if (f && pane_saved(m, f)) save_pane(m, f, true);
+        else mux_prompt_open(m, PROMPT_SAVE);
         return 0;
     case '\\':
         if (f) mux_set_locked(f, !mux_pane_locked(f));
