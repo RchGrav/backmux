@@ -55,13 +55,6 @@ assert item["State"]["ExitCode"] == 17
 
 test_docker_log_streams_and_timestamps() {
   local rc=0
-  local seconds
-  for seconds in 1 2 4 8 16; do
-    "$BACKMUX_TEST_BIN" config set keyframe-seconds "$seconds" &&
-      [ "$("$BACKMUX_TEST_BIN" config get keyframe-seconds)" = "$seconds" ] || return 1
-  done
-  ! "$BACKMUX_TEST_BIN" config set keyframe-seconds 3 >/dev/null 2>&1 || return 1
-  [ "$("$BACKMUX_TEST_BIN" config get keyframe-seconds)" = 16 ] || return 1
   local out="$TEST_ROOT/stdout" err="$TEST_ROOT/stderr"
   "$BACKMUX_TEST_BIN" run --name streams sh -c 'printf "standard output\n"; printf "standard error\n" >&2; exit 42' \
     >"$out" 2>"$err" || rc=$?
@@ -74,7 +67,6 @@ test_docker_log_streams_and_timestamps() {
   local terminal_id detached_id waiter_id
   terminal_id=$("$BACKMUX_TEST_BIN" run -dt --name terminal-log sh -c 'printf "terminal output\n"; printf "terminal error\n" >&2') || return 1
   "$BACKMUX_TEST_BIN" wait terminal-log >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" config unset keyframe-seconds || return 1
   detached_id=$("$BACKMUX_TEST_BIN" -d -- /bin/echo brokerless-output 2>&1 | extract_id) || return 1
   waiter_id=$("$BACKMUX_TEST_BIN" -dw -- /bin/echo brokerless-waiter 2>&1 | extract_id) || return 1
   "$BACKMUX_TEST_BIN" wait "$waiter_id" >/dev/null || return 1

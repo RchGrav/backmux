@@ -6920,8 +6920,6 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_record.sh"
 # shellcheck source=tests/test_record_cells.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_record_cells.sh"
-# shellcheck source=tests/test_record_rate.sh
-. "$(dirname "${BASH_SOURCE[0]}")/test_record_rate.sh"
 # shellcheck source=tests/test_playback_bar.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_playback_bar.sh"
 # shellcheck source=tests/test_fields.sh
@@ -7173,7 +7171,6 @@ run_test "a terminal is recorded from its start: each moment reads back" test_te
 run_test "a recording holds a resize and a full-screen program" test_recording_resize_and_full_screen
 run_test "a wide glyph with one half overwritten records as empty; later moments rebuild" test_recording_overwritten_wide_glyph
 run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
-run_test "the recorder records at most 32 screens a second, or 16 with recording-rate 16" test_recording_rate
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home

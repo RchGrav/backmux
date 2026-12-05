@@ -6,8 +6,9 @@
  * libth drops a write that changes nothing and writes nothing while the
  * screen is still.
  *
- * Only a screen span is recorded here. While the program writes lines of
- * text, record_text.c records them and this file is idle. */
+ * Every screen is recorded here, also while the program writes lines of
+ * text. record_text.c records those lines as well, in the archive: lines
+ * can be laid out again at another width, and a screen cannot. */
 #include "record_internal.h"
 #include "th_rec.h"
 
@@ -112,7 +113,7 @@ static bool moves_write(struct backmux_recorder *r, uint64_t now, int row, int c
 /* The screen model's hook: cells changed, in the program's order. */
 void record_moves_cells(void *context, const struct backmux_screen_change *change) {
     struct backmux_recorder *r = context;
-    if (!r->moves || r->text.active) return;
+    if (!r->moves || r->moves_held_until_ns) return;
     uint64_t now = record_now(r);
     if (change->row >= change->rows || change->col + change->count > change->cols ||
         !moves_place(r, now, change->rows, change->cols, change->alternate) ||
@@ -125,13 +126,13 @@ void record_moves_cells(void *context, const struct backmux_screen_change *chang
  * rows as they are now: libth drops those writes, which change nothing,
  * and keeps the writes to the rows that opened. */
 void record_moves_rows(struct backmux_recorder *r, int dest, int source, int count) {
-    if (!r->moves || r->text.active || dest == source || count <= 0) return;
+    if (!r->moves || r->moves_held_until_ns || dest == source || count <= 0) return;
     int top = dest < source ? dest : source, bottom = (dest > source ? dest : source) + count - 1;
     if (top < 0 || bottom >= r->moves_rows) return; /* a size not yet told: the cells that follow say it all */
     (void)th_rec_scroll(r->moves, record_now(r), (uint16_t)top, (uint16_t)bottom, source - dest);
 }
 
-/* The whole screen as it is now: when a screen span begins. */
+/* The whole screen as it is now. libth drops the cells it already has. */
 void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
     struct backmux_snapshot snap;
     if (!r->moves || backmux_screen_snapshot(screen, &snap) != 0) return;
@@ -147,6 +148,11 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
  * looks, the title, and everything so far to the file system. */
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
     if (!r->moves) return;
+    if (r->moves_held_until_ns) {
+        if (now < r->moves_held_until_ns) return;
+        record_moves_hold(r, now, false); /* the program never ended its update */
+        return;
+    }
     int rows = 0, cols = 0, row = 0, col = 0;
     struct backmux_screen_modes modes;
     backmux_screen_size(screen, &rows, &cols);
@@ -164,7 +170,24 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
         moves_fail(r);
 }
 
+/* A program that draws a synchronized update (DEC mode 2026) asks that the
+ * screen is not shown until the update ends. Nothing is recorded while it
+ * draws; when it ends, the screen as it is then is recorded, at that
+ * moment. A program that never ends its update is recorded again after a
+ * second, as a terminal would show it again. */
+void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
+    if (!r->moves) return;
+    if (held) {
+        r->moves_held_until_ns = now + TH_SECOND_NS;
+    } else if (r->moves_held_until_ns) {
+        r->moves_held_until_ns = 0;
+        record_moves_sync(r, r->screen, now);
+    }
+}
+
 void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish) {
+    if (!r->moves) return;
+    if (finish && r->moves_held_until_ns) record_moves_hold(r, now, false);
     if (!r->moves) return;
     if (finish) (void)th_rec_finish(r->moves, now);
     else th_rec_abort(r->moves);

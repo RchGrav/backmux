@@ -164,7 +164,7 @@ static void record_rows_moved(void *context, int dest, int source, int count) {
 }
 
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
-                                         bool pty, bool split_output, struct backmux_recording_settings recording) {
+                                         bool pty, bool split_output) {
     size_t ll = log_path ? strlen(log_path) : 0;
     char path[BACKMUX_PATH_MAX];
     if (ll < 5 || strcmp(log_path + ll - 4, ".log") != 0 ||
@@ -201,7 +201,6 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
      * next run. The terminal's model is left empty: the broker does not
      * know what TERM the program reads, and a guess would be recorded as
      * if observed. */
-    (void)recording;
     if (th_writer_open(&r->w, &io, NULL) != TH_OK ||
         th_state_create(&r->state, (uint32_t)cols, (uint32_t)rows) != TH_OK ||
         mark_rows(r->state, rows) != 0)
@@ -209,7 +208,10 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
     r->rows = rows;
     r->cols = cols;
     uint64_t now = record_now(r);
-    if (pty) record_moves_open(r, path, now);
+    if (pty) {
+        record_moves_open(r, path, now);
+        record_moves_sync(r, screen, now); /* what the screen shows as the recording begins */
+    }
     if (th_begin_run(r->w, now, pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) goto fail;
     if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) goto fail;
     r->idle_marker_interval_ns = idle_marker_interval();
@@ -228,7 +230,6 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
     if (spatial) {
         if (text_stop(r, now, TH_ENDING_LAYOUT_BREAK) != 0 || size_state(r, r->screen) != 0) return -1;
         if (th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK) return -1;
-        record_moves_sync(r, r->screen, now); /* the screen as the span begins */
         r->settle_until_ns = now + RECORD_SETTLE_NS;
         return 0;
     }
@@ -248,13 +249,14 @@ void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const
  * already, each as it changed; this records where the cursor rests. */
 void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_screen *screen) {
     struct backmux_recorder *r = *rp;
-    if (!r || r->text.active) return;
+    if (!r) return;
     uint64_t now = record_now(r);
+    record_moves_settle(r, screen, now);
+    if (r->text.active) return;
     if (size_state(r, screen) != 0) {
         record_stop(rp);
         return;
     }
-    record_moves_settle(r, screen, now);
     r->settle_until_ns = now + RECORD_SETTLE_NS;
     r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
 }
@@ -301,7 +303,7 @@ void backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_s
     struct backmux_recorder *r = *rp;
     if (!r) return;
     uint64_t now = record_now(r);
-    if (screen && !r->text.active) record_moves_settle(r, screen, now);
+    if (screen) record_moves_settle(r, screen, now);
     record_moves_close(r, now, true);
     th_exit_kind kind = TH_EXIT_UNKNOWN;
     int32_t value = 0;
