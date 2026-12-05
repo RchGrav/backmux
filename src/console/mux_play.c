@@ -31,6 +31,7 @@ struct mux_play {
     struct backmux_snapshot frame; /* the screen at the playhead */
     th_cursor cursor;
     th_state *lines;            /* lines laid out at the pane's size, at the playhead */
+    struct backmux_moves moves; /* the recording's screens */
     struct mux_history_pending pending;
     bool start_at_first;
     bool start_paused; /* a key came before the recording was read: no rewind on its own */
@@ -60,7 +61,7 @@ static bool take_position(struct mux_play *pl, const th_seek_result *where) {
         if (!pl->lines && th_state_create(&pl->lines, (uint32_t)cols, (uint32_t)rows) != TH_OK) return false;
         if (th_layout_viewport(pl->r, 0, 0, (uint32_t)cols, (uint32_t)rows, pl->at_ns, pl->lines) != TH_OK) return false;
         s = pl->lines;
-    } else if (th_get_state(pl->r, &s) != TH_OK) {
+    } else if (!(s = backmux_moves_state(&pl->moves, where->selected_time_ns))) {
         return false;
     }
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
@@ -78,6 +79,7 @@ static bool take_frame(struct mux_play *pl) {
 }
 
 static bool refresh_range(struct mux_play *pl) {
+    backmux_moves_refresh(&pl->moves);
     return th_reader_refresh(pl->r) == TH_OK && th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) == TH_OK;
 }
 
@@ -87,6 +89,7 @@ void mux_play_leave(struct mux *m) {
     th_reader_close(pl->r);
     if (pl->fd >= 0) close(pl->fd);
     th_state_destroy(pl->lines);
+    backmux_moves_close(&pl->moves);
     free(pl->frame.cells);
     free(pl);
     m->play = NULL;
@@ -123,6 +126,9 @@ void mux_play_enter(struct mux *m) {
         mux_notice(m, "No recording is available for this pane.");
         return;
     }
+    char archive[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(archive, sizeof(archive), "%s/%s.thst", m->store->log_dir, p->id) == 0)
+        backmux_moves_open(&pl->moves, archive);
     vcr_stop(&pl->vcr);
     if (!pl->pending.deadline) load_playback(m);
     m->dirty = true;

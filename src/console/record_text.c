@@ -161,7 +161,6 @@ static int parse_escape(const char *bytes, size_t n, void *ctx) {
     finish_utf8(t);
     if (n == 1 && bytes[0] == 'c') {
         if (t->source == TH_SOURCE_PTY) {
-            record_sync(t->recorder, t->now, false);
             t->alternate = t->spatial = false;
             if (!t->failed && record_change_mode(t->recorder, false, t->now) != 0) t->failed = true;
         }
@@ -177,7 +176,6 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
     finish_utf8(t);
     if (t->source == TH_SOURCE_PTY && !intermed && leader && !strcmp(leader, "?") && (cmd == 'h' || cmd == 'l')) {
         for (int i = 0; i < n; i++) {
-            if (args[i] == 2026) record_sync(t->recorder, t->now, cmd == 'h');
             if (args[i] != 47 && args[i] != 1047 && args[i] != 1049) continue;
             if (cmd == 'h') enter_spatial(t);
             else {
