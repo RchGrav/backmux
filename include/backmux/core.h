@@ -62,6 +62,9 @@ int backmux_chmod_dir_no_symlink(const char *dir, mode_t mode);
 int backmux_chown_dir_no_symlink_if_root(const char *dir, uid_t uid, gid_t gid);
 int backmux_read_owned_file_no_symlink(const char *path, char **out);
 int backmux_read_owned_file_capped(const char *path, size_t max, char **out, size_t *len_out);
+/* Whether two owned files of at most max bytes hold the same bytes; false
+ * when either cannot be read. */
+bool backmux_same_owned_files(const char *a, const char *b, size_t max);
 int backmux_open_owned_file_no_symlink(const char *path, struct stat *st_out);
 void backmux_supervisor_lock_log(const char *log_path);
 int backmux_open_unique_temp(const char *dir, const char *prefix, mode_t mode, char *tmp, size_t tmp_n);

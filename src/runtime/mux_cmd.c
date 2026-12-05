@@ -283,8 +283,15 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/layouts", cfg) != 0) return 1;
     const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
     if (argc == 1 && !strcmp(verb, "_launch-recipe")) return backmux_launch_layout_recipe(inv, user_store);
-    char deflt[ALIAS_MAX_LEN + 1] = "";
+    /* The default: the layout the config names, while the slot (what
+     * backmux shell opens with) still holds it or there is no slot. The
+     * prefix then s writes the slot and leaves the name. */
+    char deflt[ALIAS_MAX_LEN + 1] = "", slot_file[BACKMUX_PATH_MAX], named[BACKMUX_PATH_MAX];
     if (backmux_settings_get(home, "layout", deflt, sizeof(deflt)) != 0) deflt[0] = '\0';
+    if (deflt[0] && backmux_checked_snprintf(slot_file, sizeof(slot_file), "%s/slot", cfg) == 0 && backmux_path_exists(slot_file) &&
+        (backmux_checked_snprintf(named, sizeof(named), "%s/%s", dir, deflt) != 0 ||
+         !backmux_same_owned_files(slot_file, named, MAX_LAYOUT_BYTES)))
+        deflt[0] = '\0';
     if (!strcmp(verb, "list") && !name) {
         list_layouts(dir, deflt);
         return ferror(stdout) ? 1 : 0;

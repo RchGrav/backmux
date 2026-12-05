@@ -15,7 +15,8 @@ under ~/.config/backmux/layouts/.
   rm <name>        remove the saved layout (no process is touched)
   default <name>   make NAME the layout backmux shell opens with (its own
                  shell joins it); default alone prints the name, and exits
-                 1 when unset
+                 1 when unset or when Ctrl-Space s has saved the screen
+                 over it since
 
 save and load act on the terminal showing panes: run them inside one of its
 panes when several terminals have panes.

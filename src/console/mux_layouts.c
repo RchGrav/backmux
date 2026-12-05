@@ -333,12 +333,17 @@ static int by_name(const void *a, const void *b) {
 }
 
 /* Reads the saved layouts' names, sorted, and which one backmux shell
- * opens with. */
+ * opens with: the one the config names (layout default NAME), while the
+ * slot still holds it or there is no slot. Why the check: the prefix then s
+ * writes the slot and leaves the name, which then no longer opens. */
 void mux_layouts_read(struct mux *m) {
-    char dir[BACKMUX_PATH_MAX];
+    char dir[BACKMUX_PATH_MAX], slot[BACKMUX_PATH_MAX], named[BACKMUX_PATH_MAX];
     m->nlay = 0;
     const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
     if (!home || backmux_settings_get(home, "layout", m->lay_default, sizeof(m->lay_default)) != 0) m->lay_default[0] = '\0';
+    if (m->lay_default[0] && slot_path(slot, sizeof(slot)) == 0 && backmux_path_exists(slot) &&
+        (layout_path(m->lay_default, named, sizeof(named)) != 0 || !backmux_same_owned_files(slot, named, MAX_LAYOUT_BYTES)))
+        m->lay_default[0] = '\0';
     if (layouts_dir(dir, sizeof(dir)) != 0) return;
     DIR *d = opendir(dir);
     struct dirent *e;

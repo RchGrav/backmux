@@ -139,6 +139,16 @@ int backmux_read_owned_file_capped(const char *path, size_t max, char **out, siz
     return 0;
 }
 
+bool backmux_same_owned_files(const char *a, const char *b, size_t max) {
+    char *x = NULL, *y = NULL;
+    size_t xn = 0, yn = 0;
+    bool same = backmux_read_owned_file_capped(a, max, &x, &xn) == 0 &&
+                backmux_read_owned_file_capped(b, max, &y, &yn) == 0 && xn == yn && !memcmp(x, y, xn);
+    free(x);
+    free(y);
+    return same;
+}
+
 int backmux_read_owned_file_no_symlink(const char *path, char **out) {
     int rc = backmux_read_owned_file_capped(path, MAX_RECORD_BYTES, out, NULL);
     if (rc != 0 && errno == EFBIG) errno = EINVAL; /* the record readers' old contract */

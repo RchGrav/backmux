@@ -354,7 +354,9 @@ layout again to update the recipe.
 The Record Manager (Ctrl-Space r, or Records on the bar) lists named
 layouts after the records. A layout's row also names the layout last
 loaded or saved and says whether panes have been added, removed or moved
-since. `backmux layout default <name>` copies one into the slot. Loading a
+since. `backmux layout default <name>` copies one into the slot; its row
+says "opens with backmux shell", and `backmux layout default` prints its
+name, until Ctrl-Space s saves a different screen into the slot. Loading a
 named layout detaches panes outside it and leaves their processes running.
 See `backmux help layout`.
 

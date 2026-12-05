@@ -78,6 +78,13 @@ test_layouts_save_load_default() {
   "$BACKMUX_TEST_BIN" wait sterm --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sterm --mouse 'click,3,5' || return 1
   wait_gone sterm 'Record Manager' || { echo "a press outside did not close the Record Manager" >&2; return 1; }
+  # the prefix then s saves this screen (myshell too) as what backmux shell
+  # opens with: work no longer does, and nothing says it does
+  "$BACKMUX_TEST_BIN" send sterm -k C-Space -k s || return 1
+  for i in $(seq 1 50); do grep -q myshell "$HOME/.config/backmux/slot" && break; sleep 0.1; done
+  ! "$BACKMUX_TEST_BIN" layout default >/dev/null || { echo "layout default still names work after s" >&2; return 1; }
+  out_has '^ *1 *3 .* No  *work$' "$BACKMUX_TEST_BIN" layout list || { echo "layout list still marks work the default after s" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  layout_row_shows sterm 'Saved layout   ' || { echo "work's row still says it opens with backmux shell after s" >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout rm work 2>/dev/null || return 1
   [ ! -e "$f" ] || return 1
   "$BACKMUX_TEST_BIN" end y1 y2 y3 extra myshell sterm >/dev/null 2>&1 || true
