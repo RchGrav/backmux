@@ -76,7 +76,7 @@ TH_TARGET ?=
 TH_CARGOFLAGS ?=
 TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
 TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
-TH_SRCS := $(wildcard crates/libth/src/*.rs) crates/libth/Cargo.toml Cargo.toml Cargo.lock
+TH_SRCS := $(wildcard crates/libth/src/*.rs crates/libth/src/rec/*.rs crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 # The linker drops what backmux never reaches. Why: the library carries all
 # of Rust's standard library; measured, a static backmux is 1.3 MB smaller
 # with this (10.1 MB, against 4.7 MB before the library). The static link
