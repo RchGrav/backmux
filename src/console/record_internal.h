@@ -45,6 +45,7 @@ struct backmux_recorder {
     struct th_rec *moves;   /* record_moves.c: the screen as terminal moves, in NAME.th5; NULL when it failed */
     int moves_rows, moves_cols;
     bool moves_alternate;
+    uint64_t moves_held_until_ns; /* a synchronized update is being drawn: nothing is recorded until it ends, or this time */
     uint64_t base_ns;       /* the wall clock when this run's recording began */
     uint64_t steady0_ns;    /* the steady clock at that moment */
     uint64_t last_ns;       /* the last time told to libth: its time never goes back */
@@ -68,6 +69,8 @@ void record_moves_cells(void *context, const struct backmux_screen_change *chang
 void record_moves_rows(struct backmux_recorder *r, int dest, int source, int count);
 void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
+/* A synchronized update (DEC mode 2026) begins or ends. */
+void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held);
 void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish);
 void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const char *buf, size_t len);
 

@@ -36,18 +36,14 @@ listener cannot impersonate the broker. The broker:
 
 ## Terminal history
 
-The recorder keeps its own time.
-Program output marks the interval it arrives in, and the broker records the screen as it is when that interval ends.
-Set `backmux config set recording-rate 16` to record 16 screens a second (one a beat) instead of the default 32 (two a beat).
-Changes within one interval are recorded as one change.
-A synchronized update (`CSI ? 2026 h` to `CSI ? 2026 l`) is recorded once the program ends it, or after one second.
-A resize is recorded when it happens.
+The broker records the screen as terminal moves, in the order the program makes them.
+The screen model reports each changed cell and each scroll as it happens, and the broker passes each one to libth.
+libth drops a write that changes nothing, and writes nothing while the screen is still.
+A synchronized update (`CSI ? 2026 h` to `CSI ? 2026 l`) is recorded as one change when the program ends it, or after one second.
 
-Set `backmux config set keyframe-seconds 4` to change the time between keyframes in new screen recordings.
-The setting accepts 1, 2, 4, 8, or 16 seconds and defaults to 16.
-After the interval, the next change to recorded screen state triggers a keyframe.
-A keyframe comes sooner when the changes recorded since the last one take 32 times the keyframe's size, which bounds how much a jump replays.
-A shorter interval makes a jump in playback faster, because the reader replays fewer beats from the preceding keyframe, and makes the recording larger.
+The screens are in `<id>.th5`, beside the archive `<id>.thst`, in libth's recording format 5.
+A beat is 62.5 ms. The file holds a keyframe every 15 seconds, and a chunk of 4 minutes is compressed once, when it closes.
+The format has no settings.
 Continuous playback carries the screen from one second to the next and does not depend on the interval.
 An HTML or archive export places its own keyframes about 16 seconds apart, and sooner by the same size rule, and compresses the beats between two keyframes together.
 A resize forces a keyframe on its recorded beat and starts a new interval on the same timeline.

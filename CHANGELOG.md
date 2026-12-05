@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- The broker records the screen as terminal moves, in the order the
+  program makes them (libth's recording format 5), in `<id>.th5` beside
+  the archive. It no longer copies and compares the whole screen on a
+  clock. Backmux no longer plays or exports screens recorded by 1.0.4 or
+  earlier; delete those recordings.
+- An HTML export plays in the page player from libth. The page holds each
+  four-minute chunk as the recording has it, so an export does not
+  compress again.
+- The `recording-rate` and `keyframe-seconds` settings are removed. The
+  format has one rate, 16 beats a second, and a keyframe every 15 seconds.
+
 ## 1.0.4
 
 - Recordings use version 4 of libth's archive format. Backmux no longer
