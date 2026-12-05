@@ -3,7 +3,7 @@
 #include "backmux/store.h"
 
 void backmux_unlink_log_artifacts(const char *log_path) {
-    static const char *const suffixes[] = {".log", ".screen", ".altscreen", ".msgs", ".thst", ".output", ".history"};
+    static const char *const suffixes[] = {".log", ".screen", ".altscreen", ".msgs", ".thst", ".th5", ".th5.tail", ".th5.closing", ".output", ".history"};
     size_t len = strlen(log_path);
     if (len < 5 || strcmp(log_path + len - 4, ".log")) return;
     char path[BACKMUX_PATH_MAX];
@@ -23,7 +23,8 @@ int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *by
         struct dirent *entry = readdir(dir);
         if (!entry) break;
         const char *name = entry->d_name;
-        if (strlen(name) != ID_HEX_LEN + 5 || strcmp(name + ID_HEX_LEN, ".thst")) continue;
+        /* The archive, and the screens beside it. */
+        if (strlen(name) <= ID_HEX_LEN || (strcmp(name + ID_HEX_LEN, ".thst") && strcmp(name + ID_HEX_LEN, ".th5"))) continue;
         char id[ID_STR_LEN];
         memcpy(id, name, ID_HEX_LEN);
         id[ID_HEX_LEN] = '\0';

@@ -18,12 +18,14 @@ static int read_at(void *ctx, uint64_t offset, void *data, size_t size) {
 int backmux_recording_open(struct backmux_recording *recording, const char *path) {
     *recording = (struct backmux_recording){.fd = -1};
     recording->reader = viewer_open_archive_file(path, &recording->fd);
+    if (recording->reader) backmux_moves_open(&recording->moves, path);
     return recording->reader ? 0 : -1;
 }
 
 void backmux_recording_close(struct backmux_recording *recording) {
     if (recording->reader) th_reader_close(recording->reader);
     if (recording->layout) th_state_destroy(recording->layout);
+    backmux_moves_close(&recording->moves);
     if (recording->fd >= 0) close(recording->fd);
     *recording = (struct backmux_recording){.fd = -1};
 }
@@ -38,7 +40,7 @@ int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_n
         if (th_layout_viewport(recording->reader, 0, 0, cols, rows, position.selected_time_ns, recording->layout) != TH_OK)
             return -1;
         state = recording->layout;
-    } else if (th_get_state(recording->reader, &state) != TH_OK) return -1;
+    } else if (!(state = backmux_moves_state(&recording->moves, position.selected_time_ns))) return -1;
     if (!backmux_recording_snapshot(state, out)) return -1;
     *cursor = (th_cursor){0};
     (void)th_state_get_cursor(state, out->modes.alt_screen, cursor);

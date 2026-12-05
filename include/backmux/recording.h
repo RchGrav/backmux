@@ -2,10 +2,24 @@
 #include "backmux/screen.h"
 #include "th.h"
 
+/* The screens of a recording: the terminal moves in NAME.th5, beside the
+ * archive NAME.thst (src/viewer/archive_moves.c). */
+struct backmux_moves {
+    struct th_play *play; /* NULL: the recording holds no screens */
+    th_state *state;      /* the screen of the last moment asked for */
+};
+void backmux_moves_open(struct backmux_moves *moves, const char *archive_path);
+void backmux_moves_close(struct backmux_moves *moves);
+/* Reads the file again: a recording still being made has grown. */
+void backmux_moves_refresh(struct backmux_moves *moves);
+/* The screen at a moment, or NULL. Good until the next call on `moves`. */
+const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_ns);
+
 struct backmux_recording {
     int fd;
     th_reader *reader;
     th_state *layout;
+    struct backmux_moves moves;
 };
 
 int backmux_recording_open(struct backmux_recording *recording, const char *path);
