@@ -154,7 +154,7 @@ static int window_of_digit(unsigned char c) {
  * becomes the active one. */
 static void go_to_window(struct mux *m, int w) {
     if (mux_window_count(m, w) == 0) {
-        mux_notice(m, "window %d is empty", mux_window_key(w));
+        mux_notice(m, "w%d is empty", mux_window_key(w));
         return;
     }
     mux_align(m, w);

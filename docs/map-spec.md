@@ -33,18 +33,20 @@ not confirmed: check them first.
 
 ## 2. Labels
 
-1. A pane's **label** names its home quad within its zone. A pane alone in
-   its window is labelled with the window's number: `2`. In a window with
-   more than one pane, the label adds the quad: `2A`, `2B`, `2C`, `2D`.
-2. The name bars, the Go to pane list (Ctrl-Space g), the Record Manager
-   and every command's `<target>` use labels. A label refers to the zone
-   on screen. Commands accept either case.
-3. The bare window number names a pane only when the window has one pane.
-   For a split window, `backmux` asks for the quad: "window 2 has more than
-   one pane: say 2A, 2B, 2C or 2D".
-4. A pane in another zone has no label on this screen. The Go to pane list
-   shows it as `zone 3 1A`, and the Record Manager shows `Zone 3`.
-5. Files that programs read store a quad as its zone, window and letter,
+1. A pane's **label** names its home quad: `w` and the window's number for
+   a pane alone in its window (`w2`), and the quad too in a window with
+   more than one pane (`w2A`, `w2B`, `w2C`, `w2D`). Why a letter first: a
+   label is never read as a number, a size or a PID.
+2. A label refers to the zone on screen. `z` and a zone's number after it
+   name another zone: `w2Cz3` is zone 3, window 2, quad C.
+3. The name bars, the Go to pane list (Ctrl-Space g), the Record Manager
+   and every command's `<target>` use labels. Commands accept either case.
+4. The window alone names a pane only when the window has one pane. For a
+   split window, `backmux` asks for the quad: "w2 has more than one pane:
+   say w2A, w2B, w2C or w2D".
+5. The Go to pane list and the Record Manager show a pane in another zone
+   with its zone: `w1Az3`.
+6. Files that programs read store a quad as its zone, window and letter,
    as in `32C`. These files are layout files and `chat/mux.<pid>`. For the
    quad (x, y):
 
@@ -180,7 +182,7 @@ can show parts of up to four windows, and each keeps its own shape.
    neighbour, Ctrl-Space `-` at its column neighbour, and Ctrl-Space `/` at
    its diagonal quad. From a pane at A, these give AB, AC and AD. The new
    pane becomes active, without a temporary zoom: a split is made to see
-   both panes. A split is refused when the quad is taken ("1B is taken").
+   both panes. A split is refused when the quad is taken ("w1B is taken").
    **(filled in)** It is also refused while Sort, Spread or Quadrants is
    on, because those views do not show the base's quads.
 5. **The pane limit.** A workspace holds at most 96 panes. A new pane past
@@ -372,19 +374,19 @@ pointer leaves it.
 Labels are in the zone on screen.
 
 **Scene 1. Terminals arriving.** From one shell at window 1, Ctrl-Space
-Enter eight times opens terminals at 2, 3, 4, 5, 6, 7, 8 and 9, each
-filling the screen. The ninth goes to 1D, beside the first shell. It is
+Enter eight times opens terminals at w2, w3, w4, w5, w6, w7, w8 and w9, each
+filling the screen. The ninth goes to w1D, beside the first shell. It is
 shown with a temporary zoom until the person moves on.
 
-**Scene 2. Splits.** One pane at 1. Ctrl-Space `|` opens 1B: the window is
-two columns, 1A and 1B. Ctrl-Space `-` from 1A opens 1C: with V, 1B takes
-1D and stays full height; with H, 1C takes 1D and spans the bottom.
+**Scene 2. Splits.** One pane at w1. Ctrl-Space `|` opens w1B: the window is
+two columns, w1A and w1B. Ctrl-Space `-` from w1A opens w1C: with V, w1B takes
+w1D and stays full height; with H, w1C takes w1D and spans the bottom.
 
-**Scene 3. Attaching into a split.** One pane at 1 runs a program. Ctrl-Space
-`|` opens a shell at 1B. Ctrl-Space r, then Enter on a running terminal
-puts it at 1B and ends the shell that was there.
+**Scene 3. Attaching into a split.** One pane at w1 runs a program. Ctrl-Space
+`|` opens a shell at w1B. Ctrl-Space r, then Enter on a running terminal
+puts it at w1B and ends the shell that was there.
 
-**Scene 4. The view across windows.** Panes at 1 and 2 (each alone in its
+**Scene 4. The view across windows.** Panes at w1 and w2 (each alone in its
 window). Alt-Right at the screen's right edge moves the view half a
 window: the right column of window 1 and the left column of window 2 share
 the screen. Each pane is fitted to its half.

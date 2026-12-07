@@ -132,23 +132,24 @@ static pid_t read_pane_list(const struct backmux_store *user_store, char **out) 
     return -1;
 }
 
-/* A label as the process at it, on the terminal showing panes, in the
- * zone on screen: "2C" (window 2, quad C; either case), or "2" for the
- * only pane of window 2. 0 and id/name set; 2 "2" names a window with more
- * than one pane; 1 the word is not a label, no terminal says, or no pane
- * is there. The list's lines are "32C ID
- * NAME" (zone, window, quad) and "viewport X Y", the view's top-left quad
- * (a zone is 6 quads across, three zones to a row). */
+/* A label (backmux_parse_label) as the process at it, on the terminal
+ * showing panes: "w2C" (window 2, quad C) or "w2" (the only pane of window
+ * 2), in the zone on screen or, with "z3" after it, in zone 3. 0 and
+ * id/name set; 2 "w2" names a window with more than one pane; 1 the word is
+ * not a label, no terminal says, or no pane is there. The list's lines are
+ * "32C ID NAME" (zone, window, quad) and "viewport X Y", the view's
+ * top-left quad (a zone is 6 quads across, three zones to a row). */
 int backmux_place_to_id(const struct backmux_store *user_store, const char *word, char *id, size_t idn, char *name, size_t nn) {
-    size_t n = word ? strlen(word) : 0;
-    if (n != 1 && n != 2) return 1;
-    char win = word[0], let = n == 2 ? (char)toupper((unsigned char)word[1]) : 0;
-    if (win < '1' || win > '9' || (n == 2 && (let < 'A' || let > 'D'))) return 1;
+    int given, w;
+    char let;
+    if (!backmux_parse_label(word, &given, &w, &let)) return 1;
+    char win = (char)('0' + w);
     char *list = NULL;
     if (read_pane_list(user_store, &list) < 0) return 1;
     int zone = 1, vx = 0, vy = 0, found = 0;
     const char *view = strstr(list, "viewport ");
     if (view && sscanf(view, "viewport %d %d", &vx, &vy) == 2 && vx >= 0 && vy >= 0) zone = (vy / 6) * 3 + vx / 6 + 1;
+    if (given) zone = given;
     for (char *line = zone >= 1 && zone <= 9 ? strtok(list, "\n") : NULL; line; line = strtok(NULL, "\n")) {
         char place[8], pid[ID_STR_LEN + 2], pname[ALIAS_MAX_LEN + 2];
         if (sscanf(line, "%7s " ID_SCAN " %64s", place, pid, pname) != 3 || strlen(place) != 3) continue;
@@ -245,7 +246,7 @@ int backmux_cmd_swap_action(const struct backmux_invocation *inv,
     if (argc == 1) {
         const char *comma = strchr(argv[0], ',');
         if (!comma || comma == argv[0] || !comma[1] || (size_t)(comma - argv[0]) >= sizeof(a)) {
-            fprintf(stderr, "usage: backmux swap TARGET,TARGET | TARGET TARGET   (places like 2C, process names or IDs)\n");
+            fprintf(stderr, "usage: backmux swap TARGET,TARGET | TARGET TARGET   (labels like w2C, process names or IDs)\n");
             return BACKMUX_EXIT_USAGE;
         }
         snprintf(a, sizeof(a), "%.*s", (int)(comma - argv[0]), argv[0]);

@@ -125,7 +125,7 @@ void mux_split(struct mux *m, int dx, int dy) {
     }
     int to = (s / MUX_MAP ^ dy) * MUX_MAP + (s % MUX_MAP ^ dx);
     if (m->base[to]) {
-        char at[4];
+        char at[BACKMUX_LABEL_MAX];
         mux_quad_label(to, at);
         mux_notice(m, "%s is taken", at);
         return;

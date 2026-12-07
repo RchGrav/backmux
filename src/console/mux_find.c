@@ -1,8 +1,8 @@
 /* console/mux_find.c - a pane, or a place, by the word for it.
  *
  * One rule wherever a pane is named on this terminal (backmux swap, the
- * layouts' requests): a label of the zone in view ("2C", or "2" for a
- * window's only pane), a process name, or a process id, each by the
+ * layouts' requests): a label ("w2C", "w2" for a window's only pane,
+ * "w2Cz3" in zone 3), a process name, or a process id, each by the
  * shortest prefix that is unique. An exact
  * name or id wins outright; anything that could mean two things is refused,
  * naming both. Why: a person, a script and an agent can all name a pane the
@@ -28,9 +28,12 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
             return p;
         }
     }
-    int place = mux_parse_position(m, word);
-    if (place < 0 && strlen(word) == 1 && word[0] >= '1' && word[0] <= '9') {
-        snprintf(msg, sizeof(msg), "window %c has more than one pane: say %cA, %cB, %cC or %cD", word[0], word[0], word[0], word[0], word[0]);
+    int place = mux_parse_position(m, word), zone, win;
+    char quad;
+    if (place < 0 && backmux_parse_label(word, &zone, &win, &quad) && !quad) {
+        char q[5][BACKMUX_LABEL_MAX];
+        for (int i = 0; i < 5; i++) backmux_format_label(q[i], sizeof(q[i]), zone, win, i ? "ABCD"[i - 1] : 0);
+        snprintf(msg, sizeof(msg), "%s has more than one pane: say %s, %s, %s or %s", q[0], q[1], q[2], q[3], q[4]);
         *why = msg;
         return NULL;
     }
@@ -47,7 +50,7 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
         hit_slot = i;
     }
     if (place >= 0 && hits > 0) {
-        char at[4];
+        char at[BACKMUX_LABEL_MAX];
         mux_quad_label(place, at);
         snprintf(msg, sizeof(msg), "'%s' is both quad %s and %s: give more of the name", word, at, first);
         *why = msg;

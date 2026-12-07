@@ -148,7 +148,7 @@ test_layout_retains_and_matches_terminal_configurations() {
   "$BACKMUX_TEST_BIN" wait original --match '$' --timeout 5000 >/dev/null || return 1
   start_term term anchor 120 30 || return 1
   add_pane term mark-linked Enter && add_pane term --norc Enter || return 1
-  arrange_panes term original 1B linked 1C || return 1
+  arrange_panes term original w1B linked w1C || return 1
   "$BACKMUX_TEST_BIN" layout save kept >/dev/null || return 1
   grep -qx "session 11C $linked linked" "$layout" || return 1
   python3 - "$layout" "$a" "$original" <<'PYTEST' || return 1
@@ -166,7 +166,7 @@ PYTEST
 
   loaded=$("$BACKMUX_TEST_BIN" layout load kept) || return 1
   [[ "$loaded" == *'New 1, cleared 0, failed 0'* ]] || { echo "$loaded" >&2; return 1; }
-  read -r first first_name < <("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.Name}}' 1B) || return 1
+  read -r first first_name < <("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.Name}}' w1B) || return 1
   [ "$first" != "$original" ] && [ "$first_name" != original ] || return 1
   path=$(record_path "$first") || return 1
   ts_until "$path" "$a" idle "" || return 1
@@ -174,9 +174,9 @@ PYTEST
   ts_until "$path" "$b" idle "" || return 1
 
   "$BACKMUX_TEST_BIN" layout load kept >/dev/null || return 1
-  read -r second second_name < <("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.Name}}' 1B) || return 1
+  read -r second second_name < <("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.Name}}' w1B) || return 1
   [ "$second" != "$first" ] && [ "$second_name" != "$first_name" ] || return 1
-  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' 1C)" = "$linked" ] || return 1
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' w1C)" = "$linked" ] || return 1
   ts_until "$(record_path "$second")" "$a" idle "" || return 1
   cmp "$TEST_ROOT/layout.initial" "$layout" || return 1
 
@@ -420,9 +420,9 @@ test_zoom_navigation_and_putty_keys() {
   start_term zmterm zm1 120 24 || return 1
   add_pane zmterm mark-zm2 Enter || return 1
   add_pane zmterm mark-zm3 Enter || return 1
-  "$BACKMUX_TEST_BIN" swap zm1 1A >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" swap zm2 1B >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" swap zm3 2A >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" swap zm1 w1A >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" swap zm2 w1B >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" swap zm3 w2A >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 1 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || return 1

@@ -88,14 +88,14 @@ int mux_parse_address(const char *w) {
     return mux_rank_slot(zone * 36 + win * 4 + let);
 }
 
-/* "1B": window 1, quad B, in its zone. */
-void mux_quad_label(int s, char out[4]) {
+/* "w1B": window 1, quad B, in its zone. */
+void mux_quad_label(int s, char out[BACKMUX_LABEL_MAX]) {
     if (s < 0 || s >= MUX_SLOTS) {
-        snprintf(out, 4, "?");
+        snprintf(out, BACKMUX_LABEL_MAX, "?");
         return;
     }
     int r = mux_slot_rank(s);
-    out[0] = (char)('1' + (r % 36) / 4), out[1] = "ABCD"[r % 4], out[2] = '\0';
+    backmux_format_label(out, BACKMUX_LABEL_MAX, 0, 1 + (r % 36) / 4, "ABCD"[r % 4]);
 }
 
 int mux_base_slot(const struct mux *m, const struct pane *p) {
@@ -111,39 +111,41 @@ int mux_shown_slot(const struct mux *m, const struct pane *p) {
 }
 
 /* A pane's label, from its home in the base (the same in every view): its
- * window's number when it is the window's only pane ("1"), else the window
- * and its quad ("1A"). */
-void mux_position_label(const struct mux *m, const struct pane *p, char out[4]) {
+ * window when it is the window's only pane ("w1"), else the window and its
+ * quad ("w1A"); with the zone after it ("w1Az3") when zone_too is set and
+ * the pane is in another zone than the one in view. */
+static void label_of(const struct mux *m, const struct pane *p, bool zone_too, char *out, size_t n) {
     int s = mux_base_slot(m, p);
-    mux_quad_label(s, out);
-    if (s >= 0 && mux_window_residents(m->base, mux_slot_window(s)) == 1) out[1] = '\0';
-}
-
-/* The label, with the zone first when the pane is not in the zone in view
- * ("zone 3 1A"): for the lists that show every pane. */
-void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n) {
-    char at[4];
-    int s = mux_base_slot(m, p);
-    mux_position_label(m, p, at);
-    int zone = s >= 0 ? mux_slot_rank(s) / 36 : -1;
-    if (zone < 0 || zone == mux_view_zone(m)) snprintf(out, n, "%s", at);
-    else snprintf(out, n, "zone %d %s", zone + 1, at);
-}
-
-/* A label of the zone in view as a place: "2C" (either case) is window 2,
- * quad C; "2" is the home of window 2's only pane, or 2A when the window is
- * empty. -1 when the word is not one, or "2" names a window with more than
- * one pane. */
-int mux_parse_position(const struct mux *m, const char *w) {
-    size_t n = w ? strlen(w) : 0;
-    if (n != 1 && n != 2) return -1;
-    int win = w[0] - '1';
-    if (win < 0 || win > 8) return -1;
-    int first = mux_view_zone(m) * 36 + win * 4;
-    if (n == 2) {
-        int let = toupper((unsigned char)w[1]) - 'A';
-        return let < 0 || let > 3 ? -1 : mux_rank_slot(first + let);
+    if (s < 0) {
+        snprintf(out, n, "?");
+        return;
     }
+    int r = mux_slot_rank(s), zone = r / 36;
+    bool alone = mux_window_residents(m->base, mux_slot_window(s)) == 1;
+    backmux_format_label(out, n, zone_too && zone != mux_view_zone(m) ? zone + 1 : 0, 1 + (r % 36) / 4,
+                         alone ? 0 : "ABCD"[r % 4]);
+}
+
+void mux_position_label(const struct mux *m, const struct pane *p, char out[BACKMUX_LABEL_MAX]) {
+    label_of(m, p, false, out, BACKMUX_LABEL_MAX);
+}
+
+/* The label, with its zone when the pane is not in the zone in view: for
+ * the lists that show every pane. */
+void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n) {
+    label_of(m, p, true, out, n);
+}
+
+/* A label as a place (backmux_parse_label): "w2C" is window 2, quad C, of
+ * the zone in view, "w2Cz3" of zone 3; "w2" is the home of window 2's only
+ * pane, or quad A when the window is empty. -1 when the word is not one,
+ * or "w2" names a window with more than one pane. */
+int mux_parse_position(const struct mux *m, const char *w) {
+    int zone, win;
+    char quad;
+    if (!backmux_parse_label(w, &zone, &win, &quad)) return -1;
+    int first = (zone ? zone - 1 : mux_view_zone(m)) * 36 + (win - 1) * 4;
+    if (quad) return mux_rank_slot(first + (quad - 'A'));
     int at = mux_rank_slot(first), count = 0;
     for (int q = 0; q < 4; q++)
         if (m->base[mux_rank_slot(first + q)]) at = mux_rank_slot(first + q), count++;

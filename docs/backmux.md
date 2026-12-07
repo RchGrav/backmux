@@ -72,9 +72,9 @@ again. A press outside it also closes it, except while its edit form is
 open or a layout name is being typed. It shows a grid with a row for each process record, and
 for each log or recording with no process record: running processes first,
 then ended ones. In the workspace, named layouts follow, each with the state
-`Layout`. The columns are the name, the command, the state (`Pane 1A` when
-a pane in the zone on screen shows the process, `Zone 3` when a pane in
-another zone shows it, `Running`, `Ended`, or `No record`), and four cells.
+`Layout`. The columns are the name, the command, the state (`Pane w1A`
+when a pane shows the process, by its label, `Pane w1Az3` for a pane in
+zone 3, `Running`, `Ended`, or `No record`), and four cells.
 The command is what the process runs now, read again about once a second:
 for a terminal, the foreground workload when a hosting shell runs one,
 otherwise the terminal's program (an idle shell shows as `bash`, for
@@ -273,11 +273,12 @@ at a time, and no pane reaches into another zone. Why separate zones:
 overlapping zones gave no use in practice and made positions hard to
 follow.
 
-**Labels.** A pane's label is its window's number when it is alone in its
-window (`2`), and the window and quad otherwise (`2C`). Labels refer to the
-zone on screen. The name bars show them, and every command takes them as
-targets. Why labels that start with a digit: an ID starts with a letter, so
-a label can never be mistaken for one. Layout files and `chat/mux.<pid>`,
+**Labels.** A pane's label is `w` and its window's number when it is alone
+in its window (`w2`), and the window and quad otherwise (`w2C`). Labels
+refer to the zone on screen; `z` and a zone's number after a label name
+another zone (`w2Cz3`). The name bars show them, and every command takes
+them as targets. Why `w` first: a label is never read as a number, a size
+or a PID, and `w` is not a hex digit, so a label is never an ID. Layout files and `chat/mux.<pid>`,
 which programs read, store a quad as zone, window and quad: `32C`.
 
 **Homes.** Each pane has one home quad, and the panes of a window cover all
@@ -439,7 +440,7 @@ named layout detaches panes outside it and leaves their processes running.
 See `backmux help layout`.
 
 **One way to name a pane.** Every command takes a label as a target
-(`backmux msg 2c "..."`, `backmux peek 1B`, `backmux peek 2`), read from the terminal it runs
+(`backmux msg w2c "..."`, `backmux peek w1B`, `backmux peek w2`), read from the terminal it runs
 in or the only one showing panes, as well as a process name or id by the
 shortest prefix that is unique (`backmux help targets`); `backmux swap` and
 the compositor's requests resolve the same way. An exact name or id wins; anything that could mean
@@ -453,7 +454,7 @@ have compositors; see `backmux help swap`.
 
 With Info on (Ctrl-Space i, or Info on the bar), each pane has a name bar on
 the line above it: the window's `[|]` or `[-]` (on the window's first pane
-on screen, when a click on it changes the screen), its label in the base (`1A`, or `1` when it is alone in its
+on screen, when a click on it changes the screen), its label in the base (`w1A`, or `w1` when it is alone in its
 window - the same in every view) and state (LOCKED, ZOOM, the active mode)
 at the left, its name in a box in the middle, and at the right what it runs,
 with its CPU and memory (its terminal's foreground job: a harness started

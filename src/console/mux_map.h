@@ -36,11 +36,11 @@ int mux_slot_window(int s);                 /* the window (zone * 9 + window) a 
 int mux_window_residents(struct pane *const *g, int w); /* panes whose home is in window w */
 void mux_place_address(int s, char out[4]); /* "32C": zone, window, quad; layout files and chat/mux.<pid> */
 int mux_parse_address(const char *w);       /* "32C" as a place, -1 if not one */
-void mux_quad_label(int s, char out[4]);    /* "1B": a quad of the zone, by window and letter */
+void mux_quad_label(int s, char out[BACKMUX_LABEL_MAX]); /* "w1B": a quad of its zone, by window and letter */
 int mux_window_count(const struct mux *m, int w);
 int mux_base_slot(const struct mux *m, const struct pane *p);
 int mux_shown_slot(const struct mux *m, const struct pane *p);
-void mux_position_label(const struct mux *m, const struct pane *p, char out[4]);
+void mux_position_label(const struct mux *m, const struct pane *p, char out[BACKMUX_LABEL_MAX]);
 void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n);
 int mux_parse_position(const struct mux *m, const char *w);
 int mux_new_place(const struct mux *m, int zone);

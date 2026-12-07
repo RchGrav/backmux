@@ -22,6 +22,37 @@ bool backmux_record_json_filename_id(const char *name, char *id, size_t n) {
     return backmux_valid_id(id);
 }
 
+/* A pane's label (docs/map-spec.md, section 2): "w2" is window 2, "w2C"
+ * window 2's quad C, and either with "z3" after it is in zone 3. Either
+ * case is read. *zone is 0 when no zone is given (the zone on screen) and
+ * *quad 0 when no quad is. Why a letter first: a label is never read as a
+ * number, a size or a PID. */
+bool backmux_parse_label(const char *word, int *zone, int *win, char *quad) {
+    if (!word || (word[0] != 'w' && word[0] != 'W') || word[1] < '1' || word[1] > '9') return false;
+    size_t i = 2;
+    char q = 0;
+    int z = 0;
+    if (word[i] && strchr("ABCDabcd", word[i])) q = (char)toupper((unsigned char)word[i++]);
+    if (word[i] == 'z' || word[i] == 'Z') {
+        if (word[i + 1] < '1' || word[i + 1] > '9') return false;
+        z = word[i + 1] - '0';
+        i += 2;
+    }
+    if (word[i]) return false;
+    *zone = z;
+    *win = word[1] - '0';
+    *quad = q;
+    return true;
+}
+
+/* The label as people see it: "w2", "w2C", "w2Cz3" (zone 0: none). */
+void backmux_format_label(char *out, size_t n, int zone, int win, char quad) {
+    char z[12] = "";
+    if (zone > 0) snprintf(z, sizeof(z), "z%d", zone);
+    if (quad) snprintf(out, n, "w%d%c%s", win, quad, z);
+    else snprintf(out, n, "w%d%s", win, z);
+}
+
 bool backmux_valid_id_prefix(const char *id) {
     if (!id) return false;
     size_t len = strlen(id);

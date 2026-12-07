@@ -75,17 +75,15 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
     return out;
 }
 
-/* Where the pane that shows this process here is: "Pane 1A" in the zone
- * in view (its label), "Zone 3" in another; "" when no pane shows it. */
+/* Where the pane that shows this process here is, by its label: "Pane w1A"
+ * in the zone in view, "Pane w1Az3" in zone 3; "" when no pane shows it. */
 static void pane_place(const struct mux *m, const char *id, char out[16]) {
     out[0] = '\0';
     for (int s = 0; s < MUX_SLOTS; s++) {
         if (!m->base[s] || !id[0] || strcmp(m->base[s]->id, id)) continue;
-        char at[4];
-        mux_position_label(m, m->base[s], at);
-        int zone = mux_slot_rank(s) / 36;
-        if (zone == mux_view_zone(m)) snprintf(out, 16, "Pane %s", at);
-        else snprintf(out, 16, "Zone %d", zone + 1);
+        char at[BACKMUX_LABEL_MAX];
+        mux_pane_where(m, m->base[s], at, sizeof(at));
+        snprintf(out, 16, "Pane %s", at);
     }
 }
 

@@ -182,13 +182,13 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     /* left: its window's [|] (V) or [-] (H) when Info is on, it is the
      * window's first pane on screen, and a click on it changes the screen
      * (mux_window_hv_matters), then its label
-     * ("1", or "1A" in a window with more than one pane - the same in every
+     * ("w1", or "w1A" in a window with more than one pane - the same in every
      * view, the label swap and every command take), then what is true of it
      * now, then a notice. The [|] or [-] gives way to a notice that would
      * not fit beside it, for the seconds the notice shows: a notice cut
      * short says nothing. */
     int lx = col + 1, lend = bx - 1;
-    char at[4], chip[8], flags[4][40];
+    char at[BACKMUX_LABEL_MAX], chip[BACKMUX_LABEL_MAX + 2], flags[4][40];
     int nf = 0;
     mux_position_label(m, p, at);
     snprintf(chip, sizeof(chip), " %s ", at);

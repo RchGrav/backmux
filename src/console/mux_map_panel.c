@@ -197,7 +197,7 @@ void mux_windows_panel_draw(struct mux *m) {
 /* Window w (0-8) of the zone in view on screen, its first pane active. */
 static void show_window(struct mux *m, int w) {
     if (mux_window_count(m, w) == 0) {
-        mux_notice(m, "window %d is empty", mux_window_key(w));
+        mux_notice(m, "w%d is empty", mux_window_key(w));
         return;
     }
     mux_align(m, w);

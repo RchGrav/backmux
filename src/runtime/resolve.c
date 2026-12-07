@@ -373,8 +373,8 @@ static int resolve_name_or_id(const struct backmux_invocation *inv,
     return report_missing ? backmux_report_not_found(token) : 5;
 }
 
-/* A word as a target: a pane's label on the terminal showing panes ("2C"
- * or "2", as its name bars show it), or a process name or id
+/* A word as a target: a pane's label on the terminal showing panes ("w2C"
+ * or "w2", as its name bars show it, "w2Cz3" in zone 3), or a process name or id
  * (resolve_name_or_id). A label that is also a name or the start of an id
  * is refused, not guessed. Why labels: every verb takes the words a person
  * sees on the screen. */
@@ -391,11 +391,16 @@ static int resolve_word(const struct backmux_invocation *inv,
     int label = backmux_parse_id_token(token, &atom) == ID_TOKEN_PLAIN
                     ? backmux_place_to_id(current_user_store, atom, place_id, sizeof(place_id), place_name, sizeof(place_name))
                     : 1;
-    if (label == 2) { /* "2" for a split window: a process of that name, else say which labels there are */
+    int zone = 0, win = 0;
+    char quad = 0;
+    if (label != 1) (void)backmux_parse_label(atom, &zone, &win, &quad);
+    if (label == 2) { /* "w2" for a split window: a process of that name, else say which labels there are */
         int rc = resolve_name_or_id(inv, current_user_store, system_store, command, token, false, targets_out, count_out);
-        if (rc == 5 && report_missing)
-            fprintf(stderr, "backmux: error: window %c has more than one pane: say %cA, %cB, %cC or %cD\n", atom[0], atom[0],
-                    atom[0], atom[0], atom[0]);
+        if (rc == 5 && report_missing) {
+            char q[5][BACKMUX_LABEL_MAX];
+            for (int i = 0; i < 5; i++) backmux_format_label(q[i], sizeof(q[i]), zone, win, i ? "ABCD"[i - 1] : 0);
+            fprintf(stderr, "backmux: error: %s has more than one pane: say %s, %s, %s or %s\n", q[0], q[1], q[2], q[3], q[4]);
+        }
         return rc;
     }
     if (label == 0 && backmux_resolve_record_id(current_user_store->record_dir, place_id, resolved, sizeof(resolved)) == 0) {
@@ -405,10 +410,10 @@ static int resolve_word(const struct backmux_invocation *inv,
         free(other);
         if (orc != 5) {
             if (report_missing) {
-                char label[3] = "";
-                for (size_t i = 0; i < 2 && atom[i]; i++) label[i] = (char)toupper((unsigned char)atom[i]);
+                char shown[BACKMUX_LABEL_MAX];
+                backmux_format_label(shown, sizeof(shown), zone, win, quad);
                 fprintf(stderr, "backmux: error: '%s' is both pane %s (%s) and a process name or id: give more of it\n",
-                        token, label, place_name);
+                        token, shown, place_name);
             }
             return 6;
         }

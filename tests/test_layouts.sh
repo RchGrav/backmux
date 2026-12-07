@@ -31,7 +31,7 @@ test_layouts_save_load_default() {
   start_term term y1 120 30 || return 1
   add_pane term mark-y2 Enter || return 1
   add_pane term mark-y3 Enter || return 1
-  arrange_panes term y2 1B y3 1C || return 1
+  arrange_panes term y2 w1B y3 w1C || return 1
   "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
   f="$HOME/.config/backmux/layouts/work"
   grep -Eq '^session 11A [0-9a-f]{12} y1$' "$f" || { echo "the layout does not hold y1 at 1A" >&2; cat "$f" >&2; return 1; }

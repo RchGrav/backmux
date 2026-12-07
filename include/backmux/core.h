@@ -37,6 +37,9 @@ bool backmux_term_size_valid(long cols, long rows);
 /* validate */
 bool backmux_valid_id(const char *id);
 bool backmux_valid_id_prefix(const char *id);
+bool backmux_parse_label(const char *word, int *zone, int *win, char *quad);
+void backmux_format_label(char *out, size_t n, int zone, int win, char quad);
+#define BACKMUX_LABEL_MAX 8 /* "w9Dz9" and its end */
 bool backmux_valid_alias(const char *alias);
 bool backmux_friendly_name(const char *word, char *out, size_t n);
 void backmux_friendly_display(const char *name, char *out, size_t n);

@@ -22,7 +22,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 ╭ Record Manager ─────────────────────────────────────────────────────────────────────────────────╮
 │ Filter: _                                                                                       │
 │     Name           Command           State      Launch Recipe  Logs  Recordings  Keep Running   │
-│   ■ tawny_sapper   bash              Pane 1A         [X]        [ ]     [ ]          [ ]        │
+│   ■ tawny_sapper   bash              Pane w1A        [X]        [ ]     [ ]          [ ]        │
 │ ▸ ■ codex          codex             Running         [X]        [ ]    ‹[X]›         [ ]        │
 │   □ square_surge   npm test          Ended           [ ]        [X]     [ ]           —         │
 │   □ ready_fjord                      No record        —         [X]     [X]           —         │
@@ -51,8 +51,8 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    The selected row's full launch command stays on the line under the grid.
    Command is display only: Left and Right do not stop on it.
    **(filled in)**
-3. **State** is one of: `Pane 1A` (shown in this workspace, by its label;
-   `Zone 3` for a pane in another zone), `Running`,
+3. **State** is one of: `Pane w1A` (shown in this workspace, by its label;
+   `Pane w1Az3` for a pane in zone 3), `Running`,
    `Ended`, `Lost`, `No record` (only a log or recording is left), or
    `Layout`.
 4. A cell shows `[X]` (kept), `[ ]` (not kept), or `—` (the item does not
@@ -119,7 +119,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 ## 6. Launching
 
 1. Enter on a row:
-   - `Pane 1A` or `Zone 3`, on the active pane: selects it and closes the
+   - `Pane w1A`, on the active pane: selects it and closes the
      Record Manager. On another pane: moves that pane to the active pane's
      place (the hint reads "Move here"). What happens to the pane that
      was there is in [map-spec.md](map-spec.md), section 8. With no pane

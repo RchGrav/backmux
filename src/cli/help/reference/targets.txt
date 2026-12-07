@@ -8,13 +8,14 @@ target = label, Backmux ID, ID prefix, process name, or unique
          name prefix
 
 A label is where a pane's home is on the terminal showing panes, as its
-name bar shows it, in the zone on screen: the window and the quad (2C),
-either case, or the window alone (2) for a pane alone in its window. It
-names the process there, for every command (backmux msg 2c "...", backmux
-peek 2). The window alone for a window with more than one pane is refused,
-and the error names the labels to use. A label is read from the terminal
-you run the command in, or the only one showing panes; a label that is
-also a process name is refused (exit 6) rather than guessed. With no
+name bar shows it: w and the window, with the quad (w2C), either case, or
+the window alone (w2) for a pane alone in its window. A label names the
+zone on screen; z and a zone's number after it name another zone (w2Cz3).
+It names the process there, for every command (backmux msg w2c "...",
+backmux peek w2). The window alone for a window with more than one pane is
+refused, and the error names the labels to use. A label is read from the
+terminal you run the command in, or the only one showing panes; a label
+that is also a process name is refused (exit 6) rather than guessed. With no
 terminal showing panes, the word is an ordinary target.
 
 The Backmux ID is a 12-character hexadecimal identifier, distinct

@@ -92,8 +92,8 @@ test_splits_open_beside_and_refuse_a_taken_quad() {
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   [ -n "$(slot_name 11D)" ] || { echo "- from 1B did not open 1D: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k '|' || return 1 # from 1D: 1C is taken
-  "$BACKMUX_TEST_BIN" wait term --match '1C is taken' --timeout 5000 >/dev/null || { echo "a split onto a taken quad did not say so" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k '|' || return 1 # from w1D: w1C is taken
+  "$BACKMUX_TEST_BIN" wait term --match 'w1C is taken' --timeout 5000 >/dev/null || { echo "a split onto a taken quad did not say so" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$(mux_slots | wc -w)" -eq 4 ] || { echo "a refused split opened a terminal: $(mux_slots)" >&2; return 1; }
   names=$(mux_slots | tr ' ' '\n' | sed -n 's/^11[BCD]://p' | tr '\n' ' ')
   # shellcheck disable=SC2086
@@ -298,14 +298,14 @@ test_map_zone_fills_before_the_next() {
   s=$(mux_slots)
   w=$(printf '%s' "$s" | tr ' ' '\n' | cut -d: -f1 | tr '\n' ' ')
   [ "$w" = "11A 11D 12A 13A 14A 15A 16A 17A 18A 19A " ] || { echo "ten terminals did not fill the empty windows first: $w" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '^─ .[|-]. ─ 1D ─ ZOOM ' --timeout 5000 >/dev/null || { echo "the terminal in quad 1D is not zoomed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^─ .[|-]. ─ w1D ─ ZOOM ' --timeout 5000 >/dev/null || { echo "the terminal in quad 1D is not zoomed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Left || return 1
   wait_gone term ' ZOOM ' || { echo "selecting another pane did not end the temporary zoom" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'Z1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^─ .[|-]. ─ 1A ─ ZOOM ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^─ .[|-]. ─ w1A ─ ZOOM ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^─ .[|-]. ─ 1D ─ ZOOM ' --timeout 5000 >/dev/null || { echo "Ctrl-Space z's zoom did not stay on" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^─ .[|-]. ─ w1D ─ ZOOM ' --timeout 5000 >/dev/null || { echo "Ctrl-Space z's zoom did not stay on" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   names=$(printf '%s' "$s" | tr ' ' '\n' | sed -n 's/^[0-9][0-9][A-D]://p' | tr '\n' ' ')
   # kill, not end: a shell ignores SIGTERM, and end waits 5 s on each of the ten
   # shellcheck disable=SC2086
@@ -324,13 +324,13 @@ test_bar_direction_button() {
   add_pane term mark-v2 / || return 1
   [ "$(mux_slots)" = "11A:v1 11D:v2 " ] || { echo "the diagonal split is not at 1D: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match '│' --timeout 5000 >/dev/null || { echo "under V two diagonal panes are not side by side" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^─ \[|\] ─ 1A ─.*┤ v1 ├' "$BACKMUX_TEST_BIN" peek term || { echo "v1's name bar does not show [|]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '^─ \[|\] ─ w1A ─.*┤ v1 ├' "$BACKMUX_TEST_BIN" peek term || { echo "v1's name bar does not show [|]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek term | tail -1 | grep -q ' [VH] '; then echo "the bar still has an H/V button" >&2; return 1; fi
   wait_mouse term || return 1
   read -r c r < <(screen_pos term '[|]') || { echo "no [|]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   wait_gone term '│' || { echo "H did not put one pane above the other" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^─ \[-\] ─ 1A ─' "$BACKMUX_TEST_BIN" peek term || { echo "the marker does not read [-]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '^─ \[-\] ─ w1A ─' "$BACKMUX_TEST_BIN" peek term || { echo "the marker does not read [-]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   check_quadrants_and_recording_size || return 1
   "$BACKMUX_TEST_BIN" end v1 v2 term >/dev/null 2>&1 || true
 }

@@ -89,7 +89,7 @@ void mux_draw_bar(struct mux *m) {
     /* the selected pane's address and name, while the name bars are off
      * (with Info on each pane says its own) */
     if (!mux_info_on(m) && m->active) {
-        char at[4];
+        char at[BACKMUX_LABEL_MAX];
         mux_position_label(m, m->active, at);
         b = ITEM(1, 3, &ST_WIN_CUR, BA_NONE, 0);
         snprintf(b->full, sizeof(b->full), " %s %.24s ", at, m->active->name);
@@ -98,7 +98,7 @@ void mux_draw_bar(struct mux *m) {
     for (int w = 0; w < MUX_MAX_WINDOWS && n < MUX_BAR_ITEMS - 10; w++) {
         if (mux_window_count(m, w) == 0 && !in_view[w]) continue;
         b = ITEM(1, in_view[w] ? 8 : 5, in_view[w] ? &ST_WIN_CUR : &ST_WIN, BA_WINDOW, w);
-        snprintf(b->full, sizeof(b->full), " %d ", mux_window_key(w));
+        snprintf(b->full, sizeof(b->full), " w%d ", mux_window_key(w));
     }
     /* the Record Manager: highlighted while it is open */
     b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);

@@ -35,7 +35,7 @@ RETAIN PROCESSES
   backmux delete <target>                 Remove an ended record, even saved
   backmux manager                         Browse process records and recordings
 
-<target> is a process name, its ID, or its label on screen (2C): help targets.
+<target> is a process name, its ID, or its label on screen (w2C): help targets.
 
 TERMINAL CONTROLS  (press Ctrl-Space, release it, then the key)
   Ctrl-Space ]                            Detach; the process keeps running
