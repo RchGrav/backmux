@@ -38,6 +38,17 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
+
+/* The name of the user's store folder (~/.local/state/NAME) and settings
+ * folder (~/.config/NAME). A second build installed beside the first gets
+ * its own, so the two never share terminals, records, recordings, or
+ * layouts:
+ *   make EXTRA_CPPFLAGS='-DBACKMUX_DIR_NAME=\"backmux5\"'
+ * after touching src/store/layout.c and src/store/settings.c, the two files
+ * that use it. */
+#ifndef BACKMUX_DIR_NAME
+#define BACKMUX_DIR_NAME "backmux"
+#endif
 #include <unistd.h>
 
 /* A Backmux ID: the first 12 hex digits of a SHA-256 of the launch

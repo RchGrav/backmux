@@ -37,8 +37,11 @@ User-local layout, directly under the base:
   nothing asked for, so that any moment of the terminal can be played back.
   It is libth's archive ([libth's SPEC.md](https://github.com/RchGrav/libth/blob/main/SPEC.md),
   `crates/libth/SPEC.md` in a checkout):
-  the screen as it changed, recorded at most 32 times a second (16 with
-  `backmux config set recording-rate 16`). A relaunch of the process goes
+  which moments are a screen and which are lines of text, and the lines.
+  The screens are beside it in `<id>.th5` (mode 0600): terminal moves in
+  the order the program made them, in libth's recording format 5. While
+  a terminal runs, `<id>.th5.tail` and `<id>.th5.closing` hold the part
+  not yet compressed. A relaunch of the process goes
   on in the same file as its next run. It is removed with the process, as
   the log is. A program on pipes and a server have none: their text log is
   their record;

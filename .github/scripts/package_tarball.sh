@@ -41,7 +41,7 @@ cp third_party/libvterm/LICENSE "$licenses/libvterm.txt"
 cp third_party/noto-emoji/OFL.txt "$licenses/noto-emoji.txt"
 cp third_party/unifont/OFL.txt "$licenses/unifont.txt"
 cp third_party/rust-libc/LICENSE-MIT "$licenses/rust-libc.txt"
-cp third_party/ruzstd/LICENSE "$licenses/ruzstd.txt"
+cp crates/libth/third_party/fzstd/LICENSE "$licenses/fzstd.txt"
 cp third_party/zstd/LICENSE* "$licenses/zstd/"
 if [[ "$target" == *-musl-static ]]; then
   cp third_party/musl/COPYRIGHT "$licenses/musl.txt"

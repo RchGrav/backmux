@@ -34,8 +34,6 @@ jobs:
         with:
           fetch-depth: 0
           submodules: true
-      - name: Install the Rust WebAssembly target
-        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Build static and dynamic
@@ -58,8 +56,6 @@ jobs:
         with:
           fetch-depth: 0
           submodules: true
-      - name: Install the Rust WebAssembly target
-        run: rustup target add wasm32-unknown-unknown
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
       - name: Run root-sensitive suite from a non-root sudoer
@@ -148,8 +144,6 @@ jobs:
           fetch-depth: 0
           submodules: true
 
-      - name: Install the Rust WebAssembly target
-        run: rustup target add wasm32-unknown-unknown
       - name: Validate runner architecture
         run: test "$(uname -m)" = "${{ matrix.uname_m }}"
 

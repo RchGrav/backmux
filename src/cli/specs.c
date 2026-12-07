@@ -106,8 +106,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux config get <setting>\n"
      "       backmux config set <setting> <value>\n"
      "       backmux config unset <setting>\n"
-     "settings: detach-size COLS ROWS, keyframe-seconds SECONDS, recording-rate RATE, chat-name NAME,\n"
-     "          agents NAME..., slide on|off"},
+     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"
