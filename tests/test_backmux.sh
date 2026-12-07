@@ -7162,7 +7162,7 @@ run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a 
 run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
 run_test "backmux remote add, ls and rm keep the remote machines; --host refuses a name not among them" test_remote_machines
 run_test "a terminal on a remote machine runs under the shim: its screen and input pass through a lost connection, and ending it removes its folder there" test_remote_terminal
-run_test "a remote process's exit status comes back to its record" test_remote_exit_status
+run_test "a remote process's exit status comes back to its record, with HOME reached through a symlink" test_remote_exit_status
 run_test "a remote process's output passes through lost connections whole, once and in order" test_remote_output_through_outages
 run_test "a remote process is recorded there at its own moments and kept here; a relaunch goes on in the same recording" test_remote_recording
 run_test "a relaunch after the relay here was killed ends the old process there and starts the command again" test_remote_relaunch_after_lost_relay

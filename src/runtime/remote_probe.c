@@ -26,8 +26,17 @@ static const char probe_script[] =
     "if [ -n \"$b\" ] && p=$(\"$b\" remote serve --protocol 2>/dev/null); then echo \"BACKMUX-INSTALLED $p\"; fi; "
     "echo \"BACKMUX-SYSTEM $(uname -s 2>/dev/null) $(uname -m 2>/dev/null)\"";
 
+/* ~/.cache/backmux/remotes, under $HOME resolved as the store resolves it
+ * (store/layout.c): backmux_mkdir_p_mode refuses a path through a symlink,
+ * and $HOME may be reached through one, as /tmp is on macOS. */
+static int cache_dir(const char *home, char *out, size_t n) {
+    char real[BACKMUX_PATH_MAX];
+    return backmux_checked_snprintf(out, n, "%s/.cache/backmux/remotes", realpath(home, real) ? real : home);
+}
+
 static int cache_path(const char *home, const char *name, char *out, size_t n) {
-    return backmux_checked_snprintf(out, n, "%s/.cache/backmux/remotes/%s", home, name);
+    char dir[BACKMUX_PATH_MAX];
+    return cache_dir(home, dir, sizeof(dir)) == 0 ? backmux_checked_snprintf(out, n, "%s/%s", dir, name) : -1;
 }
 
 void remote_forget(const char *home, const char *name) {
@@ -83,8 +92,7 @@ static void write_whole(const char *path, const char *text, size_t n) {
 
 static void remember(const char *home, const struct backmux_remote *m, const struct remote_system *sys) {
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], text[BACKMUX_PATH_MAX + 128];
-    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/.cache/backmux/remotes", home) != 0 ||
-        backmux_mkdir_p_mode(dir, 0700) != 0 || cache_path(home, m->name, path, sizeof(path)) != 0)
+    if (cache_dir(home, dir, sizeof(dir)) != 0 || backmux_mkdir_p_mode(dir, 0700) != 0 || cache_path(home, m->name, path, sizeof(path)) != 0)
         return;
     int n = snprintf(text, sizeof(text), "command %s\ninstalled %u\nsystem %s %s\n", m->command, sys->protocol,
                      sys->os[0] ? sys->os : "-", sys->arch[0] ? sys->arch : "-");
