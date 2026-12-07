@@ -205,12 +205,14 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
     if (g->detail.id[0]) {
         const struct pick *d = &g->detail;
         char machine[ALIAS_MAX_LEN + 1], addr[64];
+        bool waiting = false;
         snprintf(text, size, "%.120s%s%.200s  in %.200s", d->program, d->args[0] ? " " : "", d->args, d->working);
         size_t at = strlen(text);
         /* who holds it from another machine (section 8, rule 9) */
-        if (mux_links_held(m, d->id, machine, sizeof(machine), addr, sizeof(addr)) && at + 1 < size)
-            (void)!snprintf(text + at, size - at, "  attached on %s%s%s%s", machine, strcmp(addr, "-") ? " (" : "",
-                            strcmp(addr, "-") ? addr : "", strcmp(addr, "-") ? ")" : "");
+        if (mux_links_held(m, d->id, machine, sizeof(machine), addr, sizeof(addr), &waiting) && at + 1 < size)
+            (void)!snprintf(text + at, size - at, "  attached on %s%s%s%s%s", machine, strcmp(addr, "-") ? " (" : "",
+                            strcmp(addr, "-") ? addr : "", strcmp(addr, "-") ? ")" : "",
+                            waiting ? ", waiting for it to reconnect" : "");
         return;
     }
     mux_human_bytes(item->log_bytes, log, sizeof(log));

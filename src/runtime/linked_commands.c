@@ -79,7 +79,7 @@ int linked_command_back(const struct backmux_store *store, const char *machine, 
                 verb, machine, name, machine, machine);
         return BACKMUX_EXIT_USAGE;
     }
-    int fd = linked_back(store, machine, NULL);
+    int fd = linked_back(store, machine, NULL, NULL, false);
     if (fd < 0) return 1;
     (void)signal(SIGPIPE, SIG_IGN);
     bool sent = send_frame(fd, 'a', verb, strlen(verb)) == 0;

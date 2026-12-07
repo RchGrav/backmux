@@ -37,8 +37,7 @@ static long long num(const char *line, const char *key) {
     return v ? strtoll(v, NULL, 10) : 0;
 }
 
-/* A pane on the map with no connection here. */
-static struct pane *unheld_pane(const char *id, const char *name) {
+struct pane *share_unheld_pane(const char *id, const char *name) {
     struct pane *p = calloc(1, sizeof(*p));
     if (!p || !(p->scr = backmux_screen_new(1, 1))) {
         free(p);
@@ -138,7 +137,7 @@ static void apply_set(struct mux *m, const char *line) {
         struct pane *p = NULL;
         for (int k = 0; k < nloose && !p; k++)
             if (loose[k] && !strcmp(loose[k]->id, e[i].id)) p = loose[k], loose[k] = NULL;
-        if (!p && !(p = unheld_pane(e[i].id, e[i].name))) continue;
+        if (!p && !(p = share_unheld_pane(e[i].id, e[i].name))) continue;
         snprintf(p->name, sizeof(p->name), "%s", e[i].name);
         m->base[e[i].at] = p;
     }

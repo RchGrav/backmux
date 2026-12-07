@@ -49,5 +49,18 @@ static inline void mux_links_target(const struct pane *p, char *out, size_t n) {
 void mux_links_start(const struct mux *m);
 /* The machine that holds the console of this machine's process id
  * (backmux remote serve --console runs for it): that machine's name and the
- * address it connected from ("-" when unknown). False when none holds it. */
-bool mux_links_held(const struct mux *m, const char *id, char *machine, size_t mn, char *addr, size_t an);
+ * address it connected from ("-" when unknown), and whether the stream is
+ * down and the process waits for it to reconnect (waiting may be NULL).
+ * False when none holds it. */
+bool mux_links_held(const struct mux *m, const char *id, char *machine, size_t mn, char *addr, size_t an, bool *waiting);
+/* Process id leaves place slot because another machine holds it now: the
+ * place is kept, so the process returns there when that machine lets go at
+ * the end of the grace period (docs/linked-workspaces.md, section 9, rule
+ * 6). Nothing is kept when no other machine holds it. */
+void mux_links_note_place(const struct mux *m, const char *id, int slot, const char *name);
+/* The place kept for id, taken: false when there is none. */
+bool mux_links_take_place(const struct mux *m, const char *id, int *slot, char *name, size_t nn);
+/* Whether the stream of another machine's process id is down and its
+ * relay connects again (runtime/linked_relay.c). Read at most once a
+ * second for each pane. */
+bool mux_links_reconnecting(const struct mux *m, const char *id);

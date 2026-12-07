@@ -17,7 +17,7 @@
 
 /* The protocol of an installed backmux that a machine can be reached
  * through (backmux remote serve --protocol). */
-#define REMOTE_PROTOCOL 2 /* 2: serve --link and --console, for linked machines */
+#define REMOTE_PROTOCOL 3 /* 2: serve --link and --console, for linked machines; 3: --console takes a generation and resumes */
 /* What the shim script prints when the machine has no copy of the shim:
  * then OS and processor, as uname -s and uname -m say them. */
 #define REMOTE_NEED_PREFIX "BACKMUX-NEED "

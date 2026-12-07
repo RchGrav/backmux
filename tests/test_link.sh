@@ -101,8 +101,8 @@ link_attach_steps() {
 
 test_link_attach() {
   link_setup || return 1
-  link_attach_steps
-  local rc=$?
+  local rc=0
+  link_attach_steps || rc=$?
   link_cleanup
   return $rc
 }
@@ -148,8 +148,8 @@ link_names_steps() {
 
 test_link_names() {
   link_setup || return 1
-  link_names_steps
-  local rc=$?
+  local rc=0
+  link_names_steps || rc=$?
   link_cleanup
   link_there kill farther >/dev/null 2>&1 || true
   return $rc
@@ -205,8 +205,115 @@ link_both_ways_steps() {
 
 test_link_both_ways() {
   link_setup || return 1
-  link_both_ways_steps
-  local rc=$?
+  local rc=0
+  link_both_ways_steps || rc=$?
+  link_cleanup
+  return $rc
+}
+
+# The other machine reached through two cat processes, which link_drop
+# kills to drop a connection while both ends run on; while
+# $TEST_ROOT/down exists, the machine cannot be reached.
+link_setup_droppable() {
+  local there="$TEST_ROOT/there"
+  mkdir -p "$there/bin" && chmod 700 "$there" && ln -s "$BACKMUX_TEST_REAL_BIN" "$there/bin/backmux" || return 1
+  if [ "$USER_ACTOR_NEEDS_SUDO" -eq 1 ]; then chown -R "$TEST_UID:$TEST_GID" "$there" || return 1; fi
+  cat >"$TEST_ROOT/dropsh" <<EOF || return 1
+#!/bin/sh
+[ -e "$TEST_ROOT/down" ] && { echo "ssh: connect to host there: Network is unreachable" >&2; exit 255; }
+echo "\$\$ \$1" >>"$TEST_ROOT/conns"
+# only the cats hold the connection: killed, both ends see it end
+exec 3<&0 4>&1 </dev/null >/dev/null
+cat <&3 3<&- 4>&- | env HOME="$there" BACKMUX_TEST_INVOKING_HOME="$there" PATH="$there/bin:/usr/bin:/bin" sh -c "\$1" 3<&- 4>&- | cat >&4 3<&- 4>&- &
+exec 3<&- 4>&-
+wait
+EOF
+  chmod 755 "$TEST_ROOT/dropsh" && "$BACKMUX_TEST_BIN" remote add there -- "$TEST_ROOT/dropsh" >/dev/null
+}
+
+# Drops the connections whose command holds TEXT.
+link_drop() {
+  local pid rest
+  while read -r pid rest; do
+    case "$rest" in *"$1"*) pkill -P "$pid" -x cat 2>/dev/null || true ;; esac
+  done <"$TEST_ROOT/conns"
+}
+
+link_grace_steps() {
+  local fid
+  link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat' >/dev/null || return 1
+  fid=$(link_there inspect --format '{{.Id}}' farsh) || return 1
+  # there, a workspace shows farsh beside its shell
+  link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
+  link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1
+  link_there send tws -k C-Space -k '|' -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws --text /farsh -k Enter -k Enter || return 1
+  link_there wait tws --match '┤ farsh ├' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  # here, a workspace attaches it, and it leaves there
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  link_wait_file "$(link_store_here)/there.list" "p $fid tty 0 farsh " || return 1
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name lgws -- "$BACKMUX_TEST_REAL_BIN" shell --name lgsh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lgws --match 'Records' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send lgws -k C-Space -k '|' -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait lgws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send lgws --text /farsh -k Enter -k Enter || return 1
+  wait_screen lgws '┤ farsh@there ├' || return 1
+  wait_screen lgws 'FAR-UP' || return 1
+  for _ in $(seq 1 50); do link_there peek tws | grep -q '┤ farsh ├' || break; sleep 0.1; done
+  if link_there peek tws | grep -q '┤ farsh ├'; then echo "farsh did not leave the workspace there" >&2; return 1; fi
+  [ -f "$(link_store_there)/$fid.place" ] || { echo "the place farsh left was not kept" >&2; return 1; }
+  # the connection drops, and the machine cannot be reached for a while:
+  # the pane stays and says so; there, farsh waits for it
+  touch "$TEST_ROOT/down"
+  link_drop 'serve --console'
+  wait_screen lgws 'RECONNECTING' || return 1
+  link_wait_file "$(link_store_there)/$fid.held" ' waiting' || return 1
+  # reachable again within the grace period: the same pane goes on
+  rm -f "$TEST_ROOT/down"
+  for _ in $(seq 1 100); do [ ! -e "$(link_store_here)/$fid.state" ] && break; sleep 0.1; done
+  [ ! -e "$(link_store_here)/$fid.state" ] || { echo "the pane did not connect again" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lgws --text AFTER-DROP -k Enter || return 1
+  wait_screen lgws 'AFTER-DROP' || return 1
+  if grep -q ' waiting' "$(link_store_there)/$fid.held"; then echo "farsh still waits there" >&2; return 1; fi
+  # unreachable past the grace period: the pane closes here, and farsh
+  # returns to its place there
+  touch "$TEST_ROOT/down"
+  link_drop 'serve --console'
+  wait_screen lgws 'farsh: the connection to there ended' || return 1
+  rm -f "$TEST_ROOT/down"
+  # the return goes over the bus, which FIFO consoles do not have
+  [ "${BACKMUX_CONSOLE_TRANSPORT:-}" != fifo ] || return 0
+  for _ in $(seq 1 100); do link_there peek tws | grep -q '┤ farsh ├' && break; sleep 0.1; done
+  link_there peek tws | grep -q '┤ farsh ├' || { echo "farsh did not return to its place there" >&2; link_there peek tws >&2; return 1; }
+  link_there send farsh --text BACK-HOME -k Enter || return 1
+  link_there wait tws --match 'BACK-HOME' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  # the other way: a workspace there holds a terminal of this machine, and
+  # its stream, which comes back over the link, drops and comes back
+  local nid list=""
+  "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'echo NEAR-UP; exec cat' >/dev/null || return 1
+  nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
+  for _ in $(seq 1 100); do list=$(grep -l "p $nid tty" "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  [ -n "$list" ] || { echo "the other machine does not list nearsh" >&2; return 1; }
+  link_there send tws -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws --text /nearsh -k Enter -k Enter || return 1
+  link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_drop 'serve --accept'
+  link_wait_file "$(link_store_here)/$nid.held" ' waiting' || return 1
+  for _ in $(seq 1 100); do grep -q ' waiting' "$(link_store_here)/$nid.held" 2>/dev/null || break; sleep 0.1; done
+  if grep -q ' waiting' "$(link_store_here)/$nid.held" 2>/dev/null; then echo "nearsh's stream did not come back" >&2; return 1; fi
+  link_there send tws --text NEAR-AFTER -k Enter || return 1
+  for _ in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek nearsh | grep -q NEAR-AFTER && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" peek nearsh | grep -q NEAR-AFTER || { echo "the typing did not reach nearsh after the drop" >&2; link_there peek tws >&2; return 1; }
+}
+
+test_link_grace() {
+  export BACKMUX_TEST_LINK_GRACE_MS=6000
+  link_setup_droppable || return 1
+  local rc=0
+  link_grace_steps || rc=$?
+  "$BACKMUX_TEST_BIN" kill lgws >/dev/null 2>&1 || true
   link_cleanup
   return $rc
 }
@@ -214,5 +321,6 @@ test_link_both_ways() {
 register_link_tests() {
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names
   run_test "linked machines: the link runs both ways: the machine that was linked attaches this machine's terminal and runs commands on it over the link; linked from both, each process is listed once" test_link_both_ways
+  run_test "linked machines: a dropped connection: the pane connects again within the grace period, both ways; past it, the pane closes and the process returns to its place on its machine" test_link_grace
   run_test "linked machines: a running terminal of the other machine is listed in the Record Manager and attached from it; attached there again, it moves back; unlink ends the link" test_link_attach
 }

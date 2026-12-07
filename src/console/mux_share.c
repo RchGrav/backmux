@@ -14,7 +14,9 @@
  *   hold id=ID / drop id=ID       this workspace has, or no longer has, a connection to ID
  *   want id=ID                    this workspace shows ID's zone and needs its connection
  *   release id=ID                 let go of ID's connection (from the primary)
- *   take id=ID                    connect to ID now (from the primary) */
+ *   take id=ID                    connect to ID now (from the primary)
+ *   attached id=ID                another terminal took ID's console (to the primary)
+ *   return id=ID                  another machine let go of ID: back to its place (to the primary) */
 
 struct pane *share_find_id(const struct mux *m, const char *id, int *at) {
     for (int i = 0; i < MUX_SLOTS; i++)
@@ -199,6 +201,8 @@ static void from_client(struct mux *m, int peer, const char *line) {
         share_prim_want(m, peer, id);
     } else if (id[0] && !strncmp(line, "attached ", 9)) {
         share_prim_attached(m, id);
+    } else if (id[0] && !strncmp(line, "return ", 7)) {
+        share_prim_return(m, id);
     }
 }
 

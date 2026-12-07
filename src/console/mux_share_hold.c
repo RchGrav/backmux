@@ -1,4 +1,5 @@
 #include "mux_share_int.h"
+#include "mux_links.h"
 
 /* console/mux_share_hold.c - a pane's connection moves between workspaces
  * through the primary: the workspace that shows the pane's zone wants it,
@@ -152,6 +153,24 @@ void share_prim_attached(struct mux *m, const char *id) {
     int at = -1;
     struct pane *p = share_find_id(m, id, &at);
     if (!p || connected(p)) return; /* held here: the connection closes, and the pane goes as it ends */
+    mux_links_note_place(m, id, at, p->name); /* when another machine took it */
     remove_pane(m, at);
     share_settle(m);
+}
+
+/* The process comes back to the place it left, when that place is free and
+ * the process is still a running terminal (docs/linked-workspaces.md,
+ * section 9, rule 6); otherwise it runs on, unshown. The workspace that
+ * shows the place's zone connects it. */
+void share_prim_return(struct mux *m, const char *id) {
+    int slot = -1;
+    char name[ALIAS_MAX_LEN + 1];
+    if (!mux_links_take_place(m, id, &slot, name, sizeof(name))) return;
+    if (slot < 0 || slot >= MUX_SLOTS || m->base[slot] || share_find_id(m, id, NULL)) return;
+    if (mux_record_pick(m, id, NULL) != PK_TTY) return;
+    struct pane *p = share_unheld_pane(id, name);
+    if (!p) return;
+    m->base[slot] = p;
+    m->advertise = m->dirty = true;
+    mux_relayout(m);
 }

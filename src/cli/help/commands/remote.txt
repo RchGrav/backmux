@@ -89,6 +89,12 @@ The link runs in the background while the machine is linked, and connects
 again after the connection is lost. A workspace starts it when it is not
 running. ls shows linked, connecting, or unreachable.
 
+When the connection of an attached pane drops, the pane stays, its name bar
+shows RECONNECTING, and it connects again for up to 60 seconds. On its
+machine, the process stays held for this machine meanwhile. After that,
+the pane closes, and the process returns to the place it left on its
+machine if that place is free.
+
 The link runs both ways. The linked machine lists this machine's processes
 under this machine's host name, attaches them, and runs commands on them
 over the link. A number is added to the host name when the name is taken

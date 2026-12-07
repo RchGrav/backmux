@@ -171,6 +171,10 @@ void backmux_console_set_mux(const struct backmux_store *store, const char *chat
  * (docs/linked-workspaces.md, section 5, rule 7). Nothing happens when no
  * workspace runs. */
 void backmux_console_tell_attached(const struct backmux_store *store, const char *id);
+/* Tells this machine's primary that another machine let go of process id
+ * at the end of the grace period: it returns to the place it left, if
+ * that place is free (docs/linked-workspaces.md, section 9, rule 6). */
+void backmux_console_tell_return(const struct backmux_store *store, const char *id);
 /* The console of the process this process runs inside (BACKMUX_ID), when it
  * has one: an attach started from here is nested in that process's terminal,
  * and says so to that process's broker for as long as it is attached. The
