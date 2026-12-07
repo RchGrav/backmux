@@ -80,7 +80,7 @@ static int64_t mono_ms(void) {
 }
 
 /* Writes path whole or not at all: a temporary file, then a rename. */
-static void write_whole(const char *path, const char *text, size_t n) {
+void remote_write_whole(const char *path, const char *text, size_t n) {
     char tmp[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid()) != 0) return;
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -96,7 +96,7 @@ static void remember(const char *home, const struct backmux_remote *m, const str
         return;
     int n = snprintf(text, sizeof(text), "command %s\ninstalled %u\nsystem %s %s\n", m->command, sys->protocol,
                      sys->os[0] ? sys->os : "-", sys->arch[0] ? sys->arch : "-");
-    if (n > 0 && (size_t)n < sizeof(text)) write_whole(path, text, (size_t)n);
+    if (n > 0 && (size_t)n < sizeof(text)) remote_write_whole(path, text, (size_t)n);
 }
 
 /* Runs the probe: what it printed on each stream, and how it ended. */

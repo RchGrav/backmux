@@ -48,6 +48,7 @@ struct pane {
     char id[ID_STR_LEN];
     char name[ALIAS_MAX_LEN + 1];
     char sock[BACKMUX_PATH_MAX];
+    char machine[ALIAS_MAX_LEN + 1]; /* a linked machine's process: its name (mux_links.c); "" here */
     int rfd, wfd;
     unsigned char *out;
     size_t out_start, out_end, out_cap;
@@ -373,6 +374,11 @@ void mux_pane_resize(struct pane *p, int rows, int cols);
 void mux_pane_free(struct pane *p);
 void mux_pane_forget(struct mux *m, struct pane *p);
 struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why);
+/* The pane over a console connection that is open already (fd to read, w
+ * to write): the attach handshake. NULL with why, and the connection
+ * closed; *busy when another client holds the console. */
+struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols,
+                           const char **why, bool *busy);
 void mux_pane_identify(struct mux *m, struct pane *p);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);

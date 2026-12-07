@@ -143,6 +143,69 @@ void mux_pane_forget(struct mux *m, struct pane *p) {
 
 /* Attach to a process's console as a pane, retrying connection-refused
  * errors briefly. */
+/* The pane over a console connection (fd to read, w to write): the attach
+ * handshake, then nonblocking. NULL with why; *busy when the broker said
+ * another client holds it. The connection is closed on failure. */
+struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols,
+                           const char **why, bool *busy) {
+    *why = NULL;
+    *busy = false;
+    struct pane *p = calloc(1, sizeof(*p));
+    if (!p || !(p->scr = backmux_screen_new(rows > 0 ? rows : 1, cols > 0 ? cols : 1))) {
+        free(p);
+        if (w != fd) close(w);
+        close(fd);
+        *why = "out of memory";
+        return NULL;
+    }
+    p->rfd = fd;
+    p->wfd = w;
+    snprintf(p->id, sizeof(p->id), "%s", id);
+    snprintf(p->name, sizeof(p->name), "%s", name);
+    snprintf(p->sock, sizeof(p->sock), "%s", sock);
+    /* NO_TERMINAL: the broker's own screen answers the program's
+     * queries; this side only mirrors. */
+    const unsigned char no_terminal[] = {CONSOLE_FRAME_NO_TERMINAL, 0, 0};
+    if (backmux_write_all(w, CONSOLE_ATTACH_MAGIC, CONSOLE_ATTACH_MAGIC_LEN) != 0 ||
+        backmux_console_write_wait(w, no_terminal, sizeof(no_terminal)) != 0) {
+        mux_pane_free(p);
+        *why = "console handshake failed";
+        return NULL;
+    }
+    mux_pane_resize(p, rows, cols);
+    /* A refusal comes as one line of text before the broker hangs up. */
+    struct pollfd pf = {.fd = fd, .events = POLLIN};
+    if (poll(&pf, 1, 150) > 0) {
+        ssize_t n = read(fd, p->held, sizeof(p->held));
+        if (n > 0) p->held_len = (size_t)n;
+        static const char lead[] = "backmux: console already attached";
+        if (n > 0 && (size_t)n >= sizeof(lead) - 1 && !memcmp(p->held, lead, sizeof(lead) - 1)) {
+            mux_pane_free(p);
+            *why = "console already attached";
+            *busy = true;
+            return NULL;
+        }
+        if (n == 0) {
+            mux_pane_free(p);
+            *why = "console connection closed";
+            return NULL;
+        }
+        if (n > 0) backmux_screen_feed(p->scr, p->held, (size_t)n);
+        backmux_screen_discard_output(p->scr);
+        p->held_len = 0;
+        p->heard = n > 0;
+    }
+    int flags = fcntl(fd, F_GETFL);
+    int write_flags = w == fd ? flags : fcntl(w, F_GETFL);
+    if (flags < 0 || write_flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
+        (w != fd && fcntl(w, F_SETFL, write_flags | O_NONBLOCK) != 0)) {
+        *why = strerror(errno);
+        mux_pane_free(p);
+        return NULL;
+    }
+    return p;
+}
+
 struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why) {
     *why = NULL;
     for (int tries = 0; tries < 20; tries++) {
@@ -157,61 +220,11 @@ struct pane *mux_pane_open(const char *id, const char *name, const char *sock, i
             *why = errno == ENOENT || errno == ECONNREFUSED ? "console unavailable" : strerror(errno);
             return NULL;
         }
-        struct pane *p = calloc(1, sizeof(*p));
-        if (!p || !(p->scr = backmux_screen_new(rows > 0 ? rows : 1, cols > 0 ? cols : 1))) {
-            free(p);
-            if (w != fd) close(w);
-            close(fd);
-            *why = "out of memory";
-            return NULL;
-        }
-        p->rfd = fd;
-        p->wfd = w;
-        snprintf(p->id, sizeof(p->id), "%s", id);
-        snprintf(p->name, sizeof(p->name), "%s", name);
-        snprintf(p->sock, sizeof(p->sock), "%s", sock);
-        /* NO_TERMINAL: the broker's own screen answers the program's
-         * queries; this side only mirrors. */
-        const unsigned char no_terminal[] = {CONSOLE_FRAME_NO_TERMINAL, 0, 0};
-        if (backmux_write_all(w, CONSOLE_ATTACH_MAGIC, CONSOLE_ATTACH_MAGIC_LEN) != 0 ||
-            backmux_console_write_wait(w, no_terminal, sizeof(no_terminal)) != 0) {
-            mux_pane_free(p);
-            *why = "console handshake failed";
-            return NULL;
-        }
-        mux_pane_resize(p, rows, cols);
-        /* A refusal comes as one line of text before the broker hangs up. */
-        struct pollfd pf = {.fd = fd, .events = POLLIN};
-        if (poll(&pf, 1, 150) > 0) {
-            ssize_t n = read(fd, p->held, sizeof(p->held));
-            if (n > 0) p->held_len = (size_t)n;
-            static const char lead[] = "backmux: console already attached";
-            if (n > 0 && (size_t)n >= sizeof(lead) - 1 && !memcmp(p->held, lead, sizeof(lead) - 1)) {
-                mux_pane_free(p);
-                struct timespec sl = {0, 50 * 1000000L};
-                nanosleep(&sl, NULL);
-                *why = "console already attached";
-                continue;
-            }
-            if (n == 0) {
-                mux_pane_free(p);
-                *why = "console connection closed";
-                return NULL;
-            }
-            if (n > 0) backmux_screen_feed(p->scr, p->held, (size_t)n);
-            backmux_screen_discard_output(p->scr);
-            p->held_len = 0;
-            p->heard = n > 0;
-        }
-        int flags = fcntl(fd, F_GETFL);
-        int write_flags = w == fd ? flags : fcntl(w, F_GETFL);
-        if (flags < 0 || write_flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
-            (w != fd && fcntl(w, F_SETFL, write_flags | O_NONBLOCK) != 0)) {
-            *why = strerror(errno);
-            mux_pane_free(p);
-            return NULL;
-        }
-        return p;
+        bool busy;
+        struct pane *p = mux_pane_over(id, name, sock, fd, w, rows, cols, why, &busy);
+        if (p || !busy) return p;
+        struct timespec sl = {0, 50 * 1000000L};
+        nanosleep(&sl, NULL);
     }
     if (!*why) *why = "console busy";
     return NULL;

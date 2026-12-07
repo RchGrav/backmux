@@ -1,6 +1,8 @@
 usage: backmux remote add <name> -- <command>...
        backmux remote ls
        backmux remote rm <name>
+       backmux remote link <name>
+       backmux remote unlink <name>
 
 Configure remote machines
 
@@ -13,8 +15,12 @@ machine. Its process record, log, and recording stay on this machine.
                  must run the shell command given as its last word, as
                  ssh does.
   ls             list the machines: the name, the system found at the last
-                 launch there, and the command
-  rm <name>      remove the machine; processes started there are not ended
+                 launch or link there, the link's state, and the command
+  rm <name>      remove the machine; processes started there are not ended,
+                 and a link to it ends
+  link <name>    list the machine's running terminals in the Record Manager
+                 here; backmux of this version must be installed there
+  unlink <name>  end the link
 
 A name uses letters, digits, '-' and '_'. Up to 16 machines are kept in
 ~/.config/backmux/config.
@@ -65,6 +71,23 @@ A record shows Lost when this machine lost track of the process, such as
 when the broker here was killed. The process may still run there.
 backmux start reconnects to it, or starts it again if it has ended.
 backmux restart ends it there first, then starts it again.
+
+LINKED MACHINES
+After backmux remote link <name>, the Record Manager's Running tab lists the
+machine's running terminals, with the machine's name in the State column.
+Enter attaches one in the active pane's place. The process keeps running on
+its machine, and its pane there closes. Attaching it there again moves it
+back, and the pane here closes. On that machine, the Record Manager shows
+the name of the machine that holds the process.
+
+The link runs in the background while the machine is linked, and connects
+again after the connection is lost. A workspace starts it when it is not
+running. ls shows linked, connecting, or unreachable. Only the machine that
+links lists the other's terminals: link each machine from the other to list
+both.
+
+Edit, relaunch, and remove another machine's processes on that machine. A
+layout saved here does not keep them.
 
 To start a shell on a machine named pi, run
 backmux remote add pi -- ssh pi@192.0.2.10 and then backmux -dt --host pi.

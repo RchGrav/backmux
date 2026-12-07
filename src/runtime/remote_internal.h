@@ -43,3 +43,27 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
 int remote_remembered(const char *home, const struct backmux_remote *m, struct remote_system *out);
 /* Drops the kept answer (the machine's command changed or it was removed). */
 void remote_forget(const char *home, const char *name);
+/* Writes path whole or not at all: a temporary file, then a rename. */
+void remote_write_whole(const char *path, const char *text, size_t n);
+
+/* Linked machines (linked_machines.c). */
+struct backmux_store;
+/* <store>/links/NAMESUFFIX, the folder made first: 0, or -1. */
+int linked_path(const struct backmux_store *store, const char *name, const char *suffix, char *out, size_t n);
+/* This machine's name on a machine linked to it (docs/linked-workspaces.md,
+ * section 11, rule 3): the host name up to its first dot, each character a
+ * name does not allow made '-', leading '-' removed, cut to fit; "host"
+ * when that is not a valid name. */
+void linked_host(char *out, size_t n);
+/* The link to NAME (backmux remote _link NAME), until it is unlinked or
+ * ended by SIGTERM; returns at once when another process holds it. */
+int linked_run(const struct backmux_store *store, const char *home, const char *name);
+/* backmux remote serve --link FROM: this machine's running terminals, sent
+ * on standard output whenever they change, until standard input ends. */
+int linked_serve(const struct backmux_store *store, const char *from);
+/* backmux remote serve --console ID --from HOST: that process's console on
+ * standard input and output. */
+int linked_serve_console(const struct backmux_store *store, const char *id, const char *from);
+/* backmux remote _console NAME ID: runs serve --console ID on NAME in place
+ * of this process; returns only when it cannot. */
+int linked_console_exec(const char *home, const char *name, const char *id);

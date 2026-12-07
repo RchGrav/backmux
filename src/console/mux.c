@@ -5,6 +5,7 @@
 #include "mux_export.h"
 #include "bus.h"
 #include "mux_share.h"
+#include "mux_links.h"
 
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
@@ -34,7 +35,10 @@ static void drop_ended(struct mux *m) {
                 backmux_console_note_detached(p->name);
             }
             /* A missing endpoint confirms console closure, not process exit.
-             * An existing endpoint may belong to a replacement attach. */
+             * An existing endpoint may belong to a replacement attach. A
+             * linked machine's process says only that its connection ended:
+             * it ended, or a workspace there or on another machine took it. */
+            else if (!detached && p->machine[0]) mux_notice(m, "%s: the connection to %s ended", p->name, p->machine);
             else if (!detached && !backmux_path_exists(p->sock)) mux_notice(m, "%s: console closed", p->name);
             mux_base_remove(m, p);
             mux_pane_forget(m, p);
@@ -44,6 +48,14 @@ static void drop_ended(struct mux *m) {
         }
     }
     if (any) mux_settle(m);
+}
+
+/* The one pane left is a linked machine's process: plain attach cannot
+ * reach it, so the workspace stays. */
+static bool last_is_linked(const struct mux *m) {
+    for (int i = 0; i < MUX_SLOTS; i++)
+        if (m->base[i] && m->base[i]->rfd >= 0) return m->base[i]->machine[0] != '\0';
+    return false;
 }
 
 int backmux_mux_run(const struct backmux_store *store, const char *chat_name, const char *first_sock,
@@ -152,6 +164,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
      * workspace loads the layouts marked to autoload, each into its zone
      * (backmux layout autoload); its shell joins the one in its zone. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
+    mux_links_start(m); /* the links to linked machines run while any workspace does (one each) */
     /* backmux shell starts with chat up but the keyboard on the shell: it is
      * the person's shell they came to type in */
     if (m->resident && m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
@@ -176,7 +189,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         /* One pane left and nothing floating: back to plain attach, the
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
-        if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
+        if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
             m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll &&
             !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not

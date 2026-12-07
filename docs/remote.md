@@ -253,6 +253,15 @@ Compressed sizes measured on 2026-12-07 with `RELEASE_SIZE=1`:
 | darwin-aarch64 | 447,354 |
 | darwin-x86_64 | 471,715 |
 
+## Linked machines
+
+`backmux remote link NAME` lists a machine's running terminals in the Record
+Manager here, and Enter attaches one: the process stays on its machine,
+with its record there. It needs backmux on both machines. The design, what
+is built, and where it differs are in
+[Linked workspaces](linked-workspaces.md), sections 8 and 9 and "Built so
+far". That link is not the shim's link described above.
+
 ## Known gaps
 
 - A machine with backmux installed runs the process under the shim. A peer

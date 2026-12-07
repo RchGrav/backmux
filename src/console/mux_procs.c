@@ -3,6 +3,7 @@
  * load, and opening a record as a pane: attach, view, or start again. The
  * Record Manager (mux_manager.c) lists the records and calls these. */
 #include "mux.h"
+#include "mux_links.h"
 
 #define MUX_RECORDING_SIZE_MS 5000
 
@@ -154,6 +155,9 @@ struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_nam
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(m->store->record_dir, id, &r, path, sizeof(path)) != 0) {
+        char machine[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
+        if (mux_links_find(m, id, machine, sizeof(machine), name, sizeof(name))) /* a linked machine's */
+            return mux_links_open(m, machine, id, fallback_name && *fallback_name ? fallback_name : name);
         mux_notice(m, "%s has no record", fallback_name);
         return NULL;
     }
