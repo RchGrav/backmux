@@ -118,7 +118,7 @@ for that cell.
 | Click | Select a row and the cell under the pointer. A click on the selected name does what Enter does; a click on the selected cell toggles it. Ctrl-click tags or untags the row. |
 | Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row the open tab shows. |
 | `p` | Play the latest recorded run. `,` does the same. |
-| `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and name. A terminal process is attached as a pane. |
+| `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and the record's name with the next free number (`NAME-2`, `NAME-3`). A terminal process is attached as a pane. |
 | `e` | Edit the launch recipe in a form: Name, Program, Arguments, Working folder, Environment source, and Multiple instances. Up and Down (or Tab) move between fields, which take the text-field keys below. Space switches Multiple instances, Enter saves, and Esc closes the form without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are split at spaces and tabs, as `backmux set NAME args=` splits them. Saving runs `backmux manager set` or `unset` for each field that changed. |
 | `x` | Export: the part of the run (a recording), the file type, then the filename. |
 | Wheel | Select the row above or below, as Up and Down do. |
@@ -430,24 +430,28 @@ programs are not asked anything); over a slow link, turn it off with
 `backmux config set slide off` or Slide on the bar.
 
 **Layouts.** A layout holds one zone: the zone in view when it was saved.
-It records each pane's place and name, each window's H or V, and the
-view's position. A pane of a saved process also keeps the process's ID; a
-pane of an unsaved process is a labeled terminal. Ctrl-Space S or
-`backmux layout save <name>` writes a layout to
+It records each pane's place, name and process ID, each window's H or V,
+and the view's position. For a pane of an unsaved process, the layout also
+holds the process's record: its launch recipe and ID. A saved process's
+record stays in the store, so the layout holds only its ID. `backmux save`
+takes the record out of every layout, and `backmux manager unsave` puts it
+back. Ctrl-Space S or `backmux layout save <name>` writes a layout to
 `~/.config/backmux/layouts/<name>`. Ctrl-Space s saves the zone over the
 layout it holds. Saving a view makes its pane positions the base layout. A
 layout file from an older backmux is refused: save the zone again.
 
 A load replaces the zone in view and changes no other zone. It finds each
-pane's process by its saved ID, else by its name, and never starts a
-second copy of a process. A running process is taken from where it is
-shown, also from the zone of another workspace. A saved process that ended
-starts again with its retained terminal state. An unsaved shell that ended
-starts again as its shell, with nothing typed into it. An unsaved program
-that ended does not start, because only a saved process keeps what is
-needed to start it again. A name with no process becomes a new shell with
-that name. Panes in the zone that are not in the layout detach and keep
-running.
+pane's process by its ID, else by its name, and never starts a second
+copy of a process, except for a record with `multi=on`. A running process
+is taken from where it is shown, also from the zone of another workspace.
+A saved process that ended starts again with its retained terminal state.
+An unsaved process that ended starts again under its ID; a shell starts
+with nothing typed into it. When purge has removed its record, the record
+comes back from the layout first. A saved process with `multi=on` that
+another zone shows starts a new process from its launch recipe, named
+`NAME-2`, `NAME-3`, and so on; a load again takes that process. A name
+with no process becomes a new shell with that name. Panes in the zone that
+are not in the layout detach and keep running.
 
 A workspace starts with its own shell and loads no layout. `backmux layout
 autoload <name> <zone>` marks a layout to load into zone 1-9 when

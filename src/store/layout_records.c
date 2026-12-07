@@ -1,0 +1,131 @@
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/store.h"
+#include "backmux/core.h"
+#include "store_internal.h"
+
+#include <dirent.h>
+
+/* store/layout_records.c - the process records that layouts hold
+ * (~/.config/backmux/layouts/NAME, format 5; console/mux_layouts.c).
+ *
+ * A pane of an unsaved process is "pane PLACE NAME ID", and the layout
+ * holds the process's whole record, launch recipe and ID, as "record ID
+ * JSON" on one line, so a load can start it again under its ID after purge
+ * removes its record (runtime/layout_cmd.c). A pane of a saved process is
+ * the pane line alone: purge never removes a saved record. backmux save
+ * takes the record line out of every layout (drop); backmux manager
+ * unsave puts it back (put). */
+
+#define LAYOUT_HEAD "# Backmux layout 5\n"
+
+char *backmux_record_json_line(const char *record_dir, const char *id) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (!backmux_valid_id(id) || backmux_checked_snprintf(path, sizeof(path), "%s/%s.json", record_dir, id) != 0 ||
+        backmux_read_owned_file_capped(path, MAX_RECORD_BYTES, &text, NULL) != 0)
+        return NULL;
+    size_t k = 0;
+    for (size_t i = 0; text[i]; i++)
+        if (text[i] != '\n' && text[i] != '\r') text[k++] = text[i]; /* a JSON string escapes its newlines */
+    text[k] = '\0';
+    return text;
+}
+
+struct text {
+    const char *at;
+    size_t len;
+};
+
+static int emit_text(FILE *f, void *ctx) {
+    const struct text *t = ctx;
+    return fwrite(t->at, 1, t->len, f) == t->len ? 0 : -1;
+}
+
+/* Each layout of format 5 through change(), which says whether it changed
+ * the text (and may replace it); a changed layout is written again. */
+static void each_layout(const char *home, bool (*change)(char **text, void *ctx), void *ctx) {
+    char dir[BACKMUX_PATH_MAX];
+    if (!home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) return;
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char path[BACKMUX_PATH_MAX], *text = NULL;
+        if (!backmux_valid_alias(e->d_name) || backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0 ||
+            backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &text, NULL) != 0)
+            continue;
+        if (!strncmp(text, LAYOUT_HEAD, strlen(LAYOUT_HEAD)) && change(&text, ctx)) {
+            struct text t = {text, strlen(text)};
+            (void)backmux_atomic_write_json(dir, e->d_name, 0600, false, emit_text, &t, NULL, 0);
+        }
+        free(text);
+    }
+    if (d) closedir(d);
+}
+
+/* The lines of text, each without its newline, to fn; stops when fn says. */
+static void each_line(const char *text, bool (*fn)(const char *line, size_t n, void *ctx), void *ctx) {
+    for (const char *line = text; *line;) {
+        const char *nl = strchr(line, '\n');
+        size_t n = nl ? (size_t)(nl - line) : strlen(line);
+        if (!fn(line, n, ctx)) return;
+        line += nl ? n + 1 : n;
+    }
+}
+
+static bool is_record_of(const char *line, size_t n, const char *id) {
+    size_t idn = strlen(id);
+    return n > 8 + idn && !strncmp(line, "record ", 7) && !strncmp(line + 7, id, idn) && line[7 + idn] == ' ';
+}
+
+static bool drop(char **text, void *ctx) {
+    const char *id = ctx;
+    char *out = *text;
+    bool changed = false;
+    for (char *line = *text; *line;) {
+        char *nl = strchr(line, '\n');
+        size_t n = nl ? (size_t)(nl - line) + 1 : strlen(line);
+        if (is_record_of(line, n - (nl ? 1 : 0), id)) changed = true;
+        else memmove(out, line, n), out += n;
+        line += n;
+    }
+    *out = '\0';
+    return changed;
+}
+
+void backmux_layouts_drop_record(const char *home, const char *id) {
+    if (backmux_valid_id(id)) each_layout(home, drop, (void *)id);
+}
+
+struct put {
+    const char *id, *json;
+    bool pane, record;
+};
+
+static bool look(const char *line, size_t n, void *ctx) {
+    struct put *p = ctx;
+    char copy[160], place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2];
+    if (is_record_of(line, n, p->id)) p->record = true;
+    if (n < sizeof(copy) && !strncmp(line, "pane ", 5)) {
+        memcpy(copy, line, n), copy[n] = '\0';
+        if (sscanf(copy, "pane %3s %65s %13s", place, name, id) == 3 && !strcmp(id, p->id)) p->pane = true;
+    }
+    return !p->record;
+}
+
+static bool put(char **text, void *ctx) {
+    struct put *p = ctx;
+    p->pane = p->record = false;
+    each_line(*text, look, p);
+    if (!p->pane || p->record) return false;
+    size_t len = strlen(*text), more = strlen(p->id) + strlen(p->json) + 16;
+    char *grown = realloc(*text, len + more);
+    if (!grown) return false;
+    snprintf(grown + len, more, "%srecord %s %s\n", len && grown[len - 1] != '\n' ? "\n" : "", p->id, p->json);
+    *text = grown;
+    return true;
+}
+
+void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id) {
+    struct put p = {id, backmux_record_json_line(record_dir, id), false, false};
+    if (p.json) each_layout(home, put, &p);
+    free((char *)p.json);
+}

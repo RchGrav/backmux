@@ -9,8 +9,8 @@ launch_dir_of() { "$BACKMUX_TEST_BIN" logs "$1" | grep '^DIR=' | tail -1; }
 # not change the record's working folder: relaunch, which layout restore uses,
 # still starts where the process was first launched. With multi=on, each
 # launch is a new process from the launch recipe, with its own Backmux ID and
-# a generated name, and the record stays as it was; relaunch still starts the
-# process under its own ID.
+# the record's name with the next free number (agent-2, agent-3), and the
+# record stays as it was; relaunch still starts the process under its own ID.
 test_manager_launch_folder_and_multi() {
   local base a b c id first second rc=0
   base=$(actor_dir) || return 1
@@ -42,6 +42,8 @@ test_manager_launch_folder_and_multi() {
   second=$(cd "$c" && "$BACKMUX_TEST_BIN" manager launch agent 2>/dev/null) || return 1
   [ -n "$first" ] && [ -n "$second" ] && [ "$first" != "$id" ] && [ "$second" != "$id" ] && [ "$first" != "$second" ] ||
     { echo "multi=on launches: $id, $first, $second" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' "$first") $("$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' "$second")" = 'agent-2 agent-3' ] ||
+    { echo "the copies are not named agent-2 and agent-3" >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait "$first" --exit --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait "$second" --exit --timeout 5000 >/dev/null || return 1
   [ "$(launch_dir_of "$first")" = "DIR=$b" ] && [ "$(launch_dir_of "$second")" = "DIR=$c" ] ||

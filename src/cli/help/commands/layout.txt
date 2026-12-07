@@ -4,9 +4,12 @@ usage: backmux layout list | save <name> | load <name>[@<machine>]
 Save and load pane layouts
 
 A layout holds one zone: the zone in view when it was saved. It records
-where each pane is, each pane's name, each window's H or V, and the view's
-position. A pane of a saved process also keeps the process's ID. Layouts
-are plain text files in ~/.config/backmux/layouts/.
+where each pane is, each pane's name and process ID, each window's H or V,
+and the view's position. For a pane of an unsaved process, the layout also
+holds the process's record: its launch recipe and ID. A saved process's
+record stays in the store, so the layout holds only its ID. backmux save
+takes the record out of every layout, and backmux manager unsave puts it
+back. Layouts are plain text files in ~/.config/backmux/layouts/.
 
   list             list layouts: windows, panes, save time, autoload zone
   save <name>      keep the zone in view as NAME (a view on - sort,
@@ -26,15 +29,17 @@ save and load act on one workspace: from inside a pane, the workspace that
 pane is in; otherwise the only workspace or, with several, the primary (the
 workspace that has run longest).
 
-A load finds each pane's process by its saved ID, else by its name. It
-never starts a second copy of a process:
+A load finds each pane's process by its ID, else by its name. It never
+starts a second copy of a process, except for a record with multi=on:
   - A running process is taken from where it is shown, also from the zone
     of another workspace.
   - A saved process that ended starts again.
-  - An unsaved shell that ended starts again as its shell, with nothing
-    typed into it.
-  - An unsaved program that ended does not start. Save it (backmux save)
-    to start it from a layout.
+  - An unsaved process that ended starts again under its ID; a shell
+    starts with nothing typed into it. When purge has removed its record,
+    the record comes back from the layout first.
+  - A saved process with multi=on (backmux set NAME multi=on) that another
+    zone shows: a new process starts from its launch recipe, named NAME-2,
+    NAME-3, and so on. A load again takes that process.
   - A name with no process becomes a new shell with that name, in the
     active pane's directory.
 Panes in the zone that are not in the layout detach and keep running.

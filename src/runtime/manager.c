@@ -201,7 +201,13 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
     }
     if (argc == 3 && (!strcmp(verb, "protect") || !strcmp(verb, "unprotect")))
         return change_protection(store, selection.id, argv[2], false, !strcmp(verb, "protect"));
-    if (argc == 2 && !strcmp(verb, "unsave")) return change_protection(store, selection.id, NULL, true, false);
+    if (argc == 2 && !strcmp(verb, "unsave")) {
+        /* the layouts that show it keep a copy of its record again (store/layout_records.c) */
+        int rc = change_protection(store, selection.id, NULL, true, false);
+        const char *home = inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+        if (rc == 0) backmux_layouts_put_record(home, store->record_dir, selection.id);
+        return rc;
+    }
     if (argc == 2 && !strcmp(verb, "save")) return backmux_cmd_save_action(inv, user_store, system, scoped_id);
     if ((argc == 2 || argc == 3) && (!strcmp(verb, "relaunch") || !strcmp(verb, "launch")))
         return relaunch(inv, store, selection.id, argc == 3 ? source.id : getenv("BACKMUX_ID"), !strcmp(verb, "launch"));

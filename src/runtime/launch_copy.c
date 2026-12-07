@@ -1,7 +1,10 @@
 /* A new process from a record's launch recipe: what a launch does for a
- * record whose multi setting is on. The record itself is not touched. The
- * new process gets its own Backmux ID and a generated name, starts unsaved,
- * and runs in the caller's folder unless the record pins one. */
+ * record whose multi setting is on, and what a layout load does for one
+ * that another pane shows (console/mux_layout_member.c). The record itself
+ * is not touched. The new process gets its own Backmux ID and the record's
+ * name with the first free number after it (NAME-2, NAME-3, ...), or a
+ * generated name when the record has none. It starts unsaved and runs in
+ * the caller's folder unless the record pins one. */
 #include "backmux/config.h"
 #include "backmux/core.h"
 #include "backmux/runtime_internal.h"
@@ -18,7 +21,15 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         fprintf(stderr, "backmux: error: cannot enter %s: %s\n", r->working, strerror(errno));
         return 5;
     }
+    char name[ALIAS_MAX_LEN + 1] = "";
+    for (int n = 2; record->has_name && !name[0] && n < 1000; n++) {
+        char number[8];
+        int len = snprintf(number, sizeof(number), "-%d", n);
+        snprintf(name, sizeof(name), "%.*s%s", ALIAS_MAX_LEN - len, record->name, number);
+        if (backmux_run_name_exists(store, name, NULL)) name[0] = '\0';
+    }
     struct backmux_start_options opts = {
+        .run_name = name[0] ? name : NULL,
         .console_mode = r->mode_tty,
         .wait = r->mode_wait,
         .interactive_stdin = r->mode_interactive,

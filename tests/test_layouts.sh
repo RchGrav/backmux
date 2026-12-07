@@ -30,26 +30,37 @@ wait_slots() {
   return 1
 }
 
-# A layout keeps the zone in view by name, with a saved process's ID.
-# Loading replaces only that zone: a running process is taken, a saved one
-# that ended starts again, an unsaved shell that ended starts again as a
-# shell, a name with no process becomes a new shell, and an unsaved
-# program that ended is not started. Loading again starts nothing.
+# A layout keeps the zone in view: each pane's name and process ID, and
+# for an unsaved process its whole process record (a record line); a saved
+# process's record stays in the store. backmux save takes the record line
+# out, and backmux manager unsave puts it back. Loading replaces only
+# that zone: a running process is taken, a saved one that ended starts
+# again, an unsaved one that ended starts again under its ID (from the
+# layout's record line after purge removed its record), and a name with no
+# process becomes a new shell. Loading again starts nothing.
 test_layouts_one_zone_by_name() {
-  local i f out ush count
+  local i f out ush uc fresh count
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "y$i" -- sh -c "echo Y$i-UP; exec cat" "mark-y$i" >/dev/null && "$BACKMUX_TEST_BIN" save "y$i" >/dev/null || return 1; done
   ush=$("$BACKMUX_TEST_BIN" detach --name ush -- /bin/sh -i) || return 1
-  "$BACKMUX_TEST_BIN" detach --name uc -- sh -c 'echo UC-UP; exec cat' >/dev/null || return 1
+  uc=$("$BACKMUX_TEST_BIN" detach --name uc -- sh -c 'echo UC-UP; exec cat') || return 1
   start_term term y1 120 30 || return 1
   add_pane term mark-y2 Enter || return 1
   add_pane term mark-y3 Enter || return 1
-  arrange_panes term y2 w1B y3 w1C || return 1
+  add_pane term '/bin/sh -i' Enter || return 1
+  add_pane term UC-UP Enter || return 1
+  arrange_panes term y2 w1B y3 w1C ush w1D uc w2A || return 1
+  wait_slots "11A:y1 11B:y2 11C:y3 11D:ush 12A:uc " || return 1
   "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
   f="$HOME/.config/backmux/layouts/work"
-  [ "$(head -1 "$f")" = '# Backmux layout 4' ] || { echo "the layout is not format 4" >&2; cat "$f" >&2; return 1; }
-  grep -Eq '^pane 1A y1 [0-9a-f]{12}$' "$f" || { echo "the layout does not hold y1 and its ID at 1A" >&2; cat "$f" >&2; return 1; }
-  out_has '^ *1 *3 .* -  *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
-  printf 'pane 1D ush\npane 2A fresh1\npane 2B uc\n' >>"$f" || return 1
+  [ "$(head -1 "$f")" = '# Backmux layout 5' ] || { echo "the layout is not format 5" >&2; cat "$f" >&2; return 1; }
+  grep -Eq '^pane 1A y1 [0-9a-f]{12}$' "$f" && grep -q "^pane 1D ush $ush\$" "$f" && grep -q "^pane 2A uc $uc\$" "$f" || { echo "the layout does not hold each pane's ID" >&2; cat "$f" >&2; return 1; }
+  [ "$(grep -c '^record ' "$f")" = 2 ] && grep -q "^record $ush {" "$f" && grep -q "^record $uc {.*UC-UP" "$f" || { echo "the layout does not hold the unsaved processes' records" >&2; cat "$f" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" save uc >/dev/null 2>&1 || return 1
+  ! grep -q "^record $uc " "$f" || { echo "save left the record line in the layout" >&2; cat "$f" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" manager unsave uc >/dev/null 2>&1 || return 1
+  grep -q "^record $uc {" "$f" || { echo "unsave did not put the record line back in the layout" >&2; cat "$f" >&2; return 1; }
+  out_has '^ *2 *5 .* -  *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  printf 'pane 2B fresh1\n' >>"$f" || return 1
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is not shown as its layout, unchanged" >&2; return 1; }
   "$BACKMUX_TEST_BIN" swap y1 y3 2>/dev/null || return 1
   layout_row_shows term 'Zone 1: work, changed since it was saved' || return 1
@@ -67,25 +78,62 @@ test_layouts_one_zone_by_name() {
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Zone panel' || return 1
   "$BACKMUX_TEST_BIN" end y2 ush uc >/dev/null || { echo "end failed" >&2; return 1; }
-  for i in $(seq 1 30); do mux_slots | grep -q 'y2' || break; sleep 0.1; done
-  out=$("$BACKMUX_TEST_BIN" layout load work 2>&1) && { echo "a load with a missing pane succeeded" >&2; return 1; }
-  [[ "$out" == *'into zone 1 with missing panes. Taken 2, attached 0, started 2, new 1, detached 0, failed 1. uc (it ended'* ]] || { echo "$out" >&2; return 1; }
-  wait_slots "11A:y1 11B:y2 11C:y3 11D:ush 12A:fresh1 21A:extra " || return 1
+  for i in $(seq 1 30); do mux_slots | grep -q 'y2\|ush\|uc' || break; sleep 0.1; done
+  record_ended_soon "$ush" && record_ended_soon "$uc" || return 1
+  "$BACKMUX_TEST_BIN" purge >/dev/null 2>&1 || return 1
+  ! "$BACKMUX_TEST_BIN" inspect ush >/dev/null 2>&1 && ! "$BACKMUX_TEST_BIN" inspect uc >/dev/null 2>&1 || { echo "purge kept the ended unsaved records" >&2; return 1; }
+  out=$("$BACKMUX_TEST_BIN" layout load work 2>&1) || { echo "$out" >&2; return 1; }
+  [[ "$out" == *'into zone 1. Taken 2, attached 0, started 3, new 1, detached 0, failed 0.'* ]] || { echo "$out" >&2; return 1; }
+  wait_slots "11A:y1 11B:y2 11C:y3 11D:ush 12A:uc 12B:fresh1 21A:extra " || return 1
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.State.Status}}' ush)" = "$ush running" ] || { echo "the shell did not start again under its own ID" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.State.Status}}' uc)" = "$uc running" ] || { echo "the unsaved program did not start again under its own ID" >&2; return 1; }
   out_has 'Running .* y2$' "$BACKMUX_TEST_BIN" list || { echo "the saved process that ended was not started again" >&2; return 1; }
   count=$("$BACKMUX_TEST_BIN" ps -q | wc -l)
-  out=$("$BACKMUX_TEST_BIN" layout load work 2>&1) || true
-  [[ "$out" == *'Taken 5, attached 0, started 0, new 0, detached 0, failed 1.'* ]] || { echo "$out" >&2; return 1; }
+  out=$("$BACKMUX_TEST_BIN" layout load work 2>&1) || { echo "$out" >&2; return 1; }
+  [[ "$out" == *'Taken 6, attached 0, started 0, new 0, detached 0, failed 0.'* ]] || { echo "$out" >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" ps -q | wc -l)" = "$count" ] || { echo "loading again started processes" >&2; "$BACKMUX_TEST_BIN" ps >&2; return 1; }
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is shown changed right after it was loaded" >&2; return 1; }
-  # the prefix then s saves the zone over its layout: uc, not shown, leaves it
+  # the prefix then s saves the zone over its layout: fresh1 now with its ID and record line
   "$BACKMUX_TEST_BIN" send term -k C-Space -k s || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'saved layout' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  ! grep -q ' uc' "$f" && grep -q '^pane 2A fresh1$' "$f" || { echo "s did not save the zone over work" >&2; cat "$f" >&2; return 1; }
-  printf '# Backmux layout 3\nview 0 0\n' >"$HOME/.config/backmux/layouts/old" || return 1
+  fresh=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' fresh1) || return 1
+  grep -q "^pane 2B fresh1 $fresh\$" "$f" && grep -q "^record $fresh {" "$f" || { echo "s did not save the zone over work" >&2; cat "$f" >&2; return 1; }
+  printf '# Backmux layout 4\nview 0 0\n' >"$HOME/.config/backmux/layouts/old" || return 1
   out=$("$BACKMUX_TEST_BIN" layout load old 2>&1) && return 1
   [[ "$out" == *'saved by an older backmux'* ]] || { echo "$out" >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout rm work 2>/dev/null && [ ! -e "$f" ] || return 1
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
+# A saved process whose multi setting is on, shown in another zone: a load
+# starts a new process from its launch recipe, named with a number after
+# it, and a load again takes that one. A launch from the Record Manager
+# names the next copy the same way. (A plain attach shows panes once it has
+# two: m0 is the second.)
+test_layouts_multi_copies() {
+  local m1 out f
+  m1=$("$BACKMUX_TEST_BIN" detach --name m1 -- sh -c 'echo M1-UP; exec cat' mark-m1) || return 1
+  "$BACKMUX_TEST_BIN" save m1 >/dev/null && "$BACKMUX_TEST_BIN" set m1 multi=on >/dev/null || return 1
+  f="$HOME/.config/backmux/layouts/two"
+  mkdir -p "${f%/*}" && printf '# Backmux layout 5\nview 0 0\npane 1A m1 %s\n' "$m1" >"$f" || return 1
+  "$BACKMUX_TEST_BIN" detach --name m0 -- sh -c 'echo M0-UP; exec cat' mark-m0 >/dev/null || return 1
+  start_term term m1 120 30 || return 1
+  add_pane term mark-m0 Enter || return 1
+  "$BACKMUX_TEST_BIN" swap m1 w1Az2 2>/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k 0 || return 1
+  sleep 0.3
+  "$BACKMUX_TEST_BIN" send term 1 || return 1
+  for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  wait_gone term 'Zone panel' || return 1
+  out=$("$BACKMUX_TEST_BIN" layout load two 2>&1) || { echo "$out" >&2; return 1; }
+  [[ "$out" == *'Taken 0, attached 0, started 1, new 0, detached 1, failed 0.'* ]] || { echo "$out" >&2; return 1; }
+  wait_slots "11A:m1-2 21A:m1 " || return 1
+  out=$("$BACKMUX_TEST_BIN" layout load two 2>&1) || { echo "$out" >&2; return 1; }
+  [[ "$out" == *'Taken 1, attached 0, started 0, new 0, detached 0, failed 0.'* ]] || { echo "$out" >&2; return 1; }
+  wait_slots "11A:m1-2 21A:m1 " || return 1
+  out=$("$BACKMUX_TEST_BIN" manager launch m1 2>/dev/null) || return 1
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' "$out")" = m1-3 ] || { echo "the Record Manager's copy is not m1-3" >&2; "$BACKMUX_TEST_BIN" ps >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -98,8 +146,8 @@ test_layouts_autoload() {
   layouts="$HOME/.config/backmux/layouts"
   mkdir -p "$layouts" || return 1
   a1=$("$BACKMUX_TEST_BIN" detach --name a1 -- sh -c 'echo A1-UP; exec cat') && "$BACKMUX_TEST_BIN" save a1 >/dev/null || return 1
-  printf '# Backmux layout 4\nview 0 0\npane 1A a1 %s\npane 1B fresh2\n' "$a1" >"$layouts/auto1" || return 1
-  printf '# Backmux layout 4\nview 0 0\npane 1A z3a\n' >"$layouts/auto3" || return 1
+  printf '# Backmux layout 5\nview 0 0\npane 1A a1 %s\npane 1B fresh2\n' "$a1" >"$layouts/auto1" || return 1
+  printf '# Backmux layout 5\nview 0 0\npane 1A z3a\n' >"$layouts/auto3" || return 1
   "$BACKMUX_TEST_BIN" layout autoload auto1 1 >/dev/null && "$BACKMUX_TEST_BIN" layout autoload auto3 1 >/dev/null || return 1
   [ "$("$BACKMUX_TEST_BIN" layout autoload)" = 'zone 1 auto3' ] || { echo "a zone kept two layouts" >&2; "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout autoload auto1 1 >/dev/null && "$BACKMUX_TEST_BIN" layout autoload auto3 3 >/dev/null || return 1
@@ -128,6 +176,7 @@ test_layouts_autoload() {
 }
 
 register_layout_tests() {
-  run_test "layouts: one zone by name; a load takes what runs, starts what ended, never a second copy" test_layouts_one_zone_by_name
+  run_test "layouts: one zone by ID, with the records of unsaved processes; a load takes what runs, starts what ended, never a second copy" test_layouts_one_zone_by_name
+  run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
   run_test "layouts: autoload into a zone when the machine's first workspace starts; the Record Manager marks the zone" test_layouts_autoload
 }

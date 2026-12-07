@@ -139,7 +139,7 @@ test_bus_every_zone_in_use() {
   # a layout of ten panes in zone 1, then one pane moved to each other zone
   layouts="$HOME/.config/backmux/layouts"
   mkdir -p "$layouts" || return 1
-  { echo "# Backmux layout 4"; echo "view 0 0"; echo "pane 1A fz1"
+  { echo "# Backmux layout 5"; echo "view 0 0"; echo "pane 1A fz1"
     for z in 1 2 3 4 5 6 7 8 9; do echo "pane ${z}B fill$z"; done; } >"$layouts/nine" || return 1
   "$BACKMUX_TEST_BIN" layout load nine >/dev/null || return 1
   for z in 2 3 4 5 6 7 8 9; do "$BACKMUX_TEST_BIN" swap "fill$z" "w1Bz$z" 2>/dev/null || return 1; done

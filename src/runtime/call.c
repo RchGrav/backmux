@@ -314,8 +314,12 @@ static int protect_record_action(const struct backmux_invocation *inv,
     backmux_run_id_display(r.id, display_id);
     /* Saving is idempotent: an already-saved process needs no rewrite, but still
      * confirms the protected state on stderr and exits 0. */
+    /* A saved process's record stays in the store (purge never removes it):
+     * no layout keeps a copy of it (store/layout_records.c). */
+    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
     if (!new_name && r.saved) {
         backmux_store_unlock(lock_fd);
+        backmux_layouts_drop_record(home, r.id);
         backmux_sig_note(inv, "Saved %s (%s).\n", r.has_name ? r.name : display_id, display_id);
         backmux_free_run_record(&r);
         free(targets);
@@ -348,6 +352,7 @@ static int protect_record_action(const struct backmux_invocation *inv,
         (void)backmux_write_public_index_atomic(&target.store, &r, NULL);
     }
     backmux_store_unlock(lock_fd);
+    if (!new_name) backmux_layouts_drop_record(home, r.id);
     if (!new_name)
         backmux_sig_note(inv, "Saved %s (%s).\n", r.has_name ? r.name : display_id, display_id);
     backmux_free_argv_alloc(argv, argc);

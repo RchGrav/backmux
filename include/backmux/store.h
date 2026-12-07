@@ -62,6 +62,9 @@ void backmux_record_init_running(struct backmux_run_record *r,
                               int64_t start_unix_ns,
                               int64_t created_unix_ns);
 int backmux_load_record(const char *path, struct backmux_run_record *r);
+/* A record from its JSON text, as backmux_load_record reads a file: 0, or
+ * -1 when the text is not a record. */
+int backmux_parse_record_json(const char *json, struct backmux_run_record *r);
 void backmux_free_run_record(struct backmux_run_record *r);
 /* Initialize launch history from borrowed launch arguments and settings. */
 void backmux_record_initial_launch(struct backmux_run_record *r, int argc, char **argv, const char *cwd);
@@ -138,6 +141,14 @@ int backmux_settings_put(const char *home, const char *name, const char *value);
 /* The folder of the saved layouts: layouts beside the settings file
  * (~/.config/backmux/layouts). */
 int backmux_layouts_dir(const char *home, char *out, size_t n);
+/* The process records that layouts hold for panes of unsaved processes
+ * (layout_records.c): record ID's file as one line (free it), or NULL.
+ * drop removes "record ID" from every layout (backmux save); put adds it
+ * to each layout with a pane of ID and no record line (backmux manager
+ * unsave). */
+char *backmux_record_json_line(const char *record_dir, const char *id);
+void backmux_layouts_drop_record(const char *home, const char *id);
+void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id);
 /* The layout that loads into zone Z (1-9) when the machine's first
  * workspace starts: the setting "autoload-Z NAME" (backmux layout
  * autoload). A layout autoloads into one zone at most, and a zone has one
