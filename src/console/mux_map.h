@@ -22,7 +22,7 @@
  * has room for MUX_SLOTS; 96 is the person's choice of the most one
  * workspace should hold. More panes need another workspace. */
 #define MUX_MAX_PANES 96
-#define MUX_PANES_FULL "all 96 panes are open: start backmux in a new terminal"
+#define MUX_PANES_FULL "all 96 panes are open: detach one (Ctrl-Space ]) to open another"
 _Static_assert(MUX_MAX_PANES <= MUX_SLOTS, "every pane needs a quad");
 
 struct mux;

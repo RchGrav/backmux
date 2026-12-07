@@ -324,9 +324,10 @@ window, it goes to quad D of the first window whose one pane is at A, then
 to the first free quad. A terminal that joins another pane is zoomed until
 the person moves on (a temporary zoom; the bar's Zoom button is yellow). A
 split (Ctrl-Space `|`, `-` or `/`) puts the new terminal at the active
-pane's row neighbour, column neighbour or diagonal quad. A workspace holds
-at most 96 panes; past that, a new pane is refused with "all 96 panes are
-open: start backmux in a new terminal".
+pane's row neighbour, column neighbour or diagonal quad. The map holds at
+most 96 panes, for all the workspaces that share it; past that, a new pane
+is refused with "all 96 panes are open: detach one (Ctrl-Space ]) to open
+another".
 
 **Attach and launch take the active pane's place.** A pane attached or
 launched from the Record Manager takes the active pane's quad. A shell

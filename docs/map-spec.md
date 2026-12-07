@@ -185,12 +185,13 @@ can show parts of up to four windows, and each keeps its own shape.
    both panes. A split is refused when the quad is taken ("w1B is taken").
    **(filled in)** It is also refused while Sort, Spread or Quadrants is
    on, because those views do not show the base's quads.
-5. **The pane limit.** A workspace holds at most 96 panes. A new pane past
-   that (a terminal, a split, an attach that adds one) is refused with
-   "all 96 panes are open: start backmux in a new terminal". A layout with
-   more is opened up to the limit, and the rest are reported. Why 96: the
-   map has room for 324, more than a person uses; more panes need another
-   workspace.
+5. **The pane limit.** The map holds at most 96 panes, for all the
+   workspaces that share it ([linked-workspaces.md](linked-workspaces.md)).
+   A new pane past that (a terminal, a split, an attach that adds one) is
+   refused with "all 96 panes are open: detach one (Ctrl-Space ]) to open
+   another". A layout with more is opened up to the limit, and the rest
+   are reported. Why 96: the map has room for 324, more than a person
+   uses.
 
 ## 8. Attaching and launching into the active pane
 
