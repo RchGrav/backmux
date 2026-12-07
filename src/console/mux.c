@@ -3,6 +3,7 @@
  * mux_*.c files; mux.h says which does what. */
 #include "mux.h"
 #include "mux_export.h"
+#include "bus.h"
 
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
@@ -58,6 +59,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
     m->now = mux_mono_ms();
+    m->bus = bus_open(store, &(struct bus_events){.ctx = m});
     m->resident = backmux_console_is_resident();
     m->sys_cpu = -1;
     struct winsize ws;
@@ -204,7 +206,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
         if (!hold) mux_render(m);
 
-        struct pollfd pfds[1 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND];
+        struct pollfd pfds[1 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
         int idx[MUX_SLOTS], write_idx[MUX_SLOTS];
         nfds_t nf = 0;
         pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
@@ -228,6 +230,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         /* chat's sends in flight, and its timers (a lone Esc, a hint) */
         int sidx = (int)nf, snf = m->chat ? chat_poll_fds(m->chat, pfds + nf, CHAT_MAX_OUTBOUND) : 0;
         nf += (nfds_t)snf;
+        int bidx = (int)nf, bnf = bus_poll_fds(m->bus, pfds + nf, BUS_POLL_FDS);
+        nf += (nfds_t)bnf;
         int timeout = m->dirty || mux_play_moving(m) || mux_manager_moving(m) ? MUX_FRAME_MS : MUX_LOOK_MS;
         int64_t bar = mux_scroll_due(m); /* the scrollback's bar hides then */
         if (bar >= 0 && bar < timeout) timeout = (int)bar + 1;
@@ -238,12 +242,15 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             if (due >= 0 && due < timeout) timeout = (int)due;
         }
         if (hold && hold < timeout) timeout = hold;
+        int64_t bus_due = bus_due_in(m->bus, m->now);
+        if (bus_due >= 0 && bus_due < timeout) timeout = (int)bus_due + 1;
         int pr = poll(pfds, nf, timeout);
         if (pr < 0 && errno != EINTR) {
             rc = 1;
             break;
         }
         m->now = mux_mono_ms();
+        bus_poll_done(m->bus, pfds + bidx, pr > 0 ? bnf : 0, m->now);
         mux_play_tick(m);
         if (m->chat) {
             if (pr > 0 && snf > 0) chat_poll_done(m->chat, pfds + sidx, snf, m->now);
@@ -306,6 +313,7 @@ out:
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
     mux_chat_release(m);
     chat_free(m->chat);
+    bus_close(m->bus);
     comp_free(m->comp);
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)

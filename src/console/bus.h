@@ -1,0 +1,51 @@
+#pragma once
+/* console/bus.h - the machine's bus (docs/linked-workspaces.md, section 4).
+ *
+ * One unix socket per store, in <store>/bus/, held by the primary: the
+ * first copy to take the bus lock. The lock is held for as long as the
+ * primary runs, so a socket whose lock is held belongs to a running
+ * primary, and one whose lock is free is left from a crash. Other copies
+ * connect as clients. The primary sends them the list of copies in the
+ * order they started; when the primary exits, each copy waits a time set
+ * by its place in that order and then tries the lock, so the copy that has
+ * run longest becomes the primary.
+ *
+ * Messages are lines of text, at most BUS_LINE_MAX bytes. The bus keeps
+ * the list of copies itself; every other line goes to its owner. */
+#include <poll.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#define BUS_MAX_PEERS 32
+#define BUS_LINE_MAX 4096
+#define BUS_POLL_FDS (2 + BUS_MAX_PEERS)
+
+struct backmux_store;
+struct bus;
+
+enum bus_role { BUS_CLIENT, BUS_PRIMARY, BUS_WAITING };
+
+struct bus_events {
+    void *ctx;
+    /* A line from client peer (primary), or from the primary (peer -1). */
+    void (*line)(void *ctx, int peer, const char *line);
+    /* This copy became the primary, a client, or lost the primary. */
+    void (*role)(void *ctx, enum bus_role role);
+    /* Primary only: client peer joined or left. */
+    void (*peer)(void *ctx, int peer, bool joined);
+};
+
+/* NULL when the store has no bus: the FIFO transport is in use, or the
+ * folder or socket cannot be made. ev is copied. */
+struct bus *bus_open(const struct backmux_store *store, const struct bus_events *ev);
+void bus_close(struct bus *b);
+enum bus_role bus_role(const struct bus *b);
+/* Fills at most max poll entries; returns how many. */
+int bus_poll_fds(struct bus *b, struct pollfd *pfds, int max);
+/* After poll: reads, accepts, and runs the succession's timers. */
+void bus_poll_done(struct bus *b, const struct pollfd *pfds, int n, int64_t now_ms);
+/* Milliseconds until the bus needs bus_poll_done without input, or -1. */
+int64_t bus_due_in(const struct bus *b, int64_t now_ms);
+/* Primary: to client peer, or to every client with peer -1. Client: to the
+ * primary (peer is ignored). The line must not hold a newline. */
+void bus_send(struct bus *b, int peer, const char *line);

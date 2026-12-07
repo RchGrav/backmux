@@ -6894,6 +6894,8 @@ test_send_mouse_off_is_reported() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_manager_grid.sh"
 # shellcheck source=tests/test_remote.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_remote.sh"
+# shellcheck source=tests/test_bus.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"
 
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
@@ -7114,22 +7116,12 @@ run_test "an attach takes the active pane's place: a waiting shell ends, a runni
 run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new terminal goes" test_tagged_rows_open_beside_each_other
 run_test "with no pane on screen (an empty window from the windows panel), an attach goes into the window on screen" test_attach_into_the_window_on_screen
 run_test "ending a pane (Ctrl-Space k, its x): an idle shell ends at once; a busy pane asks, n keeps it, a second click ends it" test_end_a_pane
-run_test "splits: - opens the column neighbour, / the diagonal, | the row neighbour; a taken quad is refused" test_splits_open_beside_and_refuse_a_taken_quad
-run_test "the zone panel (Ctrl-Space 0): a click shows a window, empty or not; a digit goes to that zone, an empty one gets a new terminal; Esc closes it" test_zone_panel_and_an_empty_zone
-run_test "the zone panel's magnifier, for a pane carried from the windows panel: a taken quad does nothing, leaving puts it away, a right click follows, a left click moves" test_zone_panel_magnifier
-run_test "the windows panel: a pane dragged onto a quad moves there; onto the zone map, the magnifier sends it to a quad; the panel stays open; the bar has no window buttons" test_windows_panel_drags_a_pane
-run_test "the windows panel: [|] or [-] only on a window it divides; the view is one heavy box" test_windows_panel_marks_only_dividing_windows
-run_test "the map panels: both open at once, a title bar drags a panel, its close control closes it, and it opens where it was put" test_map_panels_float
-run_test "the windows panel with Quadrants on: shows the view, refuses a drop on a quad, sends a pane to another zone" test_windows_panel_in_a_view
-run_test "the keys cross zone borders: Ctrl-Alt-arrows move a pane into the next zone, Alt-arrows go there; the map's edge stops them" test_keys_cross_zones
-run_test "a layout keeps each window's H or V" test_layout_keeps_each_window_setting
+register_map_tests
 run_test "a new terminal still starts after an install replaced the running binary" test_new_terminal_after_reinstall
 run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
 run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, Ctrl-Space m, labels; the Record Manager moves a pane here" test_map_moves_and_zones
 run_test "bare backmux opens the workspace on a terminal; help inside it and with no terminal" test_bare_backmux_opens_the_workspace
 run_test "the map: a pane moved on purpose is not pulled back when another passes its saved home" test_map_move_leaves_a_pane_moved_on_purpose
-run_test "the map: a new terminal takes the first empty window, then D of a one-pane window, zoomed for the moment; z zoom stays" test_map_zone_fills_before_the_next
-run_test "a window's [|] or [-] switches its panes between columns and rows; quadrants; recording size" test_bar_direction_button
 run_test "the log viewer: type to filter, Space excludes lines like the selected one, Ctrl-R resets" test_viewer_filters_and_excludes
 run_test "the log viewer: help for its mode; numbers and times come from the index, none shown without one" test_viewer_help_and_index
 run_test "the log viewer: follows a growing log, leaves and returns to the tail, says how the process ended" test_viewer_follows_a_growing_log
@@ -7161,6 +7153,7 @@ run_test "manager launch: the caller's folder unless pinned; multi=on starts a n
 run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
 run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
 register_remote_tests
+register_bus_tests
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
