@@ -71,6 +71,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
     {"mcp", NULL, 0, 0, SPEC_STRICT, "usage: backmux mcp"},
+    {"acp", NULL, 1, -1, 0, "usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
      "usage: backmux ps [OPTIONS]"},
     {"end", NULL, 1, -1, SPEC_PRINT | SPEC_STRICT, usage_end},

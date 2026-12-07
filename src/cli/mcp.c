@@ -23,7 +23,7 @@
 #define TIMEOUT_DEFAULT_MS 30000
 #define TIMEOUT_MAX_MS 600000
 
-static const char *const not_tools[] = {"attach", "shell", "manager", "top", "mcp", NULL};
+static const char *const not_tools[] = {"attach", "shell", "manager", "top", "mcp", "acp", NULL};
 
 static bool is_tool(const char *name) {
     for (int i = 0; not_tools[i]; i++)

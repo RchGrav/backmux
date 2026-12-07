@@ -39,5 +39,8 @@ bool backmux_remote_forward(const struct backmux_store *store, const char *verb,
 bool backmux_linked_sender(const struct backmux_store *store, char *out, size_t n);
 int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc,
                               char **argv);
+/* backmux acp --host NAME [--cwd DIR] [--] COMMAND...: an editor's ACP
+ * session with the agent harness COMMAND on machine NAME (remote_acp.c). */
+int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv);
 
 #endif

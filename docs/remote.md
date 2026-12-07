@@ -277,6 +277,12 @@ built, and where it differs are in
 [Linked workspaces](linked-workspaces.md), sections 8 to 12 and
 "Built so far". That link is not the shim's link described above.
 
+## Agents for an editor
+
+`backmux acp --host NAME [--cwd DIR] -- COMMAND` is an ACP agent that an
+editor starts: it runs the agent harness COMMAND on machine NAME and passes
+the session's messages between them. See `backmux help acp`.
+
 ## Known gaps
 
 - A machine with backmux installed runs the process under the shim. A peer

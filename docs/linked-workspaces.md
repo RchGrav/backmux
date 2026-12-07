@@ -287,6 +287,27 @@ Where step 3 differs from the rules, to be settled:
 
 Step 3 is built.
 
+Step 4, `backmux acp` (section 13, rule 6), is built for a machine with an
+entry here (`src/runtime/remote_acp.c`), with these choices **(filled in
+for now: section 15, questions 5 and 6)**:
+
+- Backmux is the agent that an editor starts. `--host NAME` names the
+  machine, and the words after the options name the harness in its ACP
+  mode. The harness runs in the home folder there, through the machine's
+  command.
+- The session's messages pass unchanged, except two: `initialize` offers
+  none of the editor's file reads, file writes, or terminals, so the
+  harness uses its own machine's; with `--cwd DIR`, `session/new` and
+  `session/load` name DIR as the session's folder there.
+- The session is not a process record, and its conversation is not
+  recorded. It ends when the editor ends it or the harness exits.
+
+Where step 4 differs from the rules, to be settled:
+
+- A machine that links this one, with no entry here, cannot run a harness:
+  starting a program there over the link is not built.
+- `backmux acp` does not go through the primary (section 13, rule 4).
+
 ## 1. Purpose
 
 1. The workspaces on one machine work as one. They share one map, each
