@@ -17,6 +17,13 @@ Step 1 of section 14 is partly built:
 - One map (sections 5 and 6): `src/console/mux_share.c` and
   `src/console/mux_share_hold.c`. Places changed together travel as one
   `set` line, applied as one change.
+- The checks of changes (section 4, rules 8 and 9; section 6, rule 3):
+  `src/console/mux_share_map.c`. Each change carries a request number and
+  the number of the last change its workspace had seen. The primary
+  refuses a change to a place or a pane that another workspace changed
+  after that, and sends the sender the places as they are. After a
+  handover, each workspace sends again the requests that were not
+  answered; the new primary acknowledges those it had applied.
 
 Where the build differs from the rules, to be settled:
 
@@ -24,13 +31,18 @@ Where the build differs from the rules, to be settled:
   workspace shows their zone. Section 5, rules 4 and 5, say that it closes
   them when it leaves the zone. Why: one workspace then works exactly as
   before, with no reconnecting at each change of zone.
-- The primary applies changes in the order they arrive, without the checks
-  of section 6, rule 3. After a handover, nothing is sent again
-  (section 4, rule 9).
 - The primary does not yet check the processes in zones that no workspace
   shows (section 5, rule 7).
 - When every zone is in use, a new workspace keeps a map of its own instead
   of being refused (section 5, rule 8).
+- A plain attach becomes a workspace at its first Ctrl-Space key, not at
+  its second pane (section 5, rule 9). It takes an empty zone that no
+  workspace shows after it detaches from its process, not before.
+- A new `backmux shell` takes an empty zone that no workspace shows. When
+  there is none, it does not take a zone that holds panes (section 5,
+  rule 8).
+- The H or V of a window (`wide` lines) is not checked: the last change
+  applies.
 - `backmux swap`, labels, and layouts still travel in the request files of
   section 3, rule 3. From outside every workspace, they go to the primary's
   files, and a label without a zone is not resolved there (section 6,

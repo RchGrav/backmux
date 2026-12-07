@@ -1,18 +1,33 @@
 #pragma once
-/* console/mux_share_int.h - what mux_share.c and mux_share_hold.c share:
- * the state of the machine's map here, and the handshake that moves a
- * pane's connection between workspaces (mux_share.h). */
+/* console/mux_share_int.h - what mux_share.c, mux_share_map.c and
+ * mux_share_hold.c share: the state of the machine's map here, its changes,
+ * and the handshake that moves a pane's connection between workspaces
+ * (mux_share.h). */
 #include "mux.h"
 #include "bus.h"
+#include <ctype.h>
+#include <limits.h>
 
 #define SELF (-2)
 #define NOBODY (-1)
 #define HOLDS (2 * MUX_MAX_PANES)
+#define APPLIED_MAX (BUS_MAX_PEERS + 1)
+#define PENDING_MAX 32
 
 struct hold {
     char id[ID_STR_LEN];
     int by;     /* the peer with its connection, SELF, or NOBODY */
     int wanted; /* the peer waiting to connect, SELF, or NOBODY */
+};
+
+struct applied {
+    int pid;
+    long long req;
+};
+
+struct pending {
+    long long req;
+    char *line;
 };
 
 struct mux_share {
@@ -31,6 +46,14 @@ struct mux_share {
     int nwanting;
     struct hold holds[HOLDS]; /* the primary's: who has each pane's connection */
     int peer_pid[BUS_MAX_PEERS];
+    /* changes (mux_share_map.c) */
+    long long seq;                  /* the last change of the map, as the primary numbers them */
+    long long place_seq[MUX_SLOTS]; /* the change that last changed each place */
+    int place_by[MUX_SLOTS];        /* the process ID of the workspace that made it */
+    struct applied applied[APPLIED_MAX]; /* the last request applied from each workspace */
+    long long req;                  /* this workspace's last request */
+    struct pending pending[PENDING_MAX]; /* requests sent and not answered, oldest first */
+    int npending;
 };
 
 static inline int zone_of(int s) { return mux_slot_rank(s) / 36; }
@@ -43,6 +66,17 @@ bool share_in_list(char (*l)[ID_STR_LEN], int n, const char *id);
 void share_list_add(char (*l)[ID_STR_LEN], int *n, const char *id);
 void share_list_drop(char (*l)[ID_STR_LEN], int *n, const char *id);
 void share_say(struct mux *m, int peer, const char *fmt, ...);
+
+/* mux_share_map.c: changes to the map */
+void share_drop_pane(struct mux *m, struct pane *p); /* off the map: nothing here points at it */
+void share_send_changes(struct mux *m);              /* the places changed here, as one set line */
+void share_send_map(struct mux *m, int peer);        /* the whole map, to a new workspace */
+void share_prim_set(struct mux *m, int peer, const char *line);
+void share_on_set(struct mux *m, const char *line);
+void share_on_refused(struct mux *m, const char *line);
+void share_answered(struct mux_share *sh, long long req); /* requests up to req need no resending */
+void share_send_again(struct mux *m);                     /* after a handover: the unanswered requests */
+void share_took_over(struct mux *m);                      /* this workspace became the primary */
 
 /* mux_share_hold.c: connections, and the primary's records of who holds
  * each pane's connection and who shows each zone. who is a client peer,

@@ -6,10 +6,7 @@
 /* console/mux_share.c - the machine's one map, kept over the bus
  * (mux_share.h). Lines on the bus:
  *
- *   set PLACE=ID/NAME PLACE=- ... places that changed together, applied as
- *                                 one change: every pane named leaves its
- *                                 place first, then each goes to its new one,
- *                                 and a pane left without a place leaves the map
+ *   set ... / refused ... / ack   changes to the map (mux_share_map.c)
  *   wide w=WINDOW v=0|1           a window's H (1) or V (0)
  *   end                           the primary's map is all sent (to a new client)
  *   shows z=ZONE pid=PID          a workspace shows ZONE (to the primary)
@@ -64,127 +61,6 @@ static bool word(const char *line, const char *key, char *out, size_t n) {
     return out[0] != '\0';
 }
 
-/* ---- connections ------------------------------------------------------------ */
-
-/* A pane on the map with no connection here. */
-static struct pane *unheld_pane(const char *id, const char *name) {
-    struct pane *p = calloc(1, sizeof(*p));
-    if (!p || !(p->scr = backmux_screen_new(1, 1))) {
-        free(p);
-        return NULL;
-    }
-    p->rfd = p->wfd = -1;
-    p->saved = -1;
-    p->cpu_pct = -1;
-    snprintf(p->id, sizeof(p->id), "%s", id);
-    snprintf(p->name, sizeof(p->name), "%s", name);
-    return p;
-}
-
-/* A pane off the map: nothing here may point at it any more. */
-static void drop_pane(struct mux *m, struct pane *p) {
-    if (m->copying.pane == p) m->copying.pane = NULL;
-    if (m->pn.mag.pane == p) mux_magnifier_cancel(m);
-    if (m->pn.drag.pane == p) m->pn.drag.on = false, m->pn.drag.pane = NULL;
-    mux_pane_forget(m, p);
-    mux_pane_free(p);
-}
-
-/* ---- the map ---------------------------------------------------------------- */
-
-struct entry {
-    int at;
-    char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
-};
-
-/* A set line's entries. */
-static int parse_set(const char *line, struct entry *e, int max) {
-    int n = 0;
-    for (const char *t = strchr(line, ' '); t && n < max; t = strchr(t + 1, ' ')) {
-        int at = -1, used = 0;
-        if (sscanf(t + 1, "%d=%n", &at, &used) != 1 || at < 0 || at >= MUX_SLOTS) continue;
-        const char *v = t + 1 + used;
-        size_t len = strcspn(v, " ");
-        e[n].at = at;
-        e[n].id[0] = e[n].name[0] = '\0';
-        if (!(len == 1 && *v == '-')) {
-            const char *slash = memchr(v, '/', len);
-            if (!slash) continue;
-            snprintf(e[n].id, sizeof(e[n].id), "%.*s", (int)(slash - v), v);
-            snprintf(e[n].name, sizeof(e[n].name), "%.*s", (int)(len - (size_t)(slash - v) - 1), slash + 1);
-        }
-        n++;
-    }
-    return n;
-}
-
-/* Before the primary's map is here, a pane already here is this
- * workspace's own: it is kept aside, not dropped. */
-static void lift(struct mux *m, struct pane *p, int at, struct pane **loose, int *nloose) {
-    struct mux_share *sh = m->share;
-    m->base[at] = NULL;
-    if (!sh->joined && strcmp(sh->synced[at], p->id) && sh->nmine < MUX_MAX_PANES) {
-        sh->mine[sh->nmine] = p, sh->mine_at[sh->nmine++] = at;
-        return;
-    }
-    loose[(*nloose)++] = p;
-}
-
-static void apply_set(struct mux *m, const char *line) {
-    struct mux_share *sh = m->share;
-    static struct entry e[MUX_SLOTS];
-    struct pane *loose[2 * MUX_SLOTS];
-    int got = parse_set(line, e, MUX_SLOTS), n = 0, nloose = 0;
-    /* What this map has already (a workspace's own change, sent back) stays. */
-    for (int i = 0; i < got; i++) {
-        const struct pane *now = m->base[e[i].at];
-        snprintf(sh->synced[e[i].at], ID_STR_LEN, "%s", e[i].id);
-        if (!strcmp(now ? now->id : "", e[i].id) && (sh->joined || !now)) {
-            if (now) snprintf(m->base[e[i].at]->name, sizeof(now->name), "%s", e[i].name);
-            continue;
-        }
-        e[n++] = e[i];
-    }
-    if (!n) return;
-    /* Every pane named, and every pane on a place named, leaves its place. */
-    for (int i = 0; i < n; i++) {
-        int at = -1;
-        if (m->base[e[i].at]) lift(m, m->base[e[i].at], e[i].at, loose, &nloose);
-        struct pane *p = e[i].id[0] ? share_find_id(m, e[i].id, &at) : NULL;
-        if (p) lift(m, p, at, loose, &nloose);
-    }
-    for (int i = 0; i < n; i++) {
-        if (!e[i].id[0]) continue;
-        struct pane *p = NULL;
-        for (int k = 0; k < nloose && !p; k++)
-            if (loose[k] && !strcmp(loose[k]->id, e[i].id)) p = loose[k], loose[k] = NULL;
-        if (!p && !(p = unheld_pane(e[i].id, e[i].name))) continue;
-        snprintf(p->name, sizeof(p->name), "%s", e[i].name);
-        m->base[e[i].at] = p;
-    }
-    for (int k = 0; k < nloose; k++)
-        if (loose[k]) drop_pane(m, loose[k]);
-    m->layout_changed = m->advertise = m->dirty = true;
-}
-
-/* The places that differ from the last agreed map, as one set line; the
- * agreed map takes them. Empty when nothing differs. */
-static bool diff_line(struct mux *m, char *line, size_t n) {
-    struct mux_share *sh = m->share;
-    size_t k = (size_t)snprintf(line, n, "set");
-    bool any = false;
-    for (int s = 0; s < MUX_SLOTS; s++) {
-        const struct pane *p = m->base[s];
-        if (!strcmp(p ? p->id : "", sh->synced[s])) continue;
-        int w = p ? snprintf(line + k, n - k, " %d=%s/%s", s, p->id, p->name) : snprintf(line + k, n - k, " %d=-", s);
-        if (w < 0 || (size_t)w >= n - k) break; /* the rest goes in the next pass */
-        k += (size_t)w;
-        snprintf(sh->synced[s], ID_STR_LEN, "%s", p ? p->id : "");
-        any = true;
-    }
-    return any;
-}
-
 /* ---- lines from the bus ----------------------------------------------------- */
 
 /* The primary's map is here. A pane kept aside that is on it takes its
@@ -210,7 +86,7 @@ static void joined(struct mux *m) {
         mux_notice(m, "every zone is in use: this workspace's map is its own");
         sh->alone = true;
         for (int s = 0; s < MUX_SLOTS; s++)
-            if (m->base[s]) drop_pane(m, m->base[s]), m->base[s] = NULL;
+            if (m->base[s]) share_drop_pane(m, m->base[s]), m->base[s] = NULL;
         for (int i = 0; i < sh->nmine; i++) m->base[sh->mine_at[i]] = sh->mine[i];
         sh->nmine = 0;
         m->layout_changed = m->advertise = m->dirty = true;
@@ -225,13 +101,13 @@ static void joined(struct mux *m) {
         struct pane *same = share_find_id(m, p->id, &at);
         if (same) {
             m->base[at] = p;
-            drop_pane(m, same);
+            share_drop_pane(m, same);
             continue;
         }
         int s = !connected(p) ? -1 : mux_rank_slot(to * 36 + mux_slot_rank(sh->mine_at[i]) % 36);
         if (s >= 0 && m->base[s]) s = mux_new_place(m, to);
         if (s < 0) {
-            drop_pane(m, p);
+            share_drop_pane(m, p);
             continue;
         }
         m->base[s] = p;
@@ -241,6 +117,7 @@ static void joined(struct mux *m) {
     sh->joined = true;
     sh->sent_zone = -1, sh->nheld = 0, sh->nwanting = 0;
     m->layout_changed = m->advertise = m->dirty = true;
+    share_send_again(m); /* after a handover: what the last primary did not answer */
     if (placed) {
         mux_go_zone(m, to);
         mux_settle(m);
@@ -254,8 +131,11 @@ static void from_primary(struct mux *m, const char *line) {
     char id[ID_STR_LEN] = "", z[8], pid[16];
     (void)word(line, "id", id, sizeof(id));
     if (!strncmp(line, "set ", 4)) {
-        apply_set(m, line);
-        if (sh->joined) mux_settle(m);
+        share_on_set(m, line);
+    } else if (!strncmp(line, "refused ", 8)) {
+        share_on_refused(m, line);
+    } else if (!strncmp(line, "ack ", 4)) {
+        share_answered(sh, strtoll(line + 8, NULL, 10));
     } else if (!strncmp(line, "wide ", 5) && word(line, "w", z, sizeof(z)) && atoi(z) >= 0 && atoi(z) < MUX_WINDOWS) {
         m->wide[atoi(z)] = sh->synced_wide[atoi(z)] = strstr(line, " v=1") != NULL;
         m->dirty = true;
@@ -274,9 +154,7 @@ static void from_client(struct mux *m, int peer, const char *line) {
     char id[ID_STR_LEN] = "", z[8], pid[16];
     (void)word(line, "id", id, sizeof(id));
     if (!strncmp(line, "set ", 4)) {
-        apply_set(m, line);
-        bus_send(m->bus, -1, line); /* to every workspace, the sender too */
-        mux_settle(m);
+        share_prim_set(m, peer, line);
     } else if (!strncmp(line, "wide ", 5) && word(line, "w", z, sizeof(z)) && atoi(z) >= 0 && atoi(z) < MUX_WINDOWS) {
         m->wide[atoi(z)] = m->share->synced_wide[atoi(z)] = strstr(line, " v=1") != NULL;
         bus_send(m->bus, -1, line);
@@ -303,14 +181,9 @@ static void on_peer(void *ctx, int peer, bool came) {
     struct mux_share *sh = m->share;
     if (sh->alone) return;
     if (came) {
-        static char line[BUS_LINE_MAX];
         for (int w = 0; w < MUX_WINDOWS; w++)
             if (m->wide[w]) share_say(m, peer, "wide w=%d v=1", w);
-        /* The whole map, as differences from an empty one. */
-        size_t k = (size_t)snprintf(line, sizeof(line), "set");
-        for (int s = 0; s < MUX_SLOTS; s++)
-            if (m->base[s]) k += (size_t)snprintf(line + k, sizeof(line) - k, " %d=%s/%s", s, m->base[s]->id, m->base[s]->name);
-        bus_send(m->bus, peer, line);
+        share_send_map(m, peer);
         for (int z = 0; z < MUX_ZONES; z++) share_say(m, peer, "shown z=%d pid=%d", z, sh->zone_pid[z]);
         share_say(m, peer, "end");
         return;
@@ -337,6 +210,7 @@ static void on_role(void *ctx, enum bus_role role) {
         memset(sh->synced_wide, 0, sizeof(sh->synced_wide));
     } else if (role == BUS_PRIMARY) {
         /* This copy's map is the machine's map now. */
+        share_took_over(m);
         memset(sh->holds, 0, sizeof(sh->holds));
         memset(sh->zone_pid, 0, sizeof(sh->zone_pid));
         memset(sh->peer_pid, 0, sizeof(sh->peer_pid));
@@ -372,8 +246,10 @@ void mux_share_open(struct mux *m) {
 void mux_share_close(struct mux *m) {
     bus_close(m->bus);
     m->bus = NULL;
-    if (m->share)
+    if (m->share) {
         for (int i = 0; i < m->share->nmine; i++) mux_pane_free(m->share->mine[i]);
+        share_answered(m->share, LLONG_MAX);
+    }
     free(m->share);
     m->share = NULL;
 }
@@ -390,7 +266,7 @@ void mux_share_hand_back(struct mux *m, struct pane *p) {
     if (!m->share || !m->bus || !m->share->joined) return;
     mux_base_remove(m, p);
     mux_share_sync(m);
-    drop_pane(m, p); /* off the map, so the exit's cleanup would not free it */
+    share_drop_pane(m, p); /* off the map, so the exit's cleanup would not free it */
 }
 
 bool mux_share_zone_taken(const struct mux *m, int z) {
@@ -425,8 +301,7 @@ void mux_share_sync(struct mux *m) {
         sh->nwanting = 0; /* the panes of the zone shown now are wanted again */
     }
     /* What changed on this map since the last agreed one. */
-    static char line[BUS_LINE_MAX];
-    if (diff_line(m, line, sizeof(line))) bus_send(m->bus, -1, line);
+    share_send_changes(m);
     for (int w = 0; w < MUX_WINDOWS; w++)
         if (m->wide[w] != sh->synced_wide[w]) {
             sh->synced_wide[w] = m->wide[w];

@@ -312,6 +312,10 @@ void bus_close(struct bus *b) {
 
 enum bus_role bus_role(const struct bus *b) { return b ? b->role : BUS_WAITING; }
 
+int bus_peer_pid(const struct bus *b, int peer) {
+    return b && peer >= 0 && peer < BUS_MAX_PEERS && b->peers[peer].fd >= 0 ? b->peers[peer].pid : 0;
+}
+
 int bus_poll_fds(struct bus *b, struct pollfd *pfds, int max) {
     int n = 0;
     if (!b) return 0;
