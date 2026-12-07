@@ -49,12 +49,12 @@ extract_id() {
 # Bare foreground: stream the process output, print no id and no startup note.
 # (It runs on a PTY, so lines end in \r\n and stderr is merged.)
 out=$(backmux -- /bin/sh -c 'echo smoke-out; echo smoke-err >&2' 2>&1 | tr -d '\r')
-printf '%s\n' "$out" | grep -qx 'smoke-out' || fail "foreground stdout missing"
-printf '%s\n' "$out" | grep -qx 'smoke-err' || fail "foreground stderr missing"
-if printf '%s\n' "$out" | grep -q 'backmux  started'; then
+grep -qx 'smoke-out' <<<"$out" || fail "foreground stdout missing"
+grep -qx 'smoke-err' <<<"$out" || fail "foreground stderr missing"
+if grep -q 'backmux  started' <<<"$out"; then
   fail "foreground process printed a startup note"
 fi
-if printf '%s\n' "$out" | grep -Eq '^[0-9a-f]{12}$'; then
+if grep -Eq '^[0-9a-f]{12}$' <<<"$out"; then
   fail "foreground process printed an id line"
 fi
 full=$(basename "$(ls "$LOG_DIR/"*.log | head -n1)" .log)
@@ -95,16 +95,16 @@ server=$(backmux -d --name port-smoke -- python3 -c 'import socket,time; s=socke
 [ "${#server}" -eq 12 ] || fail "server id missing"
 for _ in $(seq 1 30); do
   psout=$(backmux ps 2>/dev/null || true)
-  if printf '%s\n' "$psout" | grep -Eq '127\.0\.0\.1:[0-9]+/tcp'; then
+  if grep -Eq '127\.0\.0\.1:[0-9]+/tcp' <<<"$psout"; then
     break
   fi
   sleep 0.1
 done
-printf '%s\n' "$psout" | grep -q '^BACKMUX ID[[:space:]]\+TYPE[[:space:]]\+COMMAND[[:space:]]\+CREATED[[:space:]]\+STATUS[[:space:]]\+PORTS[[:space:]]\+NAMES' ||
+grep -q '^BACKMUX ID[[:space:]]\+TYPE[[:space:]]\+COMMAND[[:space:]]\+CREATED[[:space:]]\+STATUS[[:space:]]\+PORTS[[:space:]]\+NAMES' <<<"$psout" ||
   fail "ps header is not Docker-shaped"
 # Port observation reads /proc: Linux-only (macOS shows an honest empty PORTS).
 if [ "$(uname -s)" = Linux ]; then
-  printf '%s\n' "$psout" | grep -Eq '127\.0\.0\.1:[0-9]+/tcp' ||
+  grep -Eq '127\.0\.0\.1:[0-9]+/tcp' <<<"$psout" ||
     fail "observed listening port missing from ps"
 fi
 backmux end port-smoke >/dev/null 2>&1 || true

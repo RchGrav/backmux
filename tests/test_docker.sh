@@ -20,7 +20,7 @@ test_docker_run_grammar() {
   [ "$rc" -eq 42 ] && [ "$out" = "not a tty" ] || { echo "run without -t: rc=$rc out=$out" >&2; return 1; }
   [ "$(TS_RUN_E=passed "$BACKMUX_TEST_BIN" run --rm -e TS_RUN_E sh -c 'echo "$TS_RUN_E"')" = passed ] || { echo "-e KEY did not pass it through" >&2; return 1; }
   out=$("$BACKMUX_TEST_BIN" run -d sh -c 'exit 42' 2>"$TEST_ROOT/dr.err") || return 1
-  printf '%s\n' "$out" | grep -Eqx '[a-f][0-9a-f]{11}' && [ ! -s "$TEST_ROOT/dr.err" ] ||
+  grep -Eqx '[a-f][0-9a-f]{11}' <<<"$out" && [ ! -s "$TEST_ROOT/dr.err" ] ||
     { echo "run -d printed: $out / $(cat "$TEST_ROOT/dr.err")" >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" wait "$out" 2>/dev/null)" = 42 ] || { echo "run -d lost the exit status" >&2; return 1; }
   for args in "" "--bogus x" "-z x" "-p 80:80 x" "-w"; do

@@ -2,6 +2,7 @@
 #include "bus.h"
 #include "mux_share.h"
 #include "mux_share_int.h"
+#include "backmux/platform.h"
 
 /* console/mux_share.c - the machine's one map, kept over the bus
  * (mux_share.h). Lines on the bus:
@@ -235,6 +236,16 @@ static void on_peer(void *ctx, int peer, bool came) {
     sh->peer_pid[peer] = 0;
 }
 
+/* Whether a workspace's process has ended. One that has exited and that its
+ * parent has not reaped yet has ended too, though kill(pid, 0) still finds
+ * it: its bus connection closed as it exited, so another workspace can
+ * take the bus before it is reaped. */
+static bool workspace_ended(int pid) {
+    char state = 0;
+    if (kill(pid, 0) != 0) return errno == ESRCH;
+    return backmux_read_proc_stat_tokens(pid, &state, NULL) == 0 && state == 'Z';
+}
+
 static void on_role(void *ctx, enum bus_role role) {
     struct mux *m = ctx;
     struct mux_share *sh = m->share;
@@ -251,7 +262,7 @@ static void on_role(void *ctx, enum bus_role role) {
         /* The zones of the workspaces still running stay theirs while they
          * connect again; the last primary's zone is free. */
         for (int z = 0; z < MUX_ZONES; z++)
-            if (sh->zone_pid[z] && sh->zone_pid[z] != (int)getpid() && kill(sh->zone_pid[z], 0) != 0 && errno == ESRCH)
+            if (sh->zone_pid[z] && sh->zone_pid[z] != (int)getpid() && workspace_ended(sh->zone_pid[z]))
                 sh->zone_pid[z] = 0;
         memset(sh->peer_pid, 0, sizeof(sh->peer_pid));
         for (int s = 0; s < MUX_SLOTS; s++) snprintf(sh->synced[s], ID_STR_LEN, "%s", m->base[s] ? m->base[s]->id : "");
@@ -325,7 +336,7 @@ static bool other_workspace_runs(const struct mux *m) {
         int pid = 0;
         char tail[2] = "";
         if (sscanf(e->d_name, "mux.%d%1s", &pid, tail) == 1 && pid > 1 && pid != (int)getpid() &&
-            !(kill(pid, 0) != 0 && errno == ESRCH))
+            !workspace_ended(pid))
             found = true;
     }
     if (d) closedir(d);
@@ -371,7 +382,7 @@ void mux_share_sync(struct mux *m) {
         sh->zones_checked = m->now;
         share_prim_check(m);
         for (int i = 0; i < MUX_ZONES; i++)
-            if (sh->zone_pid[i] && sh->zone_pid[i] != (int)getpid() && kill(sh->zone_pid[i], 0) != 0 && errno == ESRCH)
+            if (sh->zone_pid[i] && sh->zone_pid[i] != (int)getpid() && workspace_ended(sh->zone_pid[i]))
                 share_prim_shows(m, NOBODY, sh->zone_pid[i], -1);
     }
     if (z != sh->sent_zone) {

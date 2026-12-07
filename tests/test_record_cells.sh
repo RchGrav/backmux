@@ -73,13 +73,18 @@ test_stacked_combining_characters() {
 # comes. On a screen (the program placed the cursor), a spinner writes eight
 # steps to one cell at once, inside one beat; the page spreads a beat's
 # changes across its time, so each step plays, one after another. A
-# recorder that copied the screen on a clock kept the last step.
+# recorder that copied the screen on a clock kept the last step. The
+# program places the cursor 0.2 seconds before the spinner writes: a beat
+# that the switch from lines to a screen divides plays the screen's changes
+# in the rest of the beat only, which can be under a millisecond.
 test_recording_keeps_every_spinner_step() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
   local page="$TEST_ROOT/spinner.html" steps
   "$BACKMUX_TEST_BIN" detach --size 20 3 --name spinner -- /bin/sh -c '
     sleep 0.3
-    printf "\033[1;1Hspin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
+    printf "\033[1;1H"
+    sleep 0.2
+    printf "spin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
     sleep 0.5
   ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait spinner --timeout 8000 >/dev/null 2>&1 || true

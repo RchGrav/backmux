@@ -82,7 +82,7 @@ test_bus_one_map() {
   out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first workspace does not show om1" >&2; return 1; }
   out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second workspace does not show om2" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k 0 || return 1
-  sleep 0.3
+  "$BACKMUX_TEST_BIN" wait term2 --match 'Zone panel' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'zone 1 is shown' --timeout 5000 >/dev/null || { echo "the second workspace went into the zone the first shows" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   out_has 'OM1-UP' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first workspace lost om1" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
@@ -91,7 +91,7 @@ test_bus_one_map() {
   wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k 0 || return 1
-  sleep 0.3
+  "$BACKMUX_TEST_BIN" wait term2 --match 'Zone panel' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second workspace did not connect to om1 in zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
