@@ -48,6 +48,8 @@ THE RECORD MANAGER (Ctrl-Space r)
   Wheel           Select the row above or below
   Esc q           Close; so does a click outside it, except while the
                   form or a new layout name is being typed
+  Ctrl-Space      The prefix keys work here too: the Record Manager
+                  closes, and the key acts (x leaves the workspace)
   A launch starts in the active pane's current directory unless the
   record's working setting names one. A toggle deletes nothing: purge
   removes what is not kept once its process has ended.

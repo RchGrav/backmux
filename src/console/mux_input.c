@@ -283,7 +283,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
-            if (m->prefix == KEY_PREFIX && m->fl != FL_MANAGER &&
+            if (m->prefix == KEY_PREFIX && !m->panel &&
                 ((k == 7 && memcmp(s, "\x1b[32;5u", 7) == 0) || (k == 10 && memcmp(s, "\x1b[27;5;32~", 10) == 0))) {
                 if (m->lead) {
                     m->lead = false;
@@ -304,7 +304,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 int amod = 1;
                 m->lead = false;
                 m->dirty = true;
-                if (mux_arrow_of(s, k, &amod, false) && amod == 1 && m->fl != FL_MANAGER) {
+                if (mux_arrow_of(s, k, &amod, false) && amod == 1) {
                     flush_keys(m);
                     m->fl = FL_NONE;
                     m->prompt = PROMPT_NONE;
@@ -312,7 +312,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     m->mode = MODE_NAV;
                     m->help = false;
                     (void)mux_mode_key(m, s, k);
-                } else if (k == 4 && memcmp(s, "\x1b[5~", 4) == 0 && m->fl != FL_MANAGER) {
+                } else if (k == 4 && memcmp(s, "\x1b[5~", 4) == 0) {
                     flush_keys(m); /* the prefix then PgUp: into the scrollback, a page up */
                     m->fl = FL_NONE;
                     m->prompt = PROMPT_NONE;
@@ -340,7 +340,11 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             rc = k == 1 ? mux_command(m, b) : 0;
             continue;
         }
-        if (k == 1 && b == m->prefix && m->fl != FL_MANAGER) {
+        /* The prefix works over the Record Manager too, which its command
+         * closes: x leaves the workspace there as anywhere. Why: without it,
+         * the key after Ctrl-Space was the Record Manager's own (x exported,
+         * r launched). backmux manager has no workspace and no prefix. */
+        if (k == 1 && b == m->prefix && !m->panel) {
             m->lead = true; /* waits for the next key, however long it takes */
             m->dirty = true;
             continue;

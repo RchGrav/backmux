@@ -31,6 +31,7 @@ wait_new_mux() {
 }
 
 test_bus_primary_and_succession() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 p2
   "$BACKMUX_TEST_BIN" detach --name bp1 -- sh -c 'echo BP1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name bp2 -- sh -c 'echo BP2-UP; exec cat' >/dev/null || return 1
@@ -64,6 +65,7 @@ wait_map_of() {
 # the second takes the bus, keeps the whole map, and can show that zone,
 # connecting to its panes.
 test_bus_one_map() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 p2 map
   "$BACKMUX_TEST_BIN" detach --name om1 -- sh -c 'echo OM1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name om2 -- sh -c 'echo OM2-UP; exec cat' >/dev/null || return 1
@@ -99,6 +101,7 @@ test_bus_one_map() {
 # changes the one map, and each process moves to the workspace that shows
 # its new zone.
 test_bus_swap_across_workspaces() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 p2
   "$BACKMUX_TEST_BIN" detach --name sw1 -- sh -c 'echo SW1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name sw2 -- sh -c 'echo SW2-UP; exec cat' >/dev/null || return 1
@@ -124,6 +127,7 @@ test_bus_swap_across_workspaces() {
 # unchanged. (The bus closed inside its own callback once, and the new
 # workspace crashed.)
 test_bus_every_zone_in_use() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 p2 layouts full z
   "$BACKMUX_TEST_BIN" detach --name fz1 -- sh -c 'echo FZ1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name fz2 -- sh -c 'echo FZ2-UP; exec cat' >/dev/null || return 1
@@ -158,6 +162,7 @@ test_bus_every_zone_in_use() {
 # map stays. A change made on the current map is applied and sent to every
 # workspace; the same request sent again is acknowledged, not applied.
 test_bus_refuses_stale_changes() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 out
   "$BACKMUX_TEST_BIN" detach --name rs1 -- sh -c 'echo RS1-UP; exec cat' >/dev/null || return 1
   start_term term1 rs1 120 30 || return 1
@@ -222,6 +227,7 @@ PY
 # third joins its map and keeps its zone, and a swap from outside reaches
 # both.
 test_bus_handover_with_three() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 p2 p3 i
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || return 1; done
   start_term term1 th1 120 30 || return 1
@@ -253,6 +259,7 @@ test_bus_handover_with_three() {
 # another zone (spec section 6, rule 4): the second workspace's active pane
 # is sent to zone 3, and the second workspace stays in zone 2.
 test_bus_view_stays_in_its_zone() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 p2
   "$BACKMUX_TEST_BIN" detach --name vs1 -- sh -c 'echo VS1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name vs2 -- sh -c 'echo VS2-UP; exec cat' >/dev/null || return 1
@@ -279,6 +286,7 @@ test_bus_view_stays_in_its_zone() {
 # the primary removes its pane; when a plain attach takes another, the
 # primary removes that one too.
 test_bus_unheld_panes() {
+  socket_console_only || return $? # the bus is a Unix socket
   local p1 shell2
   "$BACKMUX_TEST_BIN" detach --name uh1 -- sh -c 'echo UH1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name uh2 -- sh -c 'echo UH2-UP; exec cat' >/dev/null || return 1
@@ -307,6 +315,7 @@ test_bus_unheld_panes() {
 # copy of another build) says so and keeps a map of its own. A fake
 # primary holds the lock and answers the hello with "version 1".
 test_bus_other_version() {
+  socket_console_only || return $? # the bus is a Unix socket
   local fake
   "$BACKMUX_TEST_BIN" detach --name ov1 -- sh -c 'echo OV1-UP; exec cat' >/dev/null || return 1
   mkdir -p "$(bus_dir)" || return 1
@@ -352,6 +361,7 @@ cpu_ticks() { awk '{print $14 + $15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 # little CPU, and so do their processes' brokers. Ctrl-Space x then leaves
 # one, naming only the panes it showed.
 test_bus_two_workspaces_stay_idle() {
+  socket_console_only || return $? # the bus is a Unix socket
   local pids p before after hz used
   "$BACKMUX_TEST_BIN" detach --name om1 -- sh -c 'echo OM1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name om2 -- sh -c 'echo OM2-UP; exec cat' >/dev/null || return 1
@@ -377,6 +387,60 @@ test_bus_two_workspaces_stay_idle() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# The lines of the loop that once kept two workspaces at 55% CPU each: a
+# workspace said it showed the primary's zone and wanted its panes, was
+# given them, and the primary wanted them back, without end. A fake
+# workspace sends those lines: the primary gives it nothing, keeps its own
+# pane's connection, and stays idle.
+test_bus_want_of_another_zone() {
+  socket_console_only || return $? # the bus is a Unix socket
+  local p1 out before after hz used
+  "$BACKMUX_TEST_BIN" detach --name wz1 -- sh -c 'echo WZ1-UP; exec cat' >/dev/null || return 1
+  start_term term1 wz1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:wz1 11B:"* ]] && break; sleep 0.1; done
+  before=$(cpu_ticks "$p1")
+  out=$(python3 - "$(bus_dir)/sock" <<'PY'
+import os, socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.settimeout(0.2)
+s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=2\n'.encode())
+buf, lines, until = b'', [], time.time() + 3
+while time.time() < until and not any(l == 'end' for l in lines):
+    try:
+        buf += s.recv(65536)
+    except socket.timeout:
+        pass
+    *done, buf = buf.split(b'\n')
+    lines += [l.decode() for l in done]
+ident = next(w.split('=')[1].split('/')[0] for l in lines if l.startswith('set seq=') for w in l.split() if w.endswith('/wz1'))
+for _ in range(50):  # as the loop did: claim the zone, want the pane, drop it
+    s.sendall(f'shows z=0 pid={os.getpid()}\nwant id={ident}\ndrop id={ident}\n'.encode())
+until = time.time() + 2
+while time.time() < until:
+    try:
+        buf += s.recv(65536)
+    except socket.timeout:
+        pass
+    *done, buf = buf.split(b'\n')
+    lines += [l.decode() for l in done]
+print('take:', sum(1 for l in lines if l == f'take id={ident}'))
+print('shown to me:', sum(1 for l in lines if l == f'shown z=0 pid={os.getpid()}'))
+PY
+) || { echo "the fake workspace failed: $out" >&2; return 1; }
+  after=$(cpu_ticks "$p1")
+  grep -qx 'take: 0' <<<"$out" || { echo "the primary gave its pane to a workspace that does not show its zone: $out" >&2; return 1; }
+  grep -qx 'shown to me: 0' <<<"$out" || { echo "the primary gave its zone to another workspace: $out" >&2; return 1; }
+  hz=$(getconf CLK_TCK); used=$(( (after - before) * 100 / (2 * hz) ))
+  [ "$used" -lt 20 ] || { echo "the primary used ${used}% of a CPU" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send wz1 'still here' -k Enter >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term1 --match 'still here' --timeout 5000 >/dev/null || { echo "the primary lost its pane's connection" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
   run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
@@ -388,4 +452,5 @@ register_bus_tests() {
   run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
   run_test "the bus: a workspace whose primary speaks another version says so and keeps its own map" test_bus_other_version
   run_test "the bus: two workspaces made from plain attaches stay idle, and Ctrl-Space x leaves one naming only its panes" test_bus_two_workspaces_stay_idle
+  run_test "the bus: a workspace that claims another's zone gets none of its panes, and the primary stays idle" test_bus_want_of_another_zone
 }
