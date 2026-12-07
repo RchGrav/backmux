@@ -308,11 +308,11 @@ int mux_command(struct mux *m, unsigned char key) {
     case '?':
         m->help = true;
         return 0;
-    case 's': { /* save the zone in view over its layout; with none yet, ask for a name */
+    case 's': { /* save the zone in view over its layout; with none yet, or a linked machine's, ask for a name */
         const char *why = NULL;
-        char name[ALIAS_MAX_LEN + 1];
+        char name[BACKMUX_AT_MACHINE_MAX];
         snprintf(name, sizeof(name), "%s", m->zone_layout[mux_view_zone(m)]);
-        if (!name[0]) {
+        if (!name[0] || strchr(name, '@')) {
             mux_open_floater(m, FL_MANAGER);
             mux_manager_name_layout(m);
         } else if (mux_layout_save(m, name, &why)) {

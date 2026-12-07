@@ -65,7 +65,8 @@ THE RECORD MANAGER (Ctrl-Space r)
   Enter           Attach it in the active pane's place; the pane there
                   closes
   On a layout's row:
-  Enter           Load the layout into the zone in view
+  Enter           Load the layout into the zone in view; a linked
+                  machine's (name@machine) attaches its running terminals
   s               Save the zone in view over the layout
   a               Autoload: then 1-9 for the zone, or 0 for none
   On the Remotes tab (backmux help remote):

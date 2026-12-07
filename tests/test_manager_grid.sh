@@ -28,7 +28,7 @@ test_manager_grid_tags_and_toggles() {
   "$BACKMUX_TEST_BIN" wait gridterm --match 'Changed 3 rows.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
   for n in keepa keepb keepc; do grid_log_kept "$n" || { echo "the log of $n is not kept" >&2; return 1; }; done
   "$BACKMUX_TEST_BIN" send gridterm ' ' || return 1
-  for _ in $(seq 1 50); do grid_log_kept keepb || break; sleep 0.1; done
+  for _ in $(seq 1 50); do grid_log_kept keepa || grid_log_kept keepb || grid_log_kept keepc || break; sleep 0.1; done # the rows change one at a time
   for n in keepa keepb keepc; do
     ! grid_log_kept "$n" || { echo "the log of $n is still kept" >&2; return 1; }
     "$BACKMUX_TEST_BIN" logs "$n" | grep -qx "$n" || { echo "a toggle removed the log of $n" >&2; return 1; }

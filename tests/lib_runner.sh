@@ -152,6 +152,8 @@ finish_tests() {
   done
   [ "$n" -gt 0 ] && [ -s "$SUITE_ROOT/test-times" ] || return 0
   echo "slowest tests (seconds, $TEST_JOBS at a time):"
-  sort -t "$(printf '\t')" -k1,1nr "$SUITE_ROOT/test-times" | head -n "$n" |
-    awk -F '\t' '{ printf "  %6.1f  %s\n", $1 / 1000, $2 }'
+  # awk reads to the end: head would close the pipe early, and sort's
+  # SIGPIPE under pipefail ended the suite before its summary
+  sort -t "$(printf '\t')" -k1,1nr "$SUITE_ROOT/test-times" |
+    awk -F '\t' -v n="$n" 'NR <= n { printf "  %6.1f  %s\n", $1 / 1000, $2 }'
 }

@@ -1,8 +1,11 @@
 /* console/mux_layout_member.c - one pane of a layout (mux_layouts.c): its
  * process found by its saved process's ID, else by its name, and taken,
  * attached or started. A layout never starts a second copy of a process:
- * what runs is taken, from wherever it is shown. */
+ * what runs is taken, from wherever it is shown. A linked machine's layout
+ * takes that machine's running terminals and starts nothing
+ * (docs/linked-workspaces.md, section 8, rule 11). */
 #include "mux.h"
+#include "mux_links.h"
 
 struct by_name {
     const char *name;
@@ -49,8 +52,46 @@ static struct pane *new_shell(struct mux *m, const char *name, const char *cwd, 
     return mux_open_id(m, id, name);
 }
 
-struct pane *mux_layout_member(struct mux *m, const struct mux_lay_pane *lp, const char *cwd, int *how,
-                               const char **why) {
+/* The machine's process of the pane, by its ID there when the layout gives
+ * one, else by its name; a running terminal first. */
+static bool linked_row(const struct mux *m, const char *machine, const struct mux_lay_pane *lp, struct mux_link_row *out) {
+    struct mux_link_row *rows = NULL;
+    size_t n = mux_links_rows(m, &rows);
+    bool found = false;
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(rows[i].machine, machine) != 0 || strcmp(lp->id[0] ? rows[i].id : rows[i].name, lp->id[0] ? lp->id : lp->name))
+            continue;
+        if (!found || (out->kind != PK_TTY && rows[i].kind == PK_TTY)) *out = rows[i], found = true;
+    }
+    free(rows);
+    return found;
+}
+
+static struct pane *linked_member(struct mux *m, const char *machine, const struct mux_lay_pane *lp, int *how,
+                                  const char **why) {
+    struct mux_link_row row;
+    if (!linked_row(m, machine, lp, &row)) {
+        *why = "not on that machine";
+        return NULL;
+    }
+    for (int s = 0; s < MUX_SLOTS; s++)
+        if (m->base[s] && !strcmp(m->base[s]->id, row.id) && !strcmp(m->base[s]->machine, machine)) {
+            *how = LAY_TAKEN;
+            return m->base[s];
+        }
+    if (row.kind != PK_TTY) {
+        *why = row.kind == PK_ENDED ? "it ended there, and a load starts nothing" : "it has no terminal";
+        return NULL;
+    }
+    *how = LAY_ATTACHED;
+    struct pane *p = mux_links_open(m, machine, row.id, row.name[0] ? row.name : lp->name);
+    if (!p) *why = "attachment failed";
+    return p;
+}
+
+struct pane *mux_layout_member(struct mux *m, const char *machine, const struct mux_lay_pane *lp, const char *cwd,
+                               int *how, const char **why) {
+    if (machine) return linked_member(m, machine, lp, how, why);
     struct backmux_run_record r;
     if (!find_record(m, lp, &r)) {
         *how = LAY_NEW;

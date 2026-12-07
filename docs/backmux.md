@@ -458,7 +458,11 @@ take the first workspace's processes or start copies of them.
 
 The Record Manager (Ctrl-Space r, or Records on the bar) lists the layouts
 on its Layouts tab, with the zone each one is loaded in and the zone it
-autoloads into. Its status line says which layout the zone in view holds
+autoloads into. A linked machine's layouts follow, as `name@machine`:
+Enter or `backmux layout load <name>@<machine>` attaches that machine's
+running terminals into the zone in view and starts nothing. Saved here,
+such a pane is this machine's own pane of that name, and the layout file
+names the process it came from in a `from` line. Its status line says which layout the zone in view holds
 and whether panes were added, removed or moved since the save. See
 `backmux help layout`.
 

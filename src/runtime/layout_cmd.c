@@ -10,7 +10,8 @@
 #include "backmux/platform.h"
 #include "backmux/store.h"
 
-static const char usage[] = "usage: backmux layout list | save <name> | load <name> | rm <name> | autoload [<name> <zone>]\n";
+static const char usage[] =
+    "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | autoload [<name> <zone>]\n";
 
 /* The zone (1-9) NAME autoloads into, 0 for none. */
 static int autoload_zone(const char *home, const char *name) {
@@ -106,13 +107,11 @@ static int autoload(const char *home, const char *dir, int argc, char **argv) {
 
 int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv) {
     const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
-    char cfg[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
-    if (argc < 1 || !home || backmux_settings_path(home, cfg, sizeof(cfg)) != 0) {
+    char dir[BACKMUX_PATH_MAX];
+    if (argc < 1 || !home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
-    *strrchr(cfg, '/') = '\0';
-    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/layouts", cfg) != 0) return 1;
     const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
     if (argc == 2 && !strcmp(verb, "_shell")) return start_shell(inv, user_store, name);
     if (!strcmp(verb, "autoload")) return autoload(home, dir, argc, argv);
@@ -120,12 +119,14 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
         list_layouts(dir, home);
         return ferror(stdout) ? 1 : 0;
     }
-    if (!name || !backmux_valid_alias(name) || argc > 2) {
+    /* a linked machine's layout (docs/linked-workspaces.md, section 8, rule 11) */
+    bool linked = name && argc == 2 && !strcmp(verb, "load") && backmux_valid_at_machine(name);
+    if (!name || !(backmux_valid_alias(name) || linked) || argc > 2) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
     char path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return 1;
+    if (!linked && backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return 1;
     if (!strcmp(verb, "rm")) {
         if (unlink(path) != 0) {
             fprintf(stderr, "backmux: no layout %s\n", name);

@@ -151,7 +151,7 @@ struct mux {
     bool layout_partial;
     /* each zone's layout, last loaded or saved there ("" none), and a print
      * of the zone as it was then (mux_layout_changed) */
-    char zone_layout[MUX_ZONES][ALIAS_MAX_LEN + 1];
+    char zone_layout[MUX_ZONES][BACKMUX_AT_MACHINE_MAX]; /* NAME, or NAME@MACHINE for a linked machine's */
     uint64_t zone_print[MUX_ZONES];
     /* the Layouts tab (mux_layouts.c): the saved layouts, and the one each
      * zone autoloads ("" none) */
@@ -399,7 +399,7 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
  * workspace's own shell, joins it. autoload loads each zone's marked layout
  * (backmux layout autoload) when the machine's first workspace starts. */
 bool mux_layout_save(struct mux *m, const char *name, const char **why);
-bool mux_layout_load(struct mux *m, const char *name, int z, struct pane *keep, const char **why);
+bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why);
 void mux_layout_autoload(struct mux *m, struct pane *first);
 bool mux_layout_changed(const struct mux *m, int z); /* zone z differs from its layout */
 bool mux_layout_set_autoload(struct mux *m, const char *name, int zone); /* zone 1-9, 0 none */
@@ -446,15 +446,15 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new terminal goes */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
-/* mux_layout_member.c: one pane of a layout - its process by its launch
- * profile's ID, else by its name. *how says what was done. */
+/* mux_layout_member.c: one pane of a layout - its process by its saved
+ * ID, else by its name; on machine (NULL: here) its running terminal. */
 struct mux_lay_pane {
     char name[ALIAS_MAX_LEN + 1];
     char id[ID_STR_LEN]; /* "" when the process is not saved */
 };
 enum { LAY_TAKEN, LAY_ATTACHED, LAY_STARTED, LAY_NEW };
-struct pane *mux_layout_member(struct mux *m, const struct mux_lay_pane *lp, const char *cwd, int *how,
-                               const char **why);
+struct pane *mux_layout_member(struct mux *m, const char *machine, const struct mux_lay_pane *lp, const char *cwd,
+                               int *how, const char **why);
 /* mux_chat.c */
 bool mux_write_small(const char *path, const char *text, size_t len); /* false: not written */
 size_t mux_read_small(const char *path, char *out, size_t cap);

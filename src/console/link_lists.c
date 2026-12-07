@@ -9,20 +9,35 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Each "p" line of one machine's list, after its "pid PID" line. fn
- * returns true to stop. */
-static bool each_listed(const char *path, const char *machine, bool (*fn)(const struct link_row *, void *), void *ctx) {
+/* One machine's list while the link that keeps it ("pid PID", its first
+ * line) runs: its text, which the caller frees. NULL: none, or an old one. */
+static char *read_list(const char *path) {
     char *text = NULL;
-    if (backmux_read_owned_file_no_symlink(path, &text) != 0) return false;
-    int keeper = 0; /* the link that keeps the list: gone, and the list is old */
+    int keeper = 0;
+    if (backmux_read_owned_file_no_symlink(path, &text) != 0) return NULL;
     if (sscanf(text, "pid %d", &keeper) != 1 || keeper <= 1 || (kill(keeper, 0) != 0 && errno == ESRCH)) {
         free(text);
-        return false;
+        return NULL;
     }
+    return text;
+}
+
+struct rows_walk {
+    bool (*fn)(const struct link_row *, void *);
+    void *ctx;
+};
+
+/* Each "p" line of one machine's list. fn returns true to stop. */
+static bool each_listed(const char *path, const char *machine, void *v) {
+    const struct rows_walk *walk = v;
+    bool (*fn)(const struct link_row *, void *) = walk->fn;
+    void *ctx = walk->ctx;
+    char *text = read_list(path);
+    if (!text) return false;
     bool stop = false;
     char *save = NULL;
     for (char *line = strtok_r(text, "\n", &save); line && !stop; line = strtok_r(NULL, "\n", &save)) {
-        if (strncmp(line, "p ", 2) != 0) continue; /* "pid", "machine" */
+        if (strncmp(line, "p ", 2) != 0) continue; /* "pid", "machine", "y" */
         struct link_row row = {0};
         char kind[8];
         int used = 0, saved = 0;
@@ -52,8 +67,11 @@ static void list_machine_id(const char *path, char *out, size_t n) {
 
 #define MAX_LISTS 64
 
-void link_lists_each(const struct backmux_store *store, const char *home, bool (*fn)(const struct link_row *, void *),
-                     void *ctx) {
+/* Each machine's list, once for each machine: fn(path, machine, ctx)
+ * returns true to stop. Two lists of one store (a machine that this one
+ * links, and that links this one) are one machine, by its name here. */
+static void each_list(const struct backmux_store *store, const char *home, bool (*fn)(const char *, const char *, void *),
+                      void *ctx) {
     char dir[BACKMUX_PATH_MAX], self[32] = "", path[BACKMUX_PATH_MAX], *text = NULL;
     if (!store || backmux_checked_snprintf(dir, sizeof(dir), "%s/links", store->base) != 0) return;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/self", dir) == 0 && backmux_read_owned_file_no_symlink(path, &text) == 0) {
@@ -87,8 +105,78 @@ void link_lists_each(const struct backmux_store *store, const char *home, bool (
             twice = j != i && lists[i].id[0] && !strcmp(lists[i].id, lists[j].id) &&
                     (lists[j].remote > lists[i].remote || (lists[j].remote == lists[i].remote && j < i));
         if (twice || backmux_checked_snprintf(path, sizeof(path), "%s/%s.list", dir, lists[i].machine) != 0) continue;
-        stop = each_listed(path, lists[i].machine, fn, ctx);
+        stop = fn(path, lists[i].machine, ctx);
     }
+}
+
+void link_lists_each(const struct backmux_store *store, const char *home, bool (*fn)(const struct link_row *, void *),
+                     void *ctx) {
+    struct rows_walk walk = {fn, ctx};
+    each_list(store, home, each_listed, &walk);
+}
+
+/* ---- the layouts of linked machines ("y NAME LINE") ---------------------- */
+
+struct layouts_walk {
+    bool (*fn)(const char *, const char *, void *);
+    void *ctx;
+};
+
+static bool layouts_of(const char *path, const char *machine, void *v) {
+    const struct layouts_walk *walk = v;
+    char *text = read_list(path), last[ALIAS_MAX_LEN + 1] = "", *save = NULL;
+    bool stop = false;
+    for (char *line = text ? strtok_r(text, "\n", &save) : NULL; line && !stop; line = strtok_r(NULL, "\n", &save)) {
+        char name[ALIAS_MAX_LEN + 1];
+        if (strncmp(line, "y ", 2) != 0 || sscanf(line, "y %64s", name) != 1 || !backmux_valid_alias(name) || !strcmp(name, last))
+            continue;
+        memcpy(last, name, sizeof(name));
+        stop = walk->fn(machine, name, walk->ctx);
+    }
+    free(text);
+    return stop;
+}
+
+void link_lists_layouts(const struct backmux_store *store, const char *home,
+                        bool (*fn)(const char *machine, const char *name, void *), void *ctx) {
+    struct layouts_walk walk = {fn, ctx};
+    each_list(store, home, layouts_of, &walk);
+}
+
+struct layout_text {
+    const char *machine, *name;
+    FILE *out;
+    bool found;
+};
+
+static bool layout_of(const char *path, const char *machine, void *v) {
+    struct layout_text *t = v;
+    if (strcmp(machine, t->machine) != 0) return false;
+    char *text = read_list(path), *save = NULL;
+    size_t n = strlen(t->name);
+    for (char *line = text ? strtok_r(text, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save))
+        if (!strncmp(line, "y ", 2) && !strncmp(line + 2, t->name, n) && line[2 + n] == ' ') {
+            fprintf(t->out, "%s\n", line + 3 + n);
+            t->found = true;
+        }
+    free(text);
+    return true;
+}
+
+int link_lists_layout(const struct backmux_store *store, const char *home, const char *machine, const char *name,
+                      char **text) {
+    size_t len = 0;
+    *text = NULL;
+    struct layout_text t = {machine, name, open_memstream(text, &len), false};
+    if (!t.out) return -1;
+    fputs("# Backmux layout 4\n", t.out);
+    each_list(store, home, layout_of, &t);
+    if (fclose(t.out) != 0 || !t.found) {
+        free(*text);
+        *text = NULL;
+        return -1;
+    }
+    return 0;
 }
 
 struct wanted {

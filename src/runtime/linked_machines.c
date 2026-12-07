@@ -19,6 +19,7 @@
  * which sends that machine's process records whenever they change:
  *   list
  *   p ID KIND SAVED NAME AGENT COMMAND
+ *   y LAYOUT LINE      a line of a saved layout (linked_layouts.c)
  *   end
  * Each side sends its own list, with "machine ID" (the store's own ID,
  * linked_self_id) after "list", and keeps the other's in
@@ -124,12 +125,13 @@ int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN 
 }
 
 /* "list\nmachine ID\n...end\n" into text (LIST_MAX bytes); its length. */
-static size_t running_list(const struct backmux_store *store, char *text) {
+static size_t running_list(const struct backmux_store *store, const char *home, char *text) {
     struct listing l = {text, 0};
     char self[LINKED_TOKEN_LEN + 1] = "-";
     (void)linked_self_id(store, self);
     l.len = (size_t)snprintf(text, LIST_MAX, "list\nmachine %s\n", self);
     (void)backmux_for_each_record(store->record_dir, add_record, &l);
+    if (l.len + 5 < LIST_MAX) l.len += linked_layouts_list(home, text + l.len, LIST_MAX - l.len - 5);
     if (l.len + 5 < LIST_MAX) l.len += (size_t)snprintf(text + l.len, LIST_MAX - l.len, "end\n");
     return l.len;
 }
@@ -152,6 +154,7 @@ static int write_wait(int fd, const char *s, size_t n) {
 /* One end of the link's connection. */
 struct side {
     const struct backmux_store *store;
+    const char *home; /* whose layouts the list sends */
     const char *keep_as;   /* the other machine's lists are kept as <keep_as>.list */
     const char *opens_for; /* the link: the machine's name, for its "open" lines; NULL: none taken */
     int in, out, err;
@@ -238,7 +241,7 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
                 remote_write_whole(path, rd->list, rd->list_len);
             rd->in_list = false;
             *got = true;
-        } else if (rd->in_list && (!strncmp(rd->buf, "p ", 2) || !strncmp(rd->buf, "machine ", 8)) &&
+        } else if (rd->in_list && (!strncmp(rd->buf, "p ", 2) || !strncmp(rd->buf, "y ", 2) || !strncmp(rd->buf, "machine ", 8)) &&
                    rd->list_len + used < sizeof(rd->list)) {
             if (!strncmp(rd->buf, "machine ", 8) && linked_valid_token(rd->buf + 8))
                 snprintf(rd->peer_id, sizeof(rd->peer_id), "%s", rd->buf + 8);
@@ -327,7 +330,7 @@ static void exchange(const struct side *s) {
             if (s->go_on && !s->go_on(s->ctx)) break;
             if (flusher > 0 && waitpid(flusher, NULL, WNOHANG) != 0) flusher = -1;
             if (heard && flusher < 0 && linked_queue_waiting(s->store, s->keep_as)) flusher = start_flush(s->keep_as);
-            size_t n = running_list(s->store, mine);
+            size_t n = running_list(s->store, s->home, mine);
             if ((n != sent_len || memcmp(mine, sent, n)) && write_wait(s->out, mine, n) != 0) break;
             memcpy(sent, mine, n), sent_len = n;
             size_t cn = linked_chat_collect(s->store, &feed, mine, LIST_MAX); /* after the list, which names this machine */
@@ -402,7 +405,7 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
         bool ever = false;
         if (backmux_remote_find(home, name, &m) == 0 && backmux_split_words(m.command, &words, &nw) == 0 && nw &&
             transport_start(&t, words, script, true) == 0) {
-            struct side s = {store, name, name, t.out, t.in, t.err, -1, still_linked, &ctx, &ever};
+            struct side s = {store, home, name, name, t.out, t.in, t.err, -1, still_linked, &ctx, &ever};
             exchange(&s);
             if (!still_linked(&ctx)) (void)write_wait(t.in, "unlinked\n", 9); /* the other side stops holding */
             transport_stop(&t);
@@ -456,7 +459,7 @@ int linked_serve(const struct backmux_store *store, const char *from) {
     int listener = linked_socket(store, sock, true); /* -1 where sockets are denied: no stream comes back */
     char from_path[BACKMUX_PATH_MAX];
     if (linked_path(store, keep, ".from", from_path, sizeof(from_path)) == 0) remote_write_whole(from_path, "", 0);
-    struct side s = {store, keep, NULL, STDIN_FILENO, STDOUT_FILENO, -1, listener, NULL, NULL, NULL};
+    struct side s = {store, home, keep, NULL, STDIN_FILENO, STDOUT_FILENO, -1, listener, NULL, NULL, NULL};
     exchange(&s);
     if (listener >= 0) close(listener), drop_file(store, keep, ".sock");
     drop_file(store, keep, ".list");

@@ -32,6 +32,14 @@ void link_lists_each(const struct backmux_store *store, const char *home, bool (
  * and has not ended. *listed: whether MACHINE's list is there (it is not
  * while the link is down). */
 bool link_lists_running(const struct backmux_store *store, const char *home, const char *target, bool *listed);
+/* The layouts the linked machines listed (runtime/linked_layouts.c):
+ * fn(machine, name, ctx) for each, true to stop. layout: one of them as
+ * the text of a layout file, which the caller frees; 0, or -1 when that
+ * machine lists no such layout. */
+void link_lists_layouts(const struct backmux_store *store, const char *home,
+                        bool (*fn)(const char *machine, const char *name, void *), void *ctx);
+int link_lists_layout(const struct backmux_store *store, const char *home, const char *machine, const char *name,
+                      char **text);
 /* The name here of the machine whose store ID is id: a remote machine's
  * name before a name its link gave. False when no list has that ID. */
 bool link_lists_machine_name(const struct backmux_store *store, const char *home, const char *id, char *out, size_t n);

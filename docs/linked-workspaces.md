@@ -80,7 +80,7 @@ Step 3 (linking machines) is partly built:
 
 - The link (section 8, rules 2, 3, 5, and 6): `backmux remote link NAME`
   and `backmux remote unlink NAME` (`src/runtime/remote_cmd.c`). Linking
-  needs a backmux there that answers remote protocol 4. The link is a
+  needs a backmux there that answers remote protocol 5. The link is a
   process of its own, `backmux remote _link NAME`
   (`src/runtime/linked_machines.c`), as section 9, rule 5, says. It runs
   `backmux remote serve --link HOST` on the machine over its command. Each
@@ -97,6 +97,8 @@ Step 3 (linking machines) is partly built:
   one per machine. Each list line names the agent harness that runs in the
   process, if one does. Each side also sends `you NAME`, the other
   machine's name here, which the other keeps in `<store>/links/NAME.as`.
+  The list also carries the side's saved layouts, a `y NAME LINE` line for
+  each line of each one (`src/runtime/linked_layouts.c`).
 - The Record Manager (section 8, rules 7 and 9; section 11, rule 4): the
   Running, Ended, and Saved tabs list the other machine's processes, with
   the machine's name in the State column and the command in the details
@@ -191,11 +193,23 @@ Step 3 (linking machines) is partly built:
   (`<store>/links/NAME.said`). A color is one of eight
   (`backmux remote color NAME [COLOR]`), kept as `color.NAME` in the
   settings; until one is set, the machine's place in the list picks it.
+- The other machine's layouts (section 8, rules 11 and 12): the Layouts
+  tab lists them after this machine's, as `name@machine`
+  (`src/console/mux_manager_layouts.c`), and
+  `backmux layout load NAME@MACHINE` loads one too. A load fills the zone
+  in view with that machine's running terminals, found by the ID the
+  layout gives, else by name; it attaches each here, which detaches it
+  there, and starts nothing. A pane whose process is not running there is
+  reported as failed. `s` and `a` do not act on another machine's layout,
+  and Ctrl-Space s in a zone loaded from one asks for a new name. Saved
+  here, each such pane is written as this machine's own pane of that name,
+  with no ID, followed by `from PLACE MACHINE NAME [ID]`, the ID being the
+  process's ID there when it is saved there. A load of that layout takes
+  or starts processes here only.
 - This machine's name on the other machine (section 11, rule 3): its short
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
   it.
-- A layout saved here leaves out the other machine's panes.
 
 Where step 3 differs from the rules, to be settled:
 
@@ -219,10 +233,13 @@ Where step 3 differs from the rules, to be settled:
   most the last 256 KiB of each log when the link starts, and lines up to
   64 KiB. The draft does not move with chat to another workspace
   (section 12, rule 6).
+- A `from` line does one thing (section 15, question 8, filled in for
+  now): the Record Manager's details line for the layout names the panes
+  saved from another machine. It does not offer that machine's process.
+  `backmux layout list` lists only this machine's layouts.
 
 Still to build in step 3: recordings across machines, renaming a machine
-that links this one, the draft that moves with chat, and the other machine's layouts
-(section 8, rules 11 and 12).
+that links this one, and the draft that moves with chat.
 
 ## 1. Purpose
 

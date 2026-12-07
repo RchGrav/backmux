@@ -135,6 +135,9 @@ int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *
 int backmux_settings_path(const char *home, char *out, size_t n);
 int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
 int backmux_settings_put(const char *home, const char *name, const char *value);
+/* The folder of the saved layouts: layouts beside the settings file
+ * (~/.config/backmux/layouts). */
+int backmux_layouts_dir(const char *home, char *out, size_t n);
 /* The layout that loads into zone Z (1-9) when the machine's first
  * workspace starts: the setting "autoload-Z NAME" (backmux layout
  * autoload). A layout autoloads into one zone at most, and a zone has one

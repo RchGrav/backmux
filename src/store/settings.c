@@ -27,6 +27,15 @@ int backmux_settings_path(const char *home, char *out, size_t n) {
     return backmux_checked_snprintf(out, n, "%s%s", home, tails[0]);
 }
 
+int backmux_layouts_dir(const char *home, char *out, size_t n) {
+    char cfg[BACKMUX_PATH_MAX];
+    if (backmux_settings_path(home, cfg, sizeof(cfg)) != 0) return -1;
+    char *slash = strrchr(cfg, '/');
+    if (!slash) return -1;
+    *slash = '\0';
+    return backmux_checked_snprintf(out, n, "%s/layouts", cfg);
+}
+
 /* The line's name, when it is a setting line: [name, name+len). */
 static bool line_name(const char *line, const char *end, const char **name, size_t *len) {
     while (line < end && (*line == ' ' || *line == '\t')) line++;
