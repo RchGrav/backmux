@@ -68,13 +68,24 @@ VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,obj/vterm/%.o,$(VTERM_SRCS
 # generated C file compiles them in, so backmux reads no files to print help.
 HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
-# The shims a --host launch copies to a remote machine, embedded: this
-# machine's own, built here, and those for other systems and processors in
-# remote-builds/ (scripts/build_remote_builds.sh makes them).
-HOST_OS := $(shell uname -s | tr A-Z a-z)
-HOST_ARCH := $(shell uname -m | sed -e s/arm64/aarch64/ -e s/amd64/x86_64/)
-HOST_SHIM_GZ := gen/shim/$(HOST_OS)-$(HOST_ARCH).gz
-REMOTE_BUILDS := $(HOST_SHIM_GZ) $(filter-out remote-builds/$(HOST_OS)-$(HOST_ARCH).gz,$(sort $(wildcard remote-builds/*.gz)))
+# The shims a --host launch copies to a remote machine, embedded: the one
+# built here, and those for other systems and processors in remote-builds/
+# (scripts/build_remote_builds.sh makes them). The shim built here is named
+# by the compiler's target, so a cross build does not name it for this
+# machine. BUILD_SHIM=0 embeds remote-builds/ alone, as releases do: every
+# release target then carries the same shims, each built static.
+BUILD_SHIM ?= 1
+SHIM_TRIPLE := $(shell $(CC) -dumpmachine 2>/dev/null)
+SHIM_ARCH := $(firstword $(subst -, ,$(SHIM_TRIPLE)) $(shell uname -m))
+SHIM_ARCH := $(patsubst arm64,aarch64,$(patsubst amd64,x86_64,$(SHIM_ARCH)))
+SHIM_OS := $(if $(findstring linux,$(SHIM_TRIPLE)),linux,$(if $(findstring apple,$(SHIM_TRIPLE)),darwin,$(shell uname -s | tr A-Z a-z)))
+SHIM_SYSTEM := $(SHIM_OS)-$(SHIM_ARCH)
+HOST_SHIM_GZ := gen/shim/$(SHIM_SYSTEM).gz
+ifeq ($(BUILD_SHIM),0)
+REMOTE_BUILDS := $(sort $(wildcard remote-builds/*.gz))
+else
+REMOTE_BUILDS := $(HOST_SHIM_GZ) $(filter-out remote-builds/$(SHIM_SYSTEM).gz,$(sort $(wildcard remote-builds/*.gz)))
+endif
 REMOTE_GEN := gen/remote_embed.c
 STRIP ?= strip
 
@@ -148,7 +159,8 @@ backmux-shim: $(SHIM_OBJS) $(TH_LIB)
 
 $(HOST_SHIM_GZ): backmux-shim
 	@mkdir -p $(dir $@)
-	$(STRIP) -o $@.bin backmux-shim && gzip -9 -n -c $@.bin > $@.tmp && mv $@.tmp $@ && rm -f $@.bin
+	$(STRIP) -o $@.bin backmux-shim 2>/dev/null || cp backmux-shim $@.bin # this strip may not read a cross build
+	gzip -9 -n -c $@.bin > $@.tmp && mv $@.tmp $@ && rm -f $@.bin
 
 # Regenerated on every make, and replaced only when the list of builds changed.
 $(REMOTE_GEN): scripts/gen_remote_embed.sh FORCE

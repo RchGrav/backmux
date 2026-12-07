@@ -61,10 +61,47 @@ jobs:
       - name: Run root-sensitive suite from a non-root sudoer
         run: bash scripts/test_root.sh
 
+  # The shims that a --host launch copies to a remote machine
+  # (docs/remote.md). Every release binary embeds all four.
+  shims:
+    name: Build shims (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-24.04
+            targets: linux-x86_64 linux-aarch64
+          - system: darwin
+            runner: macos-15
+            targets: darwin-aarch64 darwin-x86_64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Install the aarch64 cross compiler
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Build the shims
+        run: bash scripts/build_remote_builds.sh ${{ matrix.targets }}
+
+      - name: Upload the shims
+        uses: actions/upload-artifact@v6
+        with:
+          name: shims-${{ matrix.system }}
+          path: remote-builds/*.gz
+          if-no-files-found: error
+
   build-linux:
     name: Build Linux (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    needs: version
+    needs: [version, shims]
     strategy:
       fail-fast: false
       matrix:
@@ -108,12 +145,25 @@ jobs:
           echo "${PWD}/zig-linux-x86_64-${ZIG_VERSION}" >> "$GITHUB_PATH"
           rm zig.tar.xz
 
+      - name: Download the shims
+        uses: actions/download-artifact@v7
+        with:
+          pattern: shims-*
+          path: remote-builds
+          merge-multiple: true
+
+      - name: Check that all four shims are present
+        run: for s in linux-x86_64 linux-aarch64 darwin-aarch64 darwin-x86_64; do test -s "remote-builds/$s.gz"; done
+
       - name: Build, run, and package the binary
         env:
           TARGET: ${{ matrix.target }}
           ARCHIVE_VERSION: ${{ needs.version.outputs.value }}
           MAKEFLAGS: -j2
         run: bash scripts/build_linux_target.sh "$TARGET" "$ARCHIVE_VERSION" dist
+
+      - name: Check that the binary embeds all four shims
+        run: grep -q 'remote_embedded_count = 4;' gen/remote_embed.c
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v6
@@ -125,7 +175,7 @@ jobs:
   build-macos:
     name: Build macOS (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: version
+    needs: [version, shims]
     strategy:
       fail-fast: false
       matrix:
@@ -152,11 +202,24 @@ jobs:
           BACKMUX_EXPECT_UNAME_M: ${{ matrix.uname_m }}
         run: bash ./.github/scripts/test_macos_ci.sh
 
+      - name: Download the shims
+        uses: actions/download-artifact@v7
+        with:
+          pattern: shims-*
+          path: remote-builds
+          merge-multiple: true
+
+      - name: Check that all four shims are present
+        run: for s in linux-x86_64 linux-aarch64 darwin-aarch64 darwin-x86_64; do test -s "remote-builds/$s.gz"; done
+
       - name: Build macOS binary
         run: |
           make clean
-          make -j2 CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
+          make -j2 CC=clang RELEASE_SIZE=1 STATIC_LDFLAGS='' BUILD_SHIM=0 CFLAGS='-std=c11 -Wall -Wextra -Wpedantic -Werror'
           file backmux
+
+      - name: Check that the binary embeds all four shims
+        run: grep -q 'remote_embedded_count = 4;' gen/remote_embed.c
 
       - name: Package tarball
         run: |
@@ -193,9 +256,17 @@ jobs:
       - name: Verify tag matches resolved version
         run: test "${RELEASE_TAG}" = "${{ needs.version.outputs.tag }}"
 
-      - uses: actions/download-artifact@v7
+      - name: Download the Linux archives
+        uses: actions/download-artifact@v7
         with:
-          pattern: '*'
+          pattern: linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Download the macOS archives
+        uses: actions/download-artifact@v7
+        with:
+          pattern: macos-*
           path: dist
           merge-multiple: true
 
