@@ -151,9 +151,100 @@ test_bus_every_zone_in_use() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# The primary checks each change against the map as it is now (spec
+# section 6, rule 3). A client of its own connects to the bus and sends a
+# change made on the map from before a swap: the primary refuses it and the
+# map stays. A change made on the current map is applied and sent to every
+# workspace; the same request sent again is acknowledged, not applied.
+test_bus_refuses_stale_changes() {
+  local p1 out
+  "$BACKMUX_TEST_BIN" detach --name rs1 -- sh -c 'echo RS1-UP; exec cat' >/dev/null || return 1
+  start_term term1 rs1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:rs1 11B:"* ]] && break; sleep 0.1; done
+  out=$(python3 - "$(bus_dir)/sock" "$BACKMUX_TEST_BIN" <<'PY'
+import os, socket, subprocess, sys, time
+sock, binary = sys.argv[1:]
+s = socket.socket(socket.AF_UNIX)
+s.connect(sock)
+s.settimeout(5)
+buf = b''
+def line():
+    global buf
+    while b'\n' not in buf:
+        buf += s.recv(65536)
+    one, buf = buf.split(b'\n', 1)
+    return one.decode()
+def until(test):
+    while True:
+        l = line()
+        if test(l):
+            return l
+def slot_of(l, name):
+    return next(w.split('=')[0] for w in l.split() if w.endswith('/' + name))
+def key(l, k):
+    return next(w.split('=')[1] for w in l.split() if w.startswith(k + '='))
+s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)}\n'.encode())
+snap = until(lambda l: l.startswith('set seq='))
+until(lambda l: l == 'end')
+before, old = int(key(snap, 'seq')), slot_of(snap, 'rs1')
+ident = next(w.split('=')[1].split('/')[0] for w in snap.split() if w.endswith('/rs1'))
+env = {k: v for k, v in os.environ.items() if k != 'BACKMUX_ID'}
+subprocess.run([binary, 'swap', 'rs1', 'w2A'], env=env, check=True, stdout=subprocess.DEVNULL)
+moved = until(lambda l: l.startswith('set seq=') and '/rs1' in l)
+now, at = int(key(moved, 'seq')), slot_of(moved, 'rs1')
+s.sendall(f'set req=1 base={before} {old}=-\n'.encode())
+print('stale:', until(lambda l: l.startswith(('refused', 'set seq=')) and ('req=1' in l)).split()[0])
+s.sendall(f'set req=2 base={now} 323={ident}/rs1 {at}=-\n'.encode())
+print('current:', 'applied' if f'by={os.getpid()} req=2' in until(lambda l: 'req=2' in l) else 'other')
+s.sendall(f'set req=2 base={now} 323={ident}/rs1 {at}=-\n'.encode())
+print('again:', until(lambda l: 'req=2' in l))
+PY
+) || { echo "the bus client failed: $out" >&2; return 1; }
+  grep -qx 'stale: refused' <<<"$out" || { echo "a change from before the swap was not refused: $out" >&2; return 1; }
+  grep -qx 'current: applied' <<<"$out" || { echo "a change on the current map was not applied: $out" >&2; return 1; }
+  grep -qx 'again: ack req=2' <<<"$out" || { echo "a request sent again was not acknowledged: $out" >&2; return 1; }
+  for _ in $(seq 1 30); do [[ "$(mux_map_of "$p1")" == *" 9"??":rs1"* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p1")" == *" 9"??":rs1"* ]] || { echo "the applied change is not on the map: $(mux_map_of "$p1")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
+# Three workspaces; the primary exits. The second becomes the primary, the
+# third joins its map, and a swap from outside reaches both.
+test_bus_handover_with_three() {
+  local p1 p2 p3 i
+  for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || return 1; done
+  start_term term1 th1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  start_term term2 th2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  p2=$(wait_new_mux "$p1") || return 1
+  start_term term3 th3 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term3 -k C-Space -k '|' || return 1
+  for _ in $(seq 1 50); do p3=$(mux_pids | grep -vx -e "$p1" -e "$p2" | head -1 || true); [ -n "$p3" ] && break; sleep 0.1; done
+  [ -n "$p3" ] || { echo "the third workspace wrote no pane list" >&2; return 1; }
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == "11A:th1 "*" 21A:th2 "*" 31A:th3 "* ]] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
+  wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
+  sleep 0.5
+  env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap th2 th3 >/dev/null || { echo "the swap after the handover failed" >&2; return 1; }
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p2")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the new primary's map: $(mux_map_of "$p2")" >&2; return 1; }
+  [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the third workspace's map: $(mux_map_of "$p3")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'TH3-UP' --timeout 5000 >/dev/null || { echo "the second workspace does not show th3" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term3 --match 'TH2-UP' --timeout 5000 >/dev/null || { echo "the third workspace does not show th2" >&2; "$BACKMUX_TEST_BIN" peek term3 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
   run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
   run_test "one map: backmux swap from outside asks the primary; each process moves to the workspace that shows its new zone" test_bus_swap_across_workspaces
   run_test "one map: with a pane in every zone, a new workspace keeps a map of its own" test_bus_every_zone_in_use
+  run_test "one map: after the primary exits, the third of three workspaces joins the new primary, and a swap reaches both" test_bus_handover_with_three
+  run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
 }

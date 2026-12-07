@@ -40,6 +40,8 @@ struct bus_events {
 struct bus *bus_open(const struct backmux_store *store, const struct bus_events *ev);
 void bus_close(struct bus *b);
 enum bus_role bus_role(const struct bus *b);
+/* Primary: the process ID that client peer gave in its hello, or 0. */
+int bus_peer_pid(const struct bus *b, int peer);
 /* Fills at most max poll entries; returns how many. */
 int bus_poll_fds(struct bus *b, struct pollfd *pfds, int max);
 /* After poll: reads, accepts, and runs the succession's timers. */
