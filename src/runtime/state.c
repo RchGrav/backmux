@@ -108,9 +108,16 @@ static enum log_lock_state probe_log_lock(const struct backmux_run_record *r) {
 static enum run_state eval_state(const struct backmux_run_record *r, const char *current_boot, bool *elsewhere) {
     if (elsewhere) *elsewhere = false;
     if (r->has_state && !strcmp(r->state, "created")) return STATE_CREATED;
+    /* How the run ended is not known (a remote process its relay lost). */
+    if (r->has_state && !strcmp(r->state, "lost")) return STATE_STALE;
     uint64_t here = backmux_current_pid_ns();
     bool foreign = r->pid_ns != 0 && here != 0 && r->pid_ns != here;
-    if (!foreign) return eval_local_state(r, current_boot);
+    if (!foreign) {
+        enum run_state st = eval_local_state(r, current_boot);
+        /* A remote process whose broker here ended unstamped (a power cut):
+         * only its machine knows how it ended. */
+        return st == STATE_EXITED && r->recipe.has_host && !r->has_exit_code ? STATE_STALE : st;
+    }
     if ((r->has_state && strcmp(r->state, "failed") == 0) || (r->has_launch_error && r->launch_error[0] != '\0'))
         return STATE_FAILED;
     if (r->has_exit_code || r->has_term_signal) return STATE_EXITED;

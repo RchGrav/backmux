@@ -4,7 +4,8 @@
  * (shim.h). It reads the relay's hello, goes to the process's folder,
  * connects to its holder (starting one when the hello asks to start the
  * process and none is there), passes the hello on, and then relays bytes
- * both ways until either side closes. */
+ * both ways until either side closes. With no holder and no start asked
+ * for, it answers that no process is there (SHIM_STATE, run 0). */
 
 #define HELLO_WAIT_MS 60000
 
@@ -41,10 +42,10 @@ static int strings(const unsigned char **p, const unsigned char *end, char ***ou
 /* The hello: its ID, and what to start when it asks to start the process. */
 static bool parse_hello(const struct remote_frame *f, char *id, size_t idn, struct shim_start *s) {
     const unsigned char *p = f->payload, *end = f->payload + f->len;
-    if (f->type != SHIM_HELLO || f->len < 18) return false;
+    if (f->type != SHIM_HELLO || f->len < SHIM_HELLO_HEAD + 1) return false;
     if (p[0] != SHIM_PROTOCOL) gone("the shim there speaks another protocol");
-    uint64_t token = remote_get_u64(p + 9);
-    p += 17;
+    uint64_t session = remote_get_u64(p + 1);
+    p += SHIM_HELLO_HEAD;
     const unsigned char *nul = memchr(p, '\0', (size_t)(end - p));
     if (!nul || nul == p || (size_t)(nul - p) >= idn) return false;
     for (const unsigned char *c = p; c < nul; c++)
@@ -53,7 +54,7 @@ static bool parse_hello(const struct remote_frame *f, char *id, size_t idn, stru
     id[nul - p] = '\0';
     p = nul + 1;
     memset(s, 0, sizeof(*s));
-    s->token = token;
+    s->session = session;
     if (end - p < 12) return true; /* not asked to start it */
     s->cols = remote_get_u16(p), s->rows = remote_get_u16(p + 2);
     s->not_before_ns = remote_get_u64(p + 4);
@@ -63,12 +64,24 @@ static bool parse_hello(const struct remote_frame *f, char *id, size_t idn, stru
     return true;
 }
 
+/* No holder, and the hello did not ask to start the process. */
+static _Noreturn void none_here(void) {
+    struct remote_link out;
+    unsigned char st[17] = {0};
+    remote_link_init(&out, -1, STDOUT_FILENO);
+    (void)remote_link_send(&out, SHIM_STATE, 0, st, sizeof(st), NULL, 0);
+    (void)remote_link_flush(&out);
+    _exit(0);
+}
+
 static int connect_here(void) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     snprintf(a.sun_path, sizeof(a.sun_path), "sock");
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) return fd;
+    int saved = errno;
     if (fd >= 0) close(fd);
+    errno = saved;
     return -1;
 }
 
@@ -139,12 +152,20 @@ int main(void) {
     if (!home || !*home || backmux_checked_snprintf(dir, sizeof(dir), "%s/.cache/backmux/remote/spool/%s", home, id) != 0)
         gone("the shim there has no home folder");
     umask(077);
-    if (chdir(dir) != 0) {
-        if (!s.argc) gone("the process is not there any more");
-        if (backmux_mkdir_p_mode(dir, 0700) != 0 || chdir(dir) != 0) gone("the shim there cannot make the process's folder");
+    bool folder = chdir(dir) == 0;
+    int fd = folder ? connect_here() : -1;
+    if (fd < 0 && folder && errno != ECONNREFUSED && errno != ENOENT) gone("the shim's holder does not answer");
+    if (fd < 0 && !s.argc) none_here();
+    if (!folder && (backmux_mkdir_p_mode(dir, 0700) != 0 || chdir(dir) != 0)) gone("the shim there cannot make the process's folder");
+    if (fd < 0 && folder) {
+        /* A folder with no holder: its run ended without one (the machine
+         * restarted, or the holder was stopped). What it kept is of a run
+         * that cannot be finished; the new run starts clean. */
+        DIR *d = opendir(".");
+        for (struct dirent *e; d && (e = readdir(d)) != NULL;)
+            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) s.lost = true, (void)unlink(e->d_name);
+        if (d) closedir(d);
     }
-    int fd = connect_here();
-    if (fd < 0 && !s.argc) gone("the process is not there any more");
     if (fd < 0) fd = start_holder(&s);
     /* The hello and whatever came after it, as they arrived. */
     if (backmux_write_all(fd, in.ibuf, in.ilen) != 0) _exit(1);

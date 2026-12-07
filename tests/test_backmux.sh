@@ -7160,13 +7160,7 @@ run_test "the manager protects wait-only services and inherits a selected home" 
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
 run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
-run_test "backmux remote add, ls and rm keep the remote machines; --host refuses a name not among them" test_remote_machines
-run_test "a terminal on a remote machine runs under the shim: its screen and input pass through a lost connection, and ending it removes its folder there" test_remote_terminal
-run_test "a remote process's exit status comes back to its record, with HOME reached through a symlink" test_remote_exit_status
-run_test "a remote process's output passes through lost connections whole, once and in order" test_remote_output_through_outages
-run_test "a remote process is recorded there at its own moments and kept here; a relaunch goes on in the same recording" test_remote_recording
-run_test "a relaunch after the relay here was killed ends the old process there and starts the command again" test_remote_relaunch_after_lost_relay
-run_test "a machine of a system with no shim gets a plain ssh session; one that cannot be reached starts nothing" test_remote_plain_ssh
+register_remote_tests
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place

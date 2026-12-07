@@ -17,7 +17,9 @@ recordings from before this rule stay kept.
 
 LOST PROCESSES
 A lost process is one that is gone with no exit recorded: a restart of the
-machine took it, or its PID now belongs to another process. A plain
+machine took it, or its PID now belongs to another process. A process on a
+remote machine is lost when this machine lost track of it; it may still run
+there, and purge leaves it running. A plain
 purge keeps lost processes and says how many, because a lost process is one
 you did not end, and its record is what starts it again (backmux recall,
 the launcher, a layout). purge lost collects eligible lost process records.

@@ -507,7 +507,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
      * launcher samples it here, while the real one is still on its stdio. */
     struct backmux_console_options console_options = {.chat = opts->chat, .pipe = pipe_mode, .program = !opts->shell,
                                                    .split_output = opts->split_output && pipe_mode,
-                                                   .initial_input = opts->initial_input, .no_recording = opts->program_records};
+                                                   .initial_input = opts->initial_input, .relay = opts->relay};
     if (opts->chat) {
         /* Broker-composited chat requires a two-key detach sequence. */
         unsigned char keys[8];

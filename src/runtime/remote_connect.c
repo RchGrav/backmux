@@ -4,6 +4,7 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include "backmux/link.h"
 #include "remote_builds.h"
 
 #include <sys/utsname.h>
@@ -151,4 +152,57 @@ int transport_upload(char **command, const char *os, const char *arch, char *why
     err[strcspn(err, "\n")] = '\0';
     snprintf(why, wn, "could not copy the shim to the machine%s%s", err[0] ? ": " : "", err);
     return -1;
+}
+
+#define PREAMBLE_MS 30000
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int transport_preamble(struct transport *t, char *why, size_t wn, char *os, char *arch) {
+    char line[512];
+    size_t n = 0;
+    int64_t until = mono_ms() + PREAMBLE_MS;
+    for (;;) {
+        struct pollfd p[2] = {{.fd = t->out, .events = POLLIN}, {.fd = t->err, .events = POLLIN}};
+        int64_t left = until - mono_ms();
+        if (left <= 0 || poll(p, t->err >= 0 ? 2 : 1, (int)left) <= 0) {
+            snprintf(why, wn, "the machine did not answer");
+            return -1;
+        }
+        if (t->err >= 0 && (p[1].revents & (POLLIN | POLLHUP))) {
+            char e[512];
+            ssize_t k = read(t->err, e, sizeof(e) - 1);
+            if (k > 0) {
+                e[k] = '\0';
+                char *last = e;
+                for (char *nl = strchr(e, '\n'); nl && nl[1]; nl = strchr(nl + 1, '\n')) last = nl + 1;
+                last[strcspn(last, "\r\n")] = '\0';
+                if (*last) snprintf(why, wn, "%.380s", last);
+            } else if (k == 0) {
+                close(t->err), t->err = -1;
+            }
+        }
+        if (!(p[0].revents & (POLLIN | POLLHUP))) continue;
+        char c;
+        ssize_t k = read(t->out, &c, 1);
+        if (k == 0 || (k < 0 && errno != EAGAIN && errno != EINTR)) {
+            if (!why[0]) snprintf(why, wn, "the connection closed");
+            return -1;
+        }
+        if (k < 0) continue;
+        if (c != '\n') {
+            if (n < sizeof(line) - 1) line[n++] = c;
+            continue;
+        }
+        line[n] = '\0';
+        n = 0;
+        if (!strncmp(line, SHIM_BANNER, strlen(SHIM_BANNER) - 1) && !line[strlen(SHIM_BANNER) - 1]) return 1;
+        if (!strncmp(line, REMOTE_NEED_PREFIX, strlen(REMOTE_NEED_PREFIX)) &&
+            sscanf(line + strlen(REMOTE_NEED_PREFIX), "%15s %15s", os, arch) == 2)
+            return 0;
+    }
 }

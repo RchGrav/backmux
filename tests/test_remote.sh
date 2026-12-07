@@ -3,9 +3,9 @@
 # copies the shim into ~/.cache/backmux/remote/<hash>/; the shim runs the
 # process and keeps its spool log in ~/.cache/backmux/remote/spool/<ID>/; the
 # output, recording and exit status come back to the record here. Sourced by
-# test_backmux.sh, which registers these with run_test; THST_TEXT, wait_ms
-# and recording_of come from test_record.sh. Why a file of its own: the
-# 500-line rule (AGENTS.md).
+# test_backmux.sh, which calls register_remote_tests; THST_TEXT, wait_ms and
+# recording_of come from test_record.sh. Why a file of its own: the 500-line
+# rule (AGENTS.md).
 
 # A field of the process record, as backmux inspect shows it.
 record_field() {
@@ -161,29 +161,114 @@ test_remote_recording() {
   [ "$(wc -c <"${f%.thst}.th5")" -ge "$size" ] || { echo "the relaunch lost the screens" >&2; return 1; }
 }
 
-# A relay killed here leaves its process running there; a relaunch ends it
-# and starts the command again.
-test_remote_relaunch_after_lost_relay() {
-  local folder
-  "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" -dt --host here --name lost -- sh -c 'echo "RUN $$"; exec cat' >/dev/null || return 1
-  wait_screen lost RUN || return 1
-  local first
-  first=$("$BACKMUX_TEST_BIN" peek lost | grep -o 'RUN [0-9]*')
-  folder=$(remote_folder lost)
-  kill -9 "$(record_field lost pid)"
-  wait_status lost 'Exited (137)' || return 1
-  [ -d "$folder" ] || { echo "the process there ended with its relay" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" start lost >/dev/null || return 1
-  # the new run's line, with a PID other than the first run's
-  for _ in $(seq 1 100); do
-    "$BACKMUX_TEST_BIN" peek lost 2>/dev/null | grep -o 'RUN [0-9]*' | grep -qvxF "$first" && break
+# Waits up to $3 tenths of a second until ps -a shows $2 for process $1.
+wait_status_long() {
+  local i
+  for i in $(seq 1 "$3"); do
+    out_has "$2" "$BACKMUX_TEST_BIN" ps -a --filter "name=$1" && return 0
     sleep 0.1
   done
-  "$BACKMUX_TEST_BIN" peek lost | grep -o 'RUN [0-9]*' | grep -qvxF "$first" ||
-    { echo "the relaunch did not start a new process" >&2; "$BACKMUX_TEST_BIN" peek lost >&2; return 1; }
-  [ "$(pgrep -fc "$HOME/.cache/backmux/remote/[0-9a-f]*/backmux-shim")" -le 2 ] || { echo "the old holder is still there" >&2; pgrep -af backmux-shim >&2; return 1; }
-  "$BACKMUX_TEST_BIN" end lost >/dev/null 2>&1 || true
+  echo "$1 never showed $2:" >&2
+  "$BACKMUX_TEST_BIN" ps -a >&2
+  return 1
+}
+
+# The numbers of the "N <n>" lines in the log of process $1.
+counted_lines() { "$BACKMUX_TEST_BIN" logs "$1" | tr -d '\r' | sed -n 's/^N \([0-9]*\)$/\1/p'; }
+
+# A relay killed here leaves its process running there, and the record
+# Lost. backmux start reconnects to the same process, and the output it
+# printed meanwhile arrives whole and once.
+test_remote_reconnect_after_lost_relay() {
+  local first last=0
+  "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host here --name lost -- sh -c 'echo "RUN $$"; i=0; while :; do i=$((i+1)); echo "N $i"; sleep 0.1; done' >/dev/null || return 1
+  wait_screen lost 'N 5' || return 1
+  first=$("$BACKMUX_TEST_BIN" logs lost | grep -o 'RUN [0-9]*')
+  kill -9 "$(record_field lost pid)"
+  wait_status lost Lost || return 1
+  sleep 1 # lines 6 to about 15 are printed there while nothing here receives them
+  "$BACKMUX_TEST_BIN" start lost >/dev/null || return 1
+  wait_screen lost 'reconnected to the process on here' || return 1
+  for _ in $(seq 1 100); do [ "$(counted_lines lost | tail -1)" -gt 25 ] && break; sleep 0.1; done
+  [ "$("$BACKMUX_TEST_BIN" logs lost | grep -o 'RUN [0-9]*')" = "$first" ] || { echo "another process runs there" >&2; return 1; }
+  counted_lines lost >"$TEST_ROOT/lines"
+  last=$(tail -1 "$TEST_ROOT/lines")
+  [ "$last" -gt 25 ] && seq 1 "$last" | cmp -s - "$TEST_ROOT/lines" ||
+    { echo "the output is not whole and once (to N $last):" >&2; tr '\n' ' ' <"$TEST_ROOT/lines" >&2; echo >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end lost >/dev/null || return 1
+  wait_status lost 'Exited (129)' || return 1
+}
+
+# end and kill reach the process there, and the record shows the exit status
+# the machine reports.
+test_remote_end_and_kill() {
+  local folder
+  "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host here --name hup -- sh -c 'trap "exit 42" HUP; echo READY; while :; do sleep 0.1; done' >/dev/null || return 1
+  wait_screen hup READY || return 1
+  "$BACKMUX_TEST_BIN" end hup >/dev/null || return 1
+  wait_status hup 'Exited (42)' || return 1
+  "$BACKMUX_TEST_BIN" -dt --host here --name hard -- sh -c 'trap "" HUP TERM; echo READY; exec sleep 7301' >/dev/null || return 1
+  wait_screen hard READY || return 1
+  folder=$(remote_folder hard)
+  "$BACKMUX_TEST_BIN" kill hard >/dev/null || return 1
+  wait_status hard 'Exited (137)' || return 1
+  ! pgrep -f 'sleep 7301' >/dev/null || { echo "the process there runs on" >&2; return 1; }
+  for _ in $(seq 1 50); do [ -e "$folder" ] || break; sleep 0.1; done
+  [ ! -e "$folder" ] || { echo "the folder on the machine was kept" >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" kill --print hard 2>/dev/null; then echo "kill --print printed a command" >&2; return 1; fi
+}
+
+# While the machine cannot be reached, kill says so and the record shows the
+# process running; the kill arrives once the machine is back, and the record
+# shows the status it reports. Asked again, kill stops waiting: Lost, and a
+# later start reconnects to the process.
+test_remote_kill_while_unreachable() {
+  local down="$TEST_ROOT/down"
+  "$BACKMUX_TEST_BIN" remote add flaky -- sh -c "[ ! -e '$down' ] || exit 255; exec sh -c \"\$0\"" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host flaky --name far -- sh -c 'echo READY; exec sleep 7302' >/dev/null || return 1
+  wait_screen far READY || return 1
+  touch "$down" && kill -9 "$(transport_of far)"
+  if "$BACKMUX_TEST_BIN" kill far 2>"$TEST_ROOT/err"; then echo "kill reported success with the machine down" >&2; return 1; fi
+  grep -q 'has not reported that the process ended' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  wait_status far Up || return 1
+  rm -f "$down"
+  wait_status_long far 'Exited (137)' 250 || return 1
+  ! pgrep -f 'sleep 7302' >/dev/null || { echo "the process there runs on" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" -dt --host flaky --name gone -- sh -c 'echo READY; exec sleep 7303' >/dev/null || return 1
+  wait_screen gone READY || return 1
+  touch "$down" && kill -9 "$(transport_of gone)"
+  if "$BACKMUX_TEST_BIN" kill gone 2>/dev/null; then echo "kill reported success with the machine down" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" kill gone >/dev/null || return 1
+  wait_status gone Lost || return 1
+  pgrep -f 'sleep 7303' >/dev/null || { echo "the process there ended unasked" >&2; return 1; }
+  rm -f "$down"
+  "$BACKMUX_TEST_BIN" start gone >/dev/null || return 1
+  wait_screen gone 'reconnected to the process on flaky' || return 1
+  "$BACKMUX_TEST_BIN" kill gone >/dev/null || return 1
+  wait_status gone 'Exited (137)' || return 1
+}
+
+# restart ends the process there and starts the command again; after the
+# relay here was lost, too, it ends the one still running there first.
+test_remote_restart() {
+  local runs
+  "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host here --name again -- sh -c 'echo "RUN $$"; exec cat' >/dev/null || return 1
+  wait_screen again RUN || return 1
+  "$BACKMUX_TEST_BIN" restart again >/dev/null || return 1
+  for _ in $(seq 1 100); do [ "$("$BACKMUX_TEST_BIN" logs again | grep -c '^RUN')" = 2 ] && break; sleep 0.1; done
+  kill -9 "$(record_field again pid)"
+  wait_status again Lost || return 1
+  "$BACKMUX_TEST_BIN" restart again >/dev/null || return 1
+  wait_screen again 'the earlier process there ended with exit status 129' || return 1
+  for _ in $(seq 1 100); do [ "$("$BACKMUX_TEST_BIN" logs again | grep -c '^RUN')" = 3 ] && break; sleep 0.1; done
+  runs=$("$BACKMUX_TEST_BIN" logs again | tr -d '\r' | grep '^RUN' | sort -u | wc -l)
+  [ "$runs" = 3 ] || { echo "$runs processes ran, not 3:" >&2; "$BACKMUX_TEST_BIN" logs again >&2; return 1; }
+  [ "$(pgrep -fc "$HOME/.cache/backmux/remote/[0-9a-f]*/backmux-shim")" -le 2 ] || { echo "an old holder is still there" >&2; pgrep -af backmux-shim >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end again >/dev/null || return 1
+  wait_status again 'Exited (129)' || return 1
 }
 
 # A machine whose system is not one backmux has a shim for: the process is a
@@ -218,4 +303,17 @@ test_remote_plain_ssh() {
   if "$BACKMUX_TEST_BIN" -dt --host gone -- true 2>"$TEST_ROOT/err"; then echo "a launch on gone started" >&2; return 1; fi
   grep -q 'cannot reach gone: no route to gone' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end plain >/dev/null 2>&1 || true
+}
+
+register_remote_tests() {
+  run_test "backmux remote add, ls and rm keep the remote machines; --host refuses a name not among them" test_remote_machines
+  run_test "a terminal on a remote machine runs under the shim: its screen and input pass through a lost connection, and ending it removes its folder there" test_remote_terminal
+  run_test "a remote process's exit status comes back to its record, with HOME reached through a symlink" test_remote_exit_status
+  run_test "a remote process's output passes through lost connections whole, once and in order" test_remote_output_through_outages
+  run_test "a remote process is recorded there at its own moments and kept here; a relaunch goes on in the same recording" test_remote_recording
+  run_test "a relay killed here leaves the record Lost; start reconnects to the same process and its output arrives whole" test_remote_reconnect_after_lost_relay
+  run_test "end and kill reach the remote process, and the record shows the exit status its machine reports" test_remote_end_and_kill
+  run_test "kill waits for a machine that cannot be reached; asked again it stops waiting, and the record shows Lost" test_remote_kill_while_unreachable
+  run_test "restart ends the remote process and starts it again, also after the relay here was lost" test_remote_restart
+  run_test "a machine of a system with no shim gets a plain ssh session; one that cannot be reached starts nothing" test_remote_plain_ssh
 }

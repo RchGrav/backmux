@@ -61,22 +61,34 @@ uint16_t remote_get_u16(const unsigned char *p);
  * recording in spool mode (A21). The relay applies the log here and
  * acknowledges how far it got; the holder deletes what was acknowledged and
  * keeps the rest through a lost connection. After a reconnection it sends
- * the log again from the acknowledged offset. All frames use channel 0. */
+ * the log again from the acknowledged offset. All frames use channel 0.
+ *
+ * The holder is the truth about the process: a connection never ends it.
+ * A relay keeps its place in the log (the holder's run and the offset it
+ * applied) on this machine, so a new relay, after this machine lost the old
+ * one, goes on where that one stopped. */
 
-#define SHIM_PROTOCOL 1
+#define SHIM_PROTOCOL 2
 /* What the shim prints before its first frame, so the relay can tell it
  * from anything a login prints. */
-#define SHIM_BANNER "BACKMUX-SHIM 1\n"
+#define SHIM_BANNER "BACKMUX-SHIM 2\n"
+#define SHIM_HELLO_HEAD 25 /* protocol, session, run, applied */
 
 enum shim_frame {
-    /* here -> there: u8 protocol, u64 acknowledged offset, u64 token (random
-     * for each relay), then the process ID, NUL-ended. To start the process
-     * as well: u16 cols, u16 rows, u64 not_before_ns (its recording starts
-     * no earlier), then NUL-ended strings: the environment entries, an
-     * empty string, and argv. A holder started by another token whose relay
-     * asks to start the process again ends its process and leaves: that
-     * relay is gone, and the process was started again here. */
+    /* here -> there: u8 protocol, u64 session (random for each relay
+     * process), u64 run and u64 applied (the relay's place: the holder's run
+     * it applied the log of, 0 for none, and the offset it applied to), then
+     * the process ID, NUL-ended. To start the process when it is not
+     * running there: u16 cols, u16 rows, u64 not_before_ns (its recording
+     * starts no earlier), then NUL-ended strings: the environment entries,
+     * an empty string, and argv. Answered with SHIM_STATE. A relay of
+     * another session than the one before gets a new recording run
+     * (SHIM_REC_RUN): the calls before it are for a replay that relay lost. */
     SHIM_HELLO = 'H',
+    /* there -> here, after each hello: u64 run (0: no process there, for a
+     * hello that did not ask to start one), u64 the first log byte kept,
+     * u8 SHIM_STATE_* flags. */
+    SHIM_STATE = 'S',
     /* here -> there: u64 offset, then input from it. Input is kept here
      * until the holder acknowledges it (SHIM_INPUT_ACK), sent again after a
      * reconnection, and skipped there when it was taken before. */
@@ -90,6 +102,11 @@ enum shim_frame {
     SHIM_LOG = 'L',    /* there -> here: u64 offset, then spool log bytes from it */
     SHIM_GONE = 'G',   /* there -> here: the process cannot be reached, and why, as text */
 };
+enum shim_state_flags {
+    SHIM_STATE_STARTED = 1, /* the process was started for this hello */
+    SHIM_STATE_ENDED = 2,   /* the process has ended: its exit status is in the log */
+    SHIM_STATE_LOST = 4,    /* an earlier run there ended without its holder (the machine restarted) */
+};
 
 /* Spool log records: a type byte, a length (u32, big-endian), the payload. */
 enum shim_record {
@@ -100,6 +117,7 @@ enum shim_record {
     SHIM_REC_TH5_CHUNK = 'k', /* a closed chunk: the bytes of its chunk file */
     SHIM_REC_TH5_END = 'e',   /* u64: the recording's end time */
     SHIM_REC_EXIT = 'x',      /* u32: the process's wait status */
+    SHIM_REC_RUN = 'r',       /* the recording starts a new run here (SHIM_HELLO) */
 };
 #define SHIM_REC_HEAD 5
 /* A record this large is damage, not data. */

@@ -107,13 +107,14 @@ static int start_shim(const struct backmux_invocation *inv, const struct backmux
     int n = 0;
     argv[n++] = self, argv[n++] = "remote", argv[n++] = "relay";
     if (names[0]) argv[n++] = "--env-names", argv[n++] = names;
+    if (opts->restart_signal) argv[n++] = "--fresh"; /* restart: a process running there ends first */
     argv[n++] = (char *)opts->host, argv[n++] = "--";
     for (int i = 0; i < opts->argc; i++) argv[n++] = opts->argv[i];
     struct backmux_start_options shim = *opts;
     shim.host = NULL;
     shim.shown_host = opts->host;
     shim.exec_argc = n, shim.exec_argv = argv;
-    shim.program_records = true;
+    shim.relay = true;
     int rc = backmux_perform_start_options(inv, store, &shim);
     free(argv);
     return rc;
@@ -151,4 +152,13 @@ int backmux_start_remote(const struct backmux_invocation *inv, const struct back
     int rc = sys.kind == REMOTE_KIND_SSH ? start_plain(inv, store, opts, transport, tn) : start_shim(inv, store, opts);
     backmux_free_argv_alloc(transport, tn);
     return rc;
+}
+
+void backmux_remote_unconfirmed(const struct backmux_run_record *r) {
+    const char *name = r->has_name ? r->name : r->id;
+    fprintf(stderr,
+            "backmux: %s: %s has not reported that the process ended; the signal goes there once the machine can be reached\n"
+            "  The record shows the process as running until then. While the machine cannot be reached, backmux kill %s stops"
+            " waiting, and the record then shows Lost.\n",
+            name, r->recipe.has_host ? r->recipe.host : "the machine", name);
 }

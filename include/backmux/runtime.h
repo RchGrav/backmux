@@ -50,11 +50,11 @@ struct backmux_start_options {
     const char *shown_host; /* the machine the process runs on or reaches: recorded, nothing more */
     /* What the broker runs instead of argv, which is recorded: for a
      * process on a remote machine, the transport (runtime/start_remote.c).
-     * program_records: that program records the terminal itself (the relay,
-     * runtime/shim_relay.c), and the broker keeps only the output log. */
+     * relay: that program is the relay for a process on a remote machine
+     * (runtime/shim_relay.c; backmux_console_options.relay). */
     int exec_argc;
     char **exec_argv;
-    bool program_records;
+    bool relay;
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);
@@ -67,6 +67,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                                  const struct backmux_start_options *opts);
 int backmux_start_remote(const struct backmux_invocation *inv, const struct backmux_store *store,
                          const struct backmux_start_options *opts);
+/* How long end and kill wait for a remote machine to report that a
+ * process ended; what they say when it has not (start_remote.c). */
+#define BACKMUX_REMOTE_CONFIRM_MS 5000
+void backmux_remote_unconfirmed(const struct backmux_run_record *r);
 /* list is Backmux's scoped ledger: which stores it draws from depends on the
  * requested scope, resolved against the caller's privilege. */
 enum backmux_list_scope {

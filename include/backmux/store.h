@@ -14,9 +14,11 @@ int backmux_write_record_atomic(const char *dir, const struct backmux_run_record
 int backmux_write_public_index_atomic(const struct backmux_store *store, const struct backmux_run_record *r,
                                      const char *observed_ports_csv);
 /* Stamp the exit of the run whose program is pid (0: whatever the record
- * names). -1 when the record is not there yet - or names another pid: this
+ * names). status is a wait status, or BACKMUX_STATUS_LOST: how the run
+ * ended is not known (state "lost", shown as Lost; no exit code). -1 when the record is not there yet - or names another pid: this
  * run's launcher has not written it yet (a redial reuses the id), so the
  * caller retries; 1 when it was purged (final). */
+#define BACKMUX_STATUS_LOST (-1)
 int backmux_mark_run_finished(const struct backmux_store *store, const char *id, int status, pid_t pid);
 /* Store-wide advisory lock (see atomic.c); -1 means proceed unlocked. */
 int backmux_store_lock(const char *record_dir);

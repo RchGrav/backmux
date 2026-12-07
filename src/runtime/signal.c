@@ -153,15 +153,21 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
     int rc = 0;
     uint64_t here = backmux_current_pid_ns();
     bool foreign = r.pid_ns != 0 && here != 0 && r.pid_ns != here;
-    if (foreign) {
+    bool remote = r.recipe.has_host; /* its broker passes signals to the relay, and the exit comes from the machine */
+    if (foreign || remote) {
         enum run_state st = backmux_eval_state(&r, backmux_boot_id_or_null(boot));
         if (st == STATE_STALE) {
-            rc = refuse_signal(id, "is lost: its process is gone, so there is nothing to signal");
+            rc = refuse_signal(id, remote ? "is lost: this machine lost track of it; backmux start reconnects to it if it still runs there"
+                                          : "is lost: its process is gone, so there is nothing to signal");
             goto out;
         }
         if (st == STATE_EXITED || st == STATE_FAILED) {
             if (print_cmd) rc = refuse_signal(id, "is not running and cannot be printed as a signal command");
             else *already_done = true;
+            goto out;
+        }
+        if (remote && print_cmd) {
+            rc = refuse_signal(id, "runs on a remote machine: there is no kill command for it here");
             goto out;
         }
         if (!r.has_console || print_cmd) {
@@ -181,7 +187,12 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
             }
             goto out;
         }
-        if (graceful != BACKMUX_SIGNAL_GRACE || call_ended_within(store, id, timeout)) goto out;
+        if (graceful != BACKMUX_SIGNAL_GRACE) {
+            if (remote && sig == SIGKILL && !call_ended_within(store, id, BACKMUX_REMOTE_CONFIRM_MS))
+                backmux_remote_unconfirmed(&r), rc = 4;
+            goto out;
+        }
+        if (call_ended_within(store, id, timeout)) goto out;
         if (signal_through_broker(&r, SIGKILL) != 0) {
             if (!call_ended_within(store, id, 0)) {
                 fprintf(stderr, "backmux: cannot reach %s's console to finish stopping it; its exit is not confirmed\n",
@@ -190,7 +201,8 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
             }
             goto out;
         }
-        if (call_ended_within(store, id, 1000)) goto out;
+        if (call_ended_within(store, id, remote ? BACKMUX_REMOTE_CONFIRM_MS : 1000)) goto out;
+        if (remote) backmux_remote_unconfirmed(&r);
         rc = 4;
         goto out;
     }

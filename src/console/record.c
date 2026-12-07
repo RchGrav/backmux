@@ -357,9 +357,9 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
     return 250 < timeout_ms ? 250 : timeout_ms;
 }
 
-void backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status) {
+uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status) {
     struct backmux_recorder *r = *rp;
-    if (!r) return;
+    if (!r) return 0;
     uint64_t now = record_now(r);
     if (screen) record_moves_settle(r, screen, now);
     record_moves_close(r, now, true);
@@ -374,7 +374,9 @@ void backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_s
     }
     int ended_span = r->text.active ? text_stop(r, now, TH_ENDING_RUN_EOF) : (th_end_span(r->w, now) == TH_OK ? 0 : -1);
     if (ended_span == 0) (void)th_end_run(r->w, now, kind, value);
+    uint64_t reached = r->last_ns > now ? r->last_ns : now;
     record_stop(rp);
+    return reached;
 }
 
 /* Publish the current recording boundary when a pane opens its history. */

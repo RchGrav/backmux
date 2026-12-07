@@ -38,9 +38,17 @@ static bool suffixed(char *out, const char *log_path, const char *suffix) {
 int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     memset(a, 0, sizeof(*a));
     a->out = out;
-    a->thst_fd = -1;
+    a->thst_fd = a->place_fd = -1;
     uint64_t through = 0, origin = 0, end = 0;
-    if (!suffixed(a->thst, log_path, ".thst") || !suffixed(a->th5, log_path, ".th5")) return fail(a, "the log has no recording beside it");
+    if (!suffixed(a->thst, log_path, ".thst") || !suffixed(a->th5, log_path, ".th5") ||
+        !suffixed(a->place, log_path, ".place") || backmux_checked_snprintf(a->log_path, sizeof(a->log_path), "%s", log_path) != 0)
+        return fail(a, "the log has no recording beside it");
+    FILE *f = fopen(a->place, "r");
+    unsigned long long run = 0, applied = 0;
+    int ended = 0, status = 0;
+    if (f && fscanf(f, "run %llx applied %llu ended %d status %d", &run, &applied, &ended, &status) == 4)
+        a->run = run, a->applied = a->received = applied, a->had_exit = ended, a->had_status = status;
+    if (f) fclose(f);
     if (backmux_record_archive_open(a->thst, &a->thst_fd, &a->w, &through) != 0 || th_calls_open(&a->calls) != TH_OK)
         return fail(a, "cannot open the recording");
     /* A run starts no earlier than the recording already reaches. */
@@ -95,15 +103,30 @@ static int th5_tail(struct shim_apply *a, const unsigned char *p, size_t n) {
     return w == (ssize_t)(n - 16) ? 0 : fail(a, "cannot write the recording's screens");
 }
 
+/* The screens of a run an earlier relay began: their file is here. */
+static bool screens(struct shim_apply *a) {
+    struct stat st;
+    if (!a->rx && stat(a->th5, &st) == 0 && st.st_size > 0) (void)th_rec_rx_open(a->th5, BACKMUX_MOVES_LEVEL, &a->rx);
+    return a->rx != NULL;
+}
+
 static int record(struct shim_apply *a, unsigned char type, const unsigned char *p, size_t n) {
     switch (type) {
     case SHIM_REC_OUTPUT: return backmux_write_all(a->out, p, n) == 0 ? 0 : fail(a, "the terminal here closed");
-    case SHIM_REC_CALLS: return calls(a, p, n);
+    /* Calls for another relay's replay name ids this one never got. */
+    case SHIM_REC_CALLS: return a->replay ? calls(a, p, n) : 0;
+    case SHIM_REC_RUN:
+        a->held_len = 0, a->replay = true;
+        if (a->calls) th_calls_close(a->calls), a->calls = NULL;
+        return th_calls_open(&a->calls) == TH_OK ? 0 : fail(a, "cannot open the recording");
     case SHIM_REC_TH5_HEAD: return th5_head(a, p, n);
-    case SHIM_REC_TH5_TAIL: return a->rx ? th5_tail(a, p, n) : 0;
+    case SHIM_REC_TH5_TAIL: return screens(a) ? th5_tail(a, p, n) : 0;
     case SHIM_REC_TH5_CHUNK:
-        return !a->rx || th_rec_rx_chunk(a->rx, p, n) == TH_OK ? 0 : fail(a, "a damaged chunk of screens came from the machine");
+        return !screens(a) || th_rec_rx_chunk(a->rx, p, n) == TH_OK ? 0 : fail(a, "a damaged chunk of screens came from the machine");
     case SHIM_REC_TH5_END:
+        (void)screens(a);
+        /* A run that follows starts no earlier than this one reached. */
+        if (n >= 8 && remote_get_u64(p) > a->not_before_ns) a->not_before_ns = remote_get_u64(p);
         if (a->rx && n >= 8) {
             int rc = th_rec_rx_finish(a->rx, remote_get_u64(p));
             a->rx = NULL;
@@ -145,6 +168,55 @@ int shim_apply_log(struct shim_apply *a, uint64_t offset, const unsigned char *p
     return 0;
 }
 
+void shim_apply_state(struct shim_apply *a, uint64_t run, uint64_t first, bool ended) {
+    if (run == a->run && a->applied >= first) {
+        if (ended && a->had_exit) a->exited = true, a->status = a->had_status;
+        return;
+    }
+    /* Another run, or a place behind what the holder kept: its first byte
+     * kept is where this side starts. From byte 0, the replay has the run's
+     * calls from their start. */
+    if (run != a->run && a->calls) th_calls_close(a->calls), a->calls = NULL;
+    if (!a->calls && th_calls_open(&a->calls) != TH_OK) a->calls = NULL;
+    a->run = run, a->applied = a->received = first, a->rec_len = a->held_len = 0;
+    a->replay = first == 0 && a->calls;
+    a->had_exit = false;
+}
+
+/* fsync of a file by its path: what was written to it reaches the disk. */
+static void sync_path(const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) (void)fsync(fd), close(fd);
+}
+
+/* One fixed-width line, written over itself. */
+void shim_apply_note_place(struct shim_apply *a) {
+    char text[128];
+    if (a->place_fd < 0) a->place_fd = open(a->place, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int n = snprintf(text, sizeof(text), "run %016llx applied %020llu ended %d status %011d\n", (unsigned long long)a->run,
+                     (unsigned long long)a->applied, a->exited, a->exited ? a->status : 0);
+    if (a->place_fd >= 0 && pwrite(a->place_fd, text, (size_t)n, 0) != n) {
+        close(a->place_fd);
+        a->place_fd = -1;
+    }
+}
+
+int shim_apply_keep_place(struct shim_apply *a) {
+    char tail[BACKMUX_PATH_MAX];
+    if (a->thst_fd >= 0) (void)fsync(a->thst_fd);
+    sync_path(a->th5);
+    if (backmux_checked_snprintf(tail, sizeof(tail), "%s.tail", a->th5) == 0) sync_path(tail);
+    sync_path(a->log_path); /* the broker writes it: what reached it so far */
+    shim_apply_note_place(a);
+    return a->place_fd >= 0 && fsync(a->place_fd) == 0 ? 0 : -1;
+}
+
+void shim_apply_drop_place(struct shim_apply *a) {
+    (void)unlink(a->place);
+    if (a->place_fd >= 0) close(a->place_fd);
+    a->place_fd = -1;
+}
+
 void shim_apply_reconnect(struct shim_apply *a) {
     a->received = a->applied;
     a->rec_len = 0;
@@ -155,6 +227,8 @@ void shim_apply_close(struct shim_apply *a) {
     if (a->calls) th_calls_close(a->calls);
     if (a->w) (void)th_writer_close(a->w);
     if (a->thst_fd >= 0) close(a->thst_fd);
+    if (a->place_fd >= 0) close(a->place_fd);
+    a->place_fd = -1;
     free(a->held);
     free(a->rec);
     a->rx = NULL, a->calls = NULL, a->w = NULL, a->thst_fd = -1;

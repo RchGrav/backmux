@@ -199,11 +199,12 @@ static int wait_status_exit_code(int status) {
 
 /* The fields an exit stamp owns: state, exit code or signal, end time. */
 static void apply_exit(struct backmux_run_record *r, int status) {
-    snprintf(r->state, sizeof(r->state), "%s", "exited");
+    bool lost = status == BACKMUX_STATUS_LOST;
+    snprintf(r->state, sizeof(r->state), "%s", lost ? "lost" : "exited");
     r->has_state = true;
-    r->exit_code = wait_status_exit_code(status);
-    r->has_exit_code = true;
-    r->has_term_signal = WIFSIGNALED(status);
+    r->exit_code = lost ? 0 : wait_status_exit_code(status);
+    r->has_exit_code = !lost;
+    r->has_term_signal = !lost && WIFSIGNALED(status);
     r->term_signal = r->has_term_signal ? WTERMSIG(status) : 0;
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
