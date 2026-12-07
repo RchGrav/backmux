@@ -15,7 +15,11 @@ machine's command. The command prints `uname -s` and `uname -m`, and the
 protocol of a `backmux` on the machine's `PATH`
 (`backmux remote serve --protocol`). Backmux keeps the answer in
 `~/.cache/backmux/remotes/NAME`, with the command it used, and asks again
-when the command changes (`src/runtime/remote_probe.c`).
+when the command changes (`src/runtime/remote_probe.c`). It keeps an answer
+only when the script ran there. A command that exits 255 (ssh's own
+failure) or gives no answer starts nothing. A command that fails in another
+way, such as a client that is not logged in, gets a plain ssh session, and
+the next launch asks again.
 
 | The machine | How the process runs |
 | --- | --- |
