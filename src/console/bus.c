@@ -340,6 +340,12 @@ void backmux_console_tell_attached(const struct backmux_store *store, const char
     bus_tell(store, line);
 }
 
+void backmux_console_tell_return(const struct backmux_store *store, const char *id) {
+    char line[ID_STR_LEN + 16];
+    snprintf(line, sizeof(line), "return id=%s", id);
+    bus_tell(store, line);
+}
+
 int bus_peer_pid(const struct bus *b, int peer) {
     return b && peer >= 0 && peer < BUS_MAX_PEERS && b->peers[peer].fd >= 0 ? b->peers[peer].pid : 0;
 }

@@ -173,6 +173,19 @@ static int spawn_apart(char *const args[], int in, int out) {
     return 0;
 }
 
+/* A generation for one attach: 16 random hex digits. The other machine
+ * admits a resume of the stream only for the generation that holds the
+ * process (runtime/linked_held.c). */
+static int new_generation(char out[17]) {
+    unsigned char raw[8];
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && read(fd, raw, sizeof(raw)) == (ssize_t)sizeof(raw);
+    if (fd >= 0) close(fd);
+    if (!ok) return -1;
+    for (int i = 0; i < 8; i++) snprintf(out + 2 * i, 3, "%02x", raw[i]);
+    return 0;
+}
+
 struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, const char *name) {
     struct backmux_remote r;
     char dir[BACKMUX_PATH_MAX], back[BACKMUX_PATH_MAX];
@@ -196,7 +209,13 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
         }
         return NULL;
     }
-    char *args[] = {"remote", "_console", (char *)machine, (char *)id, NULL};
+    char gen[17];
+    if (new_generation(gen) != 0) {
+        close(from[0]), close(to[1]), close(to[0]), close(from[1]);
+        mux_notice(m, "cannot attach %s: cannot read /dev/urandom", name);
+        return NULL;
+    }
+    char *args[] = {"remote", "_console", (char *)machine, (char *)id, gen, NULL};
     int spawned = spawn_apart(args, to[0], from[1]);
     close(to[0]), close(from[1]);
     if (spawned != 0) {
@@ -275,17 +294,65 @@ void mux_links_start(const struct mux *m) {
     }
 }
 
-bool mux_links_held(const struct mux *m, const char *id, char *machine, size_t mn, char *addr, size_t an) {
+bool mux_links_held(const struct mux *m, const char *id, char *machine, size_t mn, char *addr, size_t an, bool *waiting) {
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], *text = NULL;
     if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_checked_snprintf(path, sizeof(path), "%s/%s.held", dir, id) != 0 ||
         backmux_read_owned_file_no_symlink(path, &text) != 0)
         return false;
-    char who[ALIAS_MAX_LEN + 1] = "", from[64] = "";
+    char who[ALIAS_MAX_LEN + 1] = "", from[64] = "", gen[24] = "", state[16] = "";
     int pid = 0;
-    bool ok = sscanf(text, "%64s %63s %d", who, from, &pid) == 3 && pid > 1 && !(kill(pid, 0) != 0 && errno == ESRCH);
+    bool ok = sscanf(text, "%64s %63s %d %23s %15s", who, from, &pid, gen, state) >= 3 && pid > 1 &&
+              !(kill(pid, 0) != 0 && errno == ESRCH);
     free(text);
     if (!ok) return false;
     snprintf(machine, mn, "%s", who);
     snprintf(addr, an, "%s", from);
+    if (waiting) *waiting = !strcmp(state, "waiting");
     return true;
+}
+
+void mux_links_note_place(const struct mux *m, const char *id, int slot, const char *name) {
+    char machine[ALIAS_MAX_LEN + 1], addr[64], dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], line[ALIAS_MAX_LEN + 24];
+    if (slot < 0 || !mux_links_held(m, id, machine, sizeof(machine), addr, sizeof(addr), NULL) || links_dir(m, dir, sizeof(dir)) != 0 ||
+        backmux_checked_snprintf(path, sizeof(path), "%s/%s.place", dir, id) != 0)
+        return;
+    int n = snprintf(line, sizeof(line), "%d %s\n", slot, name);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    (void)backmux_write_all(fd, line, (size_t)n);
+    close(fd);
+}
+
+bool mux_links_take_place(const struct mux *m, const char *id, int *slot, char *name, size_t nn) {
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], *text = NULL, word[ALIAS_MAX_LEN + 1] = "";
+    if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_checked_snprintf(path, sizeof(path), "%s/%s.place", dir, id) != 0 ||
+        backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return false;
+    bool ok = sscanf(text, "%d %64s", slot, word) == 2 && backmux_valid_alias(word);
+    free(text);
+    (void)unlink(path);
+    if (ok) snprintf(name, nn, "%s", word);
+    return ok;
+}
+
+#define STATE_CACHE 16
+
+bool mux_links_reconnecting(const struct mux *m, const char *id) {
+    static struct {
+        char id[ID_STR_LEN];
+        int64_t at;
+        bool on;
+    } cache[STATE_CACHE];
+    static int next;
+    int k = -1;
+    for (int i = 0; i < STATE_CACHE && k < 0; i++)
+        if (!strcmp(cache[i].id, id)) k = i;
+    if (k >= 0 && m->now - cache[k].at < 1000) return cache[k].on;
+    if (k < 0) k = next, next = (next + 1) % STATE_CACHE;
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
+    snprintf(cache[k].id, sizeof(cache[k].id), "%s", id);
+    cache[k].at = m->now;
+    cache[k].on = links_dir(m, dir, sizeof(dir)) == 0 &&
+                  backmux_checked_snprintf(path, sizeof(path), "%s/%s.state", dir, id) == 0 && backmux_path_exists(path);
+    return cache[k].on;
 }

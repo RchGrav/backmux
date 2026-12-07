@@ -96,22 +96,37 @@ int linked_command_back(const struct backmux_store *store, const char *machine, 
  * command on NAME waiting with TOKEN sends. */
 int linked_run_back(const char *home, const char *name, const char *token);
 /* A stream from machine NAME, which links this one: asks its link, through
- * <store>/links/NAME.sock, to send "open TOKEN ID" (id given) or "run TOKEN"
- * (id NULL) to NAME, and waits up to 20 seconds for NAME to connect. The
- * stream, or -1 with a message on standard error. */
-int linked_back(const struct backmux_store *store, const char *name, const char *id);
-/* backmux remote serve --console ID --from HOST: that process's console on
- * standard input and output. */
-int linked_serve_console(const struct backmux_store *store, const char *id, const char *from);
-/* backmux remote _console NAME ID, for a workspace's pane: on a machine
- * this one links, runs serve --console ID there in place of this process;
- * from a machine that links this one, has that machine open the stream
- * back. */
-int linked_console_exec(const struct backmux_store *store, const char *home, const char *name, const char *id);
-/* backmux remote _reverse NAME TOKEN ID: process ID's console here, carried
- * to the workspace on NAME that waits with TOKEN (serve --accept there). */
-int linked_reverse(const struct backmux_store *store, const char *home, const char *name, const char *token,
-                   const char *id);
-/* backmux remote serve --accept TOKEN [--refused]: standard input and
- * output to the workspace here that waits with TOKEN. */
-int linked_serve_accept(const struct backmux_store *store, const char *token, bool refused);
+ * <store>/links/NAME.sock, to send "open TOKEN ID GEN 0|1" (id given; 1:
+ * resume) or "run TOKEN" (id NULL) to NAME, and waits up to 20 seconds for
+ * NAME to connect. The stream, or -1 with a message on standard error. */
+int linked_back(const struct backmux_store *store, const char *name, const char *id, const char *gen, bool resume);
+/* backmux remote serve --console ID --from HOST --gen GEN [--resume]: that
+ * process's console on standard input and output (linked_hold). ARGS
+ * start at ID. */
+int linked_serve_console(const struct backmux_store *store, int argc, char **argv);
+/* backmux remote _console NAME ID GEN, for a workspace's pane: the stream
+ * to process ID on machine NAME, for generation GEN, kept through a drop
+ * for the grace period (linked_relay.c). */
+int linked_console_exec(const struct backmux_store *store, const char *home, const char *name, const char *id,
+                        const char *gen);
+/* backmux remote _reverse NAME TOKEN ID GEN [--resume]: process ID's
+ * console here, held for the workspace on NAME that waits with TOKEN
+ * (serve --accept there). ARGS start at NAME. */
+int linked_reverse(const struct backmux_store *store, const char *home, int argc, char **argv);
+/* backmux remote serve --accept TOKEN: standard input and output to the
+ * workspace here that waits with TOKEN. */
+int linked_serve_accept(const struct backmux_store *store, const char *token);
+
+/* The process's own machine's side of a stream (linked_held.c). */
+#define LINKED_GRACE_MS 60000
+#define LINKED_REFUSAL "backmux: console already attached\n"
+/* LINKED_GRACE_MS, or BACKMUX_TEST_LINK_GRACE_MS when a test sets it. */
+int64_t linked_grace_ms(void);
+/* Copies between in/out, the stream to machine `by`, and the console of
+ * process id, held for `by` and generation gen. A resume is admitted only
+ * while `by` holds it for gen; otherwise LINKED_REFUSAL is sent. When the
+ * stream drops, the process stays held for the grace period, then the
+ * console is let go and the primary here is told to return the process to
+ * the place it left. An exit status. */
+int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen,
+                bool resume, int in, int out);

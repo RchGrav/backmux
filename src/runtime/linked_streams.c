@@ -16,17 +16,18 @@
  * over each one unchanged.
  *
  * To a machine this one links: the workspace's pane runs backmux remote
- * _console NAME ID, which runs backmux remote serve --console ID there over
- * the machine's command. serve connects to the process's broker.
+ * _console NAME ID GEN (linked_relay.c), which runs backmux remote serve
+ * --console ID --from HOST --gen GEN there over the machine's command.
+ * serve holds the process's console (linked_held.c).
  *
  * From a machine that links this one: that machine has the command, so it
- * opens the stream. The pane here runs backmux remote _console FROM ID,
- * which listens on <store>/links/rev-TOKEN.sock and asks backmux remote
- * serve --link (linked_machines.c) through <store>/links/FROM.sock to send
- * "open TOKEN ID" up the link. The link there runs backmux remote _reverse
- * NAME TOKEN ID, which connects to the process's broker and runs backmux
- * remote serve --accept TOKEN here over the machine's command; that
- * connects to the waiting socket. */
+ * opens the stream. _console here listens on <store>/links/rev-TOKEN.sock
+ * and asks backmux remote serve --link (linked_machines.c) through
+ * <store>/links/FROM.sock to send "open TOKEN ID GEN 0|1" up the link (1: a
+ * resume). The link there runs backmux remote _reverse NAME TOKEN ID GEN
+ * [--resume], which runs backmux remote serve --accept TOKEN here over the
+ * machine's command, and holds the console as serve --console does; serve
+ * --accept connects to the waiting socket. */
 
 #define ACCEPT_WAIT_MS 20000
 
@@ -37,7 +38,7 @@ static void on_stop(int sig) {
 }
 
 /* A signal (the connection's end: SIGHUP from sshd, SIGTERM) stops the
- * copy, so the held mark is removed. */
+ * copy. */
 static void stop_on_signals(void) {
     struct sigaction sa = {.sa_handler = on_stop};
     sigemptyset(&sa.sa_mask);
@@ -89,66 +90,23 @@ int linked_socket(const struct backmux_store *store, const char *file, bool list
     return fd;
 }
 
-/* The process's console channel and name, when it is a running terminal
- * here. -1 with a message on standard error. */
-static int open_console(const struct backmux_store *store, const char *id, int *w, char *name, size_t nn) {
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    if (!backmux_valid_id(id) || backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
-        fprintf(stderr, "backmux: no process %s here\n", id);
-        return -1;
+int linked_serve_console(const struct backmux_store *store, int argc, char **argv) {
+    const char *id = argc > 0 ? argv[0] : "", *from = NULL, *gen = NULL;
+    bool resume = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--from") && i + 1 < argc) from = argv[++i];
+        else if (!strcmp(argv[i], "--gen") && i + 1 < argc) gen = argv[++i];
+        else if (!strcmp(argv[i], "--resume")) resume = true;
+        else return BACKMUX_EXIT_USAGE;
     }
-    bool ok = r.recipe.mode_tty && r.has_console && backmux_console_record_alive(&r);
-    char sock[BACKMUX_PATH_MAX];
-    snprintf(sock, sizeof(sock), "%s", r.console_sock);
-    snprintf(name, nn, "%s", r.has_name ? r.name : id);
-    backmux_free_run_record(&r);
-    if (!ok) {
-        fprintf(stderr, "backmux: %s is not a running terminal\n", name);
-        return -1;
-    }
-    int fd = backmux_open_channel(sock, 'A', w);
-    if (fd < 0) fprintf(stderr, "backmux: cannot reach %s's console: %s\n", name, strerror(errno));
-    return fd;
-}
-
-/* Marks process id as held by machine `by`, from addr, for this machine's
- * Record Manager (section 8, rules 8 and 9). 0 when marked. */
-static int mark_held(const struct backmux_store *store, const char *id, const char *by, const char *addr, char *held,
-                     size_t hn) {
-    char line[200];
-    int n = snprintf(line, sizeof(line), "%s %s %d\n", backmux_valid_alias(by) ? by : "-", addr[0] ? addr : "-",
-                     (int)getpid());
-    if (n <= 0 || linked_path(store, id, ".held", held, hn) != 0) return -1;
-    remote_write_whole(held, line, (size_t)n);
-    return 0;
-}
-
-/* Copies between in/out and the console of id: its pane here leaves the
- * map, and the process is marked held by `by` while the copy runs. */
-static int serve_console_over(const struct backmux_store *store, const char *id, const char *by, const char *addr,
-                              int in, int out) {
-    char name[ALIAS_MAX_LEN + 1], held[BACKMUX_PATH_MAX];
-    int w = -1, fd = open_console(store, id, &w, name, sizeof(name));
-    if (fd < 0) return 1;
-    backmux_console_tell_attached(store, id); /* its pane here leaves the map */
-    bool marked = mark_held(store, id, by, addr, held, sizeof(held)) == 0;
-    copy_both(in, out, fd, w);
-    if (marked) (void)unlink(held);
-    if (w != fd) close(w);
-    close(fd);
-    return 0;
-}
-
-int linked_serve_console(const struct backmux_store *store, const char *id, const char *from) {
+    if (!from || !gen) return BACKMUX_EXIT_USAGE;
     char addr[64] = "";
     const char *ssh = getenv("SSH_CONNECTION");
     if (ssh) snprintf(addr, sizeof(addr), "%.*s", (int)strcspn(ssh, " "), ssh);
-    stop_on_signals();
-    return serve_console_over(store, id, from, addr, STDIN_FILENO, STDOUT_FILENO);
+    return linked_hold(store, id, from, addr, gen, resume, STDIN_FILENO, STDOUT_FILENO);
 }
 
-/* ---- run for a workspace: backmux remote _console NAME ID ----------------- */
+/* ---- the stream back -------------------------------------------------------- */
 
 int linked_random_hex(char *out, size_t hexlen) {
     unsigned char raw[32];
@@ -170,7 +128,7 @@ bool linked_valid_token(const char *t) {
     return true;
 }
 
-int linked_back(const struct backmux_store *store, const char *name, const char *id) {
+int linked_back(const struct backmux_store *store, const char *name, const char *id, const char *gen, bool resume) {
     char token[LINKED_TOKEN_LEN + 1], file[LINKED_TOKEN_LEN + 16], ask[ALIAS_MAX_LEN + 8], line[96];
     if (linked_random_hex(token, LINKED_TOKEN_LEN) != 0) {
         fprintf(stderr, "backmux: error: cannot read /dev/urandom\n");
@@ -184,7 +142,8 @@ int linked_back(const struct backmux_store *store, const char *name, const char 
         return -1;
     }
     int req = linked_socket(store, ask, false);
-    int n = id ? snprintf(line, sizeof(line), "open %s %s\n", token, id) : snprintf(line, sizeof(line), "run %s\n", token);
+    int n = id ? snprintf(line, sizeof(line), "open %s %s %s %d\n", token, id, gen, resume ? 1 : 0)
+               : snprintf(line, sizeof(line), "run %s\n", token);
     bool asked = req >= 0 && backmux_write_all(req, line, (size_t)n) == 0;
     if (req >= 0) close(req);
     struct pollfd p = {.fd = lis, .events = POLLIN};
@@ -195,79 +154,28 @@ int linked_back(const struct backmux_store *store, const char *name, const char 
     return conn;
 }
 
-/* From a machine that links this one: the stream comes back over its link. */
-static int console_back(const struct backmux_store *store, const char *name, const char *id) {
-    int conn = linked_back(store, name, id);
-    if (conn < 0) return 1;
-    stop_on_signals();
-    copy_both(STDIN_FILENO, STDOUT_FILENO, conn, conn);
-    close(conn);
-    return 0;
-}
-
-int linked_console_exec(const struct backmux_store *store, const char *home, const char *name, const char *id) {
-    struct backmux_remote m;
-    char **words = NULL, host[ALIAS_MAX_LEN + 1], script[512];
-    int nw = 0;
-    if (!backmux_valid_id(id) || !backmux_valid_alias(name)) {
-        fprintf(stderr, "backmux: no process %s on %s\n", id, name);
-        return 6;
-    }
-    if (backmux_remote_find(home, name, &m) != 0) return console_back(store, name, id);
-    if (backmux_split_words(m.command, &words, &nw) != 0 || !nw) {
-        fprintf(stderr, "backmux: cannot read the command of %s\n", name);
-        return 1;
-    }
-    linked_host(host, sizeof(host));
-    snprintf(script, sizeof(script), REMOTE_FIND_BACKMUX "exec \"$b\" remote serve --console %s --from %s", id, host);
-    char **argv = calloc((size_t)nw + 2, sizeof(*argv));
-    if (!argv) return 1;
-    for (int i = 0; i < nw; i++) argv[i] = words[i];
-    argv[nw] = script;
-    execvp(argv[0], argv);
-    fprintf(stderr, "backmux: cannot run %s: %s\n", argv[0], strerror(errno));
-    return 127;
-}
-
 /* ---- the other way: backmux remote _reverse NAME TOKEN ID, and serve --accept */
 
-int linked_reverse(const struct backmux_store *store, const char *home, const char *name, const char *token,
-                   const char *id) {
+int linked_reverse(const struct backmux_store *store, const char *home, int argc, char **argv) {
+    if (argc != 4 && !(argc == 5 && !strcmp(argv[4], "--resume"))) return BACKMUX_EXIT_USAGE;
+    const char *name = argv[0], *token = argv[1], *id = argv[2], *gen = argv[3];
     struct backmux_remote m;
-    char **words = NULL, script[512], pname[ALIAS_MAX_LEN + 1], held[BACKMUX_PATH_MAX];
+    char **words = NULL, script[512];
     int nw = 0;
     if (!linked_valid_token(token) || backmux_remote_find(home, name, &m) != 0 || backmux_split_words(m.command, &words, &nw) != 0 ||
         !nw)
         return 6;
-    stop_on_signals();
-    int w = -1, fd = open_console(store, id, &w, pname, sizeof(pname));
-    /* refused: the waiting pane there is still answered, with nothing */
-    snprintf(script, sizeof(script), REMOTE_FIND_BACKMUX "exec \"$b\" remote serve --accept %s%s", token,
-             fd < 0 ? " --refused" : "");
+    snprintf(script, sizeof(script), REMOTE_FIND_BACKMUX "exec \"$b\" remote serve --accept %s", token);
     struct transport t;
     int rc = transport_start(&t, words, script, true);
     backmux_free_argv_alloc(words, nw);
-    if (rc != 0) {
-        if (fd >= 0 && w != fd) close(w);
-        if (fd >= 0) close(fd);
-        return 1;
-    }
-    if (fd >= 0) {
-        backmux_console_tell_attached(store, id); /* its pane here leaves the map */
-        bool marked = mark_held(store, id, name, "", held, sizeof(held)) == 0;
-        copy_both(t.out, t.in, fd, w);
-        if (marked) (void)unlink(held);
-        if (w != fd) close(w);
-        close(fd);
-    } else {
-        char sink[256];
-        while (read(t.out, sink, sizeof(sink)) > 0) continue;
-    }
+    if (rc != 0) return 1;
+    rc = linked_hold(store, id, name, "", gen, argc == 5, t.out, t.in);
     transport_stop(&t);
-    return 0;
+    return rc;
 }
 
-int linked_serve_accept(const struct backmux_store *store, const char *token, bool refused) {
+int linked_serve_accept(const struct backmux_store *store, const char *token) {
     char file[LINKED_TOKEN_LEN + 16];
     if (!linked_valid_token(token)) return BACKMUX_EXIT_USAGE;
     snprintf(file, sizeof(file), "rev-%s.sock", token);
@@ -276,10 +184,8 @@ int linked_serve_accept(const struct backmux_store *store, const char *token, bo
         fprintf(stderr, "backmux: no workspace here waits for that console\n");
         return 1;
     }
-    if (!refused) {
-        stop_on_signals();
-        copy_both(STDIN_FILENO, STDOUT_FILENO, conn, conn);
-    }
+    stop_on_signals();
+    copy_both(STDIN_FILENO, STDOUT_FILENO, conn, conn);
     close(conn);
     return 0;
 }

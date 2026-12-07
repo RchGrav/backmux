@@ -161,9 +161,16 @@ struct reader {
     bool in_list;
 };
 
-/* backmux remote _reverse NAME TOKEN ID, or with no ID _run NAME TOKEN,
- * apart from this process. */
-static void start_reverse(const char *name, const char *token, const char *id) {
+/* A stream asked for by the other side: "open TOKEN ID GEN 0|1" (1: a
+ * resume) or "run TOKEN". */
+struct ask {
+    char token[LINKED_TOKEN_LEN + 1], id[ID_STR_LEN], gen[LINKED_TOKEN_LEN + 1];
+    bool resume;
+};
+
+/* backmux remote _reverse NAME TOKEN ID GEN [--resume], or for "run" _run
+ * NAME TOKEN, apart from this process. */
+static void start_reverse(const char *name, const struct ask *a) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return;
     pid_t pid = fork();
@@ -172,23 +179,36 @@ static void start_reverse(const char *name, const char *token, const char *id) {
         if (fork() != 0) _exit(0);
         int null = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (null >= 0) dup2(null, 0), dup2(null, 1), dup2(null, 2);
-        if (id[0]) execl(self, "backmux", "remote", "_reverse", name, token, id, (char *)NULL);
-        else execl(self, "backmux", "remote", "_run", name, token, (char *)NULL);
+        if (a->id[0])
+            execl(self, "backmux", "remote", "_reverse", name, a->token, a->id, a->gen, a->resume ? "--resume" : (char *)NULL,
+                  (char *)NULL);
+        else
+            execl(self, "backmux", "remote", "_run", name, a->token, (char *)NULL);
         _exit(127);
     }
     if (pid > 0)
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) continue;
 }
 
-/* "open TOKEN ID" or "run TOKEN": its words, checked; id is "" for run. */
-static bool open_line(const char *line, char token[LINKED_TOKEN_LEN + 1], char id[ID_STR_LEN]) {
-    char t[LINKED_TOKEN_LEN + 2] = "", i[ID_STR_LEN + 2] = "";
+/* The words of an "open" or "run" line, checked; id is "" for run. */
+static bool open_line(const char *line, struct ask *a) {
+    char t[LINKED_TOKEN_LEN + 2] = "", i[ID_STR_LEN + 2] = "", g[LINKED_TOKEN_LEN + 2] = "";
+    int resume = 0;
     bool run = sscanf(line, "run %17s", t) == 1;
-    if (!run && sscanf(line, "open %17s %13s", t, i) != 2) return false;
-    if (!linked_valid_token(t) || (!run && !backmux_valid_id(i))) return false;
-    snprintf(token, LINKED_TOKEN_LEN + 1, "%s", t);
-    snprintf(id, ID_STR_LEN, "%s", i);
+    if (!run && (sscanf(line, "open %17s %13s %17s %d", t, i, g, &resume) != 4 || !backmux_valid_id(i) ||
+                 !linked_valid_token(g)))
+        return false;
+    if (!linked_valid_token(t)) return false;
+    snprintf(a->token, sizeof(a->token), "%s", t);
+    snprintf(a->id, sizeof(a->id), "%s", run ? "" : i);
+    snprintf(a->gen, sizeof(a->gen), "%s", run ? "" : g);
+    a->resume = resume == 1;
     return true;
+}
+
+static int put_ask(char *out, size_t n, const struct ask *a) {
+    return a->id[0] ? snprintf(out, n, "open %s %s %s %d\n", a->token, a->id, a->gen, a->resume ? 1 : 0)
+                    : snprintf(out, n, "run %s\n", a->token);
 }
 
 static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
@@ -196,7 +216,8 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
     if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) return false;
     if (r < 0) return true;
     rd->len += (size_t)r;
-    char *nl, token[LINKED_TOKEN_LEN + 1], id[ID_STR_LEN];
+    char *nl;
+    struct ask a;
     while ((nl = memchr(rd->buf, '\n', rd->len))) {
         *nl = '\0';
         size_t used = (size_t)(nl - rd->buf) + 1;
@@ -213,8 +234,8 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
             memcpy(rd->list + rd->list_len, rd->buf, used - 1);
             rd->list[rd->list_len + used - 1] = '\n';
             rd->list_len += used;
-        } else if (!rd->in_list && s->opens_for && open_line(rd->buf, token, id)) {
-            start_reverse(s->opens_for, token, id); /* a workspace there attaches a process here */
+        } else if (!rd->in_list && s->opens_for && open_line(rd->buf, &a)) {
+            start_reverse(s->opens_for, &a); /* a workspace there attaches a process here, or runs a command */
         }
         memmove(rd->buf, rd->buf + used, rd->len - used);
         rd->len -= used;
@@ -235,19 +256,20 @@ static void set_status(const struct backmux_store *store, const char *name, cons
         remote_write_whole(path, line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
 }
 
-/* A workspace here asks for a stream: its "open TOKEN ID" goes up the link. */
+/* A workspace or command here asks for a stream: its line goes up the link. */
 static bool pass_request(const struct side *s) {
     int c = accept(s->listener, NULL, NULL);
     if (c < 0) return true;
-    char line[96] = "", token[LINKED_TOKEN_LEN + 1], id[ID_STR_LEN];
+    char line[96] = "";
+    struct ask a;
     struct pollfd p = {.fd = c, .events = POLLIN};
     ssize_t n = poll(&p, 1, 500) > 0 ? read(c, line, sizeof(line) - 1) : 0;
     close(c);
     if (n <= 0) return true;
     line[n] = '\0';
-    if (!open_line(line, token, id)) return true;
+    if (!open_line(line, &a)) return true;
     char out[96];
-    int k = id[0] ? snprintf(out, sizeof(out), "open %s %s\n", token, id) : snprintf(out, sizeof(out), "run %s\n", token);
+    int k = put_ask(out, sizeof(out), &a);
     return write_wait(s->out, out, (size_t)k) == 0;
 }
 

@@ -80,7 +80,7 @@ Step 3 (linking machines) is partly built:
 
 - The link (section 8, rules 2, 3, 5, and 6): `backmux remote link NAME`
   and `backmux remote unlink NAME` (`src/runtime/remote_cmd.c`). Linking
-  needs a backmux there that answers remote protocol 2. The link is a
+  needs a backmux there that answers remote protocol 3. The link is a
   process of its own, `backmux remote _link NAME`
   (`src/runtime/linked_machines.c`), as section 9, rule 5, says. It runs
   `backmux remote serve --link HOST` on the machine over its command. Each
@@ -137,6 +137,26 @@ Step 3 (linking machines) is partly built:
   the process's broker, marks it as held, and runs
   `backmux remote serve --accept TOKEN` on the other machine over its
   command; that connects to the waiting socket.
+- Generations and the grace period (section 9, rules 1, 3, 5, and 6):
+  each attach chooses a generation, 16 random hex digits, and the pane's
+  console is `backmux remote _console NAME ID GEN`
+  (`src/runtime/linked_relay.c`). On the process's machine,
+  `<store>/links/ID.held` names the machine and generation that hold the
+  process (`src/runtime/linked_held.c`). When the stream drops while the
+  broker still serves it, the process stays held for the grace period,
+  60 seconds **(filled in)**, and the file says `waiting`; that machine's
+  Record Manager shows "waiting for it to reconnect". Here, the pane stays,
+  its name bar shows RECONNECTING in place of its program and load, and
+  `_console` connects again with `--resume`, sending the pane's first
+  frames and size again; the broker repaints the screen. A resume is
+  admitted only for the machine and generation that hold the process; a
+  later attach anywhere ends the hold, and the resume is refused. When
+  the grace period ends, the pane closes, the console is let go, and the
+  process's primary is told `return id=ID`: the process returns to the
+  place it left (`<store>/links/ID.place`, written when a workspace there
+  lost it to another machine) if that place is free, and otherwise runs
+  on unshown. A pane that detaches sends the console's detach, which ends
+  the hold at once.
 - This machine's name on the other machine (section 11, rule 3): its short
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
@@ -145,20 +165,23 @@ Step 3 (linking machines) is partly built:
 
 Where step 3 differs from the rules, to be settled:
 
-- The link does not run between primaries (section 8, rule 1), and no
-  claims or generations travel over it (section 9, rules 1 and 3). An
-  attach from another machine is decided as a local one is: the broker
-  serves the newest attach.
+- The link does not run between primaries (section 8, rule 1), and claims
+  do not go to the primary (section 9, rules 1 and 3). The generation is
+  chosen by the workspace that attaches, not numbered by the primary, and
+  the held file keeps the current one. An attach is decided as a local
+  one is: the broker serves the newest attach. `serve --console` holds no
+  bus connection.
+- With FIFO consoles, which have no bus, a process whose grace period
+  ended stays unshown on its machine.
 - The attach waits up to 150 ms for a refusal and takes the place before
   the stream is up (section 9, rule 4).
-- There is no grace period (section 9, rules 5 and 6).
 - Playing another machine's recordings is not built (section 8, rule 7;
   section 10). The color cannot be changed, and there is no Remotes tab
   (section 11, rules 5 and 6).
 
-Still to build in step 3: claims and generations, the grace period,
-recordings across machines, the Remotes tab, chat across machines, and
-the other machine's layouts (section 8, rules 11 and 12).
+Still to build in step 3: recordings across machines, the Remotes tab,
+chat across machines, and the other machine's layouts (section 8, rules 11
+and 12).
 
 ## 1. Purpose
 

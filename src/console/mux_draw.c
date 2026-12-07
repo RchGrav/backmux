@@ -245,6 +245,14 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         mux_put(m, row, rend - 3, 3, " \u00d7 ", asking ? &ST_NOTE : &ST_NB_STAT);
         rend -= 3;
     }
+    /* another machine's process whose stream is down: that, in place of
+     * what it runs and its load */
+    if (p->machine[0] && mux_links_reconnecting(m, p->id)) {
+        static const char state[] = " RECONNECTING ";
+        int tl = mux_text_cols(state);
+        mux_put(m, row, rend - tl < rstart ? rstart : rend - tl, rend - rstart, state, &ST_NB_FLAG);
+        return;
+    }
     char cpu[16] = "", mem[16] = "";
     if (p->cpu_pct >= 0) snprintf(cpu, sizeof(cpu), "%d%%", p->cpu_pct);
     if (p->rss) mux_human_bytes(p->rss, mem, sizeof(mem));

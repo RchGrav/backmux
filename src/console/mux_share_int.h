@@ -92,3 +92,6 @@ void share_prim_want(struct mux *m, int who, const char *id);
 void share_prim_shows(struct mux *m, int who, int pid, int z);
 void share_prim_check(struct mux *m);                   /* removes the panes of processes that ended */
 void share_prim_attached(struct mux *m, const char *id); /* a plain attach took id's process */
+void share_prim_return(struct mux *m, const char *id);   /* another machine let go of id at the end of the grace period */
+/* A pane on the map with no connection here (mux_share_map.c). */
+struct pane *share_unheld_pane(const char *id, const char *name);

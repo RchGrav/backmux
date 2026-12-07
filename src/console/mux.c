@@ -40,6 +40,7 @@ static void drop_ended(struct mux *m) {
              * it ended, or a workspace there or on another machine took it. */
             else if (!detached && p->machine[0]) mux_notice(m, "%s: the connection to %s ended", p->name, p->machine);
             else if (!detached && !backmux_path_exists(p->sock)) mux_notice(m, "%s: console closed", p->name);
+            if (!detached && !p->machine[0]) mux_links_note_place(m, p->id, i, p->name); /* another machine took it */
             mux_base_remove(m, p);
             mux_pane_forget(m, p);
             mux_pane_free(p);

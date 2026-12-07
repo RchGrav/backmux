@@ -1,0 +1,189 @@
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/store.h"
+#include "backmux/platform.h"
+#include "backmux/console.h"
+#include "backmux/console_internal.h"
+#include "backmux/remote.h"
+#include "remote_internal.h"
+
+/* runtime/linked_held.c - the process's own machine's side of a console
+ * stream to another machine (docs/linked-workspaces.md, section 9).
+ *
+ * A workspace on machine BY holds the process for a generation GEN that it
+ * chose. <store>/links/ID.held says so: "BY ADDR PID GEN", and "waiting"
+ * after them while the stream is down. Only the process that wrote the
+ * file removes it. A newer attach of any kind takes the console from the
+ * broker, which ends the copy here.
+ *
+ * When the stream drops and the broker still serves it, the process stays
+ * held for the grace period (rule 5): a resume from BY for GEN is
+ * admitted, and anything else is refused with LINKED_REFUSAL. When the
+ * grace period ends, the console is let go, and the machine's primary is
+ * told "return id=ID": it puts the process back in the place it left
+ * (rule 6; console/mux_links.c keeps the place). */
+
+static volatile sig_atomic_t stopping, dropped;
+static void on_signal(int sig) {
+    if (sig == SIGHUP) dropped = 1; /* the connection's end */
+    else stopping = 1;
+}
+
+static void catch_signals(void) {
+    struct sigaction sa = {.sa_handler = on_signal};
+    sigemptyset(&sa.sa_mask);
+    (void)sigaction(SIGTERM, &sa, NULL);
+    (void)sigaction(SIGINT, &sa, NULL);
+    (void)sigaction(SIGHUP, &sa, NULL);
+    (void)signal(SIGPIPE, SIG_IGN);
+}
+
+int64_t linked_grace_ms(void) {
+    const char *t = getenv("BACKMUX_TEST_LINK_GRACE_MS");
+    long long v = t ? atoll(t) : 0;
+    return v > 0 ? (int64_t)v : LINKED_GRACE_MS;
+}
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* The process's console channel, when it is a running terminal here; -1
+ * with a message on standard error. */
+static int open_console(const struct backmux_store *store, const char *id, int *w) {
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX], name[ALIAS_MAX_LEN + 1], sock[BACKMUX_PATH_MAX];
+    if (!backmux_valid_id(id) || backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
+        fprintf(stderr, "backmux: no process %s here\n", id);
+        return -1;
+    }
+    bool ok = r.recipe.mode_tty && r.has_console && backmux_console_record_alive(&r);
+    snprintf(sock, sizeof(sock), "%s", r.console_sock);
+    snprintf(name, sizeof(name), "%s", r.has_name ? r.name : id);
+    backmux_free_run_record(&r);
+    if (!ok) {
+        fprintf(stderr, "backmux: %s is not a running terminal\n", name);
+        return -1;
+    }
+    int fd = backmux_open_channel(sock, 'A', w);
+    if (fd < 0) fprintf(stderr, "backmux: cannot reach %s's console: %s\n", name, strerror(errno));
+    return fd;
+}
+
+/* ---- <store>/links/ID.held -------------------------------------------------- */
+
+struct held {
+    char by[ALIAS_MAX_LEN + 1], addr[64], gen[LINKED_TOKEN_LEN + 1];
+    int pid;
+};
+
+static bool read_held(const struct backmux_store *store, const char *id, struct held *h) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (linked_path(store, id, ".held", path, sizeof(path)) != 0 || backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return false;
+    memset(h, 0, sizeof(*h));
+    bool ok = sscanf(text, "%64s %63s %d %16s", h->by, h->addr, &h->pid, h->gen) == 4;
+    free(text);
+    return ok;
+}
+
+static void write_held(const struct backmux_store *store, const char *id, const char *by, const char *addr,
+                       const char *gen, bool waiting) {
+    char path[BACKMUX_PATH_MAX], line[200];
+    int n = snprintf(line, sizeof(line), "%s %s %d %s%s\n", backmux_valid_alias(by) ? by : "-", addr[0] ? addr : "-",
+                     (int)getpid(), gen, waiting ? " waiting" : "");
+    if (n > 0 && linked_path(store, id, ".held", path, sizeof(path)) == 0) remote_write_whole(path, line, (size_t)n);
+}
+
+/* Removes the mark when this process wrote it, and the place the process
+ * left (nothing returns it now). True when it was this process's. */
+static bool let_go_held(const struct backmux_store *store, const char *id, bool keep_place) {
+    struct held h;
+    char path[BACKMUX_PATH_MAX];
+    if (!read_held(store, id, &h) || h.pid != (int)getpid()) return false;
+    if (linked_path(store, id, ".held", path, sizeof(path)) == 0) (void)unlink(path);
+    if (!keep_place && linked_path(store, id, ".place", path, sizeof(path)) == 0) (void)unlink(path);
+    return true;
+}
+
+/* ---- the copy ---------------------------------------------------------------- */
+
+enum ended { BY_BROKER, BY_NETWORK, BY_STOP };
+
+/* Copies the stream (in, out) and the console (fd, w) both ways until one
+ * side ends. */
+static enum ended copy_held(int in, int out, int fd, int w) {
+    char buf[16384];
+    while (!stopping && !dropped) {
+        struct pollfd p[2] = {{.fd = in, .events = POLLIN}, {.fd = fd, .events = POLLIN}};
+        if (poll(p, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            return BY_NETWORK;
+        }
+        if (p[1].revents) {
+            ssize_t r = read(fd, buf, sizeof(buf));
+            if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) return BY_BROKER;
+            if (r > 0 && backmux_write_all(out, buf, (size_t)r) != 0) return BY_NETWORK;
+        }
+        if (p[0].revents) {
+            ssize_t r = read(in, buf, sizeof(buf));
+            if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) return BY_NETWORK;
+            if (r > 0 && backmux_write_all(w, buf, (size_t)r) != 0) return BY_BROKER;
+        }
+    }
+    return stopping ? BY_STOP : BY_NETWORK;
+}
+
+/* The stream dropped: the console stays held, its output read and dropped,
+ * until the broker ends it (a resume, or another attach) or the grace
+ * period ends. True when the grace period ended. */
+static bool wait_grace(int fd) {
+    char buf[16384];
+    int64_t until = mono_ms() + linked_grace_ms();
+    while (!stopping) {
+        int64_t left = until - mono_ms();
+        if (left <= 0) return true;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        int ready = poll(&p, 1, (int)(left < 1000 ? left : 1000));
+        if (ready < 0 && errno != EINTR) return true;
+        if (ready <= 0) continue;
+        ssize_t r = read(fd, buf, sizeof(buf));
+        if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) return false;
+    }
+    return false;
+}
+
+int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen,
+                bool resume, int in, int out) {
+    catch_signals();
+    if (!backmux_valid_alias(by) || !linked_valid_token(gen)) return BACKMUX_EXIT_USAGE;
+    struct held h;
+    if (resume && !(read_held(store, id, &h) && !strcmp(h.by, by) && !strcmp(h.gen, gen) && h.pid > 1 &&
+                    !(kill(h.pid, 0) != 0 && errno == ESRCH))) {
+        /* taken here or elsewhere since, or the process ended */
+        (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
+        return 3;
+    }
+    /* Marked before the broker lets go of the last client: a workspace
+     * here that loses the console sees who took it and keeps its place. */
+    write_held(store, id, by, addr, gen, false);
+    int w = -1, fd = open_console(store, id, &w);
+    if (fd < 0) {
+        (void)let_go_held(store, id, false);
+        return 1;
+    }
+    if (!resume) backmux_console_tell_attached(store, id); /* its pane here leaves the map */
+    enum ended e = copy_held(in, out, fd, w);
+    bool returns = false;
+    if (e == BY_NETWORK) {
+        write_held(store, id, by, addr, gen, true);
+        returns = wait_grace(fd);
+    }
+    if (w != fd) close(w);
+    close(fd);
+    if (let_go_held(store, id, returns) && returns) backmux_console_tell_return(store, id);
+    return 0;
+}
