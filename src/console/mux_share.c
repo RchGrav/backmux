@@ -309,8 +309,30 @@ void mux_share_hand_back(struct mux *m, struct pane *p) {
     share_drop_pane(m, p); /* off the map, so the exit's cleanup would not free it */
 }
 
+/* Whether another workspace runs: a chat/mux.<pid> file, the pane list
+ * each workspace writes, of a process that is alive. */
+static bool other_workspace_runs(const struct mux *m) {
+    char dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", m->store->base) != 0) return true;
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    bool found = false;
+    while (d && !found && (e = readdir(d))) {
+        int pid = 0;
+        char tail[2] = "";
+        if (sscanf(e->d_name, "mux.%d%1s", &pid, tail) == 1 && pid > 1 && pid != (int)getpid() &&
+            !(kill(pid, 0) != 0 && errno == ESRCH))
+            found = true;
+    }
+    if (d) closedir(d);
+    return found;
+}
+
 bool mux_share_first(const struct mux *m) {
-    return m->bus && m->share && bus_role(m->bus) == BUS_PRIMARY && mux_pane_total(m) == 1;
+    if (mux_pane_total(m) != 1) return false;
+    if (m->bus) return m->share && bus_role(m->bus) == BUS_PRIMARY;
+    /* FIFO consoles have no bus: first when no other workspace runs */
+    return backmux_console_fallback_selected() && !other_workspace_runs(m);
 }
 
 bool mux_share_zone_taken(const struct mux *m, int z) {

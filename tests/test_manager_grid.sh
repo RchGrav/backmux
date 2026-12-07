@@ -96,3 +96,25 @@ test_manager_tabs() {
   wait_gone tabterm 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" kill tabrun tabterm >/dev/null 2>&1 || true
 }
+
+# Over the Record Manager, Ctrl-Space x leaves the workspace, as it does
+# anywhere. It once reached the Record Manager as x, which opened an export
+# of the selected recording on a paused playback bar.
+test_manager_prefix_leaves() {
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name mgrx -- "$BACKMUX_TEST_REAL_BIN" shell --name mgrsh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait mgrx --match 'Records' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send mgrx -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait mgrx --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek mgrx >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send mgrx -k C-Space -k x || return 1
+  "$BACKMUX_TEST_BIN" wait mgrx --exit --timeout 5000 >/dev/null || { echo "Ctrl-Space x over the Record Manager did not leave" >&2; "$BACKMUX_TEST_BIN" peek mgrx >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek mgrx 2>/dev/null | grep -q 'PAUSED'; then echo "Ctrl-Space x opened playback" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" peek mgrx 2>/dev/null | grep -q '^backmux: detached mgrsh' || { echo "leaving did not name the shell" >&2; "$BACKMUX_TEST_BIN" peek mgrx >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' mgrsh)" = running ] || { echo "the shell did not keep running" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" kill mgrsh >/dev/null 2>&1 || true
+}
+
+register_manager_grid_tests() {
+  run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
+  run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
+  run_test "the Record Manager: Ctrl-Space x leaves the workspace and opens no playback" test_manager_prefix_leaves
+}

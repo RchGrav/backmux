@@ -2924,7 +2924,8 @@ test_send_wait_says_input_was_sent() {
   "$BACKMUX_TEST_BIN" wait sq --match sq-ready --timeout 5000 >/dev/null || return 1
   rc=0; "$BACKMUX_TEST_BIN" send sq -k Enter --wait 300 2>"$TEST_ROOT/sq.err" || rc=$?
   [ "$rc" -eq 8 ] || { echo "send --wait into an ending program: rc=$rc (want 8)" >&2; cat "$TEST_ROOT/sq.err" >&2; return 1; }
-  grep -q 'input sent; sq ended (exit code 0) before meeting the output-idle condition' "$TEST_ROOT/sq.err" || { cat "$TEST_ROOT/sq.err" >&2; return 1; }
+  # the wait reaches the broker before sq ends, or (FIFO consoles) after
+  grep -Eq 'input sent; sq (ended \(exit code 0\) before meeting the output-idle condition|then ended)$' "$TEST_ROOT/sq.err" || { cat "$TEST_ROOT/sq.err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name busy -- sh -c 'while :; do date +%N; sleep 0.05; done' >/dev/null || return 1
   rc=0; "$BACKMUX_TEST_BIN" send busy x --wait 300 --timeout 1000 2>"$TEST_ROOT/busy.err" || rc=$?
   [ "$rc" -eq 7 ] || { echo "send --wait into a busy program: rc=$rc (want 7)" >&2; cat "$TEST_ROOT/busy.err" >&2; return 1; }
@@ -7150,8 +7151,7 @@ run_test "idle recordings publish time markers and playback uses the recorded cu
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
-run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
-run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
+register_manager_grid_tests
 register_remote_tests
 register_bus_tests; register_mcp_tests
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
