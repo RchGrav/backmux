@@ -76,6 +76,7 @@ struct relay {
     int64_t retry_at, rx_ms, ping_ms, ack_ms;
     uint64_t acked;
     uint64_t session; /* this relay's, in every hello (backmux/link.h) */
+    uint64_t began;   /* the run there when this relay started (.place), 0 if none */
     int ending;  /* the signal the process was ended with here */
     bool killed; /* SIGKILL went after it */
     int kills;   /* SIGKILL was asked for this many times (backmux kill, or backmux end after 5 s) */
@@ -298,7 +299,10 @@ static void state(struct relay *r, const unsigned char *p) {
         r->collect = true; /* its end comes first; then the process starts */
     } else {
         r->attached = true;
-        if (!(flags & SHIM_STATE_STARTED)) say("reconnected to the process on %s: it was still running", r->machine);
+        /* Another run was started by this relay's own hello, whose answer
+         * the connection lost: no reconnect to tell of. */
+        if (!(flags & SHIM_STATE_STARTED) && run == r->began)
+            say("reconnected to the process on %s: it was still running", r->machine);
     }
 }
 
@@ -454,6 +458,7 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
         say("%s", r.a.why[0] ? r.a.why : "the process's log path is too long");
         return 1;
     }
+    r.began = r.a.run;
     /* Every byte typed goes to the process as it is. */
     struct termios raw;
     if (tcgetattr(STDIN_FILENO, &raw) == 0) {

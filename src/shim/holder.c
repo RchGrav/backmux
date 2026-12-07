@@ -335,6 +335,13 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
         }
         if (h->exited && !h->finished && (h->pty < 0 || mono_ms() - h->exited_ms >= DRAIN_MS)) finish(h);
         if (h->finished && h->log.start == h->log.end) leave(h);
+        /* Its folder is gone (its socket with it): no relay can reach it
+         * again, so what it keeps can never be sent. A process that runs
+         * on is not ended for that. */
+        if (h->finished && access("sock", F_OK) != 0 && errno == ENOENT) {
+            drop_client(h);
+            _exit(0);
+        }
         int64_t timeout = h->finished ? 60000 : 1000;
         if (h->rec) {
             timeout = backmux_recorder_tick(&h->rec, h->screen, timeout);

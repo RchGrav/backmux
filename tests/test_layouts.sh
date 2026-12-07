@@ -43,15 +43,14 @@ test_layouts_one_zone_by_name() {
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "y$i" -- sh -c "echo Y$i-UP; exec cat" "mark-y$i" >/dev/null && "$BACKMUX_TEST_BIN" save "y$i" >/dev/null || return 1; done
   ush=$("$BACKMUX_TEST_BIN" detach --name ush -- /bin/sh -i) || return 1
   uc=$("$BACKMUX_TEST_BIN" detach --name uc -- sh -c 'echo UC-UP; exec cat') || return 1
-  start_term term y1 120 30 || return 1
-  add_pane term mark-y2 Enter || return 1
-  add_pane term mark-y3 Enter || return 1
-  add_pane term '/bin/sh -i' Enter || return 1
-  add_pane term UC-UP Enter || return 1
-  arrange_panes term y2 w1B y3 w1C ush w1D uc w2A || return 1
+  # the panes, placed by a layout of names (the workspace's own shell detaches)
+  f="$HOME/.config/backmux/layouts/work"
+  mkdir -p "${f%/*}" && printf '# Backmux layout 5\nview 0 0\npane 1A y1\npane 1B y2\npane 1C y3\npane 1D ush\npane 2A uc\n' >"$f" || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
+  for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" layout load work >/dev/null 2>&1 || return 1
   wait_slots "11A:y1 11B:y2 11C:y3 11D:ush 12A:uc " || return 1
   "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
-  f="$HOME/.config/backmux/layouts/work"
   [ "$(head -1 "$f")" = '# Backmux layout 5' ] || { echo "the layout is not format 5" >&2; cat "$f" >&2; return 1; }
   grep -Eq '^pane 1A y1 [0-9a-f]{12}$' "$f" && grep -q "^pane 1D ush $ush\$" "$f" && grep -q "^pane 2A uc $uc\$" "$f" || { echo "the layout does not hold each pane's ID" >&2; cat "$f" >&2; return 1; }
   [ "$(grep -c '^record ' "$f")" = 2 ] && grep -q "^record $ush {" "$f" && grep -q "^record $uc {.*UC-UP" "$f" || { echo "the layout does not hold the unsaved processes' records" >&2; cat "$f" >&2; return 1; }

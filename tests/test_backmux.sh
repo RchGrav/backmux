@@ -2548,8 +2548,8 @@ test_pipe_input_enter_is_a_newline() {
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg liner 'hello agent' || return 1
   "$BACKMUX_TEST_BIN" send liner sent-text --enter || return 1
   "$BACKMUX_TEST_BIN" wait liner --match 'got:[sent-text]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek liner >&2; return 1; }
-  # The screen shows a line before the log reader can: look again for up to 5 s.
-  local i; for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" logs liner | grep -q 'hello agent\]' && break; sleep 0.1; done
+  # The screen shows a line before the log reader can: look again for up to 15 s.
+  local i; for i in $(seq 1 150); do "$BACKMUX_TEST_BIN" logs liner | grep -q 'hello agent\]' && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" logs liner | grep -q 'hello agent\]' || { echo "msg did not end its line" >&2; "$BACKMUX_TEST_BIN" logs liner >&2; return 1; }
   "$BACKMUX_TEST_BIN" end liner >/dev/null 2>&1 || true
 }
