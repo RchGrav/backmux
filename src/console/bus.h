@@ -10,14 +10,14 @@
  * by its place in that order and then tries the lock, so the copy that has
  * run longest becomes the primary.
  *
- * Messages are lines of text, at most BUS_LINE_MAX bytes. The bus keeps
+ * Messages are lines of text, shorter than BUS_LINE_MAX. The bus keeps
  * the list of copies itself; every other line goes to its owner. */
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #define BUS_MAX_PEERS 32
-#define BUS_LINE_MAX 4096
+#define BUS_LINE_MAX 16384
 #define BUS_POLL_FDS (2 + BUS_MAX_PEERS)
 
 struct backmux_store;

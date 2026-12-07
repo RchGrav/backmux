@@ -4,6 +4,7 @@
 #include "mux.h"
 #include "mux_export.h"
 #include "bus.h"
+#include "mux_share.h"
 
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
@@ -27,7 +28,7 @@ static void drop_ended(struct mux *m) {
         if (p && p->ended) {
             bool detached = p->detach_ms && m->now - p->detach_ms < MUX_DETACH_MS;
             if (!detached && mux_play_on(m, p)) continue;
-            if (detached && mux_pane_total(m) == 1) {
+            if (detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: the terminal is left, and says so */
                 backmux_console_note_detached(NULL);
                 backmux_console_note_detached(p->name);
@@ -59,7 +60,6 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
     m->now = mux_mono_ms();
-    m->bus = bus_open(store, &(struct bus_events){.ctx = m});
     m->resident = backmux_console_is_resident();
     m->sys_cpu = -1;
     struct winsize ws;
@@ -119,8 +119,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     const char *why = NULL;
     struct backmux_term_signals sig;
     backmux_term_signals_install(&sig, true);
+    mux_share_open(m); /* joins the machine's map first: the first pane opens in this workspace's zone */
     struct pane *first = mux_pane_open(ff.id[0] ? ff.id : "", ff.name[0] ? ff.name : "process", first_sock, m->trows, m->tcols, &why);
     if (!first) {
+        mux_share_close(m);
         backmux_term_signals_restore(&sig);
         chat_free(m->chat);
         comp_free(m->comp);
@@ -151,7 +153,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
      * layout named as the default (config layout NAME) is opened, as before. */
     char deflt[ALIAS_MAX_LEN + 1];
     const char *home = backmux_console_home(), *lay_why = NULL;
-    if (m->resident && !mux_slot_load(m, first, &lay_why) && home &&
+    /* only into an empty map: a workspace that joins one keeps it */
+    if (m->resident && mux_pane_total(m) == 1 && !mux_slot_load(m, first, &lay_why) && home &&
         backmux_settings_get(home, "layout", deflt, sizeof(deflt)) == 0 && deflt[0]) {
         if (!mux_layout_load(m, deflt, first, &lay_why)) mux_notice(m, "%s", lay_why);
     }
@@ -175,17 +178,19 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
         drop_ended(m);
         mux_export_tick(m);
-        if (mux_pane_total(m) == 0 && m->fl != FL_MANAGER) break;
+        if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER) break;
         /* One pane left and nothing floating: back to plain attach, the
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
-        if (!m->resident && !m->export_job && mux_pane_total(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
+        if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
             m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll &&
             !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
              * be in the first */
             struct pane *p = NULL;
-            for (int i = 0; i < MUX_SLOTS && !p; i++) p = m->base[i];
+            for (int i = 0; i < MUX_SLOTS && !p; i++)
+                if (m->base[i] && m->base[i]->rfd >= 0) p = m->base[i];
+            if (!p) break;
             /* the last frame, with nothing over the program: inline nothing
              * repaints after this, so nothing of chat may be left on it */
             m->dirty = true;
@@ -197,6 +202,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
              * arrives, every movement would be typed into it. */
             (void)backmux_write_all(STDOUT_FILENO, "\033[?1000l\033[?1002l\033[?1003l\033[?1006l", 32);
             (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
+            mux_share_hand_back(m, p);
             *handed_back = true;
             break;
         }
@@ -204,6 +210,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_chat_look(m);
         if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
         int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
+        mux_share_sync(m);
         if (!hold) mux_render(m);
 
         struct pollfd pfds[1 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
@@ -213,7 +220,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         for (int i = 0; i < MUX_SLOTS; i++) {
             idx[i] = write_idx[i] = -1;
             struct pane *p = m->base[i];
-            if (p && !p->ended) {
+            if (p && !p->ended && p->rfd >= 0) { /* a pane held in another terminal has no connection here */
                 idx[i] = (int)nf;
                 pfds[nf++] = (struct pollfd){.fd = p->rfd, .events = POLLIN};
                 if (mux_pane_writing(p)) {
@@ -261,8 +268,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         if (probe) m->fifo_probe_at = m->now + MUX_FIFO_PROBE_MS;
         if (pr <= 0) m->dirty = true; /* timers: names that expire, notices */
         for (int i = 0; i < MUX_SLOTS; i++) {
-            if (idx[i] < 0) continue;
             struct pane *p = m->base[i];
+            /* the bus may have changed the map since the poll: a place's
+             * entry is read only for the pane that was polled there */
+            if (idx[i] < 0 || !p || pfds[idx[i]].fd != p->rfd) continue;
             if (write_idx[i] >= 0 && (pfds[write_idx[i]].revents & (POLLOUT | POLLHUP | POLLERR | POLLNVAL)))
                 mux_pane_flush(p);
             /* a FIFO pane (separate read and write ends) is read on the probe
@@ -313,7 +322,7 @@ out:
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
     mux_chat_release(m);
     chat_free(m->chat);
-    bus_close(m->bus);
+    mux_share_close(m);
     comp_free(m->comp);
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)

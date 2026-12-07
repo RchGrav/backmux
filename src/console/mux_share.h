@@ -1,0 +1,33 @@
+#pragma once
+/* console/mux_share.h - one map for every workspace on the machine
+ * (docs/linked-workspaces.md, sections 5 and 6), kept over the bus (bus.h).
+ *
+ * The primary's map is the map. Each workspace sends the places that
+ * changed on its own map since the last agreed one; the primary applies
+ * them in the order they arrive and sends them to every workspace, the
+ * sender included, so every copy ends with the same map. A pane on the map
+ * whose zone this workspace does not hold has no connection here. A
+ * workspace connects to the panes of the zone it shows; the primary has the
+ * workspace that holds such a pane let go of it first, then tells the other
+ * to connect (want, release, take), so one process is in one terminal. */
+#include <stdbool.h>
+
+struct mux;
+
+/* Opens the bus for m and joins the machine's map. Without a bus, m keeps
+ * its own map, as before. */
+void mux_share_open(struct mux *m);
+void mux_share_close(struct mux *m);
+/* Once per pass of the loop: sends what changed here, and connects to or
+ * lets go of panes as the zones they are in require. */
+void mux_share_sync(struct mux *m);
+/* The panes this workspace answers for: those connected here and those in
+ * the zone it shows. Without a shared map, every pane on its map. The bar,
+ * the name bars, exiting with no pane, and handing back to a plain attach
+ * with one pane count these; the 96-pane limit counts the whole map. */
+int mux_pane_here(const struct mux *m);
+/* A plain attach takes its last pane back: the pane leaves the map, and
+ * the other workspaces hear of it before this one exits. */
+void mux_share_hand_back(struct mux *m, struct pane *p);
+/* Whether another workspace shows zone z (0-8). */
+bool mux_share_zone_taken(const struct mux *m, int z);

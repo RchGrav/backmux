@@ -1,0 +1,118 @@
+#include "mux_share_int.h"
+
+/* console/mux_share_hold.c - a pane's connection moves between workspaces
+ * through the primary: the workspace that shows the pane's zone wants it,
+ * the one that holds it lets go, and then the first connects
+ * (mux_share_int.h). */
+
+static void let_go(struct pane *p) {
+    if (p->wfd >= 0 && p->wfd != p->rfd) close(p->wfd);
+    if (p->rfd >= 0) close(p->rfd);
+    p->rfd = p->wfd = -1;
+    p->out_start = p->out_end = 0;
+    p->detach_ms = 0;
+}
+
+static void connect_pane(struct mux *m, struct pane *p) {
+    struct pane *np = mux_open_id(m, p->id, p->name);
+    if (!np) return;
+    backmux_screen_free(p->scr);
+    p->scr = np->scr, np->scr = NULL;
+    p->rfd = np->rfd, p->wfd = np->wfd, np->rfd = np->wfd = -1;
+    p->heard = np->heard;
+    snprintf(p->sock, sizeof(p->sock), "%s", np->sock);
+    mux_pane_free(np);
+    mux_relayout(m);
+}
+
+/* ---- the primary's records of connections and zones ------------------------- */
+
+static struct hold *hold_of(struct mux_share *sh, const char *id) {
+    struct hold *spare = NULL;
+    for (int i = 0; i < HOLDS; i++) {
+        if (sh->holds[i].id[0] && !strcmp(sh->holds[i].id, id)) return &sh->holds[i];
+        if (!sh->holds[i].id[0] && !spare) spare = &sh->holds[i];
+    }
+    if (!spare) return NULL;
+    snprintf(spare->id, sizeof(spare->id), "%s", id);
+    spare->by = spare->wanted = NOBODY;
+    return spare;
+}
+
+void share_on_release(struct mux *m, const char *id);
+void share_on_take(struct mux *m, const char *id);
+
+static void tell(struct mux *m, int who, const char *verb, const char *id) {
+    if (who == SELF) (!strcmp(verb, "take") ? share_on_take : share_on_release)(m, id);
+    else if (who >= 0) share_say(m, who, "%s id=%s", verb, id);
+}
+
+void share_prim_hold(struct mux *m, int who, const char *id, bool held) {
+    struct hold *h = hold_of(m->share, id);
+    if (!h) return;
+    if (held) {
+        h->by = who;
+        return;
+    }
+    if (h->by == who) h->by = NOBODY;
+    if (h->wanted != NOBODY && h->by == NOBODY) {
+        int to = h->wanted;
+        h->wanted = NOBODY;
+        h->by = to;
+        tell(m, to, "take", id);
+    }
+}
+
+void share_prim_want(struct mux *m, int who, const char *id) {
+    struct mux_share *sh = m->share;
+    int at = -1, pid = who == SELF ? (int)getpid() : who >= 0 ? sh->peer_pid[who] : 0;
+    /* Only the workspace that shows the pane's zone connects to it. */
+    if (!share_find_id(m, id, &at) || !pid || sh->zone_pid[zone_of(at)] != pid) return;
+    struct hold *h = hold_of(sh, id);
+    if (!h) return;
+    if (h->by == NOBODY || h->by == who) {
+        h->by = who;
+        tell(m, who, "take", id);
+        return;
+    }
+    h->wanted = who;
+    tell(m, h->by, "release", id);
+}
+
+void share_prim_shows(struct mux *m, int who, int pid, int z) {
+    struct mux_share *sh = m->share;
+    for (int i = 0; i < MUX_ZONES; i++)
+        if (sh->zone_pid[i] == pid && i != z) {
+            sh->zone_pid[i] = 0;
+            share_say(m, -1, "shown z=%d pid=0", i);
+        }
+    if (z >= 0 && z < MUX_ZONES && (sh->zone_pid[z] == 0 || sh->zone_pid[z] == pid)) {
+        sh->zone_pid[z] = pid;
+        share_say(m, -1, "shown z=%d pid=%d", z, pid);
+    }
+    if (who >= 0) sh->peer_pid[who] = pid;
+}
+
+void share_on_release(struct mux *m, const char *id) {
+    struct pane *p = share_find_id(m, id, NULL);
+    if (p && connected(p)) let_go(p);
+    share_list_drop(m->share->held, &m->share->nheld, id);
+    if (primary(m)) share_prim_hold(m, SELF, id, false);
+    else share_say(m, -1, "drop id=%s", id);
+}
+
+void share_on_take(struct mux *m, const char *id) {
+    struct mux_share *sh = m->share;
+    share_list_drop(sh->wanting, &sh->nwanting, id);
+    struct pane *p = share_find_id(m, id, NULL);
+    if (p && !connected(p)) connect_pane(m, p);
+    bool ok = p && connected(p);
+    if (ok) share_list_add(sh->held, &sh->nheld, id);
+    if (primary(m)) share_prim_hold(m, SELF, id, ok);
+    else share_say(m, -1, "%s id=%s", ok ? "hold" : "drop", id);
+}
+
+void share_say_held(struct mux *m, const char *id, bool held) {
+    if (primary(m)) share_prim_hold(m, SELF, id, held);
+    else share_say(m, -1, "%s id=%s", held ? "hold" : "drop", id);
+}
