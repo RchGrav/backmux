@@ -19,6 +19,7 @@ struct mux_share {
     char synced[MUX_SLOTS][ID_STR_LEN]; /* the map as last agreed with the primary */
     bool synced_wide[MUX_WINDOWS];
     bool joined;             /* the primary's map is here */
+    bool alone;              /* no zone was free: the bus closes at the next pass, outside its own callbacks */
     struct pane *mine[MUX_MAX_PANES]; /* panes opened here before the primary's map came */
     int mine_at[MUX_MAX_PANES], nmine;
     int zone_pid[MUX_ZONES]; /* who shows each zone, 0 nobody */

@@ -99,6 +99,17 @@ zone's panes within that zone. A view never changes the base; turning it
 off shows the base as it was. Swapping works in any view; moving and
 splitting only in the base. Layout changes never stop a process.
 
+SEVERAL WORKSPACES
+A workspace is a terminal that shows panes: backmux shell, or an attach
+after a Ctrl-Space key, until it is a plain attach again. The workspaces on
+a machine share one map. A workspace that starts while another runs moves
+its panes to an empty zone and shows that zone. Two workspaces never show
+the same zone: a move into a zone that another workspace shows is refused,
+with a notice. Processes in a zone that no workspace shows keep running.
+When a workspace exits, another workspace can show its zone and connects to
+the panes there. If every zone is in use, a new workspace keeps a map of
+its own.
+
 LAYOUTS
 backmux shell opens with one layout: the screen as you last saved it.
 Ctrl-Space s saves it, and nothing has to be named: what you see is what you

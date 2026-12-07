@@ -18,22 +18,25 @@ under ~/.config/backmux/layouts/.
                  1 when unset or when Ctrl-Space s has saved the screen
                  over it since
 
-save and load act on the terminal showing panes: run them inside one of its
-panes when several terminals have panes.
+save and load act on one workspace: from inside a pane, the workspace that
+pane is in; otherwise the only workspace or, with several, the primary (the
+workspace that has run longest). The workspaces on a machine share one map.
 
 A saved reference attaches to the same process or relaunches its ID with
 its retained state. Loading clears references to removed saved processes.
 An unsaved pane contributes its launch recipe at save time. Each load
 starts it with a new name and ID. Save again to update the recipe.
 
-backmux shell opens with one layout, kept in ~/.config/backmux/slot. In the
-terminal, Ctrl-Space s saves the screen into it: what you see is what you
-start with next time, and nothing has to be named. Ctrl-Space S saves the
-screen under a name as well. The Record Manager (Ctrl-Space r, or Records on
-the bar) lists the named layouts on its Layouts tab: Enter loads one.
-Loading a named layout or default <name> changes what is opened only as said
-above. A layout's row in the Record Manager names the layout last loaded or
-saved and says whether panes have been added, removed or moved since.
+backmux shell opens with one layout, kept in ~/.config/backmux/slot. A
+backmux shell that starts while another workspace runs joins the shared map
+and opens no layout. In the terminal, Ctrl-Space s saves the screen into it:
+what you see is what you start with next time, and nothing has to be named.
+Ctrl-Space S saves the screen under a name as well. The Record Manager
+(Ctrl-Space r, or Records on the bar) lists the named layouts on its Layouts
+tab: Enter loads one. Loading a named layout or default <name> changes what
+is opened only as said above. A layout's row in the Record Manager names the
+layout last loaded or saved and says whether panes have been added, removed
+or moved since.
 
 To save and select a default layout, run backmux layout save work and then
 backmux layout default work.

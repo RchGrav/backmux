@@ -204,13 +204,17 @@ static void joined(struct mux *m) {
             if (m->base[mux_rank_slot(r)]) empty = false;
         if (empty) to = z;
     }
-    if (to < 0 && !sh->nmine) {
-        /* No zone for it: this workspace keeps a map of its own. */
-        mux_notice(m, "every zone is in use: this terminal's map is its own");
-        bus_close(m->bus);
-        m->bus = NULL;
+    if (to < 0) {
+        /* No zone for it: this workspace keeps a map of its own, with the
+         * panes it had before it joined, at their places. */
+        mux_notice(m, "every zone is in use: this workspace's map is its own");
+        sh->alone = true;
         for (int s = 0; s < MUX_SLOTS; s++)
             if (m->base[s]) drop_pane(m, m->base[s]), m->base[s] = NULL;
+        for (int i = 0; i < sh->nmine; i++) m->base[sh->mine_at[i]] = sh->mine[i];
+        sh->nmine = 0;
+        m->layout_changed = m->advertise = m->dirty = true;
+        mux_relayout(m);
         return;
     }
     if (!sh->nmine) mux_align_window(m, to * 9); /* still starting: its first pane opens there */
@@ -224,7 +228,7 @@ static void joined(struct mux *m) {
             drop_pane(m, same);
             continue;
         }
-        int s = to < 0 || !connected(p) ? -1 : mux_rank_slot(to * 36 + mux_slot_rank(sh->mine_at[i]) % 36);
+        int s = !connected(p) ? -1 : mux_rank_slot(to * 36 + mux_slot_rank(sh->mine_at[i]) % 36);
         if (s >= 0 && m->base[s]) s = mux_new_place(m, to);
         if (s < 0) {
             drop_pane(m, p);
@@ -289,6 +293,7 @@ static void from_client(struct mux *m, int peer, const char *line) {
 }
 
 static void on_line(void *ctx, int peer, const char *line) {
+    if (((struct mux *)ctx)->share->alone) return;
     if (peer < 0) from_primary(ctx, line);
     else from_client(ctx, peer, line);
 }
@@ -296,6 +301,7 @@ static void on_line(void *ctx, int peer, const char *line) {
 static void on_peer(void *ctx, int peer, bool came) {
     struct mux *m = ctx;
     struct mux_share *sh = m->share;
+    if (sh->alone) return;
     if (came) {
         static char line[BUS_LINE_MAX];
         for (int w = 0; w < MUX_WINDOWS; w++)
@@ -323,6 +329,7 @@ static void on_peer(void *ctx, int peer, bool came) {
 static void on_role(void *ctx, enum bus_role role) {
     struct mux *m = ctx;
     struct mux_share *sh = m->share;
+    if (sh->alone) return;
     if (role == BUS_CLIENT) {
         /* A primary's map comes; until then, nothing is sent from here. */
         sh->joined = false;
@@ -351,10 +358,14 @@ void mux_share_open(struct mux *m) {
     /* A new client waits for the primary's map, so the keys that started
      * this workspace act on the machine's map, in a zone of its own. */
     int64_t until = mux_mono_ms() + 1000;
-    while (m->bus && bus_role(m->bus) == BUS_CLIENT && !m->share->joined && mux_mono_ms() < until) {
+    while (m->bus && bus_role(m->bus) == BUS_CLIENT && !m->share->joined && !m->share->alone && mux_mono_ms() < until) {
         struct pollfd pf[BUS_POLL_FDS];
         int n = bus_poll_fds(m->bus, pf, BUS_POLL_FDS), pr = poll(pf, (nfds_t)n, 50);
         bus_poll_done(m->bus, pf, pr > 0 ? n : 0, mux_mono_ms());
+    }
+    if (m->share->alone && m->bus) {
+        bus_close(m->bus);
+        m->bus = NULL;
     }
 }
 
@@ -388,11 +399,15 @@ bool mux_share_zone_taken(const struct mux *m, int z) {
 
 void mux_share_sync(struct mux *m) {
     struct mux_share *sh = m->share;
+    if (sh && sh->alone && m->bus) {
+        bus_close(m->bus);
+        m->bus = NULL;
+    }
     if (!sh || !m->bus || !sh->joined || bus_role(m->bus) == BUS_WAITING) return;
     /* The zone shown here: never one another workspace shows. */
     int z = mux_view_zone(m);
     if (mux_share_zone_taken(m, z) && sh->sent_zone >= 0) {
-        mux_notice(m, "zone %d is shown in another terminal", z + 1);
+        mux_notice(m, "zone %d is shown in another workspace", z + 1);
         m->vx = sh->last_vx, m->vy = sh->last_vy;
         m->active = NULL; /* a pane in the zone left: settle would follow it back */
         mux_settle(m);

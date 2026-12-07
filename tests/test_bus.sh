@@ -119,8 +119,41 @@ test_bus_swap_across_workspaces() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# With a pane in every zone, a new workspace finds no zone of its own: it
+# keeps a map of its own, says so, and the first workspace's map is
+# unchanged. (The bus closed inside its own callback once, and the new
+# workspace crashed.)
+test_bus_every_zone_in_use() {
+  local p1 p2 layouts line z
+  "$BACKMUX_TEST_BIN" detach --name fz1 -- sh -c 'echo FZ1-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name fz2 -- sh -c 'echo FZ2-UP; exec cat' >/dev/null || return 1
+  start_term term1 fz1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  for _ in $(seq 1 50); do [ "$(mux_map_of "$p1" | wc -w)" = 2 ] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" layout save base >/dev/null || return 1
+  layouts="$HOME/.config/backmux/layouts"
+  line=$(grep '^recipe 11A' "$layouts/base") || { echo "the saved layout has no recipe at 11A" >&2; return 1; }
+  { echo "# Backmux layout 3"; echo "view 0 0"
+    for z in 1 2 3 4 5 6 7 8 9; do printf '%s\n' "${line/recipe 11A/recipe ${z}1A}"; done; } >"$layouts/nine" || return 1
+  "$BACKMUX_TEST_BIN" layout load nine >/dev/null || return 1
+  for _ in $(seq 1 50); do [ "$(mux_map_of "$p1" | wc -w)" = 9 ] && break; sleep 0.1; done
+  [ "$(mux_map_of "$p1" | wc -w)" = 9 ] || { echo "the layout did not fill every zone: $(mux_map_of "$p1")" >&2; return 1; }
+  start_term term2 fz2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'every zone' --timeout 5000 >/dev/null || { echo "the second workspace did not say that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:fz2 11B:"* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p2")" == "11A:fz2 11B:"* ]] || { echo "the second workspace's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
+  [ "$(mux_map_of "$p1" | wc -w)" = 9 ] || { echo "the first workspace's map changed: $(mux_map_of "$p1")" >&2; return 1; }
+  out_has 'FZ2-UP' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second workspace does not show fz2" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
   run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
   run_test "one map: backmux swap from outside asks the primary; each process moves to the workspace that shows its new zone" test_bus_swap_across_workspaces
+  run_test "one map: with a pane in every zone, a new workspace keeps a map of its own" test_bus_every_zone_in_use
 }

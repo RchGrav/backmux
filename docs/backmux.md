@@ -458,8 +458,25 @@ the compositor's requests resolve the same way. An exact name or id wins; anythi
 two things is refused, naming both. Ids start with a letter, so a word
 starting with a digit is never an id. A window's number alone names a pane
 only while it is alone in its window; for a split window the error names
-the labels to use. Labels only mean something on a particular terminal: run the command inside a pane when several terminals
-have compositors; see `backmux help swap`.
+the labels to use. Outside every workspace, with several running, a label
+must name its zone (`w2Cz3`); see `backmux help swap`.
+
+**Several workspaces.** A workspace is a terminal that shows panes:
+`backmux shell`, or an attach after a Ctrl-Space key, until it is a plain
+attach again. The workspaces on a machine share one map. A workspace that
+starts while another runs moves its panes to an empty zone and shows that
+zone. Two workspaces never show the same zone: a move into a zone that
+another workspace shows is refused, with a notice. Processes in a zone that
+no workspace shows keep running. When a workspace exits, another workspace
+can show its zone and connects to the panes there. If every zone is in use,
+a new workspace keeps a map of its own.
+
+The workspace that has run longest is the primary. Its map is the machine's
+map. `backmux swap` and `backmux layout`, run outside every workspace while
+several run, act on the primary. A `backmux shell` that starts while another
+workspace runs joins the shared map and opens no layout from the slot. The
+design, and what is not built yet, is in
+[linked-workspaces.md](linked-workspaces.md).
 
 ## Name bars and prompts
 
