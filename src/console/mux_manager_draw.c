@@ -96,7 +96,8 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
     pane_place(m, g->items[row].id, place);
     const char *word = g->items[row].machine[0] ? g->items[row].machine /* a linked machine's: where it runs */
                        : kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
-                       : kind == MUX_MANAGER_LAYOUT ? "Layout" : "No record";
+                       : kind == MUX_MANAGER_LAYOUT ? "Layout"
+                       : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(g->items[row].name) : "No record";
     if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);
     else snprintf(out, size, "%.*s", letter ? 1 : 9, word);
 }
@@ -108,10 +109,11 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
     const struct comp_style *style = selected ? &ST_SEL : &ST_BOX;
     comp_fill(m->comp, y, x, width, style);
     char display[ID_DISPLAY_HEX_LEN + 1], state[16];
-    bool layout = g->kinds[row] == MUX_MANAGER_LAYOUT;
+    bool layout = g->kinds[row] <= MUX_MANAGER_LAYOUT, remote = g->kinds[row] == MUX_MANAGER_REMOTE;
     mux_put(m, y, x, 2, layout ? " " : mux_manager_tagged(g, item->id) ? "\u25a0" : "\u25a1", style);
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
-    const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : style;
+    struct comp_style own = remote ? mux_links_style(item->name) : *style; /* a machine: in its color */
+    const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : remote ? &own : style;
     if (cursor != style) comp_fill(m->comp, y, g->col_x[COL_NAME], grid->name, cursor);
     int named = mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
     struct comp_style machine = item->machine[0] ? mux_links_style(item->machine) : *style;
@@ -148,12 +150,20 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     const char *keys[12], *labels[12];
     int n = 0;
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
-    if (!g->count) {
-        if (g->tab == TAB_LAYOUTS) KEY("n", "New layout");
+    if (!g->count || g->adding) {
+        if (g->tab == TAB_LAYOUTS && !g->count) KEY("n", "New layout");
+        if (g->adding) KEY("Enter", "Add");
+        else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
     } else if (g->zoning) {
         KEY("1-9", "Zone"), KEY("0", "No autoload");
     } else if (mux_manager_on_layout(m)) {
         KEY("Enter", "Load here"), KEY("s", "Save over"), KEY("a", "Autoload"), KEY("n", "New layout");
+    } else if (g->removing) {
+        KEY("d", "Remove");
+    } else if (mux_manager_on_remote(m)) {
+        bool linked = !strcmp(mux_manager_remote_state(g->items[g->selected].name), "Linked");
+        KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("o", "Color");
+        KEY("n", "New machine"), KEY("d", "Remove");
     } else {
         const struct backmux_session_item *item = &g->items[g->selected];
         int kind = g->kinds[g->selected];
@@ -175,7 +185,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     }
     KEY("Tab", "Next tab");
     KEY("/", "Filter");
-    if (g->count && !mux_manager_on_layout(m))
+    if (g->count && !mux_manager_on_layout(m) && !mux_manager_on_remote(m))
         KEY("\u2190\u2192", "Column"), KEY("Shift-\u2191\u2193", "Range"), KEY("Ctrl-A", "All");
 #undef KEY
     int esc = mux_text_cols("Esc Close"), used = 0;
@@ -196,6 +206,10 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
     char log[16], recording[16], screen[160];
     if (mux_manager_on_layout(m)) {
         mux_manager_layout_text(m, text, size, screen, sizeof(screen));
+        return;
+    }
+    if (mux_manager_on_remote(m)) {
+        mux_manager_remote_text(m, text, size);
         return;
     }
     if (item->machine[0]) {
@@ -225,7 +239,7 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
  * the cursor. */
 static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int width) {
     struct mux_manager *g = m->manager;
-    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : NULL;
+    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : g->adding ? "Name and command" : NULL;
     if (label) {
         int used = mux_put(m, y, x, width, label, &ST_HEAD) + 1;
         mux_field_draw(m, want, y, x + used, width - used, g->filtering ? g->filter : g->input,
@@ -239,6 +253,7 @@ static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int
     }
     if (!g->count) snprintf(text, sizeof(text), "%s", mux_manager_tab_empty(m));
     else if (mux_manager_on_layout(m)) mux_manager_layout_text(m, screen, sizeof(screen), text, sizeof(text));
+    else if (mux_manager_on_remote(m)) snprintf(text, sizeof(text), "A machine. Enter lists its processes in Running.");
     else mux_manager_cell_text(m, text, sizeof(text));
     mux_put(m, y, x, width, text, &ST_BOX_DIM);
 }

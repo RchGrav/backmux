@@ -70,7 +70,7 @@ Open the **Record Manager** with Ctrl-Space r, Records or a counter on the
 bar, or `backmux manager`. In the workspace, Records on the bar closes it
 again. A press outside it also closes it, except while its edit form is
 open or a layout name is being typed. It shows a grid with a row for each process record, and
-for each log or recording with no process record, on four tabs:
+for each log or recording with no process record, on five tabs:
 
 | Tab | Rows |
 | --- | --- |
@@ -78,6 +78,7 @@ for each log or recording with no process record, on four tabs:
 | Ended | Ended processes, and logs and recordings with no process record. |
 | Saved | Saved processes, running or ended; each also shows on Running or Ended. |
 | Layouts | Named layouts, each with the state `Layout`. `backmux manager` has no Layouts tab. |
+| Remotes | The remote machines (`backmux remote add`), then the machines that link this one, each with the state `Linked` or `Remote` and its command. Enter lists the machine's processes on Running; n adds a machine, l links or unlinks it, c checks it, o sets its next color, and d, pressed twice, removes it. `backmux manager` has no Remotes tab. |
 
 The tab row at the top shows how many rows of each tab the filter shows.
 Ctrl-Space r opens the tab that holds the active pane's row, normally

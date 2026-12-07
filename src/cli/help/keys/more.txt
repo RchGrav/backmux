@@ -25,8 +25,8 @@ NEW TERMINALS, SPLITS AND ZONES
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
-  Tab Shift-Tab   Next or previous tab: Running, Ended, Saved, Layouts; a
-                  click on a tab opens it
+  Tab Shift-Tab   Next or previous tab: Running, Ended, Saved, Layouts,
+                  Remotes; a click on a tab opens it
   Left/Right      Select the name or a cell: Launch Recipe (saved), Logs
                   and Recordings (kept), Keep Running
   Space           On the name: tag the row. On a cell: toggle it; on a
@@ -68,6 +68,13 @@ THE RECORD MANAGER (Ctrl-Space r)
   Enter           Load the layout into the zone in view
   s               Save the zone in view over the layout
   a               Autoload: then 1-9 for the zone, or 0 for none
+  On the Remotes tab (backmux help remote):
+  Enter           List the machine's processes on Running
+  n               Add a machine: its name, then its command, then Enter
+  l  c            Link or unlink it; check what it runs
+  o               Next color: blue, orange, purple, teal, red, green,
+                  pink, brown
+  d               Remove it from the list; press d twice
 
 CHAT (Ctrl-Space c)
   Tab             Pick the recipient; type to filter

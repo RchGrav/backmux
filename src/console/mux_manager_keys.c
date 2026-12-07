@@ -181,7 +181,8 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         return;
     }
     if (len == 1 && key[0] == 27) {
-        if (manager->naming || manager->zoning) manager->naming = manager->zoning = false, manager->status[0] = '\0';
+        if (manager->naming || manager->zoning || manager->adding || manager->removing)
+            manager->naming = manager->zoning = manager->adding = manager->removing = false, manager->status[0] = '\0';
         else if (manager->filter[0]) {
             manager->filter[0] = '\0';
             mux_manager_refresh(m, NULL);
@@ -192,11 +193,19 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         (void)mux_manager_layout_key(m, key, len);
         return;
     }
+    if (manager->adding) {
+        (void)mux_manager_remote_key(m, key, len);
+        return;
+    }
     if (mux_manager_tab_key(m, key, len)) return;
     if (len == 1 && key[0] == '/') {
         manager->filtering = true;
         manager->filter_cursor = strlen(manager->filter);
         manager->status[0] = '\0';
+        return;
+    }
+    if (manager->tab == TAB_REMOTES) { /* the machines: their keys, and Up and Down */
+        if (!mux_manager_remote_key(m, key, len) && !(len == 1 && key[0] == ' ')) (void)mux_manager_grid_key(m, key, len);
         return;
     }
     if (!manager->count) {
@@ -234,7 +243,7 @@ static int column_at(const struct mux_manager *manager, int col) {
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
     if (!manager || (manager->export_step && manager->export_step != EXPORT_RANGE)) return;
-    bool busy = manager->player || manager->editing || manager->naming || manager->zoning;
+    bool busy = manager->player || manager->editing || manager->naming || manager->zoning || manager->adding;
     if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */
         if (!busy && !manager->filtering) (void)mux_manager_grid_key(m, (const unsigned char *)((b & 1) ? "\x1b[B" : "\x1b[A"), 3);
         m->dirty = true;

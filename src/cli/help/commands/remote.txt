@@ -1,8 +1,10 @@
 usage: backmux remote add <name> -- <command>...
        backmux remote ls
        backmux remote rm <name>
+       backmux remote check <name>
        backmux remote link <name>
        backmux remote unlink <name>
+       backmux remote color <name> [<color>]
 
 Configure remote machines
 
@@ -18,9 +20,19 @@ machine. Its process record, log, and recording stay on this machine.
                  launch or link there, the link's state, and the command
   rm <name>      remove the machine; processes started there are not ended,
                  and a link to it ends
+  check <name>   ask the machine now what system it runs and whether
+                 backmux is installed there
   link <name>    list the machine's processes in the Record Manager here;
                  backmux of this version must be installed there
   unlink <name>  end the link
+  color <name> [<color>]
+                 print or set the machine's color: blue, orange, purple,
+                 teal, red, green, pink, or brown. A machine that links
+                 this one can have one too.
+
+The Record Manager's Remotes tab does the same: n adds a machine, l links
+or unlinks it, c checks it, o sets its next color, d removes it, and Enter
+lists its processes.
 
 A name uses letters, digits, '-' and '_'. Up to 16 machines are kept in
 ~/.config/backmux/config.
@@ -76,8 +88,9 @@ LINKED MACHINES
 After backmux remote link <name>, the Record Manager lists the machine's
 processes in its Running, Ended, and Saved tabs as name@machine, with the
 machine's name in the State column. The machine's color is beside its
-name, there and on the name bar. A filter of @<name> shows only that
-machine's processes.
+name, there and on the name bar; until a color is set, the machine's
+place in the list picks it. A filter of @<name> shows only that machine's
+processes.
 
 Enter on a running terminal attaches it in the active pane's place. The
 process keeps running on its machine, and its pane there closes. Attaching

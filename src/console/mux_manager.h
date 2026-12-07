@@ -3,7 +3,8 @@
  * and r do are in mux_manager.c; cells, tags, and toggles in
  * mux_manager_grid.c; keys and the mouse in mux_manager_keys.c; drawing in
  * mux_manager_draw.c; the edit form in mux_manager_form.c; layout rows in
- * mux_manager_layouts.c; the tabs in mux_manager_tabs.c. */
+ * mux_manager_layouts.c; machines in mux_manager_remotes.c; the tabs in
+ * mux_manager_tabs.c. */
 #include "mux.h"
 #include "mux_export.h"
 #include "mux_field.h"
@@ -25,8 +26,8 @@ enum manager_column { COL_NAME, COL_RECIPE, COL_LOGS, COL_RECORDINGS, COL_RUNNIN
 
 /* The tabs, left to right (mux_manager_tabs.c). A row shows in each tab it
  * belongs to: a saved process is in Saved and also in Running or Ended.
- * The manager in its own terminal has no Layouts tab. */
-enum manager_tab { TAB_RUNNING, TAB_ENDED, TAB_SAVED, TAB_LAYOUTS, TAB_COUNT };
+ * The manager in its own terminal has no Layouts or Remotes tab. */
+enum manager_tab { TAB_RUNNING, TAB_ENDED, TAB_SAVED, TAB_LAYOUTS, TAB_REMOTES, TAB_COUNT };
 
 /* The edit form's fields, top to bottom (mux_manager_form.c). */
 enum manager_form_field { FORM_NAME, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_FIELDS };
@@ -59,6 +60,7 @@ struct mux_manager {
     char form_value[FORM_FIELDS][BACKMUX_PATH_MAX], form_before[FORM_FIELDS][BACKMUX_PATH_MAX];
     bool naming; /* typing a name for a new layout (into input) */
     bool zoning; /* after a on a layout: the next key is the zone it autoloads into */
+    bool adding, removing; /* typing a new machine (into input); d pressed once on a machine */
     enum export_step export_step;
     enum export_kind export_kind;
     char input[BACKMUX_PATH_MAX];
@@ -112,7 +114,7 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_form_draw(struct mux *m, struct comp_want *want);
 
 /* The tabs (mux_manager_tabs.c). */
-int mux_manager_tabs(const struct mux *m); /* how many tabs there are: TAB_LAYOUTS is the last */
+int mux_manager_tabs(const struct mux *m); /* how many tabs there are: TAB_REMOTES is the last */
 bool mux_manager_in_tab(int tab, int kind, const struct backmux_session_item *item);
 int mux_manager_tab_of_kind(int kind); /* the tab that holds rows of a kind (enum pick_cat) */
 void mux_manager_open_tab(struct mux *m, int tab);
@@ -129,3 +131,13 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
 bool mux_manager_on_layout(const struct mux *m);
 /* The selected layout: what it is, and what is on screen now. */
 void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *screen, size_t sn);
+
+/* Machines in the Remotes tab (mux_manager_remotes.c): their rows after the
+ * layouts, the Command and State columns, the details line, and the keys:
+ * Enter, n, l, c, o, and d. */
+void mux_manager_add_remotes(struct mux *m, struct backmux_session_item **items, int **kinds, size_t *count);
+bool mux_manager_on_remote(const struct mux *m);
+void mux_manager_remote_command(const char *name, char *out, size_t n);
+const char *mux_manager_remote_state(const char *name);
+void mux_manager_remote_text(const struct mux *m, char *text, size_t size);
+bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len);

@@ -89,8 +89,8 @@ bool mux_links_find(const struct mux *m, const char *id, char *machine, size_t m
 }
 
 /* backmux ARGS in a session of its own, not a child of this workspace: its
- * standard input and output are in and out (-1: /dev/null). */
-static int spawn_apart(char *const args[], int in, int out) {
+ * standard input, output and error are in, out and err (-1: /dev/null). */
+static int spawn_apart(char *const args[], int in, int out, int err) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return -1;
     pid_t pid = fork();
@@ -99,7 +99,8 @@ static int spawn_apart(char *const args[], int in, int out) {
         if (fork() != 0) _exit(0);
         int null = open("/dev/null", O_RDWR);
         if (null < 0) _exit(126);
-        dup2(in >= 0 ? in : null, STDIN_FILENO), dup2(out >= 0 ? out : null, STDOUT_FILENO), dup2(null, STDERR_FILENO);
+        dup2(in >= 0 ? in : null, STDIN_FILENO), dup2(out >= 0 ? out : null, STDOUT_FILENO);
+        dup2(err >= 0 ? err : null, STDERR_FILENO);
         int argc = 0;
         while (args[argc]) argc++;
         char **argv = calloc((size_t)argc + 2, sizeof(char *));
@@ -157,7 +158,7 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
         return NULL;
     }
     char *args[] = {"remote", "_console", (char *)machine, (char *)id, gen, NULL};
-    int spawned = spawn_apart(args, to[0], from[1]);
+    int spawned = spawn_apart(args, to[0], from[1], -1);
     close(to[0]), close(from[1]);
     if (spawned != 0) {
         close(from[0]), close(to[1]);
@@ -199,23 +200,61 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
 
 /* Backgrounds that white text reads on, apart from the bar's and the name
  * bar's own colors. */
-static const int palette[] = {25, 130, 91, 30, 124, 64, 133, 94};
+/* blue, orange, purple, teal, red, green, pink, brown (backmux_remote_color_name) */
+static const int palette[BACKMUX_REMOTE_COLORS] = {25, 130, 91, 30, 124, 64, 133, 94};
+
+void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine) {
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
+    if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_mkdir_p_mode(dir, 0700) != 0 ||
+        backmux_checked_snprintf(path, sizeof(path), "%s/%s.said", dir, machine) != 0)
+        return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    (void)spawn_apart(args, -1, fd, fd);
+    if (fd >= 0) close(fd);
+}
+
+void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n) {
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], *text = NULL;
+    out[0] = '\0';
+    if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_checked_snprintf(path, sizeof(path), "%s/%s.said", dir, machine) != 0 ||
+        backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return;
+    size_t len = strlen(text);
+    while (len && (text[len - 1] == '\n' || text[len - 1] == ' ')) text[--len] = '\0';
+    const char *last = strrchr(text, '\n');
+    last = last ? last + 1 : text;
+    if (!strncmp(last, "backmux: ", 9)) last += 9;
+    snprintf(out, n, "%s", last);
+    free(text);
+}
 
 struct comp_style mux_links_style(const char *machine) {
     static struct backmux_remote known[BACKMUX_REMOTE_MAX];
-    static int count;
+    static struct {
+        char name[ALIAS_MAX_LEN + 1];
+        int color;
+    } others[16]; /* machines that link this one: the color set for them, or -1 */
+    static int count, nothers;
     static int64_t read_at;
     int64_t now = mux_mono_ms();
+    const char *home = home_of();
     if (!read_at || now - read_at > 2000) { /* read again at most every 2 s: it is asked at each draw */
-        const char *home = home_of();
         count = home ? backmux_remotes_read(home, known, BACKMUX_REMOTE_MAX) : 0;
         if (count < 0) count = 0;
+        nothers = 0;
         read_at = now;
     }
-    int color = 0;
     for (int i = 0; i < count; i++)
-        if (!strcmp(known[i].name, machine)) color = known[i].color;
-    return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[color % (int)(sizeof(palette) / sizeof(palette[0]))]};
+        if (!strcmp(known[i].name, machine)) return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[known[i].color]};
+    int k = 0;
+    while (k < nothers && strcmp(others[k].name, machine) != 0) k++;
+    if (k == nothers && nothers < (int)(sizeof(others) / sizeof(others[0]))) {
+        snprintf(others[k].name, sizeof(others[k].name), "%s", machine);
+        others[k].color = home ? backmux_remote_color_get(home, machine) : -1;
+        nothers++;
+    }
+    int color = k < nothers && others[k].color >= 0 ? others[k].color : 0;
+    return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[color]};
 }
 
 void mux_links_label(const char *name, const char *machine, char *out, size_t n) {
@@ -231,7 +270,7 @@ void mux_links_start(const struct mux *m) {
     for (int i = 0; i < n; i++) {
         if (!machines[i].linked) continue;
         char *args[] = {"remote", "_link", machines[i].name, NULL};
-        (void)spawn_apart(args, -1, -1);
+        (void)spawn_apart(args, -1, -1, -1);
     }
 }
 
