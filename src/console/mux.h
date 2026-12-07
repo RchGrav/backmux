@@ -116,12 +116,11 @@ struct pick {
 };
 
 /* A clickable stretch of the bar, as last drawn. */
-enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_WINDOW, BA_ZOOM, BA_LOCK, BA_HELP,
+enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_ZOOM, BA_LOCK, BA_HELP,
                BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
-    int arg;
 };
 
 struct mux_copy_point {
@@ -457,7 +456,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want);
 void mux_draw_help(struct mux *m);
 /* mux_bar.c */
 void mux_draw_bar(struct mux *m);
-void mux_bar_click(struct mux *m, enum bar_act act, int arg);
+void mux_bar_click(struct mux *m, enum bar_act act);
 /* mux_keys.c */
 void mux_prompt_open(struct mux *m, enum prompt kind);
 void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n);

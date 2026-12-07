@@ -12,7 +12,6 @@ struct bar_item {
     int group; /* 0 left, 1 middle, 2 right */
     const struct comp_style *st;
     enum bar_act act;
-    int arg;
     bool use_brief, gone;
 };
 
@@ -32,27 +31,27 @@ void mux_draw_bar(struct mux *m) {
     comp_fill(m->comp, row, 0, m->tcols, &ST_BAR);
     struct bar_item it[MUX_BAR_ITEMS];
     int n = 0;
-#define ITEM(g, r, s, a, x) (memset(&it[n], 0, sizeof(it[n])), it[n].group = (g), it[n].rank = (r), it[n].st = (s), \
-                             it[n].act = (a), it[n].arg = (x), &it[n++])
+#define ITEM(g, r, s, a) (memset(&it[n], 0, sizeof(it[n])), it[n].group = (g), it[n].rank = (r), it[n].st = (s), \
+                          it[n].act = (a), &it[n++])
     struct bar_item *b;
     /* left: the counters of running terminals, running processes without a
      * terminal, and ended processes (each opens the Record Manager at the
      * first of its kind), the person's chat, Info */
-    b = ITEM(0, 9, &ST_CNT_TTY, BA_TTY, 0);
+    b = ITEM(0, 9, &ST_CNT_TTY, BA_TTY);
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_tty);
-    b = ITEM(0, 7, &ST_CNT_SCROLL, BA_SCROLL, 0);
+    b = ITEM(0, 7, &ST_CNT_SCROLL, BA_SCROLL);
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_scroll);
-    b = ITEM(0, 6, &ST_CNT_ENDED, BA_ENDED, 0);
+    b = ITEM(0, 6, &ST_CNT_ENDED, BA_ENDED);
     snprintf(b->full, sizeof(b->full), "[%d]", m->n_ended);
     if (m->chat && m->me[0] && m->prompt == PROMPT_CHAT) {
         /* a new chat name being typed (mux_keys.c): room for it, and the
          * cursor is drawn by mux_draw.c */
-        b = ITEM(0, 12, m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT, BA_CHAT, 0);
+        b = ITEM(0, 12, m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT, BA_CHAT);
         snprintf(b->full, sizeof(b->full), " %-12s ", m->in);
     } else if (m->chat && m->me[0]) {
         bool open = chat_visible(m->chat);
         int unread = open ? 0 : chat_unread(m->chat);
-        b = ITEM(0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT, 0);
+        b = ITEM(0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT);
         if (unread) {
             snprintf(b->full, sizeof(b->full), " %s \xe2\x97\x8f%d ", m->me, unread);
             snprintf(b->brief, sizeof(b->brief), " %.8s \xe2\x97\x8f%d ", m->me, unread);
@@ -61,7 +60,7 @@ void mux_draw_bar(struct mux *m) {
             snprintf(b->brief, sizeof(b->brief), " %.8s ", m->me);
         }
     }
-    b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO, 0);
+    b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO);
     snprintf(b->full, sizeof(b->full), " Info ");
     snprintf(b->brief, sizeof(b->brief), " i ");
     /* Where the view is, pinned next to Info so changing windows or load
@@ -80,38 +79,33 @@ void mux_draw_bar(struct mux *m) {
         for (int w = 0; w < 9; w++)
             if (lit[w]) dots[(w % 3) / 2] |= bit[(w % 3) % 2][w / 3];
         bool open = mux_panel_is_open(m, map == 0 ? PANEL_WINDOWS : PANEL_ZONES);
-        b = ITEM(0, 8, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP, 0);
+        b = ITEM(0, 8, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP);
         char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
         *o = '\0';
     }
-    /* middle: what is happening now, then the windows */
+    /* middle: what is happening now */
     /* the selected pane's address and name, while the name bars are off
      * (with Info on each pane says its own) */
     if (!mux_info_on(m) && m->active) {
         char at[BACKMUX_LABEL_MAX];
         mux_position_label(m, m->active, at);
-        b = ITEM(1, 3, &ST_WIN_CUR, BA_NONE, 0);
+        b = ITEM(1, 3, &ST_WIN_CUR, BA_NONE);
         snprintf(b->full, sizeof(b->full), " %s %.24s ", at, m->active->name);
         snprintf(b->brief, sizeof(b->brief), " %s ", at);
     }
-    for (int w = 0; w < MUX_MAX_WINDOWS && n < MUX_BAR_ITEMS - 10; w++) {
-        if (mux_window_count(m, w) == 0 && !in_view[w]) continue;
-        b = ITEM(1, in_view[w] ? 8 : 5, in_view[w] ? &ST_WIN_CUR : &ST_WIN, BA_WINDOW, w);
-        snprintf(b->full, sizeof(b->full), " w%d ", mux_window_key(w));
-    }
     /* the Record Manager: highlighted while it is open */
-    b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
+    b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS);
     snprintf(b->full, sizeof(b->full), " Records ");
     snprintf(b->brief, sizeof(b->brief), " R ");
     /* the view: sorted by name, spread or packed (each on until clicked off) */
-    b = ITEM(1, 4, m->sort ? &ST_BTN_ON : &ST_BTN_OFF, BA_SORT, 0);
+    b = ITEM(1, 4, m->sort ? &ST_BTN_ON : &ST_BTN_OFF, BA_SORT);
     snprintf(b->full, sizeof(b->full), " Sort ");
     snprintf(b->brief, sizeof(b->brief), " S ");
-    b = ITEM(1, 4, m->arr == ARR_SPREAD ? &ST_BTN_ON : &ST_BTN_OFF, BA_SPREAD, 0);
+    b = ITEM(1, 4, m->arr == ARR_SPREAD ? &ST_BTN_ON : &ST_BTN_OFF, BA_SPREAD);
     snprintf(b->full, sizeof(b->full), " Spread ");
     snprintf(b->brief, sizeof(b->brief), " W ");
-    b = ITEM(1, 4, m->arr == ARR_PACK ? &ST_BTN_ON : &ST_BTN_OFF, BA_QUADRANTS, 0);
+    b = ITEM(1, 4, m->arr == ARR_PACK ? &ST_BTN_ON : &ST_BTN_OFF, BA_QUADRANTS);
     snprintf(b->full, sizeof(b->full), " Quadrants ");
     snprintf(b->brief, sizeof(b->brief), " Q ");
     /* right: the toggles that act on the focused pane, help, the machine */
@@ -122,7 +116,7 @@ void mux_draw_bar(struct mux *m) {
         on_screen += m->cell[c] && !seen;
     }
     if (on_screen > 1 || m->zoom) { /* green: zoomed; yellow: a temporary zoom, which moving ends */
-        b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : m->zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM, 0);
+        b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : m->zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
         snprintf(b->full, sizeof(b->full), " Zoom ");
         snprintf(b->brief, sizeof(b->brief), " Z ");
     }
@@ -130,19 +124,19 @@ void mux_draw_bar(struct mux *m) {
      * button and not only the lit ?: the arrows then do not reach the
      * program, and a person who forgot would move a pane when they meant
      * shell history. */
-    b = ITEM(2, 5, m->mode == MODE_MOVE ? &ST_MODE : &ST_BTN_OFF, BA_MOVE, 0);
+    b = ITEM(2, 5, m->mode == MODE_MOVE ? &ST_MODE : &ST_BTN_OFF, BA_MOVE);
     snprintf(b->full, sizeof(b->full), " Move ");
     snprintf(b->brief, sizeof(b->brief), " M ");
-    b = ITEM(2, 3, mux_pane_locked(m->active) ? &ST_BTN_ON : &ST_BTN_OFF, BA_LOCK, 0);
+    b = ITEM(2, 3, mux_pane_locked(m->active) ? &ST_BTN_ON : &ST_BTN_OFF, BA_LOCK);
     snprintf(b->full, sizeof(b->full), " Lock ");
     snprintf(b->brief, sizeof(b->brief), " L ");
-    b = ITEM(2, 1, g_slide ? &ST_BTN_ON : &ST_BTN_OFF, BA_SLIDE, 0);
+    b = ITEM(2, 1, g_slide ? &ST_BTN_ON : &ST_BTN_OFF, BA_SLIDE);
     snprintf(b->full, sizeof(b->full), " Slide ");
     snprintf(b->brief, sizeof(b->brief), " ~ ");
-    b = ITEM(2, 6, m->help ? &ST_BTN_ON : &ST_BTN_OFF, BA_HELP, 0); /* highlighted while keyboard help is shown */
+    b = ITEM(2, 6, m->help ? &ST_BTN_ON : &ST_BTN_OFF, BA_HELP); /* highlighted while keyboard help is shown */
     snprintf(b->full, sizeof(b->full), " ? ");
     if (m->sys_cpu >= 0) {
-        b = ITEM(2, 5, &ST_BAR, BA_NONE, 0);
+        b = ITEM(2, 5, &ST_BAR, BA_NONE);
         snprintf(b->full, sizeof(b->full), "CPU %2d%%", m->sys_cpu);
         snprintf(b->brief, sizeof(b->brief), "%d%%", m->sys_cpu);
     }
@@ -150,14 +144,14 @@ void mux_draw_bar(struct mux *m) {
         char used[16], total[16];
         mux_human_bytes(m->mem_used, used, sizeof(used));
         mux_human_bytes(m->mem_total, total, sizeof(total));
-        b = ITEM(2, 5, &ST_BAR, BA_NONE, 0);
+        b = ITEM(2, 5, &ST_BAR, BA_NONE);
         snprintf(b->full, sizeof(b->full), "MEM %s/%s", used, total);
         snprintf(b->brief, sizeof(b->brief), "%s", used);
     }
     time_t now = time(NULL);
     struct tm tmv;
     if (localtime_r(&now, &tmv)) {
-        b = ITEM(2, 2, &ST_BAR_DIM, BA_NONE, 0);
+        b = ITEM(2, 2, &ST_BAR_DIM, BA_NONE);
         strftime(b->full, sizeof(b->full), "%H:%M", &tmv);
     }
 #undef ITEM
@@ -196,7 +190,7 @@ void mux_draw_bar(struct mux *m) {
         int g = it[i].group, w = mux_text_cols(t);
         mux_put(m, row, x[g], w, t, it[i].st);
         if (it[i].act != BA_NONE && m->nhits < MUX_BAR_ITEMS)
-            m->hits[m->nhits++] = (struct bar_hit){x[g], x[g] + w, it[i].act, it[i].arg};
+            m->hits[m->nhits++] = (struct bar_hit){x[g], x[g] + w, it[i].act};
         x[g] += w + 1;
     }
     /* A notice is never drawn here: it goes in the blank space of the active
@@ -204,7 +198,7 @@ void mux_draw_bar(struct mux *m) {
 }
 
 /* A button on the bar: what its key does. */
-void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
+void mux_bar_click(struct mux *m, enum bar_act act) {
     bool help_was_shown = m->help;
     m->help = false;
     m->dirty = true;
@@ -220,12 +214,6 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
         else mux_chat_key_pressed(m);
         return;
     case BA_INFO: (void)mux_command(m, 'i'); return;
-    case BA_WINDOW:
-        if (mux_window_count(m, arg) > 0) {
-            mux_align(m, arg);
-            mux_focus_in_view(m);
-        }
-        return;
     case BA_SORT: (void)mux_command(m, 'a'); return;
     case BA_SPREAD: (void)mux_command(m, 'w'); return;
     case BA_QUADRANTS: mux_toggle_quadrants(m); return;

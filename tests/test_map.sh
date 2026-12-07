@@ -147,6 +147,8 @@ test_windows_panel_drags_a_pane() {
   start_term term wpone 120 30 || return 1
   add_pane term mark-wptwo Enter || return 1
   wait_slots "11A:wpone 12A:wptwo " || return 1
+  # The windows panel goes to a window: the bar has no button for each one.
+  if "$BACKMUX_TEST_BIN" peek term | tail -1 | grep -q ' w[0-9] '; then echo "the bar has window buttons" >&2; "$BACKMUX_TEST_BIN" peek term | tail -1 >&2; return 1; fi
   wait_mouse term || return 1
   info=$("$BACKMUX_TEST_BIN" peek term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((info + 6)),29" || return 1
