@@ -2,7 +2,11 @@
 
 Backmux records terminal screen changes into its terminal history archive.
 A recording retains timestamps even when the screen is idle. Playback uses
-the recorded cursor position and visibility.
+the recorded cursor position and visibility. While it plays, the changes
+recorded in each 62.5 ms beat are shown one after another across the beat,
+in the order the program made them; paused, it shows the whole beat. A
+screen redrawn after a clear, or drawn in a synchronized update, is
+recorded as one change and shown at once.
 
 ## Find and play a recording
 
@@ -22,8 +26,11 @@ the active pane. Drag on the progress bar to seek to a point in the recording.
 | HTML | `backmux manager export NAME html recording.html RUN` | A standalone page with a player for one run. |
 | MP4 | `backmux manager export NAME video recording.mp4 RUN` | A video of one run. Requires FFmpeg with the `libx264` encoder. |
 
-The HTML export embeds the selected range as a compressed terminal history
-archive. The browser applies recorded changes as you play or seek.
+The HTML export embeds the selected range: the screens as recorded, and the
+lines of text a program wrote outside a screen. The browser applies recorded
+changes as you play or seek. Lines of text are laid out at the terminal size
+chosen beside Speed: 80×25 at first, 100×30, 120×30, or 132×43. The choice
+is greyed out while the player shows a screen.
 
 A standalone HTML player fills the browser window and keeps the seek slider
 at the bottom. The screen scales to fit when the recording changes terminal

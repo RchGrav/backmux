@@ -7171,6 +7171,13 @@ run_test "a terminal is recorded from its start: each moment reads back" test_te
 run_test "a recording holds a resize and a full-screen program" test_recording_resize_and_full_screen
 run_test "a wide glyph with one half overwritten records as empty; later moments rebuild" test_recording_overwritten_wide_glyph
 run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
+run_test "every step of a spinner plays, one after another, from one beat" test_recording_keeps_every_spinner_step
+run_test "every step of a spinner on a line of text plays, one after another, from one read" test_recording_keeps_every_spinner_step_on_a_line
+run_test "pane playback shows a beat's changes across the beat; paused, the whole beat" test_pane_playback_shows_a_beat_across_the_beat
+run_test "a screen cleared and drawn again plays without the empty screen between pictures" test_page_plays_a_redrawn_screen_without_flicker
+run_test "a program that writes lines of text is recorded as lines, and the page lays them out at its terminal size" test_page_lays_out_lines_of_text
+run_test "a full-screen program that ends goes back to the lines, without the restored screen" test_page_leaves_a_screen_for_the_lines
+run_test "a recording follows scroll regions, reverse scrolls, inserted lines and the alternate screen" test_recording_follows_every_scroll
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home

@@ -30,10 +30,10 @@ void backmux_moves_refresh(struct backmux_moves *moves) {
     }
 }
 
-const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_ns) {
+const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_ns, bool spread) {
     if (!moves->play) return NULL;
     if (!moves->state && th_state_create(&moves->state, 1, 1) != TH_OK) return NULL;
-    if (th_play_seek(moves->play, time_ns) != TH_OK || th_play_fill_state(moves->play, moves->state) != TH_OK)
+    if (th_play_seek(moves->play, time_ns, spread) != TH_OK || th_play_fill_state(moves->play, moves->state) != TH_OK)
         return NULL;
     return moves->state;
 }

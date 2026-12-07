@@ -1,5 +1,7 @@
-/* Export a recording's screens as one HTML page. libth writes the page and
- * the player in it (crates/libth/src/rec/html.rs, crates/libth/web). */
+/* Export a recording as one HTML page: the screens from <id>.th5, and the
+ * archive's lines for the moments it holds as lines of text. libth writes
+ * the page and the player in it (crates/libth/src/rec/html.rs,
+ * crates/libth/web). */
 #include "backmux/config.h"
 #include "backmux/recording.h"
 #include "th_rec.h"
@@ -25,7 +27,8 @@ int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, u
     /* Each four-minute chunk is compressed already, once, when it closed:
      * the export copies the chunks, so it has no long step to report. */
     if (fflush(out) != 0 ||
-        th_play_export_html_fd(r->moves.play, fileno(out), "Backmux recording", theme, start, end, -1) != TH_OK) {
+        th_play_export_html_fd(r->moves.play, r->reader, fileno(out), "Backmux recording", theme, start, end, -1) !=
+            TH_OK) {
         errno = EIO;
         return -1;
     }

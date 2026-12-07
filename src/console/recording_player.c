@@ -173,7 +173,8 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     }
     p->painted = now;
     th_cursor cursor;
-    if (backmux_recording_frame(&p->recording, p->at, cols, rows - 1, &p->frame, &cursor) != 0) return -1;
+    if (backmux_recording_frame(&p->recording, p->at, recording_player_moving(p), cols, rows - 1, &p->frame, &cursor) != 0)
+        return -1;
     comp_begin(comp, NULL);
     comp_blit(comp, &p->frame, 0, 0, rows - 1, cols);
     want->cursor_style = (cursor.shape + 1) * 2;

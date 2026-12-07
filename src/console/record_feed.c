@@ -42,10 +42,59 @@ static bool boundary(struct backmux_recorder *r, unsigned char c) {
     return false;
 }
 
+/* Whether `part`, one escape sequence, takes (`final` 'h') or leaves ('l')
+ * the alternate screen: CSI ? 47, 1047 or 1049. */
+static bool alternate_screen(const char *part, size_t len, char final) {
+    if (len < 5 || part[0] != 0x1b || part[1] != '[' || part[2] != '?' || part[len - 1] != final) return false;
+    for (size_t i = 3; i < len - 1;) {
+        unsigned mode = 0;
+        while (i < len - 1 && isdigit((unsigned char)part[i])) {
+            if (mode <= 1049) mode = mode * 10 + (unsigned)(part[i] - '0');
+            i++;
+        }
+        if (mode == 47 || mode == 1047 || mode == 1049) return true;
+        i++; /* the ';' */
+    }
+    return false;
+}
+
+/* Whether `part`, one escape sequence, ends a screen: it leaves the
+ * alternate screen or resets the terminal (ESC c). record_text.c returns
+ * to lines of text on either. */
+static bool leaves_screen(const char *part, size_t len) {
+    return (len == 2 && part[0] == 0x1b && part[1] == 'c') || alternate_screen(part, len, 'l');
+}
+
+/* Whether `part`, one escape sequence, replaces the whole screen at once:
+ * it erases all of it (CSI 2 J, CSI J from the first cell, or CSI 1 J from
+ * the last), or takes the alternate screen. `screen` is as the sequences
+ * before it left it. */
+static bool replaces_screen(const struct backmux_screen *screen, const char *part, size_t len) {
+    if (alternate_screen(part, len, 'h')) return true;
+    if (len < 3 || part[0] != 0x1b || part[1] != '[' || part[len - 1] != 'J') return false;
+    unsigned mode = 0;
+    for (size_t i = 2; i < len - 1; i++) {
+        if (!isdigit((unsigned char)part[i]) || mode > 9) return false;
+        mode = mode * 10 + (unsigned)(part[i] - '0');
+    }
+    if (mode == 2) return true;
+    int rows = 0, cols = 0, row = 0, col = 0;
+    backmux_screen_size(screen, &rows, &cols);
+    backmux_screen_cursor(screen, &row, &col);
+    return (mode == 0 && row == 0 && col == 0) || (mode == 1 && row == rows - 1 && col >= cols - 1);
+}
+
 static void apply(struct backmux_recorder **rp, struct backmux_screen *screen,
                   void (*feed)(void *, const char *, size_t), void *context,
                   unsigned channel, const char *part, size_t len) {
     if (!len) return;
+    /* The screen's last state is recorded before the terminal restores the
+     * primary screen: that restore is the lines of text coming back, and
+     * they are recorded as lines. */
+    if (*rp && leaves_screen(part, len)) record_moves_leave(*rp);
+    /* A clear and the drawing after it are recorded as one change: see
+     * record_moves_clear. */
+    if (*rp && replaces_screen(screen, part, len)) record_moves_clear(*rp);
     feed(context, part, len);
     backmux_recorder_feed(rp, channel, part, len);
     backmux_recorder_read(rp, screen);

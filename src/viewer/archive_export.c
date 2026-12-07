@@ -64,7 +64,7 @@ int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, 
     struct backmux_snapshot frame = {0};
     th_cursor cursor;
     for (uint64_t at = start; rc == 0;) {
-        if (backmux_recording_frame(r, at, 80, 24, &frame, &cursor) != 0) { rc = -1; break; }
+        if (backmux_recording_frame(r, at, false, 80, 24, &frame, &cursor) != 0) { rc = -1; break; }
         resolve_palette(&frame, palette[0]);
         if (frame_image(stream, &frame, &cursor, at - start, true) != 0) { rc = -1; break; }
         report_progress(progress, &reported, at - start, end - start);

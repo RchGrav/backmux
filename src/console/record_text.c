@@ -43,6 +43,8 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
         t->stored = t->len;
         t->stored_cursor = cursor;
     }
+    t->written_lo = SIZE_MAX;
+    t->written_hi = 0;
     if (ending != TH_ENDING_OPEN) {
         if (th_end_line(t->writer, t->now, t->line, ending) != TH_OK) return -1;
         t->line = 0;
@@ -50,6 +52,24 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
     }
     if (!t->recorder->dirty_since) t->recorder->dirty_since = t->now;
     return 0;
+}
+
+/* Before a change to glyphs [from, to): if it would overwrite or remove a
+ * glyph written since the last version, that version is stored first, so
+ * every state of the line is recorded, as a screen records every write: a
+ * spinner's steps, and each redraw of a progress bar. Glyphs written in new
+ * places stay one version. A cursor move alone is recorded where the
+ * cursor rests after the read, as the screen recording does. */
+static void keep_written(struct text_rec *t, size_t from, size_t to) {
+    if (from >= t->written_hi || to <= t->written_lo) return;
+    /* In one read every version has the read's time: libth keeps this one
+     * apart from the next instead of folding the two (th_keep_line). */
+    if (flush_line(t, TH_ENDING_OPEN) != 0 || (t->line && th_keep_line(t->writer, t->line) != TH_OK)) t->failed = true;
+}
+
+static void mark_written(struct text_rec *t, size_t from, size_t to) {
+    if (from < t->written_lo) t->written_lo = from;
+    if (to > t->written_hi) t->written_hi = to;
 }
 
 static bool reserve(struct text_rec *t) {
@@ -74,14 +94,19 @@ static void put(struct text_rec *t, uint32_t cp) {
         width = 1;
     }
     if (width == 0 && t->cursor < t->len) {
+        keep_written(t, t->cursor, t->len); /* the glyphs after it move */
         if (!reserve(t)) { t->failed = true; return; }
         memmove(&t->glyphs[t->cursor + 1], &t->glyphs[t->cursor], (t->len - t->cursor) * sizeof(*t->glyphs));
         t->len++;
+        mark_written(t, t->cursor, t->len);
     } else if (t->cursor == t->len) {
         if (!reserve(t)) { t->failed = true; return; }
         t->len++;
+    } else {
+        keep_written(t, t->cursor, t->cursor + 1);
     }
     struct text_glyph *g = &t->glyphs[t->cursor];
+    mark_written(t, t->cursor, t->cursor + 1);
     g->len = (uint8_t)backmux_utf8_encode(cp, g->utf8, sizeof(g->utf8));
     g->width = (uint8_t)width;
     g->style = t->style;
@@ -204,6 +229,7 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
     case 'K':
         if (n > 0 && args[0] == 2) t->cursor = 0;
         if (!n || CSI_ARG_OR(args[0], 0) != 1) {
+            keep_written(t, t->cursor, t->len);
             change_from(t, t->cursor);
             t->len = t->cursor;
         }
@@ -220,6 +246,7 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
     case 'P': {
         size_t count = arg < t->len - t->cursor ? arg : t->len - t->cursor;
         if (count) {
+            keep_written(t, t->cursor, t->len); /* the glyphs after them move */
             memmove(&t->glyphs[t->cursor], &t->glyphs[t->cursor + count], (t->len - t->cursor - count) * sizeof(*t->glyphs));
             t->len -= count;
             change_from(t, t->cursor);
@@ -244,6 +271,7 @@ static int text_init(struct backmux_recorder *r, struct text_rec *t, th_line_sou
     t->source = source;
     t->theme = theme;
     t->dirty = SIZE_MAX;
+    t->written_lo = SIZE_MAX;
     return 0;
 }
 

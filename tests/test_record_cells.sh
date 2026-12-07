@@ -1,6 +1,8 @@
 # tests/test_record_cells.sh - what the screen recording keeps of each cell
-# (src/console/record.c). Sourced by test_backmux.sh, which registers these
-# with run_test. Uses THST_TEXT and recording_of from test_record.sh.
+# and each move (src/console/record.c, record_moves.c). Sourced by
+# test_backmux.sh, which registers these with run_test. Uses THST_TEXT and
+# recording_of from test_record.sh, and tests/html_screens.py, which reads
+# an HTML export with the page's own reader and needs node.
 
 # A wide glyph with its first half overwritten: the screen keeps the second
 # half, and the recording stores it as an empty cell, because libth requires a
@@ -65,4 +67,206 @@ test_stacked_combining_characters() {
     "$THST_TEXT" "$f" "$t" | od -c | head >&2
     return 1
   }
+}
+
+# Every change to a cell of a screen is recorded, in order, however fast it
+# comes. On a screen (the program placed the cursor), a spinner writes eight
+# steps to one cell at once, inside one beat; the page spreads a beat's
+# changes across its time, so each step plays, one after another. A
+# recorder that copied the screen on a clock kept the last step.
+test_recording_keeps_every_spinner_step() {
+  command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
+  local page="$TEST_ROOT/spinner.html" steps
+  "$BACKMUX_TEST_BIN" detach --size 20 3 --name spinner -- /bin/sh -c '
+    sleep 0.3
+    printf "\033[1;1Hspin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
+    sleep 0.5
+  ' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait spinner --timeout 8000 >/dev/null 2>&1 || true
+  name_ended_soon spinner || return 1
+  "$BACKMUX_TEST_BIN" manager export spinner html "$page" >/dev/null || return 1
+  steps=$(python3 tests/html_screens.py "$page" steps 0 5) || return 1
+  [ "$steps" = " ⠋⠙⠹⠸⠼⠴⠦⠧" ] || { echo "the spinner's cell played '$steps'" >&2; return 1; }
+}
+
+# Every state of a line of text is recorded, however fast it comes: a
+# spinner on a line writes eight steps to one place at once, in one read,
+# and each step is a version of the line. The page spreads a beat's
+# versions across its time, so each step plays, one after another.
+test_recording_keeps_every_spinner_step_on_a_line() {
+  command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
+  local page="$TEST_ROOT/linespin.html" steps
+  "$BACKMUX_TEST_BIN" detach --size 20 3 --name linespin -- /bin/sh -c '
+    sleep 0.3
+    printf "spin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
+    sleep 0.5
+  ' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait linespin --timeout 8000 >/dev/null 2>&1 || true
+  name_ended_soon linespin || return 1
+  "$BACKMUX_TEST_BIN" manager export linespin html "$page" >/dev/null || return 1
+  steps=$(python3 tests/html_screens.py "$page" steps 0 5) || return 1
+  [ "$steps" = " ⠋⠙⠹⠸⠼⠴⠦⠧" ] || { echo "the spinner's place on the line played '$steps'" >&2; return 1; }
+}
+
+# Pane playback shows each beat's changes across the beat, in the order
+# they were made, as the page does: played slowly from the first moment, a
+# spinner's eight steps written in one read go by one after another, as
+# lines of text and as a screen. Paused, the pane shows the whole beat.
+test_pane_playback_shows_a_beat_across_the_beat() {
+  local mode name prefix
+  for mode in lines screen; do
+    name="beat-$mode" prefix=""
+    [ "$mode" = screen ] && prefix='\033[1;1H' # cursor addressing: a screen
+    "$BACKMUX_TEST_BIN" detach --size 40 8 --name "$name" -- /bin/sh -c "
+      printf '${prefix}steps \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247\n'
+      exec sleep 60
+    " >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" wait "$name" --match 'steps ⠧' --timeout 5000 >/dev/null || return 1
+    wait_ms "$name" 3500 # a second is written two seconds after it ends
+    start_term "$name-view" "$name" 40 8 || return 1
+    "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' ' ' || return 1
+    "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
+    # From the first moment, forward at 1/1000x, then 15 steps up: about
+    # 1/36x, so a beat takes about 2 s.
+    "$BACKMUX_TEST_BIN" send "$name-view" -k Home $(printf -- '-k Right %.0s' $(seq 1 16)) || return 1
+    "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠸' --timeout 20000 >/dev/null || {
+      echo "$mode: playback did not show the spinner's fourth step" >&2
+      "$BACKMUX_TEST_BIN" peek "$name-view" >&2
+      return 1
+    }
+    "$BACKMUX_TEST_BIN" send "$name-view" ' ' || return 1
+    "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠧' --timeout 5000 >/dev/null || {
+      echo "$mode: paused, playback did not show the whole beat" >&2
+      "$BACKMUX_TEST_BIN" peek "$name-view" >&2
+      return 1
+    }
+    "$BACKMUX_TEST_BIN" end "$name-view" "$name" >/dev/null 2>&1 || true
+  done
+}
+
+# A program that clears the screen and draws it again is recorded without
+# the empty screen between two pictures: the clear and the drawing after it
+# are one change, the cells that differ, and a player shows the change at
+# once. Played across each beat, every moment shows one whole picture, never
+# rows of two, and every picture plays.
+test_page_plays_a_redrawn_screen_without_flicker() {
+  command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
+  local page="$TEST_ROOT/redraw.html" result
+  "$BACKMUX_TEST_BIN" detach --size 30 6 --name redraw -- /bin/sh -c '
+    sleep 0.3
+    for i in 1 2 3 4 5 6 7 8 9; do
+      printf "\033[H\033[2J"
+      for r in 0 1 2 3; do printf "FRAME %s ROW %s\r\n" $i $r; done
+      sleep 0.15
+    done
+    sleep 0.3
+  ' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait redraw --timeout 8000 >/dev/null 2>&1 || true
+  name_ended_soon redraw || return 1
+  "$BACKMUX_TEST_BIN" manager export redraw html "$page" >/dev/null || return 1
+  result=$(node -e '
+    const page = require(process.argv[2])(process.argv[1], process.argv[3]);
+    const seen = new Set();
+    let started = false;
+    for (let t = page.head.from; t <= page.head.to; t += 0.00025) {
+      const {f, glyphs, lines} = page.show(t, true);
+      if (lines) continue;
+      const rows = [];
+      for (let r = 0; r < 4; r++) {
+        let s = "";
+        for (let c = 0; c < f.cols; c++) s += glyphs[f.s[f.active][0][r * f.cols + c]] || " ";
+        rows.push(s.trim());
+      }
+      const whole = rows.every((s, r) => s === "FRAME " + rows[0][6] + " ROW " + r) && /^[1-9]$/.test(rows[0][6] || "");
+      if (whole) { started = true; seen.add(rows[0][6]); }
+      else if (started) { console.log("at " + t.toFixed(4) + " s the screen shows " + JSON.stringify(rows)); process.exit(0); }
+    }
+    console.log("pictures " + [...seen].sort().join(""));
+  ' "$page" "$PWD/tests/html_page.js" "$PWD/crates/libth/web") || return 1
+  [ "$result" = "pictures 123456789" ] || { echo "$result" >&2; return 1; }
+}
+
+# A program that writes lines of text is recorded as lines only, with no
+# screen, and the page lays the lines out at its terminal size: 80 columns
+# at first, so a line of 100 from a terminal 120 wide wraps after 80.
+test_page_lays_out_lines_of_text() {
+  command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
+  local page="$TEST_ROOT/lines.html" long
+  long=$(printf 'w%.0s' $(seq 1 100))
+  "$BACKMUX_TEST_BIN" detach --size 120 10 --name lines -- /bin/sh -c "
+    sleep 0.3
+    echo $long
+    echo LINES-END
+    sleep 0.5
+  " >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lines --timeout 8000 >/dev/null 2>&1 || true
+  name_ended_soon lines || return 1
+  "$BACKMUX_TEST_BIN" manager export lines html "$page" >/dev/null || return 1
+  python3 tests/html_screens.py "$page" last >"$TEST_ROOT/lines.shown" || return 1
+  printf '%s\n%s\nLINES-END\n' "${long:0:80}" "${long:80}" | cmp -s - <(grep . "$TEST_ROOT/lines.shown") || {
+    echo "the page shows, at 80x25:" >&2
+    cat "$TEST_ROOT/lines.shown" >&2
+    return 1
+  }
+  python3 tests/html_screens.py "$page" last 120x30 | grep -qx "$long" || { echo "at 120x30 the line still wraps" >&2; return 1; }
+}
+
+# A full-screen program that ends goes back to the lines of text: the
+# primary screen the terminal restores is not recorded as part of the
+# program's screen, so the page never draws it over the program's last
+# frame. Whenever the page shows the screen, it shows part of the frame.
+test_page_leaves_a_screen_for_the_lines() {
+  command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
+  local page="$TEST_ROOT/leave.html" bad
+  "$BACKMUX_TEST_BIN" detach --size 40 6 --name leave -- /bin/sh -c '
+    sleep 0.3
+    echo BEFORE-THE-PROGRAM
+    sleep 0.3
+    printf "\033[?1049h\033[HPROGRAM-FRAME"
+    sleep 0.4
+    printf "\033[?1049l"
+    echo AFTER-THE-PROGRAM
+    sleep 0.4
+  ' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait leave --timeout 8000 >/dev/null 2>&1 || true
+  name_ended_soon leave || return 1
+  "$BACKMUX_TEST_BIN" manager export leave html "$page" >/dev/null || return 1
+  bad=$(node -e '
+    const page = require(process.argv[2])(process.argv[1], process.argv[3]);
+    for (let t = page.head.from; t <= page.head.to; t += 0.00025) {
+      const {f, glyphs, lines} = page.show(t, true);
+      let text = "";
+      for (let i = 0; i < f.rows * f.cols; i++) text += glyphs[f.s[f.active][0][i]] || " ";
+      const shown = text.trim();
+      if (!lines && !"PROGRAM-FRAME".startsWith(shown)) { console.log(t.toFixed(4) + " s: " + shown); break; }
+    }' "$page" "$PWD/tests/html_page.js" "$PWD/crates/libth/web") || return 1
+  [ -z "$bad" ] || { echo "at $bad the page shows the restored primary screen as the program's screen" >&2; return 1; }
+  python3 tests/html_screens.py "$page" last | grep -q AFTER-THE-PROGRAM || { echo "the page does not end on the lines after the program" >&2; return 1; }
+}
+
+# Scrolls of every kind are recorded as moves: a scroll region, reverse
+# scrolls, inserted and deleted lines, and scrolls on the alternate screen,
+# which leave the primary screen as it was. The recording ends on the
+# screen the terminal ended on.
+test_recording_follows_every_scroll() {
+  command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
+  local page="$TEST_ROOT/scrolls.html"
+  "$BACKMUX_TEST_BIN" detach --size 30 20 --name scrolls -- /bin/sh -c '
+    seq 1 30
+    printf "\033[5;14r\033[14;1H"; for i in $(seq 1 15); do printf "region %d\n" $i; done
+    printf "\033[5;1H\033M\033M\033Mreverse"
+    printf "\033[8;1H\033[3Linserted\033[11;1H\033[2Mdeleted"
+    printf "\033[r\033[?1049h\033[H"; seq 100 140; printf "alternate"; sleep 0.2
+    printf "\033[?1049l\033[1;6r\033[6;1H"; for i in $(seq 1 3); do printf "top %d\n" $i; done
+    printf "\033[r\033[20;1Hend"
+    sleep 0.5
+  ' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait scrolls --timeout 8000 >/dev/null 2>&1 || true
+  name_ended_soon scrolls || return 1
+  "$BACKMUX_TEST_BIN" peek scrolls | sed 's/ *$//' >"$TEST_ROOT/scrolls.live" || return 1
+  grep -qx 'end' "$TEST_ROOT/scrolls.live" || { echo "the terminal did not end on its last line" >&2; cat "$TEST_ROOT/scrolls.live" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" manager export scrolls html "$page" >/dev/null || return 1
+  python3 tests/html_screens.py "$page" last >"$TEST_ROOT/scrolls.recorded" || return 1
+  diff "$TEST_ROOT/scrolls.live" "$TEST_ROOT/scrolls.recorded" >&2 ||
+    { echo "the recording's last screen differs from the terminal's" >&2; return 1; }
 }
