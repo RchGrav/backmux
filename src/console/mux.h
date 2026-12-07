@@ -252,6 +252,7 @@ struct mux {
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
     bool chat_loaded; /* the conversation log is replayed into it */
     struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
+    bool chat_looked;                                /* their history was looked at once */
     struct mux_link_waits *link_waits; /* attaches waiting for a linked machine's stream (mux_link_wait.c) */
     off_t inbox_off;
     struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */

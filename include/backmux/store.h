@@ -232,5 +232,14 @@ void backmux_inbox_person_key(char *key, size_t n);
 bool backmux_inbox_renamed(const struct backmux_store *s, const char *name);
 int backmux_inbox_rename(const struct backmux_store *s, const char *from, const char *to, const char *key);
 void backmux_inbox_release(const struct backmux_store *s, const char *name);
+/* The person's conversation log (store/chat_log.c). path: <store>/chat/
+ * NAME.WHAT, the directory made. log_line: one line in or out, into
+ * NAME.log. log_inbox: the inbox named inbox into into.log, each message
+ * once, whoever reads it first; from: where the log starts when it has never
+ * read this inbox. */
+int backmux_chat_path(const struct backmux_store *s, const char *name, const char *what, char *out, size_t n);
+void backmux_chat_log_line(const struct backmux_store *s, const char *name, bool mine, const char *peer,
+                           const char *text, size_t len);
+void backmux_chat_log_inbox(const struct backmux_store *s, const char *inbox, const char *into, off_t from);
 
 #endif /* BACKMUX_STORE_H */

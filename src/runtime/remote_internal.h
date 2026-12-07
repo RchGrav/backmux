@@ -101,17 +101,33 @@ size_t linked_layouts_list(const char *home, char *out, size_t cap);
 #define LINKED_CHAT_LOGS 16
 struct linked_chat_log {
     char name[ALIAS_MAX_LEN + 1];
-    off_t sent; /* -1: not yet looked at */
+    off_t sent;     /* -1: not yet looked at */
+    off_t tail_end; /* the lines before it were there when the connection began: history */
 };
 struct linked_chat_feed {
     int n;
     struct linked_chat_log logs[LINKED_CHAT_LOGS];
 };
 /* The new lines of this machine's chat logs, as "c" lines into out (at most
- * cap bytes; the rest the next time): their length. */
+ * cap bytes; the rest the next time), "h" for those there when the
+ * connection began: their length. */
 size_t linked_chat_collect(const struct backmux_store *store, struct linked_chat_feed *f, char *out, size_t cap);
-/* A "c" line from machine, whose store ID is peer_id: kept once. */
+/* A "c" or "h" line from machine, whose store ID is peer_id: kept once. */
 void linked_chat_keep(const struct backmux_store *store, const char *machine, const char *peer_id, const char *line);
+/* One person on linked machines (linked_person.c): the chat name and chat
+ * window as one link has sent them. collect: the "person", "chat taken" and
+ * "draft" lines for the machine kept as keep_as, into out; their length.
+ * line: acts on such a line from it (joins: this side ran remote link);
+ * false for any other line. */
+struct linked_person {
+    char me[ALIAS_MAX_LEN + 1]; /* the chat name last sent */
+    char active[64];            /* chat/NAME.active as last looked at */
+    bool looked;
+};
+size_t linked_person_collect(const struct backmux_store *store, const char *home, const char *keep_as,
+                             struct linked_person *p, char *out, size_t cap);
+bool linked_person_line(const struct backmux_store *store, const char *home, const char *keep_as, bool joins,
+                        const char *line);
 /* backmux msg NAME@MACHINE (linked_msgs.c): argv as given to msg, with
  * argv[target] the target. Its exit status, or -2 when the generic
  * forward should run it (--received, --help, no text). */
