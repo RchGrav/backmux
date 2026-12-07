@@ -1,0 +1,18 @@
+usage: backmux mcp
+
+Serve commands to an agent
+
+backmux mcp is a server for MCP (Model Context Protocol) on standard input
+and output. An agent harness starts it as a stdio MCP server. For Claude
+Code, run: claude mcp add backmux -- backmux mcp
+
+Each tool is a backmux command that needs no terminal, under the same name:
+ps, peek, send, msg, wait, logs, help, and the others. A call gives the
+command's arguments in argv, as typed after backmux NAME, and text for its
+standard input in stdin. The result is what the command printed, followed
+by its exit code when the code is not 0. The command stops after timeout_ms
+milliseconds: 30000 when the call does not say, at most 600000.
+
+attach, shell, manager, and top need a terminal, so they are not tools.
+
+See backmux help for an agent's tasks.
