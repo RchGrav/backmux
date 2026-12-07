@@ -20,7 +20,9 @@ Change settings on a running or ended process.
                      rebuilds it (exports, a virtualenv); not --env-file
   multi=on|off         on: each Record Manager launch starts a new process
                      from the launch recipe, with a new Backmux ID and
-                     name; off (the default) starts this process again
+                     the name NAME-2, NAME-3, and so on; a layout load
+                     does the same when another zone shows the process;
+                     off (the default) starts this process again
 
 working, program, args, and source affect the next launch through recall.
 They do not change the running program. The Backmux ID remains

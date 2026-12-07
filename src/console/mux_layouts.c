@@ -3,20 +3,26 @@
  * zone one autoloads into); and the requests from backmux layout and
  * backmux swap.
  *
- * The file, format 4:
- *   # Backmux layout 4
+ * The file, format 5:
+ *   # Backmux layout 5
  *   view X Y          the view's top-left place in the zone (0-4 each)
  *   wide 1 5          the windows set to H (1-9 in the zone)
- *   pane 1A NAME [ID] a pane: window, quad, its name, and its process's
- *                     ID when the process is saved
+ *   pane 1A NAME ID   a pane: window, quad, its name, and its process's ID
+ *   record ID JSON    an unsaved process's whole record, its launch recipe
+ *                     and ID, on one line (store/layout_records.c); a saved
+ *                     process's record stays in the store, so the pane
+ *                     line alone names it
+ *   pane 1A NAME      a pane with no ID: the process of that name, else a
+ *                     new shell of that name
  *   from 1A MACHINE NAME [ID]
  *                     the pane showed a linked machine's process when it
  *                     was saved: its name there, and its ID there when it
  *                     is saved there (section 8, rule 12)
- * Why names: a pane of an unsaved process is a labeled terminal, and a
- * layout never starts a second copy of a process (mux_layout_member.c).
- * A linked machine's layouts come in its list (link_lists.h), and a load
- * of one takes its running terminals. */
+ * Why IDs: a load takes the running process of each ID and never starts a
+ * second copy of it (mux_layout_member.c); an unsaved process whose record
+ * is gone starts again under its ID from the layout's record line. A
+ * linked machine's layouts come in its list (link_lists.h), and a load of
+ * one takes its running terminals. */
 #include "mux.h"
 #include "link_lists.h"
 
@@ -92,9 +98,12 @@ static void write_pane(FILE *file, const struct mux *m, const struct pane *p, in
                 s.saved ? " " : "", s.saved ? p->id : "");
         return;
     }
-    bool profile = p->id[0] && backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) == 0;
-    fprintf(file, "pane %s %s%s%s\n", place + 1, p->name, profile && r.saved ? " " : "", profile && r.saved ? r.id : "");
-    if (profile) backmux_free_run_record(&r);
+    bool record = p->id[0] && backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) == 0;
+    fprintf(file, "pane %s %s%s%s\n", place + 1, p->name, record ? " " : "", record ? r.id : "");
+    char *json = record && !r.saved ? backmux_record_json_line(m->store->record_dir, r.id) : NULL;
+    if (json) fprintf(file, "record %s %s\n", r.id, json);
+    free(json);
+    if (record) backmux_free_run_record(&r);
 }
 
 /* Save the zone in view as NAME. A view (sort, spread, pack) is saved as it
@@ -120,7 +129,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
         *why = "could not prepare the layout";
         return false;
     }
-    fprintf(file, "# Backmux layout 4\nview %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE);
+    fprintf(file, "# Backmux layout 5\nview %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE);
     const char *lead = "wide";
     for (int w = 0; w < MUX_MAX_WINDOWS; w++)
         if (m->wide[z * 9 + w] && mux_window_residents(g, z * 9 + w)) {
@@ -162,7 +171,7 @@ struct layout_file {
 static bool read_layout(char *text, struct layout_file *f) {
     memset(f, 0, sizeof(*f));
     char *line = strsep(&text, "\n");
-    if (!line || strcmp(line, "# Backmux layout 4") != 0) return false;
+    if (!line || strcmp(line, "# Backmux layout 5") != 0) return false;
     while ((line = strsep(&text, "\n")) != NULL) {
         char place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2] = "";
         if (sscanf(line, "view %d %d", &f->vx, &f->vy) == 2) continue;
@@ -236,7 +245,8 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         if (!f.listed[r]) continue;
         const char *problem = NULL;
         int how = LAY_NEW;
-        struct pane *p = others + got < MUX_MAX_PANES ? mux_layout_member(m, machine, &f.pane[r], cwd, &how, &problem) : NULL;
+        struct pane *p = others + got < MUX_MAX_PANES ? mux_layout_member(m, machine, name, z, &f.pane[r], cwd, &how, &problem)
+                                                      : NULL;
         if (!p && !problem) problem = "more than 96 panes";
         for (int k = 0; k < 36 && p; k++)
             if (placed[k] == p) p = NULL, problem = "listed twice";

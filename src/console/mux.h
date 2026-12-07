@@ -445,11 +445,11 @@ bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, 
  * ID, else by its name; on machine (NULL: here) its running terminal. */
 struct mux_lay_pane {
     char name[ALIAS_MAX_LEN + 1];
-    char id[ID_STR_LEN]; /* "" when the process is not saved */
+    char id[ID_STR_LEN]; /* "" for a pane by name (mux_layouts.c) */
 };
 enum { LAY_TAKEN, LAY_ATTACHED, LAY_STARTED, LAY_NEW };
-struct pane *mux_layout_member(struct mux *m, const char *machine, const struct mux_lay_pane *lp, const char *cwd,
-                               int *how, const char **why);
+struct pane *mux_layout_member(struct mux *m, const char *machine, const char *layout, int z, const struct mux_lay_pane *lp,
+                               const char *cwd, int *how, const char **why);
 /* mux_chat.c */
 bool mux_write_small(const char *path, const char *text, size_t len); /* false: not written */
 size_t mux_read_small(const char *path, char *out, size_t cap);

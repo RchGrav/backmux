@@ -117,13 +117,17 @@ static void read_launch_details(const char *j, struct backmux_run_record *r) {
 }
 
 int backmux_load_record(const char *path, struct backmux_run_record *r) {
-    memset(r, 0, sizeof(*r));
     char *j = NULL;
+    memset(r, 0, sizeof(*r));
     if (backmux_read_owned_file_no_symlink(path, &j) != 0) return -1;
-    if (read_fields(j, r) != 0) {
-        free(j);
-        return -1;
-    }
+    int rc = backmux_parse_record_json(j, r);
+    free(j);
+    return rc;
+}
+
+int backmux_parse_record_json(const char *j, struct backmux_run_record *r) {
+    memset(r, 0, sizeof(*r));
+    if (read_fields(j, r) != 0) return -1;
     /* Reader-side defaults and shims for the table's RF_WRONLY fields. */
     if (!r->run_id[0]) snprintf(r->run_id, sizeof(r->run_id), "%s", r->id);
     if (r->created_unix_ns == 0) r->created_unix_ns = r->start_unix_ns;
@@ -156,7 +160,6 @@ int backmux_load_record(const char *path, struct backmux_run_record *r) {
             backmux_format_argv_human(r->cmdline, sizeof(r->cmdline), r->recipe.argc, r->recipe.argv) != 0)
             snprintf(r->cmdline, sizeof(r->cmdline), "?");
     }
-    free(j);
     return 0;
 }
 

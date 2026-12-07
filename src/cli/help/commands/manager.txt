@@ -47,7 +47,8 @@ pane and opens a running process without a terminal in a pane; r launches
 the process and attaches its terminal, and Enter on an ended process does
 the same. A launch starts in the active pane's current directory, unless the
 record's working setting names a directory. With multi=on, each launch
-starts a new process from the launch recipe, with a new Backmux ID and name.
+starts a new process from the launch recipe, with a new Backmux ID and the
+record's name with the next free number: NAME-2, NAME-3, and so on.
 With multi off, a launch starts the process again under its own Backmux ID.
 A comma on any session opens the latest run paused. In backmux manager,
 Enter always opens the latest run. Use [ or ] to switch runs. Press x to

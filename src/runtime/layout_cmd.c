@@ -62,18 +62,65 @@ static void list_layouts(const char *dir, const char *home) {
     if (d) closedir(d);
 }
 
-/* backmux layout _shell ID (from a workspace loading a layout): an unsaved
- * terminal that ended starts again as its shell, with nothing typed into
- * it. Any other program starts again only as a saved process. */
-static int start_shell(const struct backmux_invocation *inv, const struct backmux_store *store, const char *id) {
+/* The record of process ID again, from the copy that layout NAME holds
+ * ("record ID JSON", store/layout_records.c), written to the store with
+ * its run marked lost: how that run ended is not known. 0 with the record
+ * in r and its file in path; 1 when another process has its name. */
+static int restore_record(const struct backmux_store *store, const char *dir, const char *name, const char *id,
+                          struct backmux_run_record *r, char *path, size_t n) {
+    char file[BACKMUX_PATH_MAX], *text = NULL, *save = NULL, want[ID_STR_LEN + 9];
+    int rc = -1;
+    snprintf(want, sizeof(want), "record %s ", id);
+    if (!backmux_valid_alias(name) || backmux_checked_snprintf(file, sizeof(file), "%s/%s", dir, name) != 0 ||
+        backmux_read_owned_file_capped(file, MAX_LAYOUT_BYTES, &text, NULL) != 0)
+        return -1;
+    for (char *line = strtok_r(text, "\n", &save); line && rc != 0; line = strtok_r(NULL, "\n", &save)) {
+        if (strncmp(line, want, strlen(want)) || backmux_parse_record_json(line + strlen(want), r) != 0) continue;
+        if (strcmp(r->id, id) != 0 || !backmux_valid_record(r)) {
+            backmux_free_run_record(r);
+            continue;
+        }
+        rc = 0;
+    }
+    free(text);
+    if (rc != 0) return -1;
+    if (r->has_name && backmux_run_name_exists(store, r->name, r->id)) {
+        fprintf(stderr, "backmux: error: the name %s is taken by another process\n", r->name);
+        backmux_free_run_record(r);
+        return 1;
+    }
+    r->has_state = true;
+    snprintf(r->state, sizeof(r->state), "lost");
+    int lock = backmux_store_lock(store->record_dir);
+    rc = backmux_write_record_atomic(store->record_dir, r, r->recipe.argc, r->recipe.argv, path, n);
+    backmux_store_unlock(lock);
+    if (rc != 0) backmux_free_run_record(r);
+    return rc;
+}
+
+/* backmux layout _start ID [LAYOUT] (from a workspace loading a layout): an
+ * unsaved process of the layout starts again under its ID. A shell starts
+ * again as its shell, with nothing typed into it. With no record of it
+ * (purge removed it), the record comes back first from LAYOUT's copy. */
+static int start_again(const struct backmux_invocation *inv, const struct backmux_store *store, const char *home,
+                       const char *dir, const char *id, const char *layout) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
-    if (!backmux_valid_id(id) || backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0)
-        return backmux_report_not_found(id);
-    int rc = BACKMUX_EXIT_USAGE;
-    if (!r.recipe.mode_tty || !backmux_argv_is_hosting_shell(r.recipe.argc, r.recipe.argv))
-        fprintf(stderr, "backmux: error: %s is not a shell\n", id);
-    else rc = backmux_start_retained_shell(inv, store, &r);
+    bool restored = false;
+    if (!backmux_valid_id(id)) return backmux_report_not_found(id);
+    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
+        int rc = layout ? restore_record(store, dir, layout, id, &r, path, sizeof(path)) : -1;
+        if (rc != 0) {
+            if (rc < 0) fprintf(stderr, "backmux: error: no record of %s, and layout %s holds none\n", id,
+                                layout ? layout : "-");
+            return rc < 0 ? BACKMUX_EXIT_NO_TARGET : 1;
+        }
+        restored = true;
+    }
+    int rc = r.recipe.mode_tty && backmux_argv_is_hosting_shell(r.recipe.argc, r.recipe.argv)
+                 ? backmux_start_retained_shell(inv, store, &r)
+                 : backmux_start_retained_home(inv, store, &r, home, false);
+    if (rc != 0 && restored) (void)unlink(path); /* as it was: no record */
     backmux_free_run_record(&r);
     return rc;
 }
@@ -113,7 +160,8 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
         return BACKMUX_EXIT_USAGE;
     }
     const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
-    if (argc == 2 && !strcmp(verb, "_shell")) return start_shell(inv, user_store, name);
+    if ((argc == 2 || argc == 3) && !strcmp(verb, "_start"))
+        return start_again(inv, user_store, home, dir, name, argc == 3 ? argv[2] : NULL);
     if (!strcmp(verb, "autoload")) return autoload(home, dir, argc, argv);
     if (!strcmp(verb, "list") && !name) {
         list_layouts(dir, home);
