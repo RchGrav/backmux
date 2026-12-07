@@ -31,13 +31,14 @@ link_setup() {
 }
 
 # The link and the processes there end with the test: the harness ends
-# only the processes of the store here.
+# only the processes of the store here. Every process there, by ID: a
+# workspace's own shell (backmux shell --name tsh) is a process of its own
+# and runs on when its workspace ends.
 link_cleanup() {
+  local id
   link_there remote unlink here >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" remote unlink there >/dev/null 2>&1 || true
-  link_there kill farsh >/dev/null 2>&1 || true
-  link_there kill tws >/dev/null 2>&1 || true
-  link_there kill tmgr >/dev/null 2>&1 || true
+  for id in $(link_there ps -q 2>/dev/null); do link_there kill "$id" >/dev/null 2>&1 || true; done
 }
 
 link_attach_steps() {

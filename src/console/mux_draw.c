@@ -169,32 +169,6 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     int nl = mux_text_cols(shown), bw = nl + 4;
     if (editing && bw < 14) bw = 14; /* room to type */
     if (bw > w - 2) bw = w - 2;
-    int bx = col + (w - bw) / 2;
-    p->box_col = bx;
-    p->box_w = bw;
-    const struct comp_style *nst = asking    ? &ST_NOTE
-                                   : editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT)
-                                   : focus   ? &ST_NB_NAME_F
-                                             : &ST_NB_NAME;
-    comp_put(m->comp, row, bx, 0x2524, line); /* ┤ */
-    comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
-    /* typing: a text field, its cursor allowed the cell before ├ */
-    if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
-    else if (other) {
-        int used = mux_put(m, row, bx + 2, bw - 4, p->name, nst);
-        struct comp_style ms = mux_links_style(p->machine);
-        mux_put(m, row, bx + 2 + used, bw - 4 - used, shown + strlen(p->name), &ms);
-    } else mux_put(m, row, bx + 2, bw - 4, shown, nst);
-    comp_put(m->comp, row, bx + bw - 1, 0x251c, line); /* ├ */
-    /* left: its window's [|] (V) or [-] (H) when Info is on, it is the
-     * window's first pane on screen, and a click on it changes the screen
-     * (mux_window_hv_matters), then its label
-     * ("w1", or "w1A" in a window with more than one pane - the same in every
-     * view, the label swap and every command take), then what is true of it
-     * now, then a notice. The [|] or [-] gives way to a notice that would
-     * not fit beside it, for the seconds the notice shows: a notice cut
-     * short says nothing. */
-    int lx = col + 1, lend = bx - 1;
     char at[BACKMUX_LABEL_MAX], chip[BACKMUX_LABEL_MAX + 2], flags[4][40];
     int nf = 0;
     mux_position_label(m, p, at);
@@ -211,6 +185,43 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     bool notice = focus && m->now < m->notice_until;
     int need = mux_text_cols(chip) + 1 + (notice ? mux_text_cols(m->notice) + 2 : 0);
     for (int i = 0; i < nf; i++) need += mux_text_cols(flags[i]) + 1;
+    int bx = col + (w - bw) / 2;
+    /* A notice that does not fit left of the box moves the box right for
+     * the seconds it shows, as far as the box and the x still fit; in a
+     * pane narrower still, the box and the right end give way to it, and
+     * then the label. Not while the box asks or is typed in. */
+    if (notice && col + 2 + need > bx) {
+        int most = col + w - 6 - bw;
+        if (most > bx) bx = col + 2 + need < most ? col + 2 + need : most;
+    }
+    bool give_way = notice && !asking && !editing && col + 2 + need > bx;
+    p->box_col = bx;
+    p->box_w = give_way ? 0 : bw; /* 0: nothing there to click */
+    const struct comp_style *nst = asking    ? &ST_NOTE
+                                   : editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT)
+                                   : focus   ? &ST_NB_NAME_F
+                                             : &ST_NB_NAME;
+    if (!give_way) {
+        comp_put(m->comp, row, bx, 0x2524, line); /* ┤ */
+        comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
+        /* typing: a text field, its cursor allowed the cell before ├ */
+        if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
+        else if (other) {
+            int used = mux_put(m, row, bx + 2, bw - 4, p->name, nst);
+            struct comp_style ms = mux_links_style(p->machine);
+            mux_put(m, row, bx + 2 + used, bw - 4 - used, shown + strlen(p->name), &ms);
+        } else mux_put(m, row, bx + 2, bw - 4, shown, nst);
+        comp_put(m->comp, row, bx + bw - 1, 0x251c, line); /* ├ */
+    }
+    /* left: its window's [|] (V) or [-] (H) when Info is on, it is the
+     * window's first pane on screen, and a click on it changes the screen
+     * (mux_window_hv_matters), then its label
+     * ("w1", or "w1A" in a window with more than one pane - the same in every
+     * view, the label swap and every command take), then what is true of it
+     * now, then a notice. The [|] or [-] gives way to a notice that would
+     * not fit beside it, for the seconds the notice shows: a notice cut
+     * short says nothing. */
+    int lx = col + 1, lend = give_way ? col + w - 1 : bx - 1;
     p->mark_col = -1;
     int win = mux_slot_window(mux_shown_slot(m, p));
     if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p) && mux_window_hv_matters(m, win) && !(notice && lx + 6 + need > lend)) {
@@ -219,7 +230,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         lx += mux_put(m, row, lx, lend - lx, wide ? " [-] " : " [|] ", &ST_NB_LETTER);
         lx++; /* a piece of the line between: the control is not part of the label */
     }
-    if (lx + 4 < lend) {
+    if (lx + 4 < lend && !(give_way && lx + need > lend)) {
         lx += mux_put(m, row, lx, lend - lx, chip, &ST_NB_LETTER);
         lx++;
     }
@@ -236,10 +247,11 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         if (nw > room) lx += mux_put(m, row, lx, 1, "\xe2\x80\xa6", &ST_NOTE); /* cut, and shown to be */
         mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
     }
+    p->close_col = -1;
+    if (give_way) return;
     /* right end: an x that ends its process (mux_end.c), when it has one;
      * then what it runs, its CPU and memory - the least needed go first */
     int rstart = bx + bw + 1, rend = col + w - 1;
-    p->close_col = -1;
     if (p->id[0] && rend - 3 > rstart) {
         p->close_col = rend - 2;
         mux_put(m, row, rend - 3, 3, " \u00d7 ", asking ? &ST_NOTE : &ST_NB_STAT);

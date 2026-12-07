@@ -148,7 +148,7 @@ test_bus_every_zone_in_use() {
   start_term term2 fz2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
   p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'every zone' --timeout 5000 >/dev/null || { echo "the second workspace did not say that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match "every zone is in use: this workspace's map is its own" --timeout 5000 >/dev/null || { echo "the second workspace did not say, whole, that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:fz2 11B:"* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p2")" == "11A:fz2 11B:"* ]] || { echo "the second workspace's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
   [ "$(mux_map_of "$p1")" = "$full" ] || { echo "the first workspace's map changed: $(mux_map_of "$p1")" >&2; return 1; }

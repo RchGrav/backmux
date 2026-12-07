@@ -200,21 +200,26 @@ test_remote_reconnect_after_lost_relay() {
   wait_status lost 'Exited (129)' || return 1
 }
 
+# A number for a sleep there that only this run of the suite uses: other
+# suites on this machine run the same commands, and pgrep sees them all.
+sleep_mark() { echo "$1$$"; }
+
 # end and kill reach the process there, and the record shows the exit status
 # the machine reports.
 test_remote_end_and_kill() {
-  local folder
+  local folder mark
+  mark=$(sleep_mark 7301)
   "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --host here --name hup -- sh -c 'trap "exit 42" HUP; echo READY; while :; do sleep 0.1; done' >/dev/null || return 1
   wait_screen hup READY || return 1
   "$BACKMUX_TEST_BIN" end hup >/dev/null || return 1
   wait_status hup 'Exited (42)' || return 1
-  "$BACKMUX_TEST_BIN" -dt --host here --name hard -- sh -c 'trap "" HUP TERM; echo READY; exec sleep 7301' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host here --name hard -- sh -c "trap '' HUP TERM; echo READY; exec sleep $mark" >/dev/null || return 1
   wait_screen hard READY || return 1
   folder=$(remote_folder hard)
   "$BACKMUX_TEST_BIN" kill hard >/dev/null || return 1
   wait_status hard 'Exited (137)' || return 1
-  ! pgrep -f 'sleep 7301' >/dev/null || { echo "the process there runs on" >&2; return 1; }
+  ! pgrep -f "sleep $mark\$" >/dev/null || { echo "the process there runs on" >&2; return 1; }
   for _ in $(seq 1 50); do [ -e "$folder" ] || break; sleep 0.1; done
   [ ! -e "$folder" ] || { echo "the folder on the machine was kept" >&2; return 1; }
   if "$BACKMUX_TEST_BIN" kill --print hard 2>/dev/null; then echo "kill --print printed a command" >&2; return 1; fi
@@ -225,9 +230,10 @@ test_remote_end_and_kill() {
 # shows the status it reports. Asked again, kill stops waiting: Lost, and a
 # later start reconnects to the process.
 test_remote_kill_while_unreachable() {
-  local down="$TEST_ROOT/down"
+  local down="$TEST_ROOT/down" far gone
+  far=$(sleep_mark 7302) gone=$(sleep_mark 7303)
   "$BACKMUX_TEST_BIN" remote add flaky -- sh -c "[ ! -e '$down' ] || exit 255; exec sh -c \"\$0\"" >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" -dt --host flaky --name far -- sh -c 'echo READY; exec sleep 7302' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host flaky --name far -- sh -c "echo READY; exec sleep $far" >/dev/null || return 1
   wait_screen far READY || return 1
   touch "$down" && kill -9 "$(transport_of far)"
   if "$BACKMUX_TEST_BIN" kill far 2>"$TEST_ROOT/err"; then echo "kill reported success with the machine down" >&2; return 1; fi
@@ -235,19 +241,20 @@ test_remote_kill_while_unreachable() {
   wait_status far Up || return 1
   rm -f "$down"
   wait_status_long far 'Exited (137)' 250 || return 1
-  ! pgrep -f 'sleep 7302' >/dev/null || { echo "the process there runs on" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" -dt --host flaky --name gone -- sh -c 'echo READY; exec sleep 7303' >/dev/null || return 1
+  ! pgrep -f "sleep $far\$" >/dev/null || { echo "the process there runs on" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" -dt --host flaky --name gone -- sh -c "echo READY; exec sleep $gone" >/dev/null || return 1
   wait_screen gone READY || return 1
   touch "$down" && kill -9 "$(transport_of gone)"
   if "$BACKMUX_TEST_BIN" kill gone 2>/dev/null; then echo "kill reported success with the machine down" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" kill gone >/dev/null || return 1
   wait_status gone Lost || return 1
-  pgrep -f 'sleep 7303' >/dev/null || { echo "the process there ended unasked" >&2; return 1; }
+  pgrep -f "sleep $gone\$" >/dev/null || { echo "the process there ended unasked" >&2; return 1; }
   rm -f "$down"
   "$BACKMUX_TEST_BIN" start gone >/dev/null || return 1
   wait_screen gone 'reconnected to the process on flaky' || return 1
   "$BACKMUX_TEST_BIN" kill gone >/dev/null || return 1
   wait_status gone 'Exited (137)' || return 1
+  ! pgrep -f "sleep $gone\$" >/dev/null || { echo "the process there runs on after start and kill" >&2; return 1; }
 }
 
 # restart ends the process there and starts the command again; after the
