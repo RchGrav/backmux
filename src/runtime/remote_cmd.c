@@ -22,8 +22,10 @@ static const char usage[] =
     "usage: backmux remote add <name> -- <command>...\n"
     "       backmux remote ls\n"
     "       backmux remote rm <name>\n"
+    "       backmux remote check <name>\n"
     "       backmux remote link <name>\n"
-    "       backmux remote unlink <name>\n";
+    "       backmux remote unlink <name>\n"
+    "       backmux remote color <name> [<color>]\n";
 
 #define LINK_WAIT_MS 15000
 
@@ -124,6 +126,65 @@ static int unlink_machine(const struct backmux_store *store, const char *home, c
     return 0;
 }
 
+/* What the system was found to be, as ls shows it. */
+static void system_text(const struct remote_system *sys, char *out, size_t n) {
+    if (sys->kind == REMOTE_KIND_SSH) snprintf(out, n, "plain ssh");
+    else snprintf(out, n, "%s %s%s", sys->os, sys->arch, sys->kind == REMOTE_KIND_INSTALLED ? ", installed" : "");
+}
+
+/* backmux remote check NAME: asks the machine now what it is. */
+static int check_machine(const char *home, const char *name) {
+    struct backmux_remote m;
+    char **words = NULL, why[300] = "", text[64];
+    int nw = 0;
+    struct remote_system sys;
+    if (backmux_remote_find(home, name, &m) != 0) {
+        fprintf(stderr, "backmux: error: no remote machine is named %s\n", name);
+        return 6;
+    }
+    if (backmux_split_words(m.command, &words, &nw) != 0 || !nw) {
+        fprintf(stderr, "backmux: error: cannot read the command of %s\n", name);
+        return 1;
+    }
+    remote_forget(home, name);
+    int found = remote_identify(home, &m, words, &sys, why, sizeof(why));
+    backmux_free_argv_alloc(words, nw);
+    if (found != 0) {
+        fprintf(stderr, "backmux: error: cannot reach %s: %s\n", name, why);
+        return 1;
+    }
+    system_text(&sys, text, sizeof(text));
+    printf("%s: %s\n", name, text);
+    return 0;
+}
+
+/* backmux remote color NAME [COLOR]: a machine here, or one that links
+ * this one (<store>/links/NAME.from). */
+static int color_machine(const struct backmux_store *store, const char *home, const char *name, const char *word) {
+    struct backmux_remote m;
+    char from[BACKMUX_PATH_MAX];
+    bool known = backmux_remote_find(home, name, &m) == 0;
+    if (!known && !(linked_path(store, name, ".from", from, sizeof(from)) == 0 && backmux_path_exists(from))) {
+        fprintf(stderr, "backmux: error: no remote machine is named %s, and no machine of that name links this one\n", name);
+        return 6;
+    }
+    if (!word) {
+        int set = backmux_remote_color_get(home, name);
+        printf("%s\n", backmux_remote_color_name(set >= 0 ? set : known ? m.color : 0));
+        return 0;
+    }
+    int color = backmux_remote_color_parse(word);
+    if (color < 0) {
+        fprintf(stderr, "backmux: error: %s is not a color: use blue, orange, purple, teal, red, green, pink, or brown\n", word);
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (backmux_remote_color_put(home, name, color) != 0) {
+        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
+        return 1;
+    }
+    return 0;
+}
+
 static int list(const struct backmux_store *store, const char *home) {
     struct backmux_remote machines[BACKMUX_REMOTE_MAX];
     int n = backmux_remotes_read(home, machines, BACKMUX_REMOTE_MAX);
@@ -144,8 +205,7 @@ static int list(const struct backmux_store *store, const char *home) {
     for (int i = 0; i < n; i++) {
         struct remote_system sys;
         if (remote_remembered(home, &machines[i], &sys) != 0) snprintf(systems[i], sizeof(systems[i]), "not checked");
-        else if (sys.kind == REMOTE_KIND_SSH) snprintf(systems[i], sizeof(systems[i]), "plain ssh");
-        else snprintf(systems[i], sizeof(systems[i]), "%s %s%s", sys.os, sys.arch, sys.kind == REMOTE_KIND_INSTALLED ? ", installed" : "");
+        else system_text(&sys, systems[i], sizeof(systems[i]));
         if (machines[i].linked) { /* and how its link stands */
             char status[400];
             link_status(store, machines[i].name, status, sizeof(status));
@@ -179,6 +239,8 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     }
     if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(store, home);
     if (argc == 2 && !strcmp(argv[0], "link")) return link_machine(store, home, argv[1]);
+    if (argc == 2 && !strcmp(argv[0], "check")) return check_machine(home, argv[1]);
+    if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color")) return color_machine(store, home, argv[1], argc == 3 ? argv[2] : NULL);
     if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
     if (argc == 2 && !strcmp(argv[0], "_link")) return linked_run(store, home, argv[1]);
     if (argc == 4 && !strcmp(argv[0], "_console")) return linked_console_exec(store, home, argv[1], argv[2], argv[3]);

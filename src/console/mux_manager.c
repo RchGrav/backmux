@@ -80,7 +80,7 @@ static bool shown(const struct mux_manager *manager, const struct backmux_sessio
 static uint64_t purge_frees(const struct backmux_session_item *items, const int *kinds, size_t count) {
     uint64_t bytes = 0;
     for (size_t i = 0; i < count; i++) {
-        if (kinds[i] == PK_TTY || kinds[i] == PK_SCROLL || kinds[i] == MUX_MANAGER_LAYOUT) continue;
+        if (kinds[i] == PK_TTY || kinds[i] == PK_SCROLL || kinds[i] <= MUX_MANAGER_LAYOUT) continue;
         if (items[i].log && !items[i].log_protected) bytes += items[i].log_bytes;
         if (items[i].recording && !items[i].recording_protected) bytes += items[i].recording_bytes;
     }
@@ -109,10 +109,13 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     struct backmux_session_item *items;
     size_t count;
     char current[ID_STR_LEN] = "", layout[ALIAS_MAX_LEN + 1] = "";
+    int named = 0; /* a layout's or a machine's row, selected by its name */
     if (!selected && manager->selected < manager->count) {
         snprintf(current, sizeof(current), "%s", manager->items[manager->selected].id);
-        if (manager->kinds[manager->selected] == MUX_MANAGER_LAYOUT)
+        if (manager->kinds[manager->selected] <= MUX_MANAGER_LAYOUT) {
+            named = manager->kinds[manager->selected];
             snprintf(layout, sizeof(layout), "%s", manager->items[manager->selected].name);
+        }
         selected = current;
     }
     if (backmux_session_list(m->store, &items, &count) != 0) {
@@ -154,8 +157,11 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     }
     size_t records = count;
     mux_manager_add_layouts(m, &items, &kinds, &count); /* layouts after the records, with no command */
+    mux_manager_add_remotes(m, &items, &kinds, &count); /* then the machines, with theirs */
     char (*command)[MANAGER_COMMAND_MAX] = calloc(count ? count : 1, sizeof(*command));
     for (size_t i = 0; command && i < records; i++) memcpy(command[i], list[i].command, sizeof(command[i]));
+    for (size_t i = records; command && i < count; i++)
+        if (kinds[i] == MUX_MANAGER_REMOTE) mux_manager_remote_command(items[i].name, command[i], sizeof(command[i]));
     free(list);
     manager->purge_frees = purge_frees(items, kinds, count);
     size_t kept = 0;
@@ -182,7 +188,7 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     count = kept;
     bool found = false;
     for (size_t i = 0; i < count && !found; i++) {
-        found = layout[0] ? kinds[i] == MUX_MANAGER_LAYOUT && !strcmp(items[i].name, layout)
+        found = layout[0] ? kinds[i] == named && !strcmp(items[i].name, layout)
                           : selected && *selected && !strcmp(items[i].id, selected);
         if (found) manager->selected = i;
     }

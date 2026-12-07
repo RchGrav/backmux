@@ -181,6 +181,16 @@ Step 3 (linking machines) is partly built:
   and chat merges them with its own log by time
   (`src/console/mux_chat.c`). A process there is `name@machine` in them,
   and a process here named there with this machine's name is plain.
+- The Remotes tab and colors (section 11, rules 5 and 6): the Record
+  Manager's fifth tab lists the remote machines, then the machines that
+  link this one (`src/console/mux_manager_remotes.c`). Enter lists the
+  machine's processes on Running; `n` adds a machine, `l` links or unlinks
+  it, `c` checks it (`backmux remote check`), `o` sets its next color, and
+  `d`, pressed twice, removes it. Linking and checking run apart from the
+  workspace, and the details line shows what they printed
+  (`<store>/links/NAME.said`). A color is one of eight
+  (`backmux remote color NAME [COLOR]`), kept as `color.NAME` in the
+  settings; until one is set, the machine's place in the list picks it.
 - This machine's name on the other machine (section 11, rule 3): its short
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
@@ -200,8 +210,8 @@ Where step 3 differs from the rules, to be settled:
 - The attach waits up to 150 ms for a refusal and takes the place before
   the stream is up (section 9, rule 4).
 - Playing another machine's recordings is not built (section 8, rule 7;
-  section 10). The color cannot be changed, and there is no Remotes tab
-  (section 11, rules 5 and 6).
+  section 10). A machine that links this one cannot be renamed here
+  (section 11, rule 3).
 - A held message that the machine refuses when the link is up again (no
   such process, for example) is dropped. A sender outside any process gets
   a note in its inbox. A message is held for at most an hour.
@@ -210,8 +220,8 @@ Where step 3 differs from the rules, to be settled:
   64 KiB. The draft does not move with chat to another workspace
   (section 12, rule 6).
 
-Still to build in step 3: recordings across machines, the Remotes tab,
-the draft that moves with chat, and the other machine's layouts
+Still to build in step 3: recordings across machines, renaming a machine
+that links this one, the draft that moves with chat, and the other machine's layouts
 (section 8, rules 11 and 12).
 
 ## 1. Purpose

@@ -6,12 +6,13 @@
 # Why a file of its own: the 500-line rule (AGENTS.md).
 
 # Opens the Record Manager on terminal $1, filtered to the layout $3 (work
-# when not given), on the Layouts tab (Shift-Tab from Running), and waits
+# when not given), on the Layouts tab (Shift-Tab twice from Running, past
+# Remotes), and waits
 # for the text $2. With $4 set it stays open; otherwise it closes.
 layout_row_shows() {
   "$BACKMUX_TEST_BIN" send "$1" -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait "$1" --match 'Record Manager' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send "$1" "/${3:-work}" -k Enter -k S-Tab || return 1
+  "$BACKMUX_TEST_BIN" send "$1" "/${3:-work}" -k Enter -k S-Tab -k S-Tab || return 1
   "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
   [ -z "${4:-}" ] || return 0
   # one Esc clears the filter and the next closes; sent together they would

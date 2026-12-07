@@ -89,6 +89,7 @@ enum floater { FL_NONE, FL_JUMP, FL_MANAGER };
  * or ended (it can be started again). */
 enum pick_cat { PK_TTY, PK_SCROLL, PK_ENDED, PK_CATS };
 #define MUX_MANAGER_LAYOUT (-2) /* a Record Manager row that is a saved layout, not a record */
+#define MUX_MANAGER_REMOTE (-3) /* a Record Manager row that is a machine (mux_manager_remotes.c) */
 
 /* The prefix forms of Alt-arrows and Ctrl-Alt-arrows, for terminals that
  * do not send those. MODE_NAV (the prefix then an arrow): arrows select the

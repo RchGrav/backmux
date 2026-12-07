@@ -35,7 +35,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 1. There is one row for each process record, one for each log or recording
    that has no process record, and one for each named layout. The rows are
-   on four tabs, and a row shows on each tab it belongs to:
+   on five tabs, and a row shows on each tab it belongs to:
    - **Running:** running terminals and running processes without a
      terminal.
    - **Ended:** ended processes, and logs and recordings that have no
@@ -44,6 +44,9 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
      shows on Running or Ended.
    - **Layouts:** named layouts. `backmux manager` has no Layouts tab,
      because it lists no layouts.
+   - **Remotes:** the remote machines, then the machines that link this
+     one (docs/linked-workspaces.md, section 11, rules 5 and 6).
+     `backmux manager` has no Remotes tab.
 
    The tab row at the top shows each tab with the number of its rows that
    the filter shows, and highlights the open tab. Where the tabs do not

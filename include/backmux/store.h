@@ -157,13 +157,25 @@ int backmux_settings_each(const char *home, const char *prefix, backmux_setting_
 struct backmux_remote {
     char name[ALIAS_MAX_LEN + 1];
     char command[BACKMUX_PATH_MAX]; /* as saved: words, quoted as a shell reads them */
-    int color;                      /* its place in the list: picks its color */
+    int color;                      /* its color, 0 to BACKMUX_REMOTE_COLORS - 1: as set, else its place in the list */
     bool linked;                    /* backmux remote link: its processes are listed here */
 };
 /* Up to BACKMUX_REMOTE_MAX machines into list; the count, or -1. */
 int backmux_remotes_read(const char *home, struct backmux_remote *list, int max);
 /* 0 with the machine, 1 when no machine has that name, -1 on error. */
 int backmux_remote_find(const char *home, const char *name, struct backmux_remote *out);
+/* The palette of machine colors (console/mux_links.c) has this many. */
+#define BACKMUX_REMOTE_COLORS 8
+/* Sets the color of machine name ("color.NAME N"), or with -1 drops it so
+ * its place picks it again; 0 or -1 (EINVAL). A machine that links this one
+ * and has no entry here keeps its color the same way. get: the color set,
+ * or -1. */
+int backmux_remote_color_put(const char *home, const char *name, int color);
+int backmux_remote_color_get(const char *home, const char *name);
+/* The colors by name: blue, orange, purple, teal, red, green, pink, brown.
+ * name: "" for none; parse: -1 for none. */
+const char *backmux_remote_color_name(int color);
+int backmux_remote_color_parse(const char *word);
 /* Marks the machine linked or not ("link.NAME on" in the settings); 0 or -1. */
 int backmux_remote_link_put(const char *home, const char *name, bool on);
 /* Saves (argc > 0) or removes (argc 0) a machine. -1 with errno: EINVAL for a

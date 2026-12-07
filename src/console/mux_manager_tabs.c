@@ -1,31 +1,35 @@
 /* console/mux_manager_tabs.c - the Record Manager's tabs: Running, Ended,
- * Saved and Layouts. Which rows each tab holds, switching tabs with Tab,
+ * Saved, Layouts and Remotes. Which rows each tab holds, switching tabs with Tab,
  * Shift-Tab or a click, and the tab row at the top of the window. Why tabs:
  * one list of every record, log, recording and layout grew too long to
  * find a row in. */
 #include "mux_manager.h"
 
-static const char *const tab_names[TAB_COUNT] = {"Running", "Ended", "Saved", "Layouts"};
+static const char *const tab_names[TAB_COUNT] = {"Running", "Ended", "Saved", "Layouts", "Remotes"};
 
 int mux_manager_tabs(const struct mux *m) {
-    return m->panel ? TAB_LAYOUTS : TAB_COUNT; /* backmux manager lists no layouts */
+    return m->panel ? TAB_LAYOUTS : TAB_COUNT; /* backmux manager lists no layouts or machines */
 }
 
 /* Running: terminals and processes without a terminal that run. Ended:
  * ended processes, and logs and recordings with no process record. Saved:
- * saved processes, running or ended. Layouts: named layouts. */
+ * saved processes, running or ended. Layouts: named layouts. Remotes: the
+ * machines. */
 bool mux_manager_in_tab(int tab, int kind, const struct backmux_session_item *item) {
     switch (tab) {
     case TAB_RUNNING: return kind == PK_TTY || kind == PK_SCROLL;
     case TAB_ENDED: return kind == PK_ENDED || kind == -1;
-    case TAB_SAVED: return kind != MUX_MANAGER_LAYOUT && (item->has_record || item->machine[0]) && item->saved;
+    case TAB_SAVED: return kind > MUX_MANAGER_LAYOUT && (item->has_record || item->machine[0]) && item->saved;
     case TAB_LAYOUTS: return kind == MUX_MANAGER_LAYOUT;
+    case TAB_REMOTES: return kind == MUX_MANAGER_REMOTE;
     default: return false;
     }
 }
 
 int mux_manager_tab_of_kind(int kind) {
-    return kind == PK_TTY || kind == PK_SCROLL ? TAB_RUNNING : kind == MUX_MANAGER_LAYOUT ? TAB_LAYOUTS : TAB_ENDED;
+    return kind == PK_TTY || kind == PK_SCROLL ? TAB_RUNNING : kind == MUX_MANAGER_LAYOUT ? TAB_LAYOUTS
+           : kind == MUX_MANAGER_REMOTE                     ? TAB_REMOTES
+                                                            : TAB_ENDED;
 }
 
 /* The rows are read again for the tab: the selected row stays selected when
@@ -93,6 +97,7 @@ const char *mux_manager_tab_empty(const struct mux *m) {
         "No ended processes, and no logs or recordings without a process record.",
         "No saved processes.",
         "No named layouts.",
+        "No remote machines. n adds one.",
     };
     if (g->filter[0]) return "No row in this tab matches the filter. Esc clears it.";
     return empty[g->tab];

@@ -30,6 +30,11 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
 /* The style of a machine's name (section 11, rule 6): white on the
  * machine's color, which its place in the list of remote machines picks. */
 struct comp_style mux_links_style(const char *machine);
+/* backmux ARGS apart from the workspace, its output kept in
+ * <store>/links/MACHINE.said; said: that output's last line, without
+ * "backmux: " ("" for none). */
+void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine);
+void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n);
 /* "name@machine" for a linked machine's process, else name. */
 void mux_links_label(const char *name, const char *machine, char *out, size_t n);
 /* The pane's process ID when its record is on this machine; NULL for no

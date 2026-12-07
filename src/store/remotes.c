@@ -6,12 +6,13 @@
 /* store/remotes.c - the remote machines a person has configured: one
  * "remote.NAME COMMAND" line each in the settings file (settings.c), so the
  * list is plain text beside the other settings and rewritten atomically. A
- * machine's place in the list picks its color in the workspace; an edit
- * keeps the place. A linked machine (backmux remote link) also has a
- * "link.NAME on" line. */
+ * machine's place in the list picks its color in the workspace, unless a
+ * "color.NAME N" line sets one; an edit keeps the place. A linked machine
+ * (backmux remote link) also has a "link.NAME on" line. */
 
 #define REMOTE_PREFIX "remote."
 #define LINK_PREFIX "link."
+#define COLOR_PREFIX "color."
 
 struct gather {
     const char *home;
@@ -29,7 +30,9 @@ static int gather_one(const char *rest, const char *value, void *ctx) {
     char key[sizeof(LINK_PREFIX) + ALIAS_MAX_LEN], on[8] = "";
     r->linked = backmux_checked_snprintf(key, sizeof(key), LINK_PREFIX "%s", rest) == 0 &&
                 backmux_settings_get(g->home, key, on, sizeof(on)) == 0 && !strcmp(on, "on");
-    r->color = g->count++;
+    int set = backmux_remote_color_get(g->home, rest);
+    r->color = set >= 0 ? set : g->count % BACKMUX_REMOTE_COLORS;
+    g->count++;
     return 0;
 }
 
@@ -57,7 +60,10 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
         errno = EINVAL;
         return -1;
     }
-    if (argc == 0) return backmux_remote_link_put(home, name, false) != 0 ? -1 : backmux_settings_put(home, key, NULL);
+    if (argc == 0)
+        return backmux_remote_link_put(home, name, false) != 0 || backmux_remote_color_put(home, name, -1) != 0
+                   ? -1
+                   : backmux_settings_put(home, key, NULL);
     struct backmux_remote found;
     int have = backmux_remote_find(home, name, &found);
     if (have < 0) return -1;
@@ -77,4 +83,36 @@ int backmux_remote_link_put(const char *home, const char *name, bool on) {
         return -1;
     }
     return backmux_settings_put(home, key, on ? "on" : NULL);
+}
+
+int backmux_remote_color_put(const char *home, const char *name, int color) {
+    char key[sizeof(COLOR_PREFIX) + ALIAS_MAX_LEN], value[4];
+    if (!backmux_valid_alias(name) || color < -1 || color >= BACKMUX_REMOTE_COLORS ||
+        backmux_checked_snprintf(key, sizeof(key), COLOR_PREFIX "%s", name) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    snprintf(value, sizeof(value), "%d", color);
+    return backmux_settings_put(home, key, color < 0 ? NULL : value);
+}
+
+int backmux_remote_color_get(const char *home, const char *name) {
+    char key[sizeof(COLOR_PREFIX) + ALIAS_MAX_LEN], color[8] = "";
+    if (!backmux_valid_alias(name) || backmux_checked_snprintf(key, sizeof(key), COLOR_PREFIX "%s", name) != 0 ||
+        backmux_settings_get(home, key, color, sizeof(color)) != 0)
+        return -1;
+    return color[0] >= '0' && color[0] < '0' + BACKMUX_REMOTE_COLORS && !color[1] ? color[0] - '0' : -1;
+}
+
+static const char *const color_names[BACKMUX_REMOTE_COLORS] = {"blue", "orange", "purple", "teal",
+                                                                "red",  "green",  "pink",   "brown"};
+
+const char *backmux_remote_color_name(int color) {
+    return color >= 0 && color < BACKMUX_REMOTE_COLORS ? color_names[color] : "";
+}
+
+int backmux_remote_color_parse(const char *word) {
+    for (int i = 0; i < BACKMUX_REMOTE_COLORS; i++)
+        if (!strcmp(word, color_names[i])) return i;
+    return -1;
 }

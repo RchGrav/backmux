@@ -86,9 +86,11 @@ test_manager_tabs() {
   "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
   "$BACKMUX_TEST_BIN" wait tabterm --match 'No named layouts.' --timeout 5000 >/dev/null || { echo "Tab did not open Layouts" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match 'No remote machines. n adds one.' --timeout 5000 >/dev/null || { echo "Tab did not open Remotes" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
   "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabrun ' --timeout 5000 >/dev/null || { echo "Tab did not wrap around to Running" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send tabterm -k S-Tab || return 1
-  "$BACKMUX_TEST_BIN" wait tabterm --match 'No named layouts.' --timeout 5000 >/dev/null || { echo "Shift-Tab did not wrap around to Layouts" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait tabterm --match 'No remote machines. n adds one.' --timeout 5000 >/dev/null || { echo "Shift-Tab did not wrap around to Remotes" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
   read -r c r < <(screen_pos tabterm ' Ended ') || { "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send tabterm --mouse "click,$((c + 2)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabgone ' --timeout 5000 >/dev/null || { echo "a click on Ended did not open it" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
@@ -115,6 +117,6 @@ test_manager_prefix_leaves() {
 
 register_manager_grid_tests() {
   run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
-  run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
+  run_test "the Record Manager's tabs: Running, Ended, Saved, Layouts and Remotes; Tab, Shift-Tab and a click switch them" test_manager_tabs
   run_test "the Record Manager: Ctrl-Space x leaves the workspace and opens no playback" test_manager_prefix_leaves
 }
