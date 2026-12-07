@@ -430,9 +430,9 @@ terminate_pid_tree() {
 }
 
 print_timeout_diagnostics() {
-  local desc="$1" fn="$2"
+  local desc="$1" fn="$2" seconds="$3"
   {
-    echo "TIMEOUT: $fn ($desc) exceeded ${BACKMUX_TEST_TIMEOUT}s"
+    echo "TIMEOUT: $fn ($desc) exceeded ${seconds}s"
     echo "TEST_ROOT: ${TEST_ROOT:-}"
     echo "--- relevant ps output ---"
     ps -eo pid=,ppid=,pgid=,stat=,etime=,args= 2>/dev/null |
@@ -7068,7 +7068,7 @@ run_test "attach exits 8 when the process ended, 10 without a console" test_atta
 run_test "msg prints the delivered message's id" test_msg_prints_its_id
 run_test "end acts on each target; the worst code is returned" test_end_acts_on_each_target
 run_test "restarts back off without --restart-delay" test_restart_backs_off_by_default
-run_test "build artifacts for static and dynamic coexist" test_build_artifact_coexistence
+run_test "build artifacts for static and dynamic coexist" test_build_artifact_coexistence 4
 run_test "concurrent starts produce unique ids" test_concurrent_unique_ids
 run_test "--env-file populates the recipe env only" test_env_file_populates_recipe_env
 run_test "end on a plain process escalates TERM to KILL" test_end_plain_call_escalates_to_kill

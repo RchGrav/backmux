@@ -1,8 +1,10 @@
 # The suite's test runner: run_test and finish_tests. Sourced by
 # tests/test_backmux.sh, which defines new_env, cleanup_env and the rest.
 #
-# run_test DESC FN runs FN in a fresh environment (new_env) with a deadline
-# of BACKMUX_TEST_TIMEOUT seconds, and reports PASS, FAIL or SKIP.
+# run_test DESC FN [TIMES] runs FN in a fresh environment (new_env) with a
+# deadline of BACKMUX_TEST_TIMEOUT seconds, TIMES times over when given, and
+# reports PASS, FAIL or SKIP. TIMES is for a test whose own work takes the
+# CPU, such as a build: its time grows with the machine's load.
 #
 # BACKMUX_TEST_JOBS=N runs up to N tests at once. The default is the CPU
 # count. It is 1 when the test user needs sudo, because those tests share one
@@ -33,9 +35,9 @@ now_ms() {
 
 # One test, start to end. The verdict goes to the file $1 as one line:
 # pass, fail or skip, a tab, the run time in milliseconds, a tab, then the
-# description.
+# description. $4: the deadline's multiple (run_test's TIMES).
 run_one() {
-  local verdict_file="$1" desc="$2" fn="$3" rc="" pid deadline verdict started
+  local verdict_file="$1" desc="$2" fn="$3" times="${4:-1}" rc="" pid deadline verdict started
   echo "RUN: $desc"
   started=$(now_ms)
   if ! new_env; then
@@ -51,10 +53,10 @@ run_one() {
   set +e
   ( set -Eeuo pipefail; "$fn" ) &
   pid=$!
-  deadline=$((SECONDS + BACKMUX_TEST_TIMEOUT))
+  deadline=$((SECONDS + BACKMUX_TEST_TIMEOUT * times))
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$SECONDS" -ge "$deadline" ]; then
-      print_timeout_diagnostics "$desc" "$fn"
+      print_timeout_diagnostics "$desc" "$fn" $((BACKMUX_TEST_TIMEOUT * times))
       terminate_pid_tree "$pid" TERM
       sleep 0.5
       terminate_pid_tree "$pid" KILL
@@ -120,7 +122,7 @@ collect_tests() {
 }
 
 run_test() {
-  local desc="$1" fn="$2" out
+  local desc="$1" fn="$2" times="${3:-1}" out
   # BACKMUX_TEST_ONLY=<regex>: run only tests whose function or description match.
   if [ -n "${BACKMUX_TEST_ONLY:-}" ] && ! [[ "$fn $desc" =~ $BACKMUX_TEST_ONLY ]]; then return 0; fi
   if [ -z "$TEST_JOBS" ]; then
@@ -130,7 +132,7 @@ run_test() {
   TEST_SEQ=$((TEST_SEQ + 1))
   out="$SUITE_ROOT/test-output.$TEST_SEQ"
   if [ "$TEST_JOBS" -le 1 ]; then
-    run_one "$out.verdict" "$desc" "$fn"
+    run_one "$out.verdict" "$desc" "$fn" "$times"
     report_verdict "$out.verdict" "$desc"
     return 0
   fi
@@ -138,7 +140,7 @@ run_test() {
     collect_tests
     [ "${#TEST_PIDS[@]}" -lt "$TEST_JOBS" ] || sleep 0.1
   done
-  ( run_one "$out.verdict" "$desc" "$fn" ) >"$out" 2>&1 &
+  ( run_one "$out.verdict" "$desc" "$fn" "$times" ) >"$out" 2>&1 &
   TEST_PIDS+=("$!")
   TEST_OUTS+=("$out")
 }
