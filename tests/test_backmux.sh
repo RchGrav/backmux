@@ -7117,7 +7117,7 @@ run_test "ending a pane (Ctrl-Space k, its x): an idle shell ends at once; a bus
 run_test "splits: - opens the column neighbour, / the diagonal, | the row neighbour; a taken quad is refused" test_splits_open_beside_and_refuse_a_taken_quad
 run_test "the zone panel (Ctrl-Space 0): a click shows a window, empty or not; a digit goes to that zone, an empty one gets a new terminal; Esc closes it" test_zone_panel_and_an_empty_zone
 run_test "the zone panel's magnifier, for a pane carried from the windows panel: a taken quad does nothing, leaving puts it away, a right click follows, a left click moves" test_zone_panel_magnifier
-run_test "the windows panel: a pane dragged onto a quad moves there; onto the zone map, the magnifier sends it to a quad; the panel stays open" test_windows_panel_drags_a_pane
+run_test "the windows panel: a pane dragged onto a quad moves there; onto the zone map, the magnifier sends it to a quad; the panel stays open; the bar has no window buttons" test_windows_panel_drags_a_pane
 run_test "the windows panel: [|] or [-] only on a window it divides; the view is one heavy box" test_windows_panel_marks_only_dividing_windows
 run_test "the map panels: both open at once, a title bar drags a panel, its close control closes it, and it opens where it was put" test_map_panels_float
 run_test "the windows panel with Quadrants on: shows the view, refuses a drop on a quad, sends a pane to another zone" test_windows_panel_in_a_view

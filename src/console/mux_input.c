@@ -60,7 +60,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         }
         if (hit) {
             m->prompt = PROMPT_NONE; /* a click elsewhere keeps the name as it was */
-            mux_bar_click(m, hit->act, hit->arg);
+            mux_bar_click(m, hit->act);
         }
         return;
     }
