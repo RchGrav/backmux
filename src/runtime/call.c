@@ -53,7 +53,7 @@ static int restart_existing_run(const struct backmux_invocation *inv,
                                 int size_cols,
                                 int size_rows,
                                 const char *id, bool suppress_launch_id, int signal, int timeout_ms, const char *home,
-                                bool here) {
+                                bool here, bool workload) {
     struct backmux_run_record old;
     char record_path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, id, &old, record_path, sizeof(record_path)) != 0) {
@@ -95,7 +95,7 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         return 5;
     }
     struct backmux_restore plan;
-    if (backmux_restore_plan(&old, &plan) != 0) {
+    if (backmux_restore_plan(&old, workload, &plan) != 0) {
         backmux_free_run_record(&old);
         return 1;
     }
@@ -231,7 +231,7 @@ int backmux_cmd_redial(const struct backmux_invocation *inv,
     }
     return restart_existing_run(inv, restart_store, tail, console_mode, auto_remove, wait,
                                 interactive_stdin, explicit_session_mode, restart_policy,
-                                restart_delay_seconds, size_cols, size_rows, restart_id, false, 0, 0, NULL, false);
+                                restart_delay_seconds, size_cols, size_rows, restart_id, false, 0, 0, NULL, false, true);
 }
 
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
@@ -240,7 +240,7 @@ int backmux_start_retained(const struct backmux_invocation *inv, const struct ba
     if (cwd < 0) return 3;
     int rc = restart_existing_run(inv, store, attached, r->recipe.mode_tty, r->auto_remove,
                                   r->recipe.mode_wait, r->recipe.mode_interactive, true, NULL,
-                                  BACKMUX_RESTART_BACKOFF, 0, 0, r->id, true, signal, timeout_ms, NULL, false);
+                                  BACKMUX_RESTART_BACKOFF, 0, 0, r->id, true, signal, timeout_ms, NULL, false, true);
     if (fchdir(cwd) != 0 && rc == 0) rc = 3;
     close(cwd);
     return rc;
@@ -250,7 +250,14 @@ int backmux_start_retained_home(const struct backmux_invocation *inv, const stru
                              const struct backmux_run_record *r, const char *home, bool here) {
     return restart_existing_run(inv, store, false, r->recipe.mode_tty, r->auto_remove,
                                 r->recipe.mode_wait, r->recipe.mode_interactive, true, NULL,
-                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, false, 0, 0, home, here);
+                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, false, 0, 0, home, here, true);
+}
+
+int backmux_start_retained_shell(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                 const struct backmux_run_record *r) {
+    return restart_existing_run(inv, store, false, r->recipe.mode_tty, r->auto_remove,
+                                r->recipe.mode_wait, r->recipe.mode_interactive, true, NULL,
+                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, false, 0, 0, NULL, false, false);
 }
 
 /* Resolve and atomically update the saved flag and optional name, then refresh

@@ -131,7 +131,7 @@ static void remove_pane(struct mux *m, int s) {
     struct pane *p = m->base[s];
     m->base[s] = NULL;
     share_drop_pane(m, p);
-    m->layout_changed = m->advertise = m->dirty = true;
+    m->advertise = m->dirty = true;
 }
 
 /* A pane that no workspace holds has no connection that would close when

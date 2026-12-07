@@ -29,8 +29,8 @@ bool mux_manager_on_layout(const struct mux *m) {
     return manager->count && manager->kinds[manager->selected] == MUX_MANAGER_LAYOUT;
 }
 
-/* Ctrl-Space S: the list opens on Layouts, asking for the new layout's
- * name. */
+/* Ctrl-Space S, and Ctrl-Space s in a zone with no layout: the list opens
+ * on Layouts, asking for the new layout's name. */
 void mux_manager_name_layout(struct mux *m) {
     struct mux_manager *manager = m->manager;
     if (!manager || m->panel) return;
@@ -44,7 +44,8 @@ void mux_manager_name_layout(struct mux *m) {
 static void save_layout(struct mux *m, const char *name) {
     struct mux_manager *manager = m->manager;
     const char *why = NULL;
-    if (mux_layout_save(m, name, &why)) snprintf(manager->status, sizeof(manager->status), "Saved layout %s.", name);
+    if (mux_layout_save(m, name, &why))
+        snprintf(manager->status, sizeof(manager->status), "Saved zone %d as layout %s.", mux_view_zone(m) + 1, name);
     else snprintf(manager->status, sizeof(manager->status), "Not saved: %s", why ? why : "cannot write it");
 }
 
@@ -54,8 +55,8 @@ static bool name_byte(unsigned char b) {
 }
 
 /* The keys of a layout's name while it is typed (a text field,
- * mux_field.h), n on any row, and Enter, s and d on a layout's row. True
- * when the key was a layout's. */
+ * mux_field.h), the zone digit after a, n on any row, and Enter, s and a
+ * on a layout's row. True when the key was a layout's. */
 bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     if (m->panel) return manager->naming;
@@ -74,6 +75,17 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         }
         return true;
     }
+    if (manager->zoning) { /* a: 1-9 the zone it autoloads into, 0 none */
+        manager->zoning = false;
+        manager->status[0] = '\0';
+        if (len != 1 || key[0] < '0' || key[0] > '9' || !mux_manager_on_layout(m)) return true;
+        const char *name = manager->items[manager->selected].name;
+        if (!mux_layout_set_autoload(m, name, key[0] - '0'))
+            snprintf(manager->status, sizeof(manager->status), "Cannot write the config.");
+        else if (key[0] == '0') snprintf(manager->status, sizeof(manager->status), "%s does not autoload.", name);
+        else snprintf(manager->status, sizeof(manager->status), "%s autoloads into zone %c when backmux shell starts as the first workspace.", name, key[0]);
+        return true;
+    }
     if (len != 1) return false;
     if (key[0] == 'n') {
         mux_manager_name_layout(m);
@@ -85,25 +97,30 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
     if (key[0] == '\r' || key[0] == '\n') {
         const char *why = NULL;
         m->fl = FL_NONE; /* the list closes so the layout shows */
-        if (mux_layout_load(m, name, NULL, &why)) mux_notice(m, "%s", m->layout_result);
+        if (mux_layout_load(m, name, -1, NULL, &why)) mux_notice(m, "%s", m->layout_result);
         else mux_notice(m, "%s", why ? why : "cannot load the layout");
     } else if (key[0] == 's') {
         save_layout(m, name);
-    } else if (key[0] == 'd') {
-        if (mux_layout_make_default(name)) snprintf(manager->status, sizeof(manager->status), "backmux shell opens with %s.", name);
-        else snprintf(manager->status, sizeof(manager->status), "Cannot make %s the default.", name);
-        mux_manager_reread(m);
+    } else if (key[0] == 'a') {
+        manager->zoning = true;
+        snprintf(manager->status, sizeof(manager->status), "Autoload %s into zone: 1-9, or 0 for none", name);
     }
     return true; /* a record's keys do nothing on a layout */
 }
 
-/* The selected layout: what it is (loaded, the default), and what is on
- * screen now. */
+/* The selected layout: where it is loaded and where it autoloads, and what
+ * the zone in view holds now. */
 void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *screen, size_t sn) {
     const struct mux_manager *manager = m->manager;
     const char *name = manager->items[manager->selected].name;
-    snprintf(what, wn, "Saved layout%s%s", !strcmp(name, m->layout_name) ? ", loaded" : "",
-             !strcmp(name, m->lay_default) ? ", opens with backmux shell" : "");
-    snprintf(screen, sn, "On screen: %s%s", m->layout_name[0] ? m->layout_name : "not a saved layout",
-             m->layout_name[0] && m->layout_changed ? ", changed since it was saved" : "");
+    char in[64] = "", auto_in[48] = "";
+    for (int z = 0; z < MUX_ZONES; z++)
+        if (!strcmp(m->zone_layout[z], name))
+            snprintf(in + strlen(in), sizeof(in) - strlen(in), "%s%d", in[0] ? ", " : ", loaded in zone ", z + 1);
+    int az = mux_layout_autoload_zone(m, name);
+    if (az) snprintf(auto_in, sizeof(auto_in), ", autoloads into zone %d", az);
+    snprintf(what, wn, "Saved layout%s%s", in, auto_in);
+    int z = mux_view_zone(m);
+    snprintf(screen, sn, "Zone %d: %s%s", z + 1, m->zone_layout[z][0] ? m->zone_layout[z] : "not a saved layout",
+             mux_layout_changed(m, z) ? ", changed since it was saved" : "");
 }

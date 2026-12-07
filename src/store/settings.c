@@ -169,3 +169,25 @@ int backmux_settings_each(const char *home, const char *prefix, backmux_setting_
     free(text);
     return rc;
 }
+
+int backmux_autoload_get(const char *home, int zone, char *name, size_t n) {
+    char key[16];
+    if (zone < 1 || zone > 9) return -1;
+    snprintf(key, sizeof(key), "autoload-%d", zone);
+    return backmux_settings_get(home, key, name, n);
+}
+
+int backmux_autoload_set(const char *home, const char *name, int zone) {
+    if (zone < 0 || zone > 9) return -1;
+    for (int z = 1; z <= 9; z++) {
+        char key[16], was[256];
+        snprintf(key, sizeof(key), "autoload-%d", z);
+        int got = backmux_settings_get(home, key, was, sizeof(was));
+        if (got < 0) return -1;
+        if (got == 0 && (z == zone || !strcmp(was, name)) && backmux_settings_put(home, key, NULL) != 0) return -1;
+    }
+    if (!zone) return 0;
+    char key[16];
+    snprintf(key, sizeof(key), "autoload-%d", zone);
+    return backmux_settings_put(home, key, name);
+}

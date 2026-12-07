@@ -11,7 +11,13 @@
  * run longest becomes the primary.
  *
  * Messages are lines of text, shorter than BUS_LINE_MAX. The bus keeps
- * the list of copies itself; every other line goes to its owner. */
+ * the list of copies itself; every other line goes to its owner.
+ *
+ * A client's hello gives BUS_VERSION, the version of those lines. The
+ * primary answers a client of another version (or none: one built before
+ * the version was sent) with "version N", its own, and sends it nothing
+ * else: that client is not in the list of copies, and its lines are not
+ * read. Change BUS_VERSION when a line's meaning changes. */
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,6 +25,7 @@
 #define BUS_MAX_PEERS 32
 #define BUS_LINE_MAX 16384
 #define BUS_POLL_FDS (2 + BUS_MAX_PEERS)
+#define BUS_VERSION 2
 
 struct backmux_store;
 struct bus;

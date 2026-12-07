@@ -184,7 +184,7 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
  * once every MANAGER_KINDS_MS. Not while a name or setting is typed. */
 void mux_manager_look(struct mux *m) {
     struct mux_manager *manager = m->manager;
-    if (!manager || manager->playback_only || manager->player || manager->export_step || manager->editing || manager->naming) return;
+    if (!manager || manager->playback_only || manager->player || manager->export_step || manager->editing || manager->naming || manager->zoning) return;
     if (m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
     mux_manager_refresh(m, NULL);
 }

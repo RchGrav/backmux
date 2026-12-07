@@ -82,6 +82,13 @@ static bool word(const char *line, const char *key, char *out, size_t n) {
 /* The primary's map is here. A pane kept aside that is on it takes its
  * place there; the others go to a zone nobody uses, which this workspace
  * then shows. */
+/* A notice of what stays true for the workspace's life: it shows for 10
+ * seconds from now, as the workspace may open its first panes first. */
+static void lasting_notice(struct mux *m, const char *text) {
+    mux_notice(m, "%s", text);
+    m->notice_until = mux_mono_ms() + 10000;
+}
+
 static void joined(struct mux *m) {
     struct mux_share *sh = m->share;
     for (int i = 0; i < MUX_SLOTS; i++) /* opened here, at a place the primary's map leaves empty */
@@ -100,13 +107,13 @@ static void joined(struct mux *m) {
     if (to < 0) {
         /* No zone for it: this workspace keeps a map of its own, with the
          * panes it had before it joined, at their places. */
-        mux_notice(m, "every zone is in use: this workspace's map is its own");
+        lasting_notice(m, "every zone is in use: this workspace's map is its own");
         sh->alone = true;
         for (int s = 0; s < MUX_SLOTS; s++)
             if (m->base[s]) share_drop_pane(m, m->base[s]), m->base[s] = NULL;
         for (int i = 0; i < sh->nmine; i++) m->base[sh->mine_at[i]] = sh->mine[i];
         sh->nmine = 0;
-        m->layout_changed = m->advertise = m->dirty = true;
+        m->advertise = m->dirty = true;
         mux_relayout(m);
         return;
     }
@@ -133,7 +140,7 @@ static void joined(struct mux *m) {
     sh->nmine = 0;
     sh->joined = sh->was_joined = true;
     sh->sent_zone = -1, sh->nheld = 0, sh->nwanting = 0;
-    m->layout_changed = m->advertise = m->dirty = true;
+    m->advertise = m->dirty = true;
     share_send_again(m); /* after a handover: what the last primary did not answer */
     if (again) {
         share_settle(m);
@@ -166,6 +173,10 @@ static void from_primary(struct mux *m, const char *line) {
         share_on_take(m, id);
     } else if (!strcmp(line, "end")) {
         joined(m);
+    } else if (!strncmp(line, "version ", 8) && !sh->joined) {
+        /* the primary speaks another version of these lines (bus.h) */
+        sh->alone = true;
+        lasting_notice(m, "backmux versions differ: this workspace's map is its own");
     }
 }
 
@@ -253,6 +264,7 @@ void mux_share_open(struct mux *m) {
     m->share = calloc(1, sizeof(*m->share));
     if (!m->share) return;
     m->share->sent_zone = -1;
+    m->now = mux_mono_ms(); /* a notice from the join lasts from now */
     m->bus = bus_open(m->store, &(struct bus_events){.ctx = m, .line = on_line, .role = on_role, .peer = on_peer});
     /* A new client waits for the primary's map, so the keys that started
      * this workspace act on the machine's map, in a zone of its own. */
@@ -265,6 +277,9 @@ void mux_share_open(struct mux *m) {
     if (m->share->alone && m->bus) {
         bus_close(m->bus);
         m->bus = NULL;
+    } else if (m->bus && bus_role(m->bus) == BUS_CLIENT && !m->share->joined) {
+        /* it joins when the map arrives; until then its panes are its own */
+        mux_notice(m, "no map from the primary yet: this workspace's panes are its own until it arrives");
     }
 }
 
@@ -292,6 +307,10 @@ void mux_share_hand_back(struct mux *m, struct pane *p) {
     mux_base_remove(m, p);
     mux_share_sync(m);
     share_drop_pane(m, p); /* off the map, so the exit's cleanup would not free it */
+}
+
+bool mux_share_first(const struct mux *m) {
+    return m->bus && m->share && bus_role(m->bus) == BUS_PRIMARY && mux_pane_total(m) == 1;
 }
 
 bool mux_share_zone_taken(const struct mux *m, int z) {

@@ -136,59 +136,6 @@ PY
   "$BACKMUX_TEST_BIN" end tsdirect >/dev/null 2>&1
 }
 
-test_layout_retains_and_matches_terminal_configurations() {
-  local anchor linked original first second first_name second_name path loaded
-  local a="$TEST_ROOT/layout-a" b="$TEST_ROOT/layout-b" layout="$HOME/.config/backmux/layouts/kept"
-  mkdir -p "$a" "$b" || return 1
-  a=$(cd "$a" && pwd -P) b=$(cd "$b" && pwd -P)
-  anchor=$("$BACKMUX_TEST_BIN" detach --name anchor -- sh -c 'echo ANCHOR-READY; exec cat') || return 1
-  linked=$("$BACKMUX_TEST_BIN" detach --name linked -- sh -c 'echo LINKED-READY; exec cat' mark-linked) || return 1
-  "$BACKMUX_TEST_BIN" save anchor >/dev/null && "$BACKMUX_TEST_BIN" save linked >/dev/null || return 1
-  original=$(cd "$a" && "$BACKMUX_TEST_BIN" detach --name original -- bash --norc) || return 1
-  "$BACKMUX_TEST_BIN" wait original --match '$' --timeout 5000 >/dev/null || return 1
-  start_term term anchor 120 30 || return 1
-  add_pane term mark-linked Enter && add_pane term --norc Enter || return 1
-  arrange_panes term original w1B linked w1C || return 1
-  "$BACKMUX_TEST_BIN" layout save kept >/dev/null || return 1
-  grep -qx "session 11C $linked linked" "$layout" || return 1
-  python3 - "$layout" "$a" "$original" <<'PYTEST' || return 1
-import json, pathlib, sys
-lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
-recipe, = [json.loads(line.split(" ", 2)[2]) for line in lines if line.startswith("recipe 11B ")]
-assert recipe["terminal"]["cwd"] == sys.argv[2], recipe
-assert {"id", "name", "pid", "log_path"}.isdisjoint(recipe), recipe
-assert all(sys.argv[3] not in line for line in lines)
-PYTEST
-  cp "$layout" "$TEST_ROOT/layout.initial" || return 1
-  "$BACKMUX_TEST_BIN" end original >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" purge >/dev/null 2>&1 || return 1
-  if "$BACKMUX_TEST_BIN" inspect "$original" >/dev/null 2>&1; then return 1; fi
-
-  loaded=$("$BACKMUX_TEST_BIN" layout load kept) || return 1
-  [[ "$loaded" == *'New 1, cleared 0, failed 0'* ]] || { echo "$loaded" >&2; return 1; }
-  read -r first first_name < <("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.Name}}' w1B) || return 1
-  [ "$first" != "$original" ] && [ "$first_name" != original ] || return 1
-  path=$(record_path "$first") || return 1
-  ts_until "$path" "$a" idle "" || return 1
-  "$BACKMUX_TEST_BIN" send "$first" "cd '$b'" --enter >/dev/null || return 1
-  ts_until "$path" "$b" idle "" || return 1
-
-  "$BACKMUX_TEST_BIN" layout load kept >/dev/null || return 1
-  read -r second second_name < <("$BACKMUX_TEST_BIN" inspect --format '{{.Id}} {{.Name}}' w1B) || return 1
-  [ "$second" != "$first" ] && [ "$second_name" != "$first_name" ] || return 1
-  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' w1C)" = "$linked" ] || return 1
-  ts_until "$(record_path "$second")" "$a" idle "" || return 1
-  cmp "$TEST_ROOT/layout.initial" "$layout" || return 1
-
-  "$BACKMUX_TEST_BIN" end linked >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" rm "$linked" >/dev/null || return 1
-  loaded=$("$BACKMUX_TEST_BIN" layout load kept) || return 1
-  [[ "$loaded" == *'New 1, cleared 1, failed 0'* ]] || { echo "$loaded" >&2; return 1; }
-  ! grep -q "^session 11C " "$layout" && grep -qx "session 11A $anchor anchor" "$layout" || return 1
-  if "$BACKMUX_TEST_BIN" inspect "$linked" >/dev/null 2>&1; then return 1; fi
-  "$BACKMUX_TEST_BIN" end anchor "$first" "$second" term >/dev/null 2>&1 || true
-}
-
 # A save that could not write the terminal's state is not a save, and says so.
 test_save_fails_when_terminal_state_cannot_be_written() {
   command -v bash >/dev/null 2>&1 || skip "no bash"

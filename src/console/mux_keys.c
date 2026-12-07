@@ -304,10 +304,18 @@ int mux_command(struct mux *m, unsigned char key) {
     case '?':
         m->help = true;
         return 0;
-    case 's': { /* save: what is on screen is what backmux opens with next time */
+    case 's': { /* save the zone in view over its layout; with none yet, ask for a name */
         const char *why = NULL;
-        if (mux_slot_save(m, &why)) mux_notice(m, "layout saved");
-        else mux_notice(m, "not saved: %s", why ? why : "cannot write it");
+        char name[ALIAS_MAX_LEN + 1];
+        snprintf(name, sizeof(name), "%s", m->zone_layout[mux_view_zone(m)]);
+        if (!name[0]) {
+            mux_open_floater(m, FL_MANAGER);
+            mux_manager_name_layout(m);
+        } else if (mux_layout_save(m, name, &why)) {
+            mux_notice(m, "saved layout %s", name);
+        } else {
+            mux_notice(m, "not saved: %s", why ? why : "cannot write it");
+        }
         return 0;
     }
     case 'k': /* end the active pane's process: an idle shell at once, else asked first (mux_end.c) */

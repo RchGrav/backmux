@@ -62,7 +62,7 @@ void backmux_restore_free(struct backmux_restore *p) {
     p->input = NULL;
 }
 
-int backmux_restore_plan(const struct backmux_run_record *r, struct backmux_restore *p) {
+int backmux_restore_plan(const struct backmux_run_record *r, bool workload, struct backmux_restore *p) {
     memset(p, 0, sizeof(*p));
     /* A process on a remote machine starts again as it was launched: what
      * its terminal ran, and where, was never observed here. */
@@ -88,8 +88,8 @@ int backmux_restore_plan(const struct backmux_run_record *r, struct backmux_rest
     bool fish = !strcmp(shell, "fish");
     bool csh = !strcmp(shell, "csh") || !strcmp(shell, "tcsh");
     bool source = r->recipe.has_env_source;
-    bool work = !strcmp(t->foreground, "workload") && t->workload_argc > 0;
-    if (!strcmp(t->foreground, "pipeline"))
+    bool work = workload && !strcmp(t->foreground, "workload") && t->workload_argc > 0;
+    if (workload && !strcmp(t->foreground, "pipeline"))
         snprintf(p->note, sizeof(p->note), "the pipeline it ran was not started again: one command line cannot rebuild it");
     if (work && has_control_char(t->workload_argc, t->workload_argv)) {
         snprintf(p->note, sizeof(p->note), "its workload was not started again: an argument holds a control character");

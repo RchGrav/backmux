@@ -95,9 +95,6 @@ int backmux_pick_run_name_locked(const struct backmux_store *store, const char *
 int backmux_run_name_exists(const struct backmux_store *store, const char *name, const char *ignore_id);
 int backmux_generate_run_name_for_id(const struct backmux_store *store, const char *id, const char *requested,
                                   char out[ALIAS_MAX_LEN + 1]);
-char *backmux_render_layout_recipe(const struct backmux_run_record *r);
-int backmux_parse_layout_recipe(const char *json, struct backmux_run_record *r);
-int backmux_load_layout_member(const struct backmux_store *store, const char *id, struct backmux_run_record *r);
 const char *backmux_record_execution_type(const struct backmux_run_record *r);
 
 /* Terminal state (src/store/term_state.c). */
@@ -137,6 +134,14 @@ int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *
 int backmux_settings_path(const char *home, char *out, size_t n);
 int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
 int backmux_settings_put(const char *home, const char *name, const char *value);
+/* The layout that loads into zone Z (1-9) when the machine's first
+ * workspace starts: the setting "autoload-Z NAME" (backmux layout
+ * autoload). A layout autoloads into one zone at most, and a zone has one
+ * layout. get: 0 with the name, 1 when none, -1 on error. set with zone 0
+ * clears NAME's zone; with 1-9 it moves NAME there and replaces the zone's
+ * layout. */
+int backmux_autoload_get(const char *home, int zone, char *name, size_t n);
+int backmux_autoload_set(const char *home, const char *name, int zone);
 /* Calls fn for each setting whose name starts with prefix, in file order,
  * with the rest of the name and the value. Stops at fn's first nonzero
  * return, which it returns; 0 when there is no file. */

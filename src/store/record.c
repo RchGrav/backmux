@@ -24,22 +24,22 @@ const struct backmux_record_field backmux_record_fields[] = {
     FH("protected", RF_BOOL, 0, protected, has_protected),
     F("dynamic_home", RF_BOOL, 0, dynamic_home),
     S("effective_home", RF_ABS, effective_home),
-    F("auto_remove", RF_BOOL, RF_RECIPE, auto_remove),    /* --rm; absent = false */
+    F("auto_remove", RF_BOOL, 0, auto_remove),    /* --rm; absent = false */
     F("pid_ns", RF_U64, 0, pid_ns),               /* launching PID namespace; absent = 0 = unknown */
     F("liveness_lock", RF_BOOL, 0, liveness_lock), /* lifetime lock on the log; absent = false */
     F("log_start", RF_I64, 0, log_start),         /* offset in the stored log */
-    F("split_output", RF_BOOL, RF_RECIPE, recipe.split_output),
-    F("compressed_output", RF_BOOL, RF_RECIPE, recipe.compressed_output),
+    F("split_output", RF_BOOL, 0, recipe.split_output),
+    F("compressed_output", RF_BOOL, 0, recipe.compressed_output),
     FH("broker_pid", RF_PID, 0, broker_pid, has_broker), /* a TTY process's console broker */
-    FH("size_cols", RF_INT, RF_RECIPE, recipe.size_cols, recipe.has_size), /* --size */
-    FH("size_rows", RF_INT, RF_RECIPE, recipe.size_rows, recipe.has_size),
-    FH("chat_key", RF_INT, RF_RECIPE, recipe.chat_key, recipe.has_chat_key), /* backmux shell: lead key, then this */
-    FH("lead_key", RF_INT, RF_RECIPE, recipe.lead_key, recipe.has_keys),     /* backmux shell: keys its broker reads */
-    FH("detach_key", RF_INT, RF_RECIPE, recipe.detach_key, recipe.has_keys),
-    SH("working", RF_ABS | RF_RECIPE, recipe.working, recipe.has_working), /* recall working directory; absent = current directory */
-    F("explicit_working", RF_BOOL, RF_RECIPE, recipe.explicit_working),
-    F("explicit_command", RF_BOOL, RF_RECIPE, recipe.explicit_command),
-    SH("executable", RF_ABS | RF_RECIPE, recipe.executable, recipe.has_executable),
+    FH("size_cols", RF_INT, 0, recipe.size_cols, recipe.has_size), /* --size */
+    FH("size_rows", RF_INT, 0, recipe.size_rows, recipe.has_size),
+    FH("chat_key", RF_INT, 0, recipe.chat_key, recipe.has_chat_key), /* backmux shell: lead key, then this */
+    FH("lead_key", RF_INT, 0, recipe.lead_key, recipe.has_keys),     /* backmux shell: keys its broker reads */
+    FH("detach_key", RF_INT, 0, recipe.detach_key, recipe.has_keys),
+    SH("working", RF_ABS, recipe.working, recipe.has_working), /* recall working directory; absent = current directory */
+    F("explicit_working", RF_BOOL, 0, recipe.explicit_working),
+    F("explicit_command", RF_BOOL, 0, recipe.explicit_command),
+    SH("executable", RF_ABS, recipe.executable, recipe.has_executable),
     F("version", RF_INT, RF_REQ, version),
     S("id", RF_REQ, id),
     S("run_id", RF_WRONLY, run_id),               /* reader defaults run_id <- id */
@@ -57,10 +57,10 @@ const struct backmux_record_field backmux_record_fields[] = {
     FH("term_signal", RF_INT, 0, term_signal, has_term_signal),
     SH("launch_error", 0, launch_error, has_launch_error),
     SH("console_sock", RF_ABS, console_sock, has_console),
-    SH("restart", RF_NONEMPTY | RF_RECIPE, recipe.restart_policy, recipe.has_restart_policy),
-    SH("env_source", RF_ABS | RF_RECIPE, recipe.env_source, recipe.has_env_source), /* the environment source (set NAME source=FILE) */
-    SH("host", RF_ALIAS | RF_RECIPE, recipe.host, recipe.has_host), /* --host: the remote machine it runs on */
-    FH("restart_delay_seconds", RF_INT, RF_RECIPE, recipe.restart_delay_seconds, recipe.has_restart_delay),
+    SH("restart", RF_NONEMPTY, recipe.restart_policy, recipe.has_restart_policy),
+    SH("env_source", RF_ABS, recipe.env_source, recipe.has_env_source), /* the environment source (set NAME source=FILE) */
+    SH("host", RF_ALIAS, recipe.host, recipe.has_host), /* --host: the remote machine it runs on */
+    FH("restart_delay_seconds", RF_INT, 0, recipe.restart_delay_seconds, recipe.has_restart_delay),
     FH("invoked_by_uid", RF_UID, 0, invoked_by_uid, has_invocation),
     FH("invoked_by_gid", RF_GID, 0, invoked_by_gid, has_invocation),
     SH("invoked_by_user", 0, invoked_by_user, has_invocation),
@@ -115,10 +115,9 @@ void backmux_emit_kv_str(FILE *f, bool *first, const char *key, const char *val)
     fputc('"', f);
 }
 
-static void emit_fields(FILE *f, bool *first, const struct backmux_run_record *r, bool recipe_only) {
+static void emit_fields(FILE *f, bool *first, const struct backmux_run_record *r) {
     for (size_t i = 0; i < backmux_record_field_count; i++) {
         const struct backmux_record_field *fs = &backmux_record_fields[i];
-        if (recipe_only && !(fs->flags & RF_RECIPE)) continue;
         const char *p = (const char *)r + fs->off;
         if (fs->has_off != RF_ALWAYS && !*(const bool *)((const char *)r + fs->has_off)) {
             continue;
@@ -171,7 +170,7 @@ static void emit_initial(FILE *f, bool *first, const struct backmux_initial_laun
             initial->detached ? "true" : "false", initial->auto_remove ? "true" : "false");
 }
 
-static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_record *r, bool include_identity) {
+static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_record *r) {
     if (r->has_term) {
         const struct backmux_term_state *t = &r->term;
         backmux_emit_kv(f, first, "terminal");
@@ -194,7 +193,7 @@ static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_r
             if (t->foreground_unread) fprintf(f, ", \"foreground_unread\": true");
             if (t->workload_argc > 0) {
                 fprintf(f, ", \"workload\": { ");
-                if (include_identity) fprintf(f, "\"pid\": %ld, ", (long)t->workload_pid);
+                fprintf(f, "\"pid\": %ld, ", (long)t->workload_pid);
                 fprintf(f, "\"argv\": ");
                 backmux_write_json_argv(f, t->workload_argc, t->workload_argv);
                 fprintf(f, ", \"cwd\": \"");
@@ -228,7 +227,7 @@ static int emit_record_json(FILE *f, void *vctx) {
     const struct backmux_run_record *r = c->r;
     bool first = true;
     fprintf(f, "{\n");
-    emit_fields(f, &first, r, false);
+    emit_fields(f, &first, r);
     backmux_emit_kv(f, &first, "argv");
     backmux_write_json_argv(f, c->argc, c->argv);
     emit_initial(f, &first, &r->initial);
@@ -246,31 +245,9 @@ static int emit_record_json(FILE *f, void *vctx) {
         backmux_json_escape(f, r->observed_cwd);
         fprintf(f, "\" }");
     }
-    emit_launch_details(f, &first, r, true);
+    emit_launch_details(f, &first, r);
     fprintf(f, "\n}\n");
     return 0;
-}
-
-char *backmux_render_layout_recipe(const struct backmux_run_record *r) {
-    char *text = NULL;
-    size_t size = 0;
-    FILE *f = open_memstream(&text, &size);
-    if (!f) return NULL;
-    bool first = true;
-    fputc('{', f);
-    emit_fields(f, &first, r, true);
-    backmux_emit_kv(f, &first, "argv");
-    backmux_write_json_argv(f, r->recipe.argc, r->recipe.argv);
-    emit_launch_details(f, &first, r, false);
-    fputc('}', f);
-    bool failed = ferror(f);
-    if (fclose(f) != 0 || failed || size > MAX_RECORD_BYTES) {
-        free(text);
-        return NULL;
-    }
-    for (char *p = text; *p; p++)
-        if (*p == '\n') *p = ' ';
-    return text;
 }
 
 int backmux_write_record_atomic(const char *dir, const struct backmux_run_record *r, int argc, char **argv, char *out_json_path, size_t out_n) {

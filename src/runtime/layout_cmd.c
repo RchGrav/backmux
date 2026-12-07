@@ -1,0 +1,152 @@
+/* runtime/layout_cmd.c - backmux layout: the saved layouts
+ * (~/.config/backmux/layouts/NAME), each one zone's panes by name. list,
+ * rm and autoload work on the files and the config; save and load ask the
+ * workspace (backmux_ask_terminal), which holds the map. */
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/runtime.h"
+#include "backmux/runtime_internal.h"
+#include "backmux/core.h"
+#include "backmux/platform.h"
+#include "backmux/store.h"
+
+static const char usage[] = "usage: backmux layout list | save <name> | load <name> | rm <name> | autoload [<name> <zone>]\n";
+
+/* The zone (1-9) NAME autoloads into, 0 for none. */
+static int autoload_zone(const char *home, const char *name) {
+    for (int z = 1; z <= 9; z++) {
+        char was[ALIAS_MAX_LEN + 1];
+        if (backmux_autoload_get(home, z, was, sizeof(was)) == 0 && !strcmp(was, name)) return z;
+    }
+    return 0;
+}
+
+static void list_layouts(const char *dir, const char *home) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    printf("%7s %5s %-20s %-8s %s\n", "WINDOWS", "PANES", "SAVED (UTC)", "AUTOLOAD", "NAME");
+    while (d && (e = readdir(d))) {
+        if (!backmux_valid_alias(e->d_name)) continue;
+        char path[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0) continue;
+        struct stat st;
+        int fd = backmux_open_owned_file_no_symlink(path, &st);
+        if (fd < 0) continue;
+        FILE *f = st.st_size <= MAX_LAYOUT_BYTES ? fdopen(fd, "r") : NULL;
+        if (!f) {
+            close(fd);
+            continue;
+        }
+        bool seen[9] = {0};
+        unsigned windows = 0, panes = 0;
+        char *line = NULL, when[32] = "Unavailable", zone[8] = "-";
+        size_t capacity = 0;
+        while (getline(&line, &capacity, f) >= 0) {
+            char place[4], name[ALIAS_MAX_LEN + 2];
+            if (sscanf(line, "pane %3s %65s", place, name) != 2 || strlen(place) != 2 || place[0] < '1' ||
+                place[0] > '9' || !strchr("ABCD", place[1]))
+                continue;
+            if (!seen[place[0] - '1']) seen[place[0] - '1'] = true, windows++;
+            panes++;
+        }
+        bool readable = feof(f) && !ferror(f);
+        free(line);
+        fclose(f);
+        struct tm saved;
+        if (gmtime_r(&st.st_mtime, &saved)) strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &saved);
+        int z = autoload_zone(home, e->d_name);
+        if (z) snprintf(zone, sizeof(zone), "zone %d", z);
+        if (readable) printf("%7u %5u %-20s %-8s %s\n", windows, panes, when, zone, e->d_name);
+    }
+    if (d) closedir(d);
+}
+
+/* backmux layout _shell ID (from a workspace loading a layout): an unsaved
+ * terminal that ended starts again as its shell, with nothing typed into
+ * it. Any other program starts again only as a saved process. */
+static int start_shell(const struct backmux_invocation *inv, const struct backmux_store *store, const char *id) {
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX];
+    if (!backmux_valid_id(id) || backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0)
+        return backmux_report_not_found(id);
+    int rc = BACKMUX_EXIT_USAGE;
+    if (!r.recipe.mode_tty || !backmux_argv_is_hosting_shell(r.recipe.argc, r.recipe.argv))
+        fprintf(stderr, "backmux: error: %s is not a shell\n", id);
+    else rc = backmux_start_retained_shell(inv, store, &r);
+    backmux_free_run_record(&r);
+    return rc;
+}
+
+static int autoload(const char *home, const char *dir, int argc, char **argv) {
+    if (argc == 1) {
+        for (int z = 1; z <= 9; z++) {
+            char name[ALIAS_MAX_LEN + 1];
+            if (backmux_autoload_get(home, z, name, sizeof(name)) == 0) printf("zone %d %s\n", z, name);
+        }
+        return ferror(stdout) ? 1 : 0;
+    }
+    const char *name = argv[1], *zone = argc > 2 ? argv[2] : "";
+    if (argc != 3 || !backmux_valid_alias(name) || strlen(zone) != 1 || zone[0] < '0' || zone[0] > '9') {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
+    char path[BACKMUX_PATH_MAX];
+    if (zone[0] != '0' && (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0 || access(path, R_OK) != 0)) {
+        fprintf(stderr, "backmux: no layout %s\n", name);
+        return 1;
+    }
+    if (backmux_autoload_set(home, name, zone[0] - '0') != 0) {
+        fprintf(stderr, "backmux: error: cannot write the config: %s\n", strerror(errno));
+        return 1;
+    }
+    if (zone[0] == '0') printf("Layout %s does not autoload.\n", name);
+    else printf("Layout %s autoloads into zone %c when backmux shell starts as the first workspace.\n", name, zone[0]);
+    return 0;
+}
+
+int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv) {
+    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+    char cfg[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
+    if (argc < 1 || !home || backmux_settings_path(home, cfg, sizeof(cfg)) != 0) {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
+    *strrchr(cfg, '/') = '\0';
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/layouts", cfg) != 0) return 1;
+    const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
+    if (argc == 2 && !strcmp(verb, "_shell")) return start_shell(inv, user_store, name);
+    if (!strcmp(verb, "autoload")) return autoload(home, dir, argc, argv);
+    if (!strcmp(verb, "list") && !name) {
+        list_layouts(dir, home);
+        return ferror(stdout) ? 1 : 0;
+    }
+    if (!name || !backmux_valid_alias(name) || argc > 2) {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return 1;
+    if (!strcmp(verb, "rm")) {
+        if (unlink(path) != 0) {
+            fprintf(stderr, "backmux: no layout %s\n", name);
+            return 1;
+        }
+        (void)backmux_autoload_set(home, name, 0);
+        backmux_sig_note(inv, "Removed layout %s.\n", name);
+        return 0;
+    }
+    if (strcmp(verb, "save") && strcmp(verb, "load")) {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
+    char body[160], answer[4120];
+    snprintf(body, sizeof(body), "layout %s %s\n", verb, name);
+    /* a load may start ended processes again: give it time */
+    if (backmux_ask_terminal(user_store, body, 15000, "layout", answer, sizeof(answer)) != 0) return 1;
+    if (!strncmp(answer, "ok", 2)) {
+        if (!inv->quiet && answer[2] == ' ') puts(answer + 3);
+        return 0;
+    }
+    fprintf(stderr, "backmux: %s\n", !strncmp(answer, "error ", 6) ? answer + 6 : answer);
+    return 1;
+}

@@ -140,8 +140,10 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
     if (!g->count) {
         if (g->tab == TAB_LAYOUTS) KEY("n", "New layout");
+    } else if (g->zoning) {
+        KEY("1-9", "Zone"), KEY("0", "No autoload");
     } else if (mux_manager_on_layout(m)) {
-        KEY("Enter", "Load"), KEY("s", "Save over"), KEY("d", "Default"), KEY("n", "New layout");
+        KEY("Enter", "Load here"), KEY("s", "Save over"), KEY("a", "Autoload"), KEY("n", "New layout");
     } else {
         const struct backmux_session_item *item = &g->items[g->selected];
         int kind = g->kinds[g->selected];

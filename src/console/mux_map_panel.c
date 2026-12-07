@@ -237,7 +237,6 @@ static void windows_press(struct mux *m, int row, int col) {
     bool top = y % WROWS == 0 && y < WIN_H - 1;
     if (top && mux_window_hv_matters(m, id) && x >= wx + 2 && x < wx + 5) {
         m->wide[id] = !m->wide[id];
-        m->layout_changed = true;
         mux_relayout(m);
         return;
     }

@@ -20,6 +20,7 @@ struct bus_conn {
     size_t out_len, out_cap;
     int pid;
     int64_t start; /* when the copy started, ms since the epoch; 0 before its hello */
+    bool other_version; /* its hello gave another BUS_VERSION: refused */
 };
 
 struct copy {
@@ -118,11 +119,11 @@ static int conn_read(struct bus_conn *c, void (*fn)(struct bus *, int, const cha
         char *nl;
         while ((nl = memchr(c->in, '\n', c->in_len))) {
             *nl = '\0';
-            fn(b, peer, c->in);
             size_t used = (size_t)(nl - c->in) + 1;
+            fn(b, peer, c->in);
+            if (c->fd < 0) return -1; /* fn closed it, and emptied the buffer */
             memmove(c->in, c->in + used, c->in_len - used);
             c->in_len -= used;
-            if (c->fd < 0) return -1; /* fn closed it */
         }
         if (c->in_len == sizeof(c->in)) return -1;
     }
@@ -163,9 +164,18 @@ static void drop_peer(struct bus *b, int i) {
 
 static void from_peer(struct bus *b, int peer, const char *line) {
     struct bus_conn *c = &b->peers[peer];
+    if (c->other_version) return;
     if (!strncmp(line, "hello ", 6)) {
         const char *pid = backmux_console_kv_get(line, "pid"), *start = backmux_console_kv_get(line, "start");
+        const char *version = backmux_console_kv_get(line, "v");
         if (!pid || !start) return;
+        if (!version || atoi(version) != BUS_VERSION) {
+            char mine[32];
+            snprintf(mine, sizeof(mine), "version %d", BUS_VERSION);
+            if (conn_queue(c, mine) != 0) drop_peer(b, peer);
+            else c->other_version = true;
+            return;
+        }
         c->pid = atoi(pid);
         c->start = strtoll(start, NULL, 10);
         if (c->start <= 0) c->start = 1;
@@ -252,7 +262,7 @@ static bool connect_up(struct bus *b) {
     conn_reset(&b->up);
     b->up.fd = fd;
     char hello[96];
-    snprintf(hello, sizeof(hello), "hello pid=%d start=%lld", b->pid, (long long)b->start);
+    snprintf(hello, sizeof(hello), "hello pid=%d start=%lld v=%d", b->pid, (long long)b->start, BUS_VERSION);
     if (conn_queue(&b->up, hello) != 0) {
         conn_close(&b->up);
         return false;
@@ -389,7 +399,7 @@ void bus_send(struct bus *b, int peer, const char *line) {
     }
     if (b->role != BUS_PRIMARY) return;
     for (int i = 0; i < BUS_MAX_PEERS; i++) {
-        if (b->peers[i].fd < 0 || (peer >= 0 && i != peer)) continue;
+        if (b->peers[i].fd < 0 || b->peers[i].other_version || (peer >= 0 && i != peer)) continue;
         if (conn_queue(&b->peers[i], line) != 0) drop_peer(b, i);
     }
 }

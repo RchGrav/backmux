@@ -1,45 +1,56 @@
 usage: backmux layout list | save <name> | load <name> | rm <name>
-       backmux layout default [<name>]
+       backmux layout autoload [<name> <zone>]
 
 Save and load pane layouts
 
-A layout records pane positions and the view. Each pane
-stores a saved process ID or an inline launch recipe. Named layouts live
-under ~/.config/backmux/layouts/.
+A layout holds one zone: the zone in view when it was saved. It records
+where each pane is, each pane's name, each window's H or V, and the view's
+position. A pane of a saved process also keeps the process's ID. Layouts
+are plain text files in ~/.config/backmux/layouts/.
 
-  list           list saved layouts, window and pane counts, and save times
-  save <name>      keep the panes of the terminal showing them as NAME
-                 (a view on - sort, spread, pack - is saved as it shows)
-  load <name>      load the saved references and start the inline recipes
-                 detach panes outside the layout and leave them running
-  rm <name>        remove the saved layout (no process is touched)
-  default <name>   make NAME the layout backmux shell opens with (its own
-                 shell joins it); default alone prints the name, and exits
-                 1 when unset or when Ctrl-Space s has saved the screen
-                 over it since
+  list             list layouts: windows, panes, save time, autoload zone
+  save <name>      keep the zone in view as NAME (a view on - sort,
+                   spread, pack - is saved as it shows)
+  load <name>      load NAME into the zone in view; no other zone changes
+  rm <name>        remove the layout and its autoload mark; no process is
+                   touched
+  autoload <name> <zone>
+                   load NAME into zone 1-9 when backmux shell starts as
+                   the machine's first workspace; zone 0 removes the mark
+  autoload         print the layout marked for each zone
 
 save and load act on one workspace: from inside a pane, the workspace that
 pane is in; otherwise the only workspace or, with several, the primary (the
-workspace that has run longest). The workspaces on a machine share one map.
+workspace that has run longest).
 
-A saved reference attaches to the same process or relaunches its ID with
-its retained state. Loading clears references to removed saved processes.
-An unsaved pane contributes its launch recipe at save time. Each load
-starts it with a new name and ID. Save again to update the recipe.
+A load finds each pane's process by its saved ID, else by its name. It
+never starts a second copy of a process:
+  - A running process is taken from where it is shown, also from the zone
+    of another workspace.
+  - A saved process that ended starts again.
+  - An unsaved shell that ended starts again as its shell, with nothing
+    typed into it.
+  - An unsaved program that ended does not start. Save it (backmux save)
+    to start it from a layout.
+  - A name with no process becomes a new shell with that name, in the
+    active pane's directory.
+Panes in the zone that are not in the layout detach and keep running.
 
-backmux shell opens with one layout, kept in ~/.config/backmux/slot. A
-backmux shell that starts while another workspace runs joins the shared map
-and opens no layout. In the terminal, Ctrl-Space s saves the screen into it:
-what you see is what you start with next time, and nothing has to be named.
-Ctrl-Space S saves the screen under a name as well. The Record Manager
-(Ctrl-Space r, or Records on the bar) lists the named layouts on its Layouts
-tab: Enter loads one. Loading a named layout or default <name> changes what
-is opened only as said above. A layout's row in the Record Manager names the
-layout last loaded or saved and says whether panes have been added, removed
-or moved since.
+A workspace starts with its own shell and loads no layout, unless a layout
+is marked to autoload. Only a backmux shell that starts as the machine's
+first workspace loads the marked layouts, each into its zone. Its own shell
+joins the layout of its zone. A zone has one autoload layout, and a layout
+autoloads into one zone.
 
-To save and select a default layout, run backmux layout save work and then
-backmux layout default work.
+In the terminal, Ctrl-Space s saves the zone in view over its layout. In a
+zone with no layout, it asks for a name, as Ctrl-Space S does. The Record
+Manager (Ctrl-Space r) lists the layouts on its Layouts tab: Enter loads
+one into the zone in view, s saves over it, and a marks it to autoload.
+
+A layout file from an older backmux is refused: save the zone again.
+
+To save the zone in view and load it into zone 1 when backmux shell starts,
+run backmux layout save work and then backmux layout autoload work 1.
 See backmux help panes.
 [agent]
 An agent's tasks don't need this command; backmux help lists them.

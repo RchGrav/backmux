@@ -18,10 +18,10 @@ int backmux_record_checked_i64_to_pid(int64_t v, pid_t *out) {
     return 0;
 }
 
-static int read_fields(const char *j, struct backmux_run_record *r, bool recipe_only) {
+static int read_fields(const char *j, struct backmux_run_record *r) {
     for (size_t i = 0; i < backmux_record_field_count; i++) {
         const struct backmux_record_field *fs = &backmux_record_fields[i];
-        if ((fs->flags & RF_WRONLY) || (recipe_only && !(fs->flags & RF_RECIPE))) continue;
+        if (fs->flags & RF_WRONLY) continue;
         char *p = (char *)r + fs->off;
         bool ok = false;
         int64_t v = 0;
@@ -116,20 +116,11 @@ static void read_launch_details(const char *j, struct backmux_run_record *r) {
     }
 }
 
-int backmux_parse_layout_recipe(const char *json, struct backmux_run_record *r) {
-    memset(r, 0, sizeof(*r));
-    if (!json || *json != '{' || read_fields(json, r, true) != 0) return -1;
-    read_launch_details(json, r);
-    if (r->recipe.mode_tty && r->recipe.argc > 0 && r->recipe.argv[0][0]) return 0;
-    backmux_free_run_record(r);
-    return -1;
-}
-
 int backmux_load_record(const char *path, struct backmux_run_record *r) {
     memset(r, 0, sizeof(*r));
     char *j = NULL;
     if (backmux_read_owned_file_no_symlink(path, &j) != 0) return -1;
-    if (read_fields(j, r, false) != 0) {
+    if (read_fields(j, r) != 0) {
         free(j);
         return -1;
     }

@@ -102,9 +102,19 @@ struct backmux_restore {
     char *input;
     char note[BACKMUX_PATH_MAX + 160]; /* room for a directory's path */
 };
-int backmux_restore_plan(const struct backmux_run_record *r, struct backmux_restore *p);
+/* workload false: the shell starts with nothing typed into it (a layout
+ * starting an unsaved terminal again; never its old foreground program). */
+int backmux_restore_plan(const struct backmux_run_record *r, bool workload, struct backmux_restore *p);
 void backmux_restore_free(struct backmux_restore *p);
-int backmux_launch_layout_recipe(const struct backmux_invocation *inv, const struct backmux_store *store);
+/* The retained process again, in the background, as a shell with nothing
+ * typed into it (backmux_restore_plan with workload false). */
+int backmux_start_retained_shell(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                 const struct backmux_run_record *r);
+/* Ask the workspace that shows panes (chat/mux.<pid>.ask) and wait for its
+ * answer: 0 and *answer "ok..." or "error WHY"; -1 when there was nobody
+ * to ask (said on stderr). */
+int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
+                         char *answer, size_t an);
 int backmux_collect_history(const struct backmux_store *store, const char *boot, bool include_lost, int *removed);
 struct backmux_session_item;
 int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store,
