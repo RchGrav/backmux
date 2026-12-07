@@ -25,6 +25,8 @@ NEW TERMINALS, SPLITS AND ZONES
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
+  Tab Shift-Tab   Next or previous tab: Running, Ended, Saved, Layouts; a
+                  click on a tab opens it
   Left/Right      Select the name or a cell: Launch Recipe (saved), Logs
                   and Recordings (kept), Keep Running
   Space           On the name: tag the row. On a cell: toggle it; on a

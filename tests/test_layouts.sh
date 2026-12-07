@@ -6,11 +6,12 @@
 # (AGENTS.md) - new tests go in files by area.
 
 # Opens the Record Manager on terminal $1, filtered to the layout named
-# work, waits for the text $2, and closes it.
+# work, on the Layouts tab (Shift-Tab from Running), waits for the text $2,
+# and closes it.
 layout_row_shows() {
   "$BACKMUX_TEST_BIN" send "$1" -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait "$1" --match 'Record Manager' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send "$1" '/work' -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send "$1" '/work' -k Enter -k S-Tab || return 1
   "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
   # one Esc clears the filter and the next closes; sent together they would
   # arrive as one sequence
@@ -64,13 +65,13 @@ test_layouts_save_load_default() {
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 50); do mux_slots | grep -q 'myshell' && break; sleep 0.1; done
   mux_slots | grep -Eq '^11A:y1 11B:y2 11C:y3 12A:myshell $' || { echo "the shell did not open with its layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  # Records on the bar opens the Record Manager; the wheel steps down to the
-  # layout, after the records; a second click on Records closes it
+  # Records on the bar opens the Record Manager; Shift-Tab goes from Running
+  # back to Layouts; a second click on Records closes it
   read -r c r < <(screen_pos sterm ' Records ') || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm --mouse "click,$((c + 2)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  for i in $(seq 1 12); do "$BACKMUX_TEST_BIN" send sterm --mouse 'scroll-down,60,12' || return 1; done
-  "$BACKMUX_TEST_BIN" wait sterm --match 'Saved layout, opens with backmux shell' --timeout 5000 >/dev/null || { echo "the wheel did not reach the layout" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send sterm -k S-Tab || return 1
+  "$BACKMUX_TEST_BIN" wait sterm --match 'Saved layout, opens with backmux shell' --timeout 5000 >/dev/null || { echo "Shift-Tab did not open Layouts" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm --mouse "click,$((c + 2)),$r" || return 1
   wait_gone sterm 'Record Manager' || { echo "a second click on Records did not close the Record Manager" >&2; return 1; }
   # a press outside the Record Manager (100 columns wide, centered) closes it
