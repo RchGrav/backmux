@@ -343,10 +343,11 @@ EOF
   "$BACKMUX_TEST_BIN" send clip-ws -k Up -k Up -k Up -k Up -k Enter || return 1
   wait_gone clip-ws 'Record Manager' || return 1
   # it writes to the clipboard once a key reaches it: a write while no one is attached is not kept
+  "$BACKMUX_TEST_BIN" wait clip-ws --match 'osc-app' --timeout 5000 >/dev/null || { echo "osc-app is not shown: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send clip-ws -k Enter || return 1
-  for i in $(seq 1 30); do [ -f "$out" ] && break; sleep 0.1; done
+  for i in $(seq 1 100); do [ -f "$out" ] && break; sleep 0.1; done
   [ "$(cat "$out" 2>/dev/null)" = "-selection clipboard:PROGRAM-OSC52" ] ||
-    { echo "program OSC 52 not forwarded: $(cat "$out" 2>/dev/null)" >&2; return 1; }
+    { echo "program OSC 52 not forwarded: $(cat "$out" 2>/dev/null) (panes: $(mux_slots))" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
 
   rm -f "$out"
   "$BACKMUX_TEST_BIN" wait clip-ws --match 'MOUSE-TUI-CODE' --timeout 5000 >/dev/null || return 1

@@ -32,10 +32,11 @@ static bool still_running(const struct backmux_resolved_target *t) {
 /* Waits until none of the marked targets is running, or ms have passed.
  * Returns how many still are. */
 static int wait_gone(const struct backmux_resolved_target *targets, int n, const bool *waiting, int ms) {
-    for (int waited = 0;; waited += 50) {
+    int64_t until = backmux_monotonic_ms() + ms;
+    for (;;) {
         int left = 0;
         for (int i = 0; i < n; i++) left += waiting[i] && still_running(&targets[i]);
-        if (left == 0 || waited >= ms) return left;
+        if (left == 0 || backmux_monotonic_ms() >= until) return left;
         struct timespec sl = {.tv_sec = 0, .tv_nsec = 50 * 1000000L};
         nanosleep(&sl, NULL);
     }

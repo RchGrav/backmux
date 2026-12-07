@@ -803,25 +803,11 @@ static int wait_action_impl(const struct backmux_invocation *inv,
      * have no default timeout. */
     if (timeout < 0) timeout = screen_cond ? 30000 : 0;
 
-    /* docker run --rm + docker wait: an --rm process that already ended and
-     * was removed still reports how it exited (for a minute). */
-    if (!screen_cond && !backmux_token_resolves(inv, user_store, system_store, "wait", token)) {
-        int code;
-        if (backmux_auto_removed_exit(user_store, token, &code) ||
-            (system_store && backmux_auto_removed_exit(system_store, token, &code))) {
-            printf("%d\n", code);
-            return 0;
-        }
-    }
+    if (!screen_cond) return backmux_wait_token_exit(inv, user_store, system_store, token, timeout);
     struct screen_target t;
     int rc = open_screen_target(inv, user_store, system_store, "wait", token, &t);
     if (rc != 0) return rc;
-    if (!screen_cond) {
-        rc = backmux_wait_record_exit(&t.target.store, t.r.id, t.label, timeout);
-        if (rc == 0) backmux_auto_remove_settle(&t.target.store, t.r.id, 2000);
-        close_screen_target(&t);
-        return rc;
-    } else if (!t.r.has_console) {
+    if (!t.r.has_console) {
         rc = no_screen(&t);
         close_screen_target(&t);
         return rc;

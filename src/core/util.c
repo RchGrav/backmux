@@ -52,6 +52,12 @@ int backmux_write_all(int fd, const void *buf, size_t n) {
     return 0;
 }
 
+int64_t backmux_monotonic_ms(void) {
+    struct timespec ts = {0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* Detach a daemonizing process from the invoking terminal's stdio. */
 void backmux_close_stdio_to_devnull(void) {
     int fd = open("/dev/null", O_RDWR);

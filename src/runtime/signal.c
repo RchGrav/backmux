@@ -122,7 +122,8 @@ static void not_running_here(const struct backmux_run_record *r, bool can_tell) 
 
 /* Whether the process has stopped running, as this shell can tell, within ms. */
 static bool call_ended_within(const struct backmux_store *store, const char *id, int ms) {
-    for (int waited = 0;; waited += ms >= 0 ? 50 : 0) {
+    int64_t until = backmux_monotonic_ms() + (ms >= 0 ? ms : 0);
+    for (;;) {
         struct backmux_run_record cur;
         char path[BACKMUX_PATH_MAX], boot[128];
         if (backmux_load_record_by_id(store->record_dir, id, &cur, path, sizeof(path)) != 0) {
@@ -133,7 +134,7 @@ static bool call_ended_within(const struct backmux_store *store, const char *id,
             backmux_free_run_record(&cur);
             if (st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE) return true;
         }
-        if (ms >= 0 && waited >= ms) return false;
+        if (ms >= 0 && backmux_monotonic_ms() >= until) return false;
         struct timespec sl = {.tv_sec = 0, .tv_nsec = 50 * 1000000L};
         nanosleep(&sl, NULL);
     }
