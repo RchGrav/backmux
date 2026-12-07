@@ -9,18 +9,23 @@
  *   wide 1 5          the windows set to H (1-9 in the zone)
  *   pane 1A NAME [ID] a pane: window, quad, its name, and its process's
  *                     ID when the process is saved
+ *   from 1A MACHINE NAME [ID]
+ *                     the pane showed a linked machine's process when it
+ *                     was saved: its name there, and its ID there when it
+ *                     is saved there (section 8, rule 12)
  * Why names: a pane of an unsaved process is a labeled terminal, and a
- * layout never starts a second copy of a process (mux_layout_member.c). */
+ * layout never starts a second copy of a process (mux_layout_member.c).
+ * A linked machine's layouts come in its list (link_lists.h), and a load
+ * of one takes its running terminals. */
 #include "mux.h"
+#include "link_lists.h"
+
+static const char *home_dir(void) {
+    return backmux_console_home() ? backmux_console_home() : getenv("HOME");
+}
 
 static int layouts_dir(char *out, size_t n) {
-    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
-    char cfg[BACKMUX_PATH_MAX];
-    if (!home || backmux_settings_path(home, cfg, sizeof(cfg)) != 0) return -1;
-    char *slash = strrchr(cfg, '/');
-    if (!slash) return -1;
-    *slash = '\0';
-    return backmux_checked_snprintf(out, n, "%s/layouts", cfg);
+    return home_dir() ? backmux_layouts_dir(home_dir(), out, n) : -1;
 }
 
 static int layout_path(const char *name, char *out, size_t n) {
@@ -62,10 +67,31 @@ static void mark_zone(struct mux *m, int z, const char *name) {
 
 /* ---- save ------------------------------------------------------------------- */
 
+struct saved_there {
+    const char *id, *machine;
+    bool saved;
+};
+
+static bool saved_row(const struct link_row *row, void *v) {
+    struct saved_there *s = v;
+    if (strcmp(row->id, s->id) != 0 || strcmp(row->machine, s->machine) != 0) return false;
+    s->saved = row->saved;
+    return true;
+}
+
+/* A pane of a linked machine's process is this machine's own pane of that
+ * name, which the load takes or starts here, and a "from" line. */
 static void write_pane(FILE *file, const struct mux *m, const struct pane *p, int slot) {
     char place[4], path[BACKMUX_PATH_MAX];
     struct backmux_run_record r;
     mux_place_address(slot, place);
+    if (p->machine[0]) {
+        struct saved_there s = {p->id, p->machine, false};
+        link_lists_each(m->store, home_dir(), saved_row, &s);
+        fprintf(file, "pane %s %s\nfrom %s %s %s%s%s\n", place + 1, p->name, place + 1, p->machine, p->name,
+                s.saved ? " " : "", s.saved ? p->id : "");
+        return;
+    }
     bool profile = p->id[0] && backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) == 0;
     fprintf(file, "pane %s %s%s%s\n", place + 1, p->name, profile && r.saved ? " " : "", profile && r.saved ? r.id : "");
     if (profile) backmux_free_run_record(&r);
@@ -104,8 +130,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     if (!*lead) fprintf(file, "\n");
     for (int r = 0; r < 36; r++) {
         const struct pane *p = g[zone_place(z, r)];
-        /* a linked machine's process is not this machine's to load */
-        if (p && !p->machine[0] && backmux_valid_alias(p->name)) write_pane(file, m, p, zone_place(z, r)), panes++;
+        if (p && backmux_valid_alias(p->name)) write_pane(file, m, p, zone_place(z, r)), panes++;
     }
     bool written = fclose(file) == 0 && panes && size <= MAX_LAYOUT_BYTES && mux_write_small(path, text, size);
     free(text);
@@ -179,14 +204,18 @@ static void let_go(struct mux *m, int slot) {
     mux_pane_free(p);
 }
 
-bool mux_layout_load(struct mux *m, const char *name, int z, struct pane *keep, const char **why) {
+bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why) {
     if (z < 0) z = mux_view_zone(m);
     m->layout_result[0] = '\0';
     m->layout_partial = false;
-    char path[BACKMUX_PATH_MAX], *text = NULL;
+    char path[BACKMUX_PATH_MAX], *text = NULL, label[BACKMUX_AT_MACHINE_MAX];
     struct layout_file f;
-    if (layout_path(name, path, sizeof(path)) != 0 || backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &text, NULL) != 0) {
-        snprintf(m->layout_result, sizeof(m->layout_result), "No layout %s.", name);
+    snprintf(label, sizeof(label), "%.64s%s%.64s", name, machine ? "@" : "", machine ? machine : "");
+    bool got = machine ? link_lists_layout(m->store, home_dir(), machine, name, &text) == 0
+                       : layout_path(name, path, sizeof(path)) == 0 &&
+                             backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &text, NULL) == 0;
+    if (!got) {
+        snprintf(m->layout_result, sizeof(m->layout_result), "No layout %s.", label);
         *why = m->layout_result;
         return false;
     }
@@ -194,7 +223,7 @@ bool mux_layout_load(struct mux *m, const char *name, int z, struct pane *keep, 
     free(text);
     if (!readable || !f.n) {
         snprintf(m->layout_result, sizeof(m->layout_result), readable ? "Layout %s has no panes." :
-                 "Layout %s was saved by an older backmux: save it again.", name);
+                 "Layout %s was saved by an older backmux: save it again.", label);
         *why = m->layout_result;
         return false;
     }
@@ -207,7 +236,7 @@ bool mux_layout_load(struct mux *m, const char *name, int z, struct pane *keep, 
         if (!f.listed[r]) continue;
         const char *problem = NULL;
         int how = LAY_NEW;
-        struct pane *p = others + got < MUX_MAX_PANES ? mux_layout_member(m, &f.pane[r], cwd, &how, &problem) : NULL;
+        struct pane *p = others + got < MUX_MAX_PANES ? mux_layout_member(m, machine, &f.pane[r], cwd, &how, &problem) : NULL;
         if (!p && !problem) problem = "more than 96 panes";
         for (int k = 0; k < 36 && p; k++)
             if (placed[k] == p) p = NULL, problem = "listed twice";
@@ -245,11 +274,11 @@ bool mux_layout_load(struct mux *m, const char *name, int z, struct pane *keep, 
     if (keep && !keep_placed && keep_at >= 0) (void)mux_base_add(m, keep); /* the workspace's shell joins the layout */
     mux_settle(m);
     m->dirty = true;
-    mark_zone(m, z, name);
+    mark_zone(m, z, label);
     m->layout_partial = nfailed != 0;
     snprintf(m->layout_result, sizeof(m->layout_result),
              "Loaded layout %s into zone %d%s. Taken %d, attached %d, started %d, new %d, detached %d, failed %d.%s%s",
-             name, z + 1, nfailed ? " with missing panes" : "", done[LAY_TAKEN], done[LAY_ATTACHED], done[LAY_STARTED],
+             label, z + 1, nfailed ? " with missing panes" : "", done[LAY_TAKEN], done[LAY_ATTACHED], done[LAY_STARTED],
              done[LAY_NEW], detached, nfailed, nfailed ? " " : "", failures);
     return true;
 }
@@ -262,7 +291,7 @@ void mux_layout_autoload(struct mux *m, struct pane *first) {
         char name[ALIAS_MAX_LEN + 1];
         const char *why = NULL;
         if (backmux_autoload_get(home, z + 1, name, sizeof(name)) != 0) continue;
-        if (!mux_layout_load(m, name, z, z == here ? first : NULL, &why)) mux_notice(m, "%s", why ? why : "cannot load the layout");
+        if (!mux_layout_load(m, NULL, name, z, z == here ? first : NULL, &why)) mux_notice(m, "%s", why ? why : "cannot load the layout");
         else if (m->layout_partial) mux_notice(m, "%s", m->layout_result);
     }
 }
@@ -276,7 +305,7 @@ static int by_name(const void *a, const void *b) {
 void mux_layouts_read(struct mux *m) {
     char dir[BACKMUX_PATH_MAX];
     m->nlay = 0;
-    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    const char *home = home_dir();
     for (int z = 0; z < MUX_ZONES; z++)
         if (!home || backmux_autoload_get(home, z + 1, m->lay_autoload[z], sizeof(m->lay_autoload[z])) != 0)
             m->lay_autoload[z][0] = '\0';
@@ -290,7 +319,7 @@ void mux_layouts_read(struct mux *m) {
 }
 
 bool mux_layout_set_autoload(struct mux *m, const char *name, int zone) {
-    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    const char *home = home_dir();
     bool set = home && backmux_autoload_set(home, name, zone) == 0;
     mux_layouts_read(m);
     return set;
@@ -305,17 +334,18 @@ int mux_layout_autoload_zone(const struct mux *m, const char *name) {
 /* ---- requests from the command line (backmux swap, backmux layout) ------- */
 
 /* chat/mux.<pid>.ask holds one request - "swap A B", "layout save NAME",
- * "layout load NAME" - and the answer goes in chat/mux.<pid>.result. */
+ * "layout load NAME[@MACHINE]" - and the answer goes in
+ * chat/mux.<pid>.result. */
 void mux_serve_requests(struct mux *m) {
     char req_path[BACKMUX_PATH_MAX], req[256];
     if (backmux_checked_snprintf(req_path, sizeof(req_path) - 8, "%s/chat/mux.%d.ask", m->store->base, (int)getpid()) != 0 ||
         !mux_read_small(req_path, req, sizeof(req)))
         return;
     unlink(req_path);
-    char verb[16] = "", a[96] = "", b[96] = "", why2[4096] = "Invalid workspace request";
+    char verb[16] = "", a[96] = "", b[160] = "", why2[4096] = "Invalid workspace request";
     const char *why = NULL;
     int ok = -1;
-    if (sscanf(req, "%15s %95s %95s", verb, a, b) >= 2) {
+    if (sscanf(req, "%15s %95s %159s", verb, a, b) >= 2) {
         if (!strcmp(verb, "swap") && b[0]) {
             /* a place, a name or an id (mux_find.c); the second may be free */
             int sa = -1, sb = -1;
@@ -332,7 +362,9 @@ void mux_serve_requests(struct mux *m) {
             }
         } else if (!strcmp(verb, "layout") && b[0] && (!strcmp(a, "save") || !strcmp(a, "load"))) {
             bool save = !strcmp(a, "save");
-            bool done = save ? mux_layout_save(m, b, &why) : mux_layout_load(m, b, -1, NULL, &why);
+            char *at = save ? NULL : strchr(b, '@'); /* NAME@MACHINE: a linked machine's */
+            if (at) *at++ = '\0';
+            bool done = save ? mux_layout_save(m, b, &why) : mux_layout_load(m, at, b, -1, NULL, &why);
             if (done) {
                 if (save) snprintf(why2, sizeof(why2), "Saved zone %d as layout %s.", mux_view_zone(m) + 1, b);
                 else snprintf(why2, sizeof(why2), "%s", m->layout_result);

@@ -1,5 +1,5 @@
-usage: backmux layout list | save <name> | load <name> | rm <name>
-       backmux layout autoload [<name> <zone>]
+usage: backmux layout list | save <name> | load <name>[@<machine>]
+       backmux layout rm <name> | autoload [<name> <zone>]
 
 Save and load pane layouts
 
@@ -12,6 +12,9 @@ are plain text files in ~/.config/backmux/layouts/.
   save <name>      keep the zone in view as NAME (a view on - sort,
                    spread, pack - is saved as it shows)
   load <name>      load NAME into the zone in view; no other zone changes
+  load <name>@<machine>
+                   load a linked machine's layout: its running terminals
+                   are attached here, and nothing starts
   rm <name>        remove the layout and its autoload mark; no process is
                    touched
   autoload <name> <zone>
@@ -43,9 +46,17 @@ joins the layout of its zone. A zone has one autoload layout, and a layout
 autoloads into one zone.
 
 In the terminal, Ctrl-Space s saves the zone in view over its layout. In a
-zone with no layout, it asks for a name, as Ctrl-Space S does. The Record
+zone with no layout of this machine, it asks for a name, as Ctrl-Space S
+does. The Record
 Manager (Ctrl-Space r) lists the layouts on its Layouts tab: Enter loads
 one into the zone in view, s saves over it, and a marks it to autoload.
+
+A linked machine's layouts (backmux help remote) follow this machine's, as
+name@machine. A load of one takes that machine's running terminals and
+starts nothing; a pane whose process does not run there fails. Saved here,
+such a pane is this machine's own pane of that name, and the file keeps a
+from line that names the process it came from. A load of that layout takes
+nothing from the other machine.
 
 A layout file from an older backmux is refused: save the zone again.
 

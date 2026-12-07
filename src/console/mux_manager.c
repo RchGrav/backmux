@@ -108,13 +108,14 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     struct mux_manager *manager = m->manager;
     struct backmux_session_item *items;
     size_t count;
-    char current[ID_STR_LEN] = "", layout[ALIAS_MAX_LEN + 1] = "";
-    int named = 0; /* a layout's or a machine's row, selected by its name */
+    char current[ID_STR_LEN] = "", layout[ALIAS_MAX_LEN + 1] = "", machine[ALIAS_MAX_LEN + 1] = "";
+    int named = 0; /* a layout's or a machine's row, selected by its name (and a linked layout's machine) */
     if (!selected && manager->selected < manager->count) {
         snprintf(current, sizeof(current), "%s", manager->items[manager->selected].id);
         if (manager->kinds[manager->selected] <= MUX_MANAGER_LAYOUT) {
             named = manager->kinds[manager->selected];
             snprintf(layout, sizeof(layout), "%s", manager->items[manager->selected].name);
+            snprintf(machine, sizeof(machine), "%s", manager->items[manager->selected].machine);
         }
         selected = current;
     }
@@ -188,7 +189,7 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     count = kept;
     bool found = false;
     for (size_t i = 0; i < count && !found; i++) {
-        found = layout[0] ? kinds[i] == named && !strcmp(items[i].name, layout)
+        found = layout[0] ? kinds[i] == named && !strcmp(items[i].name, layout) && !strcmp(items[i].machine, machine)
                           : selected && *selected && !strcmp(items[i].id, selected);
         if (found) manager->selected = i;
     }
@@ -286,7 +287,8 @@ bool mux_manager_enter_opens(const struct mux *m) {
     const struct mux_manager *manager = m->manager;
     if (m->panel || !manager->count) return false;
     int kind = manager->kinds[manager->selected];
-    if (manager->items[manager->selected].machine[0]) return kind == PK_TTY; /* only attach reaches another machine */
+    if (manager->items[manager->selected].machine[0]) /* only attach and a layout's load reach another machine */
+        return kind == PK_TTY || kind == MUX_MANAGER_LAYOUT;
     return kind == PK_TTY || kind == PK_SCROLL || kind == PK_ENDED || kind == MUX_MANAGER_LAYOUT;
 }
 

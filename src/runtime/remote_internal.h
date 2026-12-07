@@ -94,6 +94,10 @@ int linked_command_back(const struct backmux_store *store, const char *machine, 
                         int target, const char *name);
 /* Chat history across linked machines (linked_chat.c). The logs this
  * machine sent over one connection, and how far. */
+/* This machine's layouts as the list's "y NAME LINE" lines into out
+ * (linked_layouts.c); their length. */
+size_t linked_layouts_list(const char *home, char *out, size_t cap);
+
 #define LINKED_CHAT_LOGS 16
 struct linked_chat_log {
     char name[ALIAS_MAX_LEN + 1];

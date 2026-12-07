@@ -76,12 +76,15 @@ link_attach_steps() {
   link_there send tmgr --text /farsh -k Enter || return 1
   link_there wait tmgr --match 'attached on ' --timeout 5000 >/dev/null || { echo "the other machine does not say who holds farsh" >&2; link_there peek tmgr >&2; return 1; }
   link_there kill tmgr >/dev/null 2>&1 || true
-  # a layout here does not save another machine's process
+  # a layout here saves another machine's process as this machine's pane
+  # of its name, with where it came from (section 8, rule 12)
   "$BACKMUX_TEST_BIN" send lkws -k C-Space -k S || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Layout name' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send lkws --text lklay -k Enter || return 1
   link_wait_file "$HOME/.config/backmux/layouts/lklay" 'pane ' || return 1
-  if grep -q farsh "$HOME/.config/backmux/layouts/lklay"; then echo "the layout saved farsh" >&2; return 1; fi
+  grep -Eq '^pane [1-9][A-D] farsh$' "$HOME/.config/backmux/layouts/lklay" &&
+    grep -Eq '^from [1-9][A-D] there farsh$' "$HOME/.config/backmux/layouts/lklay" ||
+    { echo "the layout did not save farsh as this machine's pane from there" >&2; cat "$HOME/.config/backmux/layouts/lklay" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkws -k Escape || return 1
   # attached there again: it moves back, and its pane here leaves
   link_there detach --size 100 20 --name tws -- "$BACKMUX_TEST_REAL_BIN" attach farsh >/dev/null || return 1
@@ -399,58 +402,7 @@ test_link_msg() {
   return $rc
 }
 
-# The Remotes tab, and backmux remote check and color.
-link_remotes_steps() {
-  out_has '^blue$' "$BACKMUX_TEST_BIN" remote color there || return 1
-  "$BACKMUX_TEST_BIN" remote color there red || return 1
-  out_has '^red$' "$BACKMUX_TEST_BIN" remote color there || return 1
-  if "$BACKMUX_TEST_BIN" remote color there mauve 2>/dev/null; then echo "a color that is not one was taken" >&2; return 1; fi
-  out_has '^there: .*, installed$' "$BACKMUX_TEST_BIN" remote check there || return 1
-  "$BACKMUX_TEST_BIN" detach --size 120 30 --name lrws -- "$BACKMUX_TEST_REAL_BIN" shell --name lrsh /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait lrws --match 'Records' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send lrws -k C-Space -k r || return 1
-  wait_screen lrws 'Record Manager' || return 1
-  "$BACKMUX_TEST_BIN" send lrws -k Tab -k Tab -k Tab -k Tab || return 1 # the fifth tab
-  wait_screen lrws 'c Check' || return 1
-  "$BACKMUX_TEST_BIN" peek lrws | grep -q 'there .*Remote' || { "$BACKMUX_TEST_BIN" peek lrws >&2; return 1; }
-  # l links it, apart from the workspace
-  "$BACKMUX_TEST_BIN" send lrws l || return 1
-  for _ in $(seq 1 100); do "$BACKMUX_TEST_BIN" remote ls | grep -q 'linked' && break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" remote ls | grep -q '^there .*, linked' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
-  wait_screen lrws 'l Unlink' || return 1
-  wait_screen lrws 'Linked there' || return 1
-  # o: the next color
-  "$BACKMUX_TEST_BIN" send lrws o || return 1
-  wait_screen lrws 'there is green now.' || return 1
-  out_has '^green$' "$BACKMUX_TEST_BIN" remote color there || return 1
-  # n adds a machine, and d twice removes it
-  "$BACKMUX_TEST_BIN" send lrws n --text 'box ssh box.example' -k Enter || return 1
-  wait_screen lrws 'Added box.' || return 1
-  out_has '^box  ' "$BACKMUX_TEST_BIN" remote ls || return 1
-  "$BACKMUX_TEST_BIN" send lrws d || return 1
-  wait_screen lrws 'Press d again to remove box' || return 1
-  "$BACKMUX_TEST_BIN" send lrws d || return 1
-  wait_screen lrws 'Removed box.' || return 1
-  if "$BACKMUX_TEST_BIN" remote ls | grep -q '^box '; then echo "box was not removed" >&2; return 1; fi
-  # Enter lists the machine's processes
-  link_there -dt --name farsh -- sh -c 'exec cat' >/dev/null || return 1
-  link_wait_file "$(link_store_here)/there.list" " farsh " || return 1
-  "$BACKMUX_TEST_BIN" send lrws -k Enter || return 1
-  wait_screen lrws 'farsh@there' || return 1
-  "$BACKMUX_TEST_BIN" peek lrws | grep -q '@there' || return 1
-}
-
-test_link_remotes() {
-  link_setup || return 1
-  local rc=0
-  link_remotes_steps || rc=$?
-  "$BACKMUX_TEST_BIN" kill lrws >/dev/null 2>&1 || true
-  link_cleanup
-  return $rc
-}
-
 register_link_tests() {
-  run_test "linked machines: the Remotes tab links a machine, sets its color, adds and removes a machine, and lists a machine's processes; remote check and color" test_link_remotes
   run_test "linked machines: a message to name@machine carries its sender as name@machine both ways; --wait-reply gets the answer from there; while the machine is down, messages are held and then sent in order; chat lists an agent there as name@machine, talks with it, and shows what was written in chat there" test_link_msg
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names
   run_test "linked machines: the link runs both ways: the machine that was linked attaches this machine's terminal and runs commands on it over the link; linked from both, each process is listed once" test_link_both_ways

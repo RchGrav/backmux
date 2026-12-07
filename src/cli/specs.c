@@ -67,7 +67,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"set", NULL, 2, -1, SPEC_OWN_HELP, "usage: backmux set <target> <setting>[=<value>]"},
     {"unset", NULL, 2, 2, SPEC_OWN_HELP, "usage: backmux unset <target> <setting>"},
     {"swap", NULL, 1, 2, SPEC_STRICT, "usage: backmux swap <target>,<target>"},
-    {"layout", NULL, 1, 3, SPEC_STRICT, "usage: backmux layout list | save <name> | load <name> | rm <name> | autoload [<name> <zone>]"},
+    {"layout", NULL, 1, 3, SPEC_STRICT, "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | autoload [<name> <zone>]"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
     {"mcp", NULL, 0, 0, SPEC_STRICT, "usage: backmux mcp"},
