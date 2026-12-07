@@ -113,10 +113,26 @@ static bool moves_write(struct backmux_recorder *r, uint64_t now, int row, int c
     return true;
 }
 
+/* Whether any of the cells shows something: a character, an attribute that
+ * shows on a blank, or a background color. */
+static bool cells_drawn(const struct backmux_screen_change *change) {
+    const uint8_t shows = BACKMUX_ATTR_UNDERLINE | BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_STRIKE;
+    for (int i = 0; i < change->count; i++) {
+        const struct backmux_cell *c = &change->cells[i];
+        bool blank = c->ch == 0 || c->width == 0 || (c->ch == ' ' && !c->marks);
+        if (!blank || (c->attrs & shows) || !(c->flags & BACKMUX_CELL_BG_DEFAULT)) return true;
+    }
+    return false;
+}
+
 /* The screen model's hook: cells changed, in the program's order. */
 void record_moves_cells(void *context, const struct backmux_screen_change *change) {
     struct backmux_recorder *r = context;
-    if (!r->moves || r->moves_held_until_ns) return;
+    if (!r->moves) return;
+    if (r->moves_held_until_ns) {
+        if (!r->moves_update_held && !r->moves_held_drawn) r->moves_held_drawn = cells_drawn(change);
+        return;
+    }
     uint64_t now = record_now(r);
     if (change->row >= change->rows || change->col + change->count > change->cols ||
         !moves_place(r, now, change->rows, change->cols, change->alternate) ||
@@ -176,6 +192,7 @@ void record_moves_open_span(struct backmux_recorder *r, const struct backmux_scr
 static void moves_release(struct backmux_recorder *r, uint64_t at) {
     r->moves_held_until_ns = 0;
     r->moves_update_held = false;
+    r->moves_held_drawn = false;
     record_moves_sync(r, r->screen, at);
 }
 
@@ -236,12 +253,23 @@ void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
  * then the screen is recorded as the cells that differ from the screen
  * before the clear, as one change, as version 4 recorded every screen. A
  * hold lasts at most a beat: a program that draws without a pause is
- * recorded once a beat. Every other change is recorded as a move. */
+ * recorded once a beat. Another clear ends the hold first when the program
+ * has drawn since the last one: each picture is its own change, also when
+ * the broker reads two pictures at once (it reads late on a loaded
+ * machine, and the pause between them is not seen). A clear that follows
+ * a clear or a switch of screen with nothing drawn between stays in the
+ * same change, so no empty screen is recorded. Every other change is
+ * recorded as a move. */
 void record_moves_clear(struct backmux_recorder *r) {
-    if (!r->moves || r->text.active || r->moves_held_until_ns) return;
+    if (!r->moves || r->text.active || r->moves_update_held) return;
     uint64_t now = record_now(r);
+    if (r->moves_held_until_ns) {
+        if (!r->moves_held_drawn) return;
+        moves_release(r, now);
+        if (!r->moves) return;
+    }
     r->moves_held_until_ns = now + TH_BEAT_NS;
-    r->moves_update_held = false;
+    r->moves_held_drawn = false;
     r->moves_output_ns = now;
 }
 
