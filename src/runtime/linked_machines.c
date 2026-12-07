@@ -174,14 +174,14 @@ struct reader {
 };
 
 /* A stream asked for by the other side: "open TOKEN ID GEN 0|1" (1: a
- * resume) or "run TOKEN". */
+ * resume), "files TOKEN ID", or "run TOKEN". */
 struct ask {
     char token[LINKED_TOKEN_LEN + 1], id[ID_STR_LEN], gen[LINKED_TOKEN_LEN + 1];
-    bool resume;
+    bool resume, files;
 };
 
-/* backmux remote _reverse NAME TOKEN ID GEN [--resume], or for "run" _run
- * NAME TOKEN, apart from this process. */
+/* backmux remote _reverse NAME TOKEN ID GEN [--resume] (GEN --files for
+ * "files"), or for "run" _run NAME TOKEN, apart from this process. */
 static void start_reverse(const char *name, const struct ask *a) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return;
@@ -191,7 +191,9 @@ static void start_reverse(const char *name, const struct ask *a) {
         if (fork() != 0) _exit(0);
         int null = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (null >= 0) dup2(null, 0), dup2(null, 1), dup2(null, 2);
-        if (a->id[0])
+        if (a->files)
+            execl(self, "backmux", "remote", "_reverse", name, a->token, a->id, "--files", (char *)NULL);
+        else if (a->id[0])
             execl(self, "backmux", "remote", "_reverse", name, a->token, a->id, a->gen, a->resume ? "--resume" : (char *)NULL,
                   (char *)NULL);
         else
@@ -202,25 +204,28 @@ static void start_reverse(const char *name, const struct ask *a) {
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) continue;
 }
 
-/* The words of an "open" or "run" line, checked; id is "" for run. */
+/* The words of an "open", "files" or "run" line, checked; id is "" for run. */
 static bool open_line(const char *line, struct ask *a) {
     char t[LINKED_TOKEN_LEN + 2] = "", i[ID_STR_LEN + 2] = "", g[LINKED_TOKEN_LEN + 2] = "";
     int resume = 0;
-    bool run = sscanf(line, "run %17s", t) == 1;
-    if (!run && (sscanf(line, "open %17s %13s %17s %d", t, i, g, &resume) != 4 || !backmux_valid_id(i) ||
-                 !linked_valid_token(g)))
+    bool run = sscanf(line, "run %17s", t) == 1, files = !run && sscanf(line, "files %17s %13s", t, i) == 2;
+    if (files && !backmux_valid_id(i)) return false;
+    if (!run && !files && (sscanf(line, "open %17s %13s %17s %d", t, i, g, &resume) != 4 || !backmux_valid_id(i) ||
+                           !linked_valid_token(g)))
         return false;
     if (!linked_valid_token(t)) return false;
     snprintf(a->token, sizeof(a->token), "%s", t);
     snprintf(a->id, sizeof(a->id), "%s", run ? "" : i);
-    snprintf(a->gen, sizeof(a->gen), "%s", run ? "" : g);
+    snprintf(a->gen, sizeof(a->gen), "%s", run || files ? "" : g);
     a->resume = resume == 1;
+    a->files = files;
     return true;
 }
 
 static int put_ask(char *out, size_t n, const struct ask *a) {
-    return a->id[0] ? snprintf(out, n, "open %s %s %s %d\n", a->token, a->id, a->gen, a->resume ? 1 : 0)
-                    : snprintf(out, n, "run %s\n", a->token);
+    return a->files   ? snprintf(out, n, "files %s %s\n", a->token, a->id)
+           : a->id[0] ? snprintf(out, n, "open %s %s %s %d\n", a->token, a->id, a->gen, a->resume ? 1 : 0)
+                      : snprintf(out, n, "run %s\n", a->token);
 }
 
 static bool read_lines(struct reader *rd, const struct side *s, bool *got) {

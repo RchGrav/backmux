@@ -342,13 +342,6 @@ bool mux_play_blit(struct mux *m, const struct pane *p);
 bool mux_play_on(const struct mux *m, const struct pane *p);
 void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want *want);
 bool mux_play_moving(const struct mux *m);
-/* A pane's recording (mux_th.c): opened read-only (*fd is the file, kept by
- * the caller while the reader lives), and libth's screen as a frame to blit
- * (out->cells is replaced). */
-struct mux_history_pending { off_t size; uint64_t committed_end; int64_t deadline; };
-th_reader *mux_th_open(const struct mux *m, struct pane *p, int *fd,
-                       struct mux_history_pending *pending);
-bool mux_th_waiting(struct mux_history_pending *pending, int fd, th_reader *r, int64_t now);
 /* The scrollback (mux_scroll.c): the active pane's text, reflowed to the
  * pane, scrolled by the prefix then PgUp, Shift-PgUp, or the wheel. key and
  * wheel say whether they took the input; due is how long until its bar

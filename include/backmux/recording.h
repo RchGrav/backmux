@@ -2,13 +2,29 @@
 #include "backmux/screen.h"
 #include "th.h"
 
+/* A recording read through calls in place of its files: one on a linked
+ * machine (console/link_files.h). File BACKMUX_RECORDING_TH5 is NAME.th5,
+ * _CLOSING NAME.th5.closing and _TAIL NAME.th5.tail (th_play_io's numbers),
+ * and _THST NAME.thst. size: 0 with the file's size, or -1 when it is not
+ * there; read_at: 0 with all len bytes at offset, or -1. */
+enum { BACKMUX_RECORDING_TH5, BACKMUX_RECORDING_CLOSING, BACKMUX_RECORDING_TAIL, BACKMUX_RECORDING_THST };
+struct backmux_recording_io {
+    void *ctx;
+    int (*size)(void *ctx, int file, uint64_t *size_out);
+    int (*read_at)(void *ctx, int file, uint64_t offset, void *data, size_t len);
+};
+/* The archive read through io, which must outlive the reader
+ * (src/viewer/archive.c). */
+th_reader *backmux_archive_open_io(const struct backmux_recording_io *io);
+
 /* The screens of a recording: the terminal moves in NAME.th5, beside the
- * archive NAME.thst (src/viewer/archive_moves.c). */
+ * archive NAME.thst (src/viewer/archive_moves.c), or read through io. */
 struct backmux_moves {
     struct th_play *play; /* NULL: the recording holds no screens */
     th_state *state;      /* the screen of the last moment asked for */
 };
 void backmux_moves_open(struct backmux_moves *moves, const char *archive_path);
+void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_recording_io *io);
 void backmux_moves_close(struct backmux_moves *moves);
 /* Reads the file again: a recording still being made has grown. */
 void backmux_moves_refresh(struct backmux_moves *moves);
@@ -18,13 +34,15 @@ void backmux_moves_refresh(struct backmux_moves *moves);
 const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_ns, bool spread);
 
 struct backmux_recording {
-    int fd;
+    int fd;                         /* the archive; -1 when read through io */
+    struct backmux_recording_io io; /* when fd is -1 */
     th_reader *reader;
     th_state *layout;
     struct backmux_moves moves;
 };
 
 int backmux_recording_open(struct backmux_recording *recording, const char *path);
+int backmux_recording_open_io(struct backmux_recording *recording, const struct backmux_recording_io *io);
 void backmux_recording_close(struct backmux_recording *recording);
 /* The frame a player shows at the playhead `time_ns`, on libth's beat
  * schedule (th_reader_beat_time). spread: playing, each beat's changes are

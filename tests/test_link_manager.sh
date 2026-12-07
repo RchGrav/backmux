@@ -1,8 +1,9 @@
 # tests/test_link_manager.sh - linked machines in the Record Manager
-# (docs/linked-workspaces.md, section 8, rules 11 and 12; section 11,
-# rules 5 and 6): the Remotes tab, backmux remote check and color, and the
-# other machine's layouts. Sourced by test_backmux.sh after test_link.sh,
-# whose helpers (link_setup, link_there, link_cleanup) it uses.
+# (docs/linked-workspaces.md, section 8, rules 11 and 12; section 10;
+# section 11, rules 5 and 6): the Remotes tab, backmux remote check and
+# color, the other machine's layouts, and its recordings. Sourced by
+# test_backmux.sh after test_link.sh, whose helpers (link_setup,
+# link_there, link_cleanup) it uses.
 
 # The Remotes tab, and backmux remote check and color.
 link_remotes_steps() {
@@ -108,7 +109,109 @@ test_link_layouts() {
   return $rc
 }
 
+# One request to backmux remote _files MACHINE ID, run by $1 (link_there,
+# or the test binary): the first line of its answer. Its input stays open
+# until the answer comes.
+link_files_ask() {
+  local who=$1 machine=$2 id=$3 request=$4 out
+  out="$TEST_ROOT/files.$RANDOM"
+  : >"$out"
+  { printf '%s\n' "$request"; for _ in $(seq 1 100); do [ -s "$out" ] && break; sleep 0.1; done; } |
+    "$who" remote _files "$machine" "$id" >>"$out"
+  sed -n 1p "$out"
+}
+
+# Another machine's recordings (section 10): read through backmux remote
+# serve --files, in the scrollback, playback, and the Record Manager; the
+# bytes that never change are copied here.
+link_recordings_steps() {
+  local id eid nid list host out have
+  link_there -dt --name farsh -- sh -c 'i=1; while [ $i -le 150 ]; do echo "FAR-LINE-$i"; i=$((i+1)); done; exec cat' >/dev/null || return 1
+  link_there -dt --name farend -- sh -c 'echo "FAR-$((6 * 7))-ENDED"; sleep 0.2' >/dev/null || return 1
+  link_there -d --name farsvc -- sh -c 'echo SERVICE' >/dev/null || return 1 # a service keeps a log, and no recording
+  id=$(link_there inspect --format '{{.Id}}' farsh) && eid=$(link_there inspect --format '{{.Id}}' farend) || return 1
+  # the file server: a size, a range, and nothing for what is not there
+  out=$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 's thst') || return 1
+  [[ "$out" =~ ^o\ [0-9]+\ [0-9]+$ ]] || { echo "size: $out" >&2; return 1; }
+  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 'r thst 0 4')" = 'd 4' ] || { echo "a range was not answered" >&2; return 1; }
+  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 'r thst 0 99999999999')" = n ] || { echo "a range past the end was answered" >&2; return 1; }
+  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there 0123456789ab 's thst')" = n ] || { echo "a missing file was answered" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  link_wait_file "$(link_store_here)/there.list" "p $id tty 0 farsh " || return 1
+  link_wait_file "$(link_store_here)/there.list" "p $eid ended 0 farend " || return 1
+  # the scrollback and playback of a pane attached from there
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name lrcws -- "$BACKMUX_TEST_REAL_BIN" shell --name lrcsh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lrcws --match 'Records' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
+  wait_screen lrcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws --text /farsh -k Enter || return 1
+  wait_screen lrcws 'On there: sh -c' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k Enter || return 1
+  wait_screen lrcws 'FAR-LINE-150' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k S-PageUp -k Home || return 1
+  "$BACKMUX_TEST_BIN" wait lrcws --regex 'FAR-LINE-1( |$)' --timeout 10000 >/dev/null ||
+    { echo "the scrollback did not show the first line from there" >&2; "$BACKMUX_TEST_BIN" peek lrcws >&2; return 1; }
+  have="$(link_store_here)/cache/there/$id.thst.have"
+  link_wait_file "$have" 'ino ' || return 1
+  grep -Eq '^[0-9]+ [1-9][0-9]*$' "$have" || { echo "no bytes of the recording were copied here" >&2; cat "$have" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws q || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k ',' || return 1
+  wait_screen lrcws '◀◀  ▶   ▶▶' || { echo "playback of the pane from there did not start" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek lrcws | grep -q 'FAR-LINE-150' || { echo "playback does not show the pane's screen" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws q || return 1
+  # p plays an ended process's recording there
+  "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
+  wait_screen lrcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws --text /farend -k Enter -k Tab || return 1 # the Ended tab
+  wait_screen lrcws 'farend@there' || return 1
+  wait_screen lrcws 'p Play' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws p || return 1
+  wait_screen lrcws 'FAR-42-ENDED' || { echo "the Record Manager did not play the recording from there" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws q || return 1
+  "$BACKMUX_TEST_BIN" send lrcws / -k C-u --text farsvc -k Enter || return 1
+  wait_screen lrcws 'farsvc@there' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws p || return 1
+  wait_screen lrcws 'No recording of it on there.' || return 1
+  if ls "$(link_store_here)/cache/there/$(link_there inspect --format '{{.Id}}' farsvc)".* 2>/dev/null; then
+    echo "a process with no recording left files here" >&2; return 1
+  fi
+  # a copy goes once the process is no longer listed there
+  [ -e "$(link_store_here)/cache/there/$eid.thst.have" ] || { echo "the played recording was not copied" >&2; ls -la "$(link_store_here)/cache/there" >&2; return 1; }
+  link_there rm farend >/dev/null || return 1
+  for _ in $(seq 1 100); do grep -q " $eid " "$(link_store_here)/there.list" || break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" send lrcws -k Escape || return 1 # the filter goes, then the list
+  wait_gone lrcws 'filter farsvc' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k Escape || return 1
+  wait_gone lrcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k S-PageUp -k Home || return 1 # the scrollback reads from there again
+  "$BACKMUX_TEST_BIN" wait lrcws --regex 'FAR-LINE-1( |$)' --timeout 10000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send lrcws q || return 1
+  for _ in $(seq 1 50); do ls "$(link_store_here)/cache/there/$eid".* >/dev/null 2>&1 || break; sleep 0.1; done
+  if ls "$(link_store_here)/cache/there/$eid".* 2>/dev/null; then echo "the copy of a removed process was kept" >&2; return 1; fi
+  # from the machine that was linked, the stream comes back over the link
+  "$BACKMUX_TEST_BIN" -dt --name nearrec -- sh -c 'echo NEAR-REC; exec cat' >/dev/null || return 1
+  nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearrec) || return 1
+  for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | sed -n 1p); [ -n "$list" ] && break; sleep 0.1; done
+  host=$(basename "$list" .list)
+  link_wait_file "$list" "p $nid tty 0 nearrec " || return 1
+  out=$(link_files_ask link_there "$host" "$nid" 's thst') || return 1
+  [[ "$out" =~ ^o\ [0-9]+\ [0-9]+$ ]] || { echo "back over the link: $out" >&2; return 1; }
+  # remote rm removes the machine's copies
+  "$BACKMUX_TEST_BIN" remote rm there >/dev/null || return 1
+  [ ! -e "$(link_store_here)/cache/there" ] || { echo "remote rm kept the machine's copies" >&2; return 1; }
+}
+
+test_link_recordings() {
+  link_setup || return 1
+  local rc=0
+  link_recordings_steps || rc=$?
+  "$BACKMUX_TEST_BIN" kill lrcws >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
 register_link_manager_tests() {
+  run_test "linked machines: another machine's recordings are read through remote serve --files: the scrollback and playback of its pane, p in the Record Manager, and back over the link; the bytes that never change are copied here" test_link_recordings
   run_test "linked machines: the Record Manager lists the other machine's layouts; a load takes its running terminals and starts nothing; saved here, the panes are this machine's" test_link_layouts
   run_test "linked machines: the Remotes tab links a machine, sets its color, adds and removes a machine, and lists a machine's processes; remote check and color" test_link_remotes
 }

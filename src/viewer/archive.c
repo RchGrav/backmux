@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/recording.h"
 #include "archive.h"
 
 static int read_at(void *ctx, uint64_t offset, void *data, size_t len) {
@@ -36,6 +37,22 @@ static int read_only(void *ctx, const void *data, size_t len, uint64_t *offset) 
 static int noop(void *ctx) {
     (void)ctx;
     return 0;
+}
+
+static int io_read(void *ctx, uint64_t offset, void *data, size_t len) {
+    const struct backmux_recording_io *io = ctx;
+    return io->read_at(io->ctx, BACKMUX_RECORDING_THST, offset, data, len);
+}
+
+static int io_size(void *ctx, uint64_t *size) {
+    const struct backmux_recording_io *io = ctx;
+    return io->size(io->ctx, BACKMUX_RECORDING_THST, size);
+}
+
+th_reader *backmux_archive_open_io(const struct backmux_recording_io *io) {
+    th_reader *reader = NULL;
+    th_io calls = {.ctx = (void *)io, .read_at = io_read, .size = io_size, .append = read_only, .flush = noop, .sync = noop};
+    return th_reader_open(&reader, &calls) == TH_OK ? reader : NULL;
 }
 
 /* The fd lives in the caller's reader state until th_reader_close. */

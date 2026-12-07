@@ -6,11 +6,14 @@
 #include "backmux/timecode.h"
 #include "backmux/vcr.h"
 #include "recording_player.h"
+#include "link_files.h"
 #include "play_bar.h"
+#include "th_rec.h"
 #include "mux.h"
 
 struct recording_player {
     struct backmux_recording recording;
+    struct link_files *link; /* a linked machine's recording is read through it */
     struct backmux_snapshot frame;
     uint64_t run, run_count, start, end, at;
     vcr_transport transport;
@@ -66,9 +69,32 @@ struct recording_player *recording_player_open(const char *path, uint64_t run, i
     return NULL;
 }
 
+struct recording_player *recording_player_open_link(struct link_files *link, uint64_t run, int64_t now) {
+    struct recording_player *p = calloc(1, sizeof(*p));
+    struct backmux_recording_io io;
+    if (!p) {
+        link_files_close(link);
+        return NULL;
+    }
+    p->link = link;
+    link_files_io(link, &io);
+    uint64_t stable;
+    if (backmux_recording_open_io(&p->recording, &io) == 0) {
+        if (th_reader_committed_end(p->recording.reader, &stable) == TH_OK) link_files_stable(link, BACKMUX_RECORDING_THST, stable);
+        if (p->recording.moves.play && th_play_kept_end(p->recording.moves.play, &stable) == TH_OK)
+            link_files_stable(link, BACKMUX_RECORDING_TH5, stable);
+        if (th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
+            select_run(p, run ? run : p->run_count, now)) return p;
+    }
+    recording_player_close(p);
+    errno = ENOENT;
+    return NULL;
+}
+
 void recording_player_close(struct recording_player *p) {
     if (!p) return;
     backmux_recording_close(&p->recording);
+    link_files_close(p->link); /* after the readers that read through it */
     backmux_snapshot_free(&p->frame);
     free(p);
 }

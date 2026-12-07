@@ -22,6 +22,13 @@ int backmux_recording_open(struct backmux_recording *recording, const char *path
     return recording->reader ? 0 : -1;
 }
 
+int backmux_recording_open_io(struct backmux_recording *recording, const struct backmux_recording_io *io) {
+    *recording = (struct backmux_recording){.fd = -1, .io = *io};
+    recording->reader = backmux_archive_open_io(&recording->io); /* the reader keeps &recording->io */
+    if (recording->reader) backmux_moves_open_io(&recording->moves, io);
+    return recording->reader ? 0 : -1;
+}
+
 void backmux_recording_close(struct backmux_recording *recording) {
     if (recording->reader) th_reader_close(recording->reader);
     if (recording->layout) th_state_destroy(recording->layout);
@@ -57,7 +64,9 @@ int backmux_recording_copy(const struct backmux_recording *recording, FILE *out)
     unsigned char buf[65536];
     for (uint64_t at = 0; at < end;) {
         size_t len = end - at < sizeof(buf) ? (size_t)(end - at) : sizeof(buf);
-        if (read_at((void *)&recording->fd, at, buf, len) != 0 || fwrite(buf, 1, len, out) != len) return -1;
+        int got = recording->fd >= 0 ? read_at((void *)&recording->fd, at, buf, len)
+                                     : recording->io.read_at(recording->io.ctx, BACKMUX_RECORDING_THST, at, buf, len);
+        if (got != 0 || fwrite(buf, 1, len, out) != len) return -1;
         at += len;
     }
     return 0;

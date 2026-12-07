@@ -19,7 +19,8 @@ machine. Its process record, log, and recording stay on this machine.
   ls             list the machines: the name, the system found at the last
                  launch or link there, the link's state, and the command
   rm <name>      remove the machine; processes started there are not ended,
-                 and a link to it ends
+                 a link to it ends, and the copies of its recordings here
+                 are removed
   check <name>   ask the machine now what system it runs and whether
                  backmux is installed there
   link <name>    list the machine's processes in the Record Manager here;
@@ -113,8 +114,14 @@ under this machine's host name, attaches them, and runs commands on them
 over the link. A number is added to the host name when the name is taken
 there.
 
-Edit, relaunch, and remove another machine's processes on that machine. A
-layout saved here does not keep them.
+p on another machine's row plays its recording, and the scrollback and
+playback (Ctrl-Space ,) of an attached pane show that machine's recording.
+Only what is shown is read, over the machine's command or the link. A copy
+of the bytes that no longer change is stored here while that machine lists
+the process, so a second look reads less.
+
+Edit, relaunch, remove, and export another machine's processes on that
+machine. A layout saved here does not keep them.
 
 Chat lists the agents of linked machines as name@machine, and shows what
 was written in chat on those machines, merged by time. backmux msg

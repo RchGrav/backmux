@@ -27,7 +27,7 @@
  * hides SCROLL_BAR_MS after. The scrollback's length is counted in lines,
  * not rows: rows would mean laying out every line at this width to draw a
  * bar. */
-#include "mux.h"
+#include "mux_th.h"
 #include "backmux/recording.h"
 
 #define SCROLL_BAR_MS 1500 /* the bar hides this long after the last scroll */
@@ -35,7 +35,7 @@
 
 struct mux_scroll {
     struct pane *pane;
-    int fd;
+    struct mux_th_src src;
     th_reader *r;
     th_state *view;
     struct backmux_snapshot frame;
@@ -56,6 +56,7 @@ struct mux_scroll {
     int end_cols, end_rows;
     struct mux_history_pending pending;
     int initial_step;
+    bool initial_home; /* Home came before the recording was read */
 };
 
 static const struct comp_style ST_THUMB = {0, 249, -1};
@@ -91,7 +92,7 @@ static uint64_t row_of(struct mux_scroll *s, uint64_t line, uint64_t g) {
 /* Reads what the broker has written since, and where the end is now. */
 static bool refresh(struct mux_scroll *s) {
     uint64_t at = 0;
-    if (th_reader_refresh(s->r) != TH_OK || th_reader_committed_end(s->r, &at) != TH_OK) return false;
+    if (!s->r || !mux_th_refresh(&s->src, s->r, NULL) || th_reader_committed_end(s->r, &at) != TH_OK) return false;
     /* Nothing new and the same size: the end is where it was. Finding it
      * lays out a screen, the larger part of a wheel step's cost. */
     if (at && at == s->end_at && s->cols == s->end_cols && s->rows == s->end_rows) return true;
@@ -177,8 +178,8 @@ static void scroll_by(struct mux *m, int n) {
 void mux_scroll_leave(struct mux *m) {
     struct mux_scroll *s = m->scroll;
     if (!s) return;
-    th_reader_close(s->r);
-    if (s->fd >= 0) close(s->fd);
+    if (s->r) th_reader_close(s->r);
+    mux_th_close(&s->src);
     th_state_destroy(s->view);
     free(s->frame.cells);
     free(s);
@@ -194,10 +195,25 @@ static void start_scrolling(struct mux *m) {
         mux_notice(m, "No scrollback is available for this pane.");
         return;
     }
-    s->top_line = s->end_line;
-    s->top_glyph = s->end_glyph;
+    s->top_line = s->initial_home ? s->first : s->end_line;
+    s->top_glyph = s->initial_home ? 0 : s->end_glyph;
     s->ready = true;
-    scroll_by(m, s->initial_step);
+    if (s->initial_home) {
+        s->shown_ms = mux_mono_ms();
+        m->dirty = true;
+    } else scroll_by(m, s->initial_step);
+}
+
+/* The reader, or the stream to the pane's machine connecting. */
+static void opened(struct mux *m) {
+    struct mux_scroll *s = m->scroll;
+    if (!s->r && s->pending.deadline) return;
+    if (!s->r) {
+        mux_scroll_leave(m);
+        mux_notice(m, "No scrollback is available for this pane.");
+        return;
+    }
+    start_scrolling(m);
 }
 
 /* rows_up < 0 is a page. */
@@ -209,15 +225,12 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     s->pane = p;
     s->cols = p->cols;
     s->rows = p->rows;
+    s->src.fd = -1;
     m->scroll = s;
-    s->r = mux_th_open(m, p, &s->fd, &s->pending);
-    if (!s->r || th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) {
-        mux_scroll_leave(m);
-        mux_notice(m, "No scrollback is available for this pane.");
-        return;
-    }
     s->initial_step = -(rows_up < 0 ? (s->rows > 1 ? s->rows - 1 : 1) : rows_up);
-    start_scrolling(m);
+    if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
+    s->r = s->view ? mux_th_open(m, p, &s->src, &s->pending) : NULL;
+    opened(m);
     m->dirty = true;
 }
 
@@ -341,6 +354,8 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         scroll_by(m, -1);
     } else if (seq_is(k, n, "\x1b[B") || seq_is(k, n, "\x1bOB")) {
         scroll_by(m, 1);
+    } else if (!s->ready && (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~"))) {
+        s->initial_home = true;
     } else if (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~")) {
         (void)refresh(s);
         s->top_line = s->first;
@@ -374,7 +389,12 @@ int64_t mux_scroll_due(struct mux *m) {
     for (int i = 0; m->scroll && i < MUX_SLOTS; i++) there = there || m->base[i] == m->scroll->pane;
     if (m->scroll && !there) mux_scroll_leave(m);
     if (m->scroll && m->scroll->pending.deadline) {
-        if (mux_th_waiting(&m->scroll->pending, m->scroll->fd, m->scroll->r, m->now)) return 10;
+        if (mux_th_waiting(&m->scroll->pending, &m->scroll->src, m->scroll->r, m->now)) return 10;
+        if (!m->scroll->r) { /* the stream is up, or failed */
+            m->scroll->r = mux_th_open(m, m->scroll->pane, &m->scroll->src, &m->scroll->pending);
+            opened(m);
+            return m->scroll && m->scroll->pending.deadline ? 10 : 0;
+        }
         if (m->scroll->ready) (void)refresh(m->scroll);
         else start_scrolling(m);
         return 0;

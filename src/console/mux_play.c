@@ -1,6 +1,6 @@
 /* Playback reconstructs the active pane's recording at the playhead.
  * The playback bar (play_bar.c) covers the pane's last row. */
-#include "mux.h"
+#include "mux_th.h"
 #include "play_bar.h"
 #include "backmux/recording.h"
 #include "backmux/vcr.h"
@@ -9,10 +9,11 @@
 /* How often the recording is looked at again for what its broker has
  * written since: the pane goes on being recorded while its past plays. */
 #define PLAY_REFRESH_MS 500
+#define PLAY_REFRESH_LINK_MS 2000 /* another machine's: each look waits for its answers */
 
 struct mux_play {
     struct pane *pane; /* whose recording */
-    int fd;
+    struct mux_th_src src;
     th_reader *r;
     uint64_t first_ns, through_ns; /* what the recording covers */
     uint64_t at_ns;                /* the playhead */
@@ -84,17 +85,17 @@ static bool take_frame(struct mux_play *pl) {
 }
 
 static bool refresh_range(struct mux_play *pl) {
-    backmux_moves_refresh(&pl->moves);
-    return th_reader_refresh(pl->r) == TH_OK && th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) == TH_OK;
+    return pl->r && mux_th_refresh(&pl->src, pl->r, &pl->moves) &&
+           th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) == TH_OK;
 }
 
 void mux_play_leave(struct mux *m) {
     struct mux_play *pl = m->play;
     if (!pl) return;
-    th_reader_close(pl->r);
-    if (pl->fd >= 0) close(pl->fd);
+    if (pl->r) th_reader_close(pl->r);
     th_state_destroy(pl->lines);
     backmux_moves_close(&pl->moves);
+    mux_th_close(&pl->src); /* after the readers that read through it */
     free(pl->frame.cells);
     free(pl);
     m->play = NULL;
@@ -117,6 +118,19 @@ static void load_playback(struct mux *m) {
     m->dirty = true;
 }
 
+/* The reader, or the stream to the pane's machine connecting. */
+static void opened(struct mux *m) {
+    struct mux_play *pl = m->play;
+    if (!pl->r && pl->pending.deadline) return;
+    if (!pl->r) {
+        mux_play_leave(m);
+        mux_notice(m, "No recording is available for this pane.");
+        return;
+    }
+    mux_th_moves(m, pl->pane, &pl->src, &pl->moves);
+    if (!pl->pending.deadline) load_playback(m);
+}
+
 void mux_play_enter(struct mux *m) {
     struct pane *p = m->active;
     if (!p || m->play) return;
@@ -124,18 +138,11 @@ void mux_play_enter(struct mux *m) {
     struct mux_play *pl = calloc(1, sizeof(*pl));
     if (!pl) return;
     pl->pane = p;
+    pl->src.fd = -1;
     m->play = pl;
-    pl->r = mux_th_open(m, p, &pl->fd, &pl->pending);
-    if (!pl->r) {
-        mux_play_leave(m);
-        mux_notice(m, "No recording is available for this pane.");
-        return;
-    }
-    char archive[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(archive, sizeof(archive), "%s/%s.thst", m->store->log_dir, p->id) == 0)
-        backmux_moves_open(&pl->moves, archive);
     vcr_stop(&pl->vcr);
-    if (!pl->pending.deadline) load_playback(m);
+    pl->r = mux_th_open(m, p, &pl->src, &pl->pending);
+    opened(m);
     m->dirty = true;
 }
 
@@ -212,8 +219,13 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
                 vcr_stop(&pl->vcr);
             } else jump_to(pl, pl->first_ns);
         } else if (key_is(k, n, "\x1b[F") || key_is(k, n, "\x1bOF") || key_is(k, n, "\x1b[4~")) {
-            (void)refresh_range(pl);
-            jump_to(pl, pl->through_ns);
+            if (pl->pending.deadline) { /* it opens at the end */
+                pl->start_at_first = false;
+                vcr_stop(&pl->vcr);
+            } else {
+                (void)refresh_range(pl);
+                jump_to(pl, pl->through_ns);
+            }
         }
         return true;
     }
@@ -302,10 +314,15 @@ void mux_play_tick(struct mux *m) {
         return;
     }
     if (pl->pending.deadline) {
-        if (!mux_th_waiting(&pl->pending, pl->fd, pl->r, m->now)) load_playback(m);
+        if (mux_th_waiting(&pl->pending, &pl->src, pl->r, m->now)) return;
+        if (pl->r) load_playback(m);
+        else { /* the stream is up, or failed */
+            pl->r = mux_th_open(m, pl->pane, &pl->src, &pl->pending);
+            opened(m);
+        }
         return;
     }
-    if (m->now - pl->refreshed_ms >= PLAY_REFRESH_MS) {
+    if (m->now - pl->refreshed_ms >= (mux_th_linked(&pl->src) ? PLAY_REFRESH_LINK_MS : PLAY_REFRESH_MS)) {
         pl->refreshed_ms = m->now;
         (void)refresh_range(pl);
     }

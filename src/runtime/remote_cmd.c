@@ -230,6 +230,8 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc >= 1 && !strcmp(argv[0], "relay")) return backmux_remote_relay(store, argc - 1, argv + 1);
     if (argc == 3 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--link")) return linked_serve(store, argv[2]);
     if (argc == 3 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--accept")) return linked_serve_accept(store, argv[2]);
+    if (argc == 3 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--files"))
+        return linked_files_serve(store, argv[2], STDIN_FILENO, STDOUT_FILENO);
     if (argc >= 3 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--console"))
         return linked_serve_console(store, argc - 2, argv + 2);
     const char *home = getenv("HOME");
@@ -244,6 +246,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
     if (argc == 2 && !strcmp(argv[0], "_link")) return linked_run(store, home, argv[1]);
     if (argc == 4 && !strcmp(argv[0], "_console")) return linked_console_exec(store, home, argv[1], argv[2], argv[3]);
+    if (argc == 3 && !strcmp(argv[0], "_files")) return linked_files_exec(store, home, argv[1], argv[2]);
     if (argc >= 5 && !strcmp(argv[0], "_reverse")) return linked_reverse(store, home, argc - 1, argv + 1);
     if (argc == 3 && !strcmp(argv[0], "_run")) return linked_run_back(home, argv[1], argv[2]);
     if (argc == 2 && !strcmp(argv[0], "_flush") && backmux_valid_alias(argv[1])) return linked_flush(store, home, argv[1]);
@@ -261,6 +264,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
             return 1;
         }
         remote_forget(home, argv[1]);
+        linked_files_forget(store, argv[1]);
         printf("Removed remote machine %s.\n", argv[1]);
         return 0;
     }

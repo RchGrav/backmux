@@ -7,8 +7,10 @@
  * mux_manager_keys.c, drawing in mux_manager_draw.c. */
 #include "mux_manager.h"
 #include "mux_links.h"
+#include "link_files.h"
 
 #define MANAGER_KINDS_MS 1000 /* how often the list reads again which processes run */
+#define MANAGER_LINKING_MS 20000 /* the machine's command connects first */
 
 const struct export_choice export_choices[] = {
     [EXPORT_HTML] = {"html", "HTML page", "recording.html"},
@@ -211,6 +213,17 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
  * once every MANAGER_KINDS_MS. Not while a name or setting is typed. */
 void mux_manager_look(struct mux *m) {
     struct mux_manager *manager = m->manager;
+    if (manager && manager->linking) {
+        int ready = link_files_ready(manager->linking);
+        if (ready == 0 && m->now < manager->linking_until) return;
+        if (ready > 0) manager->player = recording_player_open_link(manager->linking, 0, m->now);
+        else link_files_close(manager->linking);
+        manager->linking = NULL;
+        if (manager->player) manager->status[0] = '\0';
+        else snprintf(manager->status, sizeof(manager->status), "No recording of it on %s.", manager->linking_machine);
+        m->dirty = true;
+        return;
+    }
     if (!manager || manager->playback_only || manager->player || manager->export_step || manager->editing || manager->naming || manager->zoning) return;
     if (m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
     mux_manager_refresh(m, NULL);
@@ -255,6 +268,7 @@ bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run) {
 void mux_manager_close(struct mux *m) {
     if (!m->manager) return;
     recording_player_close(m->manager->player);
+    link_files_close(m->manager->linking);
     free(m->manager->items);
     free(m->manager->kinds);
     free(m->manager->command);
@@ -294,8 +308,18 @@ bool mux_manager_enter_opens(const struct mux *m) {
 
 void mux_manager_play(struct mux *m) {
     struct mux_manager *manager = m->manager;
+    const struct backmux_session_item *item = &manager->items[manager->selected];
     char path[BACKMUX_PATH_MAX];
-    if (recording_path(m, &manager->items[manager->selected], path, sizeof(path)))
+    if (item->machine[0]) { /* read from that machine (section 10): the player opens once the stream is up */
+        if (manager->linking) return;
+        snprintf(manager->linking_machine, sizeof(manager->linking_machine), "%s", item->machine);
+        manager->linking = link_files_open(m->store, item->machine, item->id);
+        manager->linking_until = m->now + MANAGER_LINKING_MS;
+        snprintf(manager->status, sizeof(manager->status), manager->linking ? "Reading the recording from %s." :
+                 "Could not connect to %s.", item->machine);
+        return;
+    }
+    if (recording_path(m, item, path, sizeof(path)))
         manager->player = recording_player_open(path, 0, m->now);
     if (!manager->player) snprintf(manager->status, sizeof(manager->status), "No playable recording for this row.");
 }
@@ -416,7 +440,7 @@ void mux_manager_enter(struct mux *m) {
     int kind = manager->kinds[manager->selected];
     if (mux_manager_tagged(manager, item->id) && mux_manager_tag_count(manager) > 1) enter_tagged(m);
     else if (item->machine[0] && kind != PK_TTY) /* launched and played on that machine (section 8, rule 7) */
-        snprintf(manager->status, sizeof(manager->status), kind == PK_ENDED ? "It ended on %s: launch it there." :
+        snprintf(manager->status, sizeof(manager->status), kind == PK_ENDED ? "It ended on %s: launch it there. p plays its recording." :
                  "It runs on %s with no terminal: backmux logs %s@%s shows its output.", item->machine, item->name, item->machine);
     else if (!mux_manager_enter_opens(m)) mux_manager_play(m);
     else if (kind == PK_ENDED) mux_manager_launch(m);
