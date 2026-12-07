@@ -2,6 +2,9 @@
  * files (owner, conversation log), the inbox, opening it on a pane, and the
  * pane list backmux swap reads. */
 #include "mux.h"
+#include "link_lists.h"
+
+#include <dirent.h>
 
 /* ---- chat --------------------------------------------------------------
  * Compositor-hosted chat uses the user's chat name and inbox. Opening chat
@@ -73,7 +76,7 @@ static bool call_id_of(const struct mux *m, const char *name, char *id, size_t n
 static void log_line(struct mux *m, bool mine, const char *peer, const char *text, size_t len) {
     char path[BACKMUX_PATH_MAX];
     if (chat_path(m, "log", path, sizeof(path)) != 0) return;
-    size_t cap = 64 + ALIAS_MAX_LEN + ID_STR_LEN + 2 * len;
+    size_t cap = 64 + BACKMUX_AT_MACHINE_MAX + 2 * len;
     char *buf = malloc(cap);
     if (!buf) return;
     int k = snprintf(buf, cap, "%lld %c %s ", (long long)time(NULL), mine ? '>' : '<', peer);
@@ -95,37 +98,153 @@ void mux_on_sent(void *app, const char *label, const char *text, size_t len) {
     log_line(app, true, label, text, len);
 }
 
+/* ---- the history: this machine's log, and linked machines' --------------
+ * The link keeps each linked machine's conversation logs in
+ * <store>/links/chat-ID.log (runtime/linked_chat.c), in the same form. Chat
+ * shows them all, merged by time (docs/linked-workspaces.md, section 12,
+ * rule 5). */
+
+struct hist_line {
+    long long at;
+    size_t order;
+    bool mine;
+    char peer[BACKMUX_AT_MACHINE_MAX];
+    char *text;
+    size_t len;
+};
+
+struct hist {
+    struct hist_line *v;
+    size_t n, cap;
+};
+
+/* The whole lines of path from *off on, into h; *off moves past them. A
+ * linked machine's (machine set) names its peers as that machine does: a
+ * process there is name@machine here, and one named with this machine's
+ * name there (as) is plain here. */
+static void read_history(const char *path, off_t *off, const char *machine, const char *as, struct hist *h) {
+    FILE *f = fopen(path, "re");
+    if (!f || fseeko(f, *off, SEEK_SET) != 0) {
+        if (f) fclose(f);
+        return;
+    }
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t got;
+    while ((got = getline(&line, &cap, f)) > 0 && line[got - 1] == '\n') {
+        *off += got;
+        struct hist_line l = {.order = h->n};
+        char dir = 0, peer[BACKMUX_AT_MACHINE_MAX];
+        int at_text = 0;
+        if (sscanf(line, "%lld %c %129s %n", &l.at, &dir, peer, &at_text) < 3 || at_text <= 0) continue;
+        char *at = strchr(peer, '@');
+        if (machine && !at) snprintf(l.peer, sizeof(l.peer), "%.*s@%s", ALIAS_MAX_LEN, peer, machine);
+        else snprintf(l.peer, sizeof(l.peer), "%.*s", (int)(machine && as && !strcmp(at + 1, as) ? at - peer : (long)strlen(peer)), peer);
+        size_t hl = strcspn(line + at_text, "\n");
+        if (h->n == h->cap) {
+            struct hist_line *v = realloc(h->v, (h->cap = h->cap ? h->cap * 2 : 64) * sizeof(*v));
+            if (!v) break;
+            h->v = v;
+        }
+        if (!(l.text = malloc(hl / 2 + 1))) break;
+        for (size_t i = 0; i + 1 < hl; i += 2) {
+            unsigned v = 0;
+            if (sscanf(line + at_text + i, "%2x", &v) != 1) break;
+            l.text[l.len++] = (char)v;
+        }
+        l.mine = dir == '>';
+        h->v[h->n++] = l;
+    }
+    free(line);
+    fclose(f);
+}
+
+/* Each linked machine's history file: its store ID, the file, and the
+ * machine's name here. */
+static void each_history(const struct mux *m, void (*fn)(struct mux *, const char *, const char *, const char *, void *),
+                         void *ctx) {
+    char dir[BACKMUX_PATH_MAX], self[32] = "", path[BACKMUX_PATH_MAX], *text = NULL;
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/links", m->store->base) != 0) return;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/self", dir) == 0 && backmux_read_owned_file_no_symlink(path, &text) == 0) {
+        snprintf(self, sizeof(self), "%.*s", (int)strcspn(text, "\n"), text);
+        free(text);
+    }
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char id[24], machine[ALIAS_MAX_LEN + 1] = "";
+        size_t n = strlen(e->d_name);
+        if (n != 5 + 16 + 4 || strncmp(e->d_name, "chat-", 5) || strcmp(e->d_name + n - 4, ".log")) continue;
+        snprintf(id, sizeof(id), "%.16s", e->d_name + 5);
+        if (!strcmp(id, self) || backmux_checked_snprintf(path, sizeof(path), "%s/chat-%s.seen", dir, id) != 0) continue;
+        if (!link_lists_machine_name(m->store, backmux_console_home(), id, machine, sizeof(machine)) &&
+            backmux_read_owned_file_no_symlink(path, &text) == 0) {
+            if (sscanf(text, "machine %64s", machine) != 1) machine[0] = '\0';
+            free(text);
+        }
+        if (machine[0] && backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) == 0)
+            fn((struct mux *)m, id, path, machine, ctx);
+    }
+    if (d) closedir(d);
+}
+
+/* The offset read so far in machine id's history. */
+static off_t *history_seen(struct mux *m, const char *id) {
+    size_t n = sizeof(m->chat_from) / sizeof(m->chat_from[0]);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(m->chat_from[i].id, id)) return &m->chat_from[i].off;
+    for (size_t i = 0; i < n; i++)
+        if (!m->chat_from[i].id[0]) {
+            snprintf(m->chat_from[i].id, sizeof(m->chat_from[i].id), "%s", id);
+            m->chat_from[i].off = 0;
+            return &m->chat_from[i].off;
+        }
+    return NULL;
+}
+
+static void gather_history(struct mux *m, const char *id, const char *path, const char *machine, void *ctx) {
+    char as[ALIAS_MAX_LEN + 1];
+    off_t *seen = history_seen(m, id);
+    if (seen) read_history(path, seen, machine, link_lists_known_as(m->store, machine, as, sizeof(as)) ? as : NULL, ctx);
+}
+
+static int by_time(const void *a, const void *b) {
+    const struct hist_line *x = a, *y = b;
+    if (x->at != y->at) return x->at < y->at ? -1 : 1;
+    return x->order < y->order ? -1 : x->order > y->order;
+}
+
+/* Into chat, oldest first. */
+static void replay_history(struct mux *m, struct hist *h) {
+    if (h->n) qsort(h->v, h->n, sizeof(*h->v), by_time);
+    for (size_t i = 0; i < h->n; i++) {
+        struct hist_line *l = &h->v[i];
+        char id[ID_STR_LEN];
+        bool call = call_id_of(m, l->peer, id, sizeof(id));
+        if (m->chat) chat_replay(m->chat, l->mine, call ? id : l->peer, l->peer, !call, (time_t)l->at, l->text, l->len);
+        free(l->text);
+    }
+    free(h->v);
+    if (h->n) m->dirty = true;
+}
+
 /* The history, into the chat window, the first time this terminal shows it. */
 static void replay_log(struct mux *m) {
     char path[BACKMUX_PATH_MAX];
     if (m->chat_loaded || chat_path(m, "log", path, sizeof(path)) != 0) return;
     m->chat_loaded = true;
-    FILE *f = fopen(path, "re");
-    if (!f) return;
-    char *line = NULL;
-    size_t cap = 0;
-    while (getline(&line, &cap, f) > 0) {
-        long long at = 0;
-        char dir = 0, peer[ALIAS_MAX_LEN + 1];
-        int off = 0;
-        if (sscanf(line, "%lld %c %64s %n", &at, &dir, peer, &off) < 3 || off <= 0) continue;
-        char *hex = line + off;
-        size_t hl = strcspn(hex, "\n");
-        char *text = malloc(hl / 2 + 1);
-        if (!text) break;
-        size_t tl = 0;
-        for (size_t i = 0; i + 1 < hl; i += 2) {
-            unsigned v = 0;
-            if (sscanf(hex + i, "%2x", &v) != 1) break;
-            text[tl++] = (char)v;
-        }
-        char id[ID_STR_LEN];
-        bool call = call_id_of(m, peer, id, sizeof(id));
-        chat_replay(m->chat, dir == '>', call ? id : peer, peer, !call, (time_t)at, text, tl);
-        free(text);
-    }
-    free(line);
-    fclose(f);
+    struct hist h = {0};
+    off_t own = 0;
+    read_history(path, &own, NULL, NULL, &h);
+    each_history(m, gather_history, &h);
+    replay_history(m, &h);
+}
+
+/* What linked machines' history gained since: into chat. */
+static void look_history(struct mux *m) {
+    if (!m->chat_loaded) return;
+    struct hist h = {0};
+    each_history(m, gather_history, &h);
+    replay_history(m, &h);
 }
 
 static int inbox_cb(time_t at, const char *from, const char *text, size_t len, void *ctx) {
@@ -185,6 +304,7 @@ void mux_chat_look(struct mux *m) {
     read_inbox(m, m->me, &m->inbox_off);
     for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)
         if (m->was[i].name[0]) read_inbox(m, m->was[i].name, &m->was[i].off);
+    look_history(m);
     /* Another terminal opened chat: it moved there. */
     if (m->chat && chat_visible(m->chat) && !chat_mine(m)) {
         chat_put_away(m->chat);

@@ -6,6 +6,8 @@
 #include "backmux/screen.h"
 #include "backmux/console_internal.h"
 #include "overlay.h"
+#include "chat_send.h"
+#include "link_lists.h"
 
 /* Chat window, conversation history, and input routing for either a broker
  * or the pane compositor. Managed processes have conversations keyed by
@@ -30,7 +32,7 @@
 #define CHAT_MOUSE_TAIL_MS 300 /* reports still in flight after reporting is turned off */
 #define CHAT_MAX_PICK 64
 /* A conversation's key (the process's id) and its title. */
-#define CHAT_KEY_LEN (ALIAS_MAX_LEN + ID_STR_LEN + 1)
+#define CHAT_KEY_LEN BACKMUX_AT_MACHINE_MAX
 #define CHAT_LABEL_LEN (ALIAS_MAX_LEN + ID_STR_LEN + 16)
 
 /* TH_OPERATOR: an agent outside any process; its replies go to its inbox under
@@ -76,7 +78,7 @@ struct outbound {
     int fd;    /* -1 once the result is in */
     struct chat_thread *thread;
     uint32_t serial;
-    char result[256];
+    char result[CHAT_SEND_RESULT_MAX];
     size_t len;
     int64_t started_ms;
 };
@@ -556,6 +558,24 @@ static int pick_record(const char *id, const char *path, struct backmux_run_reco
     return 0;
 }
 
+/* An agent on a linked machine (link_lists.c): a conversation with
+ * name@machine, the address backmux msg sends to there. */
+static bool pick_linked(const struct link_row *row, void *vctx) {
+    struct chat *c = ((struct pick_scan *)vctx)->c;
+    if (c->npicks >= CHAT_MAX_PICK) return true;
+    if (row->kind != LINK_TERMINAL || !row->agent[0]) return false;
+    struct pick_entry *e = &c->picks[c->npicks++];
+    memset(e, 0, sizeof(*e));
+    e->kind = TH_OPERATOR;
+    char key[BACKMUX_AT_MACHINE_MAX];
+    snprintf(key, sizeof(key), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
+    snprintf(e->key, sizeof(e->key), "%s", key);
+    snprintf(e->label, sizeof(e->label), "%.*s", (int)sizeof(e->label) - 1, key);
+    snprintf(e->agent, sizeof(e->agent), "%s", row->agent);
+    e->running = true;
+    return false;
+}
+
 /* Calls that can be messaged first, then the conversations that can only be
  * read; by name within each. */
 static int pick_order(const void *a, const void *b) {
@@ -597,6 +617,7 @@ static void refresh_picks(struct chat *c) {
     c->picks_ms = c->now;
     struct pick_scan scan = {c};
     if (c->host.store) (void)backmux_for_each_record(c->host.store->record_dir, pick_record, &scan);
+    if (c->host.store) link_lists_each(c->host.store, backmux_console_home(), pick_linked, &scan);
     /* Besides running agents: agents outside any process (an inbox still in
      * use), and a message with no reply address until it is read. Nothing
      * that has ended or been purged (prune_threads drops those). */
@@ -625,6 +646,9 @@ static void start_picking(struct chat *c);
  * with its console listening, or (outside any process) its inbox in use. */
 static bool thread_alive(const struct chat *c, const struct chat_thread *t) {
     if (!c->host.store) return true;
+    bool listed = false; /* a machine whose link is down: messages to it are held */
+    if (t->kind == TH_OPERATOR && strchr(t->key, '@'))
+        return link_lists_running(c->host.store, backmux_console_home(), t->key, &listed) || !listed;
     if (t->kind == TH_OPERATOR) return backmux_inbox_live(c->host.store, t->key);
     if (t->kind == TH_OUTSIDE) return t->unread > 0; /* no reply address: gone once read */
     struct backmux_run_record r;
@@ -718,65 +742,6 @@ static void pick_confirm(struct chat *c) {
 
 /* ---- sending ------------------------------------------------------------------------ */
 
-static void hex_into(char *out, const char *s, size_t n) {
-    static const char hx[] = "0123456789abcdef";
-    for (size_t i = 0; i < n; i++) {
-        out[2 * i] = hx[(unsigned char)s[i] >> 4];
-        out[2 * i + 1] = hx[(unsigned char)s[i] & 15];
-    }
-}
-
-/* The helper process of one send. backmux msg's transport is a blocking
- * request (the receiver answers once the text is typed into its prompt; a
- * busy console is retried for up to 10 s), so it runs beside the broker,
- * which must keep the shell's display alive. It names this process as the
- * sender (self_id), so the reply comes back to this chat. */
-static _Noreturn void send_helper(const char *sock, const char *self_id, bool op, const char *body, size_t body_len, int wfd) {
-    for (int fd = 3; fd < 1024; fd++)
-        if (fd != wfd) close(fd);
-    signal(SIGTERM, SIG_DFL);
-    signal(SIGPIPE, SIG_IGN);
-    char head[160 + 2 * ID_STR_LEN];
-    /* op=1: from a person's chat name (an inbox), not from a process */
-    int hn = snprintf(head, sizeof(head), op ? "msg op=1 from=" : "msg from=");
-    size_t idl = strlen(self_id);
-    hex_into(head + hn, self_id, idl);
-    hn += (int)(2 * idl);
-    head[hn++] = '\n';
-    size_t req_len = (size_t)hn + 2 * body_len;
-    char *req = malloc(req_len + 1);
-    char line[sizeof(((struct outbound *)0)->result)];
-    snprintf(line, sizeof(line), "error out of memory\n");
-    if (req) {
-        memcpy(req, head, (size_t)hn);
-        hex_into(req + hn, body, body_len);
-        long delay_ms = 20, waited_ms = 0;
-        for (;;) {
-            unsigned char *reply = NULL;
-            size_t reply_len = 0;
-            bool again = false;
-            if (backmux_console_request(sock, req, req_len, &reply, &reply_len) != 0) {
-                if (errno == ECONNREFUSED && waited_ms < 10000) again = true; /* its accept queue is full */
-                else if (errno == ENOENT) snprintf(line, sizeof(line), "error console endpoint not found\n");
-                else if (errno == EMSGSIZE) snprintf(line, sizeof(line), "error the message is too large to send\n");
-                else snprintf(line, sizeof(line), "error cannot connect to recipient console: %s\n", strerror(errno));
-            } else if (!strcmp((const char *)reply, "error busy\n") && waited_ms < 10000) {
-                again = true;
-            } else {
-                snprintf(line, sizeof(line), "%.*s\n", (int)strcspn((const char *)reply, "\n"), (const char *)reply);
-            }
-            free(reply);
-            if (!again) break;
-            struct timespec sl = {.tv_sec = delay_ms / 1000, .tv_nsec = (delay_ms % 1000) * 1000000L};
-            nanosleep(&sl, NULL);
-            waited_ms += delay_ms;
-            delay_ms = delay_ms * 2 > 500 ? 500 : delay_ms * 2;
-        }
-    }
-    (void)backmux_write_all(wfd, line, strlen(line));
-    _exit(0);
-}
-
 static void self_label(const struct chat *c, char *out, size_t n) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
@@ -797,10 +762,14 @@ static void self_label(const struct chat *c, char *out, size_t n) {
  * the moment it lands and loses its colors and cursor, while an agent told
  * how to peek sees it live, as an image, and can drive it. */
 static char *with_assist(const struct chat *c, const char *text, size_t len, size_t *out_len) {
-    char session[ALIAS_MAX_LEN + 1], me[CHAT_LABEL_LEN];
-    if (c->screen_name[0]) snprintf(session, sizeof(session), "%s", c->screen_name);
-    else self_label(c, session, sizeof(session));
-    self_label(c, me, sizeof(me));
+    char name[CHAT_LABEL_LEN], as[ALIAS_MAX_LEN + 2] = "@", session[sizeof(name) + sizeof(as)], me[sizeof(session)];
+    const char *at = c->current ? strchr(c->current->key, '@') : NULL; /* an agent there names this machine */
+    if (!at || !link_lists_known_as(c->host.store, at + 1, as + 1, sizeof(as) - 1)) as[0] = '\0';
+    if (c->screen_name[0]) snprintf(name, sizeof(name), "%s", c->screen_name);
+    else self_label(c, name, sizeof(name));
+    snprintf(session, sizeof(session), "%s%s", name, as);
+    self_label(c, name, sizeof(name));
+    snprintf(me, sizeof(me), "%s%s", name, as);
     static const char form[] =
         "The user is seeking assistance with the application running in Backmux\n"
         "session \"%s\".\n"
@@ -880,7 +849,9 @@ static void send_message(struct chat *c) {
         return;
     }
 
-    if (t->kind == TH_OPERATOR) {
+    /* On a linked machine: name@machine, sent by backmux msg (chat_send.c). */
+    bool linked = t->kind == TH_OPERATOR && strchr(t->key, '@');
+    if (t->kind == TH_OPERATOR && !linked) {
         /* No broker to ask: the reply goes straight into its inbox. */
         char self[ALIAS_MAX_LEN + 1];
         self_label(c, self, sizeof(self));
@@ -897,15 +868,18 @@ static void send_message(struct chat *c) {
     }
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], sock[BACKMUX_PATH_MAX] = "";
-    if (!c->host.store || backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0) {
+    if (!linked && (!c->host.store || backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0)) {
         fail_msg(c, m, "cannot read the process record for %s", t->label);
         free(body);
         return;
     }
-    if (r.has_name && r.name[0]) snprintf(t->label, sizeof(t->label), "%s", r.name);
-    bool reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock);
-    if (reachable) snprintf(sock, sizeof(sock), "%s", r.console_sock);
-    backmux_free_run_record(&r);
+    bool reachable = linked;
+    if (!linked) {
+        if (r.has_name && r.name[0]) snprintf(t->label, sizeof(t->label), "%s", r.name);
+        if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock)))
+            snprintf(sock, sizeof(sock), "%s", r.console_sock);
+        backmux_free_run_record(&r);
+    }
     if (!reachable) {
         fail_msg(c, m, "%s has no active console", t->label);
         free(body);
@@ -928,7 +902,10 @@ static void send_message(struct chat *c) {
     pid_t pid = fork();
     if (pid == 0) {
         close(fds[0]);
-        send_helper(sock, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
+        if (linked)
+            chat_send_linked(t->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
+                             body ? body : m->text, body_len, fds[1]);
+        chat_send_helper(sock, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
                     body ? body : m->text, body_len, fds[1]);
     }
     close(fds[1]);

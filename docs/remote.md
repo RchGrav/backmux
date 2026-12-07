@@ -263,10 +263,13 @@ target `name@NAME` runs the command on that machine
 (`src/runtime/remote_forward.c`); on the machine that was linked, it runs
 over the link. A pane whose connection drops connects again for 60
 seconds, the grace period; after it, the process returns to the place it
-left on its machine. It needs backmux on both machines. The design, what is
+left on its machine. `backmux msg name@NAME` names its sender as
+`sender@machine`, and while a linked machine cannot be reached, messages
+to it are held and sent when the link is up again. Chat lists the agents
+of linked machines and merges their chat history by time. It needs backmux on both machines. The design, what is
 built, and where it differs are in
-[Linked workspaces](linked-workspaces.md), sections 8 and 9 and "Built so
-far". That link is not the shim's link described above.
+[Linked workspaces](linked-workspaces.md), sections 8, 9, and 12 and
+"Built so far". That link is not the shim's link described above.
 
 ## Known gaps
 

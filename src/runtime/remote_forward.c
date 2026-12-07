@@ -23,6 +23,7 @@ static const struct {
     {"start", false},  {"restart", false}, {"recall", false}, {"info", false},  {"inspect", false}, {"logs", false},
     {"tail", false},   {"peek", false},   {"send", false},  {"wait", false},    {"ports", false}, {"stats", false},
     {"resize", false}, {"rename", false}, {"save", false},  {"set", false},     {"unset", false}, {"delete", false},
+    {"msg", false},
 };
 
 /* Options of verb that take the next word as their value, before a target. */
@@ -33,7 +34,7 @@ static bool takes_value(const char *verb, const char *flag) {
         {"inspect", "-f"}, {"inspect", "--format"}, {"logs", "-n"},       {"logs", "--tail"},   {"logs", "--since"},
         {"exec", "-e"},    {"exec", "--env"},       {"exec", "-w"},       {"exec", "--workdir"}, {"exec", "-u"},
         {"exec", "--user"}, {"attach", "--detach-keys"}, {"send", "--text"}, {"send", "-k"},     {"send", "--key"},
-        {"wait", "--match"}, {"wait", "--timeout"},
+        {"wait", "--match"}, {"wait", "--timeout"}, {"msg", "--timeout"},
     };
     for (size_t i = 0; i < sizeof(with_value) / sizeof(with_value[0]); i++)
         if (!strcmp(verb, with_value[i].verb) && !strcmp(flag, with_value[i].flag)) return true;
@@ -71,9 +72,16 @@ bool backmux_remote_forward(const struct backmux_store *store, const char *verb,
     struct backmux_remote m;
     const char *home = getenv("HOME");
     if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home) return false;
-    if (backmux_remote_find(home, machine, &m) != 0) {
-        char back[BACKMUX_PATH_MAX];
-        if (linked_path(store, machine, ".sock", back, sizeof(back)) != 0 || !backmux_path_exists(back)) return false;
+    bool remote = backmux_remote_find(home, machine, &m) == 0;
+    char back[BACKMUX_PATH_MAX], from[BACKMUX_PATH_MAX];
+    bool linked_back = linked_path(store, machine, ".sock", back, sizeof(back)) == 0 && backmux_path_exists(back);
+    if (!strcmp(verb, "msg") && (remote || linked_back ||
+                                 (linked_path(store, machine, ".from", from, sizeof(from)) == 0 && backmux_path_exists(from)))) {
+        *rc = linked_msg(store, home, machine, name, argc, argv, t); /* with its sender, and held while the link is down */
+        if (*rc != -2) return true;
+    }
+    if (!remote) {
+        if (!linked_back) return false;
         *rc = linked_command_back(store, machine, verb, argc, argv, t, name);
         return true;
     }

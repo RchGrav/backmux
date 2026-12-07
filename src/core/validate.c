@@ -59,6 +59,15 @@ bool backmux_valid_id_prefix(const char *id) {
     return len >= 1 && len <= ID_HEX_LEN && all_lower_hex(id, len);
 }
 
+bool backmux_valid_at_machine(const char *word) {
+    const char *at = word ? strchr(word, '@') : NULL;
+    char name[ALIAS_MAX_LEN + 1];
+    if (!at || (size_t)(at - word) >= sizeof(name) || strchr(at + 1, '@')) return false;
+    memcpy(name, word, (size_t)(at - word));
+    name[at - word] = '\0';
+    return (backmux_valid_alias(name) || backmux_valid_id_prefix(name)) && backmux_valid_alias(at + 1);
+}
+
 /* Process and inbox names exclude full process IDs to avoid ambiguity with
  * ID resolution. A leading hyphen is also invalid because it denotes an option. */
 bool backmux_valid_alias(const char *alias) {

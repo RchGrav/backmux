@@ -46,6 +46,11 @@ bool backmux_parse_label(const char *word, int *zone, int *win, char *quad);
 void backmux_format_label(char *out, size_t n, int zone, int win, char quad);
 #define BACKMUX_LABEL_MAX 8 /* "w9Dz9" and its end */
 bool backmux_valid_alias(const char *alias);
+/* NAME@MACHINE: a process name or ID (or an inbox name) on a remote machine,
+ * as a command's target or a message's sender
+ * (docs/linked-workspaces.md, section 11, rule 2). */
+#define BACKMUX_AT_MACHINE_MAX (2 * ALIAS_MAX_LEN + 2)
+bool backmux_valid_at_machine(const char *word);
 bool backmux_friendly_name(const char *word, char *out, size_t n);
 void backmux_friendly_display(const char *name, char *out, size_t n);
 bool backmux_name_starts_like(const char *s, const char *want, size_t n);

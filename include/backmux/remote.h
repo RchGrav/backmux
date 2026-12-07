@@ -17,7 +17,10 @@
 
 /* The protocol of an installed backmux that a machine can be reached
  * through (backmux remote serve --protocol). */
-#define REMOTE_PROTOCOL 3 /* 2: serve --link and --console, for linked machines; 3: --console takes a generation and resumes */
+/* 2: serve --link and --console, for linked machines; 3: --console takes a
+ * generation and resumes; 4: a list names each process's agent, and a
+ * message carries BACKMUX_LINK_SENDER */
+#define REMOTE_PROTOCOL 4
 /* What the shim script prints when the machine has no copy of the shim:
  * then OS and processor, as uname -s and uname -m say them. */
 #define REMOTE_NEED_PREFIX "BACKMUX-NEED "
@@ -29,6 +32,10 @@ struct backmux_store;
  * as backmux VERB with NAME, and true with its exit status in *rc. False
  * when the target names no machine, and nothing ran. */
 bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc);
+/* A message's sender from another machine (runtime/linked_msgs.c): when
+ * BACKMUX_LINK_SENDER gives one, LABEL@NAME in out, NAME being that
+ * machine's name here, and true. */
+bool backmux_linked_sender(const struct backmux_store *store, char *out, size_t n);
 int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc,
                               char **argv);
 

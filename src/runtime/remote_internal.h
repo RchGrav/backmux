@@ -92,6 +92,38 @@ bool linked_verb_forwarded(const char *verb, bool *terminal);
  * links this one (linked_commands.c); its exit status. */
 int linked_command_back(const struct backmux_store *store, const char *machine, const char *verb, int argc, char **argv,
                         int target, const char *name);
+/* Chat history across linked machines (linked_chat.c). The logs this
+ * machine sent over one connection, and how far. */
+#define LINKED_CHAT_LOGS 16
+struct linked_chat_log {
+    char name[ALIAS_MAX_LEN + 1];
+    off_t sent; /* -1: not yet looked at */
+};
+struct linked_chat_feed {
+    int n;
+    struct linked_chat_log logs[LINKED_CHAT_LOGS];
+};
+/* The new lines of this machine's chat logs, as "c" lines into out (at most
+ * cap bytes; the rest the next time): their length. */
+size_t linked_chat_collect(const struct backmux_store *store, struct linked_chat_feed *f, char *out, size_t cap);
+/* A "c" line from machine, whose store ID is peer_id: kept once. */
+void linked_chat_keep(const struct backmux_store *store, const char *machine, const char *peer_id, const char *line);
+/* backmux msg NAME@MACHINE (linked_msgs.c): argv as given to msg, with
+ * argv[target] the target. Its exit status, or -2 when the generic
+ * forward should run it (--received, --help, no text). */
+int linked_msg(const struct backmux_store *store, const char *home, const char *machine, const char *name, int argc,
+               char **argv, int target);
+/* backmux remote _flush MACHINE: sends the messages held for machine, in
+ * order, until one cannot be sent; and whether any are held. */
+int linked_flush(const struct backmux_store *store, const char *home, const char *machine);
+bool linked_queue_waiting(const struct backmux_store *store, const char *machine);
+/* BACKMUX_LINK_SENDER: "LABEL HOST MACHINE-ID". */
+#define LINKED_SENDER_MAX 192
+/* Runs backmux WORDS on machine over the link, with sender (NULL: none) as
+ * BACKMUX_LINK_SENDER there; its output on ours, or dropped when quiet.
+ * Its exit status, or -1 when the link is down and nothing ran. */
+int linked_words_back(const struct backmux_store *store, const char *machine, char **words, int n, const char *sender,
+                      bool quiet);
 /* backmux remote _run NAME TOKEN: runs the command that the workspace or
  * command on NAME waiting with TOKEN sends. */
 int linked_run_back(const char *home, const char *name, const char *token);

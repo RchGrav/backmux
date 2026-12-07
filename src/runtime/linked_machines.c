@@ -18,7 +18,7 @@
  * runs the machine's command with backmux remote serve --link HOST there,
  * which sends that machine's process records whenever they change:
  *   list
- *   p ID KIND SAVED NAME COMMAND
+ *   p ID KIND SAVED NAME AGENT COMMAND
  *   end
  * Each side sends its own list, with "machine ID" (the store's own ID,
  * linked_self_id) after "list", and keeps the other's in
@@ -58,6 +58,11 @@ int linked_path(const struct backmux_store *store, const char *name, const char 
     return backmux_checked_snprintf(out, n, "%s/%s%s", dir, name, suffix);
 }
 
+static void drop_file(const struct backmux_store *store, const char *name, const char *suffix) {
+    char path[BACKMUX_PATH_MAX];
+    if (linked_path(store, name, suffix, path, sizeof(path)) == 0) (void)unlink(path);
+}
+
 void linked_host(char *out, size_t n) {
     char host[256] = "";
     if (gethostname(host, sizeof(host) - 1) != 0) host[0] = '\0';
@@ -78,9 +83,10 @@ struct listing {
     size_t len;
 };
 
-/* "p ID KIND SAVED NAME COMMAND": KIND is tty (a running terminal, which
- * can be attached), run (running, with no terminal), or ended; SAVED is 1
- * for a saved process. */
+/* "p ID KIND SAVED NAME AGENT COMMAND": KIND is tty (a running terminal,
+ * which can be attached), run (running, with no terminal), or ended; SAVED
+ * is 1 for a saved process; AGENT is the agent harness that runs in it
+ * (console/agents.c), or "-". */
 static int add_record(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
     (void)path;
     struct listing *l = ctx;
@@ -92,8 +98,10 @@ static int add_record(const char *id, const char *path, struct backmux_run_recor
     snprintf(command, sizeof(command), "%.*s", (int)sizeof(command) - 1, r->cmdline);
     for (char *c = command; *c; c++)
         if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
-    int w = snprintf(l->text + l->len, LIST_MAX - l->len, "p %s %s %d %s %s\n", id, kind, r->saved ? 1 : 0,
-                     r->has_name && r->name[0] ? r->name : "-", command);
+    char agent[AGENT_NAME_MAX];
+    if (!running || !backmux_agent_of_record(r, agent, sizeof(agent)) || !backmux_valid_alias(agent)) snprintf(agent, sizeof(agent), "-");
+    int w = snprintf(l->text + l->len, LIST_MAX - l->len, "p %s %s %d %s %s %s\n", id, kind, r->saved ? 1 : 0,
+                     r->has_name && r->name[0] ? r->name : "-", agent, command);
     if (w > 0 && (size_t)w < LIST_MAX - l->len) l->len += (size_t)w;
     return 0;
 }
@@ -159,6 +167,7 @@ struct reader {
     char buf[LIST_MAX], list[LIST_MAX];
     size_t len, list_len;
     bool in_list;
+    char peer_id[LINKED_TOKEN_LEN + 1]; /* the other machine's store ID, from its list */
 };
 
 /* A stream asked for by the other side: "open TOKEN ID GEN 0|1" (1: a
@@ -231,9 +240,19 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
             *got = true;
         } else if (rd->in_list && (!strncmp(rd->buf, "p ", 2) || !strncmp(rd->buf, "machine ", 8)) &&
                    rd->list_len + used < sizeof(rd->list)) {
+            if (!strncmp(rd->buf, "machine ", 8) && linked_valid_token(rd->buf + 8))
+                snprintf(rd->peer_id, sizeof(rd->peer_id), "%s", rd->buf + 8);
             memcpy(rd->list + rd->list_len, rd->buf, used - 1);
             rd->list[rd->list_len + used - 1] = '\n';
             rd->list_len += used;
+        } else if (!rd->in_list && !strncmp(rd->buf, "you ", 4) && backmux_valid_alias(rd->buf + 4)) {
+            char path[BACKMUX_PATH_MAX], line[ALIAS_MAX_LEN + 2];
+            int k = snprintf(line, sizeof(line), "%s\n", rd->buf + 4); /* this machine's name there */
+            if (linked_path(s->store, s->keep_as, ".as", path, sizeof(path)) == 0) remote_write_whole(path, line, (size_t)k);
+        } else if (!rd->in_list && !strncmp(rd->buf, "c ", 2)) {
+            linked_chat_keep(s->store, s->keep_as, rd->peer_id, rd->buf); /* a line of its chat history */
+        } else if (!rd->in_list && !strcmp(rd->buf, "unlinked")) {
+            drop_file(s->store, s->keep_as, ".from"); /* messages to it are no longer held */
         } else if (!rd->in_list && s->opens_for && open_line(rd->buf, &a)) {
             start_reverse(s->opens_for, &a); /* a workspace there attaches a process here, or runs a command */
         }
@@ -244,10 +263,6 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
     return true;
 }
 
-static void drop_file(const struct backmux_store *store, const char *name, const char *suffix) {
-    char path[BACKMUX_PATH_MAX];
-    if (linked_path(store, name, suffix, path, sizeof(path)) == 0) (void)unlink(path);
-}
 
 static void set_status(const struct backmux_store *store, const char *name, const char *text) {
     char path[BACKMUX_PATH_MAX], line[400];
@@ -273,8 +288,25 @@ static bool pass_request(const struct side *s) {
     return write_wait(s->out, out, (size_t)k) == 0;
 }
 
+/* backmux remote _flush NAME, which sends the messages held for NAME
+ * (linked_msgs.c): a child of this process, so a line it waits on here is
+ * still read. */
+static pid_t start_flush(const char *name) {
+    char self[BACKMUX_PATH_MAX];
+    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (null >= 0) dup2(null, 0), dup2(null, 1), dup2(null, 2);
+        execl(self, "backmux", "remote", "_flush", name, (char *)NULL);
+        _exit(127);
+    }
+    return pid;
+}
+
 /* Sends this machine's list whenever it changes and keeps the other's,
- * until the connection ends or stopping. */
+ * until the connection ends or stopping. Once a list has come, the
+ * messages held for the other machine are sent. */
 static void exchange(const struct side *s) {
     struct reader *rd = calloc(1, sizeof(*rd));
     char *mine = malloc(LIST_MAX), *sent = calloc(1, LIST_MAX);
@@ -282,14 +314,24 @@ static void exchange(const struct side *s) {
     size_t sent_len = 0;
     int64_t tick = 0;
     int err = s->err;
+    bool heard = false;
+    pid_t flusher = -1;
+    struct linked_chat_feed feed = {0};
+    char you[ALIAS_MAX_LEN + 8]; /* the other machine's name here */
+    int yn = snprintf(you, sizeof(you), "you %s\n", s->keep_as);
+    (void)write_wait(s->out, you, (size_t)yn); /* a write that fails: the loop sees the end */
     while (rd && mine && sent && !stopping) {
         int64_t now = now_ms();
         if (now >= tick) {
             tick = now + LINK_TICK_MS;
             if (s->go_on && !s->go_on(s->ctx)) break;
+            if (flusher > 0 && waitpid(flusher, NULL, WNOHANG) != 0) flusher = -1;
+            if (heard && flusher < 0 && linked_queue_waiting(s->store, s->keep_as)) flusher = start_flush(s->keep_as);
             size_t n = running_list(s->store, mine);
             if ((n != sent_len || memcmp(mine, sent, n)) && write_wait(s->out, mine, n) != 0) break;
             memcpy(sent, mine, n), sent_len = n;
+            size_t cn = linked_chat_collect(s->store, &feed, mine, LIST_MAX); /* after the list, which names this machine */
+            if (cn && write_wait(s->out, mine, cn) != 0) break;
         }
         struct pollfd p[3] = {{.fd = s->in, .events = POLLIN}, {.fd = err, .events = POLLIN}, {.fd = s->listener, .events = POLLIN}};
         int ready = poll(p, 3, (int)(tick - now > 0 ? tick - now : 0));
@@ -298,6 +340,7 @@ static void exchange(const struct side *s) {
         if (p[0].revents) {
             bool got = false;
             if (!read_lines(rd, s, &got)) break;
+            heard = heard || got;
             if (got && s->ever && !*s->ever) set_status(s->store, s->keep_as, "linked");
             if (got && s->ever) *s->ever = true;
         }
@@ -317,6 +360,7 @@ static void exchange(const struct side *s) {
             }
         }
     }
+    if (flusher > 0) (void)kill(flusher, SIGTERM), (void)waitpid(flusher, NULL, 0);
     free(rd), free(mine), free(sent);
 }
 
@@ -360,6 +404,7 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
             transport_start(&t, words, script, true) == 0) {
             struct side s = {store, name, name, t.out, t.in, t.err, -1, still_linked, &ctx, &ever};
             exchange(&s);
+            if (!still_linked(&ctx)) (void)write_wait(t.in, "unlinked\n", 9); /* the other side stops holding */
             transport_stop(&t);
         }
         if (words) backmux_free_argv_alloc(words, nw);
@@ -409,6 +454,8 @@ int linked_serve(const struct backmux_store *store, const char *from) {
         close(other); /* another link to this machine serves this name */
     }
     int listener = linked_socket(store, sock, true); /* -1 where sockets are denied: no stream comes back */
+    char from_path[BACKMUX_PATH_MAX];
+    if (linked_path(store, keep, ".from", from_path, sizeof(from_path)) == 0) remote_write_whole(from_path, "", 0);
     struct side s = {store, keep, NULL, STDIN_FILENO, STDOUT_FILENO, -1, listener, NULL, NULL, NULL};
     exchange(&s);
     if (listener >= 0) close(listener), drop_file(store, keep, ".sock");

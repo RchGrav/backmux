@@ -318,7 +318,89 @@ test_link_grace() {
   return $rc
 }
 
+link_msg_steps() {
+  local fid nid list="" host out addr
+  link_there -dt --name farsh -- sh -c 'exec cat' >/dev/null || return 1
+  fid=$(link_there inspect --format '{{.Id}}' farsh) || return 1
+  "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'exec cat' >/dev/null || return 1
+  nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  link_wait_file "$(link_store_here)/there.list" "p $fid tty 0 farsh " || return 1
+  for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
+  host=$(basename "$list" .list)
+  # a message there names its sender as name@machine, the address a reply uses
+  out=$(BACKMUX_ID=$nid "$BACKMUX_TEST_BIN" msg farsh@there HELLO-FAR) || return 1
+  [ -n "$out" ] || { echo "no delivery ID" >&2; return 1; }
+  link_there wait farsh --match HELLO-FAR --timeout 5000 >/dev/null || { link_there peek farsh >&2; return 1; }
+  link_there peek farsh | tr -d '\n' | grep -qF "[msg from nearsh@$host; reply: backmux msg nearsh@$host \"...\"] HELLO-FAR" ||
+    { link_there peek farsh >&2; return 1; }
+  # the reply, over the link, names the other machine as this machine calls it
+  BACKMUX_ID=$fid link_there msg "nearsh@$host" REPLY-NEAR >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait nearsh --match REPLY-NEAR --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek nearsh >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek nearsh | tr -d '\n' | grep -qF '[msg from farsh@there; reply: backmux msg farsh@there "..."] REPLY-NEAR' ||
+    { "$BACKMUX_TEST_BIN" peek nearsh >&2; return 1; }
+  # from outside any process, --wait-reply waits here for the answer from there
+  BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg farsh@there ASK-FAR --wait-reply --timeout 10000 >"$TEST_ROOT/ask.out" 2>"$TEST_ROOT/ask.err" &
+  local asker=$!
+  link_there wait farsh --match 'ASK-FAR' --timeout 5000 >/dev/null || { link_there peek farsh >&2; return 1; }
+  addr=$(link_there peek farsh | tr -d '\n' | grep -o 'reply: backmux msg [^ ]* "..."] ASK-FAR' | head -1 | awk '{print $4}')
+  case "$addr" in *@"$host") ;; *) echo "no reply address in: $(link_there peek farsh)" >&2; return 1 ;; esac
+  BACKMUX_ID=$fid link_there msg "$addr" ANSWER-NEAR >/dev/null || return 1
+  wait "$asker" || { cat "$TEST_ROOT/ask.err" >&2; return 1; }
+  grep -q 'farsh@there.*ANSWER-NEAR' "$TEST_ROOT/ask.out" || { cat "$TEST_ROOT/ask.out" "$TEST_ROOT/ask.err" >&2; return 1; }
+  # while the machine cannot be reached, messages are held here, and sent
+  # in order when the link is up again
+  touch "$TEST_ROOT/down"
+  link_drop 'serve --link'
+  BACKMUX_ID=$nid "$BACKMUX_TEST_BIN" msg farsh@there HELD-ONE 2>"$TEST_ROOT/held.err" >/dev/null || { cat "$TEST_ROOT/held.err" >&2; return 1; }
+  grep -q 'the message to farsh@there is held, and sent when the link is up again' "$TEST_ROOT/held.err" || { cat "$TEST_ROOT/held.err" >&2; return 1; }
+  rm -f "$TEST_ROOT/down" # reachable, but held messages go first: this one waits behind
+  BACKMUX_ID=$nid "$BACKMUX_TEST_BIN" msg farsh@there HELD-TWO 2>/dev/null >/dev/null || return 1
+  if link_there peek farsh | grep -q HELD-; then echo "a held message went before the link was up" >&2; return 1; fi
+  link_there wait farsh --match 'HELD-TWO' --timeout 15000 >/dev/null || { link_there peek farsh >&2; ls "$(link_store_here)"/there.queue >&2; return 1; }
+  link_there peek farsh | tr -d '\n' | grep -q 'HELD-ONE.*HELD-TWO' || { link_there peek farsh >&2; return 1; }
+  [ -z "$(ls "$(link_store_here)/there.queue"/*.msg 2>/dev/null)" ] || { echo "messages are still held" >&2; return 1; }
+  # chat lists an agent there as name@machine, and the conversation runs over the link
+  local aid
+  fake_harness gemini || return 1
+  link_there -dt --name agentfar -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
+  aid=$(link_there inspect --format '{{.Id}}' agentfar) || return 1
+  link_wait_file "$(link_store_here)/there.list" " agentfar gemini " || return 1
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name lcws -- "$BACKMUX_TEST_REAL_BIN" shell --name lcsh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lcws --match 'Records' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send lcws -k C-Space -k c || return 1
+  wait_screen lcws 'agentfar@there  gemini' || return 1
+  "$BACKMUX_TEST_BIN" send lcws --text agentfar -k Enter || return 1
+  wait_screen lcws '-> agentfar@there' || return 1
+  "$BACKMUX_TEST_BIN" send lcws -k C-s || return 1 # Assist: the agent there is told this machine's names
+  wait_screen lcws '[x] Assist' || return 1
+  "$BACKMUX_TEST_BIN" send lcws --text 'hello from chat' -k Enter || return 1
+  link_there wait agentfar --match 'hello from chat' --timeout 10000 >/dev/null || { link_there peek agentfar >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
+  addr=$(link_there peek agentfar | tr -d '\n' | grep -o 'reply: backmux msg [^ ]* "..."] hello from chat' | head -1 | awk '{print $4}')
+  case "$addr" in *@"$host") ;; *) echo "no reply address: $(link_there peek agentfar)" >&2; return 1 ;; esac
+  link_there logs agentfar | grep -q "backmux peek lcsh@$host --image" || { link_there logs agentfar >&2; return 1; }
+  link_there logs agentfar | grep -q "backmux msg $addr \"Your response\"" || { link_there logs agentfar >&2; return 1; }
+  BACKMUX_ID=$aid link_there msg "$addr" CHAT-REPLY >/dev/null || return 1
+  wait_screen lcws 'CHAT-REPLY' || return 1
+  # what the person wrote in chat there joins the conversation here
+  mkdir -p "$TEST_ROOT/there/.local/state/backmux/chat" || return 1
+  echo "$(date +%s) > agentfar $(printf THERE-CHAT-LINE | od -An -tx1 | tr -d ' \n')" >>"$TEST_ROOT/there/.local/state/backmux/chat/tperson.log"
+  wait_screen lcws 'THERE-CHAT-LINE' || { ls "$(link_store_here)" >&2; return 1; }
+}
+
+test_link_msg() {
+  link_setup_droppable || return 1
+  local rc=0
+  link_msg_steps || rc=$?
+  "$BACKMUX_TEST_BIN" kill nearsh lcws >/dev/null 2>&1 || true
+  link_there kill agentfar >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
 register_link_tests() {
+  run_test "linked machines: a message to name@machine carries its sender as name@machine both ways; --wait-reply gets the answer from there; while the machine is down, messages are held and then sent in order; chat lists an agent there as name@machine, talks with it, and shows what was written in chat there" test_link_msg
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names
   run_test "linked machines: the link runs both ways: the machine that was linked attaches this machine's terminal and runs commands on it over the link; linked from both, each process is listed once" test_link_both_ways
   run_test "linked machines: a dropped connection: the pane connects again within the grace period, both ways; past it, the pane closes and the process returns to its place on its machine" test_link_grace

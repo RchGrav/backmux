@@ -80,7 +80,7 @@ Step 3 (linking machines) is partly built:
 
 - The link (section 8, rules 2, 3, 5, and 6): `backmux remote link NAME`
   and `backmux remote unlink NAME` (`src/runtime/remote_cmd.c`). Linking
-  needs a backmux there that answers remote protocol 3. The link is a
+  needs a backmux there that answers remote protocol 4. The link is a
   process of its own, `backmux remote _link NAME`
   (`src/runtime/linked_machines.c`), as section 9, rule 5, says. It runs
   `backmux remote serve --link HOST` on the machine over its command. Each
@@ -94,7 +94,9 @@ Step 3 (linking machines) is partly built:
   under a remote machine's name, so each process is listed once. The link
   connects again 5 seconds after the connection ends. A workspace starts
   it when it is not running, and a lock in `<store>/links/NAME.lock` keeps
-  one per machine.
+  one per machine. Each list line names the agent harness that runs in the
+  process, if one does. Each side also sends `you NAME`, the other
+  machine's name here, which the other keeps in `<store>/links/NAME.as`.
 - The Record Manager (section 8, rules 7 and 9; section 11, rule 4): the
   Running, Ended, and Saved tabs list the other machine's processes, with
   the machine's name in the State column and the command in the details
@@ -109,8 +111,7 @@ Step 3 (linking machines) is partly built:
   is `name@machine` runs on that machine, over its command
   (`src/runtime/remote_forward.c`), so `backmux peek build@pi` and
   `backmux attach build@pi` work. The pane's rename, save, and end use
-  `ID@machine`, so they act on that machine. `msg` is not forwarded yet: its
-  sender needs section 12, rule 3. On the machine that was linked, which
+  `ID@machine`, so they act on that machine. On the machine that was linked, which
   has no command that reaches the other, the command runs over the link
   (`src/runtime/linked_commands.c`): it asks for a stream back with
   `run TOKEN`, as a console stream does, and the other machine runs
@@ -157,6 +158,29 @@ Step 3 (linking machines) is partly built:
   lost it to another machine) if that place is free, and otherwise runs
   on unshown. A pane that detaches sends the console's detach, which ends
   the hold at once.
+- Messages (section 12, rules 3, 4, and 7): `backmux msg name@machine`
+  runs `backmux msg name` there (`src/runtime/linked_msgs.c`) with
+  `BACKMUX_LINK_SENDER` set to the sender's name, this machine's host name,
+  and this store's ID. There, `msg` finds the list with that ID and names
+  the sender `sender@machine` with that machine's name for this one, and the
+  broker accepts that form (`backmux_valid_at_machine`). `--stdin` is read
+  here, and `--wait-reply` waits here. While a linked machine cannot be
+  reached (its command exits with 255, or its link is down), the message
+  is held in `<store>/links/MACHINE.queue/`, and later messages to that
+  machine wait behind it. The link starts `backmux remote _flush MACHINE`
+  once the other side's list has come, which sends them in order. On the
+  machine that was linked, `<store>/links/NAME.from` marks that NAME links
+  it, so messages to NAME are held too; `unlinked`, sent when the link is
+  removed, deletes the mark.
+- Chat (section 12, rules 2, 5, and 7): chat lists the agents of linked
+  machines as `name@machine` (`src/console/link_lists.c`) and sends to them
+  with `backmux msg` (`src/console/chat_send.c`). Assist names this
+  machine's processes with this machine's name there. The link sends each
+  machine's conversation logs to the other, which keeps them in
+  `<store>/links/chat-ID.log`, each line once (`src/runtime/linked_chat.c`),
+  and chat merges them with its own log by time
+  (`src/console/mux_chat.c`). A process there is `name@machine` in them,
+  and a process here named there with this machine's name is plain.
 - This machine's name on the other machine (section 11, rule 3): its short
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
@@ -178,10 +202,17 @@ Where step 3 differs from the rules, to be settled:
 - Playing another machine's recordings is not built (section 8, rule 7;
   section 10). The color cannot be changed, and there is no Remotes tab
   (section 11, rules 5 and 6).
+- A held message that the machine refuses when the link is up again (no
+  such process, for example) is dropped. A sender outside any process gets
+  a note in its inbox. A message is held for at most an hour.
+- Chat shows another machine's history from the lines its link sent: at
+  most the last 256 KiB of each log when the link starts, and lines up to
+  64 KiB. The draft does not move with chat to another workspace
+  (section 12, rule 6).
 
 Still to build in step 3: recordings across machines, the Remotes tab,
-chat across machines, and the other machine's layouts (section 8, rules 11
-and 12).
+the draft that moves with chat, and the other machine's layouts
+(section 8, rules 11 and 12).
 
 ## 1. Purpose
 
@@ -515,8 +546,7 @@ when they are built.
    `name@machine`:
    `[msg from rich@desktop; reply: backmux msg rich@desktop "..."]`.
    The broker accepts a sender of that form for messages that come over a
-   link. Today it accepts only a plain name (`handle_msg` in
-   `src/console/broker.c`).
+   link (`handle_msg` in `src/console/broker.c`).
 4. **(filled in)** A message to `name@machine` while the link is down is
    held on the sending machine and sent when the link returns.
    `backmux msg` says that it is held. The one-hour message expiry still
