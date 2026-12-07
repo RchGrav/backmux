@@ -1,9 +1,10 @@
 # tests/test_chat_name.sh - the person's chat name: renamed at once, by a
 # right-click on it on the bar or by backmux config set chat-name; the old
-# name still delivers until the workspace ends. Sourced by test_backmux.sh,
-# which registers these with run_test; its helper out_has and
-# chat_name_on_bar (test_screen.sh) are used here. Why a file of
-# its own: the 500-line rule (AGENTS.md).
+# name still delivers until the workspace ends. Its conversation log keeps
+# each message once. Sourced by test_backmux.sh, which calls
+# register_chat_name_tests; its helper out_has and chat_name_on_bar
+# (test_screen.sh) are used here. Why a file of its own: the 500-line rule
+# (AGENTS.md).
 
 # The column of text $2 on terminal $1's bar, its last row. (backmux shell
 # opens with chat up, and its title holds the chat name too.)
@@ -59,4 +60,27 @@ test_chat_name_rename() {
   [ "$rc" -ne 0 ] || { echo "the second old name still took messages after the workspace ended" >&2; return 1; }
   [ -e "$HOME/.local/state/backmux/inbox/thirdme.who" ] || { echo "the current chat name went too" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end cshell cterm >/dev/null 2>&1 || true
+}
+
+# Two workspaces both show a message to the person, and the conversation
+# log keeps it once, whichever workspace reads it first.
+test_chat_log_once() {
+  local hex i n=0 log="$HOME/.local/state/backmux/chat/onceme.log"
+  "$BACKMUX_TEST_BIN" config set chat-name onceme >/dev/null 2>&1 || return 1
+  for i in 1 2; do
+    "$BACKMUX_TEST_BIN" -dt --size 120 30 --name "lw$i" -- "$BACKMUX_TEST_REAL_BIN" shell --name "lsh$i" /bin/sh </dev/null >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" wait "lw$i" --match 'onceme' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "lw$i" >&2; return 1; }
+  done
+  BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg onceme "said-once" >/dev/null 2>&1 || return 1
+  hex=$(printf 'said-once' | od -An -tx1 | tr -d ' \n')
+  for i in $(seq 1 50); do n=$(grep -c "$hex" "$log" 2>/dev/null) || n=0; [ "$n" -ge 1 ] && break; sleep 0.1; done
+  sleep 1 # both workspaces look at the inbox several times a second
+  n=$(grep -c "$hex" "$log") || n=0
+  [ "$n" = 1 ] || { echo "the conversation log keeps the message $n times" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end lsh1 lsh2 lw1 lw2 >/dev/null 2>&1 || true
+}
+
+register_chat_name_tests() {
+  run_test "the chat name renames at once; old names deliver until the workspace ends" test_chat_name_rename
+  run_test "two workspaces show a message to the person; the conversation log keeps it once" test_chat_log_once
 }

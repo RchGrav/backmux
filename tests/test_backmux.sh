@@ -7157,7 +7157,7 @@ register_bus_tests; register_mcp_tests; register_link_tests; register_link_manag
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
-run_test "the chat name renames at once; old names deliver until the workspace ends" test_chat_name_rename
+register_chat_name_tests
 run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
 run_test "a bash terminal started from a Backmux bash terminal drops the inherited prompt hook" test_shell_drops_an_inherited_prompt_hook
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the workspace's temporary files" test_new_terminal_inherits_no_workspace_file

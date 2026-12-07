@@ -164,6 +164,9 @@ previous one and moves its unsent draft: the previous compositor writes it
 to `<store>/chat/<name>.draft`, and the new one puts it before any text
 typed there. Sent and received conversation entries are appended to
 `<store>/chat/<name>.log` and replayed when chat first opens in a compositor.
+Each compositor shows a received message, and the first one to read it
+appends it to the log, once; `<store>/chat/<name>.logged` records how far
+into the inbox the log has reached.
 The log is separate from each program's output and received-message log.
 
 The in-memory view retains up to 24 conversations with up to 300 messages
