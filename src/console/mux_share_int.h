@@ -34,6 +34,8 @@ struct mux_share {
     char synced[MUX_SLOTS][ID_STR_LEN]; /* the map as last agreed with the primary */
     bool synced_wide[MUX_WINDOWS];
     bool joined;             /* the primary's map is here */
+    bool was_joined;         /* it was before: a join after a handover keeps this workspace's zone */
+    int64_t zones_checked;   /* the primary's last check that each zone's workspace still runs */
     bool alone;              /* no zone was free: the bus closes at the next pass, outside its own callbacks */
     struct pane *mine[MUX_MAX_PANES]; /* panes opened here before the primary's map came */
     int mine_at[MUX_MAX_PANES], nmine;
@@ -66,6 +68,7 @@ bool share_in_list(char (*l)[ID_STR_LEN], int n, const char *id);
 void share_list_add(char (*l)[ID_STR_LEN], int *n, const char *id);
 void share_list_drop(char (*l)[ID_STR_LEN], int *n, const char *id);
 void share_say(struct mux *m, int peer, const char *fmt, ...);
+void share_settle(struct mux *m); /* after a change from another workspace */
 
 /* mux_share_map.c: changes to the map */
 void share_drop_pane(struct mux *m, struct pane *p); /* off the map: nothing here points at it */

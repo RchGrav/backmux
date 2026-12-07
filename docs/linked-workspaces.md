@@ -24,6 +24,10 @@ Step 1 of section 14 is partly built:
   after that, and sends the sender the places as they are. After a
   handover, each workspace sends again the requests that were not
   answered; the new primary acknowledges those it had applied.
+- The view of each workspace (section 6, rule 4): a change from another
+  workspace never moves it to another zone. After a handover, each
+  workspace keeps its zone; the new primary frees the zone of a workspace
+  that no longer runs.
 
 Where the build differs from the rules, to be settled:
 

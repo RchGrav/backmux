@@ -334,8 +334,10 @@ void mux_settle(struct mux *m) {
     if (m->active && mux_base_slot(m, m->active) < 0) m->active = NULL;
     if (!m->active)
         for (int c = 0; c < 4 && !m->active; c++) m->active = m->cell[c];
-    /* nothing in view: the first pane anywhere, and the view goes to it */
-    for (int r = 0; r < MUX_SLOTS && !m->active; r++) m->active = m->shown[mux_rank_slot(r)];
+    /* nothing in view: the first pane anywhere, and the view goes to it -
+     * never into a zone that another workspace shows (mux_share.h) */
+    for (int r = 0; r < MUX_SLOTS && !m->active; r++)
+        if (!mux_share_zone_taken(m, r / 36)) m->active = m->shown[mux_rank_slot(r)];
     bool app_here = m->app && mux_base_slot(m, m->app) >= 0;
     if (!app_here) m->app = m->active && !m->active->agent[0] ? m->active : NULL;
     if (m->active) mux_set_focus(m, m->active);

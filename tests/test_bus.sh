@@ -212,7 +212,8 @@ PY
 }
 
 # Three workspaces; the primary exits. The second becomes the primary, the
-# third joins its map, and a swap from outside reaches both.
+# third joins its map and keeps its zone, and a swap from outside reaches
+# both.
 test_bus_handover_with_three() {
   local p1 p2 p3 i
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || return 1; done
@@ -231,6 +232,7 @@ test_bus_handover_with_three() {
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
   wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
   sleep 0.5
+  grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p3" || { echo "the third workspace left zone 3 at the handover: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p3")" >&2; return 1; }
   env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap th2 th3 >/dev/null || { echo "the swap after the handover failed" >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p2")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the new primary's map: $(mux_map_of "$p2")" >&2; return 1; }
@@ -240,11 +242,37 @@ test_bus_handover_with_three() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# A change from another workspace never moves this workspace's view to
+# another zone (spec section 6, rule 4): the second workspace's active pane
+# is sent to zone 3, and the second workspace stays in zone 2.
+test_bus_view_stays_in_its_zone() {
+  local p1 p2
+  "$BACKMUX_TEST_BIN" detach --name vs1 -- sh -c 'echo VS1-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name vs2 -- sh -c 'echo VS2-UP; exec cat' >/dev/null || return 1
+  start_term term1 vs1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  start_term term2 vs2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  p2=$(wait_new_mux "$p1") || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:vs2 21B:"* ]] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" send term2 -k M-Left || return 1 # vs2 becomes the active pane
+  sleep 0.3
+  env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap vs2 w1Az3 >/dev/null || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 31A:vs2"* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p2")" == *" 31A:vs2"* ]] || { echo "vs2 did not go to zone 3: $(mux_map_of "$p2")" >&2; return 1; }
+  sleep 0.3
+  grep -qx 'viewport 6 0' "$HOME/.local/state/backmux/chat/mux.$p2" || { echo "the second workspace left zone 2: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p2")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
   run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
   run_test "one map: backmux swap from outside asks the primary; each process moves to the workspace that shows its new zone" test_bus_swap_across_workspaces
   run_test "one map: with a pane in every zone, a new workspace keeps a map of its own" test_bus_every_zone_in_use
   run_test "one map: after the primary exits, the third of three workspaces joins the new primary, and a swap reaches both" test_bus_handover_with_three
+  run_test "one map: a change from another workspace never moves this workspace's view to another zone" test_bus_view_stays_in_its_zone
   run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
 }
