@@ -53,6 +53,11 @@ struct mux_manager {
     size_t filter_cursor;       /* where typing goes in the filter (mux_field.h) */
     bool filtering;             /* the filter is being typed */
     struct recording_player *player;
+    /* p on a linked machine's row: the stream to that machine connecting,
+     * until linking_until (link_files.h) */
+    struct link_files *linking;
+    int64_t linking_until;
+    char linking_machine[ALIAS_MAX_LEN + 1];
     bool dragging, playback_only, runs_known;
     bool editing; /* the edit form is open */
     int form_field;

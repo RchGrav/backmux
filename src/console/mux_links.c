@@ -88,9 +88,7 @@ bool mux_links_find(const struct mux *m, const char *id, char *machine, size_t m
     return true;
 }
 
-/* backmux ARGS in a session of its own, not a child of this workspace: its
- * standard input, output and error are in, out and err (-1: /dev/null). */
-static int spawn_apart(char *const args[], int in, int out, int err) {
+int mux_links_spawn(char *const args[], int in, int out, int err) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return -1;
     pid_t pid = fork();
@@ -158,7 +156,7 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
         return NULL;
     }
     char *args[] = {"remote", "_console", (char *)machine, (char *)id, gen, NULL};
-    int spawned = spawn_apart(args, to[0], from[1], -1);
+    int spawned = mux_links_spawn(args, to[0], from[1], -1);
     close(to[0]), close(from[1]);
     if (spawned != 0) {
         close(from[0]), close(to[1]);
@@ -209,7 +207,7 @@ void mux_links_run_apart(const struct mux *m, char *const args[], const char *ma
         backmux_checked_snprintf(path, sizeof(path), "%s/%s.said", dir, machine) != 0)
         return;
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    (void)spawn_apart(args, -1, fd, fd);
+    (void)mux_links_spawn(args, -1, fd, fd);
     if (fd >= 0) close(fd);
 }
 
@@ -270,7 +268,7 @@ void mux_links_start(const struct mux *m) {
     for (int i = 0; i < n; i++) {
         if (!machines[i].linked) continue;
         char *args[] = {"remote", "_link", machines[i].name, NULL};
-        (void)spawn_apart(args, -1, -1, -1);
+        (void)mux_links_spawn(args, -1, -1, -1);
     }
 }
 

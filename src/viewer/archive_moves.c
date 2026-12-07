@@ -17,6 +17,12 @@ void backmux_moves_open(struct backmux_moves *moves, const char *archive_path) {
     if (th_play_open(path, &moves->play) != TH_OK) moves->play = NULL;
 }
 
+void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_recording_io *io) {
+    th_play_io calls = {io->ctx, io->size, io->read_at};
+    *moves = (struct backmux_moves){0};
+    if (th_play_open_io(&calls, &moves->play) != TH_OK) moves->play = NULL;
+}
+
 void backmux_moves_close(struct backmux_moves *moves) {
     if (moves->play) th_play_close(moves->play);
     if (moves->state) th_state_destroy(moves->state);

@@ -30,6 +30,10 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
 /* The style of a machine's name (section 11, rule 6): white on the
  * machine's color, which its place in the list of remote machines picks. */
 struct comp_style mux_links_style(const char *machine);
+/* backmux ARGS in a session of its own, not a child of this workspace: its
+ * standard input, output and error are in, out and err (-1: /dev/null).
+ * 0, or -1 when it did not start. */
+int mux_links_spawn(char *const args[], int in, int out, int err);
 /* backmux ARGS apart from the workspace, its output kept in
  * <store>/links/MACHINE.said; said: that output's last line, without
  * "backmux: " ("" for none). */

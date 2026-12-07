@@ -103,8 +103,9 @@ Step 3 (linking machines) is partly built:
   Running, Ended, and Saved tabs list the other machine's processes, with
   the machine's name in the State column and the command in the details
   line (`src/console/mux_links.c`). Enter attaches a running terminal; on
-  an ended one it says to launch it there. The keys that change a record
-  do not act on those rows. The filter matches `name@machine`.
+  an ended one it says to launch it there, and that `p` plays its
+  recording. The keys that change a record do not act on those rows. The
+  filter matches `name@machine`.
 - Names and colors (section 11, rules 1, 2, and 6): the name bar and the
   Record Manager show `name@machine`, with the machine's name in its color
   beside it. The color comes from the machine's place in the list of
@@ -206,6 +207,26 @@ Step 3 (linking machines) is partly built:
   with no ID, followed by `from PLACE MACHINE NAME [ID]`, the ID being the
   process's ID there when it is saved there. A load of that layout takes
   or starts processes here only.
+- Recordings (section 10): `backmux remote serve --files ID` answers
+  `s FILE` with the file's size and inode, and `r FILE OFFSET LEN` with up
+  to 1 MiB of its bytes (`src/runtime/linked_files.c`). The workspace
+  reads through `backmux remote _files NAME ID`, which runs it over the
+  machine's command; on the machine that was linked, it asks for a stream
+  back with `files TOKEN ID`, and the other machine runs
+  `backmux remote _reverse NAME TOKEN ID --files`. libth reads the archive
+  and the screens through read calls (`th_play_open_io`, libth amendment
+  A23). The scrollback, Ctrl-Space , and `p` on the Record Manager's rows
+  of that machine read only what they show, and a small read asks for up
+  to 256 KiB from its offset (`src/console/link_files.c`). The stream
+  connects without blocking the workspace; until it is up, the pane shows
+  its live screen, and the Record Manager says "Reading the recording from
+  MACHINE." A process with no recording there, such as a service, gets "No
+  recording of it on MACHINE." The copy is in
+  `<store>/links/cache/MACHINE/ID.thst` and `ID.th5`, with the ranges
+  copied in `ID.thst.have` and `ID.th5.have`; it is used while the file's
+  inode there is the same. A commit is waited for up to 2 seconds, and
+  playback looks at the recording again every 2 seconds, not every 500 ms.
+  Export is not offered on another machine's rows.
 - This machine's name on the other machine (section 11, rule 3): its short
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
@@ -223,9 +244,8 @@ Where step 3 differs from the rules, to be settled:
   ended stays unshown on its machine.
 - The attach waits up to 150 ms for a refusal and takes the place before
   the stream is up (section 9, rule 4).
-- Playing another machine's recordings is not built (section 8, rule 7;
-  section 10). A machine that links this one cannot be renamed here
-  (section 11, rule 3).
+- A machine that links this one cannot be renamed here (section 11,
+  rule 3).
 - A held message that the machine refuses when the link is up again (no
   such process, for example) is dropped. A sender outside any process gets
   a note in its inbox. A message is held for at most an hour.
@@ -238,8 +258,8 @@ Where step 3 differs from the rules, to be settled:
   saved from another machine. It does not offer that machine's process.
   `backmux layout list` lists only this machine's layouts.
 
-Still to build in step 3: recordings across machines, renaming a machine
-that links this one, and the draft that moves with chat.
+Still to build in step 3: renaming a machine that links this one, and the
+draft that moves with chat.
 
 ## 1. Purpose
 
@@ -527,13 +547,15 @@ when they are built.
    processes, read the record's files through `backmux remote serve`: it
    answers the size of a file and a range of its bytes. The files are
    `<ID>.thst`, `<ID>.th5`, `<ID>.th5.tail`, and `<ID>.th5.closing`.
-2. This machine keeps the bytes it read. Bytes before the committed end of
-   `.thst`, and before the end of the closed chunks of `.th5`, never change,
-   and are kept. The rest is read again each time.
+2. This machine stores a copy of the bytes it read. Bytes before the
+   committed end of `.thst`, and before the end of the closed chunks of
+   `.th5`, never change, and are copied. The rest is read again each time.
 3. Playback, scrollback, and Ctrl-Space , read only what they show.
 4. libth's player gets read callbacks, as the `.thst` reader already has
    (`src/console/mux_th.c`). A remote reader waits longer for a commit than
    `MUX_TH_COMMIT_WAIT_MS`.
+5. **(filled in)** The copy of a recording stays while its machine lists
+   the process. `backmux remote rm MACHINE` removes that machine's copies.
 
 ## 11. Names and colors
 

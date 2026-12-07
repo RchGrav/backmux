@@ -48,8 +48,7 @@ static void stop_on_signals(void) {
     (void)signal(SIGPIPE, SIG_IGN);
 }
 
-/* Copies bytes both ways until either side ends. */
-static void copy_both(int a_in, int a_out, int b_in, int b_out) {
+void linked_copy_both(int a_in, int a_out, int b_in, int b_out) {
     char buf[16384];
     while (!stopping) {
         struct pollfd p[2] = {{.fd = a_in, .events = POLLIN}, {.fd = b_in, .events = POLLIN}};
@@ -142,8 +141,9 @@ int linked_back(const struct backmux_store *store, const char *name, const char 
         return -1;
     }
     int req = linked_socket(store, ask, false);
-    int n = id ? snprintf(line, sizeof(line), "open %s %s %s %d\n", token, id, gen, resume ? 1 : 0)
-               : snprintf(line, sizeof(line), "run %s\n", token);
+    int n = id && gen ? snprintf(line, sizeof(line), "open %s %s %s %d\n", token, id, gen, resume ? 1 : 0)
+            : id      ? snprintf(line, sizeof(line), "files %s %s\n", token, id)
+                      : snprintf(line, sizeof(line), "run %s\n", token);
     bool asked = req >= 0 && backmux_write_all(req, line, (size_t)n) == 0;
     if (req >= 0) close(req);
     struct pollfd p = {.fd = lis, .events = POLLIN};
@@ -159,6 +159,7 @@ int linked_back(const struct backmux_store *store, const char *name, const char 
 int linked_reverse(const struct backmux_store *store, const char *home, int argc, char **argv) {
     if (argc != 4 && !(argc == 5 && !strcmp(argv[4], "--resume"))) return BACKMUX_EXIT_USAGE;
     const char *name = argv[0], *token = argv[1], *id = argv[2], *gen = argv[3];
+    bool files = !strcmp(gen, "--files"); /* the process's recording (linked_files.c), not its console */
     struct backmux_remote m;
     char **words = NULL, script[512];
     int nw = 0;
@@ -170,7 +171,7 @@ int linked_reverse(const struct backmux_store *store, const char *home, int argc
     int rc = transport_start(&t, words, script, true);
     backmux_free_argv_alloc(words, nw);
     if (rc != 0) return 1;
-    rc = linked_hold(store, id, name, "", gen, argc == 5, t.out, t.in);
+    rc = files ? linked_files_serve(store, id, t.out, t.in) : linked_hold(store, id, name, "", gen, argc == 5, t.out, t.in);
     transport_stop(&t);
     return rc;
 }
@@ -185,7 +186,7 @@ int linked_serve_accept(const struct backmux_store *store, const char *token) {
         return 1;
     }
     stop_on_signals();
-    copy_both(STDIN_FILENO, STDOUT_FILENO, conn, conn);
+    linked_copy_both(STDIN_FILENO, STDOUT_FILENO, conn, conn);
     close(conn);
     return 0;
 }

@@ -3,6 +3,10 @@
 
 struct recording_player;
 struct recording_player *recording_player_open(const char *path, uint64_t run, int64_t now);
+/* A linked machine's recording, read through link (link_files.h), which
+ * the player owns from then on, and closes. */
+struct link_files;
+struct recording_player *recording_player_open_link(struct link_files *link, uint64_t run, int64_t now);
 void recording_player_close(struct recording_player *player);
 bool recording_player_moving(const struct recording_player *player);
 bool recording_player_key(struct recording_player *player, const unsigned char *key, size_t len, int64_t now);

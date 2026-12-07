@@ -64,6 +64,7 @@ THE RECORD MANAGER (Ctrl-Space r)
   On a linked machine's row (backmux remote link; State shows the machine):
   Enter           Attach it in the active pane's place; the pane there
                   closes
+  p               Play its recording from that machine
   On a layout's row:
   Enter           Load the layout into the zone in view; a linked
                   machine's (name@machine) attaches its running terminals

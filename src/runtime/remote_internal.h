@@ -132,10 +132,22 @@ int linked_words_back(const struct backmux_store *store, const char *machine, ch
  * command on NAME waiting with TOKEN sends. */
 int linked_run_back(const char *home, const char *name, const char *token);
 /* A stream from machine NAME, which links this one: asks its link, through
- * <store>/links/NAME.sock, to send "open TOKEN ID GEN 0|1" (id given; 1:
- * resume) or "run TOKEN" (id NULL) to NAME, and waits up to 20 seconds for
- * NAME to connect. The stream, or -1 with a message on standard error. */
+ * <store>/links/NAME.sock, to send "open TOKEN ID GEN 0|1" (id and gen
+ * given; 1: resume), "files TOKEN ID" (gen NULL), or "run TOKEN" (id NULL)
+ * to NAME, and waits up to 20 seconds for NAME to connect. The stream, or
+ * -1 with a message on standard error. */
 int linked_back(const struct backmux_store *store, const char *name, const char *id, const char *gen, bool resume);
+/* Copies bytes from a_in to b_out and from b_in to a_out until either side
+ * ends (linked_streams.c). */
+void linked_copy_both(int a_in, int a_out, int b_in, int b_out);
+/* The recording of process ID, read from another machine (linked_files.c):
+ * serve answers on in and out; exec is backmux remote _files NAME ID. */
+#define LINKED_FILES_READ_MAX (1024 * 1024)
+int linked_files_serve(const struct backmux_store *store, const char *id, int in, int out);
+int linked_files_exec(const struct backmux_store *store, const char *home, const char *name, const char *id);
+/* The copies of NAME's recordings kept here (console/link_files.h) go:
+ * backmux remote rm NAME. */
+void linked_files_forget(const struct backmux_store *store, const char *name);
 /* backmux remote serve --console ID --from HOST --gen GEN [--resume]: that
  * process's console on standard input and output (linked_hold). ARGS
  * start at ID. */

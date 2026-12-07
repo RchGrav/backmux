@@ -159,6 +159,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     }
     if (manager->player) {
         if (!manager->playback_only && len == 1 && key[0] == 'x') {
+            if (manager->items[manager->selected].machine[0]) return; /* exported on its machine */
             if (recording_player_moving(manager->player))
                 (void)recording_player_key(manager->player, (const unsigned char *)" ", 1, m->now);
             open_export(m, &manager->items[manager->selected]);

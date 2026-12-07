@@ -182,7 +182,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (enter) KEY("Enter", enter);
         if (g->column == COL_NAME) KEY("Space", "Tag");
         if (item->has_record) KEY("e", "Edit");
-        if (item->recording && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
+        if ((item->recording || item->machine[0]) && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
         if (item->recording || item->log) KEY("x", "Export");
     }
     KEY("Tab", "Next tab");
