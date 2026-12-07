@@ -28,7 +28,7 @@ PANES                                       save     Save a process for reuse
   layout   Save and load pane layouts       set      Change a process setting
   manager  Manage sessions and recordings   unset    Clear a process setting
 HELP                                        config   Change your defaults
-  help     Show help on a topic
+  help     Show help on a topic             remote   Configure remote machines
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux

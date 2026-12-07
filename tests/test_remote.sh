@@ -67,12 +67,13 @@ test_remote_machines() {
 test_remote_terminal() {
   local folder sp out
   "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" -dt --host here --name far -- sh -c 'echo FAR-$((6*7)); exec cat' >/dev/null || return 1
-  wait_screen far FAR-42 || return 1
+  # a variable the launch sets reaches the process there
+  "$BACKMUX_TEST_BIN" -dt --host here --name far -e 'FOO=set here' -- sh -c 'echo "FAR-$((6*7)) $FOO"; exec cat' >/dev/null || return 1
+  wait_screen far 'FAR-42 set here' || return 1
   [ "$(record_field far host)" = here ] || { echo "the record names no host" >&2; return 1; }
   # the record keeps the command as given, not the relay that runs it here
   out=$("$BACKMUX_TEST_BIN" ps -a --filter name=far)
-  grep -qF "\"sh -c 'echo FAR" <<<"$out" || { echo "ps: $out" >&2; return 1; }
+  grep -qF '"sh -c' <<<"$out" && ! grep -q 'remote relay' <<<"$out" || { echo "ps: $out" >&2; return 1; }
   ls "$HOME"/.cache/backmux/remote/*/backmux-shim >/dev/null 2>&1 || { echo "no shim was copied" >&2; return 1; }
   folder=$(remote_folder far)
   [ -d "$folder" ] || { echo "no folder for the process on the machine" >&2; return 1; }

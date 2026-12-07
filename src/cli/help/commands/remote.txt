@@ -1,0 +1,63 @@
+usage: backmux remote add <name> -- <command>...
+       backmux remote ls
+       backmux remote rm <name>
+
+Configure remote machines
+
+A remote machine is a name and the command that reaches it, such as
+ssh user@host. backmux -dt --host <name> starts a terminal process on that
+machine. Its process record, log, and recording stay on this machine.
+
+  add <name> -- <command>...
+                 save the machine, or replace its command. The command
+                 must run the shell command given as its last word, as
+                 ssh does.
+  ls             list the machines: the name, the system found at the last
+                 launch there, and the command
+  rm <name>      remove the machine; processes started there are not ended
+
+A name uses letters, digits, '-' and '_'. Up to 16 machines are kept in
+~/.config/backmux/config.
+
+LAUNCH
+  backmux -dt --host <name> [<program> [<args>...]]
+                 start a detached terminal process there; -t attaches to it.
+                 Without a program, it runs the login shell there.
+
+--host starts terminal processes only: --restart, -w, --rm, and
+backmux shell are refused. The program starts in the home directory there.
+backmux start, restart, and recall start the process on the same machine.
+
+The first launch checks the machine's system over its command. The result
+decides how the process runs:
+  Linux or macOS on x86_64 or aarch64
+                 under the shim, described below
+  any other system
+                 as a plain ssh session: a terminal here runs the command,
+                 and this machine records it
+
+ls says installed when backmux is installed on the machine. The process
+still runs under the shim.
+
+THE SHIM
+Backmux copies a small program, the shim, to ~/.cache/backmux/remote/ on
+the machine. The shim runs the process and records it. It keeps the output
+until this machine has it. After a lost connection, Backmux connects again
+and receives the rest. Input sent meanwhile arrives once.
+
+The process gets TERM, COLORTERM, LANG, LC_*, and the variables set with -e
+or --env-file. The rest of its environment is the machine's own.
+
+Backmux connects to the shim in the background, so the command cannot ask
+for a password. Use an ssh key or an ssh agent.
+
+backmux end sends SIGHUP to the process, and SIGKILL 5 seconds later if it
+is still running. backmux kill stops only this machine's side at once. The
+process keeps running until backmux starts the same process again, which
+ends it first.
+
+To start a shell on a machine named pi, run
+backmux remote add pi -- ssh pi@192.0.2.10 and then backmux -dt --host pi.
+See backmux help launch.
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

@@ -92,10 +92,22 @@ static int start_shim(const struct backmux_invocation *inv, const struct backmux
         fprintf(stderr, "backmux: error: cannot find this program's own file to run the relay: %s\n", strerror(errno));
         return 1;
     }
-    char **argv = calloc((size_t)opts->argc + 6, sizeof(*argv));
+    /* The variables the launch set go to the process there: the relay is
+     * given their names, and finds their values in its own environment. */
+    char names[4096] = "";
+    size_t used = 0;
+    for (int i = 0; i < opts->envc; i++) {
+        size_t len = strcspn(opts->env[i], "=");
+        if (len && used + len + 2 < sizeof(names)) {
+            used += (size_t)snprintf(names + used, sizeof(names) - used, "%s%.*s", used ? "," : "", (int)len, opts->env[i]);
+        }
+    }
+    char **argv = calloc((size_t)opts->argc + 8, sizeof(*argv));
     if (!argv) return 1;
     int n = 0;
-    argv[n++] = self, argv[n++] = "remote", argv[n++] = "relay", argv[n++] = (char *)opts->host, argv[n++] = "--";
+    argv[n++] = self, argv[n++] = "remote", argv[n++] = "relay";
+    if (names[0]) argv[n++] = "--env-names", argv[n++] = names;
+    argv[n++] = (char *)opts->host, argv[n++] = "--";
     for (int i = 0; i < opts->argc; i++) argv[n++] = opts->argv[i];
     struct backmux_start_options shim = *opts;
     shim.host = NULL;

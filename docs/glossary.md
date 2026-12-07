@@ -144,6 +144,20 @@ Use **select** for making a pane the active one, never "go to it": that is not a
 | **system store** | Root-managed records and artifacts, with a separate public index for limited visibility. | `src/store/layout.c`, `src/store/public_index.c` |
 | **public index** | Limited metadata for system-managed processes, without private command arguments or logs. | `src/store/public_index.c`, `src/runtime/list.c` |
 
+## Remote machines
+
+| Term | Meaning and usage | Implementation evidence |
+| --- | --- | --- |
+| **remote machine** | A name and the command that reaches another computer, such as `ssh user@host`, saved with `backmux remote add`. `--host NAME` starts a terminal process there. Its process record, output log, and recording stay on this machine. | `src/store/remotes.c`, `src/runtime/start_remote.c` |
+| **machine check** | The first launch on a remote machine asks the machine for its system and processor, and whether backmux is installed there. Backmux keeps the answer in `~/.cache/backmux/remotes/NAME` until the machine's command changes; `remote ls` shows it under SYSTEM. | `src/runtime/remote_probe.c` |
+| **shim** | Small static program, `backmux-shim`, that Backmux copies to a Linux or macOS machine on x86_64 or aarch64. It runs the process on a terminal there, records it, and keeps its spool log. Each `backmux` binary embeds the shims it can copy. | `src/shim/`, `src/runtime/remote_builds.c`, `scripts/build_remote_builds.sh` |
+| **holder** | The shim's background process for one remote process. It owns the terminal, the screen model, the recorder, and the spool log, and it outlives lost connections. | `src/shim/holder.c` |
+| **relay** | The program that the broker of a remote process runs here (`backmux remote relay`). It connects to the shim, writes the process's output to its terminal, applies the recording, and acknowledges the spool log. | `src/runtime/shim_relay.c`, `src/runtime/shim_apply.c` |
+| **spool log** | The ordered records that the holder keeps on the remote machine until the relay acknowledges them: output, the recorder's archive calls, the screens' chunks, and the exit status. | `include/backmux/link.h`, `src/shim/spool.c` |
+| **plain ssh session** | A process on a machine of a system with no shim: a terminal here runs the machine's command, and this machine records it. | `start_plain` in `src/runtime/start_remote.c` |
+
+See [remote.md](remote.md) for the design.
+
 ## Writing and notation
 
 - Keep literal commands, flags, setting keys, environment variables, and paths

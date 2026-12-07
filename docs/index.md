@@ -20,6 +20,7 @@ New to Backmux? [Install it](install.md), then run the
 | Send messages and receive replies across harnesses | `backmux help messaging` | [Exchange messages](../src/cli/help/guides/messaging.txt) |
 | Run a service or CI job, check it, and clean up | `backmux help service` | [Run in the background](../src/cli/help/guides/service.txt) |
 | Play or export recordings | `backmux help manager` | [Terminal recordings](terminal_history_library.md) |
+| Run a program on another machine | `backmux help remote` | [Remote machines](remote.md) |
 
 ## Look up a command
 
@@ -51,6 +52,7 @@ is available without a network connection or separate documentation files.
 - [Shell and chat](shell.md): the attached shell and its chat window.
 - [Launcher](launcher.md): sessions, process groups, and launch behavior.
 - [Store](store.md): user-local and root-managed records and logs.
+- [Remote machines](remote.md): processes started on other computers with `--host`, the shim, and its protocol.
 - [Process identity](identity.md): validation before sending signals.
 - [Implementation invariants](SPEC.md): the on-disk contract.
 - [CI parity](CI-PARITY.md): local checks and their CI counterparts.
