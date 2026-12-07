@@ -312,6 +312,24 @@ void bus_close(struct bus *b) {
 
 enum bus_role bus_role(const struct bus *b) { return b ? b->role : BUS_WAITING; }
 
+void bus_tell(const struct backmux_store *store, const char *line) {
+    char path[BACKMUX_PATH_MAX], buf[BUS_LINE_MAX];
+    if (!store || backmux_console_fallback_selected() ||
+        backmux_checked_snprintf(path, sizeof(path), "%s/bus/sock", store->base) != 0 || !backmux_path_exists(path))
+        return;
+    int n = snprintf(buf, sizeof(buf), "%s\n", line), fd = backmux_connect_console_socket(path);
+    if (fd < 0) return;
+    no_sigpipe(fd);
+    if (n > 0 && (size_t)n < sizeof(buf)) (void)send(fd, buf, (size_t)n, MSG_NOSIGNAL);
+    close(fd);
+}
+
+void backmux_console_tell_attached(const struct backmux_store *store, const char *id) {
+    char line[ID_STR_LEN + 16];
+    snprintf(line, sizeof(line), "attached id=%s", id);
+    bus_tell(store, line);
+}
+
 int bus_peer_pid(const struct bus *b, int peer) {
     return b && peer >= 0 && peer < BUS_MAX_PEERS && b->peers[peer].fd >= 0 ? b->peers[peer].pid : 0;
 }

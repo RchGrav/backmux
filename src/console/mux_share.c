@@ -186,6 +186,8 @@ static void from_client(struct mux *m, int peer, const char *line) {
         share_prim_hold(m, peer, id, false);
     } else if (id[0] && !strncmp(line, "want ", 5)) {
         share_prim_want(m, peer, id);
+    } else if (id[0] && !strncmp(line, "attached ", 9)) {
+        share_prim_attached(m, id);
     }
 }
 
@@ -317,10 +319,12 @@ void mux_share_sync(struct mux *m) {
         z = mux_view_zone(m);
     }
     sh->last_vx = m->vx, sh->last_vy = m->vy;
-    /* A workspace that ended without leaving the bus (it never connected
-     * again after a handover) frees its zone. */
+    /* Once a second: a workspace that ended without leaving the bus (it
+     * never connected again after a handover) frees its zone, and the pane
+     * of a process that ended in a zone nobody holds leaves the map. */
     if (primary(m) && m->now - sh->zones_checked >= 1000) {
         sh->zones_checked = m->now;
+        share_prim_check(m);
         for (int i = 0; i < MUX_ZONES; i++)
             if (sh->zone_pid[i] && sh->zone_pid[i] != (int)getpid() && kill(sh->zone_pid[i], 0) != 0 && errno == ESRCH)
                 share_prim_shows(m, NOBODY, sh->zone_pid[i], -1);

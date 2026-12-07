@@ -189,6 +189,7 @@ static int attach_console_record(const struct backmux_invocation *inv,
     backmux_prepare_mux(inv, store);
     /* a backmux shell comes back as it started: the compositor's, with the bar */
     backmux_console_set_resident(r->recipe.mode_shell && r->recipe.mode_tty);
+    backmux_console_tell_attached(store, r->id); /* its pane leaves the machine's map */
     int rc = backmux_run_native_console(r->console_sock);
     pid_t by = 0;
     if (backmux_console_was_refused(&by)) {

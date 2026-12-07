@@ -48,6 +48,9 @@ int bus_poll_fds(struct bus *b, struct pollfd *pfds, int max);
 void bus_poll_done(struct bus *b, const struct pollfd *pfds, int n, int64_t now_ms);
 /* Milliseconds until the bus needs bus_poll_done without input, or -1. */
 int64_t bus_due_in(const struct bus *b, int64_t now_ms);
+/* One line to the primary from a copy that is not on the bus: it connects,
+ * sends the line, and closes. Nothing happens when no primary runs. */
+void bus_tell(const struct backmux_store *store, const char *line);
 /* Primary: to client peer, or to every client with peer -1. Client: to the
  * primary (peer is ignored). The line must not hold a newline. */
 void bus_send(struct bus *b, int peer, const char *line);

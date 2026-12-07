@@ -90,3 +90,5 @@ void share_say_held(struct mux *m, const char *id, bool held);
 void share_prim_hold(struct mux *m, int who, const char *id, bool held);
 void share_prim_want(struct mux *m, int who, const char *id);
 void share_prim_shows(struct mux *m, int who, int pid, int z);
+void share_prim_check(struct mux *m);                   /* removes the panes of processes that ended */
+void share_prim_attached(struct mux *m, const char *id); /* a plain attach took id's process */

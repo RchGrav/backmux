@@ -267,6 +267,35 @@ test_bus_view_stays_in_its_zone() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# Panes that no workspace holds (spec section 5, rule 7): the second
+# workspace exits and its panes stay on the map. When one's process ends,
+# the primary removes its pane; when a plain attach takes another, the
+# primary removes that one too.
+test_bus_unheld_panes() {
+  local p1 shell2
+  "$BACKMUX_TEST_BIN" detach --name uh1 -- sh -c 'echo UH1-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name uh2 -- sh -c 'echo UH2-UP; exec cat' >/dev/null || return 1
+  start_term term1 uh1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  start_term term2 uh2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21B:"* ]] && break; sleep 0.1; done
+  shell2=$(awk '$1 == "21B" {print $3}' "$HOME/.local/state/backmux/chat/mux.$p1")
+  [ -n "$shell2" ] || { echo "the second workspace's shell is not on the map: $(mux_map_of "$p1")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" kill term2 >/dev/null || return 1
+  sleep 0.5
+  [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21B:$shell2 "* ]] || { echo "the second workspace's panes left the map when it exited: $(mux_map_of "$p1")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" kill uh2 >/dev/null || return 1
+  for _ in $(seq 1 40); do [[ "$(mux_map_of "$p1")" != *":uh2 "* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p1")" != *":uh2 "* ]] || { echo "the pane of an ended process stayed on the map: $(mux_map_of "$p1")" >&2; return 1; }
+  start_term term3 "$shell2" 100 24 || return 1
+  for _ in $(seq 1 40); do [[ "$(mux_map_of "$p1")" != *":$shell2 "* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p1")" != *":$shell2 "* ]] || { echo "a pane attached plainly elsewhere stayed on the map: $(mux_map_of "$p1")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
   run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
@@ -274,5 +303,6 @@ register_bus_tests() {
   run_test "one map: with a pane in every zone, a new workspace keeps a map of its own" test_bus_every_zone_in_use
   run_test "one map: after the primary exits, the third of three workspaces joins the new primary, and a swap reaches both" test_bus_handover_with_three
   run_test "one map: a change from another workspace never moves this workspace's view to another zone" test_bus_view_stays_in_its_zone
+  run_test "one map: the primary removes the pane of an ended process and of one attached plainly elsewhere, in a zone no workspace holds" test_bus_unheld_panes
   run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
 }
