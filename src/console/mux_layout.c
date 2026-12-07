@@ -16,6 +16,7 @@
  * the cells it has, so one that reaches past the view is fitted to the
  * part in view. */
 #include "mux.h"
+#include "mux_share.h"
 
 /* The window (0-8, in its zone) and the zone (0-8) the view is in: the
  * window of its top-left quad. */
@@ -111,7 +112,7 @@ void mux_go_alt(struct mux *m) {
  * program and chat up for a moment, a row taken and given back would make
  * the program redraw twice for nothing. */
 bool mux_decorated(const struct mux *m) {
-    return m->resident || mux_pane_total(m) > 1;
+    return m->resident || mux_pane_here(m) > 1;
 }
 
 bool mux_bar_on(const struct mux *m) {
@@ -143,7 +144,7 @@ void mux_relayout(struct mux *m) {
     /* An inline terminal still shows the person's lines above the launch,
      * which no pane holds: once a second pane splits the screen it is all
      * ours - on the alternate screen, so leaving gives theirs back. */
-    if (m->assumed && mux_pane_total(m) > 1 && !m->dry) mux_go_alt(m);
+    if (m->assumed && mux_pane_here(m) > 1 && !m->dry) mux_go_alt(m);
     mux_view_compute(m);
     m->arows = m->trows - (mux_bar_on(m) ? 1 : 0);
     if (m->chat && !m->dry) chat_terminal_resized(m->chat, m->arows, m->tcols); /* chat stays clear of the bar */

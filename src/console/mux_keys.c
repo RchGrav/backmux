@@ -1,6 +1,7 @@
 /* console/mux_keys.c - the prefix's commands, the arrows that follow the
  * prefix (select, move), the name prompt, and the pane list's keys. */
 #include "mux.h"
+#include "mux_share.h"
 #include "mux_field.h"
 
 /* A name typed in place: the active pane's (rename, save), or with
@@ -332,7 +333,7 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_play_enter(m);
         return 0;
     case 'z': /* zoom on or off; a temporary zoom (yellow) goes off */
-        if (f && (m->zoom || mux_pane_total(m) > 1)) {
+        if (f && (m->zoom || mux_pane_here(m) > 1)) {
             mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
             m->zoom = !m->zoom;
             m->zoom_temp = false;
