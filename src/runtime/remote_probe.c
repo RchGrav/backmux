@@ -94,7 +94,7 @@ static void remember(const char *home, const struct backmux_remote *m, const str
 /* Runs the probe: what it printed on each stream, and how it ended. */
 static int ask(char **transport, char *out, size_t on, char *err, size_t en, int *status) {
     struct transport t;
-    if (transport_start(&t, transport, probe_script) != 0) return -1;
+    if (transport_start(&t, transport, probe_script, false) != 0) return -1;
     close(t.in);
     t.in = -1;
     size_t ol = 0, el = 0;

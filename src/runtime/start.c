@@ -24,7 +24,6 @@ static bool g_liveness_lock = false;
  * descriptors carry the lock (lock held = it runs; gone proves nothing). */
 static bool g_output_lock = false;
 
-
 static void free_launch_and_observed_argv(char **launch_argv, char **observed_argv, int argc) {
     backmux_free_argv_alloc(launch_argv, argc);
     backmux_free_argv_alloc(observed_argv, argc);
@@ -44,9 +43,7 @@ static void kill_supervisor_if_distinct(pid_t supervisor_pid, pid_t target_pid) 
     if (supervisor_pid > 1 && supervisor_pid != target_pid) {
         kill(supervisor_pid, SIGKILL);
         int st = 0;
-        while (waitpid(supervisor_pid, &st, 0) < 0 && errno == EINTR) {
-            continue;
-        }
+        while (waitpid(supervisor_pid, &st, 0) < 0 && errno == EINTR) continue;
     }
 }
 
@@ -510,7 +507,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
      * launcher samples it here, while the real one is still on its stdio. */
     struct backmux_console_options console_options = {.chat = opts->chat, .pipe = pipe_mode, .program = !opts->shell,
                                                    .split_output = opts->split_output && pipe_mode,
-                                                   .initial_input = opts->initial_input};
+                                                   .initial_input = opts->initial_input, .no_recording = opts->program_records};
     if (opts->chat) {
         /* Broker-composited chat requires a two-key detach sequence. */
         unsigned char keys[8];
@@ -568,7 +565,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     /* Launched as named (symlinks intact: a venv's python finds its venv by
      * its own path); the realpath is recorded only as observed_exe. */
     char resolved_exec_path[BACKMUX_PATH_MAX];
-    const char *path_to_resolve = (opts->exec_path && *opts->exec_path) ? opts->exec_path : argv[0];
+    const char *path_to_resolve = opts->exec_argv ? opts->exec_argv[0] : (opts->exec_path && *opts->exec_path) ? opts->exec_path : argv[0];
     if (backmux_find_binary_path(path_to_resolve, resolved_exec_path, sizeof(resolved_exec_path)) != 0) {
         return cannot_start(argv[0], errno);
     }
@@ -809,7 +806,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                                       console_sock, console_owner_uid,
                                       console_have_allowed_peer_uid,
                                       console_allowed_peer_uid,
-                                      argc, launch_argv, resolved_exec_path, &console_options);
+                                      opts->exec_argv ? opts->exec_argc : argc, opts->exec_argv ? opts->exec_argv : launch_argv,
+                                      resolved_exec_path, &console_options);
             _exit(127);
         }
         if (!capture_output) redirect_output_to_log(log_path, io[HS_W], g_output_lock);
@@ -923,7 +921,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     const struct backmux_run_record *previous = opts->existing_record;
     const struct backmux_recipe *prior = previous ? &previous->recipe : NULL;
     r.recipe.explicit_command = prior && prior->explicit_command;
-    const char *launch_executable = !prior ? resolved_exec_path : prior->has_executable ?
+    /* A process on a remote machine has no executable here. */
+    const char *launch_executable = opts->exec_argv ? NULL : !prior ? resolved_exec_path : prior->has_executable ?
                                     prior->executable : prior->argv[0][0] == '/' ? prior->argv[0] : NULL;
     r.recipe.has_executable = launch_executable != NULL;
     if (launch_executable) snprintf(r.recipe.executable, sizeof(r.recipe.executable), "%s", launch_executable);
@@ -1084,8 +1083,9 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         fflush(stdout);
         if (!opts->split_output) {
             const char *type = console_mode ? "terminal" : pipe_mode ? "pipe process" : "service";
-            backmux_sig_note(inv, "%s %s %s (%s), PID %ld.\n", opts->existing_id ? "Relaunched" : "Started",
-                          type, r.has_name ? r.name : display_id, display_id, (long)r.pid);
+            backmux_sig_note(inv, "%s %s %s (%s)%s%s, PID %ld.\n", opts->existing_id ? "Relaunched" : "Started", type,
+                          r.has_name ? r.name : display_id, display_id, opts->shown_host ? " on " : "",
+                          opts->shown_host ? opts->shown_host : "", (long)r.pid);
         }
     }
     fflush(stdout);

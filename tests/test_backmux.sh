@@ -561,7 +561,6 @@ record_ended_soon() {
   return 1
 }
 
-
 pid_dead_enough() {
   local p="$1" st
   if ! kill -0 "$p" 2>/dev/null; then
@@ -611,7 +610,6 @@ test_lifecycle() {
   lines=$("$BACKMUX_TEST_BIN" list all -a | wc -l)
   [ "$lines" -eq 1 ]
 }
-
 
 test_kill_subcommand() {
   local out id pgid
@@ -931,7 +929,6 @@ test_start_follow_short_form() {
   out=$("$BACKMUX_TEST_BIN" -f bash -c 'echo follow-short' 2>&1) || return 1
   printf '%s\n' "$out" | grep -q 'follow-short'
 }
-
 
 test_tail_verb_existing_id() {
   local out id tailed
@@ -7164,8 +7161,11 @@ run_test "manager launch: the caller's folder unless pinned; multi=on starts a n
 run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
 run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
 run_test "backmux remote add, ls and rm keep the remote machines; --host refuses a name not among them" test_remote_machines
-run_test "a terminal on a remote machine: its screen and input pass through a lost connection, its files are copied here, and ending it removes the remote copy" test_remote_terminal
+run_test "a terminal on a remote machine runs under the shim: its screen and input pass through a lost connection, and ending it removes its folder there" test_remote_terminal
 run_test "a remote process's exit status comes back to its record" test_remote_exit_status
+run_test "a remote process's output passes through lost connections whole, once and in order" test_remote_output_through_outages
+run_test "a remote process is recorded there at its own moments and kept here; a relaunch goes on in the same recording" test_remote_recording
+run_test "a relaunch after the relay here was killed ends the old process there and starts the command again" test_remote_relaunch_after_lost_relay
 run_test "a machine of a system with no shim gets a plain ssh session; one that cannot be reached starts nothing" test_remote_plain_ssh
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end

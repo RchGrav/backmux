@@ -15,6 +15,8 @@ viol() {
 viol "src/core include/backmux/core.h"                                          'platform|store|term|console|access|runtime|cli'
 viol "src/screen include/backmux/screen.h"                                      'platform|store|term|console|access|runtime|cli'
 viol "src/viewer include/backmux/log_viewer.h"                                  'platform|store|term|console|access|runtime|cli'
+viol "src/link include/backmux/link.h"                                          'platform|store|term|console|access|runtime|cli|shim'
+viol "src/shim"                                                                 'store|access|runtime|cli'
 viol "src/platform include/backmux/platform.h"                                  'store|term|console|access|runtime|cli'
 viol "src/store include/backmux/store.h"                                        'term|console|access|runtime|cli'
 viol "src/term include/backmux/term.h"                                          'console|access|runtime|cli'

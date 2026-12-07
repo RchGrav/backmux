@@ -158,25 +158,81 @@ static uint64_t archive_through(int *fd) {
     return through;
 }
 
-struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
-                                         bool pty, bool split_output) {
-    size_t ll = log_path ? strlen(log_path) : 0;
-    char path[BACKMUX_PATH_MAX];
-    if (ll < 5 || strcmp(log_path + ll - 4, ".log") != 0 ||
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.thst", (int)(ll - 4), log_path) != 0)
-        return NULL;
+int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through) {
+    struct stat st;
+    *fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (*fd < 0 || fstat(*fd, &st) != 0 || !S_ISREG(st.st_mode)) goto fail;
+    *through = archive_through(fd);
+    th_io io = io_of(fd);
+    if (th_writer_open(w, &io, NULL) == TH_OK) return 0;
+fail:
+    if (*fd >= 0) close(*fd);
+    *fd = -1;
+    return -1;
+}
+
+/* The call log's frames go to the host (backmux_recorder_open_spool). */
+static int calls_append(void *ctx, const void *data, size_t len, uint64_t *offset_out) {
+    struct backmux_recorder *r = ctx;
+    *offset_out = 0;
+    return r->calls_append(r->calls_ctx, data, len);
+}
+
+static int calls_flush(void *ctx) {
+    (void)ctx; /* every frame was handed to the host whole */
+    return 0;
+}
+
+static struct backmux_recorder *recorder_new(struct backmux_screen *screen, bool pty, bool split_output) {
     struct backmux_recorder *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
+    r->fd = -1;
     r->screen = screen;
     r->pty = pty;
     r->split_output = split_output;
+    return r;
+}
+
+/* Begins the run, with r->w open: no earlier than through, and the screens
+ * in th5 (spooled: SPEC.md A21 in libth). */
+static int recorder_start(struct backmux_recorder *r, uint64_t through, const char *th5, bool spool) {
+    r->base_ns = clock_ns(CLOCK_REALTIME);
+    if (r->base_ns < through) r->base_ns = through;
+    r->steady0_ns = clock_ns(CLOCK_MONOTONIC);
+    r->last_ns = r->base_ns;
+    r->rows = r->cols = 0;
+    int rows = 0, cols = 0;
+    backmux_screen_size(r->screen, &rows, &cols);
+    /* A relaunch of the same process goes on in the same archive, as its
+     * next run. The terminal's model is left empty: the broker does not
+     * know what TERM the program reads, and a guess would be recorded as
+     * if observed. */
+    if (th_state_create(&r->state, (uint32_t)cols, (uint32_t)rows) != TH_OK || mark_rows(r->state, rows) != 0)
+        return -1;
+    r->rows = rows;
+    r->cols = cols;
+    uint64_t now = record_now(r);
+    if (r->pty) record_moves_open(r, th5, now, spool);
+    if (th_begin_run(r->w, now, r->pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) return -1;
+    if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) return -1;
+    r->idle_marker_interval_ns = idle_marker_interval();
+    r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
+    return 0;
+}
+
+struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
+                                         bool pty, bool split_output) {
+    size_t ll = log_path ? strlen(log_path) : 0;
+    char path[BACKMUX_PATH_MAX], th5[BACKMUX_PATH_MAX];
+    if (ll < 5 || strcmp(log_path + ll - 4, ".log") != 0 ||
+        backmux_checked_snprintf(path, sizeof(path), "%.*s.thst", (int)(ll - 4), log_path) != 0 ||
+        backmux_checked_snprintf(th5, sizeof(th5), "%.*s.th5", (int)(ll - 4), log_path) != 0)
+        return NULL;
+    struct backmux_recorder *r = recorder_new(screen, pty, split_output);
+    if (!r) return NULL;
     r->fd = open(path, O_RDWR | O_NONBLOCK | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     struct stat archive_stat;
-    if (r->fd < 0 || fstat(r->fd, &archive_stat) != 0 || !S_ISREG(archive_stat.st_mode)) {
-        if (r->fd >= 0) close(r->fd);
-        free(r);
-        return NULL;
-    }
+    if (r->fd < 0 || fstat(r->fd, &archive_stat) != 0 || !S_ISREG(archive_stat.st_mode)) goto fail;
     /* Under sudo the archive in a person's store stays that person's, as
      * the log beside it does. */
     struct stat st;
@@ -184,34 +240,27 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
         if (fchown(r->fd, st.st_uid, st.st_gid) != 0) { /* best effort: the file stays root's */ }
     /* A relaunch begins no earlier than the archive already reaches. */
     uint64_t through = archive_through(&r->fd);
-    r->base_ns = clock_ns(CLOCK_REALTIME);
-    if (r->base_ns < through) r->base_ns = through;
-    r->steady0_ns = clock_ns(CLOCK_MONOTONIC);
-    r->last_ns = r->base_ns;
-    r->rows = r->cols = 0;
     th_io io = io_of(&r->fd);
-    int rows = 0, cols = 0;
-    backmux_screen_size(screen, &rows, &cols);
-    /* A relaunch of the same process goes on in the same archive, as its
-     * next run. The terminal's model is left empty: the broker does not
-     * know what TERM the program reads, and a guess would be recorded as
-     * if observed. */
-    if (th_writer_open(&r->w, &io, NULL) != TH_OK ||
-        th_state_create(&r->state, (uint32_t)cols, (uint32_t)rows) != TH_OK ||
-        mark_rows(r->state, rows) != 0)
-        goto fail;
-    r->rows = rows;
-    r->cols = cols;
-    uint64_t now = record_now(r);
-    if (pty) record_moves_open(r, path, now);
-    if (th_begin_run(r->w, now, pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) goto fail;
-    if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) goto fail;
-    r->idle_marker_interval_ns = idle_marker_interval();
-    r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
+    if (th_writer_open(&r->w, &io, NULL) != TH_OK || recorder_start(r, through, th5, false) != 0) goto fail;
     return r;
 fail:
     record_free(r);
     return NULL;
+}
+
+struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx,
+                                                     const char *th5, struct backmux_screen *screen,
+                                                     uint64_t not_before_ns) {
+    struct backmux_recorder *r = recorder_new(screen, true, false);
+    if (!r) return NULL;
+    r->calls_append = append;
+    r->calls_ctx = ctx;
+    th_io io = {.ctx = r, .append = calls_append, .flush = calls_flush};
+    if (th_writer_open_calls(&r->w, &io) != TH_OK || recorder_start(r, not_before_ns, th5, true) != 0) {
+        record_free(r);
+        return NULL;
+    }
+    return r;
 }
 
 /* A stream control selects the representation before the next line edit

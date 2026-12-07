@@ -16,10 +16,6 @@
 #include "record_internal.h"
 #include "th_rec.h"
 
-/* The Zstandard level for a closed four-minute chunk. libth compresses it
- * once, on its own thread. */
-#define MOVES_LEVEL 19
-
 /* A clear is held until the program has written nothing for this long.
  * The live pane draws output at most every 16 ms (MUX_FRAME_MS): a clear
  * and the drawing that follows it within that time are one change on the
@@ -69,15 +65,12 @@ static void moves_fail(struct backmux_recorder *r) {
     r->moves = NULL;
 }
 
-void record_moves_open(struct backmux_recorder *r, const char *archive_path, uint64_t now) {
-    char path[BACKMUX_PATH_MAX];
-    size_t len = strlen(archive_path);
+void record_moves_open(struct backmux_recorder *r, const char *th5, uint64_t now, bool spool) {
     int rows = 0, cols = 0;
     backmux_screen_size(r->screen, &rows, &cols);
-    if (len < 6 || rows <= 0 || cols <= 0 ||
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.th5", (int)(len - 5), archive_path) != 0)
-        return;
-    if (th_rec_append(path, (uint16_t)rows, (uint16_t)cols, now, MOVES_LEVEL, &r->moves) != TH_OK) {
+    if (rows <= 0 || cols <= 0) return;
+    if ((spool ? th_rec_create_spool(th5, (uint16_t)rows, (uint16_t)cols, now, &r->moves)
+               : th_rec_append(th5, (uint16_t)rows, (uint16_t)cols, now, BACKMUX_MOVES_LEVEL, &r->moves)) != TH_OK) {
         r->moves = NULL;
         return;
     }
@@ -86,7 +79,7 @@ void record_moves_open(struct backmux_recorder *r, const char *archive_path, uin
     r->moves_alternate = false;
     /* Under sudo the recording in a person's store stays that person's. */
     struct stat st;
-    if (geteuid() == 0 && fstat(r->fd, &st) == 0 && st.st_uid != 0 && chown(path, st.st_uid, st.st_gid) != 0) {
+    if (geteuid() == 0 && r->fd >= 0 && fstat(r->fd, &st) == 0 && st.st_uid != 0 && chown(th5, st.st_uid, st.st_gid) != 0) {
         /* best effort: the file stays root's */
     }
 }

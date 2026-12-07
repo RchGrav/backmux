@@ -133,7 +133,10 @@ void backmux_free_term_state(struct backmux_term_state *t) {
 
 int backmux_observe_terminal(const struct backmux_run_record *r, struct backmux_term_state *t) {
     memset(t, 0, sizeof(*t));
-    if (!r->recipe.mode_tty || !same_live_process(r)) return -1;
+    /* A process on a remote machine (--host) runs there: the program here is
+     * its transport, ssh or the relay, and a relaunch must not take that
+     * for what the terminal runs. */
+    if (!r->recipe.mode_tty || r->recipe.has_host || !same_live_process(r)) return -1;
     /* The program running now, read from the live process: an exec in place
      * (exec zsh, exec claude) keeps the pid and start time but not the
      * program, and the launch is only history. */

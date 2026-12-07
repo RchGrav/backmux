@@ -47,7 +47,14 @@ struct backmux_start_options {
     const char *inherited_home;
     const char *env_source; /* the environment source setting, carried over a relaunch */
     const char *host;       /* --host: run on this configured remote machine (runtime/start_remote.c) */
-    const char *shown_host; /* the machine a program here reaches (plain ssh): recorded, nothing more */
+    const char *shown_host; /* the machine the process runs on or reaches: recorded, nothing more */
+    /* What the broker runs instead of argv, which is recorded: for a
+     * process on a remote machine, the transport (runtime/start_remote.c).
+     * program_records: that program records the terminal itself (the relay,
+     * runtime/shim_relay.c), and the broker keeps only the output log. */
+    int exec_argc;
+    char **exec_argv;
+    bool program_records;
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);

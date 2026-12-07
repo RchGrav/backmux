@@ -39,6 +39,9 @@ struct backmux_console_options {
     bool pipe;
     bool split_output;
     bool program; /* program, rather than shell, in broker-chat hints */
+    /* The program records the terminal itself (the relay for a process on a
+     * remote machine): the broker writes the output log, not the recording. */
+    bool no_recording;
     /* Broker-chat keys: prefix, detach, and chat toggle. */
     unsigned char lead_key, detach_key, chat_key;
     /* Typed into the program once it runs (NULL: nothing): how recall

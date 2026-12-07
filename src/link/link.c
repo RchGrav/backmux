@@ -1,14 +1,17 @@
 #include "backmux/config.h"
-#include "backmux/types.h"
 #include "backmux/core.h"
-#include "backmux/remote.h"
+#include "backmux/link.h"
 
-/* runtime/remote_link.c - frames over the transport to a remote machine
- * (backmux/remote.h): queued and written without blocking, read whole. */
+/* link/link.c - frames over the connection to a remote machine
+ * (backmux/link.h): queued and written without blocking, read whole. */
 
-const char *const remote_mirror_suffixes[REMOTE_MIRROR_FILES] = {
-    ".log", ".output", ".thst", ".th5", ".th5.tail", ".th5.closing", ".screen",
-};
+void remote_put_u16(unsigned char *p, uint16_t v) {
+    p[0] = (unsigned char)(v >> 8), p[1] = (unsigned char)v;
+}
+
+uint16_t remote_get_u16(const unsigned char *p) {
+    return (uint16_t)(p[0] << 8 | p[1]);
+}
 
 void remote_put_u32(unsigned char *p, uint32_t v) {
     p[0] = (unsigned char)(v >> 24), p[1] = (unsigned char)(v >> 16), p[2] = (unsigned char)(v >> 8), p[3] = (unsigned char)v;
@@ -25,15 +28,6 @@ void remote_put_u64(unsigned char *p, uint64_t v) {
 
 uint64_t remote_get_u64(const unsigned char *p) {
     return (uint64_t)remote_get_u32(p) << 32 | remote_get_u32(p + 4);
-}
-
-uint64_t remote_tail_hash(int fd, uint64_t size) {
-    unsigned char buf[REMOTE_TAIL_HASH_BYTES];
-    size_t n = size < sizeof(buf) ? (size_t)size : sizeof(buf);
-    uint64_t h = 1469598103934665603ULL;
-    if (n && pread(fd, buf, n, (off_t)(size - n)) != (ssize_t)n) return 0;
-    for (size_t i = 0; i < n; i++) h = (h ^ buf[i]) * 1099511628211ULL;
-    return h;
 }
 
 void remote_link_init(struct remote_link *l, int in, int out) {

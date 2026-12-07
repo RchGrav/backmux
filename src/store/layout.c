@@ -37,21 +37,6 @@ int backmux_init_user_store_from_home(const char *home, struct backmux_store *st
 }
 
 int backmux_ensure_user_store_for_current_user(struct backmux_store *store) {
-    /* backmux remote serve keeps the processes it starts in a store of its
-     * own, under ~/.cache/backmux/remote, apart from any backmux installed on
-     * that machine; the launcher removes this from the program's environment. */
-    const char *state = getenv("BACKMUX_STATE_DIR");
-    if (state && state[0] == '/') {
-        memset(store, 0, sizeof(*store));
-        store->kind = STORE_USER_LOCAL;
-        if (backmux_checked_snprintf(store->base, sizeof(store->base), "%s", state) != 0 ||
-            backmux_checked_snprintf(store->record_dir, sizeof(store->record_dir), "%s", state) != 0 ||
-            backmux_checked_snprintf(store->log_dir, sizeof(store->log_dir), "%s", state) != 0 ||
-            backmux_checked_snprintf(store->console_dir, sizeof(store->console_dir), "%s/console", state) != 0)
-            return -1;
-        if (ensure_dir(store->base, 0700, false) != 0) return -1;
-        return ensure_dir(store->console_dir, 0700, false);
-    }
     const char *home = getenv("HOME");
     if (!home || !*home) {
         fprintf(stderr, "backmux: error: HOME is not set\n");

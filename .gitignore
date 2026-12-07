@@ -2,6 +2,7 @@
 /backmux
 /backmux-dynamic
 /backmux-test
+/backmux-shim
 /obj/
 /obj-test/
 /gen/

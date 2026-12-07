@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the copies of backmux that a --host launch puts on a remote machine
-# (runtime/remote_builds.c): a static release build for each system and
-# processor, compressed into remote-builds/<os>-<arch>.gz. The next make
-# embeds every file there, so a backmux built after this can start processes
-# on those machines without backmux installed on them.
+# Build the shims that a --host launch copies to a remote machine (src/shim,
+# runtime/remote_builds.c): a static release build of backmux-shim for each
+# system and processor, compressed into remote-builds/<os>-<arch>.gz. The
+# next make embeds every file there beside this machine's own shim, so a
+# backmux built after this can start processes on those machines.
 #
 # usage: scripts/build_remote_builds.sh [<os>-<arch>...]
 #   linux-x86_64 linux-aarch64   (default on Linux; cross-compiled as needed)
@@ -63,12 +63,12 @@ for target in "${targets[@]}"; do
   mkdir -p "$tree"
   rsync -a --exclude /obj --exclude /obj-test --exclude /target --exclude /gen --exclude /remote-builds \
     --exclude /.git --exclude /.claude --exclude /dist --exclude /backmux --exclude /backmux-test \
-    --exclude /backmux-dynamic ./ "$tree/"
+    --exclude /backmux-dynamic --exclude /backmux-shim ./ "$tree/"
   echo "Building $target..."
-  make -C "$tree" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" backmux CC="$cc" TH_TARGET="$rust" \
-    STATIC_LDFLAGS="$static" RELEASE_SIZE=1 REMOTE_COPY=1 >"$work/$target.log" 2>&1 || { tail -30 "$work/$target.log" >&2; exit 1; }
-  $strip "$tree/backmux" 2>/dev/null || true
-  gzip -9 -n -c "$tree/backmux" >"remote-builds/$target.gz.tmp"
+  make -C "$tree" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" backmux-shim CC="$cc" TH_TARGET="$rust" \
+    STATIC_LDFLAGS="$static" RELEASE_SIZE=1 >"$work/$target.log" 2>&1 || { tail -30 "$work/$target.log" >&2; exit 1; }
+  $strip "$tree/backmux-shim" 2>/dev/null || true
+  gzip -9 -n -c "$tree/backmux-shim" >"remote-builds/$target.gz.tmp"
   mv "remote-builds/$target.gz.tmp" "remote-builds/$target.gz"
   echo "  remote-builds/$target.gz: $(wc -c <"remote-builds/$target.gz") bytes"
 done
