@@ -5995,7 +5995,9 @@ test_attach_list_only_living() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has ' alive  *cat  *Running ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as running cat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has " corpse  *sh -c 'exec sleep 300'.*Ended " "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is not listed as ended, with what it ran" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  ! out_has ' corpse ' "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is listed on Running" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k Tab || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex " corpse  *sh -c 'exec sleep 300'.*Ended " --timeout 5000 >/dev/null || { echo "a dead process is not listed as ended, with what it ran" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" end alive host term >/dev/null 2>&1 || true
 }
@@ -7187,6 +7189,7 @@ run_test "the manager retains and exports recordings from multiple runs" test_ma
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
+run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place

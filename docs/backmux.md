@@ -35,11 +35,11 @@ sending either byte to the program.
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
 | New terminal | Ctrl-Space Enter | Start your shell in the active pane's directory, at quad A of the zone's first empty window (see Placement). |
 | Split | Ctrl-Space \|, -, / | Start your shell at the active pane's row neighbour (\|), column neighbour (-), or diagonal quad (/), in the same window. A taken quad is refused. |
-| Attach a pane | Ctrl-Space [ | Open the Record Manager at the first running terminal; Enter attaches the selected one in the active pane's place (see Placement). Ctrl-Space ] detaches a pane. |
+| Attach a pane | Ctrl-Space [ | Open the Record Manager's Running tab at the first running terminal; Enter attaches the selected one in the active pane's place (see Placement). Ctrl-Space ] detaches a pane. |
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the screen into the slot: it is what `backmux shell` opens with next time. Nothing is named. |
 | Save under a name | Ctrl-Space S | Keep the screen as a named layout as well. |
-| Layouts | Ctrl-Space r, or Records on the bar | Named layouts are rows of the Record Manager, after the records: Enter loads one, s saves the screen over it, d makes it the one `backmux shell` opens with, n saves the screen as a new layout. |
+| Layouts | Ctrl-Space r, or Records on the bar | Named layouts are rows on the Record Manager's Layouts tab: Enter loads one, s saves the screen over it, d makes it the one `backmux shell` opens with, n saves the screen as a new layout. |
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |
@@ -70,9 +70,19 @@ Open the **Record Manager** with Ctrl-Space r, Records or a counter on the
 bar, or `backmux manager`. In the workspace, Records on the bar closes it
 again. A press outside it also closes it, except while its edit form is
 open or a layout name is being typed. It shows a grid with a row for each process record, and
-for each log or recording with no process record: running processes first,
-then ended ones. In the workspace, named layouts follow, each with the state
-`Layout`. The columns are the name, the command, the state (`Pane w1A`
+for each log or recording with no process record, on four tabs:
+
+| Tab | Rows |
+| --- | --- |
+| Running | Running terminals and running processes without a terminal. |
+| Ended | Ended processes, and logs and recordings with no process record. |
+| Saved | Saved processes, running or ended; each also shows on Running or Ended. |
+| Layouts | Named layouts, each with the state `Layout`. `backmux manager` has no Layouts tab. |
+
+The tab row at the top shows how many rows of each tab the filter shows.
+Ctrl-Space r opens the tab that holds the active pane's row, normally
+Running; a counter on the bar opens the tab of its kind, and Ctrl-Space S
+opens Layouts. The window is as tall as the fullest tab needs. The columns are the name, the command, the state (`Pane w1A`
 when a pane shows the process, by its label, `Pane w1Az3` for a pane in
 zone 3, `Running`, `Ended`, or `No record`), and four cells.
 The command is what the process runs now, read again about once a second:
@@ -98,13 +108,14 @@ for that cell.
 | Key | Operation |
 | --- | --- |
 | Up, Down | Select a row. |
+| Tab, Shift-Tab | Open the next or the previous tab; they wrap around. The selected row stays selected when the new tab holds it, otherwise the first row is selected. A click on a tab opens it. |
 | Left, Right | Select the name or a cell. |
-| Space | On the name: tag or untag the row. On a cell: toggle it. When the row is tagged, every tagged row where the item exists gets the same value. |
+| Space | On the name: tag or untag the row. On a cell: toggle it. When the row is tagged, every tagged row the open tab shows where the item exists gets the same value. |
 | Shift-Up, Shift-Down | Tag the rows from the last row tagged to the cursor. |
-| Ctrl-A | Tag every row the filter shows; press again to untag them. |
+| Ctrl-A | Tag every row the open tab and the filter show; press again to untag them. |
 | `/` | Type a filter: the rows whose name holds the text. Enter keeps the filter, and Esc clears it. |
 | Click | Select a row and the cell under the pointer. A click on the selected name does what Enter does; a click on the selected cell toggles it. Ctrl-click tags or untags the row. |
-| Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row. |
+| Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row the open tab shows. |
 | `p` | Play the latest recorded run. `,` does the same. |
 | `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and name. A terminal process is attached as a pane. |
 | `e` | Edit the launch recipe in a form: Name, Program, Arguments, Working folder, Environment source, and Multiple instances. Up and Down (or Tab) move between fields, which take the text-field keys below. Space switches Multiple instances, Enter saves, and Esc closes the form without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are split at spaces and tabs, as `backmux set NAME args=` splits them. Saving runs `backmux manager set` or `unset` for each field that changed. |
@@ -431,7 +442,7 @@ save time. Each load starts the recipe with a fresh name and ID. Save the
 layout again to update the recipe.
 
 The Record Manager (Ctrl-Space r, or Records on the bar) lists named
-layouts after the records. A layout's row also names the layout last
+layouts on its Layouts tab. A layout's row also names the layout last
 loaded or saved and says whether panes have been added, removed or moved
 since. `backmux layout default <name>` copies one into the slot; its row
 says "opens with backmux shell", and `backmux layout default` prints its
@@ -492,9 +503,9 @@ the keys do. From the left:
 
 | Item | Shows | Click |
 | --- | --- | --- |
-| `[N]` green | Running terminal processes | The Record Manager, at the first running terminal |
-| `[N]` blue | Running processes without a terminal (`-i`, servers) | The Record Manager, at the first of them |
-| `[N]` red | Ended processes | The Record Manager, at the first ended process |
+| `[N]` green | Running terminal processes | The Record Manager's Running tab, at the first running terminal |
+| `[N]` blue | Running processes without a terminal (`-i`, servers) | The Record Manager's Running tab, at the first of them |
+| `[N]` red | Ended processes | The Record Manager's Ended tab, at the first ended process |
 | Your chat name | Chat: highlighted while open, red with a count while messages wait | Open or put away chat. Right-click: type a new chat name (a text field); Enter renames you at once, and messages to the old name still arrive until the workspace ends. |
 | Info | Highlighted while name bars are on | Name bars on or off |
 | Maps | Two maps of 3 by 3 dots next to Info: the windows in view of that zone, then the zones in view | |

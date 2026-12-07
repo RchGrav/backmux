@@ -19,6 +19,9 @@ test_manager_grid_tags_and_toggles() {
   "$BACKMUX_TEST_BIN" send gridterm / keep -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait gridterm --match 'Record Manager · filter keep' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
   ! out_has ' gridterm ' "$BACKMUX_TEST_BIN" peek gridterm || { echo "the filter shows a row it does not match" >&2; return 1; }
+  # the ended keep rows are on Ended: Tab until it shows them
+  for _ in 1 2 3; do out_has '□ keepa ' "$BACKMUX_TEST_BIN" peek gridterm && break; "$BACKMUX_TEST_BIN" send gridterm -k Tab; sleep 0.3; done
+  out_has '□ keepa ' "$BACKMUX_TEST_BIN" peek gridterm || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send gridterm -k C-a || return 1
   "$BACKMUX_TEST_BIN" wait gridterm --match '3 tagged' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send gridterm -k Right -k Right ' ' || return 1
@@ -47,4 +50,49 @@ test_manager_grid_tags_and_toggles() {
   out_has '^multi: *on' "$BACKMUX_TEST_BIN" info keepa || { "$BACKMUX_TEST_BIN" info keepa >&2; return 1; }
   out_has "^working: *$(cd "$dir" && pwd -P)\$" "$BACKMUX_TEST_BIN" info keepa || { "$BACKMUX_TEST_BIN" info keepa >&2; return 1; }
   "$BACKMUX_TEST_BIN" end gridterm >/dev/null 2>&1 || true
+}
+
+# The tabs: Ctrl-Space r opens on Running, the tab that holds the active
+# pane's row. A saved ended process shows in Ended and in Saved, a running
+# one in Running. Tab and Shift-Tab switch tabs and wrap around; a click on
+# a tab opens it. Rows are matched by their tag box, as a pane's name bar
+# outside the window also shows its name.
+test_manager_tabs() {
+  local c r first
+  "$BACKMUX_TEST_BIN" -dw --name tabgone -- sh -c 'echo gone' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait tabgone --exit --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" save tabgone >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name tabrun -- sh -c 'echo TABRUN-UP; exec cat' >/dev/null || return 1
+  start_term tabterm tabrun 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send tabterm -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --regex 'Running [0-9]+ +Ended [0-9]+ +Saved [0-9]+ +Layouts [0-9]+' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabrun ' --timeout 5000 >/dev/null || { echo "Running does not show tabrun" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  ! out_has '□ tabgone ' "$BACKMUX_TEST_BIN" peek tabterm || { echo "Running shows the ended tabgone" >&2; return 1; }
+  # the wheel steps through the rows, as Up and Down do: the first row's
+  # launch line, then the last row's
+  wait_mouse tabterm || return 1
+  for _ in 1 2 3; do "$BACKMUX_TEST_BIN" send tabterm --mouse 'scroll-up,60,15' || return 1; done
+  "$BACKMUX_TEST_BIN" wait tabterm --idle 200 --timeout 3000 >/dev/null 2>&1 || true
+  first=$("$BACKMUX_TEST_BIN" peek tabterm | grep '  in ')
+  for _ in 1 2 3; do "$BACKMUX_TEST_BIN" send tabterm --mouse 'scroll-down,60,15' || return 1; done
+  "$BACKMUX_TEST_BIN" wait tabterm --idle 200 --timeout 3000 >/dev/null 2>&1 || true
+  [ "$first" != "$("$BACKMUX_TEST_BIN" peek tabterm | grep '  in ')" ] || { echo "the wheel did not step through the rows" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabgone ' --timeout 5000 >/dev/null || { echo "Tab did not open Ended" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  ! out_has '□ tabrun ' "$BACKMUX_TEST_BIN" peek tabterm || { echo "Ended shows the running tabrun" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match 'Enter Launch' --timeout 5000 >/dev/null || { echo "Saved does not show tabgone" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  { out_has '□ tabgone ' "$BACKMUX_TEST_BIN" peek tabterm && ! out_has '□ tabrun ' "$BACKMUX_TEST_BIN" peek tabterm; } || { echo "Saved shows the wrong rows" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match 'No named layouts.' --timeout 5000 >/dev/null || { echo "Tab did not open Layouts" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabrun ' --timeout 5000 >/dev/null || { echo "Tab did not wrap around to Running" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k S-Tab || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match 'No named layouts.' --timeout 5000 >/dev/null || { echo "Shift-Tab did not wrap around to Layouts" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  read -r c r < <(screen_pos tabterm ' Ended ') || { "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm --mouse "click,$((c + 2)),$r" || return 1
+  "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabgone ' --timeout 5000 >/dev/null || { echo "a click on Ended did not open it" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send tabterm -k Escape || return 1
+  wait_gone tabterm 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" kill tabrun tabterm >/dev/null 2>&1 || true
 }

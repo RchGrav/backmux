@@ -3,7 +3,7 @@
  * and r do are in mux_manager.c; cells, tags, and toggles in
  * mux_manager_grid.c; keys and the mouse in mux_manager_keys.c; drawing in
  * mux_manager_draw.c; the edit form in mux_manager_form.c; layout rows in
- * mux_manager_layouts.c. */
+ * mux_manager_layouts.c; the tabs in mux_manager_tabs.c. */
 #include "mux.h"
 #include "mux_export.h"
 #include "mux_field.h"
@@ -23,6 +23,11 @@ extern const struct export_choice export_choices[];
 enum manager_column { COL_NAME, COL_RECIPE, COL_LOGS, COL_RECORDINGS, COL_RUNNING, COL_COUNT };
 #define MANAGER_COMMAND_MAX 96 /* a row's Command text, cut to fit when drawn */
 
+/* The tabs, left to right (mux_manager_tabs.c). A row shows in each tab it
+ * belongs to: a saved process is in Saved and also in Running or Ended.
+ * The manager in its own terminal has no Layouts tab. */
+enum manager_tab { TAB_RUNNING, TAB_ENDED, TAB_SAVED, TAB_LAYOUTS, TAB_COUNT };
+
 /* The edit form's fields, top to bottom (mux_manager_form.c). */
 enum manager_form_field { FORM_NAME, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_FIELDS };
 
@@ -33,6 +38,11 @@ struct mux_manager {
     char (*command)[MANAGER_COMMAND_MAX]; /* per row: what its process runs now (mux_record_look); "" for none */
     size_t count, selected;
     int column;                 /* enum manager_column under the cursor */
+    int tab;                    /* enum manager_tab: the open tab; the rows are its rows */
+    size_t tab_rows[TAB_COUNT]; /* rows in each tab that the filter shows */
+    bool tab_moved;             /* the tab changed: the first row is selected if the selected one is not in it */
+    bool follow;                /* opening: the tab is the one that holds the row to select */
+    int tabs_y, tab_x[TAB_COUNT], tab_w[TAB_COUNT]; /* the tabs as last drawn (tab_w 0: not drawn), for a click */
     int64_t kinds_at;           /* when the kinds were last read */
     uint64_t purge_frees;       /* bytes of logs and recordings the next purge removes */
     char (*tags)[ID_STR_LEN];   /* tagged rows, by ID, so that a reread keeps them */
@@ -99,6 +109,18 @@ void mux_manager_cell_text(const struct mux *m, char *text, size_t size);
 void mux_manager_form_open(struct mux *m);
 void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_form_draw(struct mux *m, struct comp_want *want);
+
+/* The tabs (mux_manager_tabs.c). */
+int mux_manager_tabs(const struct mux *m); /* how many tabs there are: TAB_LAYOUTS is the last */
+bool mux_manager_in_tab(int tab, int kind, const struct backmux_session_item *item);
+int mux_manager_tab_of_kind(int kind); /* the tab that holds rows of a kind (enum pick_cat) */
+void mux_manager_open_tab(struct mux *m, int tab);
+/* Tab and Shift-Tab. True when the key was one. */
+bool mux_manager_tab_key(struct mux *m, const unsigned char *key, size_t len);
+/* A press on a tab opens it. True when the press was on a tab. */
+bool mux_manager_tab_press(struct mux *m, int row, int col);
+void mux_manager_draw_tabs(struct mux *m, int y, int x, int width);
+const char *mux_manager_tab_empty(const struct mux *m); /* what the open tab says when it has no rows */
 
 /* Saved layouts in the list (mux_manager_layouts.c). */
 void mux_manager_add_layouts(struct mux *m, struct backmux_session_item **items, int **kinds, size_t *count);
