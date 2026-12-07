@@ -166,6 +166,11 @@ int backmux_run_native_console(const char *sock_path);
 /* Compositor context: the store for pane and chat recipient selection, and
  * the user's chat inbox name. NULL disables compositor controls. */
 void backmux_console_set_mux(const struct backmux_store *store, const char *chat_name);
+/* A plain attach of process id is about to take its console: when a pane of
+ * it is on the machine's map, the primary removes the pane
+ * (docs/linked-workspaces.md, section 5, rule 7). Nothing happens when no
+ * workspace runs. */
+void backmux_console_tell_attached(const struct backmux_store *store, const char *id);
 /* The console of the process this process runs inside (BACKMUX_ID), when it
  * has one: an attach started from here is nested in that process's terminal,
  * and says so to that process's broker for as long as it is attached. The

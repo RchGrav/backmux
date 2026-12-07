@@ -118,3 +118,40 @@ void share_say_held(struct mux *m, const char *id, bool held) {
     if (primary(m)) share_prim_hold(m, SELF, id, held);
     else share_say(m, -1, "%s id=%s", held ? "hold" : "drop", id);
 }
+
+/* ---- the panes nobody holds --------------------------------------------------- */
+
+static bool held_anywhere(const struct mux_share *sh, const char *id) {
+    for (int i = 0; i < HOLDS; i++)
+        if (sh->holds[i].id[0] && !strcmp(sh->holds[i].id, id)) return sh->holds[i].by != NOBODY;
+    return false;
+}
+
+static void remove_pane(struct mux *m, int s) {
+    struct pane *p = m->base[s];
+    m->base[s] = NULL;
+    share_drop_pane(m, p);
+    m->layout_changed = m->advertise = m->dirty = true;
+}
+
+/* A pane that no workspace holds has no connection that would close when
+ * its process ends: the primary asks the process's record, as the Record
+ * Manager does (docs/linked-workspaces.md, section 5, rule 7). */
+void share_prim_check(struct mux *m) {
+    for (int s = 0; s < MUX_SLOTS; s++) {
+        struct pane *p = m->base[s];
+        if (!p || !p->id[0] || connected(p) || held_anywhere(m->share, p->id)) continue;
+        int cat = mux_record_pick(m, p->id, NULL);
+        if (cat < 0 || cat == PK_ENDED) remove_pane(m, s);
+    }
+}
+
+/* Another terminal attached the process plainly: its pane leaves the map.
+ * A workspace that held it sees its connection close as well. */
+void share_prim_attached(struct mux *m, const char *id) {
+    int at = -1;
+    struct pane *p = share_find_id(m, id, &at);
+    if (!p || connected(p)) return; /* held here: the connection closes, and the pane goes as it ends */
+    remove_pane(m, at);
+    share_settle(m);
+}

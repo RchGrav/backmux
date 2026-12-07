@@ -28,6 +28,11 @@ Step 1 of section 14 is partly built:
   workspace never moves it to another zone. After a handover, each
   workspace keeps its zone; the new primary frees the zone of a workspace
   that no longer runs.
+- Panes that no workspace holds (section 5, rule 7): once a second, the
+  primary removes the pane of a process that has ended, by its record, as
+  the Record Manager tells them apart. `backmux attach` tells the primary
+  (`attached id=ID`, one line on the bus with no hello), which removes the
+  pane from the map.
 
 Where the build differs from the rules, to be settled:
 
@@ -35,8 +40,6 @@ Where the build differs from the rules, to be settled:
   workspace shows their zone. Section 5, rules 4 and 5, say that it closes
   them when it leaves the zone. Why: one workspace then works exactly as
   before, with no reconnecting at each change of zone.
-- The primary does not yet check the processes in zones that no workspace
-  shows (section 5, rule 7).
 - When every zone is in use, a new workspace keeps a map of its own instead
   of being refused (section 5, rule 8).
 - A plain attach becomes a workspace at its first Ctrl-Space key, not at
