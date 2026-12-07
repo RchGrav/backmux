@@ -5,17 +5,22 @@
 #include "link_lists.h"
 
 #include <dirent.h>
+#include <sys/file.h>
 
 /* ---- chat --------------------------------------------------------------
  * Compositor-hosted chat uses the user's chat name and inbox. Opening chat
  * here claims display ownership from other terminals using that identity.
  * The conversation log (chat/<name>.log) preserves history across terminals. */
 
-static int chat_path(const struct mux *m, const char *what, char *out, size_t n) {
+static int chat_path_of(const struct mux *m, const char *name, const char *what, char *out, size_t n) {
     char dir[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", m->store->base) != 0) return -1;
     if (backmux_mkdir_p_mode(dir, 0700) != 0) return -1;
-    return backmux_checked_snprintf(out, n, "%s/%s.%s", dir, m->me, what);
+    return backmux_checked_snprintf(out, n, "%s/%s.%s", dir, name, what);
+}
+
+static int chat_path(const struct mux *m, const char *what, char *out, size_t n) {
+    return chat_path_of(m, m->me, what, out, n);
 }
 
 bool mux_write_small(const char *path, const char *text, size_t len) {
@@ -252,10 +257,38 @@ static int inbox_cb(time_t at, const char *from, const char *text, size_t len, v
     (void)at;
     char id[ID_STR_LEN];
     bool call = call_id_of(m, from, id, sizeof(id));
-    log_line(m, false, from, text, len);
     if (m->chat) chat_inbound(m->chat, call ? id : from, from, !call, text, len);
     m->dirty = true;
     return 0;
+}
+
+static int log_cb(time_t at, const char *from, const char *text, size_t len, void *ctx) {
+    (void)at;
+    log_line(ctx, false, from, text, len);
+    return 0;
+}
+
+/* Each message of inbox name goes into the conversation log once, by the
+ * workspace that reads it first: chat/<name>.logged holds how far into the
+ * inbox the log has it, under a lock. With no such file yet, the log starts
+ * at `from`, where this workspace starts to show messages. */
+static void log_inbox(struct mux *m, const char *name, off_t from) {
+    char path[BACKMUX_PATH_MAX], text[32];
+    if (chat_path_of(m, name, "logged", path, sizeof(path)) != 0) return;
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    if (flock(fd, LOCK_EX) == 0) {
+        ssize_t n = pread(fd, text, sizeof(text) - 1, 0);
+        off_t logged = from, size = backmux_inbox_size(m->store, name), end = 0;
+        if (n > 0) text[n] = '\0', logged = (off_t)strtoll(text, NULL, 10);
+        if (logged > size) logged = from < size ? from : size; /* the inbox began again */
+        if (size > logged && backmux_inbox_read(m->store, name, logged, &end, log_cb, m) >= 0 && end > logged) {
+            int k = snprintf(text, sizeof(text), "%lld\n", (long long)end);
+            (void)(ftruncate(fd, 0) == 0 && pwrite(fd, text, (size_t)k, 0) == k); /* else logged again next time */
+        }
+        (void)flock(fd, LOCK_UN);
+    }
+    close(fd);
 }
 
 /* New messages in inbox name from *off on go into chat; *off moves past
@@ -264,6 +297,7 @@ static void read_inbox(struct mux *m, const char *name, off_t *off) {
     off_t end = 0;
     backmux_inbox_touch(m->store, name);
     if (backmux_inbox_size(m->store, name) <= *off) return;
+    log_inbox(m, name, *off);
     (void)backmux_inbox_read(m->store, name, *off, &end, inbox_cb, m);
     if (end > *off) {
         *off = end;
