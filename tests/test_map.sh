@@ -376,10 +376,10 @@ test_windows_panel_marks_only_dividing_windows() {
   open_windows_panel term 30 || return 1
   for i in $(seq 1 30); do rows=$(panel_rows term) && break; sleep 0.1; done
   [ -n "$rows" ] || { echo "the windows panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  [ "$(printf '%s\n' "$rows" | grep -o '\[[|-]\]' | wc -l)" -eq 1 ] && printf '%s\n' "$rows" | head -1 | grep -q '^┌─\[|\]' ||
+  [ "$(grep -o '\[[|-]\]' <<<"$rows" | wc -l)" -eq 1 ] && head -1 <<<"$rows" | grep -q '^┌─\[|\]' ||
     { echo "the panel marks another window than window 1:" >&2; printf '%s\n' "$rows" >&2; return 1; }
-  for c in ┲ ┱ ╄ ╃; do printf '%s\n' "$rows" | grep -q "$c" || { echo "the view has no $c corner:" >&2; printf '%s\n' "$rows" >&2; return 1; }; done
-  if printf '%s\n' "$rows" | grep -q '[═║╔╗╚╝╦╩╠╣╬]'; then echo "the view is drawn in double lines:" >&2; printf '%s\n' "$rows" >&2; return 1; fi
+  for c in ┲ ┱ ╄ ╃; do grep -q "$c" <<<"$rows" || { echo "the view has no $c corner:" >&2; printf '%s\n' "$rows" >&2; return 1; }; done
+  if grep -q '[═║╔╗╚╝╦╩╠╣╬]' <<<"$rows"; then echo "the view is drawn in double lines:" >&2; printf '%s\n' "$rows" >&2; return 1; fi
   read -r c r < <(screen_pos_last term '[|]') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   for i in $(seq 1 30); do panel_rows term | head -1 | grep -q '^┌─\[-\]' && break; sleep 0.1; done

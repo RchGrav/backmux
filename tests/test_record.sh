@@ -84,7 +84,7 @@ test_recording_resize_and_full_screen() {
   grep -qx 'back-again' "$TEST_ROOT/rec2.end" && grep -qx 'after-resize' "$TEST_ROOT/rec2.end" || { echo "the lines around the full-screen program are not in the recording" >&2; cat "$TEST_ROOT/rec2.end" >&2; return 1; }
   local t
   t=$("$THST_TEXT" "$f" --when FULL-SCREEN-HERE) || { echo "the full-screen moment is not in the recording" >&2; return 1; }
-  "$THST_TEXT" "$f" "$t" | head -1 | grep -q '^# 60x10 buffer 1 ' || { echo "the full-screen moment is not 60x10 on the alternate screen" >&2; "$THST_TEXT" "$f" "$t" | head -1 >&2; return 1; }
+  [[ "$("$THST_TEXT" "$f" "$t")" == '# 60x10 buffer 1 '* ]] || { echo "the full-screen moment is not 60x10 on the alternate screen" >&2; "$THST_TEXT" "$f" "$t" | head -1 >&2; return 1; }
 
   "$BACKMUX_TEST_BIN" detach --name synchronized -- /bin/sh -c '
     printf "\033[?1049h\033[HFRAME-BEFORE"

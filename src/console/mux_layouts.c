@@ -383,6 +383,7 @@ void mux_serve_requests(struct mux *m) {
         }
     }
     if (ok != 0) mux_notice(m, "%s: %s", verb[0] ? verb : "request", why2);
+    mux_advertise(m); /* the pane list shows the change before the answer says it is made */
     char res_path[BACKMUX_PATH_MAX], res[4120];
     int rl = snprintf(res, sizeof(res), "%s%s\n", ok == 0 ? "ok " : "error ",
                       ok == 0 && strcmp(verb, "layout") ? "" : why2);

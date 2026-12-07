@@ -577,7 +577,7 @@ pgid_terminated() {
       return 0
     fi
     stats=$(ps -o stat= -g "$g" 2>/dev/null | tr -d " " || true)
-    if [ -n "$stats" ] && ! printf "%s\n" "$stats" | grep -qv "^Z"; then
+    if [ -n "$stats" ] && ! grep -qv "^Z" <<<"$stats"; then
       return 0
     fi
     sleep 0.05
@@ -598,10 +598,10 @@ test_lifecycle() {
   local out id lines
   out=$("$BACKMUX_TEST_BIN" -d sleep 300 2>&1) || return 1
   # Detached bare form prints exactly the 12-hex process id, nothing else.
-  printf '%s\n' "$out" | grep -Eqx '[0-9a-f]{12}' || { printf '%s\n' "$out" >&2; return 1; }
+  grep -Eqx '[0-9a-f]{12}' <<<"$out" || { printf '%s\n' "$out" >&2; return 1; }
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
-  printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{12}$' || return 1
+  grep -Eq '^[0-9a-f]{12}$' <<<"$id" || return 1
   "$BACKMUX_TEST_BIN" list all | grep -Eq "^$id[[:space:]].*Running "
   "$BACKMUX_TEST_BIN" end "$id" >/dev/null
   record_ended_soon "$id" || return 1
@@ -867,7 +867,7 @@ test_argument_edges() {
   "$BACKMUX_TEST_BIN" help scripting | grep -q 'Exit codes:' || return 1
   "$BACKMUX_TEST_BIN" end -h | grep -q 'usage: backmux end' || return 1
   out=$("$BACKMUX_TEST_BIN" --version) || return 1
-  printf '%s\n' "$out" | grep -Eq '^(dev(-[0-9a-f]{7,40}(-dirty)?)?|[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+.*)$'
+  grep -Eq '^(dev(-[0-9a-f]{7,40}(-dirty)?)?|[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+.*)$' <<<"$out"
   set +e
   "$BACKMUX_TEST_BIN" -l >/dev/null 2>&1
   rc=$?
@@ -927,7 +927,7 @@ test_start_follow_short_form() {
   local out
   # -f keeps the foreground process streaming; foreground prints no id of its own.
   out=$("$BACKMUX_TEST_BIN" -f bash -c 'echo follow-short' 2>&1) || return 1
-  printf '%s\n' "$out" | grep -q 'follow-short'
+  grep -q 'follow-short' <<<"$out"
 }
 
 test_tail_verb_existing_id() {
@@ -936,7 +936,7 @@ test_tail_verb_existing_id() {
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
   tailed=$("$BACKMUX_TEST_BIN" tail "$id" 2>&1) || return 1
-  printf '%s\n' "$tailed" | grep -q 'from_tail_id'
+  grep -q 'from_tail_id' <<<"$tailed"
 }
 
 test_persistent_stale_records() {
@@ -952,7 +952,7 @@ test_persistent_stale_records() {
   "$BACKMUX_TEST_BIN" manager unprotect "$id" session || return 1
   printf 'boot-b\n' >"$bootfile" || return 1
   list_out=$(BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" list all -a) || return 1
-  printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]].*Lost"
+  grep -Eq "^$id[[:space:]].*Lost" <<<"$list_out"
   # a plain purge keeps a lost process, and says so and how to remove it
   BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" purge >/dev/null 2>"$TEST_ROOT/purge-lost.err" || return 1
   grep -q 'Kept 1 lost process .*backmux purge lost removes it' "$TEST_ROOT/purge-lost.err" || { cat "$TEST_ROOT/purge-lost.err" >&2; return 1; }
@@ -990,8 +990,8 @@ test_boot_unavailable_does_not_force_stale() {
   [ -n "$pgid" ] || return 1
   rm -f "$bootfile"
   list_out=$(BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" list all) || return 1
-  printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]].*Running " || return 1
-  ! printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]].*Lost" || return 1
+  grep -Eq "^$id[[:space:]].*Running " <<<"$list_out" || return 1
+  ! grep -Eq "^$id[[:space:]].*Lost" <<<"$list_out" || return 1
   set +e
   got=$(BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" stop --print "$id" 2>"$TEST_ROOT/missing-boot-print.err")
   rc=$?
@@ -1007,7 +1007,7 @@ test_leader_zombie_group_still_running() {
   [ -n "$id" ] || return 1
   sleep 0.3
   list_out=$("$BACKMUX_TEST_BIN" list all) || return 1
-  printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]].*Running " || return 1
+  grep -Eq "^$id[[:space:]].*Running " <<<"$list_out" || return 1
   "$BACKMUX_TEST_BIN" end "$id" >/dev/null || return 1
 }
 
@@ -1018,7 +1018,7 @@ test_tail_finished_log_prints_existing_output() {
   [ -n "$id" ] || return 1
   sleep 0.2
   tailed=$("$BACKMUX_TEST_BIN" tail "$id" 2>&1) || return 1
-  printf '%s\n' "$tailed" | grep -q 'finished-tail-line'
+  grep -q 'finished-tail-line' <<<"$tailed"
 }
 
 test_console_does_not_require_external_attach_tool() {
@@ -1327,6 +1327,7 @@ build_console_protocol_helper() {
   [ -x "$helper" ] && { printf '%s\n' "$helper"; return 0; }
   cat >"$TEST_ROOT/console_protocol_helper.c" <<'EOF'
 #include <errno.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1362,6 +1363,7 @@ static int write_frame(int fd, unsigned char type, const char *payload) {
 
 int main(int argc, char **argv) {
   if (argc != 4) return 64;
+  signal(SIGPIPE, SIG_IGN); /* a refused attach can be closed before the input is sent */
   const char *sock_path = argv[1];
   const char *input = argv[2];
   const char *expect = argv[3];
@@ -1386,8 +1388,8 @@ int main(int argc, char **argv) {
   strcpy(addr.sun_path, name);
   if (chdir(dir) != 0) return 4;
   if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) return 4;
-  if (write_all(fd, "\x68\x6f\x6c\x64\x76\x31\0\0", 8) != 0) return 5;
-  if (write_frame(fd, 'D', input) != 0) return 6;
+  if (write_all(fd, "\x68\x6f\x6c\x64\x76\x31\0\0", 8) != 0 && errno != EPIPE) return 5;
+  if (write_frame(fd, 'D', input) != 0 && errno != EPIPE) return 6; /* closed: its answer is still read */
 
   char seen[8192];
   size_t seen_len = 0;
@@ -1396,9 +1398,7 @@ int main(int argc, char **argv) {
     fd_set rfds;
     FD_ZERO(&rfds);
     FD_SET(fd, &rfds);
-    struct timeval tv;
-    tv.tv_sec = 10;
-    tv.tv_usec = 0;
+    struct timeval tv = {.tv_sec = 10, .tv_usec = 0};
     int sr = select(fd + 1, &rfds, NULL, NULL, &tv);
     if (sr < 0 && errno == EINTR) continue;
     if (sr <= 0) return 7;
@@ -1702,11 +1702,11 @@ test_redial_honors_recorded_foreground_mode() {
   "$BACKMUX_TEST_BIN" --name fgredial -- /bin/sh -c 'echo fg-redial-hit; sleep 0.2' >/dev/null 2>&1 || return 1
   # Foreground recipe: redial streams the output and prints no id of its own.
   out=$("$BACKMUX_TEST_BIN" fgredial 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -q 'fg-redial-hit' || { echo "foreground redial did not stream output: [$out]" >&2; return 1; }
-  ! printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "foreground redial printed a detached id" >&2; return 1; }
+  grep -q 'fg-redial-hit' <<<"$out" || { echo "foreground redial did not stream output: [$out]" >&2; return 1; }
+  ! grep -qE '^[0-9a-f]{12}$' <<<"$out" || { echo "foreground redial printed a detached id" >&2; return 1; }
   # An explicit -d on the redial overrides the recipe and detaches.
   out=$("$BACKMUX_TEST_BIN" -d fgredial 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "-d override did not detach: [$out]" >&2; return 1; }
+  grep -qE '^[0-9a-f]{12}$' <<<"$out" || { echo "-d override did not detach: [$out]" >&2; return 1; }
 }
 
 test_redial_honors_recorded_detached_mode() {
@@ -1716,7 +1716,7 @@ test_redial_honors_recorded_detached_mode() {
   record_ended_soon "$id" || return 1
   # Detached recipe: bare redial detaches and prints the 12-hex id.
   out=$("$BACKMUX_TEST_BIN" dredial 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "detached redial did not print a bare id: [$out]" >&2; return 1; }
+  grep -qE '^[0-9a-f]{12}$' <<<"$out" || { echo "detached redial did not print a bare id: [$out]" >&2; return 1; }
 }
 
 test_redial_honors_recorded_console_mode() {
@@ -1730,8 +1730,8 @@ test_redial_honors_recorded_console_mode() {
   record_ended_soon "$id" || return 1
   # Console recipe: bare redial replays on a PTY (attaches) rather than detaching.
   out=$(pty_run "$BACKMUX_TEST_BIN itredial" 2>&1) || true
-  printf '%s\n' "$out" | grep -q 'it-live-hit' || { printf '%s\n' "$out" >&2; echo "console redial did not replay on a PTY" >&2; return 1; }
-  ! printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "console redial detached instead of attaching" >&2; return 1; }
+  grep -q 'it-live-hit' <<<"$out" || { printf '%s\n' "$out" >&2; echo "console redial did not replay on a PTY" >&2; return 1; }
+  ! grep -qE '^[0-9a-f]{12}$' <<<"$out" || { echo "console redial detached instead of attaching" >&2; return 1; }
   record_ended_soon "$id" || return 1
   sm=$("$BACKMUX_TEST_BIN" inspect itredial 2>/dev/null | sed -n 's/.*"tty": \(true\).*/\1/p' | head -n1)
   [ "$sm" = "true" ] || { echo "console redial rewrote recipe tty=$sm (want true)" >&2; return 1; }
@@ -2223,9 +2223,9 @@ test_bare_launch_runs_on_a_pty() {
   local out rc=0
   out=$("$BACKMUX_TEST_BIN" --name bare1 -- sh -c 'tty; echo bare-out; exit 4' </dev/null) || rc=$?
   [ "$rc" -eq 4 ] || { echo "bare launch: rc=$rc (want 4)" >&2; return 1; }
-  printf '%s\n' "$out" | grep -q '^/dev/' || { echo "not on a PTY: [$out]" >&2; return 1; }
-  printf '%s\n' "$out" | grep -q 'bare-out' || { echo "output lost: [$out]" >&2; return 1; }
-  ! printf '%s' "$out" | grep -q "$(printf '\033')\[2J" || { echo "a script got a screen repaint" >&2; return 1; }
+  grep -q '^/dev/' <<<"$out" || { echo "not on a PTY: [$out]" >&2; return 1; }
+  grep -q 'bare-out' <<<"$out" || { echo "output lost: [$out]" >&2; return 1; }
+  ! grep -q "$(printf '\033')\[2J" <<<"$out" || { echo "a script got a screen repaint" >&2; return 1; }
   out_has '"tty": true' "$BACKMUX_TEST_BIN" inspect bare1 || return 1
 }
 
@@ -2248,7 +2248,7 @@ EOF
   "$BACKMUX_TEST_BIN" wait resp --match responder-up --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek resp >&2; return 1; }
   rc=0; out=$(BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg resp "what is 2+2" --wait-reply --timeout 10000 2>"$TEST_ROOT/op.err") || rc=$?
   [ "$rc" -eq 0 ] || { echo "--wait-reply: rc=$rc" >&2; cat "$TEST_ROOT/op.err" >&2; "$BACKMUX_TEST_BIN" peek resp >&2; return 1; }
-  printf '%s\n' "$out" | grep -q 'from resp\] answer to: what is 2+2' || { echo "no reply: [$out]" >&2; return 1; }
+  grep -q 'from resp\] answer to: what is 2+2' <<<"$out" || { echo "no reply: [$out]" >&2; return 1; }
   grep -q 'outside any managed process' "$TEST_ROOT/op.err" || { echo "the first message did not say how replies come" >&2; cat "$TEST_ROOT/op.err" >&2; return 1; }
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg resp "again" >/dev/null 2>"$TEST_ROOT/op2.err" || return 1
   if grep -q 'outside any managed process' "$TEST_ROOT/op2.err"; then echo "the note repeated" >&2; return 1; fi
@@ -2257,7 +2257,7 @@ EOF
   rc=0; BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" inbox --wait --timeout 300 >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 7 ] || { echo "inbox --wait with nothing unread: rc=$rc (want 7)" >&2; return 1; }
   out=$(BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" inbox) || return 1
-  [ "$(printf '%s\n' "$out" | grep -c 'answer to:')" -eq 2 ] || { echo "inbox lists: [$out]" >&2; return 1; }
+  [ "$(grep -c 'answer to:' <<<"$out")" -eq 2 ] || { echo "inbox lists: [$out]" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" inbox no_such_name >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 5 ] || { echo "inbox of an unknown name: rc=$rc (want 5)" >&2; return 1; }
   rc=0; BACKMUX_ID=x BACKMUX_NAME=resp "$BACKMUX_TEST_BIN" msg resp "x" --wait-reply >/dev/null 2>&1 || rc=$?
@@ -2538,7 +2538,7 @@ test_pipe_input_early_close_keeps_exit_code() {
   local out
   out=$( (sleep 0.5; echo a; sleep 0.5; echo b) | "$BACKMUX_TEST_BIN" -i -- sh -c 'exec 0<&-; echo closed; sleep 1.5; echo still; exit 6') || rc=$?
   [ "$rc" -eq 6 ] || { echo "closed stdin: rc=$rc" >&2; return 1; }
-  printf '%s\n' "$out" | grep -q still || { echo "output after closing stdin was lost: [$out]" >&2; return 1; }
+  grep -q still <<<"$out" || { echo "output after closing stdin was lost: [$out]" >&2; return 1; }
 }
 
 # msg and send --enter complete a line for a program on pipes (a PTY turns
@@ -2560,8 +2560,8 @@ test_closed_or_empty_stdin_ends_input() {
   local out rc=0
   out=$("$BACKMUX_TEST_BIN" --name noin -- sh -c 'echo line1; read x; echo "read:[$x]"' <&- | tr -d '\r') || rc=$?
   [ "$rc" -eq 0 ] || { echo "stdin closed: rc=$rc" >&2; return 1; }
-  [ "$(printf '%s\n' "$out" | grep -c line1)" -eq 1 ] || { echo "output came back as input: [$out]" >&2; return 1; }
-  printf '%s\n' "$out" | grep -q 'read:\[\]' || { echo "the program saw no end of input: [$out]" >&2; return 1; }
+  [ "$(grep -c line1 <<<"$out")" -eq 1 ] || { echo "output came back as input: [$out]" >&2; return 1; }
+  grep -q 'read:\[\]' <<<"$out" || { echo "the program saw no end of input: [$out]" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" -i -- sh -c 'cat >/dev/null; exit 4' <&- || rc=$?
   [ "$rc" -eq 4 ] || { echo "-i stdin closed: rc=$rc" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" cat </dev/null >/dev/null || rc=$?
@@ -2696,7 +2696,7 @@ test_foreground_redial_shows_its_run_only() {
 test_stream_client_gets_query_replies() {
   local out
   out=$("$BACKMUX_TEST_BIN" --name dsr -- sh -c 'sleep 0.5; stty -icanon -echo min 0 time 30; printf "\033[6n"; dd bs=1 count=6 2>/dev/null | od -c' </dev/null 2>&1 | tr -d '\r')
-  printf '%s' "$out" | grep -q '033   \[   1   ;   1' || { echo "no reply to the query: [$out]" >&2; return 1; }
+  grep -q '033   \[   1   ;   1' <<<"$out" || { echo "no reply to the query: [$out]" >&2; return 1; }
 }
 
 # Purges at once each report only what they removed.
@@ -2772,10 +2772,10 @@ test_redial_running_call_goes_back_to_it() {
   "$BACKMUX_TEST_BIN" -dt --name upcon -- sh -c 'echo con-up; sleep 30' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait upcon --match con-up --timeout 5000 >/dev/null || return 1
   out=$(term_after 3 "$BACKMUX_TEST_BIN" upcon </dev/null 2>&1 | tr -d '\r') || true
-  printf '%s' "$out" | grep -q con-up || { echo "redial of a running console process did not attach: [$out]" >&2; return 1; }
+  grep -q con-up <<<"$out" || { echo "redial of a running console process did not attach: [$out]" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -d --name uplog -- sh -c 'echo log-up; sleep 1; echo log-done' >/dev/null || return 1
   out=$("$BACKMUX_TEST_BIN" uplog </dev/null 2>&1) || true
-  printf '%s' "$out" | grep -q log-done || { echo "redial of a running process did not follow its log: [$out]" >&2; return 1; }
+  grep -q log-done <<<"$out" || { echo "redial of a running process did not follow its log: [$out]" >&2; return 1; }
   # (following starts at the log's end, as tail -f does; the log shows runs)
   [ "$("$BACKMUX_TEST_BIN" logs uplog | grep -c log-up)" -eq 1 ] || { echo "it ran twice" >&2; "$BACKMUX_TEST_BIN" logs uplog >&2; return 1; }
   id=$("$BACKMUX_TEST_BIN" -d upcon 2>/dev/null) || { echo "-d of a running process failed" >&2; return 1; }
@@ -2966,7 +2966,7 @@ test_msg_prints_its_id() {
   "$BACKMUX_TEST_BIN" -dt --name mailbox -- cat >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait mailbox --idle 200 --timeout 3000 >/dev/null 2>&1 || true
   id=$("$BACKMUX_TEST_BIN" msg mailbox "hello mailbox") || return 1
-  printf '%s' "$id" | grep -Eq '^[0-9a-f]{6}$' || { echo "msg printed [$id]" >&2; return 1; }
+  grep -Eq '^[0-9a-f]{6}$' <<<"$id" || { echo "msg printed [$id]" >&2; return 1; }
   out_has "id:   $id" "$BACKMUX_TEST_BIN" msg mailbox --received "$id" || return 1
   "$BACKMUX_TEST_BIN" end mailbox >/dev/null 2>&1 || true
 }
@@ -3002,8 +3002,8 @@ test_long_command_list_truncates_instead_of_skips() {
   [ -n "$id" ] || return 1
   sleep 0.2
   list_out=$("$BACKMUX_TEST_BIN" list all -a) || return 1
-  printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]]" || return 1
-  printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]].*\.\.\."
+  grep -Eq "^$id[[:space:]]" <<<"$list_out" || return 1
+  grep -Eq "^$id[[:space:]].*\.\.\." <<<"$list_out"
 }
 
 test_normal_start_writes_user_local_state() {
@@ -3088,9 +3088,9 @@ JSON
     return 1
   }
   ! grep -q 'skipping corrupt record' "$TEST_ROOT/native-reader.err" || { cat "$TEST_ROOT/native-reader.err" >&2; return 1; }
-  printf '%s\n' "$ps_out" | grep -q '^fe4a4b8fbc06' || { printf '%s\n' "$ps_out" >&2; return 1; }
-  printf '%s\n' "$ps_out" | grep -q '"/usr/bin/python3 -m http' || { printf '%s\n' "$ps_out" >&2; return 1; }
-  printf '%s\n' "$ps_out" | grep -q 'adjective_noun' || { printf '%s\n' "$ps_out" >&2; return 1; }
+  grep -q '^fe4a4b8fbc06' <<<"$ps_out" || { printf '%s\n' "$ps_out" >&2; return 1; }
+  grep -q '"/usr/bin/python3 -m http' <<<"$ps_out" || { printf '%s\n' "$ps_out" >&2; return 1; }
+  grep -q 'adjective_noun' <<<"$ps_out" || { printf '%s\n' "$ps_out" >&2; return 1; }
 }
 
 test_root_start_writes_system_store_and_public_unknown() {
@@ -3372,29 +3372,29 @@ test_ps_table_humanized_status_and_saved() {
 
   ps_out=$("$BACKMUX_TEST_BIN" ps -a) || return 1
   # Header is exact, in the PROCESS ID..NAMES order with no PROFILE column.
-  printf '%s\n' "$ps_out" | grep -Eq "^BACKMUX ID[[:space:]]+TYPE[[:space:]]+COMMAND[[:space:]]+CREATED[[:space:]]+STATUS[[:space:]]+PORTS[[:space:]]+NAMES$" ||
+  grep -Eq "^BACKMUX ID[[:space:]]+TYPE[[:space:]]+COMMAND[[:space:]]+CREATED[[:space:]]+STATUS[[:space:]]+PORTS[[:space:]]+NAMES$" <<<"$ps_out" ||
     { printf '%s\n' "$ps_out" >&2; return 1; }
   # CREATED is humanized: never a raw ISO stamp, always a Docker-style age.
   # "Less than a second" too: the age is wall-clock time, and a clock stepped
   # back during the sleep above (WSL resyncs in jumps) makes it read under 1 s.
-  printf '%s\n' "$ps_out" | grep -Eq "^$id[[:space:]].*(Less than a second|About a minute|[0-9]+ (seconds?|minutes?|hours?|days?|weeks?|months?)) ago" ||
+  grep -Eq "^$id[[:space:]].*(Less than a second|About a minute|[0-9]+ (seconds?|minutes?|hours?|days?|weeks?|months?)) ago" <<<"$ps_out" ||
     { printf '%s\n' "$ps_out" >&2; return 1; }
-  ! printf '%s\n' "$ps_out" | grep -Eq "^$id[[:space:]].*[0-9]{4}-[0-9]{2}-[0-9]{2}T" || return 1
+  ! grep -Eq "^$id[[:space:]].*[0-9]{4}-[0-9]{2}-[0-9]{2}T" <<<"$ps_out" || return 1
   # STATUS phrasing: Up ... for the live process, Exited (5) ... ago for the ended one.
-  printf '%s\n' "$ps_out" | grep -Eq "^$id[[:space:]].*Up [0-9A-Za-z]" || { printf '%s\n' "$ps_out" >&2; return 1; }
-  printf '%s\n' "$ps_out" | grep -Eq "^$exit_id[[:space:]].*Exited \(5\) .*ago" || { printf '%s\n' "$ps_out" >&2; return 1; }
+  grep -Eq "^$id[[:space:]].*Up [0-9A-Za-z]" <<<"$ps_out" || { printf '%s\n' "$ps_out" >&2; return 1; }
+  grep -Eq "^$exit_id[[:space:]].*Exited \(5\) .*ago" <<<"$ps_out" || { printf '%s\n' "$ps_out" >&2; return 1; }
 
   # save marks the live process; ps annotates protection inline on STATUS.
   "$BACKMUX_TEST_BIN" save ps-humanized >/dev/null 2>&1 || return 1
   ps_out=$("$BACKMUX_TEST_BIN" ps -a) || return 1
-  printf '%s\n' "$ps_out" | grep -Eq "^$id[[:space:]].*Up .*\(saved\)" || { printf '%s\n' "$ps_out" >&2; return 1; }
+  grep -Eq "^$id[[:space:]].*Up .*\(saved\)" <<<"$ps_out" || { printf '%s\n' "$ps_out" >&2; return 1; }
 
   # Native list uses separate columns for retention and process state.
   list_out=$("$BACKMUX_TEST_BIN" list all -a) || return 1
-  printf '%s\n' "$list_out" | grep -Eq "^BACKMUX ID[[:space:]]+USER[[:space:]]+TYPE[[:space:]]+SHELL[[:space:]]+COMMAND[[:space:]]+PID[[:space:]]+PORTS[[:space:]]+SAVED[[:space:]]+STATE[[:space:]]+NAME$" ||
+  grep -Eq "^BACKMUX ID[[:space:]]+USER[[:space:]]+TYPE[[:space:]]+SHELL[[:space:]]+COMMAND[[:space:]]+PID[[:space:]]+PORTS[[:space:]]+SAVED[[:space:]]+STATE[[:space:]]+NAME$" <<<"$list_out" ||
     { printf '%s\n' "$list_out" >&2; return 1; }
-  printf '%s\n' "$list_out" | grep -Eq "^$id[[:space:]].*Yes[[:space:]]+Running " || { printf '%s\n' "$list_out" >&2; return 1; }
-  printf '%s\n' "$list_out" | grep -Eq "^$exit_id[[:space:]].*Exited \(5\) " || { printf '%s\n' "$list_out" >&2; return 1; }
+  grep -Eq "^$id[[:space:]].*Yes[[:space:]]+Running " <<<"$list_out" || { printf '%s\n' "$list_out" >&2; return 1; }
+  grep -Eq "^$exit_id[[:space:]].*Exited \(5\) " <<<"$list_out" || { printf '%s\n' "$list_out" >&2; return 1; }
 
   "$BACKMUX_TEST_BIN" end ps-humanized >/dev/null 2>&1 || true
 }
@@ -3431,8 +3431,8 @@ test_ps_table_columns_do_not_shear() {
     }
   ' || return 1
   # The long command is present and ellipsized rather than dropped.
-  printf '%s\n' "$ps_out" | grep -Eq 'ps-long$' || return 1
-  printf '%s\n' "$ps_out" | grep -Eq '\.\.\."' || return 1
+  grep -Eq 'ps-long$' <<<"$ps_out" || return 1
+  grep -Eq '\.\.\."' <<<"$ps_out" || return 1
 
   "$BACKMUX_TEST_BIN" end ps-short ps-long >/dev/null 2>&1 || true
 }
@@ -3449,10 +3449,10 @@ s.bind(("127.0.0.1",0)); s.listen(); print(s.getsockname()[1]); time.sleep(30)' 
   ports_out=""
   for tries in $(seq 1 30); do
     ports_out=$("$BACKMUX_TEST_BIN" ports ports-smoke 2>/dev/null || true)
-    printf '%s\n' "$ports_out" | grep -Eq '^127\.0\.0\.1:[0-9]+/tcp$' && break
+    grep -Eq '^127\.0\.0\.1:[0-9]+/tcp$' <<<"$ports_out" && break
     sleep 0.1
   done
-  printf '%s\n' "$ports_out" | grep -Eq '^127\.0\.0\.1:[0-9]+/tcp$' || { printf '%s\n' "$ports_out" >&2; return 1; }
+  grep -Eq '^127\.0\.0\.1:[0-9]+/tcp$' <<<"$ports_out" || { printf '%s\n' "$ports_out" >&2; return 1; }
 
   # No target is a usage error.
   set +e; "$BACKMUX_TEST_BIN" ports >/dev/null 2>&1; rc=$?; set -e
@@ -3468,9 +3468,9 @@ test_stats_single_shot_shape() {
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
   stats_out=$("$BACKMUX_TEST_BIN" stats --no-stream stats-smoke) || return 1
-  printf '%s\n' "$stats_out" | grep -Eq "^BACKMUX ID[[:space:]]+NAME[[:space:]]+CPU %[[:space:]]+MEM \(RSS\)[[:space:]]+PIDS$" ||
+  grep -Eq "^BACKMUX ID[[:space:]]+NAME[[:space:]]+CPU %[[:space:]]+MEM \(RSS\)[[:space:]]+PIDS$" <<<"$stats_out" ||
     { printf '%s\n' "$stats_out" >&2; return 1; }
-  printf '%s\n' "$stats_out" | grep -Eq "^$id[[:space:]]+stats-smoke[[:space:]]+[0-9.]+%[[:space:]]+[0-9.]+(B|KiB|MiB|GiB)[[:space:]]+[0-9]+$" ||
+  grep -Eq "^$id[[:space:]]+stats-smoke[[:space:]]+[0-9.]+%[[:space:]]+[0-9.]+(B|KiB|MiB|GiB)[[:space:]]+[0-9]+$" <<<"$stats_out" ||
     { printf '%s\n' "$stats_out" >&2; return 1; }
 
   "$BACKMUX_TEST_BIN" end stats-smoke >/dev/null 2>&1 || true
@@ -3598,9 +3598,9 @@ test_docker_restart_policy_restarts_failures() {
   count=$(wc -l <"$HOME/restart-count" 2>/dev/null || echo 0)
   [ "$count" -eq 3 ] || { echo "restart attempts: $count" >&2; "$BACKMUX_TEST_BIN" logs "$id" --plain -n 50 >&2 || true; return 1; }
   got=$("$BACKMUX_TEST_BIN" logs "$id" --plain -n 50) || return 1
-  printf '%s\n' "$got" | grep -q 'restart-attempt-1' || { printf '%s\n' "$got" >&2; return 1; }
-  printf '%s\n' "$got" | grep -q 'restart-attempt-2' || { printf '%s\n' "$got" >&2; return 1; }
-  printf '%s\n' "$got" | grep -q 'restart-attempt-3' || { printf '%s\n' "$got" >&2; return 1; }
+  grep -q 'restart-attempt-1' <<<"$got" || { printf '%s\n' "$got" >&2; return 1; }
+  grep -q 'restart-attempt-2' <<<"$got" || { printf '%s\n' "$got" >&2; return 1; }
+  grep -q 'restart-attempt-3' <<<"$got" || { printf '%s\n' "$got" >&2; return 1; }
   "$BACKMUX_TEST_BIN" inspect "$id" >"$TEST_ROOT/restart-run.json" || return 1
   grep -q '"restart": "on-failure:2"' "$TEST_ROOT/restart-run.json" || { cat "$TEST_ROOT/restart-run.json" >&2; return 1; }
   "$BACKMUX_TEST_BIN" stop "$id" >/dev/null 2>&1 || true
@@ -3639,8 +3639,8 @@ test_usage_errors_go_to_stderr_and_help_names_both_views() {
   [ -z "$out" ] || { echo "usage error leaked to stdout" >&2; printf '%s\n' "$out" >&2; return 1; }
   grep -q '^usage: backmux' "$TEST_ROOT/flags-only.err" || { cat "$TEST_ROOT/flags-only.err" >&2; return 1; }
   out=$("$BACKMUX_TEST_BIN" 2>/dev/null)
-  printf '%s\n' "$out" | grep -Eq '^  backmux list \[all\] +List running processes' || { echo "help does not show list" >&2; return 1; }
-  printf '%s\n' "$out" | grep -Eq '^  backmux help aliases' || { echo "help does not point to the Docker words" >&2; return 1; }
+  grep -Eq '^  backmux list \[all\] +List running processes' <<<"$out" || { echo "help does not show list" >&2; return 1; }
+  grep -Eq '^  backmux help aliases' <<<"$out" || { echo "help does not point to the Docker words" >&2; return 1; }
   out_has 'ps -a' "$BACKMUX_TEST_BIN" help aliases || { echo "help aliases does not map ps" >&2; return 1; }
   return 0
 }
@@ -3689,13 +3689,13 @@ test_logs_plain_dumps_whole_log_and_tail_is_last_n() {
   [ "$got" -eq 200 ] || { echo "plain dump lines=$got want 200" >&2; return 1; }
   got=$("$BACKMUX_TEST_BIN" logs "$id" --plain -n 10)
   [ "$(printf '%s\n' "$got" | wc -l)" -eq 10 ] || { printf '%s\n' "$got" >&2; return 1; }
-  printf '%s\n' "$got" | head -n1 | grep -qx '191' || { printf '%s\n' "$got" >&2; return 1; }
+  head -n1 <<<"$got" | grep -qx '191' || { printf '%s\n' "$got" >&2; return 1; }
   printf '%s\n' "$got" | tail -n1 | grep -qx '200' || { printf '%s\n' "$got" >&2; return 1; }
   # Docker's --tail composes with --follow: last N, then the live stream
   # (which for an ended process is nothing).
   got=$("$BACKMUX_TEST_BIN" logs "$id" --plain -f -n 5)
   [ "$(printf '%s\n' "$got" | wc -l)" -eq 5 ] || { printf '%s\n' "$got" >&2; return 1; }
-  printf '%s\n' "$got" | head -n1 | grep -qx '196' || { printf '%s\n' "$got" >&2; return 1; }
+  head -n1 <<<"$got" | grep -qx '196' || { printf '%s\n' "$got" >&2; return 1; }
 }
 
 test_docker_foreground_propagates_exit_code() {
@@ -3802,7 +3802,7 @@ test_start_existing_run_appends_retained_log() {
     printf '%s\n' "$restart_out" >&2
     return 1
   }
-  printf '%s\n' "$restart_out" | grep -q "${id:0:12}" || { printf '%s\n' "$restart_out" >&2; return 1; }
+  grep -q "${id:0:12}" <<<"$restart_out" || { printf '%s\n' "$restart_out" >&2; return 1; }
   for _ in $(seq 1 30); do
     after_count=$(grep -c '^restart-append-marker$' "$log" 2>/dev/null || true)
     [ "$after_count" -ge 2 ] && break
@@ -4213,7 +4213,7 @@ test_print_over_all_and_multiple() {
   pgid1=$(record_pgid "$id1"); pgid2=$(record_pgid "$id2")
   [ -n "$pgid1" ] && [ -n "$pgid2" ] || return 1
   out=$("$BACKMUX_TEST_BIN" stop --print "$id1" "$id2") || return 1
-  printf '%s\n' "$out" | grep -qF "kill -TERM -- -$pgid1" && printf '%s\n' "$out" | grep -qF "kill -TERM -- -$pgid2" || { echo "explicit multi --print missing a pgid" >&2; return 1; }
+  grep -qF "kill -TERM -- -$pgid1" <<<"$out" && grep -qF "kill -TERM -- -$pgid2" <<<"$out" || { echo "explicit multi --print missing a pgid" >&2; return 1; }
   "$BACKMUX_TEST_BIN" stop "$id1" "$id2" >/dev/null 2>&1 || true
 }
 
@@ -4626,7 +4626,7 @@ test_dt_redial_stays_detached() {
   "$BACKMUX_TEST_BIN" wait dtr --exit --timeout 5000 >/dev/null || return 1
   local out
   out=$("$BACKMUX_TEST_BIN" dtr </dev/null 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "-dt redial did not detach: [$out]" >&2; return 1; }
+  grep -qE '^[0-9a-f]{12}$' <<<"$out" || { echo "-dt redial did not detach: [$out]" >&2; return 1; }
 }
 
 # --tail TARGET follows that process's log - no PTY and no redial, so a running
@@ -5170,7 +5170,7 @@ test_help_after_target() {
   local v out
   for v in peek send wait resize msg logs; do
     out=$("$BACKMUX_TEST_BIN" "$v" some_call --help) || { echo "$v: --help after target failed" >&2; return 1; }
-    [ "$(printf '%s\n' "$out" | grep -c .)" -ge 2 ] || { echo "$v: usage only, no help text" >&2; return 1; }
+    [ "$(grep -c . <<<"$out")" -ge 2 ] || { echo "$v: usage only, no help text" >&2; return 1; }
   done
   ! "$BACKMUX_TEST_BIN" logs --help | grep -q -- '--filter' || { echo "logs help lists removed --filter" >&2; return 1; }
 }
