@@ -22,12 +22,16 @@ char g_locked[MUX_MAX_PANES][ID_STR_LEN];
  * plain attach, attach.c). */
 #define MUX_DETACH_MS 2000
 
+static bool detaching(const struct mux *m, const struct pane *p) {
+    return p->detach_ms && m->now - p->detach_ms < MUX_DETACH_MS;
+}
+
 static void drop_ended(struct mux *m) {
     bool any = false;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
         if (p && p->ended) {
-            bool detached = p->detach_ms && m->now - p->detach_ms < MUX_DETACH_MS;
+            bool detached = detaching(m, p);
             if (!detached && mux_play_on(m, p)) continue;
             if (detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: the terminal is left, and says so */
@@ -199,20 +203,25 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             for (int i = 0; i < MUX_SLOTS && !p; i++)
                 if (m->base[i] && m->base[i]->rfd >= 0) p = m->base[i];
             if (!p) break;
-            /* the last frame, with nothing over the program: inline nothing
-             * repaints after this, so nothing of chat may be left on it */
-            m->dirty = true;
-            mux_render(m);
-            snprintf(handback, hn, "%s", p->sock);
-            backmux_console_set_attached_name(p->name); /* a detach names it */
-            /* The mouse reporting this compositor asked for goes off before
-             * plain attach takes over: until the program's own repaint
-             * arrives, every movement would be typed into it. */
-            (void)backmux_write_all(STDOUT_FILENO, "\033[?1000l\033[?1002l\033[?1003l\033[?1006l", 32);
-            (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
-            mux_share_hand_back(m, p);
-            *handed_back = true;
-            break;
+            /* Not while its detach keys are with its broker: its closing
+             * then ends the attach (drop_ended). */
+            if (!detaching(m, p)) {
+                /* the last frame, with nothing over the program: inline
+                 * nothing repaints after this, so nothing of chat may be
+                 * left on it */
+                m->dirty = true;
+                mux_render(m);
+                snprintf(handback, hn, "%s", p->sock);
+                backmux_console_set_attached_name(p->name); /* a detach names it */
+                /* The mouse reporting this compositor asked for goes off
+                 * before plain attach takes over: until the program's own
+                 * repaint arrives, every movement would be typed into it. */
+                (void)backmux_write_all(STDOUT_FILENO, "\033[?1000l\033[?1002l\033[?1003l\033[?1006l", 32);
+                (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
+                mux_share_hand_back(m, p);
+                *handed_back = true;
+                break;
+            }
         }
         mux_serve_requests(m); /* backmux swap and backmux layout, from anywhere */
         mux_chat_look(m);

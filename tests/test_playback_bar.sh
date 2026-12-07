@@ -1,7 +1,43 @@
 # tests/test_playback_bar.sh - the playback bar's progress bar. Sourced by
 # test_backmux.sh, which registers these with run_test; its helpers
-# (start_term, and wait_ms from test_record.sh) are used here. Why a file
-# of its own: the 500-line rule (AGENTS.md) - new tests go in files by area.
+# (start_term, and wait_ms from test_record.sh) are used here, and
+# played_cursor here is used by test_record.sh. Why a file of its own: the
+# 500-line rule (AGENTS.md) - new tests go in files by area.
+
+# TERM attached to PROCESS plays its recording, paused, and its bar is
+# clicked at columns 1, 2, 3 ... from its start. Where a click lands depends
+# on the recording's length, which grows (an idle marker every 5 s), so each
+# is judged by the time the bar shows (frames, 60 a second). A cursor that
+# blinks is shown in the first half of each second. blink: idle-screen's
+# blinking cursor at (4,6), shown and not. hide: idle-lines' cursor at (0,9)
+# (a line of text keeps no cursor shape, so it blinks), shown before 1.5 s
+# and hidden after. Both cases of KIND must be seen.
+played_cursor() {
+  local term="$1" kind="$3" col row x f want seen=" " n=0
+  start_term "$term" "$2" 96 22 || return 1
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k ',' ' ' || return 1
+  "$BACKMUX_TEST_BIN" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
+  read -r col row < <(screen_pos "$term" PAUSED) || return 1
+  col=$((col + 22)) # the progress bar starts 22 columns after PAUSED, on its row
+  wait_mouse "$term" || return 1
+  for x in 1 2 3 4 5 6 8 10 13 16 21 26 34 42 50; do
+    "$BACKMUX_TEST_BIN" send "$term" --mouse "press,$((col + x)),$row" --mouse "release,$((col + x)),$row" || return 1
+    "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 5000 >/dev/null || return 1
+    f=$("$BACKMUX_TEST_BIN" peek "$term" | awk '/PAUSED/ {sub(/.*PAUSED */, ""); split($1, t, ":"); print ((t[1] * 60 + t[2]) * 60 + t[3]) * 60 + t[4]; exit}')
+    case "$kind:$(( f % 60 < 30 )):$(( f < 84 ? 1 : f > 120 ? 2 : 0 ))" in
+      blink:1:*) want='"row": 4, "col": 6, "visible": true' ;;
+      blink:0:*) want='"row": 4, "col": 6, "visible": false' ;;
+      hide:1:1) want='"row": 0, "col": 9, "visible": true' ;;
+      hide:1:2) want='"visible": false' ;;
+      *) continue ;; # around the hide, or the blink's other half
+    esac
+    out_has "\"cursor\": {.*$want}" "$BACKMUX_TEST_BIN" peek "$term" --json || { echo "$term at frame $f: not $want" >&2; "$BACKMUX_TEST_BIN" peek "$term" --json >&2; return 1; }
+    case "$seen" in *" $want "*) ;; *) seen="$seen$want " n=$((n + 1)) ;; esac
+    [ "$n" -lt 2 ] || return 0
+  done
+  echo "$term: the clicks did not land in both cases (seen:$seen)" >&2
+  return 1
+}
 
 # Pane playback of a pane that goes on printing: the recording grows while
 # it plays back, but the progress bar keeps the end it opened with, so the

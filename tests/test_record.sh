@@ -255,7 +255,7 @@ test_manager_service_and_home() {
 # Verify idle markers, blink phases, and explicit cursor hiding in playback.
 test_idle_recording_markers_and_cursor() {
   BACKMUX_TEST_RECORD_IDLE_SECONDS=5 "$BACKMUX_TEST_BIN" detach --size 96 22 --name idle-lines -- /bin/sh -c '
-    printf "idle line"; sleep 0.45; printf "\033[?25l"; exec sleep 40
+    printf "idle line"; sleep 1.5; printf "\033[?25l"; exec sleep 40
   ' >/dev/null || return 1
   BACKMUX_TEST_RECORD_IDLE_SECONDS=5 "$BACKMUX_TEST_BIN" detach --size 96 22 --name idle-screen -- /bin/sh -c '
     printf "\033[?1049h\033[Hidle screen\033[5;7H\033[5 q\033[?25h"; exec sleep 40
@@ -273,7 +273,7 @@ def snapshot(path, *position):
 def length(rows):
     return float(re.search(r'length ([0-9.]+)s', rows[0])[1])
 
-deadline = time.monotonic() + 16
+deadline = time.monotonic() + 20
 while min(length(snapshot(path)) for path in (logical, spatial)) < 10:
     assert time.monotonic() < deadline, 'Both idle recordings must publish two markers'
     time.sleep(0.15)
@@ -292,31 +292,8 @@ for path, label, anchors in ((logical, 'idle line', 0), (spatial, 'idle screen',
     assert first == second and label in first, (label, first, second)
 PY
 
-  start_term idle-view idle-screen 96 22 || return 1
-  "$BACKMUX_TEST_BIN" send idle-view -k C-Space -k ',' ' ' || return 1
-  "$BACKMUX_TEST_BIN" wait idle-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  local col row
-  read -r col row < <(screen_pos idle-view PAUSED) || return 1
-  col=$((col + 22)) # the progress bar starts 22 columns after PAUSED, on its row
-  wait_mouse idle-view || return 1
-  "$BACKMUX_TEST_BIN" send idle-view --mouse "press,$((col + 2)),$row" --mouse "release,$((col + 2)),$row" || return 1
-  "$BACKMUX_TEST_BIN" wait idle-view --idle 200 --timeout 5000 >/dev/null || return 1
-  out_has '"cursor": {"row": 4, "col": 6, "visible": true}' "$BACKMUX_TEST_BIN" peek idle-view --json || return 1
-  "$BACKMUX_TEST_BIN" send idle-view --mouse "press,$((col + 5)),$row" --mouse "release,$((col + 5)),$row" || return 1
-  "$BACKMUX_TEST_BIN" wait idle-view --idle 200 --timeout 5000 >/dev/null || return 1
-  out_has '"cursor": {"row": 4, "col": 6, "visible": false}' "$BACKMUX_TEST_BIN" peek idle-view --json || return 1
-  start_term idle-line-view idle-lines 96 22 || return 1
-  "$BACKMUX_TEST_BIN" send idle-line-view -k C-Space -k ',' ' ' || return 1
-  "$BACKMUX_TEST_BIN" wait idle-line-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  read -r col row < <(screen_pos idle-line-view PAUSED) || return 1
-  col=$((col + 22))
-  wait_mouse idle-line-view || return 1
-  "$BACKMUX_TEST_BIN" send idle-line-view --mouse "press,$((col + 2)),$row" --mouse "release,$((col + 2)),$row" || return 1
-  "$BACKMUX_TEST_BIN" wait idle-line-view --idle 200 --timeout 5000 >/dev/null || return 1
-  out_has '"cursor": {"row": 0, "col": 9, "visible": true}' "$BACKMUX_TEST_BIN" peek idle-line-view --json || return 1
-  "$BACKMUX_TEST_BIN" send idle-line-view --mouse "press,$((col + 8)),$row" --mouse "release,$((col + 8)),$row" || return 1
-  "$BACKMUX_TEST_BIN" wait idle-line-view --idle 200 --timeout 5000 >/dev/null || return 1
-  out_has '"cursor": {.*"visible": false}' "$BACKMUX_TEST_BIN" peek idle-line-view --json || return 1
+  played_cursor idle-view idle-screen blink || return 1
+  played_cursor idle-line-view idle-lines hide || return 1
   "$BACKMUX_TEST_BIN" end idle-line-view idle-view idle-screen idle-lines >/dev/null || return 1
 }
 

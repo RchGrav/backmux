@@ -383,8 +383,8 @@ link_msg_steps() {
   link_there wait agentfar --match 'hello from chat' --timeout 10000 >/dev/null || { link_there peek agentfar >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
   addr=$(link_there peek agentfar | tr -d '\n' | grep -o 'reply: backmux msg [^ ]* "..."] hello from chat' | head -1 | awk '{print $4}')
   case "$addr" in *@"$host") ;; *) echo "no reply address: $(link_there peek agentfar)" >&2; return 1 ;; esac
-  link_there logs agentfar | grep -q "backmux peek lcsh@$host --image" || { link_there logs agentfar >&2; return 1; }
-  link_there logs agentfar | grep -q "backmux msg $addr \"Your response\"" || { link_there logs agentfar >&2; return 1; }
+  out_has "backmux peek lcsh@$host --image" link_there logs agentfar || { link_there logs agentfar >&2; return 1; }
+  out_has "backmux msg $addr \"Your response\"" link_there logs agentfar || { link_there logs agentfar >&2; return 1; }
   BACKMUX_ID=$aid link_there msg "$addr" CHAT-REPLY >/dev/null || return 1
   wait_screen lcws 'CHAT-REPLY' || return 1
   # what the person wrote in chat there joins the conversation here
