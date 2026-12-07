@@ -109,7 +109,8 @@ static void last_message(const struct backmux_store *s, const char *id, char *fr
         char mid[8], who[ALIAS_MAX_LEN + ID_STR_LEN + 1];
         long long when;
         int flag;
-        if (sscanf(line, "%7s %lld %d %128s", mid, &when, &flag, who) != 4 || !strcmp(who, "-")) continue;
+        _Static_assert(sizeof(who) == 78, "the %77s width below is sizeof(who) - 1");
+        if (sscanf(line, "%7s %lld %d %77s", mid, &when, &flag, who) != 4 || !strcmp(who, "-")) continue;
         time_t tt = (time_t)when;
         struct tm tmv;
         if (strlen(who) >= fn) continue; /* an id, not a name: nothing to show */
