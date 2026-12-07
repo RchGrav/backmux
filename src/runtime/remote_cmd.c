@@ -93,7 +93,7 @@ static int link_machine(const struct backmux_store *store, const char *home, con
         struct timespec sl = {0, 100 * 1000000L};
         nanosleep(&sl, NULL);
     }
-    if (!strcmp(status, "linked")) printf("Linked %s: its running terminals are listed in the Record Manager.\n", name);
+    if (!strcmp(status, "linked")) printf("Linked %s: its processes are listed in the Record Manager.\n", name);
     else printf("Linked %s, not connected yet (%s): the link keeps trying.\n", name, status[0] ? status : "connecting");
     return 0;
 }

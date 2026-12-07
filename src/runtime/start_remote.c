@@ -18,9 +18,7 @@
 
 static int refuse(const char *fmt, const char *arg);
 
-/* One word as POSIX sh reads it back: plain when it is only characters sh
- * leaves alone, else in single quotes. */
-static int put_quoted(char *dst, size_t n, size_t *at, const char *word) {
+int remote_put_quoted(char *dst, size_t n, size_t *at, const char *word) {
     bool plain = *word != '\0';
     for (const char *c = word; *c && plain; c++)
         plain = isalnum((unsigned char)*c) || strchr("_./:=@%+,-", *c);
@@ -61,7 +59,7 @@ static int start_plain(const struct backmux_invocation *inv, const struct backmu
             line[at++] = ' ';
             line[at] = '\0';
         }
-        if (put_quoted(line, sizeof(line), &at, opts->argv[i]) != 0) return refuse("the command for %s is too long", opts->host);
+        if (remote_put_quoted(line, sizeof(line), &at, opts->argv[i]) != 0) return refuse("the command for %s is too long", opts->host);
     }
     char **argv = calloc((size_t)tn + 3, sizeof(*argv));
     if (!argv) return 1;

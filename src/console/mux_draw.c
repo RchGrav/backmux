@@ -1,6 +1,7 @@
 /* console/mux_draw.c - drawing a frame: panes, split lines, name bars,
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
+#include "mux_links.h"
 #include "mux_field.h"
 
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st) {
@@ -157,8 +158,10 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     bool editing = m->prompt != PROMPT_NONE && !asking && m->prompt_pane == p;
     /* the box: ┤ name ├, centered; asked to end, the question in its place,
      * which shows however narrow the pane is */
-    char shown[ALIAS_MAX_LEN + 16];
+    char shown[2 * ALIAS_MAX_LEN + 16];
     snprintf(shown, sizeof(shown), "%s", editing ? m->in : p->name);
+    bool other = !editing && !asking && p->machine[0]; /* name@machine, the machine in its color */
+    if (other) mux_links_label(p->name, p->machine, shown, sizeof(shown));
     if (asking) {
         snprintf(shown, sizeof(shown), "End %s? y/n", p->name);
         if (mux_text_cols(shown) + 4 > w - 2) snprintf(shown, sizeof(shown), "End? y/n");
@@ -177,7 +180,11 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
     /* typing: a text field, its cursor allowed the cell before ├ */
     if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
-    else mux_put(m, row, bx + 2, bw - 4, shown, nst);
+    else if (other) {
+        int used = mux_put(m, row, bx + 2, bw - 4, p->name, nst);
+        struct comp_style ms = mux_links_style(p->machine);
+        mux_put(m, row, bx + 2 + used, bw - 4 - used, shown + strlen(p->name), &ms);
+    } else mux_put(m, row, bx + 2, bw - 4, shown, nst);
     comp_put(m->comp, row, bx + bw - 1, 0x251c, line); /* ├ */
     /* left: its window's [|] (V) or [-] (H) when Info is on, it is the
      * window's first pane on screen, and a click on it changes the screen

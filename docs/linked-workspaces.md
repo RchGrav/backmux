@@ -84,16 +84,27 @@ Step 3 (linking machines) is partly built:
   process of its own, `backmux remote _link NAME`
   (`src/runtime/linked_machines.c`), as section 9, rule 5, says. It runs
   `backmux remote serve --link HOST` on the machine over its command, and
-  that sends the machine's running terminals whenever they change. The
+  that sends the machine's process records whenever they change. The
   link keeps them in `<store>/links/NAME.list`, with its own process ID; a
   list whose link is gone is not read. It connects again 5 seconds after
   the connection ends. A workspace starts it when it is not running, and a
   lock in `<store>/links/NAME.lock` keeps one per machine.
-- The Record Manager (section 8, rules 7 and 9): the Running tab lists the
-  other machine's running terminals, with the machine's name in the State
-  column and the command in the details line (`src/console/mux_links.c`).
-  Enter attaches one. The keys that change a record do not act on those
-  rows.
+- The Record Manager (section 8, rules 7 and 9; section 11, rule 4): the
+  Running, Ended, and Saved tabs list the other machine's processes, with
+  the machine's name in the State column and the command in the details
+  line (`src/console/mux_links.c`). Enter attaches a running terminal; on
+  an ended one it says to launch it there. The keys that change a record
+  do not act on those rows. The filter matches `name@machine`.
+- Names and colors (section 11, rules 1, 2, and 6): the name bar and the
+  Record Manager show `name@machine`, with the machine's name in its color
+  beside it. The color comes from the machine's place in the list of
+  remote machines, from a palette of eight (`mux_links_style`).
+- Targets (section 11, rule 2; section 12, rule 7): a command whose target
+  is `name@machine` runs on that machine, over its command
+  (`src/runtime/remote_forward.c`), so `backmux peek build@pi` and
+  `backmux attach build@pi` work. The pane's rename, save, and end use
+  `ID@machine`, so they act on that machine. `msg` is not forwarded yet: its
+  sender needs section 12, rule 3.
 - The console stream (section 9, rule 2): the pane's console is
   `backmux remote _console NAME ID`, which runs
   `backmux remote serve --console ID` there. Two pipes connect it to the
@@ -122,13 +133,13 @@ Where step 3 differs from the rules, to be settled:
 - The attach waits up to 150 ms for a refusal and takes the place before
   the stream is up (section 9, rule 4).
 - There is no grace period (section 9, rules 5 and 6).
-- The name bar shows `on NAME` beside the program, not `name@machine`
-  (section 11, rule 1). Play and peek of another machine's processes are
-  not built (section 8, rule 7; section 10).
+- Playing another machine's recordings is not built (section 8, rule 7;
+  section 10). The color cannot be changed, and there is no Remotes tab
+  (section 11, rules 5 and 6).
 
 Still to build in step 3: claims and generations, the grace period,
-recordings across machines, names and colors, chat and peek across
-machines, and the other machine's layouts (section 8, rules 11 and 12).
+recordings across machines, the Remotes tab, chat across machines, and
+the other machine's layouts (section 8, rules 11 and 12).
 
 ## 1. Purpose
 

@@ -43,8 +43,19 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
 int remote_remembered(const char *home, const struct backmux_remote *m, struct remote_system *out);
 /* Drops the kept answer (the machine's command changed or it was removed). */
 void remote_forget(const char *home, const char *name);
+/* One word as POSIX sh reads it back, at dst + *at: plain when it is only
+ * characters sh leaves alone, else in single quotes. 0, or -1 when it does
+ * not fit. */
+int remote_put_quoted(char *dst, size_t n, size_t *at, const char *word);
 /* Writes path whole or not at all: a temporary file, then a rename. */
 void remote_write_whole(const char *path, const char *text, size_t n);
+
+/* A shell command's start that finds backmux on the machine as the probe
+ * does (remote_probe.c), in $b, or says that it is not installed there. */
+#define REMOTE_FIND_BACKMUX                                                                                            \
+    "b=$(command -v backmux 2>/dev/null); "                                                                            \
+    "if [ -z \"$b\" ] && [ -x \"$HOME/.local/bin/backmux\" ]; then b=\"$HOME/.local/bin/backmux\"; fi; "             \
+    "if [ -z \"$b\" ]; then echo 'backmux: error: backmux is not installed there' >&2; exit 127; fi; "
 
 /* Linked machines (linked_machines.c). */
 struct backmux_store;
@@ -58,7 +69,7 @@ void linked_host(char *out, size_t n);
 /* The link to NAME (backmux remote _link NAME), until it is unlinked or
  * ended by SIGTERM; returns at once when another process holds it. */
 int linked_run(const struct backmux_store *store, const char *home, const char *name);
-/* backmux remote serve --link FROM: this machine's running terminals, sent
+/* backmux remote serve --link FROM: this machine's process records, sent
  * on standard output whenever they change, until standard input ends. */
 int linked_serve(const struct backmux_store *store, const char *from);
 /* backmux remote serve --console ID --from HOST: that process's console on

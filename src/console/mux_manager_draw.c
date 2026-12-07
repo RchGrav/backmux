@@ -18,13 +18,13 @@ struct grid {
     bool letter; /* the state as one letter */
 };
 
-/* The widest name the rows show. */
+/* The widest name the rows show, with @machine for a linked machine's. */
 static int longest_name(const struct mux_manager *g) {
     int most = 0;
     for (size_t i = 0; i < g->count; i++) {
         char display[ID_DISPLAY_HEX_LEN + 1];
         const char *name = g->items[i].name[0] ? g->items[i].name : backmux_run_id_display(g->items[i].id, display);
-        int cols = mux_text_cols(name);
+        int cols = mux_text_cols(name) + (g->items[i].machine[0] ? 1 + mux_text_cols(g->items[i].machine) : 0);
         if (cols > most) most = cols;
     }
     return most;
@@ -113,7 +113,13 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
     const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : style;
     if (cursor != style) comp_fill(m->comp, y, g->col_x[COL_NAME], grid->name, cursor);
-    mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
+    int named = mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
+    struct comp_style machine = item->machine[0] ? mux_links_style(item->machine) : *style;
+    if (item->machine[0] && named < grid->name) { /* name@machine, the machine in its color (section 11) */
+        char at[ALIAS_MAX_LEN + 2];
+        snprintf(at, sizeof(at), "@%s", item->machine);
+        mux_put(m, y, g->col_x[COL_NAME] + named, grid->name - named, at, &machine);
+    }
     state_text(m, row, grid->letter, state, sizeof(state));
     bool quiet = g->kinds[row] < 0 || g->kinds[row] == PK_ENDED;
     const struct comp_style *plain = quiet && !selected ? &ST_BOX_DIM : style;
@@ -123,7 +129,9 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
         mux_put(m, y, grid->command_x, grid->command - cut, command, plain);
         if (cut) mux_put(m, y, grid->command_x + grid->command - 1, 1, "\u2026", plain);
     }
-    mux_put(m, y, grid->state_x, grid->state, state, plain);
+    char place[16];
+    pane_place(m, item->id, place); /* the machine's name, in its color, unless it is a pane here */
+    mux_put(m, y, grid->state_x, grid->state, state, item->machine[0] && !place[0] ? &machine : plain);
     for (int c = COL_RECIPE; c < COL_COUNT; c++) {
         if (!g->col_w[c]) continue;
         bool kept, exists = mux_manager_cell(g, row, c, &kept);

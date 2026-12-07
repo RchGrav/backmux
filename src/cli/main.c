@@ -440,10 +440,9 @@ int backmux_cli_main(int argc, char **argv) {
                 return rc;
             }
         }
-        /* Resolution fell through to a PATH command: exec argv directly (a
-         * missing command fails without leaving a record), matching the doc's
-         * "process id -> process name -> PATH command" order. Shell snippets go
-         * through an explicit `backmux -- sh -c ...`. */
+        /* Resolution fell through to a PATH command: exec argv directly (a missing
+         * command fails without leaving a record), matching the doc's "process id ->
+         * process name -> PATH command" order; shell snippets use `backmux -- sh -c`. */
         /* A bare program launch uses an attached PTY, like backmux call.
          * Chat and pane controls belong to the attach client; they do not
          * change the launched program's message-delivery mode. */
@@ -467,7 +466,8 @@ int backmux_cli_main(int argc, char **argv) {
         return rc;
     }
     int rc = 0;
-    if (!strcmp(canon, "info")) {
+    if (backmux_remote_forward(canon, cmd_argc, cmd_argv, &rc)) { /* a target NAME@MACHINE: the command runs there */
+    } else if (!strcmp(canon, "info")) {
         rc = backmux_cmd_info_action(&inv, &user_store, &system_store, cmd_argv[0], oo.json);
     } else if (!strcmp(canon, "recall")) {
         rc = backmux_cmd_recall_action(&inv, &user_store, &system_store, cmd_argv[0]);

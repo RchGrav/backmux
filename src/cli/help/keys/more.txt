@@ -33,7 +33,8 @@ THE RECORD MANAGER (Ctrl-Space r)
                   tagged row, toggle it on every tagged row
   Shift-Up/Down   Tag the rows from the last row tagged
   Ctrl-A          Tag every row shown; press again to untag them
-  /               Filter the rows by name; Esc clears the filter
+  /               Filter the rows by name; @<machine> shows a linked
+                  machine's; Esc clears the filter
   Enter           Attach a running terminal in the active pane's place
                   (a pane already shown moves there), open a running
                   process without a terminal in a pane, or launch an

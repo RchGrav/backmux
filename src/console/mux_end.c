@@ -10,6 +10,7 @@
  * agent's session. Ending is backmux end (a hang-up, then SIGKILL after
  * five seconds); the process record stays. */
 #include "mux.h"
+#include "mux_links.h"
 #include <sys/wait.h>
 
 static int count_child(pid_t child, void *ctx) {
@@ -66,8 +67,8 @@ static void end_apart(const char *id) {
 }
 
 void mux_end_pane(struct mux *m, struct pane *p) {
-    char id[ID_STR_LEN];
-    snprintf(id, sizeof(id), "%s", p->id);
+    char id[ID_STR_LEN + ALIAS_MAX_LEN + 2];
+    mux_links_target(p, id, sizeof(id)); /* another machine's is ended there */
     mux_pane_let_go(m, p);
     if (id[0]) end_apart(id);
 }
