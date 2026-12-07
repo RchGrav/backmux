@@ -52,16 +52,21 @@ static const struct backmux_big_font *clock_font(const struct mux_play *pl, int 
  * the recording holds as lines of text (a shell) is laid out at the pane's
  * size, so its text reflows to the pane as it is now; a moment it holds as
  * a screen (a full-screen program) is that screen. The switch between the
- * two follows the recording. */
+ * two follows the recording. While playback plays, each beat's changes are
+ * shown across the beat in the order they were made, as the page export
+ * shows them; paused, all of the beat's (libth th_reader_beat_time). */
 static bool take_position(struct mux_play *pl, const th_seek_result *where) {
     const th_state *s = NULL;
+    bool spread = pl->vcr.mode == VCR_PLAYING;
+    uint64_t at;
+    if (th_reader_beat_time(pl->r, where->selected_time_ns, &at) != TH_OK) return false;
     if (where->representation == TH_REPR_LOGICAL) {
         int cols = pl->pane->cols, rows = content_rows(pl->pane);
         if (rows < 1) rows = 1;
         if (!pl->lines && th_state_create(&pl->lines, (uint32_t)cols, (uint32_t)rows) != TH_OK) return false;
-        if (th_layout_viewport(pl->r, 0, 0, (uint32_t)cols, (uint32_t)rows, pl->at_ns, pl->lines) != TH_OK) return false;
+        if (th_layout_played(pl->r, (uint32_t)cols, (uint32_t)rows, at, spread, pl->lines) != TH_OK) return false;
         s = pl->lines;
-    } else if (!(s = backmux_moves_state(&pl->moves, where->selected_time_ns))) {
+    } else if (!(s = backmux_moves_state(&pl->moves, at, spread))) {
         return false;
     }
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;

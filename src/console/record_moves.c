@@ -6,15 +6,25 @@
  * libth drops a write that changes nothing and writes nothing while the
  * screen is still.
  *
- * Every screen is recorded here, also while the program writes lines of
- * text. record_text.c records those lines as well, in the archive: lines
- * can be laid out again at another width, and a screen cannot. */
+ * Screens are recorded here only while the archive's span is a screen
+ * (libth SPEC 1.1): from the moment the program places the cursor or takes
+ * the alternate screen (record_change_mode, record.c) until it leaves the
+ * alternate screen or resets the terminal. While it writes lines of text,
+ * record_text.c records the lines in the archive and nothing is recorded
+ * here: lines can be laid out again at another width, and a screen
+ * cannot. */
 #include "record_internal.h"
 #include "th_rec.h"
 
 /* The Zstandard level for a closed four-minute chunk. libth compresses it
  * once, on its own thread. */
 #define MOVES_LEVEL 19
+
+/* A clear is held until the program has written nothing for this long.
+ * The live pane draws output at most every 16 ms (MUX_FRAME_MS): a clear
+ * and the drawing that follows it within that time are one change on the
+ * live screen too. */
+#define CLEAR_PAUSE_NS (16 * 1000000ULL)
 
 static uint32_t moves_color(const struct backmux_cell *c, bool fg) {
     uint8_t is_default = fg ? BACKMUX_CELL_FG_DEFAULT : BACKMUX_CELL_BG_DEFAULT;
@@ -122,35 +132,75 @@ void record_moves_cells(void *context, const struct backmux_screen_change *chang
 }
 
 /* The screen model's hook: whole rows moved. libth records one scroll in
- * place of every cell of the rows. The hook for cells follows with the
- * rows as they are now: libth drops those writes, which change nothing,
- * and keeps the writes to the rows that opened. */
-void record_moves_rows(struct backmux_recorder *r, int dest, int source, int count) {
-    if (!r->moves || r->moves_held_until_ns || dest == source || count <= 0) return;
+ * place of every cell of the rows, and the rows that open are empty in it.
+ * True: the rows that moved need no cells. The hook for cells then comes
+ * only for the rows that opened, as the program erases and writes them.
+ * While nothing is recorded (an update held, or no recording) the move
+ * is taken too: a held update records the whole screen when it ends. */
+bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
+    struct backmux_recorder *r = context;
+    int dest = move->dest_top, source = move->src_top, count = move->count;
+    if (!r->moves || r->moves_held_until_ns || dest == source || count <= 0) return true;
     int top = dest < source ? dest : source, bottom = (dest > source ? dest : source) + count - 1;
-    if (top < 0 || bottom >= r->moves_rows) return; /* a size not yet told: the cells that follow say it all */
-    (void)th_rec_scroll(r->moves, record_now(r), (uint16_t)top, (uint16_t)bottom, source - dest);
+    if (top < 0 || bottom >= move->rows) return false; /* not a move libth can take: the cells say it all */
+    uint64_t now = record_now(r);
+    if (!moves_place(r, now, move->rows, move->cols, move->alternate) ||
+        th_rec_scroll(r->moves, now, (uint16_t)top, (uint16_t)bottom, source - dest) != TH_OK)
+        moves_fail(r);
+    return true;
 }
 
-/* The whole screen as it is now. libth drops the cells it already has. */
+/* The whole screen as it is now, with the cursor and the title, as one
+ * change: a player shows it at once, never row by row. libth drops the
+ * cells it already has. */
 void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
     struct backmux_snapshot snap;
     if (!r->moves || backmux_screen_snapshot(screen, &snap) != 0) return;
-    bool ok = moves_place(r, now, snap.rows, snap.cols, snap.modes.alt_screen);
+    bool ok = th_rec_change_begin(r->moves) == TH_OK && moves_place(r, now, snap.rows, snap.cols, snap.modes.alt_screen);
     for (int row = 0; ok && row < snap.rows; row++)
         ok = moves_write(r, now, row, 0, snap.cols, snap.cells + (size_t)row * snap.cols);
     backmux_snapshot_free(&snap);
-    if (!ok) moves_fail(r);
-    else record_moves_settle(r, screen, now);
+    if (!ok) {
+        moves_fail(r);
+        return;
+    }
+    record_moves_settle(r, screen, now);
+    if (r->moves && th_rec_change_end(r->moves) != TH_OK) moves_fail(r);
+}
+
+/* A screen span opens: the screen as it is now, recorded at the end of the
+ * beat before, where libth allows it. A player then finds it in place as
+ * the beat starts, and spreads only the program's own changes across the
+ * beat; recorded in the beat, it would be drawn in as the beat plays. */
+void record_moves_open_span(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
+    uint64_t at = now;
+    if (r->moves && th_rec_before_beat(r->moves, now, &at) != TH_OK) at = now;
+    record_moves_sync(r, screen, at);
+}
+
+/* Ends a hold: the screen as it is now, recorded at `at`, as the cells
+ * that differ from the screen before the hold. */
+static void moves_release(struct backmux_recorder *r, uint64_t at) {
+    r->moves_held_until_ns = 0;
+    r->moves_update_held = false;
+    record_moves_sync(r, r->screen, at);
+}
+
+/* The program is about to leave the screen: an update it still holds is
+ * recorded as the screen shows it now, and the screen model reports no
+ * more changes, so the primary screen it restores is not recorded here. */
+void record_moves_leave(struct backmux_recorder *r) {
+    if (!r->pty || r->text.active) return;
+    record_moves_hold(r, record_now(r), false);
+    backmux_screen_set_hooks(r->screen, NULL, NULL);
 }
 
 /* After a run of the program's output: where the cursor rests, how it
  * looks, the title, and everything so far to the file system. */
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
-    if (!r->moves) return;
+    if (!r->moves || r->text.active) return; /* lines of text: no screen is recorded */
     if (r->moves_held_until_ns) {
-        if (now < r->moves_held_until_ns) return;
-        record_moves_hold(r, now, false); /* the program never ended its update */
+        if (now >= r->moves_held_until_ns) moves_release(r, now); /* the hold's time is up */
         return;
     }
     int rows = 0, cols = 0, row = 0, col = 0;
@@ -176,13 +226,48 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
  * moment. A program that never ends its update is recorded again after a
  * second, as a terminal would show it again. */
 void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
-    if (!r->moves) return;
+    if (!r->moves || r->text.active) return; /* lines of text: no screen is recorded */
     if (held) {
-        r->moves_held_until_ns = now + TH_SECOND_NS;
+        if (r->moves_held_until_ns < now + TH_SECOND_NS) r->moves_held_until_ns = now + TH_SECOND_NS;
+        r->moves_update_held = true;
     } else if (r->moves_held_until_ns) {
-        r->moves_held_until_ns = 0;
-        record_moves_sync(r, r->screen, now);
+        moves_release(r, now);
     }
+}
+
+/* The program replaces the whole screen at once (record_feed.c): it clears
+ * it, or takes the alternate screen. Recorded as moves, the clear would
+ * show as an empty screen while a player spreads the beat's moves across
+ * the beat, and the picture after it would be drawn in again: a flicker.
+ * So nothing is recorded from the clear until the program pauses, and
+ * then the screen is recorded as the cells that differ from the screen
+ * before the clear, as one change, as version 4 recorded every screen. A
+ * hold lasts at most a beat: a program that draws without a pause is
+ * recorded once a beat. Every other change is recorded as a move. */
+void record_moves_clear(struct backmux_recorder *r) {
+    if (!r->moves || r->text.active || r->moves_held_until_ns) return;
+    uint64_t now = record_now(r);
+    r->moves_held_until_ns = now + TH_BEAT_NS;
+    r->moves_update_held = false;
+    r->moves_output_ns = now;
+}
+
+/* Ends a hold for a clear once the program has paused, at the moment it
+ * last wrote, or any hold whose time is up. Returns when to look again. */
+int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
+    if (!r->moves || r->text.active || !r->moves_held_until_ns) return timeout_ms;
+    uint64_t paused = r->moves_output_ns + CLEAR_PAUSE_NS;
+    if (now >= r->moves_held_until_ns) {
+        moves_release(r, now);
+        return timeout_ms;
+    }
+    if (!r->moves_update_held && now >= paused) {
+        moves_release(r, r->moves_output_ns);
+        return timeout_ms;
+    }
+    uint64_t next = r->moves_update_held || paused > r->moves_held_until_ns ? r->moves_held_until_ns : paused;
+    int64_t due = (int64_t)((next - now) / 1000000ULL) + 1;
+    return due < timeout_ms ? due : timeout_ms;
 }
 
 void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish) {

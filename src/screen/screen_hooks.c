@@ -120,14 +120,20 @@ static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
 }
 
 /* Rows moved, whole (a scroll, an insert or delete of lines). A move of
- * part of a row is a change of its cells and is seen as one. */
+ * part of a row is a change of its cells and is seen as one. Returning 1
+ * tells libvterm the move was taken: it then does not mark the rows that
+ * moved changed, and damage_cb does not send each of their cells again.
+ * The rows that open are erased, and damage_cb sends those. */
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
-    int rows = 0, cols = 0;
-    vterm_get_size(s->vt, &rows, &cols);
-    if (s->hooks && s->hooks->moverows && dest.start_col == 0 && dest.end_col == cols)
-        s->hooks->moverows(s->hooks_ctx, dest.start_row, src.start_row, dest.end_row - dest.start_row);
-    return 0; /* libvterm goes on to mark the rows changed */
+    struct backmux_screen_move move = {.dest_top = dest.start_row, .src_top = src.start_row,
+                                       .count = dest.end_row - dest.start_row};
+    vterm_get_size(s->vt, &move.rows, &move.cols);
+    if (!s->hooks || !s->hooks->moverows || dest.start_col != 0 || dest.end_col != move.cols) return 0;
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(s, &modes);
+    move.alternate = modes.alt_screen;
+    return s->hooks->moverows(s->hooks_ctx, &move) ? 1 : 0;
 }
 
 /* Cells changed. libvterm calls this for each write as it happens, and for

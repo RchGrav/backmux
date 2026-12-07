@@ -28,7 +28,7 @@ int backmux_init_user_store_from_home(const char *home, struct backmux_store *st
     if (realpath(home, resolved_home)) base_home = resolved_home;
     memset(store, 0, sizeof(*store));
     store->kind = STORE_USER_LOCAL;
-    if (backmux_checked_snprintf(store->base, sizeof(store->base), "%s/.local/state/backmux", base_home) != 0 ||
+    if (backmux_checked_snprintf(store->base, sizeof(store->base), "%s/.local/state/" BACKMUX_DIR_NAME, base_home) != 0 ||
         backmux_checked_snprintf(store->record_dir, sizeof(store->record_dir), "%s", store->base) != 0 ||
         backmux_checked_snprintf(store->log_dir, sizeof(store->log_dir), "%s", store->base) != 0 ||
         backmux_checked_snprintf(store->console_dir, sizeof(store->console_dir), "%s/console", store->base) != 0)

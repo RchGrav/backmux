@@ -36,13 +36,29 @@ listener cannot impersonate the broker. The broker:
 
 ## Terminal history
 
-The broker records the screen as terminal moves, in the order the program makes them.
+While a program writes lines of text, the broker records the lines only, in the archive `<id>.thst`: playback lays them out at the size it shows them at.
+Every state of a line is recorded: a change that overwrites or removes what the program wrote since the line's last recorded state records that state first, so a spinner's steps and each redraw of a progress bar are kept even when several arrive in one read.
+Text added in new places, and a cursor move without a write, are recorded once per read.
+The program's first cursor placement (`CSI H`, `f`, `A`, `B`, `d`), screen erase (`CSI J`), scroll region (`CSI r`) or switch to the alternate screen starts a screen; leaving the alternate screen or a reset (`ESC c`) returns to lines of text.
+While a screen lasts, the broker records it as terminal moves, in the order the program makes them.
 The screen model reports each changed cell and each scroll as it happens, and the broker passes each one to libth.
+A screen's first state is recorded at the end of the beat before, so a player finds it in place as the beat starts.
+A screen ends before the terminal restores the primary screen: a synchronized update still held is recorded first, and the restored lines are recorded as lines, not as part of the screen.
+A scroll is one move: the rows that moved are not written again, only the rows it opens.
 libth drops a write that changes nothing, and writes nothing while the screen is still.
 A synchronized update (`CSI ? 2026 h` to `CSI ? 2026 l`) is recorded as one change when the program ends it, or after one second.
+A clear of the whole screen (`CSI 2 J`, `CSI J` from the first cell, or `CSI 1 J` from the last), or a switch to the alternate screen during a screen, is recorded with the drawing that follows it as one change, as version 4 recorded every screen: nothing is recorded until the program has written nothing for 16 ms, for at most one beat, and then the cells that differ from the screen before the clear are recorded.
+The recording marks that change, and a synchronized update, as one change, which playback shows at once.
+Playback then never shows the empty screen between two pictures, or rows of two pictures at once.
 
 The screens are in `<id>.th5`, beside the archive `<id>.thst`, in libth's recording format 5.
 A beat is 62.5 ms. The file holds a keyframe every 15 seconds, and a chunk of 4 minutes is compressed once, when it closes.
+A run's beats count from the start of the run, for its lines and its screens alike.
+While playback plays, the changes recorded in each beat are shown one after another across the beat, in the order the program made them: the states of lines, and the terminal moves of a screen.
+A change marked as one, such as the screen after a clear and its redraw, is shown at once.
+Paused, playback shows the whole beat.
+In a beat that a switch between lines and a screen divides, each side's changes are shown across that side's part of the beat.
+Pane playback, `backmux manager play`, and the HTML export play this way.
 The format has no settings.
 Continuous playback carries the screen from one second to the next and does not depend on the interval.
 An HTML or archive export places its own keyframes about 16 seconds apart, and sooner by the same size rule, and compresses the beats between two keyframes together.

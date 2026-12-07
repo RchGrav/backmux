@@ -158,11 +158,6 @@ static uint64_t archive_through(int *fd) {
     return through;
 }
 
-/* Whole rows moved while the screen took the program's output. */
-static void record_rows_moved(void *context, int dest, int source, int count) {
-    record_moves_rows(context, dest, source, count);
-}
-
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
                                          bool pty, bool split_output) {
     size_t ll = log_path ? strlen(log_path) : 0;
@@ -208,30 +203,42 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
     r->rows = rows;
     r->cols = cols;
     uint64_t now = record_now(r);
-    if (pty) {
-        record_moves_open(r, path, now);
-        record_moves_sync(r, screen, now); /* what the screen shows as the recording begins */
-    }
+    if (pty) record_moves_open(r, path, now);
     if (th_begin_run(r->w, now, pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) goto fail;
     if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) goto fail;
     r->idle_marker_interval_ns = idle_marker_interval();
     r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
-    static const struct backmux_screen_hooks hooks = {.moverows = record_rows_moved, .cells = record_moves_cells};
-    if (pty) backmux_screen_set_hooks(screen, &hooks, r);
     return r;
 fail:
     record_free(r);
     return NULL;
 }
 
-/* A stream control selects the representation before the next line edit. */
+/* A stream control selects the representation before the next line edit
+ * (libth SPEC 1.1): lines while the program writes lines of text, screens
+ * once it places the cursor or takes the alternate screen. Only a screen
+ * span records moves: the screen model reports changes to the recorder
+ * from the span's first screen to its end, and not at all in between, so
+ * lines of text cost the screen model nothing. */
 int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
+    static const struct backmux_screen_hooks hooks = {.moverows = record_moves_rows, .cells = record_moves_cells};
     if (spatial == !r->text.active) return 0;
     if (spatial) {
         if (text_stop(r, now, TH_ENDING_LAYOUT_BREAK) != 0 || size_state(r, r->screen) != 0) return -1;
         if (th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK) return -1;
         r->settle_until_ns = now + RECORD_SETTLE_NS;
+        if (r->pty) {
+            record_moves_open_span(r, r->screen, now);
+            backmux_screen_set_hooks(r->screen, &hooks, r);
+        }
         return 0;
+    }
+    if (r->pty) {
+        backmux_screen_set_hooks(r->screen, NULL, NULL);
+        /* An update still held ends with the span. The screen has left it
+         * already, so there is no screen of the span to record. */
+        r->moves_held_until_ns = 0;
+        r->moves_update_held = false;
     }
     if (th_end_span(r->w, now) != TH_OK) return -1;
     return text_start(r, now);
@@ -251,6 +258,7 @@ void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_sc
     struct backmux_recorder *r = *rp;
     if (!r) return;
     uint64_t now = record_now(r);
+    r->moves_output_ns = now;
     record_moves_settle(r, screen, now);
     if (r->text.active) return;
     if (size_state(r, screen) != 0) {
@@ -290,6 +298,7 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
         if (due < 0) record_stop(rp);
         return due < 0 ? timeout_ms : due;
     }
+    timeout_ms = record_moves_tick(r, now, timeout_ms);
     if (now >= r->settle_until_ns) return timeout_ms;
     if (th_advance_time(r->w, now) != TH_OK) {
         record_stop(rp);
