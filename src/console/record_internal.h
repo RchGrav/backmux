@@ -51,6 +51,7 @@ struct backmux_recorder {
     uint64_t moves_held_until_ns; /* nothing is recorded until the hold ends, or until this time (record_moves_hold, record_moves_clear) */
     bool moves_update_held;       /* the hold is a synchronized update: it ends when the program ends the update */
     uint64_t moves_output_ns;     /* when the program last wrote: a hold for a clear ends when it pauses */
+    bool moves_held_drawn;        /* a hold for a clear: the program has drawn since the clear */
     uint64_t base_ns;       /* the wall clock when this run's recording began */
     uint64_t steady0_ns;    /* the steady clock at that moment */
     uint64_t last_ns;       /* the last time told to libth: its time never goes back */
