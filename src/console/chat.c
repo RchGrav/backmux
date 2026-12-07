@@ -1922,6 +1922,25 @@ void chat_put_away(struct chat *c) {
     if (c->visible) hide(c);
 }
 
+size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, size_t idn, char *label, size_t ln) {
+    const struct chat_thread *t = c->current && c->current->kind == TH_CALL ? c->current : NULL;
+    if (idn) snprintf(call_id, idn, "%s", t ? t->key : "");
+    if (ln) snprintf(label, ln, "%s", t ? t->label : "");
+    if (c->in_len && cap) memcpy(text, c->input, c->in_len < cap ? c->in_len : cap);
+    return c->in_len;
+}
+
+void chat_set_draft(struct chat *c, const char *text, size_t len) {
+    if (len > CHAT_MAX_INPUT) { /* cut at a character's start */
+        len = CHAT_MAX_INPUT;
+        while (len && ((unsigned char)text[len] & 0xC0) == 0x80) len--;
+    }
+    c->in_len = c->in_cur = 0;
+    if (c->input) c->input[0] = '\0';
+    input_insert(c, text, len);
+    c->dirty = true;
+}
+
 bool chat_has_keyboard(const struct chat *c) {
     return c->visible && c->focused;
 }

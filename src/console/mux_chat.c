@@ -297,6 +297,46 @@ void mux_chat_release(struct mux *m) {
         if (m->was[i].name[0]) backmux_inbox_release(m->store, m->was[i].name);
 }
 
+/* The draft moves with chat (docs/linked-workspaces.md, section 12, rule
+ * 6): the terminal that loses chat writes its unsent message to
+ * chat/<name>.draft, "CALL_ID<TAB>LABEL" then the text, and the terminal
+ * that has chat puts it before what is typed there. */
+#define DRAFT_MAX (64 * 1024 + 256)
+
+static void give_draft(struct mux *m) {
+    char path[BACKMUX_PATH_MAX], call[BACKMUX_AT_MACHINE_MAX], label[ALIAS_MAX_LEN + ID_STR_LEN + 16];
+    size_t len = chat_draft(m->chat, NULL, 0, call, sizeof(call), label, sizeof(label));
+    char *buf = len ? malloc(DRAFT_MAX) : NULL;
+    if (!buf || chat_path(m, "draft", path, sizeof(path)) != 0) {
+        free(buf);
+        return;
+    }
+    int head = snprintf(buf, DRAFT_MAX, "%s\t%s\n", call, label);
+    size_t n = chat_draft(m->chat, buf + head, DRAFT_MAX - (size_t)head, NULL, 0, NULL, 0);
+    if (n > DRAFT_MAX - (size_t)head) n = DRAFT_MAX - (size_t)head;
+    if (mux_write_small(path, buf, (size_t)head + n)) chat_set_draft(m->chat, "", 0);
+    free(buf);
+}
+
+static void take_draft(struct mux *m) {
+    char path[BACKMUX_PATH_MAX];
+    if (chat_path(m, "draft", path, sizeof(path)) != 0 || !backmux_path_exists(path)) return;
+    char *buf = malloc(2 * DRAFT_MAX);
+    size_t n = buf ? mux_read_small(path, buf, DRAFT_MAX) : 0;
+    (void)unlink(path);
+    char *nl = n ? memchr(buf, '\n', n) : NULL, *tab = nl ? memchr(buf, '\t', (size_t)(nl - buf)) : NULL;
+    if (tab) {
+        *tab = *nl = '\0';
+        if (buf[0]) chat_open_on(m->chat, buf, tab + 1); /* the conversation it was written in */
+        size_t text = n - (size_t)(nl + 1 - buf), here = chat_draft(m->chat, NULL, 0, NULL, 0, NULL, 0);
+        memmove(buf, nl + 1, text);
+        (void)chat_draft(m->chat, buf + text, DRAFT_MAX, NULL, 0, NULL, 0); /* typed here meanwhile: after it */
+        chat_set_draft(m->chat, buf, text + (here < DRAFT_MAX ? here : DRAFT_MAX));
+        m->dirty = true;
+    }
+    free(buf);
+}
+
 void mux_chat_look(struct mux *m) {
     if (!m->me[0] || m->now < m->next_look) return;
     m->next_look = m->now + MUX_LOOK_MS;
@@ -305,10 +345,14 @@ void mux_chat_look(struct mux *m) {
     for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)
         if (m->was[i].name[0]) read_inbox(m, m->was[i].name, &m->was[i].off);
     look_history(m);
-    /* Another terminal opened chat: it moved there. */
-    if (m->chat && chat_visible(m->chat) && !chat_mine(m)) {
-        chat_put_away(m->chat);
+    /* Another terminal opened chat: it moved there, with the draft. */
+    bool drafted = m->chat && chat_draft(m->chat, NULL, 0, NULL, 0, NULL, 0) > 0;
+    if (m->chat && (chat_visible(m->chat) || drafted) && !chat_mine(m)) {
+        if (drafted) give_draft(m);
+        if (chat_visible(m->chat)) chat_put_away(m->chat);
         m->dirty = true;
+    } else if (m->chat && chat_visible(m->chat)) {
+        take_draft(m);
     }
 }
 

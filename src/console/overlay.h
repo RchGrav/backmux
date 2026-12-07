@@ -143,6 +143,12 @@ void chat_set_screen(struct chat *c, struct backmux_screen *screen, const char *
 void chat_toggle(struct chat *c);
 void chat_open_on(struct chat *c, const char *call_id, const char *label);
 void chat_put_away(struct chat *c);
+/* The unsent message, for chat moving to another terminal (section 12,
+ * rule 6 of docs/linked-workspaces.md): its length, with up to cap bytes
+ * copied to text, and the process conversation it is in (call_id and
+ * label "" for another). set replaces it. */
+size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, size_t idn, char *label, size_t ln);
+void chat_set_draft(struct chat *c, const char *text, size_t len);
 bool chat_visible(const struct chat *c);
 /* How many messages are unread, across every conversation. */
 int chat_unread(const struct chat *c);
