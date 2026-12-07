@@ -183,7 +183,7 @@ Step 3 (linking machines) is partly built:
   machine that was linked, `<store>/links/NAME.from` marks that NAME links
   it, so messages to NAME are held too; `unlinked`, sent when the link is
   removed, deletes the mark.
-- Chat (section 12, rules 2, 5, and 7): chat lists the agents of linked
+- Chat (section 12, rules 2, 5, 6, and 7): chat lists the agents of linked
   machines as `name@machine` (`src/console/link_lists.c`) and sends to them
   with `backmux msg` (`src/console/chat_send.c`). Assist names this
   machine's processes with this machine's name there. The link sends each
@@ -192,6 +192,11 @@ Step 3 (linking machines) is partly built:
   and chat merges them with its own log by time
   (`src/console/mux_chat.c`). A process there is `name@machine` in them,
   and a process here named there with this machine's name is plain.
+  Opening chat in another workspace moves the unsent draft with it: the
+  workspace that loses chat writes the draft and its conversation to
+  `<store>/chat/<name>.draft`, and the workspace that has chat puts it
+  before any text typed there (`src/console/mux_chat.c`). A draft is lost
+  when its workspace ends.
 - The Remotes tab and colors (section 11, rules 5 and 6): the Record
   Manager's fifth tab lists the remote machines, then the machines that
   link this one (`src/console/mux_manager_remotes.c`). Enter lists the
@@ -260,15 +265,13 @@ Where step 3 differs from the rules, to be settled:
   a note in its inbox. A message is held for at most an hour.
 - Chat shows another machine's history from the lines its link sent: at
   most the last 256 KiB of each log when the link starts, and lines up to
-  64 KiB. The draft does not move with chat to another workspace
-  (section 12, rule 6).
+  64 KiB.
 - A `from` line does one thing (section 15, question 8, filled in for
   now): the Record Manager's details line for the layout names the panes
   saved from another machine. It does not offer that machine's process.
   `backmux layout list` lists only this machine's layouts.
 
-Still to build in step 3: renaming a machine that links this one, and the
-draft that moves with chat.
+Still to build in step 3: renaming a machine that links this one.
 
 ## 1. Purpose
 
@@ -326,9 +329,8 @@ when they are built.
    holds one zone and loads into the zone in view; `backmux layout
    autoload` marks one to load into a zone when `backmux shell` starts as
    the machine's first workspace (`src/console/mux_layouts.c`).
-8. Opening chat in another terminal moves the chat window there. An unsent
-   draft stays with the workspace it was typed in
-   ([Interactive controls](backmux.md)). The chat window writes both sides
+8. Opening chat in another terminal moves the chat window there, with its
+   unsent draft ([Interactive controls](backmux.md)). The chat window writes both sides
    of the conversation to `chat/<name>.log` (`src/console/mux_chat.c`).
 9. The map has 9 zones of 9 windows and holds at most 96 panes
    (`MUX_ZONES`, `MUX_MAX_WINDOWS`, `MUX_MAX_PANES` in

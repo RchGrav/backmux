@@ -6353,13 +6353,13 @@ test_chat_is_the_persons() {
   BACKMUX_ID="$rid" "$BACKMUX_TEST_BIN" msg "$me" 'pong from rcv' >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'pong from rcv' --timeout 5000 >/dev/null || { echo "the reply did not reach chat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek other | grep -q 'chat ->\|pong'; then echo "chat was drawn into a program's screen" >&2; return 1; fi
-  # another terminal opens chat: it moves there, with the conversation
-  start_term term2 rcv || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k c || return 1
+  # another terminal opens chat: it moves there, with the conversation and the unsent draft
+  "$BACKMUX_TEST_BIN" send term 'draft that moves' && "$BACKMUX_TEST_BIN" wait term --match 'draft that moves' --timeout 5000 >/dev/null || { echo "the draft was not typed" >&2; return 1; }
+  start_term term2 rcv && "$BACKMUX_TEST_BIN" send term2 -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'chat -> rcv' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   out_has 'pong from rcv' "$BACKMUX_TEST_BIN" peek term2 || { echo "the conversation did not follow" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  wait_gone term 'chat ->' || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k c || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'draft that moves' --timeout 5000 >/dev/null || { echo "the draft did not move with chat" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  wait_gone term 'chat ->' && "$BACKMUX_TEST_BIN" send term2 -k C-Space -k c || return 1
   wait_gone term2 'chat ->' || return 1
   "$BACKMUX_TEST_BIN" end rcv other >/dev/null 2>&1 || true
 }

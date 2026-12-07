@@ -573,9 +573,10 @@ chat, as the prefix then c and its close button do. Chat is associated with
 the person's inbox identity. See [Shell and chat](shell.md) for how a
 harness is told and for Assist.
 Opening the same chat in another terminal transfers the visible chat window
-there. Conversation entries are recorded under the store's `chat/` directory
-and replayed when the window opens. Unsent drafts and window geometry are
-local to the active compositor; they are not a saved workspace layout.
+there, with its unsent draft. Conversation entries are recorded under the
+store's `chat/` directory and replayed when the window opens. A draft is
+lost when its compositor ends. Window geometry is local to each compositor.
+Neither is saved in a layout.
 
 The compositor displays one floating selection window or chat window at a
 time. Opening the Record Manager or the pane list hides chat. Hiding chat leaves
