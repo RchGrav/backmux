@@ -1,6 +1,7 @@
 /* console/mux_keys.c - the prefix's commands, the arrows that follow the
  * prefix (select, move), the name prompt, and the pane list's keys. */
 #include "mux.h"
+#include "mux_links.h"
 #include "mux_share.h"
 #include "mux_field.h"
 
@@ -36,8 +37,9 @@ static void chat_name_done(struct mux *m) {
  * what runs in it. again: it was saved already, so this brings it up to
  * date. */
 static void save_pane(struct mux *m, struct pane *p, bool again) {
-    char err[200];
-    char *args[] = {"save", p->id, NULL};
+    char err[200], target[ID_STR_LEN + ALIAS_MAX_LEN + 2];
+    mux_links_target(p, target, sizeof(target)); /* another machine's is saved there */
+    char *args[] = {"save", target, NULL};
     if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) mux_notice(m, "not saved: %s", err[0] ? err : "backmux save failed");
     else if (again) mux_notice(m, "updated"); /* short: the name bar's blank space is all it has */
     else mux_notice(m, "saved");
@@ -67,7 +69,9 @@ static void prompt_done(struct mux *m) {
     bool changed = m->in[0] && strcmp(m->in, p->name) != 0;
     char err[200];
     if (changed) {
-        char *args[] = {"rename", p->id, m->in, NULL};
+        char target[ID_STR_LEN + ALIAS_MAX_LEN + 2];
+        mux_links_target(p, target, sizeof(target)); /* another machine's is renamed there */
+        char *args[] = {"rename", target, m->in, NULL};
         if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) {
             mux_notice(m, "not renamed: %s", err[0] ? err : "backmux rename failed");
             return;

@@ -18,8 +18,8 @@ machine. Its process record, log, and recording stay on this machine.
                  launch or link there, the link's state, and the command
   rm <name>      remove the machine; processes started there are not ended,
                  and a link to it ends
-  link <name>    list the machine's running terminals in the Record Manager
-                 here; backmux of this version must be installed there
+  link <name>    list the machine's processes in the Record Manager here;
+                 backmux of this version must be installed there
   unlink <name>  end the link
 
 A name uses letters, digits, '-' and '_'. Up to 16 machines are kept in
@@ -73,12 +73,17 @@ backmux start reconnects to it, or starts it again if it has ended.
 backmux restart ends it there first, then starts it again.
 
 LINKED MACHINES
-After backmux remote link <name>, the Record Manager's Running tab lists the
-machine's running terminals, with the machine's name in the State column.
-Enter attaches one in the active pane's place. The process keeps running on
-its machine, and its pane there closes. Attaching it there again moves it
-back, and the pane here closes. On that machine, the Record Manager shows
-the name of the machine that holds the process.
+After backmux remote link <name>, the Record Manager lists the machine's
+processes in its Running, Ended, and Saved tabs as name@machine, with the
+machine's name in the State column. The machine's color is beside its
+name, there and on the name bar. A filter of @<name> shows only that
+machine's processes.
+
+Enter on a running terminal attaches it in the active pane's place. The
+process keeps running on its machine, and its pane there closes. Attaching
+it there again moves it back, and the pane here closes. On that machine,
+the Record Manager shows the name of the machine that holds the process.
+Rename, save, and end on the pane's name bar act on that machine.
 
 The link runs in the background while the machine is linked, and connects
 again after the connection is lost. A workspace starts it when it is not
@@ -88,6 +93,15 @@ both.
 
 Edit, relaunch, and remove another machine's processes on that machine. A
 layout saved here does not keep them.
+
+TARGETS ON A MACHINE
+A target <name>@<machine> runs the command on that machine:
+backmux peek build@pi runs backmux peek build there, over the machine's
+command, and returns its output and exit code. backmux must be installed
+there; the machine need not be linked. This works for attach, delete, end,
+exec, info, inspect, kill, logs, peek, ports, recall, rename, resize,
+restart, save, send, set, start, stats, stop, tail, top, unset, and wait.
+The target is the first word after the command's options.
 
 To start a shell on a machine named pi, run
 backmux remote add pi -- ssh pi@192.0.2.10 and then backmux -dt --host pi.

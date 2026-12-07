@@ -16,9 +16,9 @@
  * The link is a process of its own (backmux remote _link NAME), not part of
  * a workspace, because it belongs to the machine (section 9, rule 5). It
  * runs the machine's command with backmux remote serve --link HOST there,
- * which sends that machine's running terminals whenever they change:
+ * which sends that machine's process records whenever they change:
  *   list
- *   p ID NAME COMMAND
+ *   p ID KIND SAVED NAME COMMAND
  *   end
  * The link keeps them in <store>/links/NAME.list ("pid PID" of the link,
  * then the "p" lines), which the Record Manager reads (console/mux_links.c).
@@ -34,11 +34,7 @@
 #define LINK_RETRY_MS 5000
 #define LIST_MAX (256 * 1024)
 
-/* Finds backmux on the machine as the probe does (remote_probe.c). */
-#define FIND_BACKMUX                                                                                                   \
-    "b=$(command -v backmux 2>/dev/null); "                                                                            \
-    "if [ -z \"$b\" ] && [ -x \"$HOME/.local/bin/backmux\" ]; then b=\"$HOME/.local/bin/backmux\"; fi; "             \
-    "if [ -z \"$b\" ]; then echo 'backmux is not installed there' >&2; exit 127; fi; "
+#define FIND_BACKMUX REMOTE_FIND_BACKMUX
 
 static volatile sig_atomic_t stopping;
 static void on_stop(int sig) {
@@ -72,25 +68,29 @@ void linked_host(char *out, size_t n) {
     if (!backmux_valid_alias(out)) snprintf(out, n, "host");
 }
 
-/* ---- this machine's running terminals, as the list sends them ------------- */
+/* ---- this machine's process records, as the list sends them -------------- */
 
 struct listing {
     char *text;
     size_t len;
 };
 
-static int add_running(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
+/* "p ID KIND SAVED NAME COMMAND": KIND is tty (a running terminal, which
+ * can be attached), run (running, with no terminal), or ended; SAVED is 1
+ * for a saved process. */
+static int add_record(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
     (void)path;
     struct listing *l = ctx;
-    if (!r || !r->recipe.mode_tty || !r->has_console || r->has_exit_code || r->has_ended_at ||
-        (r->has_state && strcmp(r->state, "running") != 0) || !backmux_console_record_alive(r))
-        return 0;
+    if (!r) return 0;
+    bool running = !r->has_exit_code && !r->has_ended_at && (!r->has_state || !strcmp(r->state, "running")) &&
+                   backmux_console_record_alive(r);
+    const char *kind = !running ? "ended" : r->recipe.mode_tty && r->has_console ? "tty" : "run";
     char command[256];
     snprintf(command, sizeof(command), "%.*s", (int)sizeof(command) - 1, r->cmdline);
     for (char *c = command; *c; c++)
         if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
-    int w = snprintf(l->text + l->len, LIST_MAX - l->len, "p %s %s %s\n", id, r->has_name && r->name[0] ? r->name : "-",
-                     command);
+    int w = snprintf(l->text + l->len, LIST_MAX - l->len, "p %s %s %d %s %s\n", id, kind, r->saved ? 1 : 0,
+                     r->has_name && r->name[0] ? r->name : "-", command);
     if (w > 0 && (size_t)w < LIST_MAX - l->len) l->len += (size_t)w;
     return 0;
 }
@@ -99,7 +99,7 @@ static int add_running(const char *id, const char *path, struct backmux_run_reco
 static size_t running_list(const struct backmux_store *store, char *text) {
     struct listing l = {text, 0};
     l.len = (size_t)snprintf(text, LIST_MAX, "list\n");
-    (void)backmux_for_each_record(store->record_dir, add_running, &l);
+    (void)backmux_for_each_record(store->record_dir, add_record, &l);
     if (l.len + 5 < LIST_MAX) l.len += (size_t)snprintf(text + l.len, LIST_MAX - l.len, "end\n");
     return l.len;
 }

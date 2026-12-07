@@ -1,7 +1,7 @@
 /* console/mux_links.c - the processes of linked machines in the workspace
  * (docs/linked-workspaces.md, section 8). The link (runtime/linked_machines.c)
- * keeps each linked machine's running terminals in <store>/links/NAME.list;
- * the Record Manager lists them, and Enter attaches one here. Its pane's
+ * keeps each linked machine's process records in <store>/links/NAME.list;
+ * the Record Manager lists them, and Enter attaches a running terminal here. Its pane's
  * console is backmux remote _console NAME ID: the machine's command, with
  * backmux remote serve --console ID there, which connects to the process's
  * broker. The broker serves one client, so attaching here takes the
@@ -19,8 +19,8 @@ static const char *home_of(void) {
     return backmux_console_home() ? backmux_console_home() : getenv("HOME");
 }
 
-/* Each "p ID NAME COMMAND" line of one machine's list, after its "pid PID"
- * line. fn returns true to stop. */
+/* Each "p ID KIND SAVED NAME COMMAND" line of one machine's list, after its
+ * "pid PID" line. fn returns true to stop. */
 static bool each_listed(const char *path, const char *machine, bool (*fn)(const struct mux_link_row *, void *), void *ctx) {
     char *text = NULL;
     if (backmux_read_owned_file_no_symlink(path, &text) != 0) return false;
@@ -32,8 +32,12 @@ static bool each_listed(const char *path, const char *machine, bool (*fn)(const 
     bool stop = false;
     for (char *line = strtok(text, "\n"); line && !stop; line = strtok(NULL, "\n")) {
         struct mux_link_row row = {0};
-        int used = 0;
-        if (sscanf(line, "p %12s %64s %n", row.id, row.name, &used) < 2 || !backmux_valid_id(row.id)) continue;
+        char kind[8];
+        int used = 0, saved = 0;
+        if (sscanf(line, "p %12s %7s %d %64s %n", row.id, kind, &saved, row.name, &used) < 4 || !backmux_valid_id(row.id))
+            continue;
+        row.kind = !strcmp(kind, "tty") ? PK_TTY : !strcmp(kind, "run") ? PK_SCROLL : PK_ENDED;
+        row.saved = saved == 1;
         if (!strcmp(row.name, "-")) row.name[0] = '\0';
         snprintf(row.machine, sizeof(row.machine), "%s", machine);
         snprintf(row.command, sizeof(row.command), "%s", used > 0 ? line + used : "");
@@ -94,7 +98,7 @@ struct wanted {
 
 static bool match(const struct mux_link_row *row, void *ctx) {
     struct wanted *w = ctx;
-    if (strcmp(row->id, w->id) != 0) return false;
+    if (strcmp(row->id, w->id) != 0 || row->kind != PK_TTY) return false;
     w->found = *row, w->got = true;
     return true;
 }
@@ -167,7 +171,12 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
         return NULL;
     }
     snprintf(p->machine, sizeof(p->machine), "%s", machine);
-    snprintf(p->program, sizeof(p->program), "on %s", machine); /* the name bar says where it runs */
+    struct wanted w = {.id = id}; /* the name bar shows its program, from the command its machine listed */
+    each_row(m, match, &w);
+    size_t first = strcspn(w.found.command, " ");
+    w.found.command[first] = '\0';
+    const char *base = strrchr(w.found.command, '/');
+    snprintf(p->program, sizeof(p->program), "%.*s", (int)sizeof(p->program) - 1, base ? base + 1 : w.found.command);
     return p;
 }
 
@@ -185,6 +194,32 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
         return false;
     }
     return true;
+}
+
+/* Backgrounds that white text reads on, apart from the bar's and the name
+ * bar's own colors. */
+static const int palette[] = {25, 130, 91, 30, 124, 64, 133, 94};
+
+struct comp_style mux_links_style(const char *machine) {
+    static struct backmux_remote known[BACKMUX_REMOTE_MAX];
+    static int count;
+    static int64_t read_at;
+    int64_t now = mux_mono_ms();
+    if (!read_at || now - read_at > 2000) { /* read again at most every 2 s: it is asked at each draw */
+        const char *home = home_of();
+        count = home ? backmux_remotes_read(home, known, BACKMUX_REMOTE_MAX) : 0;
+        if (count < 0) count = 0;
+        read_at = now;
+    }
+    int color = 0;
+    for (int i = 0; i < count; i++)
+        if (!strcmp(known[i].name, machine)) color = known[i].color;
+    return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[color % (int)(sizeof(palette) / sizeof(palette[0]))]};
+}
+
+void mux_links_label(const char *name, const char *machine, char *out, size_t n) {
+    if (machine && machine[0]) snprintf(out, n, "%s@%s", name, machine);
+    else snprintf(out, n, "%s", name);
 }
 
 void mux_links_start(const struct mux *m) {

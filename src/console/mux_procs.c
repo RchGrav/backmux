@@ -179,7 +179,7 @@ struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_nam
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe) {
     char err[200], out[ID_STR_LEN + 8];
     char *args[] = {tty ? "-dt" : pipe ? "-di" : "-d", (char *)id, NULL};
-    char *from_pane[] = {"manager", "relaunch", (char *)id, m->active ? m->active->id : NULL, NULL};
+    char *from_pane[] = {"manager", "relaunch", (char *)id, (char *)mux_links_local_id(m->active), NULL};
     struct backmux_run_record record;
     char path[BACKMUX_PATH_MAX];
     bool dynamic = false;

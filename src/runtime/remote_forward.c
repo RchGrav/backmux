@@ -1,0 +1,110 @@
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/store.h"
+#include "backmux/remote.h"
+#include "remote_internal.h"
+
+/* runtime/remote_forward.c - a command whose target is NAME@MACHINE runs on
+ * that machine (docs/linked-workspaces.md, section 11, rule 2): backmux VERB
+ * with NAME there, over the machine's command, as ssh HOST backmux VERB
+ * NAME would. This process becomes that command, so standard input, output
+ * and error pass through, and its exit status is the command's. It needs
+ * backmux installed there. */
+
+/* The commands that take a target. A terminal: ssh gets -t, so the command
+ * there has one. */
+static const struct {
+    const char *verb;
+    bool terminal;
+} verbs[] = {
+    {"attach", true},  {"top", true},     {"exec", false},  {"end", false},     {"stop", false},  {"kill", false},
+    {"start", false},  {"restart", false}, {"recall", false}, {"info", false},  {"inspect", false}, {"logs", false},
+    {"tail", false},   {"peek", false},   {"send", false},  {"wait", false},    {"ports", false}, {"stats", false},
+    {"resize", false}, {"rename", false}, {"save", false},  {"set", false},     {"unset", false}, {"delete", false},
+};
+
+/* Options of verb that take the next word as their value, before a target. */
+static bool takes_value(const char *verb, const char *flag) {
+    static const struct {
+        const char *verb, *flag;
+    } with_value[] = {
+        {"inspect", "-f"}, {"inspect", "--format"}, {"logs", "-n"},       {"logs", "--tail"},   {"logs", "--since"},
+        {"exec", "-e"},    {"exec", "--env"},       {"exec", "-w"},       {"exec", "--workdir"}, {"exec", "-u"},
+        {"exec", "--user"}, {"attach", "--detach-keys"}, {"send", "--text"}, {"send", "-k"},     {"send", "--key"},
+        {"wait", "--match"}, {"wait", "--timeout"},
+    };
+    for (size_t i = 0; i < sizeof(with_value) / sizeof(with_value[0]); i++)
+        if (!strcmp(verb, with_value[i].verb) && !strcmp(flag, with_value[i].flag)) return true;
+    return false;
+}
+
+/* The target: the first word that is not an option or an option's value. */
+static int target_at(const char *verb, int argc, char **argv) {
+    for (int i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "--")) return i + 1 < argc ? i + 1 : -1;
+        if (argv[i][0] != '-') return i;
+        if (!strchr(argv[i], '=') && takes_value(verb, argv[i])) i++;
+    }
+    return -1;
+}
+
+bool backmux_remote_forward(const char *verb, int argc, char **argv, int *rc) {
+    bool terminal = false, known = false;
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]) && !known; i++)
+        if (!strcmp(verb, verbs[i].verb)) known = true, terminal = verbs[i].terminal;
+    int t = known ? target_at(verb, argc, argv) : -1;
+    const char *at = t >= 0 ? strchr(argv[t], '@') : NULL;
+    if (!at) return false;
+    char name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
+    if ((size_t)(at - argv[t]) >= sizeof(name)) return false;
+    snprintf(name, sizeof(name), "%.*s", (int)(at - argv[t]), argv[t]);
+    snprintf(machine, sizeof(machine), "%s", at + 1);
+    struct backmux_remote m;
+    const char *home = getenv("HOME");
+    if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home ||
+        backmux_remote_find(home, machine, &m) != 0)
+        return false;
+    /* backmux VERB ARGS..., NAME in place of NAME@MACHINE, as sh reads it there */
+    char script[16384];
+    size_t used = 0;
+    int n = snprintf(script, sizeof(script), REMOTE_FIND_BACKMUX "exec \"$b\" %s", verb);
+    if (n < 0 || (size_t)n >= sizeof(script)) return false;
+    used = (size_t)n;
+    for (int i = 0; i < argc; i++) {
+        if (used + 2 >= sizeof(script)) goto too_long;
+        script[used++] = ' ';
+        if (remote_put_quoted(script, sizeof(script), &used, i == t ? name : argv[i]) != 0) goto too_long;
+    }
+    char **words = NULL;
+    int nw = 0;
+    if (backmux_split_words(m.command, &words, &nw) != 0 || nw == 0) {
+        fprintf(stderr, "backmux: error: cannot read the command of %s\n", machine);
+        *rc = 1;
+        return true;
+    }
+    char **exec_argv = calloc((size_t)nw + 3, sizeof(*exec_argv));
+    if (!exec_argv) {
+        *rc = 1;
+        return true;
+    }
+    int k = 0;
+    bool tty_added = !terminal || !isatty(STDIN_FILENO);
+    for (int i = 0; i < nw; i++) {
+        exec_argv[k++] = words[i];
+        const char *base = strrchr(words[i], '/');
+        if (!tty_added && !strcmp(base ? base + 1 : words[i], "ssh")) exec_argv[k++] = "-t", tty_added = true;
+    }
+    exec_argv[k++] = script;
+    fflush(NULL);
+    execvp(exec_argv[0], exec_argv);
+    fprintf(stderr, "backmux: error: cannot run %s: %s\n", exec_argv[0], strerror(errno));
+    free(exec_argv);
+    backmux_free_argv_alloc(words, nw);
+    *rc = 127;
+    return true;
+too_long:
+    fprintf(stderr, "backmux: error: the command for %s is too long\n", machine);
+    *rc = BACKMUX_EXIT_USAGE;
+    return true;
+}

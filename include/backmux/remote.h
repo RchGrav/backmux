@@ -24,6 +24,11 @@
 
 struct backmux_store;
 /* backmux remote add/ls/rm/relay/serve --protocol (remote_cmd.c). */
+/* A command whose target is NAME@MACHINE, MACHINE one of the remote
+ * machines (docs/linked-workspaces.md, section 11, rule 2): it runs there,
+ * as backmux VERB with NAME, and true with its exit status in *rc. False
+ * when the target names no machine, and nothing ran. */
+bool backmux_remote_forward(const char *verb, int argc, char **argv, int *rc);
 int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc,
                               char **argv);
 

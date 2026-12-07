@@ -5,16 +5,18 @@
 
 #define MUX_LINK_COMMAND_MAX 256
 
-/* A running terminal on a linked machine, as its link lists it. */
+/* A process record of a linked machine, as its link lists it. */
 struct mux_link_row {
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
     char command[MUX_LINK_COMMAND_MAX];
+    int kind; /* PK_TTY (a running terminal), PK_SCROLL (running, no terminal), PK_ENDED */
+    bool saved;
 };
-/* The running terminals of the machines this one links, from
+/* The process records of the machines this one links, from
  * <store>/links/NAME.list: the rows into *out (free it), and their count. */
 size_t mux_links_rows(const struct mux *m, struct mux_link_row **out);
-/* The linked machine whose list holds id: its name, and the process's
- * name. False when no list holds it. */
+/* The linked machine whose list holds id as a running terminal: its name,
+ * and the process's name. False when no list holds it. */
 bool mux_links_find(const struct mux *m, const char *id, char *machine, size_t mn, char *name, size_t nn);
 /* A pane for process id on machine. Its console runs through backmux remote
  * _console: the machine's command, with backmux remote serve --console
@@ -24,6 +26,24 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
  * the active pane's place, or its pane comes there when it has one. False
  * with a notice. */
 bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name);
+/* The style of a machine's name (section 11, rule 6): white on the
+ * machine's color, which its place in the list of remote machines picks. */
+struct comp_style mux_links_style(const char *machine);
+/* "name@machine" for a linked machine's process, else name. */
+void mux_links_label(const char *name, const char *machine, char *out, size_t n);
+/* The pane's process ID when its record is on this machine; NULL for no
+ * pane or a linked machine's process. Why: a command run here (manager
+ * launch beside the active pane) finds no record for another machine's. */
+static inline const char *mux_links_local_id(const struct pane *p) {
+    return p && !p->machine[0] ? p->id : NULL;
+}
+/* The pane's process as a command's target: its ID, or ID@machine for a
+ * linked machine's process, so the command runs on that machine
+ * (runtime/remote_forward.c). */
+static inline void mux_links_target(const struct pane *p, char *out, size_t n) {
+    if (p->machine[0]) snprintf(out, n, "%s@%s", p->id, p->machine);
+    else snprintf(out, n, "%s", p->id);
+}
 /* Starts the link to each linked machine. A link holds a lock: one that
  * runs already is not started twice. */
 void mux_links_start(const struct mux *m);

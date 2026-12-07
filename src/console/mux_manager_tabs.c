@@ -18,7 +18,7 @@ bool mux_manager_in_tab(int tab, int kind, const struct backmux_session_item *it
     switch (tab) {
     case TAB_RUNNING: return kind == PK_TTY || kind == PK_SCROLL;
     case TAB_ENDED: return kind == PK_ENDED || kind == -1;
-    case TAB_SAVED: return kind != MUX_MANAGER_LAYOUT && item->has_record && item->saved;
+    case TAB_SAVED: return kind != MUX_MANAGER_LAYOUT && (item->has_record || item->machine[0]) && item->saved;
     case TAB_LAYOUTS: return kind == MUX_MANAGER_LAYOUT;
     default: return false;
     }

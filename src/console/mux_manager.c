@@ -57,12 +57,15 @@ static int by_kind(const void *a, const void *b) {
     return (x->order > y->order) - (x->order < y->order);
 }
 
-/* Whether the filter shows a row: its name holds the filter's text, in any
- * case. A row with no name is matched by its short ID. */
+/* Whether the filter shows a row: its name, with @machine for a linked
+ * machine's, holds the filter's text, in any case. A row with no name is
+ * matched by its short ID. */
 static bool shown(const struct mux_manager *manager, const struct backmux_session_item *item) {
     if (!manager->filter[0]) return true;
-    char display[ID_DISPLAY_HEX_LEN + 1];
+    char display[ID_DISPLAY_HEX_LEN + 1], whole[2 * ALIAS_MAX_LEN + 2];
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
+    mux_links_label(name, item->machine, whole, sizeof(whole)); /* "@pi" shows the Pi's (section 11, rule 4) */
+    name = whole;
     size_t n = strlen(manager->filter);
     for (const char *at = name; *at; at++) {
         size_t i = 0;
@@ -116,7 +119,7 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
         snprintf(manager->status, sizeof(manager->status), "Could not read the process records.");
         return;
     }
-    struct mux_link_row *linked = NULL; /* running terminals of linked machines, with the running ones here */
+    struct mux_link_row *linked = NULL; /* linked machines' records, each with the same kind here */
     size_t nlinked = m->panel ? 0 : mux_links_rows(m, &linked);
     struct backmux_session_item *grown = nlinked ? realloc(items, (count + nlinked) * sizeof(*items)) : items;
     if (grown) items = grown;
@@ -136,7 +139,8 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     }
     for (size_t j = 0; j < nlinked; j++, count++) {
         struct listed *l = &list[count];
-        *l = (struct listed){.kind = PK_TTY, .order = count};
+        *l = (struct listed){.kind = linked[j].kind, .order = count};
+        l->item.saved = linked[j].saved;
         snprintf(l->item.id, sizeof(l->item.id), "%s", linked[j].id);
         snprintf(l->item.name, sizeof(l->item.name), "%s", linked[j].name);
         snprintf(l->item.machine, sizeof(l->item.machine), "%s", linked[j].machine);
@@ -276,6 +280,7 @@ bool mux_manager_enter_opens(const struct mux *m) {
     const struct mux_manager *manager = m->manager;
     if (m->panel || !manager->count) return false;
     int kind = manager->kinds[manager->selected];
+    if (manager->items[manager->selected].machine[0]) return kind == PK_TTY; /* only attach reaches another machine */
     return kind == PK_TTY || kind == PK_SCROLL || kind == PK_ENDED || kind == MUX_MANAGER_LAYOUT;
 }
 
@@ -334,7 +339,7 @@ static bool launch_one(struct mux *m, const char *id, bool *paned, bool *copy) {
     char cwd[BACKMUX_PATH_MAX], started[ID_STR_LEN + 8];
     *paned = *copy = false;
     mux_active_cwd(m, cwd, sizeof(cwd));
-    char *args[] = {"manager", "launch", (char *)id, m->active ? m->active->id : NULL, NULL};
+    char *args[] = {"manager", "launch", (char *)id, (char *)mux_links_local_id(m->active), NULL};
     if (!mux_manager_run(m, cwd[0] ? cwd : NULL, args, started, sizeof(started))) return false;
     const char *now = backmux_valid_id(started) ? started : id;
     *copy = strcmp(now, id) != 0;
@@ -368,7 +373,9 @@ static void enter_tagged(struct mux *m) {
     int *kinds = calloc(manager->count, sizeof(*kinds));
     for (size_t i = 0; ids && kinds && i < manager->count; i++) {
         int kind = manager->kinds[i];
-        if (kind < 0 || !mux_manager_tagged(manager, manager->items[i].id) || (m->panel && kind != PK_ENDED)) continue;
+        if (kind < 0 || !mux_manager_tagged(manager, manager->items[i].id) || (m->panel && kind != PK_ENDED) ||
+            (manager->items[i].machine[0] && kind != PK_TTY)) /* another machine's: only a terminal is attached */
+            continue;
         memcpy(ids[n], manager->items[i].id, ID_STR_LEN);
         kinds[n++] = kind;
     }
@@ -400,6 +407,9 @@ void mux_manager_enter(struct mux *m) {
     const struct backmux_session_item *item = &manager->items[manager->selected];
     int kind = manager->kinds[manager->selected];
     if (mux_manager_tagged(manager, item->id) && mux_manager_tag_count(manager) > 1) enter_tagged(m);
+    else if (item->machine[0] && kind != PK_TTY) /* launched and played on that machine (section 8, rule 7) */
+        snprintf(manager->status, sizeof(manager->status), kind == PK_ENDED ? "It ended on %s: launch it there." :
+                 "It runs on %s with no terminal: backmux logs %s@%s shows its output.", item->machine, item->name, item->machine);
     else if (!mux_manager_enter_opens(m)) mux_manager_play(m);
     else if (kind == PK_ENDED) mux_manager_launch(m);
     else if (open_running(m, item->id, kind)) close_for_pane(m);
