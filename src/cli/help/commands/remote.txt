@@ -103,12 +103,19 @@ there.
 Edit, relaunch, and remove another machine's processes on that machine. A
 layout saved here does not keep them.
 
+Chat lists the agents of linked machines as name@machine, and shows what
+was written in chat on those machines, merged by time. backmux msg
+<name>@<machine> names its sender there as <sender>@<machine>, with the
+name that machine has for this one, so a reply finds the sender. While a
+linked machine cannot be reached, messages to it are held here and sent
+in order when the link is up again, for up to an hour.
+
 TARGETS ON A MACHINE
 A target <name>@<machine> runs the command on that machine:
 backmux peek build@pi runs backmux peek build there, over the machine's
 command, and returns its output and exit code. backmux must be installed
 there; the machine need not be linked. This works for attach, delete, end,
-exec, info, inspect, kill, logs, peek, ports, recall, rename, resize,
+exec, info, inspect, kill, logs, msg, peek, ports, recall, rename, resize,
 restart, save, send, set, start, stats, stop, tail, top, unset, and wait.
 The target is the first word after the command's options.
 

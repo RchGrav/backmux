@@ -250,6 +250,7 @@ struct mux {
     struct bus *bus; /* the machine's bus (bus.h); NULL without one */
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
     bool chat_loaded; /* the conversation log is replayed into it */
+    struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
     off_t inbox_off;
     struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */
     int64_t next_look;

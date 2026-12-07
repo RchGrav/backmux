@@ -28,6 +28,14 @@ RECEIVED-MESSAGE HISTORY
                    ID. Supply the target, or omit it inside the recipient
                    process. Use inbox to read an outside sender's messages.
 
+OTHER MACHINES
+<target> may be <name>@<machine>, a process on a remote machine or on a
+machine that links this one; see backmux help remote. There, the header
+names the sender as <sender>@<machine>, with that machine's name for this
+one. --stdin text is read on this machine. When a linked machine cannot be
+reached, the message is held on this machine and sent when the link is up
+again, for up to an hour; later messages to that machine wait behind it.
+
 SENDER AND DELIVERY
 Inside a managed process, BACKMUX_ID or BACKMUX_NAME identifies the sender.
 Outside managed processes, the first send creates an inbox and prints its

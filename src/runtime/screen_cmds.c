@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
+#include "backmux/remote.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
@@ -1082,7 +1083,11 @@ static int msg_action_impl(const struct backmux_invocation *inv,
     /* A sender outside any process answers to a name of its own, and replies to
      * it wait in an inbox (runtime/inbox.c): the receiver sees an ordinary
      * header either way. */
-    const char *self_id = getenv("BACKMUX_ID"), *self_name = getenv("BACKMUX_NAME");
+    /* From a process on another machine (runtime/linked_msgs.c): name@machine. */
+    char linked_from[BACKMUX_AT_MACHINE_MAX] = "";
+    bool linked = backmux_linked_sender(user_store, linked_from, sizeof(linked_from));
+    const char *self_id = linked ? NULL : getenv("BACKMUX_ID");
+    const char *self_name = linked ? linked_from : getenv("BACKMUX_NAME");
     bool outside = !(self_id && *self_id) && !(self_name && *self_name);
     char opname[ALIAS_MAX_LEN + 1] = "";
     bool made = false;
@@ -1138,8 +1143,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         int bad = rb_str(&req, num);
         /* The exact id names one process; the receiver shows its name. An
          * operator sends its inbox name, marked op=1. */
-        const char *from = getenv("BACKMUX_ID");
-        if (!from || !*from) from = getenv("BACKMUX_NAME");
+        const char *from = self_id && *self_id ? self_id : self_name;
         if (from && *from) bad |= rb_str(&req, " from=") | rb_hex(&req, from, strlen(from));
         else if (opname[0]) bad |= rb_str(&req, " op=1 from=") | rb_hex(&req, opname, strlen(opname));
         bad |= rb_str(&req, "\n") | rb_hex(&req, text.p, text.len);

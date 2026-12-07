@@ -2,8 +2,9 @@
 /* console/mux_links.h - the processes of linked machines in the workspace
  * (mux_links.c; the link itself is runtime/linked_machines.c). */
 #include "mux.h"
+#include "link_lists.h"
 
-#define MUX_LINK_COMMAND_MAX 256
+#define MUX_LINK_COMMAND_MAX LINK_COMMAND_MAX
 
 /* A process record of a linked machine, as its link lists it. */
 struct mux_link_row {

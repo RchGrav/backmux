@@ -94,7 +94,7 @@ struct broker {
         bool submit;
         bool has_claim;
         bool operator; /* the claim is an operator's name (a sender outside any process), not a process */
-        char claim[ALIAS_MAX_LEN + ID_STR_LEN + 1]; /* the sender's process: its BACKMUX_ID */
+        char claim[2 * BACKMUX_AT_MACHINE_MAX]; /* the sender's process: its BACKMUX_ID; hex until decoded */
         int64_t start_ms;
         struct control_client *waiter; /* reply here if still the same client */
         uint64_t waiter_gen;
@@ -983,19 +983,22 @@ static void handle_msg(struct broker *b, struct control_client *c, const char *a
         if (vl > 0 && vl < sizeof(m->claim)) {
             memcpy(m->claim, v, vl);
             m->claim[vl] = '\0';
-            /* Only an id or a process name counts as a claim: anything else
-             * (spaces, newlines, control bytes) would end up in the .msgs
-             * log and the typed header, where it could forge a line. */
+            /* Only an id, a process name, or either @machine (over a link)
+             * counts as a claim: anything else (spaces, newlines, control
+             * bytes) would end up in the .msgs log and the typed header,
+             * where it could forge a line. */
             ssize_t cl = backmux_console_hex_decode(m->claim);
             m->has_claim = cl > 0 && (size_t)cl == strlen(m->claim) &&
-                           (backmux_valid_id_prefix(m->claim) || backmux_valid_alias(m->claim));
+                           (backmux_valid_id_prefix(m->claim) || backmux_valid_alias(m->claim) || backmux_valid_at_machine(m->claim));
             if (!m->has_claim) m->claim[0] = '\0';
         }
     }
     /* op=1: the sender runs outside any process and its replies go to an inbox
      * under this name (runtime/inbox.c). Only a process name's shape is taken:
-     * the header shows it and a reply addresses it. */
-    m->operator = m->has_claim && (v = backmux_console_kv_get(args, "op")) && *v == '1' && backmux_valid_alias(m->claim);
+     * the header shows it and a reply addresses it. A sender on another
+     * machine is addressed the same way, by its name@machine. */
+    m->operator = m->has_claim && (backmux_valid_at_machine(m->claim) ||
+                                   ((v = backmux_console_kv_get(args, "op")) && *v == '1' && backmux_valid_alias(m->claim)));
     m->text = malloc((size_t)blen + 1);
     if (!m->text) {
         control_replyf(c, "error out of memory\n");
@@ -1105,7 +1108,7 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
      * to know who wrote and how to answer, and a setting chosen up front to
      * get that was one more thing to know (typing raw text is backmux send). */
     if (from)
-        snprintf(header, sizeof(header), "[msg from %.100s; reply: backmux msg %.100s \"...\"] ", from, from);
+        snprintf(header, sizeof(header), "[msg from %.130s; reply: backmux msg %.130s \"...\"] ", from, from);
     else
         snprintf(header, sizeof(header), "[msg from outside backmux] ");
     size_t hl = strlen(header);
@@ -1150,12 +1153,12 @@ static void pump_msgs(struct broker *b, int64_t now) {
     if (!oldest || b->target_done) return;
     /* Name the sender at delivery: by now a just-launched sender's record
      * exists. If it still has none, give it up to 2 s before deciding. */
-    char label[ALIAS_MAX_LEN + ID_STR_LEN + 1] = "", sender_id[ID_STR_LEN] = "";
+    char label[BACKMUX_AT_MACHINE_MAX] = "", sender_id[BACKMUX_AT_MACHINE_MAX] = "";
     int found = oldest->has_claim ? resolve_sender(b, oldest->claim, label, sizeof(label), sender_id) : 0;
     if (oldest->operator) {
         /* an operator has no record to look up: its name is its address */
         found = 1;
-        snprintf(label, sizeof(label), "%s", oldest->claim);
+        snprintf(label, sizeof(label), "%.*s", (int)sizeof(label) - 1, oldest->claim);
         snprintf(sender_id, sizeof(sender_id), "%.*s", (int)sizeof(sender_id) - 1, oldest->claim);
     }
     if (found == -1 && now - oldest->start_ms < BROKER_MSG_SENDER_GRACE_MS) return;
