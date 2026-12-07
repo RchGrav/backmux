@@ -37,23 +37,24 @@ backmux manager export editor archive editor.thst to copy the recording.
 Run backmux manager in a terminal, or press Ctrl-Space r in the workspace.
 It shows a grid: a row for each process record, its command (what the
 process runs now, such as a shell's foreground workload), and columns Launch
-Recipe (saved), Logs and Recordings (kept), and Keep Running. Left and Right
-select a cell, and Space toggles it. Space on the name tags the row, and a
-toggle on a tagged row applies to every tagged row. A toggle deletes
-nothing. In the workspace, Enter attaches a running terminal as a pane and
-opens a running process without a terminal in a pane; r launches the process
-and attaches its terminal, and Enter on an ended process does the same. A
-launch starts in the active pane's current directory, unless the record's
-working setting names a directory. With multi=on, each launch starts a new
-process from the launch recipe, with a new Backmux ID and name. With multi
-off, a launch starts the process again under its own Backmux ID. A comma on
-any session opens the latest run paused. In backmux manager, Enter always
-opens the latest run. Use [ or ] to switch runs. Press x to export. Choose a
-file type with Up or Down, then press Enter. Type the filename and press
-Enter to save. Press Enter on an empty field to use the suggested name. HTML
-and MP4 use the selected run in playback or the latest run from the session
-list. HTML and MP4 show the percentage processed. Esc hides a running
-export.
+Recipe (saved), Logs and Recordings (kept), and Keep Running. The rows are
+on tabs: Running, Ended, Saved (running or ended), and in the workspace
+Layouts. Tab and Shift-Tab switch tabs. Left and Right select a cell, and
+Space toggles it. Space on the name tags the row, and a toggle on a tagged
+row applies to every tagged row. A toggle deletes nothing. In the workspace,
+Enter attaches a running terminal as a pane and opens a running process
+without a terminal in a pane; r launches the process and attaches its
+terminal, and Enter on an ended process does the same. A launch starts in
+the active pane's current directory, unless the record's working setting
+names a directory. With multi=on, each launch starts a new process from the
+launch recipe, with a new Backmux ID and name. With multi off, a launch
+starts the process again under its own Backmux ID. A comma on any session
+opens the latest run paused. In backmux manager, Enter always opens the
+latest run. Use [ or ] to switch runs. Press x to export. Choose a file type
+with Up or Down, then press Enter. Type the filename and press Enter to
+save. Press Enter on an empty field to use the suggested name. HTML and MP4
+use the selected run in playback or the latest run from the session list.
+HTML and MP4 show the percentage processed. Esc hides a running export.
 
 To set a fixed home directory, use backmux manager set <target> home=<dir>.
 Use backmux manager unset <target> home to take the home directory from

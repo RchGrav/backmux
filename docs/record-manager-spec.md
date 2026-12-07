@@ -1,8 +1,9 @@
 # The Record Manager: records, launching and cleanup
 
-**Status: built on 2026-12-03.** The grid is in
+**Status: built on 2026-12-03; tabs added on 2026-12-07.** The grid is in
 `src/console/mux_manager_grid.c`, `mux_manager_keys.c`, and
-`mux_manager_draw.c`; the edit form in `mux_manager_form.c`. Section 11 lists where the build differs from this
+`mux_manager_draw.c`; the edit form in `mux_manager_form.c`; the tabs in
+`mux_manager_tabs.c`. Section 11 lists where the build differs from this
 spec.
 The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 **(filled in)** are details the owner did not state; check those first.
@@ -20,23 +21,33 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 ```
 ╭ Record Manager ─────────────────────────────────────────────────────────────────────────────────╮
-│ Filter: _                                                                                       │
+│  Running 3   Ended 2   Saved 3   Layouts 1                                                      │
 │     Name           Command           State      Launch Recipe  Logs  Recordings  Keep Running   │
 │   ■ tawny_sapper   bash              Pane w1A        [X]        [ ]     [ ]          [ ]        │
 │ ▸ ■ codex          codex             Running         [X]        [ ]    ‹[X]›         [ ]        │
-│   □ square_surge   npm test          Ended           [ ]        [X]     [ ]           —         │
-│   □ ready_fjord                      No record        —         [X]     [X]           —         │
 │   □ web            node server.js    Running         [ ]        [ ]     [ ]          [X]        │
-│   □ test                             Layout           —          —       —            —         │
 │                                                                                                 │
 │ 2 tagged · next purge frees 116K                                                                │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ Enter Open  ←→ Column  Space Toggle  Shift-↑↓ Tag  Ctrl-A All  e Edit  Esc                      │
+│ Enter Open  ←→ Column  Space Toggle  Shift-↑↓ Tag  Ctrl-A All  e Edit  Tab Next tab  Esc        │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 1. There is one row for each process record, one for each log or recording
-   that has no process record, and one for each named layout.
+   that has no process record, and one for each named layout. The rows are
+   on four tabs, and a row shows on each tab it belongs to:
+   - **Running:** running terminals and running processes without a
+     terminal.
+   - **Ended:** ended processes, and logs and recordings that have no
+     process record.
+   - **Saved:** saved processes, running or ended. A saved process also
+     shows on Running or Ended.
+   - **Layouts:** named layouts. `backmux manager` has no Layouts tab,
+     because it lists no layouts.
+
+   The tab row at the top shows each tab with the number of its rows that
+   the filter shows, and highlights the open tab. Where the tabs do not
+   fit with their numbers, the numbers are left out.
 2. **Command** is what the row's process runs now, read again about once a
    second:
    - a running terminal: the foreground workload when a hosting shell runs
@@ -55,6 +66,9 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    `Pane w1Az3` for a pane in zone 3), `Running`,
    `Ended`, `Lost`, `No record` (only a log or recording is left), or
    `Layout`.
+   Each tab says what it holds when it has no rows, for example "No ended
+   processes, and no logs or recordings without a process record."
+
 4. A cell shows `[X]` (kept), `[ ]` (not kept), or `—` (the item does not
    exist).
 5. Rows are sorted running first, then by last run, newest first.
@@ -70,14 +84,25 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 1. Up and Down move between rows. Left and Right move between the name and
    the cell columns.
-2. On the name, Space tags or untags the row. Shift-Up and Shift-Down tag a
-   range from the last row tagged. Ctrl-A tags every row the filter shows;
-   a second Ctrl-A untags them. **(filled in: the second Ctrl-A)**
-3. On a cell, Space toggles it. When the row is tagged, the toggle applies
-   to that cell on every tagged row where the item exists. Every one is set
+2. Tab and Shift-Tab open the next and the previous tab, and wrap around. A
+   click on a tab opens it. The selected row stays selected when the new
+   tab holds it; otherwise the first row is selected.
+3. Ctrl-Space r opens the tab that holds the active pane's row, normally
+   Running. With no active pane and no rows on Running, it opens the first
+   tab with rows. **(filled in)** A counter on the bar opens the tab of its
+   kind: Running for the green and blue counters, Ended for the red one.
+   Ctrl-Space S and `n` open Layouts.
+4. On the name, Space tags or untags the row. Shift-Up and Shift-Down tag a
+   range from the last row tagged. Ctrl-A tags every row the open tab and
+   the filter show; a second Ctrl-A untags them. **(filled in: the second
+   Ctrl-A)** Enter with rows tagged acts on the tagged rows the open tab
+   shows. **(filled in)**
+5. On a cell, Space toggles it. When the row is tagged, the toggle applies
+   to that cell on every tagged row the open tab shows where the item
+   exists. Every one is set
    to the opposite of the current row's cell, so a mixed selection gets one
    result. **(filled in)**
-4. A click selects a row. Ctrl-click tags it. Shift-click is not used: most
+6. A click selects a row. Ctrl-click tags it. Shift-click is not used: most
    terminals keep Shift-click for their own text selection while a program
    reads the mouse. **(unverified in Windows Terminal)**
 
@@ -178,7 +203,8 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 1. `p` plays the latest run. `[` and `]` choose another run. **(filled in)**
 2. `x` exports, as the current export flow does.
-3. `n` saves the current workspace as a named layout, as now.
+3. `n` saves the current workspace as a named layout, as now, and opens
+   the Layouts tab.
 
 ## 9. Screen rules
 
@@ -215,8 +241,10 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    directory, then a message or what the cell under the cursor holds. The
    name column's line gives the run count, the tag count, and what the next
    purge frees.
-6. In the form, Tab and Shift-Tab also move between fields, Ctrl-U clears
+6. In the form, Tab and Shift-Tab move between fields, not tabs; Ctrl-U clears
    a field, and Space switches Multiple instances. Arguments show joined
    by spaces and are split at spaces when saved, as `backmux set NAME
    args=` splits them: an argument that holds a space does not survive an
    edit of that field. An unchanged field is not saved.
+7. The window is as tall as the fullest tab needs, so it keeps its size
+   when the tab changes.

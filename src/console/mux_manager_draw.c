@@ -1,8 +1,9 @@
-/* console/mux_manager_draw.c - the Record Manager on screen: a grid with a
- * row for each process record, each log or recording with no record, and
- * each saved layout; under it the selected row's launch command and the
- * cell under the cursor; then the keys for that cell. Also the export
- * dialog. Keys are in mux_manager_keys.c. */
+/* console/mux_manager_draw.c - the Record Manager on screen: the tabs, then
+ * a grid with a row for each process record, each log or recording with no
+ * record, and each saved layout that the open tab holds; under it the
+ * selected row's launch command and the cell under the cursor; then the
+ * keys for that cell. Also the export dialog. Keys are in
+ * mux_manager_keys.c. */
 #include "mux_manager.h"
 #include "backmux/timecode.h"
 
@@ -138,7 +139,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     int n = 0;
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
     if (!g->count) {
-        if (!m->panel) KEY("n", "New layout");
+        if (g->tab == TAB_LAYOUTS) KEY("n", "New layout");
     } else if (mux_manager_on_layout(m)) {
         KEY("Enter", "Load"), KEY("s", "Save over"), KEY("d", "Default"), KEY("n", "New layout");
     } else {
@@ -160,6 +161,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (item->recording && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
         if (item->recording || item->log) KEY("x", "Export");
     }
+    KEY("Tab", "Next tab");
     KEY("/", "Filter");
     if (g->count && !mux_manager_on_layout(m))
         KEY("\u2190\u2192", "Column"), KEY("Shift-\u2191\u2193", "Range"), KEY("Ctrl-A", "All");
@@ -211,8 +213,7 @@ static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int
         mux_put(m, y, x, width, g->status, &ST_BOX);
         return;
     }
-    if (!g->count) snprintf(text, sizeof(text), "%s", g->filter[0] ? "No row matches the filter. Esc clears it." :
-                                                    "No process records, logs, recordings, or layouts.");
+    if (!g->count) snprintf(text, sizeof(text), "%s", mux_manager_tab_empty(m));
     else if (mux_manager_on_layout(m)) mux_manager_layout_text(m, screen, sizeof(screen), text, sizeof(text));
     else mux_manager_cell_text(m, text, sizeof(text));
     mux_put(m, y, x, width, text, &ST_BOX_DIM);
@@ -289,6 +290,7 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     want->cursor_visible = false;
     g->list_rows = 0;
     g->box_w = 0;
+    for (int t = 0; t < TAB_COUNT; t++) g->tab_w[t] = 0;
     if (g->export_step && g->export_step != EXPORT_RANGE) { /* the range is chosen on the player */
         draw_export(m, want);
         return;
@@ -300,10 +302,14 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
         if (g->playback_only) { m->fl = FL_NONE; return; }
         snprintf(g->status, sizeof(g->status), "Could not read the recording.");
     }
-    /* the frame: title; headings; rows; command; status; keys */
-    int w = m->tcols > 102 ? 100 : m->tcols - 2, h = m->arows - 2, chrome = 6;
+    /* the frame: title; tabs; headings; rows; command; status; keys. As tall
+     * as the fullest tab needs, so the window keeps its size across tabs. */
+    int w = m->tcols > 102 ? 100 : m->tcols - 2, h = m->arows - 2, chrome = 7;
     if (w < 22 || h < chrome + 1) return;
-    if ((size_t)h > g->count + (size_t)chrome) h = (int)g->count + chrome + (g->count ? 0 : 1);
+    size_t most = 0;
+    for (int t = 0; t < mux_manager_tabs(m); t++)
+        if (g->tab_rows[t] > most) most = g->tab_rows[t];
+    if ((size_t)h > most + (size_t)chrome) h = (int)most + chrome + (most ? 0 : 1);
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, inner = w - 4;
     char title[ALIAS_MAX_LEN + 40], text[560];
     if (g->filter[0] || g->filtering) snprintf(title, sizeof(title), "Record Manager \u00b7 filter %s", g->filter);
@@ -311,6 +317,7 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     mux_draw_frame(m, y, x, h, w, title, NULL);
     g->box_x = x, g->box_y = y, g->box_w = w, g->box_h = h;
     struct grid grid = grid_of(g, x + 2, inner);
+    mux_manager_draw_tabs(m, y + 1, x + 2, inner);
     if (g->count) {
         int at = 0;
         char head[256];
@@ -319,11 +326,11 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
         at += snprintf(head + at, sizeof(head) - (size_t)at, "  %-*.*s", grid.state, grid.state, grid.letter ? "S" : "State");
         for (int c = COL_RECIPE; c < COL_COUNT && at < (int)sizeof(head) - 20; c++)
             if (g->col_w[c]) at += snprintf(head + at, sizeof(head) - (size_t)at, "  %s", grid.heads[c]);
-        mux_put(m, y + 1, x + 2, inner, head, &ST_HEAD);
+        mux_put(m, y + 2, x + 2, inner, head, &ST_HEAD);
         int rows = h - chrome;
         size_t first = g->selected >= (size_t)rows ? g->selected + 1 - (size_t)rows : 0;
-        g->list_x = x + 2, g->list_w = inner, g->list_top = y + 2, g->list_rows = rows, g->list_first = first;
-        for (int i = 0; i < rows && first + (size_t)i < g->count; i++) draw_row(m, &grid, y + 2 + i, x + 2, inner, first + (size_t)i);
+        g->list_x = x + 2, g->list_w = inner, g->list_top = y + 3, g->list_rows = rows, g->list_first = first;
+        for (int i = 0; i < rows && first + (size_t)i < g->count; i++) draw_row(m, &grid, y + 3 + i, x + 2, inner, first + (size_t)i);
         detail_text(m, text, sizeof(text));
         mux_put(m, y + h - 4, x + 2, inner, text, &ST_BOX_DIM);
     }
