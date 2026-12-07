@@ -54,6 +54,7 @@ is available without a network connection or separate documentation files.
 - [Store](store.md): user-local and root-managed records and logs.
 - [Remote machines](remote.md): processes started on other computers with `--host`, the shim, and its protocol.
 - [Linked workspaces](linked-workspaces.md): design, not built: one map shared by a machine's workspaces, linked machines, and the MCP and ACP adapters.
+- [Managing SSH machines](ssh-manager.md): proposed, not built: machines from `~/.ssh/config`, sign-in checks, keys, and one connection per machine.
 - [Process identity](identity.md): validation before sending signals.
 - [Implementation invariants](SPEC.md): the on-disk contract.
 - [CI parity](CI-PARITY.md): local checks and their CI counterparts.
