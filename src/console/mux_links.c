@@ -260,6 +260,20 @@ struct comp_style mux_links_style(const char *machine) {
     return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[color]};
 }
 
+void mux_links_follow(struct mux *m) {
+    static int64_t next; /* one workspace in a process */
+    if (m->now < next) return;
+    next = m->now + 1000;
+    char now[ALIAS_MAX_LEN + 1];
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        struct pane *p = m->base[i];
+        if (p && p->machine[0] && backmux_link_renamed(m->store, p->machine, now, sizeof(now))) {
+            snprintf(p->machine, sizeof(p->machine), "%s", now);
+            m->dirty = true;
+        }
+    }
+}
+
 void mux_links_label(const char *name, const char *machine, char *out, size_t n) {
     if (machine && machine[0]) snprintf(out, n, "%s@%s", name, machine);
     else snprintf(out, n, "%s", name);

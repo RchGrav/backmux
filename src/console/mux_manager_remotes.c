@@ -116,6 +116,20 @@ static void add_typed(struct mux *m) {
     backmux_free_argv_alloc(words, nw);
 }
 
+/* backmux remote rename: the machine keeps its row, under the new name. */
+static void rename_typed(struct mux *m) {
+    struct mux_manager *g = m->manager;
+    char old[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
+    snprintf(old, sizeof(old), "%s", g->rename_from);
+    snprintf(name, sizeof(name), "%.*s", ALIAS_MAX_LEN, g->input);
+    char *args[] = {"remote", "rename", old, name, NULL};
+    if (!mux_manager_run(m, NULL, args, NULL, 0)) return;
+    snprintf(g->status, sizeof(g->status), "Renamed %s to %s.", old, name);
+    mux_manager_reread(m);
+    for (size_t i = 0; i < g->count; i++)
+        if (g->kinds[i] == MUX_MANAGER_REMOTE && !strcmp(g->items[i].name, name)) g->selected = i;
+}
+
 static void next_color(struct mux *m, const char *name) {
     struct mux_manager *g = m->manager;
     struct backmux_remote r;
@@ -130,10 +144,12 @@ static void next_color(struct mux *m, const char *name) {
 
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
-    if (g->adding) { /* typing a new machine: a text field (mux_field.h) */
+    if (g->adding || g->renaming) { /* typing a new machine or name: a text field (mux_field.h) */
         if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
-            g->adding = false;
-            if (g->input[0]) add_typed(m);
+            bool adding = g->adding;
+            g->adding = g->renaming = false;
+            if (g->input[0] && adding) add_typed(m);
+            else if (g->input[0] && strcmp(g->input, g->rename_from)) rename_typed(m);
         } else {
             (void)mux_field_key(g->input, sizeof(g->input) - 1, &g->cursor, key, len, NULL);
         }
@@ -160,6 +176,13 @@ bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)
         mux_manager_refresh(m, NULL);
     } else if (key[0] == 'o') {
         next_color(m, name);
+    } else if (key[0] == 'r' && entry) {
+        snprintf(g->status, sizeof(g->status), "To rename %s, remove it (d) and add it again (n).", name);
+    } else if (key[0] == 'r') {
+        g->renaming = true;
+        snprintf(g->rename_from, sizeof(g->rename_from), "%s", name);
+        snprintf(g->input, sizeof(g->input), "%s", name), g->cursor = strlen(g->input);
+        snprintf(g->status, sizeof(g->status), "New name for %s, then Enter.", name);
     } else if (!entry && (key[0] == 'l' || key[0] == 'c' || key[0] == 'd')) {
         snprintf(g->status, sizeof(g->status), "%s links this machine: change its link there.", name);
     } else if (key[0] == 'l' || key[0] == 'c') {

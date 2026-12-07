@@ -148,6 +148,14 @@ int linked_files_exec(const struct backmux_store *store, const char *home, const
 /* The copies of NAME's recordings kept here (console/link_files.h) go:
  * backmux remote rm NAME. */
 void linked_files_forget(const struct backmux_store *store, const char *name);
+/* backmux remote rename OLD NEW, for a machine that links this one
+ * (linked_rename.c). The name is kept for its host name as the setting
+ * LINKED_NAME_KEY HOST; LINKED_RENAMED, sent to <store>/links/OLD.sock,
+ * ends the link's connection here, and the link connects again under the
+ * new name. */
+#define LINKED_NAME_KEY "linked-name."
+#define LINKED_RENAMED "renamed\n"
+int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
 /* backmux remote serve --console ID --from HOST --gen GEN [--resume]: that
  * process's console on standard input and output (linked_hold). ARGS
  * start at ID. */

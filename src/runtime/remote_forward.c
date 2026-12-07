@@ -73,6 +73,9 @@ bool backmux_remote_forward(const struct backmux_store *store, const char *verb,
     const char *home = getenv("HOME");
     if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home) return false;
     bool remote = backmux_remote_find(home, machine, &m) == 0;
+    char now[ALIAS_MAX_LEN + 1];
+    if (!remote && backmux_link_renamed(store, machine, now, sizeof(now))) /* backmux remote rename: the old name */
+        snprintf(machine, sizeof(machine), "%s", now);
     char back[BACKMUX_PATH_MAX], from[BACKMUX_PATH_MAX];
     bool linked_back = linked_path(store, machine, ".sock", back, sizeof(back)) == 0 && backmux_path_exists(back);
     if (!strcmp(verb, "msg") && (remote || linked_back ||

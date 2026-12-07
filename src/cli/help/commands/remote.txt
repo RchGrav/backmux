@@ -5,6 +5,7 @@ usage: backmux remote add <name> -- <command>...
        backmux remote link <name>
        backmux remote unlink <name>
        backmux remote color <name> [<color>]
+       backmux remote rename <name> <new-name>
 
 Configure remote machines
 
@@ -30,10 +31,15 @@ machine. Its process record, log, and recording stay on this machine.
                  print or set the machine's color: blue, orange, purple,
                  teal, red, green, pink, or brown. A machine that links
                  this one can have one too.
+  rename <name> <new-name>
+                 rename a machine that links this one. Its link connects
+                 again under the new name; the old name still reaches it.
+                 To rename a machine added here, remove it and add it
+                 again.
 
 The Record Manager's Remotes tab does the same: n adds a machine, l links
-or unlinks it, c checks it, o sets its next color, d removes it, and Enter
-lists its processes.
+or unlinks it, c checks it, o sets its next color, d removes it, r renames
+a machine that links this one, and Enter lists its processes.
 
 A name uses letters, digits, '-' and '_'. Up to 16 machines are kept in
 ~/.config/backmux/config.

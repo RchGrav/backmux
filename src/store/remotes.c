@@ -104,6 +104,30 @@ int backmux_remote_color_get(const char *home, const char *name) {
     return color[0] >= '0' && color[0] < '0' + BACKMUX_REMOTE_COLORS && !color[1] ? color[0] - '0' : -1;
 }
 
+bool backmux_link_renamed(const struct backmux_store *store, const char *name, char *out, size_t n) {
+    char now[ALIAS_MAX_LEN + 1];
+    bool moved = false;
+    snprintf(now, sizeof(now), "%s", name);
+    for (int hop = 0; hop < 4; hop++) { /* renamed again since */
+        char path[BACKMUX_PATH_MAX], text[ALIAS_MAX_LEN + 2];
+        if (!backmux_valid_alias(now) ||
+            backmux_checked_snprintf(path, sizeof(path), "%s/links/%s.renamed", store->base, now) != 0)
+            break;
+        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) break;
+        ssize_t k = read(fd, text, sizeof(text) - 1);
+        close(fd);
+        if (k <= 0) break;
+        text[k] = '\0';
+        text[strcspn(text, "\n")] = '\0';
+        if (!backmux_valid_alias(text) || !strcmp(text, name)) break;
+        snprintf(now, sizeof(now), "%.*s", ALIAS_MAX_LEN, text);
+        moved = true;
+    }
+    if (moved) snprintf(out, n, "%s", now);
+    return moved;
+}
+
 static const char *const color_names[BACKMUX_REMOTE_COLORS] = {"blue", "orange", "purple", "teal",
                                                                 "red",  "green",  "pink",   "brown"};
 

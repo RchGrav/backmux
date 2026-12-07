@@ -25,7 +25,8 @@ static const char usage[] =
     "       backmux remote check <name>\n"
     "       backmux remote link <name>\n"
     "       backmux remote unlink <name>\n"
-    "       backmux remote color <name> [<color>]\n";
+    "       backmux remote color <name> [<color>]\n"
+    "       backmux remote rename <name> <new-name>\n";
 
 #define LINK_WAIT_MS 15000
 
@@ -244,6 +245,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 2 && !strcmp(argv[0], "check")) return check_machine(home, argv[1]);
     if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color")) return color_machine(store, home, argv[1], argc == 3 ? argv[2] : NULL);
     if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
+    if (argc == 3 && !strcmp(argv[0], "rename")) return linked_rename(store, home, argv[1], argv[2]);
     if (argc == 2 && !strcmp(argv[0], "_link")) return linked_run(store, home, argv[1]);
     if (argc == 4 && !strcmp(argv[0], "_console")) return linked_console_exec(store, home, argv[1], argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[0], "_files")) return linked_files_exec(store, home, argv[1], argv[2]);

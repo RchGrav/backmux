@@ -66,6 +66,8 @@ struct mux_manager {
     bool naming; /* typing a name for a new layout (into input) */
     bool zoning; /* after a on a layout: the next key is the zone it autoloads into */
     bool adding, removing; /* typing a new machine (into input); d pressed once on a machine */
+    bool renaming;         /* typing a new name (into input) for rename_from, a machine that links this one */
+    char rename_from[ALIAS_MAX_LEN + 1];
     enum export_step export_step;
     enum export_kind export_kind;
     char input[BACKMUX_PATH_MAX];

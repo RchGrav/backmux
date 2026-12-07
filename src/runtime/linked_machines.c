@@ -290,6 +290,7 @@ static bool pass_request(const struct side *s) {
     close(c);
     if (n <= 0) return true;
     line[n] = '\0';
+    if (!strcmp(line, LINKED_RENAMED)) return false; /* backmux remote rename: the link connects again under the new name */
     if (!open_line(line, &a)) return true;
     char out[96];
     int k = put_ask(out, sizeof(out), &a);
@@ -446,15 +447,18 @@ static void stop_on_signals(void) {
 int linked_serve(const struct backmux_store *store, const char *from) {
     if (!backmux_valid_alias(from)) return BACKMUX_EXIT_USAGE;
     stop_on_signals();
-    /* Its lists are kept as FROM's, or with a number added when a remote
-     * machine here has that name or another link to this machine uses it
-     * (section 11, rule 3). */
-    char keep[ALIAS_MAX_LEN + 1], sock[ALIAS_MAX_LEN + 8];
+    /* Its lists are kept under the name chosen here for host FROM (backmux
+     * remote rename: "linked-name.FROM NAME"), else FROM, with a number
+     * added when a remote machine here has that name or another link to
+     * this machine uses it (section 11, rule 3). */
+    char keep[ALIAS_MAX_LEN + 1], sock[ALIAS_MAX_LEN + 8], key[ALIAS_MAX_LEN + 16], called[ALIAS_MAX_LEN + 2] = "";
     struct backmux_remote m;
-    const char *home = getenv("HOME");
+    const char *home = getenv("HOME"), *base = from;
+    snprintf(key, sizeof(key), LINKED_NAME_KEY "%s", from);
+    if (home && backmux_settings_get(home, key, called, sizeof(called)) == 0 && backmux_valid_alias(called)) base = called;
     for (int k = 1; k <= 9; k++) {
-        if (k == 1) snprintf(keep, sizeof(keep), "%s", from);
-        else snprintf(keep, sizeof(keep), "%.*s-%d", ALIAS_MAX_LEN - 2, from, k);
+        if (k == 1) snprintf(keep, sizeof(keep), "%s", base);
+        else snprintf(keep, sizeof(keep), "%.*s-%d", ALIAS_MAX_LEN - 2, base, k);
         snprintf(sock, sizeof(sock), "%s.sock", keep);
         if (home && backmux_remote_find(home, keep, &m) == 0) continue;
         int other = linked_socket(store, sock, false);
@@ -463,7 +467,8 @@ int linked_serve(const struct backmux_store *store, const char *from) {
     }
     int listener = linked_socket(store, sock, true); /* -1 where sockets are denied: no stream comes back */
     char from_path[BACKMUX_PATH_MAX];
-    if (linked_path(store, keep, ".from", from_path, sizeof(from_path)) == 0) remote_write_whole(from_path, "", 0);
+    if (linked_path(store, keep, ".from", from_path, sizeof(from_path)) == 0) remote_write_whole(from_path, from, strlen(from));
+    drop_file(store, keep, ".renamed"); /* the name is a linked machine's again */
     struct side s = {store, home, keep, NULL, STDIN_FILENO, STDOUT_FILENO, -1, listener, NULL, NULL, NULL};
     exchange(&s);
     if (listener >= 0) close(listener), drop_file(store, keep, ".sock");
