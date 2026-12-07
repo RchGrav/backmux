@@ -39,11 +39,14 @@ size_t mux_read_small(const char *path, char *out, size_t cap) {
     return (size_t)n;
 }
 
-static bool chat_mine(const struct mux *m) {
+/* Whether another terminal opened chat since: chat/<name>.active names it
+ * (a workspace's process ID, or "link MACHINE"). A missing file names no
+ * one, as while the chat name is renamed: the rename moves the file after
+ * the name. */
+static bool chat_elsewhere(const struct mux *m) {
     char path[BACKMUX_PATH_MAX], text[64];
-    if (chat_path(m, "active", path, sizeof(path)) != 0) return true;
-    if (!mux_read_small(path, text, sizeof(text))) return false;
-    return atoi(text) == (int)getpid();
+    if (chat_path(m, "active", path, sizeof(path)) != 0 || !mux_read_small(path, text, sizeof(text))) return false;
+    return atoi(text) != (int)getpid();
 }
 
 /* Who a name is: a process (its id, so a rename keeps the conversation) or a
@@ -352,7 +355,7 @@ void mux_chat_look(struct mux *m) {
     look_history(m);
     /* Another terminal opened chat: it moved there, with the draft. */
     bool drafted = m->chat && chat_draft(m->chat, NULL, 0, NULL, 0, NULL, 0) > 0;
-    if (m->chat && (chat_visible(m->chat) || drafted) && !chat_mine(m)) {
+    if (m->chat && (chat_visible(m->chat) || drafted) && chat_elsewhere(m)) {
         if (drafted) give_draft(m);
         if (chat_visible(m->chat)) chat_put_away(m->chat);
         m->dirty = true;
