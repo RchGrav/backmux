@@ -973,7 +973,8 @@ static int msg_received(const struct backmux_invocation *inv, const struct backm
         char id[8], from[ALIAS_MAX_LEN + ID_STR_LEN + 1];
         long long when;
         int from_call, off = 0; /* (an older backmux's verified flag: read, not shown) */
-        if (sscanf(line, "%7s %lld %d %128s %n", id, &when, &from_call, from, &off) == 4 && off > 0 &&
+        _Static_assert(sizeof(from) == 78, "the %77s width below is sizeof(from) - 1");
+        if (sscanf(line, "%7s %lld %d %77s %n", id, &when, &from_call, from, &off) == 4 && off > 0 &&
             (!want || !strcmp(id, want))) {
             /* the text, hex-decoded in place */
             char *hex = line + off;

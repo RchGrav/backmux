@@ -14,7 +14,7 @@
  * $HOME may be reached through one: the deepest part of the path that exists
  * is resolved, and what does not exist yet is created beneath it. */
 int backmux_settings_path(const char *home, char *out, size_t n) {
-    static const char *const tails[] = {"/.config/" BACKMUX_DIR_NAME "/config", "/.config/" BACKMUX_DIR_NAME, "/.config", ""};
+    static const char *const tails[] = {("/.config/" BACKMUX_DIR_NAME "/config"), ("/.config/" BACKMUX_DIR_NAME), "/.config", ""};
     char logical[BACKMUX_PATH_MAX], real[BACKMUX_PATH_MAX];
     if (!home || !*home) {
         errno = EINVAL;
