@@ -31,7 +31,7 @@ test_manager_grid_tags_and_toggles() {
   for _ in $(seq 1 50); do grid_log_kept keepa || grid_log_kept keepb || grid_log_kept keepc || break; sleep 0.1; done # the rows change one at a time
   for n in keepa keepb keepc; do
     ! grid_log_kept "$n" || { echo "the log of $n is still kept" >&2; return 1; }
-    "$BACKMUX_TEST_BIN" logs "$n" | grep -qx "$n" || { echo "a toggle removed the log of $n" >&2; return 1; }
+    out_has "^$n\$" "$BACKMUX_TEST_BIN" logs "$n" || { echo "a toggle removed the log of $n" >&2; return 1; }
   done
   "$BACKMUX_TEST_BIN" send gridterm -k Left -k Left -k C-a || return 1
   for _ in $(seq 1 50); do out_has 'tagged' "$BACKMUX_TEST_BIN" peek gridterm || break; sleep 0.1; done

@@ -114,7 +114,7 @@ test_remote_output_through_outages() {
     [ -z "$sp" ] || kill -9 "$sp" 2>/dev/null || true
   done
   for _ in $(seq 1 150); do
-    "$BACKMUX_TEST_BIN" logs flood 2>/dev/null | grep -q END-OF-SEQ && break
+    out_has END-OF-SEQ "$BACKMUX_TEST_BIN" logs flood && break
     sleep 0.2
   done
   { seq 1 100000; echo END-OF-SEQ; } >"$TEST_ROOT/want"

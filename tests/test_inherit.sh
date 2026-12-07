@@ -51,13 +51,13 @@ test_call_identity_environment() {
   out=$(env -u BACKMUX_NAME -u BACKMUX_ID -u BACKMUX_PARENT "$BACKMUX_TEST_BIN" -dw --name selfaware -- /bin/sh -c 'echo "name=$BACKMUX_NAME id=$BACKMUX_ID parent=${BACKMUX_PARENT:-none}"') || return 1
   id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
   "$BACKMUX_TEST_BIN" wait selfaware --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" logs selfaware | grep -qx "name=selfaware id=$id parent=none" || { "$BACKMUX_TEST_BIN" logs selfaware >&2; return 1; }
+  out_has "^name=selfaware id=$id parent=none\$" "$BACKMUX_TEST_BIN" logs selfaware || { "$BACKMUX_TEST_BIN" logs selfaware >&2; return 1; }
   BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT name=$BACKMUX_NAME"' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait kid --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" logs kid | grep -qx 'parent=lead name=kid' || { "$BACKMUX_TEST_BIN" logs kid >&2; return 1; }
+  out_has '^parent=lead name=kid$' "$BACKMUX_TEST_BIN" logs kid || { "$BACKMUX_TEST_BIN" logs kid >&2; return 1; }
   # From inside a process with an ID, the parent is that ID: a name can be
   # renamed or reused, the ID cannot.
   BACKMUX_ID="$id" BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid2 -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT"' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait kid2 --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" logs kid2 | grep -qx "parent=$id" || { "$BACKMUX_TEST_BIN" logs kid2 >&2; return 1; }
+  out_has "^parent=$id\$" "$BACKMUX_TEST_BIN" logs kid2 || { "$BACKMUX_TEST_BIN" logs kid2 >&2; return 1; }
 }

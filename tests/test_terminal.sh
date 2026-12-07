@@ -336,12 +336,14 @@ EOF
     { echo "wrapped URL copy mismatch: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
 
   rm -f "$out"
-  "$BACKMUX_TEST_BIN" detach --name osc-app -- sh -c ': mark-osc; sleep 0.3; printf "\033]52;c;UFJPR1JBTS1PU0M1Mg==\a\033[?1002h\033[?1006hMOUSE-TUI-CODE\n"; sleep 30' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name osc-app -- sh -c ': mark-osc; stty -echo; read -r x; printf "\033]52;c;UFJPR1JBTS1PU0M1Mg==\a\033[?1002h\033[?1006hMOUSE-TUI-CODE\n"; sleep 30' >/dev/null || return 1
   # at this size the Record Manager shows the list alone: osc-app, the newest running terminal, is first
   "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait clip-ws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send clip-ws -k Up -k Up -k Up -k Up -k Enter || return 1
   wait_gone clip-ws 'Record Manager' || return 1
+  # it writes to the clipboard once a key reaches it: a write while no one is attached is not kept
+  "$BACKMUX_TEST_BIN" send clip-ws -k Enter || return 1
   for i in $(seq 1 30); do [ -f "$out" ] && break; sleep 0.1; done
   [ "$(cat "$out" 2>/dev/null)" = "-selection clipboard:PROGRAM-OSC52" ] ||
     { echo "program OSC 52 not forwarded: $(cat "$out" 2>/dev/null)" >&2; return 1; }

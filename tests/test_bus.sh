@@ -229,20 +229,20 @@ PY
 test_bus_handover_with_three() {
   socket_console_only || return $? # the bus is a Unix socket
   local p1 p2 p3 i
-  for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || return 1; done
-  start_term term1 th1 120 30 || return 1
+  for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || { echo "th$i did not start" >&2; return 1; }; done
+  start_term term1 th1 120 30 || { echo "term1 did not attach" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
-  p1=$(wait_new_mux) || return 1
-  wait_bus_holder "$p1" || return 1
-  start_term term2 th2 120 30 || return 1
+  p1=$(wait_new_mux) || { echo "the first workspace wrote no pane list" >&2; return 1; }
+  wait_bus_holder "$p1" || { echo "the first workspace did not hold the bus: $(bus_holder)" >&2; return 1; }
+  start_term term2 th2 120 30 || { echo "term2 did not attach" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
-  p2=$(wait_new_mux "$p1") || return 1
-  start_term term3 th3 120 30 || return 1
+  p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; return 1; }
+  start_term term3 th3 120 30 || { echo "term3 did not attach" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term3 -k C-Space -k '|' || return 1
   for _ in $(seq 1 50); do p3=$(mux_pids | grep -vx -e "$p1" -e "$p2" | head -1 || true); [ -n "$p3" ] && break; sleep 0.1; done
   [ -n "$p3" ] || { echo "the third workspace wrote no pane list" >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == "11A:th1 "*" 21A:th2 "*" 31A:th3 "* ]] && break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" kill term1 >/dev/null || { echo "kill term1 failed" >&2; return 1; }
   wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
   sleep 0.5
   grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p3" || { echo "the third workspace left zone 3 at the handover: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p3")" >&2; return 1; }
