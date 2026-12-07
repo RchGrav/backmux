@@ -131,7 +131,11 @@ int main(void) {
     char id[65], dir[BACKMUX_PATH_MAX];
     struct shim_start s;
     if (!parse_hello(&f, id, sizeof(id), &s)) gone("the shim there could not read the hello");
+    /* $HOME resolved: backmux_mkdir_p_mode refuses a path through a symlink,
+     * and $HOME may be reached through one, as /tmp is on macOS. */
     const char *home = getenv("HOME");
+    char real[BACKMUX_PATH_MAX];
+    if (home && *home && realpath(home, real)) home = real;
     if (!home || !*home || backmux_checked_snprintf(dir, sizeof(dir), "%s/.cache/backmux/remote/spool/%s", home, id) != 0)
         gone("the shim there has no home folder");
     umask(077);

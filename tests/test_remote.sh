@@ -92,10 +92,15 @@ test_remote_terminal() {
   [ ! -e "$folder" ] || { echo "the folder on the machine was kept" >&2; ls -la "$folder" >&2; return 1; }
 }
 
+# Here and there, $HOME is reached through a symlink, as /tmp is on macOS:
+# the shim still makes its folder, and the machine's check is kept. (The
+# test's backmux sets HOME from BACKMUX_ACTOR_HOME.)
 test_remote_exit_status() {
-  "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" -dt --host here --name seven -- sh -c 'sleep 0.5; exit 7' >/dev/null || return 1
-  wait_status seven 'Exited (7)'
+  ln -s "$HOME" "$TEST_ROOT/home-link" || return 1
+  BACKMUX_ACTOR_HOME="$TEST_ROOT/home-link" "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
+  BACKMUX_ACTOR_HOME="$TEST_ROOT/home-link" "$BACKMUX_TEST_BIN" -dt --host here --name seven -- sh -c 'sleep 0.5; exit 7' >/dev/null || return 1
+  wait_status seven 'Exited (7)' || return 1
+  "$BACKMUX_TEST_BIN" remote ls | grep -q '^here  *Linux' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
 }
 
 # Output that runs through lost connections arrives whole, once, in order.
