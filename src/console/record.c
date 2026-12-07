@@ -263,6 +263,19 @@ struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, co
     return r;
 }
 
+/* When a screen begins: at the start of the beat `now` falls in, when the
+ * lines recorded nothing in that beat and hold no line still open; `now`
+ * otherwise. A screen begun inside a beat divides it, and players show the
+ * screen's changes of that beat in the rest of the beat only (libth SPEC
+ * A19), which is under a millisecond when the switch comes as the beat
+ * ends. Begun at the beat's start, it has the whole beat for them. */
+static uint64_t screen_start(struct backmux_recorder *r, uint64_t now) {
+    const struct text_rec *t = &r->text, *e = &r->stderr_text;
+    uint64_t beat = record_moves_beat_start(r, now);
+    if (r->lines_ns >= beat || t->line || t->len || t->utf8_left || e->line || e->len || e->utf8_left) return now;
+    return beat;
+}
+
 /* A stream control selects the representation before the next line edit
  * (libth SPEC 1.1): lines while the program writes lines of text, screens
  * once it places the cursor or takes the alternate screen. Only a screen
@@ -273,8 +286,9 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
     static const struct backmux_screen_hooks hooks = {.moverows = record_moves_rows, .cells = record_moves_cells};
     if (spatial == !r->text.active) return 0;
     if (spatial) {
-        if (text_stop(r, now, TH_ENDING_LAYOUT_BREAK) != 0 || size_state(r, r->screen) != 0) return -1;
-        if (th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK) return -1;
+        uint64_t start = screen_start(r, now);
+        if (text_stop(r, start, TH_ENDING_LAYOUT_BREAK) != 0 || size_state(r, r->screen) != 0) return -1;
+        if (th_begin_spatial_span(r->w, start, r->state, NULL) != TH_OK) return -1;
         r->settle_until_ns = now + RECORD_SETTLE_NS;
         if (r->pty) {
             record_moves_open_span(r, r->screen, now);
@@ -339,6 +353,7 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
             record_stop(rp);
             return timeout_ms;
         }
+        if (r->text.active) r->lines_ns = now;
     }
     int64_t marker_due = (int64_t)((r->next_idle_marker_ns - now) / 1000000ULL) + 1;
     if (marker_due < timeout_ms) timeout_ms = marker_due;
@@ -387,6 +402,7 @@ void backmux_recorder_commit(struct backmux_recorder **rp) {
     bool idle = r->text.active ? !r->dirty_since : now >= r->settle_until_ns;
     if (idle) {
         if (th_publish_idle_time(r->w, now) != TH_OK) record_stop(rp);
+        else if (r->text.active) r->lines_ns = now;
         return;
     }
     if (publish_recording(r, now) != 0) record_stop(rp);

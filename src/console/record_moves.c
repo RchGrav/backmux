@@ -187,6 +187,15 @@ void record_moves_open_span(struct backmux_recorder *r, const struct backmux_scr
     record_moves_sync(r, screen, at);
 }
 
+/* The start of the beat `now` falls in; `now` when that beat is the
+ * recording's first, when the screens have reached it already, or with no
+ * screens recorded. */
+uint64_t record_moves_beat_start(struct backmux_recorder *r, uint64_t now) {
+    uint64_t before = now;
+    if (!r->moves || th_rec_before_beat(r->moves, now, &before) != TH_OK || before >= now) return now;
+    return before + 1;
+}
+
 /* Ends a hold: the screen as it is now, recorded at `at`, as the cells
  * that differ from the screen before the hold. */
 static void moves_release(struct backmux_recorder *r, uint64_t at) {

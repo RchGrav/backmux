@@ -74,22 +74,23 @@ test_stacked_combining_characters() {
 # steps to one cell at once, inside one beat; the page spreads a beat's
 # changes across its time, so each step plays, one after another. A
 # recorder that copied the screen on a clock kept the last step. The
-# program places the cursor 0.2 seconds before the spinner writes: a beat
-# that the switch from lines to a screen divides plays the screen's changes
-# in the rest of the beat only, which can be under a millisecond.
+# program places the cursor and spins in one write. The lines record
+# nothing in that beat, so the screen starts at the beat's start and has the
+# whole beat for its changes: begun at the switch, it would show them in the
+# rest of the beat only, under a millisecond when the switch comes late.
 test_recording_keeps_every_spinner_step() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/spinner.html" steps
+  local page="$TEST_ROOT/spinner.html" steps spans
   "$BACKMUX_TEST_BIN" detach --size 20 3 --name spinner -- /bin/sh -c '
     sleep 0.3
-    printf "\033[1;1H"
-    sleep 0.2
-    printf "spin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
+    printf "\033[1;1Hspin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
     sleep 0.5
   ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait spinner --timeout 8000 >/dev/null 2>&1 || true
   name_ended_soon spinner || return 1
   "$BACKMUX_TEST_BIN" manager export spinner html "$page" >/dev/null || return 1
+  spans=$(python3 tests/html_screens.py "$page" spans) || return 1
+  [ "$spans" = $'lines 0.000\nscreen 0.000' ] || { echo "the spans begin into their beats at (ms): $spans" >&2; return 1; }
   steps=$(python3 tests/html_screens.py "$page" steps 0 5) || return 1
   [ "$steps" = " ⠋⠙⠹⠸⠼⠴⠦⠧" ] || { echo "the spinner's cell played '$steps'" >&2; return 1; }
 }
