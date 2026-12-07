@@ -135,6 +135,29 @@ int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *
 int backmux_settings_path(const char *home, char *out, size_t n);
 int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
 int backmux_settings_put(const char *home, const char *name, const char *value);
+/* Calls fn for each setting whose name starts with prefix, in file order,
+ * with the rest of the name and the value. Stops at fn's first nonzero
+ * return, which it returns; 0 when there is no file. */
+typedef int (*backmux_setting_fn)(const char *rest, const char *value, void *ctx);
+int backmux_settings_each(const char *home, const char *prefix, backmux_setting_fn fn, void *ctx);
+
+/* Configured remote machines (remotes.c): a "remote.NAME COMMAND" setting
+ * for each, in the order they were added. COMMAND is the command line that
+ * reaches the machine (ssh host, boat ssh ID --, ...); Backmux adds one more
+ * word to it: the shell command to run there. */
+#define BACKMUX_REMOTE_MAX 16
+struct backmux_remote {
+    char name[ALIAS_MAX_LEN + 1];
+    char command[BACKMUX_PATH_MAX]; /* as saved: words, quoted as a shell reads them */
+    int color;                      /* its place in the list: picks its color */
+};
+/* Up to BACKMUX_REMOTE_MAX machines into list; the count, or -1. */
+int backmux_remotes_read(const char *home, struct backmux_remote *list, int max);
+/* 0 with the machine, 1 when no machine has that name, -1 on error. */
+int backmux_remote_find(const char *home, const char *name, struct backmux_remote *out);
+/* Saves (argc > 0) or removes (argc 0) a machine. -1 with errno: EINVAL for a
+ * name that is not a valid process name, ENOSPC past BACKMUX_REMOTE_MAX. */
+int backmux_remote_put(const char *home, const char *name, int argc, char **argv);
 
 /* Operator inboxes (inbox.c): replies for a sender outside any process, under a
  * generated name, in <store base>/inbox/. A name and its messages expire after

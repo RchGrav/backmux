@@ -50,96 +50,7 @@ static void kill_supervisor_if_distinct(pid_t supervisor_pid, pid_t target_pid) 
     }
 }
 
-extern char **environ;
 static const char *child_home;
-
-static int env_entry_key(const char *entry, char key[256]) {
-    const char *eq = entry ? strchr(entry, '=') : NULL;
-    if (!entry || !*entry || !eq || eq == entry || (size_t)(eq - entry) >= 256) {
-        errno = EINVAL;
-        return -1;
-    }
-    memcpy(key, entry, (size_t)(eq - entry));
-    key[eq - entry] = '\0';
-    return 0;
-}
-
-static int clear_process_environment(void) {
-#if defined(__GLIBC__)
-    return clearenv() == 0 ? 0 : -1;
-#else
-    char key[256];
-    while (environ && environ[0]) {
-        if (env_entry_key(environ[0], key) != 0) return -1;
-        if (unsetenv(key) != 0) return -1;
-    }
-    return 0;
-#endif
-}
-
-/* Capture the launch relationship before fork. Apply these values after
- * recipe environment overrides. */
-static struct {
-    char id[ID_STR_LEN];
-    char name[ALIAS_MAX_LEN + 1];
-    char parent[ALIAS_MAX_LEN + 1];
-    bool set;
-    bool tty;
-} g_child_identity;
-
-static void child_identity_prepare(const char *id, const char *name, bool tty) {
-    memset(&g_child_identity, 0, sizeof(g_child_identity));
-    snprintf(g_child_identity.id, sizeof(g_child_identity.id), "%s", id ? id : "");
-    snprintf(g_child_identity.name, sizeof(g_child_identity.name), "%s", name ? name : "");
-    const char *parent = getenv("BACKMUX_ID");
-    if (!parent || !backmux_valid_id(parent)) parent = getenv("BACKMUX_NAME"); /* a launcher with no ID: its name */
-    if (parent && strlen(parent) < sizeof(g_child_identity.parent) && strcmp(parent, g_child_identity.name) != 0)
-        snprintf(g_child_identity.parent, sizeof(g_child_identity.parent), "%s", parent);
-    g_child_identity.set = g_child_identity.id[0] != '\0';
-    g_child_identity.tty = tty;
-}
-
-/* Set the PTY's terminal type before applying recipe environment overrides.
- * Multiplexer variables can make a program open panes in the parent terminal. */
-static int apply_default_term(void) {
-    if (!g_child_identity.tty) return 0;
-    static const char *const launcher_terminal[] = {
-        "TMUX", "TMUX_PANE",           /* tmux (and byobu on tmux) */
-        "STY", "WINDOW",               /* GNU screen */
-        "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
-    };
-    for (size_t i = 0; i < sizeof(launcher_terminal) / sizeof(launcher_terminal[0]); i++)
-        if (unsetenv(launcher_terminal[i]) != 0) return -1;
-    return setenv("TERM", "xterm-256color", 1);
-}
-
-static int apply_child_identity(void) {
-    if (!g_child_identity.set) return 0;
-    if (setenv("BACKMUX_ID", g_child_identity.id, 1) != 0) return -1;
-    if (g_child_identity.name[0] ? setenv("BACKMUX_NAME", g_child_identity.name, 1) != 0
-                                 : unsetenv("BACKMUX_NAME") != 0)
-        return -1;
-    if (g_child_identity.parent[0] ? setenv("BACKMUX_PARENT", g_child_identity.parent, 1) != 0
-                                   : unsetenv("BACKMUX_PARENT") != 0)
-        return -1;
-    return 0;
-}
-
-static int apply_child_env(int envc, char **env, bool clean_base) {
-    if (clean_base) {
-        if (clear_process_environment() != 0) return -1;
-        if (setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1) != 0) return -1;
-    }
-    if (child_home && setenv("HOME", child_home, 1) != 0) return -1;
-    if (apply_default_term() != 0) return -1;
-    for (int i = 0; i < envc; i++) {
-        const char *entry = env ? env[i] : NULL;
-        char key[256];
-        if (env_entry_key(entry, key) != 0) return -1;
-        if (setenv(key, strchr(entry, '=') + 1, 1) != 0) return -1;
-    }
-    return apply_child_identity();
-}
 
 /* ---- the child-side handshake and session preamble ---- */
 
@@ -176,7 +87,7 @@ static void child_session_setup(int handshake_fd,
     signal(SIGINT, SIG_DFL);
     signal(SIGQUIT, SIG_DFL);
     if (pin_privileged_cwd && enter_privileged_exec_cwd() != 0) child_fail_errno(handshake_fd);
-    if (apply_child_env(envc, env, clean_base) != 0) child_fail_errno(handshake_fd);
+    if (backmux_apply_child_env(envc, env, clean_base, child_home) != 0) child_fail_errno(handshake_fd);
     if (null_stdin) {
         int nullfd = open("/dev/null", O_RDONLY);
         if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0) child_fail_errno(handshake_fd);
@@ -189,31 +100,6 @@ static void child_session_setup(int handshake_fd,
 static void handle_restart_signal(int signo) {
     (void)signo;
     g_restart_stop = 1;
-}
-
-static bool restart_policy_is_enabled(const char *policy) {
-    return policy && *policy && strcmp(policy, "no") != 0;
-}
-
-static bool restart_status_failed(int status) {
-    if (WIFEXITED(status)) return WEXITSTATUS(status) != 0;
-    return WIFSIGNALED(status);
-}
-
-static bool restart_should_run_again(const char *policy, int status, int failures) {
-    if (!policy || !*policy || strcmp(policy, "no") == 0) return false;
-    if (strcmp(policy, "always") == 0 || strcmp(policy, "unless-stopped") == 0) return true;
-    if (!strncmp(policy, "on-failure", 10) && (policy[10] == '\0' || policy[10] == ':')) {
-        if (!restart_status_failed(status)) return false;
-        if (policy[10] == ':' && policy[11]) {
-            /* on-failure:N caps retries; an unparsable N means no cap. */
-            char *end = NULL;
-            long max_retries = strtol(policy + 11, &end, 10);
-            if (end && !*end && max_retries >= 0 && max_retries <= INT_MAX && failures > max_retries) return false;
-        }
-        return true;
-    }
-    return false;
 }
 
 static void sleep_restart_delay(int seconds) {
@@ -344,9 +230,9 @@ static void run_restart_supervisor(const struct backmux_store *store,
         }
         have_status = true;
         if (g_restart_stop) break;
-        if (restart_status_failed(status)) failures++;
+        if (backmux_restart_status_failed(status)) failures++;
         else failures = 0;
-        if (!restart_should_run_again(restart_policy, status, failures)) break;
+        if (!backmux_restart_should_run_again(restart_policy, status, failures)) break;
         if (WIFSIGNALED(status))
             fprintf(stderr, "backmux: restarting %s after signal %d\n", resolved_exec_path, WTERMSIG(status));
         else
@@ -572,6 +458,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         backmux_usage();
         return BACKMUX_EXIT_USAGE;
     }
+    if (opts->host) return backmux_start_remote(inv, store, opts);
     bool tail = opts->tail;
     bool console_mode = opts->console_mode;
     bool interactive_stdin = opts->interactive_stdin;
@@ -587,7 +474,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         backmux_usage();
         return BACKMUX_EXIT_USAGE;
     }
-    bool restart_enabled = restart_policy_is_enabled(restart_policy);
+    bool restart_enabled = backmux_restart_policy_enabled(restart_policy);
     /* -i without -t: the program runs on pipes under a broker that relays its
      * input, so the program never holds the person's terminal, Ctrl-Space ]
      * can detach, and backmux attach can reconnect. (--restart's supervisor
@@ -834,7 +721,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     }
 
     child_home = opts->inherited_home;
-    child_identity_prepare(id, run_name, console_mode);
+    backmux_child_identity_prepare(id, run_name, console_mode);
     /* Only under the fallback (Unix sockets denied, or forced) does a process
      * carry the cross-shell lock; asked once, before the fork (a TTY process's
      * broker decides by its own listener). */
@@ -1060,6 +947,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     r.recipe.has_size = console_mode && opts->size_cols > 0;
     r.recipe.size_cols = opts->size_cols;
     r.recipe.size_rows = opts->size_rows;
+    if ((r.recipe.has_host = opts->shown_host != NULL)) snprintf(r.recipe.host, sizeof(r.recipe.host), "%s", opts->shown_host);
     /* The broker is its own session's leader; a message it sends for the
      * process (a backmux shell's chat) is verified against this. */
     r.has_broker = broker_pid > 1;

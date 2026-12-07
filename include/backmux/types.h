@@ -35,6 +35,8 @@ struct backmux_recipe {
     int size_cols, size_rows;
     char env_source[BACKMUX_PATH_MAX]; /* shell code sourced when recall rebuilds a hosting shell (set NAME source=FILE) */
     bool has_env_source;
+    char host[ALIAS_MAX_LEN + 1]; /* --host: the configured remote machine it runs on (store/remotes.c) */
+    bool has_host;
     char restart_policy[64];
     int restart_delay_seconds;
     bool has_restart_policy;

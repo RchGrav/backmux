@@ -20,6 +20,11 @@ bool backmux_has_suffix(const char *s, const char *suffix);
 int backmux_write_all(int fd, const void *buf, size_t n);
 void backmux_close_stdio_to_devnull(void);
 int backmux_format_argv_human(char *dst, size_t n, int argc, char **argv);
+/* Splits a command line into words as a POSIX shell would, without
+ * expansion: the reverse of backmux_format_argv_human (core/words.c). The
+ * words are allocated (backmux_free_argv_alloc); argv ends with NULL. -1
+ * with EINVAL for an unclosed quote. */
+int backmux_split_words(const char *line, char ***argv, int *argc);
 int backmux_read_exec_handshake(int fd, int *child_errno);
 void backmux_format_rfc3339_utc_from_ns(int64_t unix_ns, char *out, size_t n);
 void backmux_format_duration_human(int64_t seconds, char *out, size_t n);

@@ -59,6 +59,7 @@ const struct backmux_record_field backmux_record_fields[] = {
     SH("console_sock", RF_ABS, console_sock, has_console),
     SH("restart", RF_NONEMPTY | RF_RECIPE, recipe.restart_policy, recipe.has_restart_policy),
     SH("env_source", RF_ABS | RF_RECIPE, recipe.env_source, recipe.has_env_source), /* the environment source (set NAME source=FILE) */
+    SH("host", RF_ALIAS | RF_RECIPE, recipe.host, recipe.has_host), /* --host: the remote machine it runs on */
     FH("restart_delay_seconds", RF_INT, RF_RECIPE, recipe.restart_delay_seconds, recipe.has_restart_delay),
     FH("invoked_by_uid", RF_UID, 0, invoked_by_uid, has_invocation),
     FH("invoked_by_gid", RF_GID, 0, invoked_by_gid, has_invocation),

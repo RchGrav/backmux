@@ -69,6 +69,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"swap", NULL, 1, 2, SPEC_STRICT, "usage: backmux swap <target>,<target>"},
     {"layout", NULL, 1, 2, SPEC_STRICT, "usage: backmux layout list | save NAME | load NAME | rm NAME | default [NAME]"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
+    {"remote", NULL, 1, -1, 0, "usage: backmux remote add NAME -- COMMAND... | ls | rm NAME"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
      "usage: backmux ps [OPTIONS]"},
     {"end", NULL, 1, -1, SPEC_PRINT | SPEC_STRICT, usage_end},

@@ -90,3 +90,14 @@ test_attach_into_the_window_on_screen() {
   [ "$(mux_viewport)" = "2 0" ] || { echo "the screen left window 2: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ewone ewtwo term "$shell" >/dev/null 2>&1 || true
 }
+
+# Attaching repaints the live screen rather than replaying bytes.
+test_attach_repaints_live_screen() {
+  "$BACKMUX_TEST_BIN" -dt --name painted -- /bin/sh -c 'printf "first\nsecond\033[1;1Hover"; sleep 30' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait painted --match over --timeout 5000 || return 1
+  ( sleep 1.5; "$BACKMUX_TEST_BIN" end painted >/dev/null 2>&1 ) &
+  "$BACKMUX_TEST_BIN" attach painted </dev/null >"$TEST_ROOT/attach.out" 2>&1 || true
+  wait
+  grep -a -q 'overt' "$TEST_ROOT/attach.out" || { od -c "$TEST_ROOT/attach.out" | head -20 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end painted >/dev/null 2>&1 || true
+}

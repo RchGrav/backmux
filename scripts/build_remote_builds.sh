@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Build the copies of backmux that a --host launch puts on a remote machine
+# (runtime/remote_builds.c): a static release build for each system and
+# processor, compressed into remote-builds/<os>-<arch>.gz. The next make
+# embeds every file there, so a backmux built after this can start processes
+# on those machines without backmux installed on them.
+#
+# usage: scripts/build_remote_builds.sh [<os>-<arch>...]
+#   linux-x86_64 linux-aarch64   (default on Linux; cross-compiled as needed)
+#   darwin-aarch64 darwin-x86_64 (on macOS only; the default is the Mac's own)
+#
+# Each build is made in a copy of this tree, so the tree's own objects stay
+# as they are, and a copy never embeds other builds.
+set -euo pipefail
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+
+host_arch=$(uname -m)
+case "$host_arch" in arm64) host_arch=aarch64 ;; amd64) host_arch=x86_64 ;; esac
+targets=("$@")
+if [[ ${#targets[@]} == 0 ]]; then
+  case "$(uname -s)" in
+    Linux) targets=(linux-x86_64 linux-aarch64) ;;
+    Darwin) targets=("darwin-$host_arch") ;;
+    *) echo "build_remote_builds.sh: no default targets for $(uname -s)" >&2; exit 2 ;;
+  esac
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p remote-builds
+
+for target in "${targets[@]}"; do
+  arch=${target#*-}
+  cc=cc
+  strip=strip
+  rust=
+  static=-static
+  case "$target" in
+    linux-x86_64 | linux-aarch64)
+      [[ $(uname -s) == Linux ]] || { echo "$target: build it on Linux" >&2; exit 2; }
+      if [[ $arch != "$host_arch" ]]; then
+        cc=$arch-linux-gnu-gcc
+        strip=$arch-linux-gnu-strip
+        rust=$arch-unknown-linux-gnu
+        export "CC_${rust//-/_}=$cc"
+        export "CARGO_TARGET_$(echo "$rust" | tr 'a-z-' 'A-Z_')_LINKER=$cc"
+      fi
+      ;;
+    darwin-x86_64 | darwin-aarch64)
+      [[ $(uname -s) == Darwin ]] || { echo "$target: build it on macOS" >&2; exit 2; }
+      static= # macOS has no static libc; libSystem is on every Mac
+      if [[ $arch != "$host_arch" ]]; then
+        mac_arch=$arch
+        [[ $arch == aarch64 ]] && mac_arch=arm64
+        cc="cc -arch $mac_arch"
+        rust=$arch-apple-darwin
+      fi
+      ;;
+    *) echo "build_remote_builds.sh: unknown target $target" >&2; exit 2 ;;
+  esac
+  [[ -z $rust ]] || rustup target add "$rust" >/dev/null 2>&1 || true
+  tree="$work/$target"
+  mkdir -p "$tree"
+  rsync -a --exclude /obj --exclude /obj-test --exclude /target --exclude /gen --exclude /remote-builds \
+    --exclude /.git --exclude /.claude --exclude /dist --exclude /backmux --exclude /backmux-test \
+    --exclude /backmux-dynamic ./ "$tree/"
+  echo "Building $target..."
+  make -C "$tree" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" backmux CC="$cc" TH_TARGET="$rust" \
+    STATIC_LDFLAGS="$static" RELEASE_SIZE=1 REMOTE_COPY=1 >"$work/$target.log" 2>&1 || { tail -30 "$work/$target.log" >&2; exit 1; }
+  $strip "$tree/backmux" 2>/dev/null || true
+  gzip -9 -n -c "$tree/backmux" >"remote-builds/$target.gz.tmp"
+  mv "remote-builds/$target.gz.tmp" "remote-builds/$target.gz"
+  echo "  remote-builds/$target.gz: $(wc -c <"remote-builds/$target.gz") bytes"
+done
