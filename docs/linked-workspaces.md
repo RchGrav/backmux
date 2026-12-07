@@ -1,11 +1,12 @@
 # Linked workspaces: the primary, shared zones, and other machines
 
-**Status: design agreed with the owner on 2026-12-07. Nothing in it is
-built.** The owner's decisions are stated as rules. Lines marked
-**(filled in)** are details the owner did not state; check those first.
-On 2026-12-07, Gemini 4 Carbon reviewed the design against the code in
-three rounds, and its findings are part of this version. Section 15 lists
-the open questions; the first three need the owner's decision.
+**Status: design agreed with the owner on 2026-12-07; steps 1 and 2 of
+section 14 are built (see "Built so far").** The owner's decisions are
+stated as rules. Lines marked **(filled in)** are details the owner did not
+state; check those first. On 2026-12-07, Gemini 4 Carbon reviewed the
+design against the code in three rounds, and its findings are part of this
+version. Section 15 lists the questions: one still needs the owner's
+decision.
 
 ## Built so far
 
@@ -219,8 +220,9 @@ when they are built.
     workspace moves to a zone that holds panes and that no workspace shows,
     as one workspace does today. When there is no such zone and the Record
     Manager is not open, the workspace exits. It never moves to a zone that
-    another workspace shows or another machine owns.
-13. The pane limit for a shared map is open question 2 (section 15).
+    another workspace shows.
+13. A machine's map holds 96 panes, for all its workspaces (section 15,
+    question 2).
 
 ## 6. Arranging from any workspace
 
@@ -266,46 +268,33 @@ when they are built.
 3. **(filled in)** `backmux remote link NAME` and the Remotes tab link a
    machine added with `backmux remote add`. `backmux remote unlink NAME`
    ends the link.
-4. When machines link, each machine's zones in use come into the other
-   machine's map. The order of the zones does not matter.
-5. Two machines are never in the same zone.
-6. Machines can link only when each has enough free zones for the other
-   machine's zones in use. With nine zones, both conditions are one rule:
-   the zones in use on both machines add up to nine or fewer.
-7. **(filled in)** A zone is in use when a workspace shows it or when it
-   holds panes.
-8. **(filled in)** When zone numbers clash, the machine that connects moves
-   its zones into free zones, and the machine it joins keeps its numbers.
-   When the machines unlink, each zone returns to its own number if that
-   number is free. A layout is saved with the machine's own zone numbers,
-   and loading it uses the current renumbering.
-9. **(filled in)** While machines are linked, the primary of the machine
-   that was joined grants every free zone. A workspace on either machine
-   claims a free zone through it, so two machines never take the same
-   zone.
-10. A machine never arranges another machine's layout. A machine's layout
-   is changed on that machine.
-11. **(filled in)** No workspace shows a zone that another machine owns,
-    because that would show its processes in a second terminal. The zone
-    keys, Alt-arrows, Ctrl-Alt-arrows, the magnifier, and `backmux swap`
-    skip or refuse those zones. The zone panel colors each zone by its
-    machine.
-12. The Record Manager lists the other machine's processes. From it, you
-    can play their recordings and attach any of their processes into a
-    zone you can use. Attaching moves the process here and detaches it
-    there. The other machine can take it back the same way, and can take
-    ours.
-13. **(filled in)** On another machine's rows, the Record Manager offers
-    play, attach, and peek. Changes to a record, such as edit, relaunch,
-    and remove, are made on that machine.
-14. When a process is attached on another machine, its own machine's
-    Record Manager shows that machine's host name or IP address, or both.
-15. **(filled in)** The State column shows the name of the machine, cut to
-    fit. The status line shows, for the row at the cursor, the name given
-    with `backmux remote add` when there is one, and the host name and the
-    IP address from `SSH_CONNECTION`, for example `attached on desktop
-    (rich-desktop, 192.168.72.10)`.
-16. Between machines, the bus's main job is the notice "your process is
+4. Each machine's zones belong to its own workspaces: each terminal on a
+   machine gets a zone of that machine's map. Linking brings no zones from
+   the other machine. A machine never arranges another machine's layout; a
+   machine's layout is changed on that machine. Why: the owner wanted to
+   change a remote machine's layout from here, then dropped it. A machine
+   in front of the person is arranged on that machine, and a shared zone
+   could not be shown here anyway, because it would show the other
+   machine's processes in a second terminal.
+5. **(filled in)** Any number of machines can link, each link joining two
+   of them. The Record Manager lists the processes of every machine linked
+   to this one.
+6. The Record Manager lists the other machine's processes. From it, you
+   can play their recordings and attach any of their processes into a
+   pane here, placed as a local process is. Attaching moves the process
+   here and detaches it there. The other machine can take it back the same
+   way, and can take ours.
+7. **(filled in)** On another machine's rows, the Record Manager offers
+   play, attach, and peek. Changes to a record, such as edit, relaunch,
+   and remove, are made on that machine.
+8. When a process is attached on another machine, its own machine's
+   Record Manager shows that machine's host name or IP address, or both.
+9. **(filled in)** The State column shows the name of the machine, cut to
+   fit. The status line shows, for the row at the cursor, the name given
+   with `backmux remote add` when there is one, and the host name and the
+   IP address from `SSH_CONNECTION`, for example `attached on desktop
+   (rich-desktop, 192.168.72.10)`.
+10. Between machines, the bus's main job is the notice "your process is
     attached here now". The other machine then removes its pane at once.
     **(filled in)** The notice is the announcement of the process's own
     machine (section 9, rule 1), so it reaches both machines.
@@ -334,12 +323,11 @@ when they are built.
 5. The link belongs to the machine, not to the copy that is its primary.
    When a link drops, both machines start a grace period. A new primary, or
    the same one after a network fault, connects again within it, and the
-   primaries exchange their current generations and zones.
+   primaries exchange their current generations.
 6. When the grace period ends, the owning primary ends the `serve`
    processes it admitted, and the other machine closes those panes. Each
    process returns to its former place on its machine if that place is
-   free. Otherwise it keeps running and stays unshown. The other machine's
-   zones leave the map.
+   free. Otherwise it keeps running and stays unshown.
 
 ## 10. Recordings across machines
 
@@ -380,8 +368,8 @@ when they are built.
 5. A Remotes tab manages the machines: add, check, link, unlink, and set
    the color.
 6. Each machine has a color, picked from a palette, stored with the
-   machine, and changeable in the Remotes tab. It shows on the name bar, in
-   the zone panel, and on the machine's Record Manager rows. The color
+   machine, and changeable in the Remotes tab. It shows on the name bar of
+   the machine's processes and on its Record Manager rows. The color
    always appears beside the name, because some people cannot tell colors
    apart and a color cannot be typed.
 
@@ -441,23 +429,24 @@ when they are built.
 2. `backmux mcp`.
 3. Linking machines: the link between primaries, claims and console
    streams, recordings across machines (with libth's read callbacks),
-   zones across machines, the merged Record Manager, names and colors, and
+   the merged Record Manager, names and colors, and
    chat and peek across machines.
 4. `backmux acp`.
 
-## 15. Open questions
+## 15. Questions
 
-The owner decides these three. A recommendation follows each.
+Decided by the owner:
 
-1. **Three or more machines.** Recommended: linked machines form one
-   group. Each zone belongs to one machine in the group, and a machine can
-   join only when the group has free zones for its zones in use. The other
-   choice is to link only two machines for now.
-2. **The pane limit.** Recommended: 96 panes for the whole map, across the
-   machine's workspaces and its linked machines. A link that would pass 96
-   is refused, as one that needs too many zones is. The message at 96
-   panes changes, because a new terminal no longer adds room
-   (`MUX_PANES_FULL`).
+1. **Three or more machines.** Each machine keeps its own zones
+   (section 8, rule 4), so machines link two at a time, as many as are
+   added. Nothing limits a group.
+2. **The pane limit.** 96 panes on each machine's map, for all its
+   workspaces; a process from another machine counts on the map where it
+   is shown. At 96 panes, a new pane is refused with "all 96 panes are
+   open: detach one (Ctrl-Space ]) to open another" (`MUX_PANES_FULL`).
+
+The owner decides this one. A recommendation follows.
+
 3. **One person on two machines.** The default chat name comes from the
    user ID, which differs between machines (for example 1000 on Linux and
    501 on macOS). Recommended: linked machines are one person, with one
