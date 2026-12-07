@@ -16,7 +16,7 @@ capture() {
 }
 
 extract_call_id() {
-  sed -n '/^[0-9a-f]\{64\}$/p' | head -n 1
+  sed -n '/^[0-9a-f]\{12\}$/p' | head -n 1
 }
 
 run_native_smoke() {
@@ -31,7 +31,7 @@ run_native_smoke() {
     fail "macOS smoke launch failed"
   }
   id=$(printf '%s\n' "$out" | extract_call_id)
-  [ -n "$id" ] || { printf '%s\n' "$out" >&2; fail "macOS smoke did not print the 64-hex process ID"; }
+  [ -n "$id" ] || { printf '%s\n' "$out" >&2; fail "macOS smoke did not print the 12-hex process ID"; }
 
   sleep 0.2
   env HOME="$home" ./backmux logs -p "$id" >"$tmp/logs.out"
