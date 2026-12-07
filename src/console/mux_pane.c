@@ -147,7 +147,7 @@ void mux_pane_forget(struct mux *m, struct pane *p) {
  * handshake, then nonblocking. NULL with why; *busy when the broker said
  * another client holds it. The connection is closed on failure. */
 struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols,
-                           const char **why, bool *busy) {
+                           int refusal_ms, const char **why, bool *busy) {
     *why = NULL;
     *busy = false;
     struct pane *p = calloc(1, sizeof(*p));
@@ -175,7 +175,7 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
     mux_pane_resize(p, rows, cols);
     /* A refusal comes as one line of text before the broker hangs up. */
     struct pollfd pf = {.fd = fd, .events = POLLIN};
-    if (poll(&pf, 1, 150) > 0) {
+    if (refusal_ms > 0 && poll(&pf, 1, refusal_ms) > 0) {
         ssize_t n = read(fd, p->held, sizeof(p->held));
         if (n > 0) p->held_len = (size_t)n;
         static const char lead[] = "backmux: console already attached";
@@ -221,7 +221,7 @@ struct pane *mux_pane_open(const char *id, const char *name, const char *sock, i
             return NULL;
         }
         bool busy;
-        struct pane *p = mux_pane_over(id, name, sock, fd, w, rows, cols, why, &busy);
+        struct pane *p = mux_pane_over(id, name, sock, fd, w, rows, cols, 150, why, &busy);
         if (p || !busy) return p;
         struct timespec sl = {0, 50 * 1000000L};
         nanosleep(&sl, NULL);

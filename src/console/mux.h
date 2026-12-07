@@ -252,6 +252,7 @@ struct mux {
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
     bool chat_loaded; /* the conversation log is replayed into it */
     struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
+    struct mux_link_waits *link_waits; /* attaches waiting for a linked machine's stream (mux_link_wait.c) */
     off_t inbox_off;
     struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */
     int64_t next_look;
@@ -370,10 +371,11 @@ void mux_pane_free(struct pane *p);
 void mux_pane_forget(struct mux *m, struct pane *p);
 struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why);
 /* The pane over a console connection that is open already (fd to read, w
- * to write): the attach handshake. NULL with why, and the connection
- * closed; *busy when another client holds the console. */
+ * to write): the attach handshake, then up to refusal_ms for a refusal.
+ * NULL with why, and the connection closed; *busy when another client
+ * holds the console. */
 struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols,
-                           const char **why, bool *busy);
+                           int refusal_ms, const char **why, bool *busy);
 void mux_pane_identify(struct mux *m, struct pane *p);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);

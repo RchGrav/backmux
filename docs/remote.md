@@ -256,8 +256,8 @@ Compressed sizes measured on 2026-12-07 with `RELEASE_SIZE=1`:
 ## Linked machines
 
 `backmux remote link NAME` lists a machine's processes in the Record Manager
-here, and Enter attaches a running terminal: the process stays on its
-machine, with its record there. The link runs both ways: that machine
+here, and Enter attaches a running terminal once its stream is up: the
+process stays on its machine, with its record there. The link runs both ways: that machine
 lists this one's processes and attaches them over the link. A command's
 target `name@NAME` runs the command on that machine
 (`src/runtime/remote_forward.c`); on the machine that was linked, it runs

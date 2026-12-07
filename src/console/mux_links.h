@@ -24,9 +24,20 @@ bool mux_links_find(const struct mux *m, const char *id, char *machine, size_t m
  * there. NULL, with a notice, when it cannot be opened. */
 struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, const char *name);
 /* Attaches it as the Record Manager attaches a running terminal here: in
- * the active pane's place, or its pane comes there when it has one. False
- * with a notice. */
+ * the active pane's place, or its pane comes there when it has one. The
+ * place is taken once the stream is up (mux_link_wait). False with a
+ * notice. */
 bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name);
+/* An attach waiting for its stream (mux_link_wait.c): p, from
+ * mux_links_open, stays off the map until the stream's first bytes come,
+ * then takes the place that was active now. False when too many wait.
+ * tick looks at the streams; due is how long until the next look, -1 with
+ * none waiting; drop lets go of them all. */
+bool mux_link_wait(struct mux *m, struct pane *p);
+bool mux_link_waiting(const struct mux *m, const char *id);
+void mux_link_wait_tick(struct mux *m);
+int64_t mux_link_wait_due(const struct mux *m);
+void mux_link_wait_drop(struct mux *m);
 /* The style of a machine's name (section 11, rule 6): white on the
  * machine's color, which its place in the list of remote machines picks. */
 struct comp_style mux_links_style(const char *machine);

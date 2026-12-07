@@ -141,6 +141,14 @@ Step 3 (linking machines) is partly built:
   the process's broker, marks it as held, and runs
   `backmux remote serve --accept TOKEN` on the other machine over its
   command; that connects to the waiting socket.
+- The attach waits for its stream (section 9, rule 4): Enter on another
+  machine's terminal keeps the new pane off the map, and the bar says
+  "Connecting to NAME@MACHINE." **(filled in: the notice says it; there is
+  no pane until the stream is up)**. When the stream's first bytes come,
+  the pane takes the place that was active at Enter, which ends an idle
+  shell there (`src/console/mux_link_wait.c`). A refusal, a stream that
+  ends, or 20 seconds without an answer leave the workspace as it was,
+  with a notice saying why.
 - Generations and the grace period (section 9, rules 1, 3, 5, and 6):
   each attach chooses a generation, 16 random hex digits, and the pane's
   console is `backmux remote _console NAME ID GEN`
@@ -242,8 +250,9 @@ Where step 3 differs from the rules, to be settled:
   bus connection.
 - With FIFO consoles, which have no bus, a process whose grace period
   ended stays unshown on its machine.
-- The attach waits up to 150 ms for a refusal and takes the place before
-  the stream is up (section 9, rule 4).
+- A layout load places another machine's panes at once, before their
+  streams are up (section 9, rule 4, covers the attach from the Record
+  Manager).
 - A machine that links this one cannot be renamed here (section 11,
   rule 3).
 - A held message that the machine refuses when the link is up again (no
