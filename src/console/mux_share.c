@@ -44,6 +44,22 @@ void share_list_drop(char (*l)[ID_STR_LEN], int *n, const char *id) {
         }
 }
 
+/* A change from another workspace never moves this one's view to another
+ * zone (docs/linked-workspaces.md, section 6, rule 4). The active pane
+ * stays active while it is in the zone on screen; otherwise a pane in view
+ * takes its place, else another pane of the zone. With no pane left in the
+ * zone, mux_settle goes to a zone that no other workspace shows. */
+void share_settle(struct mux *m) {
+    int z = mux_view_zone(m), at = m->active ? mux_base_slot(m, m->active) : -1;
+    if (at < 0 || zone_of(at) != z) {
+        m->active = NULL;
+        mux_relayout(m);
+        for (int c = 0; c < 4 && !m->active; c++) m->active = m->cell[c];
+        for (int r = z * 36; r < z * 36 + 36 && !m->active; r++) m->active = m->shown[mux_rank_slot(r)];
+    }
+    mux_settle(m);
+}
+
 void share_say(struct mux *m, int peer, const char *fmt, ...) {
     char line[BUS_LINE_MAX];
     va_list ap;
@@ -73,7 +89,8 @@ static void joined(struct mux *m) {
             sh->mine[sh->nmine] = m->base[i], sh->mine_at[sh->nmine++] = i;
             m->base[i] = NULL;
         }
-    int to = -1;
+    bool again = sh->was_joined; /* after a handover: this workspace keeps the zone it shows */
+    int to = again ? mux_view_zone(m) : -1;
     for (int z = 0; z < MUX_ZONES && to < 0; z++) {
         bool empty = sh->zone_pid[z] == 0;
         for (int r = z * 36; r < z * 36 + 36 && empty; r++)
@@ -93,7 +110,7 @@ static void joined(struct mux *m) {
         mux_relayout(m);
         return;
     }
-    if (!sh->nmine) mux_align_window(m, to * 9); /* still starting: its first pane opens there */
+    if (!sh->nmine && !again) mux_align_window(m, to * 9); /* still starting: its first pane opens there */
     bool placed = false;
     for (int i = 0; i < sh->nmine; i++) {
         struct pane *p = sh->mine[i];
@@ -104,7 +121,7 @@ static void joined(struct mux *m) {
             share_drop_pane(m, same);
             continue;
         }
-        int s = !connected(p) ? -1 : mux_rank_slot(to * 36 + mux_slot_rank(sh->mine_at[i]) % 36);
+        int s = !connected(p) ? -1 : again ? sh->mine_at[i] : mux_rank_slot(to * 36 + mux_slot_rank(sh->mine_at[i]) % 36);
         if (s >= 0 && m->base[s]) s = mux_new_place(m, to);
         if (s < 0) {
             share_drop_pane(m, p);
@@ -114,11 +131,13 @@ static void joined(struct mux *m) {
         placed = true;
     }
     sh->nmine = 0;
-    sh->joined = true;
+    sh->joined = sh->was_joined = true;
     sh->sent_zone = -1, sh->nheld = 0, sh->nwanting = 0;
     m->layout_changed = m->advertise = m->dirty = true;
     share_send_again(m); /* after a handover: what the last primary did not answer */
-    if (placed) {
+    if (again) {
+        share_settle(m);
+    } else if (placed) {
         mux_go_zone(m, to);
         mux_settle(m);
     } else {
@@ -212,7 +231,11 @@ static void on_role(void *ctx, enum bus_role role) {
         /* This copy's map is the machine's map now. */
         share_took_over(m);
         memset(sh->holds, 0, sizeof(sh->holds));
-        memset(sh->zone_pid, 0, sizeof(sh->zone_pid));
+        /* The zones of the workspaces still running stay theirs while they
+         * connect again; the last primary's zone is free. */
+        for (int z = 0; z < MUX_ZONES; z++)
+            if (sh->zone_pid[z] && sh->zone_pid[z] != (int)getpid() && kill(sh->zone_pid[z], 0) != 0 && errno == ESRCH)
+                sh->zone_pid[z] = 0;
         memset(sh->peer_pid, 0, sizeof(sh->peer_pid));
         for (int s = 0; s < MUX_SLOTS; s++) snprintf(sh->synced[s], ID_STR_LEN, "%s", m->base[s] ? m->base[s]->id : "");
         memcpy(sh->synced_wide, m->wide, sizeof(sh->synced_wide));
@@ -294,6 +317,14 @@ void mux_share_sync(struct mux *m) {
         z = mux_view_zone(m);
     }
     sh->last_vx = m->vx, sh->last_vy = m->vy;
+    /* A workspace that ended without leaving the bus (it never connected
+     * again after a handover) frees its zone. */
+    if (primary(m) && m->now - sh->zones_checked >= 1000) {
+        sh->zones_checked = m->now;
+        for (int i = 0; i < MUX_ZONES; i++)
+            if (sh->zone_pid[i] && sh->zone_pid[i] != (int)getpid() && kill(sh->zone_pid[i], 0) != 0 && errno == ESRCH)
+                share_prim_shows(m, NOBODY, sh->zone_pid[i], -1);
+    }
     if (z != sh->sent_zone) {
         if (primary(m)) share_prim_shows(m, SELF, (int)getpid(), z);
         else share_say(m, -1, "shows z=%d pid=%d", z, (int)getpid());

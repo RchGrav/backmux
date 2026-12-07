@@ -285,7 +285,7 @@ void share_prim_set(struct mux *m, int peer, const char *line) {
     snprintf(out, sizeof(out), "set seq=%lld by=%d req=%lld%s", sh->seq + 1, pid, req, entries_of(line));
     record(sh, out, sh->seq + 1, pid, req);
     bus_send(m->bus, -1, out); /* to every workspace, the sender too */
-    mux_settle(m);
+    share_settle(m);
 }
 
 void share_on_set(struct mux *m, const char *line) {
@@ -296,7 +296,7 @@ void share_on_set(struct mux *m, const char *line) {
     if (by) record(sh, line, seq, by, req);
     else if (seq > sh->seq) sh->seq = seq;
     if (by == (int)getpid()) share_answered(sh, req);
-    if (sh->joined) mux_settle(m);
+    if (sh->joined) share_settle(m);
 }
 
 void share_on_refused(struct mux *m, const char *line) {
@@ -305,5 +305,5 @@ void share_on_refused(struct mux *m, const char *line) {
     apply_set(m, line);
     if (num(line, "seq") > sh->seq) sh->seq = num(line, "seq");
     mux_notice(m, "another workspace changed these places first: the change is undone");
-    mux_settle(m);
+    share_settle(m);
 }
