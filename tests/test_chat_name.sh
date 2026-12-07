@@ -80,7 +80,27 @@ test_chat_log_once() {
   "$BACKMUX_TEST_BIN" end lsh1 lsh2 lw1 lw2 >/dev/null 2>&1 || true
 }
 
+# While the chat name is renamed, chat/<name>.active is missing for a
+# moment (the rename moves it after the name): chat stays up. Only a file
+# naming another terminal puts it away.
+test_chat_stays_up_without_active() {
+  local act="$HOME/.local/state/backmux/chat/upme.active"
+  "$BACKMUX_TEST_BIN" config set chat-name upme >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name uw -- "$BACKMUX_TEST_REAL_BIN" shell --name ush /bin/sh </dev/null >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait uw --match 'upme chat' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek uw >&2; return 1; }
+  [ -s "$act" ] || { echo "chat is up, and $act names no one" >&2; return 1; }
+  mv "$act" "$act.away" || return 1
+  sleep 1 # the workspace looks four times a second
+  "$BACKMUX_TEST_BIN" peek uw | grep -q 'upme chat' || { echo "chat went away while the file was missing" >&2; "$BACKMUX_TEST_BIN" peek uw >&2; return 1; }
+  # a file naming another terminal puts it away
+  echo 1 >"$act" || return 1
+  for _ in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek uw | grep -q 'upme chat' || break; sleep 0.1; done
+  if "$BACKMUX_TEST_BIN" peek uw | grep -q 'upme chat'; then echo "chat stayed up when another terminal had it" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" end ush uw >/dev/null 2>&1 || true
+}
+
 register_chat_name_tests() {
   run_test "the chat name renames at once; old names deliver until the workspace ends" test_chat_name_rename
   run_test "two workspaces show a message to the person; the conversation log keeps it once" test_chat_log_once
+  run_test "chat stays up while its active file is missing; a file naming another terminal puts it away" test_chat_stays_up_without_active
 }
