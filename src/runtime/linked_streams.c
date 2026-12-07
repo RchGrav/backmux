@@ -128,7 +128,8 @@ bool linked_valid_token(const char *t) {
 }
 
 int linked_back(const struct backmux_store *store, const char *name, const char *id, const char *gen, bool resume) {
-    char token[LINKED_TOKEN_LEN + 1], file[LINKED_TOKEN_LEN + 16], ask[ALIAS_MAX_LEN + 8], line[96];
+    char token[LINKED_TOKEN_LEN + 1], file[LINKED_TOKEN_LEN + 16], ask[ALIAS_MAX_LEN + 8], line[96], now[ALIAS_MAX_LEN + 1];
+    if (backmux_link_renamed(store, name, now, sizeof(now))) name = now; /* backmux remote rename */
     if (linked_random_hex(token, LINKED_TOKEN_LEN) != 0) {
         fprintf(stderr, "backmux: error: cannot read /dev/urandom\n");
         return -1;

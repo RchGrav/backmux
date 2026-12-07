@@ -270,9 +270,11 @@ copy of the bytes that no longer change is stored in
 `<store>/links/cache/NAME/`. `backmux msg name@NAME` names its sender as
 `sender@machine`, and while a linked machine cannot be reached, messages
 to it are held and sent when the link is up again. Chat lists the agents
-of linked machines and merges their chat history by time. It needs backmux on both machines. The design, what is
+of linked machines and merges their chat history by time.
+`backmux remote rename NAME NEW-NAME` renames a machine that links this
+one; the old name still reaches it. It needs backmux on both machines. The design, what is
 built, and where it differs are in
-[Linked workspaces](linked-workspaces.md), sections 8, 9, 10, and 12 and
+[Linked workspaces](linked-workspaces.md), sections 8 to 12 and
 "Built so far". That link is not the shim's link described above.
 
 ## Known gaps

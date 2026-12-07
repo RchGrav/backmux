@@ -216,6 +216,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         }
         mux_serve_requests(m); /* backmux swap and backmux layout, from anywhere */
         mux_chat_look(m);
+        mux_links_follow(m);
         if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
         int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
         mux_share_sync(m);

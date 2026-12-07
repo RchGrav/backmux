@@ -50,6 +50,9 @@ int mux_links_spawn(char *const args[], int in, int out, int err);
  * "backmux: " ("" for none). */
 void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine);
 void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n);
+/* The panes of a machine renamed here (backmux remote rename) take its new
+ * name; it looks once a second. */
+void mux_links_follow(struct mux *m);
 /* "name@machine" for a linked machine's process, else name. */
 void mux_links_label(const char *name, const char *machine, char *out, size_t n);
 /* The pane's process ID when its record is on this machine; NULL for no

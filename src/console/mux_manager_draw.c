@@ -150,9 +150,9 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     const char *keys[12], *labels[12];
     int n = 0;
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
-    if (!g->count || g->adding) {
+    if (!g->count || g->adding || g->renaming) {
         if (g->tab == TAB_LAYOUTS && !g->count) KEY("n", "New layout");
-        if (g->adding) KEY("Enter", "Add");
+        if (g->adding || g->renaming) KEY("Enter", g->renaming ? "Rename" : "Add");
         else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
     } else if (g->zoning) {
         KEY("1-9", "Zone"), KEY("0", "No autoload");
@@ -164,8 +164,14 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         KEY("d", "Remove");
     } else if (mux_manager_on_remote(m)) {
         bool linked = !strcmp(mux_manager_remote_state(g->items[g->selected].name), "Linked");
-        KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("o", "Color");
-        KEY("n", "New machine"), KEY("d", "Remove");
+        char command[8];
+        mux_manager_remote_command(g->items[g->selected].name, command, sizeof(command));
+        if (!command[0]) { /* a machine that links this one */
+            KEY("Enter", "Processes"), KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine");
+        } else {
+            KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("o", "Color");
+            KEY("n", "New machine"), KEY("d", "Remove");
+        }
     } else {
         const struct backmux_session_item *item = &g->items[g->selected];
         int kind = g->kinds[g->selected];
@@ -241,7 +247,8 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
  * the cursor. */
 static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int width) {
     struct mux_manager *g = m->manager;
-    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : g->adding ? "Name and command" : NULL;
+    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : g->adding ? "Name and command"
+                        : g->renaming ? "New name" : NULL;
     if (label) {
         int used = mux_put(m, y, x, width, label, &ST_HEAD) + 1;
         mux_field_draw(m, want, y, x + used, width - used, g->filtering ? g->filter : g->input,

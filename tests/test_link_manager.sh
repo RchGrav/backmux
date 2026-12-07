@@ -210,7 +210,59 @@ test_link_recordings() {
   return $rc
 }
 
+# A machine that links this one is renamed there (section 11, rule 3): its
+# link connects again under the new name, the old name still reaches it,
+# and a pane there of one of its processes keeps its stream and takes the
+# new name. Then the Remotes tab renames it again.
+link_rename_steps() {
+  local nid list host
+  "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'echo NEAR-UP; exec cat' >/dev/null || return 1
+  nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
+  link_wait_file "$list" "p $nid tty 0 nearsh " || return 1
+  host=$(basename "$list" .list)
+  link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
+  link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1
+  link_there send tws -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws --text /nearsh -k Enter || return 1
+  link_there wait tws --match "nearsh@$host" --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there send tws -k Enter || return 1
+  link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { link_there peek tws >&2; return 1; }
+  # renamed with the command
+  if link_there remote rename there near 2>"$TEST_ROOT/err"; then echo "a machine that does not link there was renamed" >&2; return 1; fi
+  grep -q 'no machine named there links this one' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  [ "$(link_there remote rename "$host" near)" = "Renamed $host to near." ] || return 1
+  link_wait_file "$(link_store_there)/near.list" "p $nid tty 0 nearsh " || return 1
+  [ ! -e "$(link_store_there)/$host.list" ] || { echo "the list is still kept under the old name" >&2; return 1; }
+  link_there wait tws --match '┤ nearsh@near ├' --timeout 5000 >/dev/null || { echo "the pane did not take the new name" >&2; link_there peek tws >&2; return 1; }
+  link_there send tws --text RENAMED-TYPED -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait nearsh --match RENAMED-TYPED --timeout 5000 >/dev/null || { echo "the stream did not last through the rename" >&2; return 1; }
+  link_there peek nearsh@near | grep -q RENAMED-TYPED || { echo "peek nearsh@near did not run here" >&2; return 1; }
+  link_there peek "nearsh@$host" | grep -q RENAMED-TYPED || { echo "the old name does not reach the machine" >&2; return 1; }
+  # renamed in the Remotes tab
+  link_there send tws -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws / -k C-u -k Enter -k Tab -k Tab -k Tab -k Tab || return 1
+  link_there wait tws --match 'r Rename' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there send tws -k r -k C-u --text nearby -k Enter || return 1
+  link_there wait tws --match 'Renamed near to nearby.' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_wait_file "$(link_store_there)/nearby.list" "p $nid tty 0 nearsh " || return 1
+  link_there peek nearsh@near | grep -q RENAMED-TYPED || { echo "a name renamed twice does not reach the machine" >&2; return 1; }
+}
+
+test_link_rename() {
+  link_setup || return 1
+  local rc=0
+  link_rename_steps || rc=$?
+  link_cleanup
+  return $rc
+}
+
 register_link_manager_tests() {
+  run_test "linked machines: a machine that links this one is renamed with remote rename and in the Remotes tab: its link connects again under the new name, the old name still reaches it, and its pane keeps its stream" test_link_rename
   run_test "linked machines: another machine's recordings are read through remote serve --files: the scrollback and playback of its pane, p in the Record Manager, and back over the link; the bytes that never change are copied here" test_link_recordings
   run_test "linked machines: the Record Manager lists the other machine's layouts; a load takes its running terminals and starts nothing; saved here, the panes are this machine's" test_link_layouts
   run_test "linked machines: the Remotes tab links a machine, sets its color, adds and removes a machine, and lists a machine's processes; remote check and color" test_link_remotes

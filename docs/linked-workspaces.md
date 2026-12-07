@@ -202,7 +202,8 @@ Step 3 (linking machines) is partly built:
   link this one (`src/console/mux_manager_remotes.c`). Enter lists the
   machine's processes on Running; `n` adds a machine, `l` links or unlinks
   it, `c` checks it (`backmux remote check`), `o` sets its next color, and
-  `d`, pressed twice, removes it. Linking and checking run apart from the
+  `d`, pressed twice, removes it. On a machine that links this one, `r`
+  renames it. Linking and checking run apart from the
   workspace, and the details line shows what they printed
   (`<store>/links/NAME.said`). A color is one of eight
   (`backmux remote color NAME [COLOR]`), kept as `color.NAME` in the
@@ -244,6 +245,21 @@ Step 3 (linking machines) is partly built:
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
   it.
+- Renaming a machine that links this one (section 11, rule 3):
+  `backmux remote rename NAME NEW-NAME`, or `r` on its row in the Remotes
+  tab **(filled in: the details follow)** (`src/runtime/linked_rename.c`).
+  The new name is kept for the host name that machine sends, as
+  `linked-name.HOST NEW-NAME` in the settings, so every later link uses
+  it. The link's connection here ends, and the link connects again under
+  the new name about 5 seconds later. Streams that are open keep running,
+  because each has its own connection; a pane there of one of its
+  processes takes the new name within a second. Held messages, the last
+  command's output, the copies of recordings, and the color move to the
+  new name. `<store>/links/OLD.renamed` names the new name, so a command,
+  a message, or a resume that uses the old name still reaches the machine
+  (`backmux_link_renamed` in `src/store/remotes.c`). A machine with an
+  entry here (`backmux remote add`) is not renamed: remove it and add it
+  again.
 
 Where step 3 differs from the rules, to be settled:
 
@@ -258,8 +274,6 @@ Where step 3 differs from the rules, to be settled:
 - A layout load places another machine's panes at once, before their
   streams are up (section 9, rule 4, covers the attach from the Record
   Manager).
-- A machine that links this one cannot be renamed here (section 11,
-  rule 3).
 - A held message that the machine refuses when the link is up again (no
   such process, for example) is dropped. A sender outside any process gets
   a note in its inbox. A message is held for at most an hour.
@@ -271,7 +285,7 @@ Where step 3 differs from the rules, to be settled:
   saved from another machine. It does not offer that machine's process.
   `backmux layout list` lists only this machine's layouts.
 
-Still to build in step 3: renaming a machine that links this one.
+Step 3 is built.
 
 ## 1. Purpose
 

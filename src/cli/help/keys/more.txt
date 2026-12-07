@@ -77,6 +77,7 @@ THE RECORD MANAGER (Ctrl-Space r)
   o               Next color: blue, orange, purple, teal, red, green,
                   pink, brown
   d               Remove it from the list; press d twice
+  r               Rename a machine that links this one
 
 CHAT (Ctrl-Space c)
   Tab             Pick the recipient; type to filter
