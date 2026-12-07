@@ -65,6 +65,7 @@ struct broker {
     } ep;
     int logfd, output_index;
     bool split_output;
+    bool relay; /* backmux_console_options.relay */
     pid_t target; /* >0: our held child (waited, SIGKILLed on cleanup) */
     pid_t program_pid; /* the program's pid, kept after it is reaped: whose exit to stamp */
     bool eof_echo;       /* a typed end of input's echo is still to be taken out */
@@ -780,6 +781,7 @@ static void handle_signal(struct broker *b, struct control_client *c, const char
         control_replyf(c, "error unsupported signal\n");
         return;
     }
+    if (b->relay) sig = sig == SIGHUP ? SIGUSR1 : sig == SIGKILL ? SIGUSR2 : sig; /* backmux_console_options.relay */
     if (b->target_done || b->target <= 0 || (kill(-b->target, sig) != 0 && errno == ESRCH)) {
         control_replyf(c, "error the process has ended\n");
         return;
@@ -1740,7 +1742,8 @@ static void broker_serve(struct broker *b) {
          * parent's record exists. rc 1 means the record was purged while the
          * process was exiting — that removal is final, do not resurrect it. */
         for (int i = 0; i < 50; i++) {
-            int mark_rc = backmux_mark_run_finished(b->store, b->run_id, b->target_status, b->program_pid);
+            int status = b->relay && WIFSIGNALED(b->target_status) ? BACKMUX_STATUS_LOST : b->target_status;
+            int mark_rc = backmux_mark_run_finished(b->store, b->run_id, status, b->program_pid);
             if (mark_rc == 0 || mark_rc == 1) break;
             struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
             while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
@@ -1873,7 +1876,8 @@ void backmux_run_console_broker(int parent_pipe,
     }
     /* Report the target PID before closing the launch handshake. */
     b.program_pid = b.target;
-    if (!options->no_recording) b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
+    b.relay = options && options->relay;
+    if (!b.relay) b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
     if (target_pid_fd >= 0) {
         if (backmux_write_all(target_pid_fd, &b.target, sizeof(b.target)) != 0) {
             broker_fail_errno(&b, errno);

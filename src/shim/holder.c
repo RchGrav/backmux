@@ -6,7 +6,8 @@
 
 /* shim/holder.c - the holder: the process on a terminal, its recording,
  * and its spool log (shim.h). One relay connects at a time through the
- * link; a newer connection replaces an older one. */
+ * link; a newer connection replaces an older one. A connection never ends
+ * the process: only its own exit or a signal the relay passes on does. */
 
 #define LOG_FRAME_BYTES (256u * 1024)
 #define QUEUE_BYTES (1u << 20)
@@ -26,7 +27,11 @@ struct holder {
     int64_t exited_ms;
     int listen_fd, client;
     struct remote_link link;
-    uint64_t token; /* of the relay that started the process */
+    uint64_t session; /* of the relay whose replay the recording's calls are for */
+    uint64_t run;     /* this holder's: a relay's place in the log names it */
+    bool greeted, lost;
+    int runs;            /* recording runs started after the first */
+    char th5_path[32];   /* the screens' spool file of the current recording run */
     uint64_t input; /* input bytes taken, in all (SHIM_INPUT_ACK) */
     bool live;      /* the relay said hello on this connection */
     uint64_t sent; /* the next log byte for the relay */
@@ -116,43 +121,45 @@ static void resize(struct holder *h, unsigned short cols, unsigned short rows) {
     th5_spool_collect(&h->th5, &h->log, false);
 }
 
-static _Noreturn void leave(struct holder *h);
+/* A relay of another session has no replay of the calls made so far (the
+ * ids the call log gave live in the old relay's memory): the recording
+ * ends its run and starts another here. The screens and the output go on
+ * whole; the archive's text has no lines from where the old relay stopped
+ * to here. */
+static void restart_recording(struct holder *h) {
+    if (h->exited || !h->rec) return;
+    uint64_t reached = backmux_recorder_close(&h->rec, h->screen, false, 0);
+    th5_spool_collect(&h->th5, &h->log, true);
+    (void)spool_append(&h->log, SHIM_REC_RUN, NULL, 0, NULL, 0);
+    snprintf(h->th5_path, sizeof(h->th5_path), "rec.%d.th5", ++h->runs);
+    h->th5 = (struct th5_spool){.path = h->th5_path};
+    h->rec = backmux_recorder_open_spool(log_calls, h, h->th5.path, h->screen, reached);
+    th5_spool_collect(&h->th5, &h->log, false);
+}
 
-/* The relay that started the process is gone, and it was started again:
- * this run ends, as one here ends when its broker is gone, and its folder
- * goes. What it had not sent is lost. */
-static _Noreturn void replaced(struct holder *h) {
-    if (!h->exited && h->pid > 0) {
-        (void)kill(-h->pid, SIGHUP);
-        int st;
-        for (int i = 0; i < 40 && waitpid(h->pid, &st, WNOHANG) == 0; i++) {
-            struct timespec t = {.tv_nsec = 50 * 1000000L};
-            nanosleep(&t, NULL);
-        }
-        if (kill(-h->pid, SIGKILL) == 0) (void)waitpid(h->pid, &st, 0);
+/* The relay's hello: its place in the log, and the state it is answered
+ * with (backmux/link.h). */
+static void hello(struct holder *h, const unsigned char *p, uint32_t len) {
+    if (len < SHIM_HELLO_HEAD + 1 || p[0] != SHIM_PROTOCOL) {
+        gone(h, "the shim there speaks another protocol");
+        return;
     }
-    backmux_recorder_close(&h->rec, h->screen, false, 0);
-    leave(h);
+    unsigned char st[17] = {0};
+    if (!h->greeted) st[16] |= SHIM_STATE_STARTED | (h->lost ? SHIM_STATE_LOST : 0);
+    if (h->exited) st[16] |= SHIM_STATE_ENDED;
+    h->greeted = true;
+    if (remote_get_u64(p + 1) != h->session) h->session = remote_get_u64(p + 1), restart_recording(h);
+    if (remote_get_u64(p + 9) == h->run) spool_ack(&h->log, remote_get_u64(p + 17));
+    remote_put_u64(st, h->run), remote_put_u64(st + 8, h->log.start);
+    (void)remote_link_send(&h->link, SHIM_STATE, 0, st, sizeof(st), NULL, 0);
+    h->sent = h->log.start;
+    h->live = true;
 }
 
 static void frame(struct holder *h, const struct remote_frame *f) {
     const unsigned char *p = f->payload;
     switch (f->type) {
-    case SHIM_HELLO:
-        if (f->len < 18 || p[0] != SHIM_PROTOCOL) {
-            gone(h, "the shim there speaks another protocol");
-            return;
-        }
-        if (remote_get_u64(p + 9) != h->token) {
-            const unsigned char *nul = memchr(p + 17, '\0', f->len - 17);
-            if (nul && f->payload + f->len - (nul + 1) >= 12) replaced(h);
-            gone(h, "the process was started again from another relay");
-            return;
-        }
-        spool_ack(&h->log, remote_get_u64(p + 1));
-        h->sent = h->log.start;
-        h->live = true;
-        break;
+    case SHIM_HELLO: hello(h, p, f->len); break;
     case SHIM_INPUT:
         if (f->len >= 8) {
             uint64_t at = remote_get_u64(p), n = f->len - 8;
@@ -224,15 +231,17 @@ static void finish(struct holder *h) {
     h->finished = true;
 }
 
-/* Every byte reached the relay: nothing of the process is left here. */
+/* Every byte reached the relay: nothing of the process is left here. The
+ * folder goes before the connection closes, so a relay that starts the
+ * process again after this one ended finds no folder. */
 static _Noreturn void leave(struct holder *h) {
-    drop_client(h);
     char cwd[BACKMUX_PATH_MAX];
     DIR *d = opendir(".");
     for (struct dirent *e; d && (e = readdir(d)) != NULL;)
         if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) (void)unlink(e->d_name);
     if (d) closedir(d);
     if (getcwd(cwd, sizeof(cwd)) && chdir("..") == 0) (void)rmdir(cwd);
+    drop_client(h);
     _exit(0);
 }
 
@@ -288,7 +297,8 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
     sigaction(SIGCHLD, &sa, NULL);
     h->pty = h->listen_fd = h->client = -1;
     spool_open(&h->log);
-    h->th5.path = "rec.th5";
+    snprintf(h->th5_path, sizeof(h->th5_path), "rec.th5");
+    h->th5.path = h->th5_path;
     h->screen = backmux_screen_new(s->rows, s->cols);
     if (!h->screen || (h->listen_fd = listen_here()) < 0) {
         snprintf(why, sizeof(why), "the shim could not start: %s", strerror(errno));
@@ -308,7 +318,11 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
 _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
     static struct holder holder;
     struct holder *h = &holder;
-    h->token = s->token;
+    h->session = s->session, h->lost = s->lost;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || read(fd, &h->run, sizeof(h->run)) != (ssize_t)sizeof(h->run)) h->run = (uint64_t)getpid() << 32 ^ (uint64_t)time(NULL);
+    if (fd >= 0) close(fd);
+    if (!h->run) h->run = 1;
     start(h, s, ready);
     for (;;) {
         if (g_child) {

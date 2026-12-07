@@ -17,7 +17,8 @@
 
 /* What the relay asks for when it starts the process (SHIM_HELLO). */
 struct shim_start {
-    uint64_t token; /* of the relay that started it */
+    uint64_t session; /* of the relay that started it */
+    bool lost;        /* the folder held a run whose holder was gone: the link cleared it */
     unsigned short cols, rows;
     uint64_t not_before_ns;
     int envc, argc;

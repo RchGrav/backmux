@@ -51,10 +51,20 @@ or --env-file. The rest of its environment is the machine's own.
 Backmux connects to the shim in the background, so the command cannot ask
 for a password. Use an ssh key or an ssh agent.
 
-backmux end sends SIGHUP to the process, and SIGKILL 5 seconds later if it
-is still running. backmux kill stops only this machine's side at once. The
-process keeps running until backmux starts the same process again, which
-ends it first.
+The record shows the exit status that the shim reports from the machine.
+backmux end sends SIGHUP to the process there, and SIGKILL 5 seconds later
+if it is still running. backmux kill sends SIGKILL there.
+
+While the machine cannot be reached, end and kill report that the signal
+is pending, and the record shows the process as running. The signal goes
+there when the machine can be reached again. After that report, end or
+kill stops waiting while the machine still cannot be reached, and the
+record shows Lost.
+
+A record shows Lost when this machine lost track of the process, such as
+when the broker here was killed. The process may still run there.
+backmux start reconnects to it, or starts it again if it has ended.
+backmux restart ends it there first, then starts it again.
 
 To start a shell on a machine named pi, run
 backmux remote add pi -- ssh pi@192.0.2.10 and then backmux -dt --host pi.

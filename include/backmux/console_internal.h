@@ -198,7 +198,11 @@ void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen
                           unsigned channel, const char *buf, size_t len);
 void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_screen *screen);
 int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux_screen *screen, int64_t timeout_ms);
-void backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status);
+/* Ends the recording; gives the latest time it recorded (0 when there was
+ * no recorder). Its times are the wall clock at its start plus the time
+ * since, so they can be ahead of the wall clock once that is set back: a
+ * run that follows in the same archive starts no earlier than this. */
+uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status);
 void backmux_recorder_commit(struct backmux_recorder **rp);
 
 /* Control request text (src/console/request.c): hex payloads decoded in

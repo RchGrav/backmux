@@ -23,6 +23,10 @@ int transport_shim_script(char *out, size_t n);
 /* Copies the shim for that OS and machine there, from the relay (in a
  * session of its own); 0, or -1 with why. */
 int transport_upload(char **command, const char *os, const char *arch, char *why, size_t wn);
+/* Reads what the machine prints before the shim's first frame, a byte at a
+ * time so no frame byte is taken: 1 at the shim's banner, 0 when it asks
+ * for a copy (os, arch: 16 bytes each), -1 with why. */
+int transport_preamble(struct transport *t, char *why, size_t wn, char *os, char *arch);
 
 /* What a remote machine is (remote_probe.c). */
 enum remote_kind { REMOTE_KIND_SSH, REMOTE_KIND_SHIM, REMOTE_KIND_INSTALLED };

@@ -43,17 +43,19 @@ program in the terminal here is the transport, not the process.
 The processes, from this machine to the remote one:
 
 1. The broker here runs the relay as its program, with its own recorder
-   off: `backmux remote relay [--env-names A,B] NAME -- COMMAND...`
-   (`src/runtime/shim_relay.c`).
+   off: `backmux remote relay [--fresh] [--env-names A,B] NAME --
+   COMMAND...` (`src/runtime/shim_relay.c`). `--fresh` comes from
+   `backmux restart`.
 2. The relay starts the transport: the machine's command with one more
    word, a shell command that runs the shim. The transport runs in a
    session of its own, so the signals that end the relay's process group
    do not cut the connection first. For the same reason, ssh cannot ask for
    a password there.
-3. On the machine, the link (`src/shim/main.c`) prints `BACKMUX-SHIM 1`,
-   reads the relay's hello, and connects to the holder's socket. It starts
-   the holder when the hello asks to start the process and no holder runs.
-   Then it copies bytes both ways.
+3. On the machine, the link (`src/shim/main.c`) prints `BACKMUX-SHIM 2`,
+   reads the relay's hello, and connects to the holder's socket. When no
+   holder runs, the link starts one if the hello asks to start the
+   process. Otherwise it answers that no process runs there. Then it
+   copies bytes both ways.
 4. The holder (`src/shim/holder.c`) runs in a session of its own and owns
    the process's terminal, a screen model, the recorder, and the spool log.
    It outlives lost connections.
@@ -65,10 +67,17 @@ The files on the machine:
 | `~/.cache/backmux/remote/<hash>/backmux-shim` | The shim. `<hash>` is the first 12 hex digits of the SHA-256 of its compressed bytes, so a machine runs only the shim that this build speaks with. A copy removes the other hash folders. |
 | `~/.cache/backmux/remote/spool/<ID>/sock` | The holder's socket. `<ID>` is the Backmux ID. |
 | `~/.cache/backmux/remote/spool/<ID>/log.<offset>` | Spool log segments of whole records, about 4 MiB each, named by the offset of their first byte in 16 hex digits. |
-| `~/.cache/backmux/remote/spool/<ID>/rec.th5*` | The screens, recorded in libth's spool mode: the header, the open chunk (`.tail`), closed chunks (`.chunk-<start>`), and the end time (`.end`). |
+| `~/.cache/backmux/remote/spool/<ID>/rec.th5*`, `rec.<n>.th5*` | The screens, recorded in libth's spool mode: the header, the open chunk (`.tail`), closed chunks (`.chunk-<start>`), and the end time (`.end`). Each new recording run (below) has a file of its own. |
 
 The holder deletes the folder after the relay acknowledges the whole log,
-including the exit status.
+including the exit status. It deletes the folder before it closes the
+connection, so a relay that starts the process again after the old relay
+exited finds no folder and starts a new holder.
+
+When the link finds a folder whose holder no longer answers, the machine
+restarted or the holder was killed. The process's exit status is then
+unknown. The link clears the folder before it starts a new holder, and the
+holder's first answer says that an earlier run was lost.
 
 ## The protocol
 
@@ -77,7 +86,8 @@ Frames carry a type byte, a channel (u32, big-endian, always 0), a length
 
 | Frame | Direction | Payload |
 | --- | --- | --- |
-| `H` hello | here to there | u8 protocol, u64 log offset applied, u64 token, the ID; to start the process, also u16 columns, u16 rows, u64 earliest recording time, the environment, an empty string, and the argv |
+| `H` hello | here to there | u8 protocol, u64 session (random for each relay process), u64 run and u64 offset (the relay's place: the holder's run it applied the log of, 0 for none, and the offset it applied to), the ID; to start the process when none runs there, also u16 columns, u16 rows, u64 earliest recording time, the environment, an empty string, and the argv |
+| `S` state | there to here | the answer to each hello: u64 run (0: no process runs there), u64 first log byte kept, u8 flags: started for this hello (1), ended (2), an earlier run was lost (4) |
 | `I` input | here to there | u64 offset, then input |
 | `i` input acknowledged | there to here | u64: every input byte before it was taken |
 | `W` window | here to there | u16 columns, u16 rows |
@@ -90,20 +100,41 @@ Frames carry a type byte, a channel (u32, big-endian, always 0), a length
 The spool log holds records: a type byte, a length (u32, big-endian), and
 the payload. The types are output (`o`), the recorder's archive calls
 (`c`), the screens' header (`h`), open chunk (`t`), closed chunk (`k`), and
-end time (`e`), and the exit status (`x`).
+end time (`e`), the exit status (`x`), and the start of a new recording run
+(`r`).
+
+The holder is the truth about the process: a connection never ends it, and
+only the holder reports how the process ended. Each holder picks a random
+nonzero run. A run in the hello other than the holder's means the relay's
+place belongs to an earlier holder; the holder then sends its log from the
+first byte it kept.
 
 ## Delivery through lost connections
 
 The holder sends the log from the oldest unacknowledged byte, 256 KiB to a
 frame, while less than 1 MiB waits to be sent. The relay applies whole
-records and acknowledges at most every 200 ms or 64 KiB. The holder deletes
-a segment once the acknowledgment covers it.
+records and acknowledges them once a second, or sooner when 1 MiB was
+applied since the last acknowledgment. The holder deletes a segment once
+the acknowledgment covers it.
+
+Before each acknowledgment, the relay calls `fsync` on the output log, the
+archive, and the screens, then on its place, `<ID>.place`. The archive and
+the screens are therefore on this machine's disk before the holder deletes
+their records. Output passes through the broker's terminal to the log, so
+output that is still on that way is not (see Known gaps). Between
+acknowledgments, the relay writes its place after each frame it applies,
+without `fsync`. A relay that is killed thus leaves the place it reached.
 
 After a lost connection, the relay connects again after 1 s, doubling to
-10 s. Its hello carries the offset it applied, and the holder sends again
-from the start of the oldest segment it kept. The relay skips the bytes it
-already has. A connection with no frame for 45 s counts as lost; the relay
-pings every 15 s.
+10 s. An end or kill makes it try at once. Its hello carries its place, and
+the holder sends again from the start of the oldest segment it kept. The
+relay skips the bytes it already has. A connection with no frame for 45 s
+counts as lost; the relay pings every 15 s.
+
+A relay started later, after this machine lost the old relay, reads the
+place and goes on with the same process. Output that the old relay did not
+apply arrives whole. When the old relay was killed while it applied a
+frame, the part of that frame it applied appears twice.
 
 Input works the same way in the other direction. The relay keeps input
 until the holder acknowledges it, up to 1 MiB, and sends it again after a
@@ -111,8 +142,10 @@ reconnection. The holder skips input it took before. Past 1 MiB of
 unacknowledged input, the relay drops new input, because the process is
 not reading.
 
-At the first start, three failed connections end the process here. The
-reason is the last line on its screen.
+When three connections fail before any reaches the shim, the relay gives
+up. With no place kept, the relay exits with status 1, and the reason is
+the last line on its screen. With a place kept, a process may still run
+there, and the record shows Lost.
 
 ## The recording
 
@@ -129,25 +162,64 @@ The hello's earliest recording time is the later of the archive's last
 moment and the screens' end time. A relaunch therefore records after
 everything that the files already hold, as a relaunch here does.
 
+The replay maps the call log's ids to the archive writer's ids in the
+relay's memory, so a new relay cannot go on with calls that an old relay
+began. A hello with a new session therefore makes the holder end its
+recording run, write an `r` record, and start another run. The new relay
+skips calls until that record. The archive thus has a break between the old
+relay's place and the reconnection: the output log and the screens have
+that stretch, and the archive does not. The new run starts no earlier than
+the latest time that the old run recorded, because the recorder's times
+can be ahead of the wall clock after the wall clock is set back.
+
 The broker here answers the program's terminal queries, because it shows
 the terminal. The holder discards its own screen's answers, so the program
 does not get each answer twice.
 
 ## Ending and relaunching
 
+The relay exits with the exit status that the shim reports. A relay that
+started nothing exits with status 1. When the relay cannot learn the exit
+status of a process it started or reconnected to, it kills itself with
+SIGKILL. The broker
+stamps a relay that died by a signal as `lost` (`BACKMUX_STATUS_LOST`), and
+`ps` shows Lost. A broker that died without a stamp, as in a power cut,
+leaves a remote record with no exit code, which also shows Lost
+(`src/runtime/state.c`).
+
 - The process exits: the exit record carries the wait status, the relay
   exits with the same code, and its last acknowledgment lets the holder
-  delete the folder.
-- `backmux end` sends SIGHUP to the relay, which passes it on. When the
-  process still runs 5 s later, the relay sends SIGKILL there, and exits
-  3 s after that if no exit status arrives. SIGINT and SIGQUIT are passed
-  on without ending anything.
-- `backmux kill` ends the relay at once, and the process there keeps
-  running. The next relaunch ends it: the new relay's hello carries a new
-  token, and a holder started by another token ends its process (SIGHUP,
-  then SIGKILL after 2 s) and removes its folder. The relay then connects
-  again and starts the command. Output that the old relay did not receive
-  is lost.
+  delete the folder. The relay deletes its place.
+- `backmux end`: the broker sends SIGUSR1 to the relay, which sends SIGHUP
+  there. A process that still runs 5 s later gets SIGKILL from the relay.
+  `backmux end` itself sends SIGKILL after 5 s. `backmux kill -s TERM`
+  works the same way with SIGTERM. SIGINT is passed on without ending
+  anything.
+- `backmux kill`: the broker sends SIGUSR2 to the relay, which sends
+  SIGKILL there.
+- The machine cannot be reached: the relay keeps the signal and sends it
+  after the next hello. `kill` waits 5 s for the exit status; `end` waits
+  5 s, sends SIGKILL, and waits 5 s more. Each then reports that the
+  signal is pending, and exits with status 4. A second SIGUSR2 while the
+  relay is not connected makes it give up: the record shows Lost, and the
+  place stays for a later relay.
+- The terminal here closes (SIGHUP to the relay): the relay keeps its place
+  and dies by SIGKILL, and the process there runs on.
+- The relay is killed here: the record shows Lost. `backmux start`
+  reconnects to the process, and prints that it was still running.
+- The process ended while no relay was connected: the next relay applies
+  the log to its exit record, prints the earlier exit status, and starts
+  the command again. When the place says the old relay already applied the
+  exit record, the relay takes the status from the place.
+- `backmux restart` passes `--fresh`. The relay first asks for no new
+  process. When a process still runs there, the relay ends it with SIGHUP,
+  collects its exit status, and then starts the command again.
+- A relay that was connected to the process reconnects and finds no
+  holder: the machine restarted, or the shim's holder was stopped. The
+  relay prints that, and the record shows Lost.
+- A relay that starts with a place finds the folder with no holder: the
+  link starts the command again, and the relay prints that the earlier
+  process ended with its holder.
 
 ## Plain ssh sessions
 
@@ -185,7 +257,17 @@ Compressed sizes measured on 2026-12-07 with `RELEASE_SIZE=1`:
 
 - A machine with backmux installed runs the process under the shim. A peer
   that owns the process on that machine is not built.
-- After `backmux kill`, the process there runs until the next relaunch.
-- The relay does not keep its place in the spool log across its own
-  restart. A relaunch therefore ends a process that is still running there,
-  instead of reconnecting to it.
+- A machine that is gone for good leaves the record showing the process as
+  running until another `end` or `kill` after the pending-signal report,
+  which leaves it Lost.
+- A restart of the remote machine loses the part of the run that the relay
+  had not received, and the process's exit status.
+- `purge lost` removes a Lost record whose process may still run there.
+  Nothing then reaches that process, and its folder stays on the machine.
+- After a power cut here, the output log can miss output: the output that
+  was on its way through the broker's terminal at the last acknowledgment,
+  and the output after it when the place written after a frame reached
+  the disk and the log did not.
+- While the relay connects, it does not read signals. With a machine that
+  does not answer, `end` and `kill` can report a pending signal for as long
+  as the machine's command takes to fail; ssh's `ConnectTimeout` bounds it.

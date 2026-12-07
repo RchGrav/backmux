@@ -39,9 +39,14 @@ struct backmux_console_options {
     bool pipe;
     bool split_output;
     bool program; /* program, rather than shell, in broker-chat hints */
-    /* The program records the terminal itself (the relay for a process on a
-     * remote machine): the broker writes the output log, not the recording. */
-    bool no_recording;
+    /* The program is the relay for a process on a remote machine
+     * (runtime/shim_relay.c). It records the terminal itself: the broker
+     * writes the output log, not the recording. end and kill reach it as
+     * SIGUSR1 (for SIGHUP) and SIGUSR2 (for SIGKILL), since a SIGHUP means
+     * its terminal is gone and a SIGKILL could pass nothing on. It dies by
+     * a signal only when it cannot learn how the process ended: the record
+     * is then stamped Lost. */
+    bool relay;
     /* Broker-chat keys: prefix, detach, and chat toggle. */
     unsigned char lead_key, detach_key, chat_key;
     /* Typed into the program once it runs (NULL: nothing): how recall

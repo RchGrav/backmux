@@ -5,29 +5,38 @@
 #include "remote_internal.h"
 #include "shim_relay.h"
 
-/* runtime/shim_relay.c - backmux remote relay NAME -- COMMAND...: the
- * program of the broker of a process on a remote machine (shim_relay.h).
- * It reaches the machine over its command, starts the shim there (copying
- * it first when the machine has none), and asks it to start the process,
- * or to go on with it after a lost connection. Its terminal's input goes
- * to the process; the spool log comes back and is applied here. After a
- * lost connection it connects again, and the shim sends the log from the
- * last byte acknowledged. Input is kept until the shim acknowledges it, up
- * to INPUT_HELD bytes, and is sent again after a reconnection: input sent
- * into a connection as it was lost, or while it was down, still arrives. */
+/* runtime/shim_relay.c - backmux remote relay [--fresh] [--env-names
+ * A,B] NAME -- COMMAND...: the program of the broker of a process on a
+ * remote machine (shim_relay.h). It reaches the machine over its command,
+ * starts the shim there (copying it first when the machine has none), and
+ * asks it to start the process unless it runs there already. Its
+ * terminal's input goes to the process; the spool log comes back and is
+ * applied here. After a lost connection it connects again, and the shim
+ * sends the log from the last byte acknowledged. Input is kept until the
+ * shim acknowledges it, up to INPUT_HELD bytes, and is sent again after a
+ * reconnection: input sent into a connection as it was lost, or while it
+ * was down, still arrives.
+ *
+ * The shim is the truth about the process. The relay exits with the exit
+ * status the shim reports, and with no other: when it cannot learn one, it
+ * dies by SIGKILL, which the broker stamps on the record as Lost. Its place
+ * in the log is kept beside the recording (NAME.place), so a relay started
+ * later goes on with the process where this one stopped. --fresh (restart)
+ * ends a process that still runs there first.
+ *
+ * The broker passes on backmux end as SIGUSR1 (SIGHUP there) or SIGTERM,
+ * and backmux kill as SIGUSR2 (SIGKILL there). A SIGHUP here means the
+ * terminal here is gone: the process there runs on. */
 
-#define PREAMBLE_MS 30000
-#define ACK_BYTES (64u * 1024)
-#define ACK_MS 200
+#define ACK_BYTES (1u << 20)
+#define ACK_MS 1000 /* each acknowledgment makes the recording durable first */
 #define PING_MS 15000
 #define SILENT_MS 45000 /* no frame for this long: the connection is gone */
 #define RETRY_MAX_MS 10000
-#define FIRST_TRIES 3   /* a machine never reached this many times: the process does not start */
-/* Ended here (SIGHUP or SIGTERM, as backmux end sends): the process there
- * gets the signal, then SIGKILL after KILL_AFTER_MS, before backmux end
- * would kill the relay, which could pass nothing on after that. */
+#define FIRST_TRIES 3   /* a machine never reached this many times: nothing starts */
+/* Ended (SIGHUP or SIGTERM): the process there gets the signal, then
+ * SIGKILL after KILL_AFTER_MS. */
 #define KILL_AFTER_MS 5000
-#define END_WAIT_MS 3000
 #define INPUT_HELD (1u << 20)
 #define INPUT_FRAME (64u * 1024)
 
@@ -48,23 +57,29 @@ static int64_t mono_ms(void) {
 
 struct relay {
     char **transport;
-    const char *id;
+    const char *id, *machine;
     int argc;
     char **argv;
     struct shim_apply a;
     struct transport t;
     struct remote_link link;
-    bool up, started;
-    bool hung_up; /* the terminal here closed */
+    bool up;
+    bool reached;  /* the shim answered a hello */
+    bool attached; /* to this run of the process there: a hello no longer asks to start it */
+    bool collect;  /* the run there is an earlier one: applied to its end, then the process starts */
+    bool again;    /* connect again at once */
+    bool hung_up;  /* the terminal here closed */
     unsigned char *held; /* input the shim has not acknowledged, from held_at */
     size_t held_len, held_cap;
     uint64_t held_at;
     int tries, backoff_ms;
     int64_t retry_at, rx_ms, ping_ms, ack_ms;
     uint64_t acked;
-    uint64_t token; /* this relay's, in every hello (backmux/link.h) */
+    uint64_t session; /* this relay's, in every hello (backmux/link.h) */
     int ending;  /* the signal the process was ended with here */
     bool killed; /* SIGKILL went after it */
+    int kills;   /* SIGKILL was asked for this many times (backmux kill, or backmux end after 5 s) */
+    bool told;   /* that the machine cannot be reached, while it is ending */
     int64_t end_by;
     char why[400];
 };
@@ -118,13 +133,14 @@ static bool passed(const char *entry) {
 
 static int hello(struct relay *r) {
     extern char **environ;
-    unsigned char *b = NULL, head[17];
+    unsigned char *b = NULL, head[SHIM_HELLO_HEAD];
     size_t len = 0, cap = 0;
     head[0] = SHIM_PROTOCOL;
-    remote_put_u64(head + 1, r->a.applied);
-    remote_put_u64(head + 9, r->token);
+    remote_put_u64(head + 1, r->session);
+    remote_put_u64(head + 9, r->a.run);
+    remote_put_u64(head + 17, r->a.applied);
     bool ok = put(&b, &len, &cap, head, sizeof(head)) && put(&b, &len, &cap, r->id, strlen(r->id) + 1);
-    if (ok && !r->started) {
+    if (ok && !r->attached && !r->collect) {
         struct winsize ws = {.ws_col = 80, .ws_row = 24};
         unsigned char size[12];
         if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) != 0 || !ws.ws_col || !ws.ws_row) ws.ws_col = 80, ws.ws_row = 24;
@@ -139,54 +155,6 @@ static int hello(struct relay *r) {
     int rc = ok ? remote_link_send(&r->link, SHIM_HELLO, 0, b, len, NULL, 0) : -1;
     free(b);
     return rc;
-}
-
-/* Reads what the machine prints before the shim's first frame, a byte at
- * a time so no frame byte is taken: the shim's banner, or the line that
- * asks for a copy of it. 1: the banner; 0: a copy is needed (os, arch). */
-static int preamble(struct relay *r, char *os, char *arch) {
-    char line[512];
-    size_t n = 0;
-    int64_t until = mono_ms() + PREAMBLE_MS;
-    for (;;) {
-        struct pollfd p[2] = {{.fd = r->t.out, .events = POLLIN}, {.fd = r->t.err, .events = POLLIN}};
-        int64_t left = until - mono_ms();
-        if (left <= 0 || poll(p, r->t.err >= 0 ? 2 : 1, (int)left) <= 0) {
-            snprintf(r->why, sizeof(r->why), "the machine did not answer");
-            return -1;
-        }
-        if (r->t.err >= 0 && (p[1].revents & (POLLIN | POLLHUP))) {
-            char e[512];
-            ssize_t k = read(r->t.err, e, sizeof(e) - 1);
-            if (k > 0) {
-                e[k] = '\0';
-                char *last = e;
-                for (char *nl = strchr(e, '\n'); nl && nl[1]; nl = strchr(nl + 1, '\n')) last = nl + 1;
-                last[strcspn(last, "\r\n")] = '\0';
-                if (*last) snprintf(r->why, sizeof(r->why), "%.380s", last);
-            } else if (k == 0) {
-                close(r->t.err), r->t.err = -1;
-            }
-        }
-        if (!(p[0].revents & (POLLIN | POLLHUP))) continue;
-        char c;
-        ssize_t k = read(r->t.out, &c, 1);
-        if (k == 0 || (k < 0 && errno != EAGAIN && errno != EINTR)) {
-            if (!r->why[0]) snprintf(r->why, sizeof(r->why), "the connection closed");
-            return -1;
-        }
-        if (k < 0) continue;
-        if (c != '\n') {
-            if (n < sizeof(line) - 1) line[n++] = c;
-            continue;
-        }
-        line[n] = '\0';
-        n = 0;
-        if (!strncmp(line, SHIM_BANNER, strlen(SHIM_BANNER) - 1) && !line[strlen(SHIM_BANNER) - 1]) return 1;
-        if (!strncmp(line, REMOTE_NEED_PREFIX, strlen(REMOTE_NEED_PREFIX)) &&
-            sscanf(line + strlen(REMOTE_NEED_PREFIX), "%15s %15s", os, arch) == 2)
-            return 0;
-    }
 }
 
 static void disconnect(struct relay *r) {
@@ -224,7 +192,7 @@ static void connect_once(struct relay *r) {
             snprintf(r->why, sizeof(r->why), "cannot run %s: %s", r->transport[0], strerror(errno));
             break;
         }
-        int got = preamble(r, os, arch);
+        int got = transport_preamble(&r->t, r->why, sizeof(r->why), os, arch);
         if (got == 1) {
             remote_link_init(&r->link, r->t.out, r->t.in);
             r->up = true;
@@ -232,9 +200,11 @@ static void connect_once(struct relay *r) {
             window(r);
             send_input(r, r->held_at, r->held, r->held_len);
             if (r->ending) send_signal(r, r->killed ? SIGKILL : r->ending);
+            if (r->ending && !r->killed) r->end_by = mono_ms() + KILL_AFTER_MS; /* from when it can arrive */
             r->rx_ms = r->ping_ms = r->ack_ms = mono_ms();
             r->tries = 0;
             r->backoff_ms = 1000;
+            r->told = false;
             return;
         }
         transport_stop(&r->t);
@@ -250,11 +220,12 @@ static int exit_code(int status) {
     return 1;
 }
 
-/* The process ended there and its log is applied: the last acknowledgment
- * lets the shim leave the machine. */
-static int finish(struct relay *r) {
+/* The run there ended and its log is applied: the last acknowledgment
+ * lets the shim leave the machine, and no place is kept for the run. */
+static void last_ack(struct relay *r) {
     unsigned char at[8];
     remote_put_u64(at, r->a.applied);
+    shim_apply_drop_place(&r->a);
     if (r->up && remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0) {
         int64_t until = mono_ms() + 3000;
         while (remote_link_queued(&r->link) && mono_ms() < until && remote_link_flush(&r->link) == 0) {
@@ -267,20 +238,81 @@ static int finish(struct relay *r) {
             if (read(r->t.out, buf, sizeof(buf)) == 0) break;
         }
     }
+}
+
+static int finish(struct relay *r) {
+    last_ack(r);
     if (r->up) remote_link_free(&r->link), r->up = false;
     transport_stop(&r->t);
     shim_apply_close(&r->a);
     return exit_code(r->a.status);
 }
 
+/* No exit status can be learned: the broker stamps the record Lost. keep:
+ * the process there may run on, and a later relay goes on with it. */
+static _Noreturn void lost(struct relay *r, const char *fmt, bool keep) {
+    if (fmt) say(fmt, r->machine);
+    if (keep) (void)shim_apply_keep_place(&r->a);
+    else shim_apply_drop_place(&r->a);
+    transport_stop(&r->t);
+    (void)kill(getpid(), SIGKILL);
+    _exit(1);
+}
+
+/* The earlier run's end is applied (--fresh, or a run found ended): the
+ * process starts now. */
+static void collected(struct relay *r) {
+    char status[64];
+    snprintf(status, sizeof(status), "%d", exit_code(r->a.status));
+    say("the earlier process there ended with exit status %s", status);
+    last_ack(r);
+    r->a.exited = false;
+    r->collect = r->attached = false;
+    r->ending = r->kills = 0, r->killed = false;
+    disconnect(r);
+    r->retry_at = mono_ms(), r->backoff_ms = 1000;
+}
+
+static void end_there(struct relay *r, int sig) {
+    if (!r->ending) r->ending = sig, r->end_by = mono_ms() + KILL_AFTER_MS;
+    if (!r->up) r->retry_at = mono_ms(); /* try the machine now */
+    send_signal(r, sig);
+}
+
+/* The holder's answer to a hello (backmux/link.h). */
+static void state(struct relay *r, const unsigned char *p) {
+    uint64_t run = remote_get_u64(p);
+    unsigned flags = p[16];
+    r->reached = true;
+    if (!run && r->collect) { /* nothing runs there to end first */
+        r->collect = false, r->again = true, r->link.closed = true;
+        return;
+    }
+    if (!run) lost(r, "the process on %s is gone: the machine restarted, or the shim's holder there was stopped; how it ended is not known", false);
+    shim_apply_state(&r->a, run, remote_get_u64(p + 8), flags & SHIM_STATE_ENDED);
+    if (r->attached) return;
+    if (flags & SHIM_STATE_LOST) say("the process that ran on %s before ended with its holder; it was started again", r->machine);
+    if (r->collect) {
+        if (!(flags & SHIM_STATE_ENDED)) end_there(r, SIGHUP);
+    } else if ((flags & SHIM_STATE_ENDED) && !(flags & SHIM_STATE_STARTED)) {
+        r->collect = true; /* its end comes first; then the process starts */
+    } else {
+        r->attached = true;
+        if (!(flags & SHIM_STATE_STARTED)) say("reconnected to the process on %s: it was still running", r->machine);
+    }
+}
+
 static void frame(struct relay *r, const struct remote_frame *f) {
     r->rx_ms = mono_ms();
-    if (f->type == SHIM_LOG && f->len >= 8) {
-        r->started = true;
+    if (f->type == SHIM_STATE && f->len >= 17) {
+        state(r, f->payload);
+    } else if (f->type == SHIM_LOG && f->len >= 8) {
         if (shim_apply_log(&r->a, remote_get_u64(f->payload), f->payload + 8, f->len - 8) != 0) {
             say("%s", r->a.why);
+            if (r->attached) lost(r, NULL, true);
             _exit(1);
         }
+        shim_apply_note_place(&r->a);
     } else if (f->type == SHIM_INPUT_ACK && f->len >= 8) {
         uint64_t to = remote_get_u64(f->payload);
         if (to > r->held_at && to <= r->held_at + r->held_len) {
@@ -292,6 +324,7 @@ static void frame(struct relay *r, const struct remote_frame *f) {
         char why[300];
         snprintf(why, sizeof(why), "%.*s", (int)(f->len < 299 ? f->len : 299), (const char *)f->payload);
         say("%s", why);
+        if (r->attached) lost(r, NULL, true);
         _exit(1);
     }
 }
@@ -311,12 +344,19 @@ static void signals(struct relay *r) {
     unsigned char s[16];
     ssize_t n = read(g_sig[0], s, sizeof(s));
     for (ssize_t i = 0; i < n; i++) {
-        if (s[i] == SIGWINCH) {
-            window(r);
-            continue;
+        switch (s[i]) {
+        case SIGWINCH: window(r); break;
+        case SIGUSR1: end_there(r, SIGHUP); break;
+        case SIGTERM: end_there(r, SIGTERM); break;
+        case SIGUSR2: /* asked again while the machine cannot be reached: stop waiting */
+            if (++r->kills > 1 && !r->up)
+                lost(r, "the kill has not reached %s; this machine stops waiting, and the process there may still be running", true);
+            end_there(r, SIGKILL);
+            r->killed = true;
+            break;
+        case SIGHUP: lost(r, NULL, true); /* the terminal here is gone */
+        default: send_signal(r, s[i]); break; /* SIGINT, SIGQUIT */
         }
-        if ((s[i] == SIGHUP || s[i] == SIGTERM) && !r->ending) r->ending = s[i], r->end_by = mono_ms() + KILL_AFTER_MS;
-        send_signal(r, s[i]);
     }
 }
 
@@ -327,7 +367,10 @@ static void timers(struct relay *r) {
     if (r->a.applied > r->acked && (r->a.applied - r->acked >= ACK_BYTES || now - r->ack_ms >= ACK_MS)) {
         unsigned char at[8];
         remote_put_u64(at, r->a.applied);
-        if (remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0) r->acked = r->a.applied, r->ack_ms = now;
+        r->ack_ms = now;
+        /* Acknowledged bytes are deleted there: they must be kept here first. */
+        if (shim_apply_keep_place(&r->a) == 0 && remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0)
+            r->acked = r->a.applied;
     }
     if (now - r->ping_ms >= PING_MS) {
         (void)remote_link_send(&r->link, SHIM_PING, 0, NULL, 0, NULL, 0);
@@ -340,15 +383,19 @@ static int run(struct relay *r) {
     r->backoff_ms = 1000;
     connect_once(r);
     for (;;) {
-        if (r->a.exited) return finish(r);
+        if (r->a.exited && !r->collect) return finish(r);
+        if (r->a.exited) collected(r);
         int64_t now = mono_ms();
-        if (r->ending && now >= r->end_by) {
-            if (r->killed) return 128 + r->ending;
-            send_signal(r, SIGKILL);
-            r->killed = true, r->end_by = now + END_WAIT_MS;
+        if (r->ending && !r->killed && r->up && now >= r->end_by) send_signal(r, SIGKILL), r->killed = true;
+        if (r->ending && !r->up && !r->told) {
+            say("%s cannot be reached now; the signal goes there when it can be", r->machine);
+            r->told = true;
         }
-        if (!r->up && !r->started && r->tries >= FIRST_TRIES) {
-            say("%s", r->why[0] ? r->why : "the machine cannot be reached");
+        if (!r->up && !r->reached && r->tries >= FIRST_TRIES) {
+            const char *why = r->why[0] ? r->why : "the machine cannot be reached";
+            /* A place kept: a process may run there still. */
+            if (r->a.run) say("%s", why), lost(r, NULL, true);
+            say("%s", why);
             return 1;
         }
         if (!r->up && now >= r->retry_at) {
@@ -356,7 +403,7 @@ static int run(struct relay *r) {
             continue;
         }
         int64_t wait = r->up ? ACK_MS : r->retry_at - now;
-        if (r->ending && r->end_by - now < wait) wait = r->end_by - now;
+        if (r->ending && !r->killed && r->up && r->end_by - now < wait) wait = r->end_by - now;
         int timeout = wait > 0 ? (int)wait : 0;
         struct pollfd p[4] = {{.fd = r->hung_up ? -1 : STDIN_FILENO, .events = POLLIN}, {.fd = g_sig[0], .events = POLLIN},
                               {.fd = r->up ? r->t.out : -1, .events = POLLIN},
@@ -372,7 +419,10 @@ static int run(struct relay *r) {
         }
         if (r->a.exited) continue;
         timers(r);
-        if (remote_link_flush(&r->link) != 0 || r->link.closed) disconnect(r);
+        if (remote_link_flush(&r->link) != 0 || r->link.closed) {
+            disconnect(r);
+            if (r->again) r->again = false, r->retry_at = mono_ms(), r->backoff_ms = 1000;
+        }
     }
 }
 
@@ -381,7 +431,11 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     struct backmux_remote machine;
     static struct relay r;
     char log_path[BACKMUX_PATH_MAX];
-    if (argc >= 2 && !strcmp(argv[0], "--env-names")) g_env_names = argv[1], argc -= 2, argv += 2;
+    for (;;) {
+        if (argc >= 1 && !strcmp(argv[0], "--fresh")) r.collect = true, argc--, argv++;
+        else if (argc >= 2 && !strcmp(argv[0], "--env-names")) g_env_names = argv[1], argc -= 2, argv += 2;
+        else break;
+    }
     /* The command line's parser takes the -- that keeps the command's
      * options from being read as backmux's. */
     int skip = argc >= 2 && !strcmp(argv[1], "--") ? 2 : 1;
@@ -394,7 +448,7 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
         say("no remote machine is named %s", argv[0]);
         return 1;
     }
-    r.id = id, r.argc = argc - skip, r.argv = argv + skip;
+    r.id = id, r.machine = argv[0], r.argc = argc - skip, r.argv = argv + skip;
     if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0 ||
         shim_apply_open(&r.a, log_path, STDOUT_FILENO) != 0) {
         say("%s", r.a.why[0] ? r.a.why : "the process's log path is too long");
@@ -411,12 +465,12 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa = {.sa_handler = on_signal};
     sigemptyset(&sa.sa_mask);
-    int sigs[] = {SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT};
+    int sigs[] = {SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2};
     for (size_t i = 0; i < sizeof(sigs) / sizeof(*sigs); i++) sigaction(sigs[i], &sa, NULL);
     r.t.pid = -1, r.t.in = r.t.out = r.t.err = -1;
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (fd < 0 || read(fd, &r.token, sizeof(r.token)) != (ssize_t)sizeof(r.token))
-        r.token = (uint64_t)getpid() << 32 ^ (uint64_t)mono_ms() ^ (uint64_t)time(NULL) << 20;
+    if (fd < 0 || read(fd, &r.session, sizeof(r.session)) != (ssize_t)sizeof(r.session))
+        r.session = (uint64_t)getpid() << 32 ^ (uint64_t)mono_ms() ^ (uint64_t)time(NULL) << 20;
     if (fd >= 0) close(fd);
     return run(&r);
 }
