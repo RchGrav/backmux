@@ -20,8 +20,9 @@
 /* 2: serve --link and --console, for linked machines; 3: --console takes a
  * generation and resumes; 4: a list names each process's agent, and a
  * message carries BACKMUX_LINK_SENDER; 5: a list carries the machine's
- * layouts */
-#define REMOTE_PROTOCOL 5
+ * layouts; 6: the link carries the person's chat name, chat moving, and its
+ * draft (linked_person.c) */
+#define REMOTE_PROTOCOL 6
 /* What the shim script prints when the machine has no copy of the shim:
  * then OS and processor, as uname -s and uname -m say them. */
 #define REMOTE_NEED_PREFIX "BACKMUX-NEED "

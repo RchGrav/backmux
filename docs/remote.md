@@ -270,7 +270,10 @@ copy of the bytes that no longer change is stored in
 `<store>/links/cache/NAME/`. `backmux msg name@NAME` names its sender as
 `sender@machine`, and while a linked machine cannot be reached, messages
 to it are held and sent when the link is up again. Chat lists the agents
-of linked machines and merges their chat history by time.
+of linked machines and merges their chat history by time. Linked machines
+are one person: the machine that links takes the other's chat name, a
+message to the person on the other machine shows as new here, and chat
+opened on one machine moves from the other, with its unsent text.
 `backmux remote rename NAME NEW-NAME` renames a machine that links this
 one; the old name still reaches it. It needs backmux on both machines. The design, what is
 built, and where it differs are in

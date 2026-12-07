@@ -1,0 +1,75 @@
+# tests/test_link_chat.sh - linked machines are one person
+# (docs/linked-workspaces.md, section 12, rule 8): one chat name, a message
+# to the person on the other machine shows here as new, and one chat window
+# that moves to the workspace that opens it, with its unsent text. Sourced
+# by test_backmux.sh, which calls register_link_chat_tests; link_setup and
+# its helpers come from test_link.sh, wait_screen from test_remote.sh,
+# fake_harness and chat_name_on_bar from test_screen.sh.
+
+# What each machine's chat holds, for a failure.
+link_chat_said() {
+  local f
+  for f in "$TEST_ROOT"/there/.local/state/backmux/chat/* "$HOME"/.local/state/backmux/chat/*.log* "$(link_store_here)"/chat-* "$(link_store_there)"/*.person "$(link_store_here)"/*.person; do
+    [ -f "$f" ] && { echo "== $f" >&2; head -c 600 "$f" >&2; echo >&2; }
+  done
+  ls "$TEST_ROOT"/there/.local/state/backmux/inbox/ >&2 2>/dev/null
+}
+
+link_chat_steps() {
+  local i
+  link_there config set chat-name groupme >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" config set chat-name hereme >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name pcws -- "$BACKMUX_TEST_REAL_BIN" shell --name pcsh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait pcws --match 'hereme' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
+  # an agent there, and a message the person had from it there before:
+  # history here, not new
+  fake_harness gemini || return 1
+  link_there -dt --name agentp -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
+  mkdir -p "$TEST_ROOT/there/.local/state/backmux/chat" || return 1
+  echo "$(date +%s) < agentp $(printf OLD-WORDS | od -An -tx1 | tr -d ' \n')" >>"$TEST_ROOT/there/.local/state/backmux/chat/groupme.log"
+  # the machine that links takes the other machine's chat name
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  for i in $(seq 1 100); do [ "$(chat_name_on_bar pcws)" = groupme ] && break; sleep 0.1; done
+  [ "$(chat_name_on_bar pcws)" = groupme ] || { echo "the chat name here is not the other machine's" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
+  out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "the setting keeps another name" >&2; return 1; }
+  out_has '^groupme$' link_there config get chat-name || { echo "the other machine's name changed" >&2; return 1; }
+  # a message to the person there, where no workspace runs, is new here
+  BACKMUX_ID= BACKMUX_NAME= link_there msg groupme TO-THE-PERSON >/dev/null 2>"$TEST_ROOT/tp.err" || { cat "$TEST_ROOT/tp.err" >&2; return 1; }
+  wait_screen pcws '1 new' || { link_chat_said; return 1; }
+  link_wait_file "$(ls "$(link_store_here)"/chat-*.log)" "$(printf OLD-WORDS | od -An -tx1 | tr -d ' \n')" || return 1
+  link_wait_file "$(link_store_here)/there.list" " agentp gemini " || return 1
+  wait_screen pcws 'agentp@there  gemini' || return 1
+  if "$BACKMUX_TEST_BIN" peek pcws | grep 'agentp@there' | grep -q ' new'; then echo "history from there shows as new" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; fi
+  # chat here, on the agent there, with text not sent yet
+  "$BACKMUX_TEST_BIN" send pcws -k C-Space -k c || return 1
+  "$BACKMUX_TEST_BIN" send pcws --text agentp -k Enter || return 1
+  wait_screen pcws '-> agentp@there' || return 1
+  "$BACKMUX_TEST_BIN" send pcws --text UNSENT-WORDS || return 1
+  wait_screen pcws 'UNSENT-WORDS' || return 1
+  # chat opened there moves there, with the text, on the same conversation
+  link_there detach --size 120 30 --name pctws -- "$BACKMUX_TEST_REAL_BIN" shell --name pctsh /bin/sh >/dev/null || return 1
+  link_there wait pctws --match 'groupme' --timeout 5000 >/dev/null || { link_there peek pctws >&2; return 1; }
+  link_there send pctws -k C-Space -k c || return 1
+  for i in $(seq 1 100); do link_there peek pctws | grep -q 'UNSENT-WORDS' && break; sleep 0.1; done
+  link_there peek pctws | grep -q 'UNSENT-WORDS' || { echo "the unsent text did not move there" >&2; link_there peek pctws >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
+  link_there peek pctws | grep -q -- '-> agentp ' || { echo "chat there is not on agentp" >&2; link_there peek pctws >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek pcws | grep -q 'UNSENT-WORDS'; then echo "chat here still shows the text" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; fi
+  # and back: opened here again, chat leaves there
+  "$BACKMUX_TEST_BIN" send pcws -k C-Space -k c || return 1
+  for i in $(seq 1 100); do link_there peek pctws | grep -q 'UNSENT-WORDS' || break; sleep 0.1; done
+  if link_there peek pctws | grep -q 'UNSENT-WORDS'; then echo "chat there stayed open" >&2; link_there peek pctws >&2; return 1; fi
+  wait_screen pcws 'UNSENT-WORDS' || return 1
+}
+
+test_link_one_person() {
+  link_setup || return 1
+  local rc=0
+  link_chat_steps || rc=$?
+  "$BACKMUX_TEST_BIN" kill pcws pcsh >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
+register_link_chat_tests() {
+  run_test "linked machines are one person: the machine that links takes the other's chat name; a message to the person there is new here; chat opened on one machine leaves the other, with its unsent text" test_link_one_person
+}

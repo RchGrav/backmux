@@ -21,6 +21,8 @@ Read or change user defaults in ~/.config/backmux/config.
     workspace ends. A name that a process or another chat name has is
     refused (exit 11). With no chat name yet, this is the name the first
     one gets; if it is unset or taken then, Backmux generates a name.
+    Linked machines share one chat name: backmux remote link takes the
+    other machine's, and a rename on one machine is made on the other.
 
   agents NAME...
     Program names that are agent harnesses besides the ones Backmux knows

@@ -139,14 +139,15 @@ void chat_ready(struct chat *c, int rows, int cols, int64_t now);
 /* The focused pane changed: its screen is what Ctrl-S sends. */
 void chat_set_screen(struct chat *c, struct backmux_screen *screen, const char *name);
 /* The chat key (the prefix then c): open chat, or hand the keyboard between
- * chat and the program. chat_open_on: open it on a process's conversation. */
+ * chat and the program. chat_open_on: open it on a process's conversation,
+ * by its ID here or name@machine on a linked machine. */
 void chat_toggle(struct chat *c);
 void chat_open_on(struct chat *c, const char *call_id, const char *label);
 void chat_put_away(struct chat *c);
 /* The unsent message, for chat moving to another terminal (section 12,
  * rule 6 of docs/linked-workspaces.md): its length, with up to cap bytes
- * copied to text, and the process conversation it is in (call_id and
- * label "" for another). set replaces it. */
+ * copied to text, and the process conversation it is in, as chat_open_on
+ * takes it (call_id and label "" for another). set replaces it. */
 size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, size_t idn, char *label, size_t ln);
 void chat_set_draft(struct chat *c, const char *text, size_t len);
 bool chat_visible(const struct chat *c);

@@ -1,12 +1,11 @@
 # Linked workspaces: the primary, shared zones, and other machines
 
-**Status: design agreed with the owner on 2026-12-07; steps 1 and 2 of
-section 14 are built, and step 3 is partly built (see "Built so far").** The owner's decisions are
+**Status: design agreed with the owner on 2026-12-07; the four steps of
+section 14 are built (see "Built so far").** The owner's decisions are
 stated as rules. Lines marked **(filled in)** are details the owner did not
 state; check those first. On 2026-12-07, Gemini 4 Carbon reviewed the
 design against the code in three rounds, and its findings are part of this
-version. Section 15 lists the questions: one still needs the owner's
-decision.
+version. Section 15 lists the questions and the owner's decisions.
 
 ## Built so far
 
@@ -197,6 +196,27 @@ Step 3 (linking machines) is partly built:
   `<store>/chat/<name>.draft`, and the workspace that has chat puts it
   before any text typed there (`src/console/mux_chat.c`). A draft is lost
   when its workspace ends.
+- One person (section 12, rule 8): outside a list, each side of a link
+  sends `person NAME` (its chat name) when the link starts and when the
+  name changes, `chat taken` when a workspace there opens chat, and
+  `draft WHERE NAME HEX` with the unsent text of a chat that moved
+  (`src/runtime/linked_person.c`, remote protocol 6). The machine that ran
+  `backmux remote link` takes the other's chat name when the link first
+  starts (`<store>/links/NAME.person` keeps the other's), unless it has the
+  chat name of another machine it links. After that, a rename on either
+  machine is followed on the other when the two had the same name; a name
+  taken by a process or another chat name is not followed. `chat taken`
+  writes `link MACHINE` to `<store>/chat/<name>.active`, so every workspace
+  here puts chat away and writes its draft, which the link sends to that
+  machine, with its conversation when it is with a process on either of
+  the two machines; that machine tells its other links. The link makes the
+  chat name when the machine has none, keeps it in use, and writes the
+  person's inbox into the conversation log once
+  (`src/store/chat_log.c`), so a message to the person reaches chat on the
+  other machine when no workspace runs there. A workspace shows a received
+  message from another machine's log as new; the history a link sends when
+  it connects is marked `h` in place of `c`, and
+  `<store>/links/chat-ID.past` holds where it ends, so it is not new.
 - The Remotes tab and colors (section 11, rules 5 and 6): the Record
   Manager's fifth tab lists the remote machines, then the machines that
   link this one (`src/console/mux_manager_remotes.c`). Enter lists the
@@ -653,8 +673,12 @@ when they are built.
    draft with it. As today, a draft is lost if the workspace fails.
 7. **(filled in)** `peek` and Assist reach a process on another machine as
    `name@machine`.
-8. Whether one person on two machines has one chat name or two is open
-   question 3 (section 15).
+8. Linked machines are one person (section 15, question 3): one chat name,
+   and one chat window, which moves to the workspace that opens it, on any
+   of them, with its unsent text. **(filled in)** The machine that links
+   takes the other machine's chat name when the link first starts; after
+   that, a rename on either machine is followed on the other. A message
+   to the person on another machine shows here as new.
 
 ## 13. Agents: MCP and ACP
 
@@ -701,15 +725,13 @@ Decided by the owner:
    workspaces; a process from another machine counts on the map where it
    is shown. At 96 panes, a new pane is refused with "all 96 panes are
    open: detach one (Ctrl-Space ]) to open another" (`MUX_PANES_FULL`).
-
-The owner decides this one. A recommendation follows.
-
-3. **One person on two machines.** The default chat name comes from the
-   user ID, which differs between machines (for example 1000 on Linux and
-   501 on macOS). Recommended: linked machines are one person, with one
-   chat window that moves to the workspace that opens it, and the machine
-   that joins takes the group's chat name. In either case, the recipient
-   picker also lists the people on linked machines.
+3. **One person on two machines** (decided 2026-12-07). The default chat
+   name comes from the user ID, which differs between machines (for
+   example 1000 on Linux and 501 on macOS). Linked machines are one
+   person, with one chat window that moves to the workspace that opens
+   it, and the machine that joins takes the group's chat name (section 12,
+   rule 8). The recipient picker lists the agents of linked machines; with
+   one person, there is no other person on them to list.
 
 These remain open:
 

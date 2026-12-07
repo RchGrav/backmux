@@ -159,8 +159,9 @@ processed it or completed a task. A reply to an outside sender is appended
 to that sender's inbox.
 
 The compositor checks its inbox and active-chat ownership every 250 ms.
-Opening the same chat identity in another terminal hides the window in the
-previous one and moves its unsent draft: the previous compositor writes it
+Opening the same chat identity in another terminal, on this machine or a
+linked one, hides the window in the previous one and moves its unsent
+draft: the previous compositor writes it
 to `<store>/chat/<name>.draft`, and the new one puts it before any text
 typed there. Sent and received conversation entries are appended to
 `<store>/chat/<name>.log` and replayed when chat first opens in a compositor.

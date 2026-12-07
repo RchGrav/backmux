@@ -257,8 +257,10 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
             char path[BACKMUX_PATH_MAX], line[ALIAS_MAX_LEN + 2];
             int k = snprintf(line, sizeof(line), "%s\n", rd->buf + 4); /* this machine's name there */
             if (linked_path(s->store, s->keep_as, ".as", path, sizeof(path)) == 0) remote_write_whole(path, line, (size_t)k);
-        } else if (!rd->in_list && !strncmp(rd->buf, "c ", 2)) {
+        } else if (!rd->in_list && (!strncmp(rd->buf, "c ", 2) || !strncmp(rd->buf, "h ", 2))) {
             linked_chat_keep(s->store, s->keep_as, rd->peer_id, rd->buf); /* a line of its chat history */
+        } else if (!rd->in_list && linked_person_line(s->store, s->home, s->keep_as, s->opens_for != NULL, rd->buf)) {
+            /* one person: the chat name, chat moving there, its draft */
         } else if (!rd->in_list && !strcmp(rd->buf, "unlinked")) {
             drop_file(s->store, s->keep_as, ".from"); /* messages to it are no longer held */
         } else if (!rd->in_list && s->opens_for && open_line(rd->buf, &a)) {
@@ -326,6 +328,7 @@ static void exchange(const struct side *s) {
     bool heard = false;
     pid_t flusher = -1;
     struct linked_chat_feed feed = {0};
+    struct linked_person person = {0};
     char you[ALIAS_MAX_LEN + 8]; /* the other machine's name here */
     int yn = snprintf(you, sizeof(you), "you %s\n", s->keep_as);
     (void)write_wait(s->out, you, (size_t)yn); /* a write that fails: the loop sees the end */
@@ -341,6 +344,8 @@ static void exchange(const struct side *s) {
             memcpy(sent, mine, n), sent_len = n;
             size_t cn = linked_chat_collect(s->store, &feed, mine, LIST_MAX); /* after the list, which names this machine */
             if (cn && write_wait(s->out, mine, cn) != 0) break;
+            size_t pn = linked_person_collect(s->store, s->home, s->keep_as, &person, mine, LIST_MAX);
+            if (pn && write_wait(s->out, mine, pn) != 0) break;
         }
         struct pollfd p[3] = {{.fd = s->in, .events = POLLIN}, {.fd = err, .events = POLLIN}, {.fd = s->listener, .events = POLLIN}};
         int ready = poll(p, 3, (int)(tick - now > 0 ? tick - now : 0));

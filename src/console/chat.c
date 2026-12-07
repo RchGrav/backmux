@@ -1911,7 +1911,8 @@ void chat_toggle(struct chat *c) {
 }
 
 void chat_open_on(struct chat *c, const char *call_id, const char *label) {
-    struct chat_thread *t = call_id && *call_id ? get_thread(c, TH_CALL, call_id, label ? label : call_id) : NULL;
+    enum thread_kind kind = call_id && strchr(call_id, '@') ? TH_OPERATOR : TH_CALL; /* name@machine: linked */
+    struct chat_thread *t = call_id && *call_id ? get_thread(c, kind, call_id, label ? label : call_id) : NULL;
     if (t) c->current = t;
     if (!c->visible) open_chat(c);
     else if (t) show_thread(c, t);
@@ -1923,7 +1924,8 @@ void chat_put_away(struct chat *c) {
 }
 
 size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, size_t idn, char *label, size_t ln) {
-    const struct chat_thread *t = c->current && c->current->kind == TH_CALL ? c->current : NULL;
+    const struct chat_thread *t = c->current;
+    if (t && t->kind != TH_CALL && !(t->kind == TH_OPERATOR && strchr(t->key, '@'))) t = NULL;
     if (idn) snprintf(call_id, idn, "%s", t ? t->key : "");
     if (ln) snprintf(label, ln, "%s", t ? t->label : "");
     if (c->in_len && cap) memcpy(text, c->input, c->in_len < cap ? c->in_len : cap);

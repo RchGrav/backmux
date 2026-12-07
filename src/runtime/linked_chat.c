@@ -15,13 +15,16 @@
  * The link sends this machine's conversation logs (<store>/chat/NAME.log,
  * which console/mux_chat.c writes) to the other machine a line at a time,
  * "c NAME OFFSET LINE", OFFSET being where the line starts in NAME.log.
- * When the link starts, it sends at most the last CHAT_TAIL bytes of each.
+ * When the link starts, it sends at most the last CHAT_TAIL bytes of each,
+ * as "h" lines: history, where "c" is a line written while the link is up.
  * The other machine keeps the lines in <store>/links/chat-ID.log, ID being
  * this store's ID, each line once: <store>/links/chat-ID.seen holds
  * "machine NAME", this machine's name there, then "NAME END" for each log,
- * the end of the last line kept. A lock (chat-ID.lock) orders two links
- * from one machine. A workspace merges the copies into its chat history by
- * time (console/mux_chat_merge.c). */
+ * the end of the last line kept. <store>/links/chat-ID.past holds where the
+ * last "h" line kept ends in chat-ID.log: a workspace shows the lines after
+ * it that the person received as new (section 12, rule 8). A lock
+ * (chat-ID.lock) orders two links from one machine. A workspace merges the
+ * copies into its chat history by time (console/mux_chat.c). */
 
 #define CHAT_TAIL (256 * 1024)
 #define CHAT_LINE_MAX (64 * 1024)
@@ -48,6 +51,7 @@ static size_t collect_log(const char *path, struct linked_chat_log *l, char *out
     }
     bool skip_part = false;
     if (l->sent < 0 || l->sent > st.st_size) { /* first look, or the log started again */
+        if (l->sent < 0) l->tail_end = st.st_size;
         l->sent = st.st_size > CHAT_TAIL ? st.st_size - CHAT_TAIL : 0;
         skip_part = l->sent > 0; /* a line cut by the tail is not sent */
     }
@@ -66,7 +70,7 @@ static size_t collect_log(const char *path, struct linked_chat_log *l, char *out
         size_t len = (size_t)(nl - buf);
         if (!skip_part) {
             char head[ALIAS_MAX_LEN + 40];
-            int hn = snprintf(head, sizeof(head), "c %s %lld ", l->name, (long long)l->sent);
+            int hn = snprintf(head, sizeof(head), "%c %s %lld ", l->sent < l->tail_end ? 'h' : 'c', l->name, (long long)l->sent);
             if (used + (size_t)hn + len + 1 > cap) break; /* the rest next time */
             memcpy(out + used, head, (size_t)hn), used += (size_t)hn;
             memcpy(out + used, buf, len), used += len;
@@ -136,16 +140,17 @@ static void write_seen(const char *path, const struct seen *s) {
 
 void linked_chat_keep(const struct backmux_store *store, const char *machine, const char *peer_id, const char *line) {
     char name[ALIAS_MAX_LEN + 1], file[LINKED_TOKEN_LEN + 16], lock_path[BACKMUX_PATH_MAX], seen_path[BACKMUX_PATH_MAX],
-        log_path[BACKMUX_PATH_MAX];
+        log_path[BACKMUX_PATH_MAX], past_path[BACKMUX_PATH_MAX], kind = 0;
     long long at = -1;
     int used = 0;
-    if (!linked_valid_token(peer_id) || sscanf(line, "c %64s %lld %n", name, &at, &used) != 2 || used <= 0 || at < 0 ||
-        !backmux_valid_alias(name))
+    if (!linked_valid_token(peer_id) || sscanf(line, "%c %64s %lld %n", &kind, name, &at, &used) != 3 || used <= 0 ||
+        at < 0 || (kind != 'c' && kind != 'h') || !backmux_valid_alias(name))
         return;
     snprintf(file, sizeof(file), "chat-%s", peer_id);
     if (linked_path(store, file, ".lock", lock_path, sizeof(lock_path)) != 0 ||
         linked_path(store, file, ".seen", seen_path, sizeof(seen_path)) != 0 ||
-        linked_path(store, file, ".log", log_path, sizeof(log_path)) != 0)
+        linked_path(store, file, ".log", log_path, sizeof(log_path)) != 0 ||
+        linked_path(store, file, ".past", past_path, sizeof(past_path)) != 0)
         return;
     int lock = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0) return;
@@ -164,8 +169,12 @@ void linked_chat_keep(const struct backmux_store *store, const char *machine, co
     if (k < s.n && at >= s.logs[k].end) {
         int fd = open(log_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         bool ok = fd >= 0 && backmux_write_all(fd, text, len) == 0 && backmux_write_all(fd, "\n", 1) == 0;
+        off_t end = ok && kind == 'h' ? lseek(fd, 0, SEEK_END) : -1;
         if (fd >= 0) close(fd);
         if (ok) s.logs[k].end = at + (long long)len + 1;
+        char past[32];
+        int pn = end > 0 ? snprintf(past, sizeof(past), "%lld\n", (long long)end) : 0;
+        if (pn > 0) remote_write_whole(past_path, past, (size_t)pn);
     }
     write_seen(seen_path, &s);
     close(lock);
