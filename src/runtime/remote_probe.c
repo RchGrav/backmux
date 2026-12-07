@@ -140,10 +140,10 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
     }
     memset(out, 0, sizeof(*out));
     unsigned protocol = 0;
-    bool system = false;
+    bool system = false, ran = false; /* ran: the script's last line came back */
     for (char *line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n")) {
         if (sscanf(line, "BACKMUX-INSTALLED %u", &protocol) == 1) out->protocol = protocol;
-        if (!strncmp(line, "BACKMUX-SYSTEM ", 15)) system = sscanf(line + 15, "%15s %15s", out->os, out->arch) == 2;
+        if (!strncmp(line, "BACKMUX-SYSTEM", 14)) ran = true, system = sscanf(line + 14, "%15s %15s", out->os, out->arch) == 2;
     }
     if (!system && (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) == 255)) {
         /* Nothing ran there: the machine was not reached (255 is ssh's own failure). */
@@ -155,6 +155,9 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
     }
     if (!system) out->os[0] = out->arch[0] = '\0';
     out->kind = kind_of(out->protocol, out->os, out->arch);
-    remember(home, m, out);
+    /* Kept only when the script ran there. A command that failed in some
+     * other way (a client that is not logged in, a shell that is not sh)
+     * gets a plain ssh session this time, and is asked again next time. */
+    if (ran) remember(home, m, out);
     return 0;
 }

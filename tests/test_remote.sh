@@ -202,6 +202,12 @@ test_remote_plain_ssh() {
   "$BACKMUX_TEST_BIN" start plain >/dev/null || return 1
   wait_status plain 'Up' || return 1
   wait_screen plain 'PLAIN a b' || return 1
+  # a command that fails without the check's script running (exit 1, not
+  # ssh's 255): a plain ssh session this time, and no answer is kept
+  "$BACKMUX_TEST_BIN" remote add flaky -- /bin/sh -c 'echo "not logged in" >&2; exit 1' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host flaky --name fl -- true >/dev/null 2>&1 || true
+  out=$("$BACKMUX_TEST_BIN" remote ls | grep '^flaky ')
+  grep -q 'not checked' <<<"$out" || { echo "a failed check was kept: $out" >&2; return 1; }
   # a machine that cannot be reached is said to be so, and nothing starts
   "$BACKMUX_TEST_BIN" remote add gone -- /bin/sh -c 'echo "no route to gone" >&2; exit 255' >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" -dt --host gone -- true 2>"$TEST_ROOT/err"; then echo "a launch on gone started" >&2; return 1; fi
