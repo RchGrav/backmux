@@ -6,6 +6,7 @@
 //
 //     const page = require('./html_page.js')(PAGE, WEB_DIR);
 //     page.show(seconds, smooth) -> {f, glyphs, lines: true if lines}
+//     page.lines -> the page's lines block (web/lines.js), or null
 'use strict';
 const fs = require('fs'), path = require('path');
 
@@ -30,6 +31,7 @@ module.exports = (file, web, size) => {
     if (!recording && !lines) throw new Error('the page holds no recording');
     return {
         head,
+        lines,
         show(seconds, smooth) {
             const place = lines ? lines.place(seconds, recording ? recording.starts : []) : {lines: false, at: seconds};
             const source = place.lines ? lines : recording;

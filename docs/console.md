@@ -48,6 +48,7 @@ A scroll is one move: the rows that moved are not written again, only the rows i
 libth drops a write that changes nothing, and writes nothing while the screen is still.
 A synchronized update (`CSI ? 2026 h` to `CSI ? 2026 l`) is recorded as one change when the program ends it, or after one second.
 A clear of the whole screen (`CSI 2 J`, `CSI J` from the first cell, or `CSI 1 J` from the last), or a switch to the alternate screen during a screen, is recorded with the drawing that follows it as one change, as version 4 recorded every screen: nothing is recorded until the program has written nothing for 16 ms, for at most one beat, and then the cells that differ from the screen before the clear are recorded.
+Another such clear after the program has drawn something ends the wait early: the picture drawn since the first clear is recorded as its own change. Two pictures that the broker reads together are then both recorded.
 The recording marks that change, and a synchronized update, as one change, which playback shows at once.
 Playback then never shows the empty screen between two pictures, or rows of two pictures at once.
 
@@ -58,6 +59,7 @@ While playback plays, the changes recorded in each beat are shown one after anot
 A change marked as one, such as the screen after a clear and its redraw, is shown at once.
 Paused, playback shows the whole beat.
 In a beat that a switch between lines and a screen divides, each side's changes are shown across that side's part of the beat.
+A screen begins at the start of its beat when the lines recorded nothing in that beat and have no line still open: the beat is not divided, and its screen changes are shown across the whole beat.
 Pane playback, `backmux manager play`, and the HTML export play this way.
 The format has no settings.
 Continuous playback carries the screen from one second to the next and does not depend on the interval.

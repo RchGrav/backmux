@@ -51,6 +51,7 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
         t->len = t->stored = t->cursor = t->stored_cursor = 0;
     }
     if (!t->recorder->dirty_since) t->recorder->dirty_since = t->now;
+    t->recorder->lines_ns = t->now;
     return 0;
 }
 
@@ -287,6 +288,7 @@ int text_start(struct backmux_recorder *r, uint64_t now) {
             (r->split_output && text_init(r, &r->stderr_text, TH_SOURCE_STDERR, theme_id) != 0)) return -1;
     }
     if (th_begin_logical_span(r->w, now, NULL) != TH_OK) return -1;
+    r->lines_ns = now;
     r->text.active = true;
     r->stderr_text.active = r->split_output;
     return 0;

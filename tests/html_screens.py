@@ -6,6 +6,10 @@ with the page's own scripts in crates/libth/web), under node.
                                             size given, or at 80x25
     html_screens.py PAGE steps ROW COL      each character the cell shows,
                                             in order, as the page plays it
+    html_screens.py PAGE spans              each span of lines or of a
+                                            screen, one a line: "lines" or
+                                            "screen", and how far into its
+                                            beat it starts, in ms
 
 While the page plays, it spreads a beat's changes across the beat's
 62.5 ms. "steps" plays the whole recording that way, a quarter of a
@@ -22,7 +26,10 @@ const path = require('path');
 const [file, tests, web, mode, a, b] = process.argv.slice(1);
 const page = require(path.join(tests, 'html_page.js'))(file, web, mode === 'last' ? a : undefined);
 const glyph = ({f, glyphs}, r, c) => glyphs[f.s[f.active][0][r * f.cols + c]] || ' ';
-if (mode === 'last') {
+if (mode === 'spans') {
+    for (const [start, , kind] of page.lines.spans)
+        console.log((kind ? 'screen ' : 'lines ') + ((start - page.lines.beat(start)) / 1e6).toFixed(3));
+} else if (mode === 'last') {
     const shown = page.show(page.head.to, false);
     for (let r = 0; r < shown.f.rows; r++) {
         let line = '';

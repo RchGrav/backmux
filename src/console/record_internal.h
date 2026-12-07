@@ -63,6 +63,7 @@ struct backmux_recorder {
     } wire;
     struct text_rec text, stderr_text;
     uint64_t dirty_since;
+    uint64_t lines_ns; /* while lines are recorded: the last time given to the archive (screen_start in record.c) */
     unsigned lines_since_commit;
 };
 
@@ -76,6 +77,7 @@ void record_moves_cells(void *context, const struct backmux_screen_change *chang
 bool record_moves_rows(void *context, const struct backmux_screen_move *move);
 void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
 void record_moves_open_span(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
+uint64_t record_moves_beat_start(struct backmux_recorder *r, uint64_t now);
 void record_moves_leave(struct backmux_recorder *r);
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
 /* A synchronized update (DEC mode 2026) begins or ends. */
