@@ -1,11 +1,11 @@
 #!/bin/sh
-# Turn the remote builds (remote-builds/<os>-<arch>.gz, made by
+# Turn the shims (gen/shim/<os>-<arch>.gz, this machine's, built with
+# backmux; remote-builds/<os>-<arch>.gz, made by
 # scripts/build_remote_builds.sh) into C compiled into backmux: the bytes of
 # each file, included by the assembler, and a table of them by system and
-# processor for runtime/remote_builds.c. With no files the table is empty,
-# and a --host launch can copy only this binary, to a machine like this one.
+# processor for runtime/remote_builds.c.
 #
-# usage: scripts/gen_remote_embed.sh [remote-builds/<os>-<arch>.gz...] > gen/remote_embed.c
+# usage: scripts/gen_remote_embed.sh [<dir>/<os>-<arch>.gz...] > gen/remote_embed.c
 # POSIX sh only, as gen_help.sh.
 set -eu
 

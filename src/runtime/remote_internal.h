@@ -1,47 +1,27 @@
 #pragma once
-/* runtime/remote_internal.h - what the remote_*.c files share: the file
- * copy (remote_mirror.c) and the transport's start (remote_connect.c). */
+/* runtime/remote_internal.h - what the remote_*.c and shim_*.c files
+ * share: the transport (remote_connect.c) and what a machine is
+ * (remote_probe.c). */
 #include "backmux/remote.h"
 
-struct mirror_file {
-    uint64_t sent; /* bytes the relay has */
-    uint64_t hash; /* remote_tail_hash of the file up to sent */
-    dev_t dev;
-    ino_t ino;
-    bool exists, checked, reset;
-};
-struct mirror_out {
-    char dir[BACKMUX_PATH_MAX], id[ID_STR_LEN];
-    struct mirror_file f[REMOTE_MIRROR_FILES];
-};
-void mirror_out_init(struct mirror_out *m, const char *dir, const char *id);
-void mirror_out_resume(struct mirror_out *m, const unsigned char *p, size_t len);
-/* Queues what the files gained, up to budget bytes; true when all is sent. */
-bool mirror_out_scan(struct mirror_out *m, struct remote_link *l, size_t budget);
-
-struct mirror_in {
-    char dir[BACKMUX_PATH_MAX], id[ID_STR_LEN];
-    int fd[REMOTE_MIRROR_FILES];
-};
-void mirror_in_init(struct mirror_in *m, const char *dir, const char *id);
-int mirror_in_apply(struct mirror_in *m, const struct remote_frame *f);
-int mirror_in_resume(struct mirror_in *m, const char *remote_id, unsigned char **out, size_t *n);
-int mirror_in_sync(struct mirror_in *m);
-void mirror_in_close(struct mirror_in *m);
+struct backmux_remote;
 
 /* The transport (remote_connect.c): the machine's command line with one more
  * word, a shell command to run there; its stdin and stdout are the link,
- * its stderr says why it failed. */
+ * its stderr says why it failed. own_session: in a session of its own, so
+ * the signals that end a relay's process group do not cut its connection
+ * before the relay passes them on; ssh then cannot ask for a password. */
 struct transport {
     pid_t pid;
     int in, out, err; /* our ends: write to in, read out and err */
 };
-int transport_start(struct transport *t, char **command, const char *script);
+int transport_start(struct transport *t, char **command, const char *script, bool own_session);
 void transport_stop(struct transport *t);
-/* The shell command that runs serve there if a copy of this build is
- * there, and otherwise asks for one (REMOTE_NEED_PREFIX OS ARCH). */
-int transport_serve_script(char *out, size_t n);
-/* Copies the build for that OS and machine there; 0, or -1 with why. */
+/* The shell command that runs the shim there if a copy of this build's
+ * is there, and otherwise asks for one (REMOTE_NEED_PREFIX OS ARCH). */
+int transport_shim_script(char *out, size_t n);
+/* Copies the shim for that OS and machine there, from the relay (in a
+ * session of its own); 0, or -1 with why. */
 int transport_upload(char **command, const char *os, const char *arch, char *why, size_t wn);
 
 /* What a remote machine is (remote_probe.c). */

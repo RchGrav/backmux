@@ -1873,7 +1873,7 @@ void backmux_run_console_broker(int parent_pipe,
     }
     /* Report the target PID before closing the launch handshake. */
     b.program_pid = b.target;
-    b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
+    if (!options->no_recording) b.rec = backmux_recorder_open(log_path, b.logfd, b.screen, b.ep.pty, b.split_output);
     if (target_pid_fd >= 0) {
         if (backmux_write_all(target_pid_fd, &b.target, sizeof(b.target)) != 0) {
             broker_fail_errno(&b, errno);

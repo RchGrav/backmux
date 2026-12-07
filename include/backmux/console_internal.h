@@ -177,6 +177,22 @@ struct backmux_screen;
 struct backmux_recorder;
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
                                          bool pty, bool split_output);
+/* The recorder of a shim on another machine (src/shim): its calls to the
+ * archive writer go to append as libth's call log (SPEC.md A22 in libth),
+ * one frame per call; its screens go to th5 in spool mode (A21). Its run
+ * begins no earlier than not_before_ns. A program on a PTY, one stream. */
+struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx,
+                                                     const char *th5, struct backmux_screen *screen,
+                                                     uint64_t not_before_ns);
+/* The archive at path (NAME.thst) opened to go on writing it, for a host
+ * that writes it from another machine's call log (runtime/shim_apply.c):
+ * *through is the moment it already reaches. *fd must stay where it is
+ * while the writer is open. */
+struct th_writer;
+int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through);
+/* The Zstandard level of a closed format-5 chunk (NAME.th5): high, since a
+ * chunk is compressed once, on a thread of its own. */
+#define BACKMUX_MOVES_LEVEL 19
 void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen *screen,
                           void (*feed)(void *, const char *, size_t), void *context,
                           unsigned channel, const char *buf, size_t len);

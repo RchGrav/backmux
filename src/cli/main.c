@@ -478,7 +478,7 @@ int backmux_cli_main(int argc, char **argv) {
         rc = !unset && cmd_argc >= 2 && !strncmp(cmd_argv[1], "name=", 5) ? cli_refuse_verb_name(cmd_argv[1] + 5) : 0;
         if (rc == 0) rc = backmux_cmd_set_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, unset, NULL);
     } else if (!strcmp(canon, "remote")) {
-        rc = backmux_cmd_remote_action(&inv, cmd_argc, cmd_argv);
+        rc = backmux_cmd_remote_action(&inv, &user_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "layout") || !strcmp(canon, "manager")) {
         rc = !strcmp(canon, "layout") ? backmux_cmd_layout_action(&inv, &user_store, cmd_argc, cmd_argv)
                                        : backmux_cmd_manager_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, oo.json);

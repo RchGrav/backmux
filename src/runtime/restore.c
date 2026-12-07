@@ -64,7 +64,9 @@ void backmux_restore_free(struct backmux_restore *p) {
 
 int backmux_restore_plan(const struct backmux_run_record *r, struct backmux_restore *p) {
     memset(p, 0, sizeof(*p));
-    if (!r->recipe.mode_tty || !r->has_term) return 0;
+    /* A process on a remote machine starts again as it was launched: what
+     * its terminal ran, and where, was never observed here. */
+    if (!r->recipe.mode_tty || !r->has_term || r->recipe.has_host) return 0;
     const struct backmux_term_state *t = &r->term;
     const char *cwd = r->recipe.explicit_working && r->recipe.has_working ? r->recipe.working : t->cwd;
     struct stat st;

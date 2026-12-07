@@ -5,11 +5,13 @@
 #include "backmux/runtime.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include "shim_relay.h"
 
 /* runtime/remote_cmd.c - backmux remote: the machines a process can be
  * started on with --host. add saves a machine by name with the command line
- * that reaches it; ls lists them; rm removes one. serve is the remote side
- * itself, which a relay runs on the machine (remote_serve.c). */
+ * that reaches it; ls lists them; rm removes one. relay is the program of
+ * the broker of a process on a machine (shim_relay.c), and serve --protocol
+ * tells a machine's check which protocol an installed backmux speaks. */
 
 static const char usage[] =
     "usage: backmux remote add NAME -- COMMAND...\n"
@@ -45,13 +47,14 @@ static int list(const char *home) {
     return 0;
 }
 
-int backmux_cmd_remote_action(const struct backmux_invocation *inv, int argc, char **argv) {
+int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc,
+                              char **argv) {
     (void)inv;
     if (argc == 2 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--protocol")) {
         printf("%d\n", REMOTE_PROTOCOL);
         return 0;
     }
-    if (argc >= 1 && !strcmp(argv[0], "serve")) return backmux_remote_serve();
+    if (argc >= 1 && !strcmp(argv[0], "relay")) return backmux_remote_relay(store, argc - 1, argv + 1);
     const char *home = getenv("HOME");
     if (!home || !*home) {
         fprintf(stderr, "backmux: error: HOME is not set\n");

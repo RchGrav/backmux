@@ -71,8 +71,6 @@ static int apply_default_term(void) {
 }
 
 static int apply_child_identity(void) {
-    /* backmux remote serve's private store is not the program's. */
-    if (unsetenv("BACKMUX_STATE_DIR") != 0) return -1;
     if (!g_child_identity.set) return 0;
     if (setenv("BACKMUX_ID", g_child_identity.id, 1) != 0) return -1;
     if (g_child_identity.name[0] ? setenv("BACKMUX_NAME", g_child_identity.name, 1) != 0

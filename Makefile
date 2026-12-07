@@ -34,6 +34,7 @@ endif
 # under src/; the layers live in src/<layer>/.
 SRCS := $(wildcard src/*.c) \
         $(wildcard src/core/*.c) \
+        $(wildcard src/link/*.c) \
         $(wildcard src/platform/*.c) \
         $(wildcard src/store/*.c) \
         $(wildcard src/term/*.c) \
@@ -44,11 +45,13 @@ SRCS := $(wildcard src/*.c) \
         $(wildcard src/viewer/*.c) \
         $(wildcard src/cli/*.c)
 
-# A copy for a remote machine (scripts/build_remote_builds.sh) leaves out
-# the image renderer and its font: half of a copy's size, never used there.
-ifeq ($(REMOTE_COPY),1)
-SRCS := $(filter-out src/screen/render.c,$(SRCS)) src/screen/copy/render_none.c
-endif
+# The shim: the program a --host launch copies to a remote machine to run a
+# process there (src/shim). It has its own main, and only what it uses:
+# the terminal's model, the PTY, and the recorder. No store, no CLI.
+SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) \
+             src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/term/spawn.c \
+             $(wildcard src/console/record*.c)
+SHIM_SRCS := $(filter-out src/console/recording_player.c,$(SHIM_SRCS))
 
 # Vendored libvterm (third_party/libvterm, MIT): built with its own flags so the
 # project's warning set (and CI's -Werror) applies to Backmux's code only, while
@@ -64,12 +67,18 @@ VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,obj/vterm/%.o,$(VTERM_SRCS
 # generated C file compiles them in, so backmux reads no files to print help.
 HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
-# The builds a --host launch copies to a remote machine
-# (scripts/build_remote_builds.sh makes them); every one present is embedded.
-REMOTE_BUILDS := $(sort $(wildcard remote-builds/*.gz))
+# The shims a --host launch copies to a remote machine, embedded: this
+# machine's own, built here, and those for other systems and processors in
+# remote-builds/ (scripts/build_remote_builds.sh makes them).
+HOST_OS := $(shell uname -s | tr A-Z a-z)
+HOST_ARCH := $(shell uname -m | sed -e s/arm64/aarch64/ -e s/amd64/x86_64/)
+HOST_SHIM_GZ := gen/shim/$(HOST_OS)-$(HOST_ARCH).gz
+REMOTE_BUILDS := $(HOST_SHIM_GZ) $(filter-out remote-builds/$(HOST_OS)-$(HOST_ARCH).gz,$(sort $(wildcard remote-builds/*.gz)))
 REMOTE_GEN := gen/remote_embed.c
+STRIP ?= strip
 
 OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/remote_embed.o $(VTERM_OBJS)
+SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) $(VTERM_OBJS)
 TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
@@ -132,6 +141,13 @@ obj/gen/help_text.o: $(HELP_GEN) Makefile
 obj-test/gen/help_text.o: $(HELP_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+backmux-shim: $(SHIM_OBJS) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(SHIM_OBJS) $(TH_LIBS)
+
+$(HOST_SHIM_GZ): backmux-shim
+	@mkdir -p $(dir $@)
+	$(STRIP) -o $@.bin backmux-shim && gzip -9 -n -c $@.bin > $@.tmp && mv $@.tmp $@ && rm -f $@.bin
 
 # Regenerated on every make, and replaced only when the list of builds changed.
 $(REMOTE_GEN): scripts/gen_remote_embed.sh FORCE
