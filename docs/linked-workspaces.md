@@ -49,8 +49,9 @@ Where the build differs from the rules, to be settled:
 
 ## 2. Terms
 
-These terms are planned. They join the [glossary](glossary.md) when they
-are built.
+Workspace, primary, and bus are built and are in the
+[glossary](glossary.md). The other terms are planned. They join the glossary
+when they are built.
 
 | Term | Meaning |
 | --- | --- |

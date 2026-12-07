@@ -10,9 +10,12 @@ each by the shortest prefix that is unique; anything that could mean two
 things is refused. A pane sent to a free quad makes it its home (see
 backmux help panes).
 
-From inside a pane, swap selects that pane's terminal. Otherwise, exactly one
-terminal must be displaying panes; with several, run swap from the intended
-terminal's pane. Example: backmux swap editor,reviewer
+From inside a pane, swap acts on the workspace that pane is in. Otherwise,
+it acts on the only workspace or, with several, on the primary: the
+workspace that has run longest. The workspaces on a machine share one map,
+so the swap shows in each of them. Outside every workspace, with several
+running, a label must name its zone (w2Cz3).
+Example: backmux swap editor,reviewer
 
 On the screen, Ctrl-Alt-arrows move the active pane and trade places with a
 pane in the way, and the windows panel (a click on the left braille map on
