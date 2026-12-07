@@ -9,7 +9,16 @@ the open questions; the first three need the owner's decision.
 
 ## Built so far
 
-Step 1 of section 14 is partly built:
+Step 1 of section 14 is built, with the differences listed below. Step 2
+is partly built:
+
+- `backmux mcp` (section 13, rule 5): `src/cli/mcp.c`. Its tools are the
+  CLI's commands except `attach`, `shell`, `manager`, and `top`, which need
+  a terminal. A call runs the command in a child process and returns its
+  output and exit code. `backmux mcp` does not join the bus yet
+  (section 13, rule 4): its commands reach the workspaces as the CLI's do.
+
+Step 1:
 
 - The bus (section 4, rules 1 to 3, 6, 7, 10, and 12): `src/console/bus.c`.
   The lock is `<store>/bus/lock`, which holds the primary's process ID;
