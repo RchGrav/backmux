@@ -96,6 +96,7 @@ void share_prim_shows(struct mux *m, int who, int pid, int z) {
 void share_on_release(struct mux *m, const char *id) {
     struct pane *p = share_find_id(m, id, NULL);
     if (p && connected(p)) let_go(p);
+    m->advertise = true;
     share_list_drop(m->share->held, &m->share->nheld, id);
     if (primary(m)) share_prim_hold(m, SELF, id, false);
     else share_say(m, -1, "drop id=%s", id);
@@ -107,6 +108,7 @@ void share_on_take(struct mux *m, const char *id) {
     struct pane *p = share_find_id(m, id, NULL);
     if (p && !connected(p)) connect_pane(m, p);
     bool ok = p && connected(p);
+    m->advertise = true;
     if (ok) share_list_add(sh->held, &sh->nheld, id);
     if (primary(m)) share_prim_hold(m, SELF, id, ok);
     else share_say(m, -1, "%s id=%s", ok ? "hold" : "drop", id);

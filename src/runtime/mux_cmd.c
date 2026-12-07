@@ -95,10 +95,36 @@ static char *read_list_file(const char *path) {
     return text;
 }
 
+/* The workspace that holds the machine's bus (docs/linked-workspaces.md):
+ * its pid, from the bus lock file, or 0. Every workspace's list holds the
+ * machine's whole map, so the primary can answer for any of them. */
+/* Whether a pane list shows pane id in its own terminal: its line ends in
+ * "here". */
+static bool list_has_here(const char *text, const char *id) {
+    if (!id || !*id) return false;
+    for (const char *p = strstr(text, id); p; p = strstr(p + 1, id)) {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (len >= 5 && !memcmp(p + len - 5, " here", 5)) return true;
+    }
+    return false;
+}
+
+static int bus_primary_pid(const struct backmux_store *user_store) {
+    char path[BACKMUX_PATH_MAX];
+    int pid = 0;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/bus/lock", user_store->base) != 0) return 0;
+    FILE *f = fopen(path, "re");
+    if (f && fscanf(f, "%d", &pid) != 1) pid = 0;
+    if (f) fclose(f);
+    return pid > 1 ? pid : 0;
+}
+
 /* The pane list of the terminal showing panes (the one this runs inside, or
- * the only one), into *out (free it). The terminal's pid, or -1 with *out
- * NULL (nothing read, or several terminals and none of them this one's). */
-static pid_t read_pane_list(const struct backmux_store *user_store, char **out) {
+ * the only one), into *out (free it). With several and none of them this
+ * one's, the primary's when any_zone (the caller names the zone). The
+ * terminal's pid, or -1 with *out NULL. */
+static pid_t read_pane_list(const struct backmux_store *user_store, char **out, bool any_zone) {
     char dir[BACKMUX_PATH_MAX];
     *out = NULL;
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
@@ -106,8 +132,8 @@ static pid_t read_pane_list(const struct backmux_store *user_store, char **out) 
     DIR *d = opendir(dir);
     struct dirent *e;
     pid_t found = -1;
-    int count = 0;
-    bool mine = false; /* found the one we are in: it decides, whatever else runs */
+    int count = 0, primary = any_zone ? bus_primary_pid(user_store) : 0;
+    bool mine = false, at_primary = false; /* the one we are in decides, whatever else runs */
     while (d && (e = readdir(d)) && !mine) {
         int pid = 0;
         char tail[8] = "", path[BACKMUX_PATH_MAX];
@@ -116,8 +142,9 @@ static pid_t read_pane_list(const struct backmux_store *user_store, char **out) 
         char *text = read_list_file(path);
         if (!text) continue;
         count++;
-        mine = here && *here && strstr(text, here);
-        if (mine || found < 0) {
+        mine = list_has_here(text, here);
+        if (mine || found < 0 || (pid == primary && !at_primary)) {
+            at_primary = pid == primary;
             free(*out);
             *out = text;
             text = NULL;
@@ -126,7 +153,7 @@ static pid_t read_pane_list(const struct backmux_store *user_store, char **out) 
         free(text);
     }
     if (d) closedir(d);
-    if (mine || count == 1) return found;
+    if (mine || count == 1 || at_primary) return found;
     free(*out);
     *out = NULL;
     return -1;
@@ -145,7 +172,7 @@ int backmux_place_to_id(const struct backmux_store *user_store, const char *word
     if (!backmux_parse_label(word, &given, &w, &let)) return 1;
     char win = (char)('0' + w);
     char *list = NULL;
-    if (read_pane_list(user_store, &list) < 0) return 1;
+    if (read_pane_list(user_store, &list, given != 0) < 0) return 1;
     int zone = 1, vx = 0, vy = 0, found = 0;
     const char *view = strstr(list, "viewport ");
     if (view && sscanf(view, "viewport %d %d", &vx, &vy) == 2 && vx >= 0 && vy >= 0) zone = (vy / 6) * 3 + vx / 6 + 1;
@@ -191,7 +218,7 @@ static int ask_terminal(const struct backmux_store *user_store, const char *body
         if (n < 0) continue;
         text[n] = '\0';
         seen[nseen].pid = pid;
-        seen[nseen].has_here = here && *here && strstr(text, here) != NULL;
+        seen[nseen].has_here = list_has_here(text, here);
         nseen++;
     }
     if (d) closedir(d);
@@ -199,6 +226,9 @@ static int ask_terminal(const struct backmux_store *user_store, const char *body
     for (int i = 0; i < nseen; i++)
         if (seen[i].has_here) pick = i;
     if (pick < 0 && nseen == 1) pick = 0;
+    int primary = pick < 0 ? bus_primary_pid(user_store) : 0; /* several: the machine's map is the primary's */
+    for (int i = 0; i < nseen && pick < 0 && primary; i++)
+        if (seen[i].pid == primary) pick = i;
     if (pick < 0) {
         if (nseen == 0) fprintf(stderr, "backmux: no terminal is showing panes (backmux shell, or Ctrl-Space Enter while attached)\n");
         else fprintf(stderr, "backmux: several terminals have panes; run backmux %s inside the one you mean\n", verb);

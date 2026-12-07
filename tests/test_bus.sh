@@ -95,7 +95,32 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# backmux swap from outside both workspaces asks the primary; the swap
+# changes the one map, and each process moves to the workspace that shows
+# its new zone.
+test_bus_swap_across_workspaces() {
+  local p1 p2
+  "$BACKMUX_TEST_BIN" detach --name sw1 -- sh -c 'echo SW1-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name sw2 -- sh -c 'echo SW2-UP; exec cat' >/dev/null || return 1
+  start_term term1 sw1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  start_term term2 sw2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  p2=$(wait_new_mux "$p1") || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:sw1 "*" 21A:sw2 "* ]] && break; sleep 0.1; done
+  env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap sw1 sw2 >/dev/null || { echo "backmux swap from outside did not reach the primary" >&2; return 1; }
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p1")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the first workspace's map: $(mux_map_of "$p1")" >&2; return 1; }
+  [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the second workspace's map: $(mux_map_of "$p2")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'SW2-UP' --timeout 5000 >/dev/null || { echo "the first workspace does not show sw2 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'SW1-UP' --timeout 5000 >/dev/null || { echo "the second workspace does not show sw1 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
   run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
+  run_test "one map: backmux swap from outside asks the primary; each process moves to the workspace that shows its new zone" test_bus_swap_across_workspaces
 }

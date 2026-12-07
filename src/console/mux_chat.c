@@ -245,8 +245,10 @@ void mux_advertise(struct mux *m) {
         if (m->base[i] && k < size) {
             char at[4];
             mux_place_address(i, at);
-            k += (size_t)snprintf(buf + k, size - k, "%s %s %s\n", at, m->base[i]->id[0] ? m->base[i]->id : "-",
-                                  m->base[i]->name);
+            /* "here": connected in this terminal; the machine's map holds
+             * panes other terminals show as well */
+            k += (size_t)snprintf(buf + k, size - k, "%s %s %s%s\n", at, m->base[i]->id[0] ? m->base[i]->id : "-",
+                                  m->base[i]->name, m->base[i]->rfd >= 0 ? " here" : "");
         }
     }
     /* and where the view shows each: "shown PLACE NAME" (sort, spread and

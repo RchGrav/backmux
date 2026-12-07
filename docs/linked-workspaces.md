@@ -31,8 +31,11 @@ Where the build differs from the rules, to be settled:
   shows (section 5, rule 7).
 - When every zone is in use, a new workspace keeps a map of its own instead
   of being refused (section 5, rule 8).
-- `backmux swap`, labels, and layouts still use the files of section 3,
-  rule 3.
+- `backmux swap`, labels, and layouts still travel in the request files of
+  section 3, rule 3. From outside every workspace, they go to the primary's
+  files, and a label without a zone is not resolved there (section 6,
+  rule 5). A pane list marks the panes connected in its own terminal with
+  `here`.
 
 ## 1. Purpose
 
