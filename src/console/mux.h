@@ -243,6 +243,7 @@ struct mux {
     int64_t notice_until;
     /* The user's chat window, floating over the panes. */
     struct chat *chat;
+    struct bus *bus; /* the machine's bus (bus.h); NULL without one */
     bool chat_loaded; /* the conversation log is replayed into it */
     off_t inbox_off;
     struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */
