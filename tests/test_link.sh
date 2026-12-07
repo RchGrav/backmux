@@ -402,7 +402,58 @@ test_link_msg() {
   return $rc
 }
 
+# An attach waits for its stream (section 9, rule 4): the bar says it is
+# connecting, the idle shell keeps its place until the stream is up, and an
+# attach whose stream ends leaves the workspace as it was. The machine's
+# command waits 2 seconds before it connects.
+link_connecting_steps() {
+  local there="$TEST_ROOT/there"
+  "$BACKMUX_TEST_BIN" remote add there -- env HOME="$there" BACKMUX_TEST_INVOKING_HOME="$there" \
+    PATH="$there/bin:/usr/bin:/bin" sh -c 'sleep 2; eval "$0"' >/dev/null || return 1
+  link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  link_wait_file "$(link_store_here)/there.list" " tty 0 farsh " || return 1
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name lcws -- "$BACKMUX_TEST_REAL_BIN" shell --name lcsh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lcws --match 'Records' --timeout 5000 >/dev/null || return 1
+  # a stream that ends: backmux is not found there, and the shell stays
+  mv "$there/bin/backmux" "$there/bin/backmux.away" || return 1
+  "$BACKMUX_TEST_BIN" send lcws -k C-Space -k r || return 1
+  wait_screen lcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lcws --text /farsh -k Enter || return 1
+  wait_screen lcws 'On there: sh -c' || return 1
+  "$BACKMUX_TEST_BIN" send lcws -k Enter || return 1
+  wait_screen lcws 'Connecting to farsh@there.' || return 1
+  "$BACKMUX_TEST_BIN" wait lcws --match 'cannot attach farsh@there: the connection ended' --timeout 10000 >/dev/null ||
+    { echo "a failed attach did not say why" >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || { echo "a failed attach ended the shell" >&2; return 1; }
+  mv "$there/bin/backmux.away" "$there/bin/backmux" || return 1
+  # connecting: the shell keeps its place until the stream is up
+  "$BACKMUX_TEST_BIN" send lcws -k C-Space -k r || return 1
+  wait_screen lcws 'Record Manager' || return 1
+  "$BACKMUX_TEST_BIN" send lcws --text /farsh -k Enter || return 1
+  wait_screen lcws 'On there: sh -c' || return 1
+  "$BACKMUX_TEST_BIN" send lcws -k Enter || return 1
+  wait_screen lcws 'Connecting to farsh@there.' || return 1
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || { echo "the shell ended before the stream was up" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek lcws | grep -q '┤ lcsh ├' || { echo "the shell left its place before the stream was up" >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
+  wait_screen lcws '┤ farsh@there ├' || return 1
+  wait_screen lcws 'FAR-UP' || return 1
+  for _ in $(seq 1 50); do [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || break; sleep 0.1; done
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" != running ] || { echo "the idle shell was not ended once the stream was up" >&2; return 1; }
+}
+
+test_link_connecting() {
+  link_setup || return 1
+  local rc=0
+  link_connecting_steps || rc=$?
+  [ -e "$TEST_ROOT/there/bin/backmux.away" ] && mv "$TEST_ROOT/there/bin/backmux.away" "$TEST_ROOT/there/bin/backmux"
+  "$BACKMUX_TEST_BIN" kill lcws >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
 register_link_tests() {
+  run_test "linked machines: an attach waits for its stream: the bar says it is connecting, the idle shell keeps its place until the stream is up, and a stream that ends leaves the workspace as it was" test_link_connecting
   run_test "linked machines: a message to name@machine carries its sender as name@machine both ways; --wait-reply gets the answer from there; while the machine is down, messages are held and then sent in order; chat lists an agent there as name@machine, talks with it, and shows what was written in chat there" test_link_msg
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names
   run_test "linked machines: the link runs both ways: the machine that was linked attaches this machine's terminal and runs commands on it over the link; linked from both, each process is listed once" test_link_both_ways

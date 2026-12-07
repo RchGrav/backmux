@@ -250,6 +250,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         int timeout = m->dirty || mux_play_moving(m) || mux_manager_moving(m) ? MUX_FRAME_MS : MUX_LOOK_MS;
         int64_t bar = mux_scroll_due(m); /* the scrollback's bar hides then */
         if (bar >= 0 && bar < timeout) timeout = (int)bar + 1;
+        int64_t waits = mux_link_wait_due(m); /* attaches waiting for another machine's stream */
+        if (waits >= 0 && waits < timeout) timeout = (int)waits;
         int64_t flash = mux_zone_panel_due(m); /* a free quad under the magnifier's pointer flashes */
         if (flash >= 0 && flash < timeout) timeout = (int)flash + 1;
         if (m->chat) {
@@ -267,6 +269,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         m->now = mux_mono_ms();
         bus_poll_done(m->bus, pfds + bidx, pr > 0 ? bnf : 0, m->now);
         mux_play_tick(m);
+        mux_link_wait_tick(m);
         if (m->chat) {
             if (pr > 0 && snf > 0) chat_poll_done(m->chat, pfds + sidx, snf, m->now);
             chat_tick(m->chat, m->now);
@@ -327,6 +330,7 @@ out:
     mux_manager_close(m);
     mux_export_forget(m);
     mux_scroll_leave(m);
+    mux_link_wait_drop(m);
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
     mux_chat_release(m);
     chat_free(m->chat);

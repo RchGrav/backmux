@@ -94,7 +94,9 @@ place in the list picks it. A filter of @<name> shows only that machine's
 processes.
 
 Enter on a running terminal attaches it in the active pane's place. The
-process keeps running on its machine, and its pane there closes. Attaching
+bar says that it is connecting; the place is taken once the stream is up,
+and a stream that fails leaves the place as it was. The process keeps
+running on its machine, and its pane there closes. Attaching
 it there again moves it back, and the pane here closes. On that machine,
 the Record Manager shows the name of the machine that holds the process.
 Rename, save, and end on the pane's name bar act on that machine.
