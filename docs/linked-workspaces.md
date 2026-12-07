@@ -7,6 +7,33 @@ On 2026-12-07, Gemini 4 Carbon reviewed the design against the code in
 three rounds, and its findings are part of this version. Section 15 lists
 the open questions; the first three need the owner's decision.
 
+## Built so far
+
+Step 1 of section 14 is partly built:
+
+- The bus (section 4, rules 1 to 3, 6, 7, 10, and 12): `src/console/bus.c`.
+  The lock is `<store>/bus/lock`, which holds the primary's process ID;
+  the socket is `<store>/bus/sock`.
+- One map (sections 5 and 6): `src/console/mux_share.c` and
+  `src/console/mux_share_hold.c`. Places changed together travel as one
+  `set` line, applied as one change.
+
+Where the build differs from the rules, to be settled:
+
+- A workspace keeps its connections to the panes it holds until another
+  workspace shows their zone. Section 5, rules 4 and 5, say that it closes
+  them when it leaves the zone. Why: one workspace then works exactly as
+  before, with no reconnecting at each change of zone.
+- The primary applies changes in the order they arrive, without the checks
+  of section 6, rule 3. After a handover, nothing is sent again
+  (section 4, rule 9).
+- The primary does not yet check the processes in zones that no workspace
+  shows (section 5, rule 7).
+- When every zone is in use, a new workspace keeps a map of its own instead
+  of being refused (section 5, rule 8).
+- `backmux swap`, labels, and layouts still use the files of section 3,
+  rule 3.
+
 ## 1. Purpose
 
 1. The workspaces on one machine work as one. They share one map, each
