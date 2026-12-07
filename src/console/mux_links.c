@@ -31,6 +31,7 @@ static bool each_listed(const char *path, const char *machine, bool (*fn)(const 
     }
     bool stop = false;
     for (char *line = strtok(text, "\n"); line && !stop; line = strtok(NULL, "\n")) {
+        if (strncmp(line, "p ", 2) != 0) continue; /* "pid", "machine" */
         struct mux_link_row row = {0};
         char kind[8];
         int used = 0, saved = 0;
@@ -47,23 +48,57 @@ static bool each_listed(const char *path, const char *machine, bool (*fn)(const 
     return stop;
 }
 
-/* Every machine's list. */
+/* A list's store ID ("machine ID", its second line); "" when it has none. */
+static void list_machine_id(const char *path, char *out, size_t n) {
+    char *text = NULL, *at;
+    out[0] = '\0';
+    if (backmux_read_owned_file_no_symlink(path, &text) != 0) return;
+    if ((at = strstr(text, "\nmachine "))) snprintf(out, n, "%.*s", (int)strcspn(at + 9, "\n"), at + 9);
+    free(text);
+}
+
+#define MAX_LISTS 64
+
+/* Every machine's list, once each. A list with this store's own ID is
+ * skipped, and of two lists with one ID (two machines that link each
+ * other), the one under a remote machine's name here is read. */
 static void each_row(const struct mux *m, bool (*fn)(const struct mux_link_row *, void *), void *ctx) {
-    char dir[BACKMUX_PATH_MAX];
+    char dir[BACKMUX_PATH_MAX], self[32] = "", path[BACKMUX_PATH_MAX], *text = NULL;
     if (links_dir(m, dir, sizeof(dir)) != 0) return;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/self", dir) == 0 && backmux_read_owned_file_no_symlink(path, &text) == 0) {
+        snprintf(self, sizeof(self), "%.*s", (int)strcspn(text, "\n"), text);
+        free(text);
+    }
+    struct {
+        char machine[ALIAS_MAX_LEN + 1], id[32];
+        bool remote;
+    } lists[MAX_LISTS];
+    int count = 0;
+    struct backmux_remote r;
+    const char *home = home_of();
     DIR *d = opendir(dir);
     struct dirent *e;
-    bool stop = false;
-    while (d && !stop && (e = readdir(d))) {
+    while (d && count < MAX_LISTS && (e = readdir(d))) {
         size_t n = strlen(e->d_name);
         if (n <= 5 || strcmp(e->d_name + n - 5, ".list") != 0) continue;
-        char machine[ALIAS_MAX_LEN + 1], path[BACKMUX_PATH_MAX];
-        snprintf(machine, sizeof(machine), "%.*s", (int)(n - 5), e->d_name);
-        if (!backmux_valid_alias(machine) || backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0)
+        snprintf(lists[count].machine, sizeof(lists[count].machine), "%.*s", (int)(n - 5), e->d_name);
+        if (!backmux_valid_alias(lists[count].machine) ||
+            backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0)
             continue;
-        stop = each_listed(path, machine, fn, ctx);
+        list_machine_id(path, lists[count].id, sizeof(lists[count].id));
+        lists[count].remote = home && backmux_remote_find(home, lists[count].machine, &r) == 0;
+        if (!self[0] || strcmp(lists[count].id, self) != 0) count++;
     }
     if (d) closedir(d);
+    bool stop = false;
+    for (int i = 0; i < count && !stop; i++) {
+        bool twice = false;
+        for (int j = 0; j < count && !twice; j++)
+            twice = j != i && lists[i].id[0] && !strcmp(lists[i].id, lists[j].id) &&
+                    (lists[j].remote > lists[i].remote || (lists[j].remote == lists[i].remote && j < i));
+        if (twice || backmux_checked_snprintf(path, sizeof(path), "%s/%s.list", dir, lists[i].machine) != 0) continue;
+        stop = each_listed(path, lists[i].machine, fn, ctx);
+    }
 }
 
 struct gathered {
@@ -140,9 +175,15 @@ static int spawn_apart(char *const args[], int in, int out) {
 
 struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, const char *name) {
     struct backmux_remote r;
+    char dir[BACKMUX_PATH_MAX], back[BACKMUX_PATH_MAX];
     const char *home = home_of();
-    if (!home || backmux_remote_find(home, machine, &r) != 0) {
-        mux_notice(m, "cannot attach %s: add %s first (backmux remote add %s -- ssh HOST)", name, machine, machine);
+    /* a machine that links this one opens the stream back (runtime/linked_streams.c) */
+    bool reached = home && backmux_remote_find(home, machine, &r) == 0;
+    if (!reached && links_dir(m, dir, sizeof(dir)) == 0 &&
+        backmux_checked_snprintf(back, sizeof(back), "%s/%s.sock", dir, machine) == 0)
+        reached = backmux_path_exists(back);
+    if (!reached) {
+        mux_notice(m, "cannot attach %s: %s is not linked now", name, machine);
         return NULL;
     }
     /* two pipes, not a socket pair: this works where sockets are denied */

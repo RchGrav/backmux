@@ -72,9 +72,46 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
 /* backmux remote serve --link FROM: this machine's process records, sent
  * on standard output whenever they change, until standard input ends. */
 int linked_serve(const struct backmux_store *store, const char *from);
+#define LINKED_TOKEN_LEN 16 /* a store's ID, and a stream's token: hex digits */
+/* This store's own ID among linked machines: 16 hex digits, made once and
+ * kept in <store>/links/self. Two lists with one ID are one machine. */
+int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN + 1]);
+
+/* Console streams (linked_streams.c). */
+/* hexlen random hex digits and a NUL into out; 0, or -1. */
+int linked_random_hex(char *out, size_t hexlen);
+/* A Unix socket <store>/links/FILE, listening or connected. It is reached
+ * from inside that folder, which becomes the working folder: a full path
+ * can pass the 108 bytes of a socket's address. -1 with errno. */
+int linked_socket(const struct backmux_store *store, const char *file, bool listening);
+bool linked_valid_token(const char *t);
+/* Whether verb is a command that runs on another machine for a target
+ * NAME@MACHINE (remote_forward.c), and whether it needs a terminal. */
+bool linked_verb_forwarded(const char *verb, bool *terminal);
+/* Runs backmux VERB ARGS, with argv[target] as name, on machine, which
+ * links this one (linked_commands.c); its exit status. */
+int linked_command_back(const struct backmux_store *store, const char *machine, const char *verb, int argc, char **argv,
+                        int target, const char *name);
+/* backmux remote _run NAME TOKEN: runs the command that the workspace or
+ * command on NAME waiting with TOKEN sends. */
+int linked_run_back(const char *home, const char *name, const char *token);
+/* A stream from machine NAME, which links this one: asks its link, through
+ * <store>/links/NAME.sock, to send "open TOKEN ID" (id given) or "run TOKEN"
+ * (id NULL) to NAME, and waits up to 20 seconds for NAME to connect. The
+ * stream, or -1 with a message on standard error. */
+int linked_back(const struct backmux_store *store, const char *name, const char *id);
 /* backmux remote serve --console ID --from HOST: that process's console on
  * standard input and output. */
 int linked_serve_console(const struct backmux_store *store, const char *id, const char *from);
-/* backmux remote _console NAME ID: runs serve --console ID on NAME in place
- * of this process; returns only when it cannot. */
-int linked_console_exec(const char *home, const char *name, const char *id);
+/* backmux remote _console NAME ID, for a workspace's pane: on a machine
+ * this one links, runs serve --console ID there in place of this process;
+ * from a machine that links this one, has that machine open the stream
+ * back. */
+int linked_console_exec(const struct backmux_store *store, const char *home, const char *name, const char *id);
+/* backmux remote _reverse NAME TOKEN ID: process ID's console here, carried
+ * to the workspace on NAME that waits with TOKEN (serve --accept there). */
+int linked_reverse(const struct backmux_store *store, const char *home, const char *name, const char *token,
+                   const char *id);
+/* backmux remote serve --accept TOKEN [--refused]: standard input and
+ * output to the workspace here that waits with TOKEN. */
+int linked_serve_accept(const struct backmux_store *store, const char *token, bool refused);

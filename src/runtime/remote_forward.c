@@ -10,7 +10,8 @@
  * with NAME there, over the machine's command, as ssh HOST backmux VERB
  * NAME would. This process becomes that command, so standard input, output
  * and error pass through, and its exit status is the command's. It needs
- * backmux installed there. */
+ * backmux installed there. A machine that links this one and has no command
+ * here runs it over the link (linked_commands.c). */
 
 /* The commands that take a target. A terminal: ssh gets -t, so the command
  * there has one. */
@@ -49,10 +50,17 @@ static int target_at(const char *verb, int argc, char **argv) {
     return -1;
 }
 
-bool backmux_remote_forward(const char *verb, int argc, char **argv, int *rc) {
-    bool terminal = false, known = false;
-    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]) && !known; i++)
-        if (!strcmp(verb, verbs[i].verb)) known = true, terminal = verbs[i].terminal;
+bool linked_verb_forwarded(const char *verb, bool *terminal) {
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); i++)
+        if (!strcmp(verb, verbs[i].verb)) {
+            *terminal = verbs[i].terminal;
+            return true;
+        }
+    return false;
+}
+
+bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc) {
+    bool terminal = false, known = linked_verb_forwarded(verb, &terminal);
     int t = known ? target_at(verb, argc, argv) : -1;
     const char *at = t >= 0 ? strchr(argv[t], '@') : NULL;
     if (!at) return false;
@@ -62,9 +70,13 @@ bool backmux_remote_forward(const char *verb, int argc, char **argv, int *rc) {
     snprintf(machine, sizeof(machine), "%s", at + 1);
     struct backmux_remote m;
     const char *home = getenv("HOME");
-    if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home ||
-        backmux_remote_find(home, machine, &m) != 0)
-        return false;
+    if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home) return false;
+    if (backmux_remote_find(home, machine, &m) != 0) {
+        char back[BACKMUX_PATH_MAX];
+        if (linked_path(store, machine, ".sock", back, sizeof(back)) != 0 || !backmux_path_exists(back)) return false;
+        *rc = linked_command_back(store, machine, verb, argc, argv, t, name);
+        return true;
+    }
     /* backmux VERB ARGS..., NAME in place of NAME@MACHINE, as sh reads it there */
     char script[16384];
     size_t used = 0;
