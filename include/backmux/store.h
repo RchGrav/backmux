@@ -81,6 +81,7 @@ int backmux_history_retain_name(const struct backmux_store *store, const struct 
 bool backmux_media_exists(const struct backmux_store *store, const char *id, const char *suffix);
 struct backmux_session_item {
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
+    char machine[ALIAS_MAX_LEN + 1]; /* a linked machine's process: that machine's name; "" here */
     int64_t created_ns;
     uint64_t log_bytes, recording_bytes;
     bool has_record, saved, protected, log, recording, log_protected, recording_protected;
@@ -157,11 +158,14 @@ struct backmux_remote {
     char name[ALIAS_MAX_LEN + 1];
     char command[BACKMUX_PATH_MAX]; /* as saved: words, quoted as a shell reads them */
     int color;                      /* its place in the list: picks its color */
+    bool linked;                    /* backmux remote link: its processes are listed here */
 };
 /* Up to BACKMUX_REMOTE_MAX machines into list; the count, or -1. */
 int backmux_remotes_read(const char *home, struct backmux_remote *list, int max);
 /* 0 with the machine, 1 when no machine has that name, -1 on error. */
 int backmux_remote_find(const char *home, const char *name, struct backmux_remote *out);
+/* Marks the machine linked or not ("link.NAME on" in the settings); 0 or -1. */
+int backmux_remote_link_put(const char *home, const char *name, bool on);
 /* Saves (argc > 0) or removes (argc 0) a machine. -1 with errno: EINVAL for a
  * name that is not a valid process name, ENOSPC past BACKMUX_REMOTE_MAX. */
 int backmux_remote_put(const char *home, const char *name, int argc, char **argv);

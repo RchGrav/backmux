@@ -1,0 +1,215 @@
+/* console/mux_links.c - the processes of linked machines in the workspace
+ * (docs/linked-workspaces.md, section 8). The link (runtime/linked_machines.c)
+ * keeps each linked machine's running terminals in <store>/links/NAME.list;
+ * the Record Manager lists them, and Enter attaches one here. Its pane's
+ * console is backmux remote _console NAME ID: the machine's command, with
+ * backmux remote serve --console ID there, which connects to the process's
+ * broker. The broker serves one client, so attaching here takes the
+ * process from the pane that showed it there, and that machine's
+ * workspace can take it back the same way. */
+#include "mux_links.h"
+
+#include <dirent.h>
+
+static int links_dir(const struct mux *m, char *out, size_t n) {
+    return backmux_checked_snprintf(out, n, "%s/links", m->store->base);
+}
+
+static const char *home_of(void) {
+    return backmux_console_home() ? backmux_console_home() : getenv("HOME");
+}
+
+/* Each "p ID NAME COMMAND" line of one machine's list, after its "pid PID"
+ * line. fn returns true to stop. */
+static bool each_listed(const char *path, const char *machine, bool (*fn)(const struct mux_link_row *, void *), void *ctx) {
+    char *text = NULL;
+    if (backmux_read_owned_file_no_symlink(path, &text) != 0) return false;
+    int keeper = 0; /* the link that keeps the list: gone, and the list is old */
+    if (sscanf(text, "pid %d", &keeper) != 1 || keeper <= 1 || (kill(keeper, 0) != 0 && errno == ESRCH)) {
+        free(text);
+        return false;
+    }
+    bool stop = false;
+    for (char *line = strtok(text, "\n"); line && !stop; line = strtok(NULL, "\n")) {
+        struct mux_link_row row = {0};
+        int used = 0;
+        if (sscanf(line, "p %12s %64s %n", row.id, row.name, &used) < 2 || !backmux_valid_id(row.id)) continue;
+        if (!strcmp(row.name, "-")) row.name[0] = '\0';
+        snprintf(row.machine, sizeof(row.machine), "%s", machine);
+        snprintf(row.command, sizeof(row.command), "%s", used > 0 ? line + used : "");
+        stop = fn(&row, ctx);
+    }
+    free(text);
+    return stop;
+}
+
+/* Every machine's list. */
+static void each_row(const struct mux *m, bool (*fn)(const struct mux_link_row *, void *), void *ctx) {
+    char dir[BACKMUX_PATH_MAX];
+    if (links_dir(m, dir, sizeof(dir)) != 0) return;
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    bool stop = false;
+    while (d && !stop && (e = readdir(d))) {
+        size_t n = strlen(e->d_name);
+        if (n <= 5 || strcmp(e->d_name + n - 5, ".list") != 0) continue;
+        char machine[ALIAS_MAX_LEN + 1], path[BACKMUX_PATH_MAX];
+        snprintf(machine, sizeof(machine), "%.*s", (int)(n - 5), e->d_name);
+        if (!backmux_valid_alias(machine) || backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0)
+            continue;
+        stop = each_listed(path, machine, fn, ctx);
+    }
+    if (d) closedir(d);
+}
+
+struct gathered {
+    struct mux_link_row *rows;
+    size_t count, cap;
+};
+
+static bool gather(const struct mux_link_row *row, void *ctx) {
+    struct gathered *g = ctx;
+    if (g->count == g->cap) {
+        size_t cap = g->cap ? g->cap * 2 : 16;
+        struct mux_link_row *grown = realloc(g->rows, cap * sizeof(*grown));
+        if (!grown) return true;
+        g->rows = grown, g->cap = cap;
+    }
+    g->rows[g->count++] = *row;
+    return false;
+}
+
+size_t mux_links_rows(const struct mux *m, struct mux_link_row **out) {
+    struct gathered g = {0};
+    each_row(m, gather, &g);
+    *out = g.rows;
+    return g.count;
+}
+
+struct wanted {
+    const char *id;
+    struct mux_link_row found;
+    bool got;
+};
+
+static bool match(const struct mux_link_row *row, void *ctx) {
+    struct wanted *w = ctx;
+    if (strcmp(row->id, w->id) != 0) return false;
+    w->found = *row, w->got = true;
+    return true;
+}
+
+bool mux_links_find(const struct mux *m, const char *id, char *machine, size_t mn, char *name, size_t nn) {
+    struct wanted w = {.id = id};
+    each_row(m, match, &w);
+    if (!w.got) return false;
+    snprintf(machine, mn, "%s", w.found.machine);
+    snprintf(name, nn, "%s", w.found.name[0] ? w.found.name : id);
+    return true;
+}
+
+/* backmux ARGS in a session of its own, not a child of this workspace: its
+ * standard input and output are in and out (-1: /dev/null). */
+static int spawn_apart(char *const args[], int in, int out) {
+    char self[BACKMUX_PATH_MAX];
+    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        (void)setsid(); /* the terminal's signals do not reach it */
+        if (fork() != 0) _exit(0);
+        int null = open("/dev/null", O_RDWR);
+        if (null < 0) _exit(126);
+        dup2(in >= 0 ? in : null, STDIN_FILENO), dup2(out >= 0 ? out : null, STDOUT_FILENO), dup2(null, STDERR_FILENO);
+        int argc = 0;
+        while (args[argc]) argc++;
+        char **argv = calloc((size_t)argc + 2, sizeof(char *));
+        if (!argv) _exit(126);
+        argv[0] = "backmux";
+        for (int i = 0; i < argc; i++) argv[i + 1] = args[i];
+        execv(self, argv);
+        _exit(127);
+    }
+    if (pid < 0) return -1;
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) continue;
+    return 0;
+}
+
+struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, const char *name) {
+    struct backmux_remote r;
+    const char *home = home_of();
+    if (!home || backmux_remote_find(home, machine, &r) != 0) {
+        mux_notice(m, "cannot attach %s: add %s first (backmux remote add %s -- ssh HOST)", name, machine, machine);
+        return NULL;
+    }
+    /* two pipes, not a socket pair: this works where sockets are denied */
+    int from[2] = {-1, -1}, to[2] = {-1, -1};
+    if (backmux_cloexec_pipe(from) != 0 || backmux_cloexec_pipe(to) != 0) {
+        mux_notice(m, "cannot attach %s: %s", name, strerror(errno));
+        for (int i = 0; i < 2; i++) {
+            if (from[i] >= 0) close(from[i]);
+            if (to[i] >= 0) close(to[i]);
+        }
+        return NULL;
+    }
+    char *args[] = {"remote", "_console", (char *)machine, (char *)id, NULL};
+    int spawned = spawn_apart(args, to[0], from[1]);
+    close(to[0]), close(from[1]);
+    if (spawned != 0) {
+        close(from[0]), close(to[1]);
+        mux_notice(m, "cannot attach %s: cannot run backmux", name);
+        return NULL;
+    }
+    const char *why = NULL;
+    bool busy;
+    struct pane *p = mux_pane_over(id, name, "", from[0], to[1], m->arows, m->tcols, &why, &busy);
+    if (!p) {
+        mux_notice(m, "cannot attach %s on %s: %s", name, machine, why ? why : "no console");
+        return NULL;
+    }
+    snprintf(p->machine, sizeof(p->machine), "%s", machine);
+    snprintf(p->program, sizeof(p->program), "on %s", machine); /* the name bar says where it runs */
+    return p;
+}
+
+bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name) {
+    for (int s = 0; s < MUX_SLOTS; s++) /* a pane here already: it comes to the active pane's place */
+        if (m->base[s] && !strcmp(m->base[s]->id, id)) return mux_take_place(m, NULL, m->base[s]) == 0;
+    if (mux_pane_total(m) >= MUX_MAX_PANES && mux_take_adds(m)) {
+        mux_notice(m, MUX_PANES_FULL);
+        return false;
+    }
+    struct pane *np = mux_links_open(m, machine, id, name);
+    if (!np) return false;
+    if (mux_take_place(m, np, NULL) != 0) {
+        mux_pane_free(np);
+        return false;
+    }
+    return true;
+}
+
+void mux_links_start(const struct mux *m) {
+    (void)m;
+    struct backmux_remote machines[BACKMUX_REMOTE_MAX];
+    const char *home = home_of();
+    int n = home ? backmux_remotes_read(home, machines, BACKMUX_REMOTE_MAX) : 0;
+    for (int i = 0; i < n; i++) {
+        if (!machines[i].linked) continue;
+        char *args[] = {"remote", "_link", machines[i].name, NULL};
+        (void)spawn_apart(args, -1, -1);
+    }
+}
+
+bool mux_links_held(const struct mux *m, const char *id, char *machine, size_t mn, char *addr, size_t an) {
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], *text = NULL;
+    if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_checked_snprintf(path, sizeof(path), "%s/%s.held", dir, id) != 0 ||
+        backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return false;
+    char who[ALIAS_MAX_LEN + 1] = "", from[64] = "";
+    int pid = 0;
+    bool ok = sscanf(text, "%64s %63s %d", who, from, &pid) == 3 && pid > 1 && !(kill(pid, 0) != 0 && errno == ESRCH);
+    free(text);
+    if (!ok) return false;
+    snprintf(machine, mn, "%s", who);
+    snprintf(addr, an, "%s", from);
+    return true;
+}

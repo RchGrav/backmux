@@ -5,6 +5,7 @@
  * keys for that cell. Also the export dialog. Keys are in
  * mux_manager_keys.c. */
 #include "mux_manager.h"
+#include "mux_links.h"
 #include "backmux/timecode.h"
 
 static const char *const wide_heads[COL_COUNT] = {"Name", "Launch Recipe", "Logs", "Recordings", "Keep Running"};
@@ -93,7 +94,8 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
     int kind = g->kinds[row];
     char place[16];
     pane_place(m, g->items[row].id, place);
-    const char *word = kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
+    const char *word = g->items[row].machine[0] ? g->items[row].machine /* a linked machine's: where it runs */
+                       : kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
                        : kind == MUX_MANAGER_LAYOUT ? "Layout" : "No record";
     if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);
     else snprintf(out, size, "%.*s", letter ? 1 : 9, word);
@@ -188,9 +190,19 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
         mux_manager_layout_text(m, text, size, screen, sizeof(screen));
         return;
     }
+    if (item->machine[0]) {
+        snprintf(text, size, "On %s: %.200s", item->machine, g->command ? g->command[g->selected] : "");
+        return;
+    }
     if (g->detail.id[0]) {
         const struct pick *d = &g->detail;
+        char machine[ALIAS_MAX_LEN + 1], addr[64];
         snprintf(text, size, "%.120s%s%.200s  in %.200s", d->program, d->args[0] ? " " : "", d->args, d->working);
+        size_t at = strlen(text);
+        /* who holds it from another machine (section 8, rule 9) */
+        if (mux_links_held(m, d->id, machine, sizeof(machine), addr, sizeof(addr)) && at + 1 < size)
+            (void)!snprintf(text + at, size - at, "  attached on %s%s%s%s", machine, strcmp(addr, "-") ? " (" : "",
+                            strcmp(addr, "-") ? addr : "", strcmp(addr, "-") ? ")" : "");
         return;
     }
     mux_human_bytes(item->log_bytes, log, sizeof(log));

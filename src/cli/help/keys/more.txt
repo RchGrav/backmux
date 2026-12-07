@@ -60,6 +60,9 @@ THE RECORD MANAGER (Ctrl-Space r)
   (E)nd to the end, and the playback keys then move that end. Enter
   chooses the file type, then the filename; Esc goes back a step.
   n               Save the zone in view as a new layout (Ctrl-Space S)
+  On a linked machine's row (backmux remote link; State shows the machine):
+  Enter           Attach it in the active pane's place; the pane there
+                  closes
   On a layout's row:
   Enter           Load the layout into the zone in view
   s               Save the zone in view over the layout

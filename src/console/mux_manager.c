@@ -6,6 +6,7 @@
  * each. Cells and tags are in mux_manager_grid.c, keys in
  * mux_manager_keys.c, drawing in mux_manager_draw.c. */
 #include "mux_manager.h"
+#include "mux_links.h"
 
 #define MANAGER_KINDS_MS 1000 /* how often the list reads again which processes run */
 
@@ -115,18 +116,33 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
         snprintf(manager->status, sizeof(manager->status), "Could not read the process records.");
         return;
     }
-    struct listed *list = calloc(count ? count : 1, sizeof(*list));
-    int *kinds = calloc(count ? count : 1, sizeof(*kinds));
+    struct mux_link_row *linked = NULL; /* running terminals of linked machines, with the running ones here */
+    size_t nlinked = m->panel ? 0 : mux_links_rows(m, &linked);
+    struct backmux_session_item *grown = nlinked ? realloc(items, (count + nlinked) * sizeof(*items)) : items;
+    if (grown) items = grown;
+    else nlinked = 0;
+    struct listed *list = calloc(count + nlinked ? count + nlinked : 1, sizeof(*list));
+    int *kinds = calloc(count + nlinked ? count + nlinked : 1, sizeof(*kinds));
     if (!list || !kinds) {
         free(list);
         free(kinds);
         free(items);
+        free(linked);
         return;
     }
     for (size_t i = 0; i < count; i++) {
         list[i] = (struct listed){.item = items[i], .kind = -1, .order = i};
         if (items[i].has_record) list[i].kind = mux_record_look(m, items[i].id, list[i].command, sizeof(list[i].command));
     }
+    for (size_t j = 0; j < nlinked; j++, count++) {
+        struct listed *l = &list[count];
+        *l = (struct listed){.kind = PK_TTY, .order = count};
+        snprintf(l->item.id, sizeof(l->item.id), "%s", linked[j].id);
+        snprintf(l->item.name, sizeof(l->item.name), "%s", linked[j].name);
+        snprintf(l->item.machine, sizeof(l->item.machine), "%s", linked[j].machine);
+        snprintf(l->command, sizeof(l->command), "%.*s", (int)sizeof(l->command) - 1, linked[j].command);
+    }
+    free(linked);
     qsort(list, count, sizeof(*list), by_kind);
     for (size_t i = 0; i < count; i++) {
         items[i] = list[i].item;
@@ -278,6 +294,11 @@ static void close_for_pane(struct mux *m) {
     m->next_stats = 0;
 }
 
+static bool local_record(const struct mux *m, const char *id) {
+    char resolved[ID_STR_LEN];
+    return backmux_resolve_record_id(m->store->record_dir, id, resolved, sizeof(resolved)) == 0;
+}
+
 /* A running process as a pane: a terminal is attached (or its pane
  * selected), a process without a terminal opens in a viewer pane. False,
  * with the status saying why, when it cannot be shown. */
@@ -285,6 +306,13 @@ static bool open_running(struct mux *m, const char *id, int kind) {
     struct mux_manager *manager = m->manager;
     const char *here = getenv("BACKMUX_ID");
     struct pick pick;
+    char machine[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
+    if (mux_links_find(m, id, machine, sizeof(machine), name, sizeof(name)) &&
+        !local_record(m, id)) { /* a linked machine's */
+        if (mux_links_attach(m, machine, id, name)) return true;
+        snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
+        return false;
+    }
     if (here && !strcmp(here, id)) {
         /* shown inside itself, it would draw itself forever */
         snprintf(manager->status, sizeof(manager->status), "This terminal runs inside that process.");

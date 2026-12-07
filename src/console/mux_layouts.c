@@ -104,7 +104,8 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     if (!*lead) fprintf(file, "\n");
     for (int r = 0; r < 36; r++) {
         const struct pane *p = g[zone_place(z, r)];
-        if (p && backmux_valid_alias(p->name)) write_pane(file, m, p, zone_place(z, r)), panes++;
+        /* a linked machine's process is not this machine's to load */
+        if (p && !p->machine[0] && backmux_valid_alias(p->name)) write_pane(file, m, p, zone_place(z, r)), panes++;
     }
     bool written = fclose(file) == 0 && panes && size <= MAX_LAYOUT_BYTES && mux_write_small(path, text, size);
     free(text);

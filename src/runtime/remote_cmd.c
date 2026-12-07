@@ -2,23 +2,129 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
+#include "backmux/platform.h"
 #include "backmux/runtime.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
 #include "shim_relay.h"
 
+#include <sys/file.h>
+
 /* runtime/remote_cmd.c - backmux remote: the machines a process can be
  * started on with --host. add saves a machine by name with the command line
- * that reaches it; ls lists them; rm removes one. relay is the program of
- * the broker of a process on a machine (shim_relay.c), and serve --protocol
- * tells a machine's check which protocol an installed backmux speaks. */
+ * that reaches it; ls lists them; rm removes one; link and unlink join this
+ * machine to one where backmux is installed (linked_machines.c). relay is the
+ * program of the broker of a process on a machine (shim_relay.c); serve
+ * --protocol tells a machine's check which protocol an installed backmux
+ * speaks, and serve --link and --console serve a linked machine. */
 
 static const char usage[] =
     "usage: backmux remote add <name> -- <command>...\n"
     "       backmux remote ls\n"
-    "       backmux remote rm <name>\n";
+    "       backmux remote rm <name>\n"
+    "       backmux remote link <name>\n"
+    "       backmux remote unlink <name>\n";
 
-static int list(const char *home) {
+#define LINK_WAIT_MS 15000
+
+/* The link's own state, as linked_machines.c keeps it: linked, connecting, or
+ * unreachable: WHY. */
+static void link_status(const struct backmux_store *store, const char *name, char *out, size_t n) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    out[0] = '\0';
+    if (linked_path(store, name, ".status", path, sizeof(path)) != 0 || backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return;
+    snprintf(out, n, "%.*s", (int)strcspn(text, "\n"), text);
+    free(text);
+}
+
+/* The link runs on in the background as backmux remote _link NAME, in a
+ * session of its own. */
+static void start_link(const char *name) {
+    char self[BACKMUX_PATH_MAX];
+    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        (void)setsid();
+        if (fork() != 0) _exit(0);
+        int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (null >= 0) dup2(null, 0), dup2(null, 1), dup2(null, 2);
+        execl(self, "backmux", "remote", "_link", name, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) continue;
+}
+
+static int link_machine(const struct backmux_store *store, const char *home, const char *name) {
+    struct backmux_remote m;
+    int have = backmux_remote_find(home, name, &m);
+    if (have != 0) {
+        fprintf(stderr, "backmux: error: no remote machine is named %s\n", name);
+        return 6;
+    }
+    char **words = NULL, why[300] = "";
+    int nw = 0;
+    struct remote_system sys;
+    if (backmux_split_words(m.command, &words, &nw) != 0 || !nw) {
+        fprintf(stderr, "backmux: error: cannot read the command of %s\n", name);
+        return 1;
+    }
+    remote_forget(home, name); /* checked again: backmux there may have changed since the last check */
+    int found = remote_identify(home, &m, words, &sys, why, sizeof(why));
+    backmux_free_argv_alloc(words, nw);
+    if (found != 0) {
+        fprintf(stderr, "backmux: error: cannot reach %s: %s\n", name, why);
+        return 1;
+    }
+    if (sys.kind != REMOTE_KIND_INSTALLED) {
+        fprintf(stderr, "backmux: error: %s has no backmux of this version installed; a link needs backmux on both machines\n", name);
+        return 1;
+    }
+    if (backmux_remote_link_put(home, name, true) != 0) {
+        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
+        return 1;
+    }
+    start_link(name);
+    char status[400] = "";
+    for (int waited = 0; waited < LINK_WAIT_MS; waited += 100) {
+        link_status(store, name, status, sizeof(status));
+        if (!strcmp(status, "linked") || !strncmp(status, "unreachable", 11)) break;
+        struct timespec sl = {0, 100 * 1000000L};
+        nanosleep(&sl, NULL);
+    }
+    if (!strcmp(status, "linked")) printf("Linked %s: its running terminals are listed in the Record Manager.\n", name);
+    else printf("Linked %s, not connected yet (%s): the link keeps trying.\n", name, status[0] ? status : "connecting");
+    return 0;
+}
+
+static int unlink_machine(const struct backmux_store *store, const char *home, const char *name) {
+    struct backmux_remote m;
+    if (backmux_remote_find(home, name, &m) != 0 || !m.linked) {
+        fprintf(stderr, "backmux: error: %s is not linked\n", name);
+        return 1;
+    }
+    if (backmux_remote_link_put(home, name, false) != 0) {
+        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
+        return 1;
+    }
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (linked_path(store, name, ".lock", path, sizeof(path)) == 0 && backmux_read_owned_file_no_symlink(path, &text) == 0) {
+        int pid = atoi(text);
+        free(text);
+        if (pid > 1) (void)kill(pid, SIGTERM);
+        int lock = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+        for (int waited = 0; lock >= 0 && waited < 3000 && flock(lock, LOCK_EX | LOCK_NB) != 0; waited += 50) {
+            struct timespec sl = {0, 50 * 1000000L};
+            nanosleep(&sl, NULL);
+        }
+        if (lock >= 0) close(lock);
+    }
+    printf("Unlinked %s.\n", name);
+    return 0;
+}
+
+static int list(const struct backmux_store *store, const char *home) {
     struct backmux_remote machines[BACKMUX_REMOTE_MAX];
     int n = backmux_remotes_read(home, machines, BACKMUX_REMOTE_MAX);
     if (n < 0) {
@@ -40,6 +146,13 @@ static int list(const char *home) {
         if (remote_remembered(home, &machines[i], &sys) != 0) snprintf(systems[i], sizeof(systems[i]), "not checked");
         else if (sys.kind == REMOTE_KIND_SSH) snprintf(systems[i], sizeof(systems[i]), "plain ssh");
         else snprintf(systems[i], sizeof(systems[i]), "%s %s%s", sys.os, sys.arch, sys.kind == REMOTE_KIND_INSTALLED ? ", installed" : "");
+        if (machines[i].linked) { /* and how its link stands */
+            char status[400];
+            link_status(store, machines[i].name, status, sizeof(status));
+            size_t at = strlen(systems[i]);
+            snprintf(systems[i] + at, sizeof(systems[i]) - at, ", %.*s", (int)strcspn(status[0] ? status : "linked", ":"),
+                     status[0] ? status : "linked");
+        }
         if ((int)strlen(systems[i]) > sw) sw = (int)strlen(systems[i]);
     }
     printf("%-*s  %-*s  %s\n", width, "NAME", sw, "SYSTEM", "COMMAND");
@@ -55,12 +168,19 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
         return 0;
     }
     if (argc >= 1 && !strcmp(argv[0], "relay")) return backmux_remote_relay(store, argc - 1, argv + 1);
+    if (argc == 3 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--link")) return linked_serve(store, argv[2]);
+    if ((argc == 3 || argc == 5) && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--console"))
+        return linked_serve_console(store, argv[2], argc == 5 && !strcmp(argv[3], "--from") ? argv[4] : "-");
     const char *home = getenv("HOME");
     if (!home || !*home) {
         fprintf(stderr, "backmux: error: HOME is not set\n");
         return 1;
     }
-    if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(home);
+    if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(store, home);
+    if (argc == 2 && !strcmp(argv[0], "link")) return link_machine(store, home, argv[1]);
+    if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
+    if (argc == 2 && !strcmp(argv[0], "_link")) return linked_run(store, home, argv[1]);
+    if (argc == 3 && !strcmp(argv[0], "_console")) return linked_console_exec(home, argv[1], argv[2]);
     if (argc == 2 && !strcmp(argv[0], "rm")) {
         struct backmux_remote found;
         int have = backmux_remote_find(home, argv[1], &found);

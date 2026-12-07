@@ -1,7 +1,7 @@
 # Linked workspaces: the primary, shared zones, and other machines
 
 **Status: design agreed with the owner on 2026-12-07; steps 1 and 2 of
-section 14 are built (see "Built so far").** The owner's decisions are
+section 14 are built, and step 3 is partly built (see "Built so far").** The owner's decisions are
 stated as rules. Lines marked **(filled in)** are details the owner did not
 state; check those first. On 2026-12-07, Gemini 4 Carbon reviewed the
 design against the code in three rounds, and its findings are part of this
@@ -75,6 +75,60 @@ Where the build differs from the rules, to be settled:
   files, and a label without a zone is not resolved there (section 6,
   rule 5). A pane list marks the panes connected in its own terminal with
   `here`.
+
+Step 3 (linking machines) is partly built:
+
+- The link (section 8, rules 2, 3, 5, and 6): `backmux remote link NAME`
+  and `backmux remote unlink NAME` (`src/runtime/remote_cmd.c`). Linking
+  needs a backmux there that answers remote protocol 2. The link is a
+  process of its own, `backmux remote _link NAME`
+  (`src/runtime/linked_machines.c`), as section 9, rule 5, says. It runs
+  `backmux remote serve --link HOST` on the machine over its command, and
+  that sends the machine's running terminals whenever they change. The
+  link keeps them in `<store>/links/NAME.list`, with its own process ID; a
+  list whose link is gone is not read. It connects again 5 seconds after
+  the connection ends. A workspace starts it when it is not running, and a
+  lock in `<store>/links/NAME.lock` keeps one per machine.
+- The Record Manager (section 8, rules 7 and 9): the Running tab lists the
+  other machine's running terminals, with the machine's name in the State
+  column and the command in the details line (`src/console/mux_links.c`).
+  Enter attaches one. The keys that change a record do not act on those
+  rows.
+- The console stream (section 9, rule 2): the pane's console is
+  `backmux remote _console NAME ID`, which runs
+  `backmux remote serve --console ID` there. Two pipes connect it to the
+  pane, so it works where Unix sockets are denied. `serve --console` tells
+  that machine's primary `attached id=ID`, so the pane there closes
+  (section 8, rule 10). It marks the process as held in
+  `<store>/links/ID.held`, with this machine's name and the address from
+  `SSH_CONNECTION`, and that machine's Record Manager shows them (section 8,
+  rule 8). When the stream ends, the pane here closes and says that the
+  connection ended.
+- This machine's name on the other machine (section 11, rule 3): its short
+  host name, as the rule says, or `host`. No number is added yet.
+- A layout saved here leaves out the other machine's panes.
+
+Where step 3 differs from the rules, to be settled:
+
+- The link runs one way. Only the machine that links lists the other's
+  terminals, because the other machine has no command that reaches this
+  one and could not attach them. Linking from both machines lists both.
+  Section 8, rule 5, says that linked machines list each other's
+  processes (section 15, question 9).
+- The link does not run between primaries (section 8, rule 1), and no
+  claims or generations travel over it (section 9, rules 1 and 3). An
+  attach from another machine is decided as a local one is: the broker
+  serves the newest attach.
+- The attach waits up to 150 ms for a refusal and takes the place before
+  the stream is up (section 9, rule 4).
+- There is no grace period (section 9, rules 5 and 6).
+- The name bar shows `on NAME` beside the program, not `name@machine`
+  (section 11, rule 1). Play and peek of another machine's processes are
+  not built (section 8, rule 7; section 10).
+
+Still to build in step 3: claims and generations, the grace period,
+recordings across machines, names and colors, chat and peek across
+machines, and the other machine's layouts (section 8, rules 11 and 12).
 
 ## 1. Purpose
 
@@ -495,3 +549,7 @@ These remain open:
 8. What does a local layout do with the link of a pane to another
    machine's process (section 8, rule 12)? It can show where the pane came
    from, or let the Record Manager offer the other machine's process.
+9. The link runs one way ("Built so far"). Should a machine that another
+   machine links to also list that machine's processes? It then needs a
+   way to reach that machine: its own `backmux remote add`, or console
+   streams over the link's connection.
