@@ -57,11 +57,11 @@ THE RECORD MANAGER (Ctrl-Space r)
   chosen: S or a click on (S)tart moves the playhead to the start, E or
   (E)nd to the end, and the playback keys then move that end. Enter
   chooses the file type, then the filename; Esc goes back a step.
-  n               Save the screen as a new layout (Ctrl-Space S)
+  n               Save the zone in view as a new layout (Ctrl-Space S)
   On a layout's row:
-  Enter           Load the layout
-  s               Save the screen over the layout
-  d               Open backmux shell with the layout
+  Enter           Load the layout into the zone in view
+  s               Save the zone in view over the layout
+  a               Autoload: then 1-9 for the zone, or 0 for none
 
 CHAT (Ctrl-Space c)
   Tab             Pick the recipient; type to filter

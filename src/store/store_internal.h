@@ -18,7 +18,6 @@ enum {
     RF_ABS = 1 << 2,      /* read: accept only an absolute path */
     RF_NONEMPTY = 1 << 3, /* read: treat an empty string as absent */
     RF_WRONLY = 1 << 4,   /* write only: the reader owns a default or shim */
-    RF_RECIPE = 1 << 5,   /* also stored in an inline layout recipe */
 };
 
 #define RF_ALWAYS 0xffffffffu /* has_off value: field written unconditionally */

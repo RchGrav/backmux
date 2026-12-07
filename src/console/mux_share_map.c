@@ -144,7 +144,7 @@ static void apply_set(struct mux *m, const char *line) {
     }
     for (int k = 0; k < nloose; k++)
         if (loose[k]) share_drop_pane(m, loose[k]);
-    m->layout_changed = m->advertise = m->dirty = true;
+    m->advertise = m->dirty = true;
 }
 
 /* ---- the numbers ------------------------------------------------------------ */

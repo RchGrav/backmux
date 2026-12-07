@@ -181,14 +181,14 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         return;
     }
     if (len == 1 && key[0] == 27) {
-        if (manager->naming) manager->naming = false;
+        if (manager->naming || manager->zoning) manager->naming = manager->zoning = false, manager->status[0] = '\0';
         else if (manager->filter[0]) {
             manager->filter[0] = '\0';
             mux_manager_refresh(m, NULL);
         } else m->fl = FL_NONE;
         return;
     }
-    if (manager->naming) {
+    if (manager->naming || manager->zoning) {
         (void)mux_manager_layout_key(m, key, len);
         return;
     }
@@ -234,7 +234,7 @@ static int column_at(const struct mux_manager *manager, int col) {
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
     if (!manager || (manager->export_step && manager->export_step != EXPORT_RANGE)) return;
-    bool busy = manager->player || manager->editing || manager->naming;
+    bool busy = manager->player || manager->editing || manager->naming || manager->zoning;
     if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */
         if (!busy && !manager->filtering) (void)mux_manager_grid_key(m, (const unsigned char *)((b & 1) ? "\x1b[B" : "\x1b[A"), 3);
         m->dirty = true;

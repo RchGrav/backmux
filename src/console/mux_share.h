@@ -31,3 +31,7 @@ int mux_pane_here(const struct mux *m);
 void mux_share_hand_back(struct mux *m, struct pane *p);
 /* Whether another workspace shows zone z (0-8). */
 bool mux_share_zone_taken(const struct mux *m, int z);
+/* This workspace is the machine's first: it holds the bus, and its map
+ * holds only its own pane. A workspace that joins another, or could not
+ * (another version holds the bus), is not. */
+bool mux_share_first(const struct mux *m);

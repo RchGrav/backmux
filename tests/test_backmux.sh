@@ -7110,7 +7110,7 @@ run_test "footers, f, lock and Alt-arrows, w a d rearranging, n rename and ; sav
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
 run_test "the grid: half-window slides, o and O, a new terminal in the first empty window" test_grid_new_terminals_and_splits
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
-run_test "layouts: save, load back (nothing ended, ended ones started), the default for backmux shell" test_layouts_save_load_default
+register_layout_tests
 run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
 run_test "an attach takes the active pane's place: a waiting shell ends, a running pane detaches, a pane here trades" test_attach_takes_the_active_pane_place
 run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new terminal goes" test_tagged_rows_open_beside_each_other
@@ -7188,7 +7188,6 @@ run_test "a terminal's program is read live: exec in place; background children"
 run_test "save fails, and says so, when the terminal's state cannot be written" test_save_fails_when_terminal_state_cannot_be_written
 run_test "recall rebuilds a terminal: its directory, environment source, exact workload" test_recall_rebuilds_the_terminal
 run_test "recall restores the observed direct program and preserves the launch recipe" test_recall_restores_observed_direct_program
-run_test "layouts distinguish saved sessions from inline launch recipes" test_layout_retains_and_matches_terminal_configurations
 run_test "screen verbs refuse processes without a TTY" test_screen_verbs_need_a_tty
 run_test "send --mouse to a program without mouse reporting exits 9" test_send_mouse_off_is_reported
 run_test "processes see BACKMUX_ID, BACKMUX_NAME, BACKMUX_PARENT" test_call_identity_environment

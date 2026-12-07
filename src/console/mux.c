@@ -148,16 +148,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     }
     if (cmd == BACKMUX_MUX_CMD_SCROLLBACK) mux_scroll_enter(m, -1); /* handed over by Shift-PgUp or the prefix then PgUp */
     else if (mux_command(m, cmd) == 1) goto detach;
-    /* backmux shell opens with the slot: the screen as it was last saved
-     * (the prefix then s); its own shell joins it. With no slot yet, the
-     * layout named as the default (config layout NAME) is opened, as before. */
-    char deflt[ALIAS_MAX_LEN + 1];
-    const char *home = backmux_console_home(), *lay_why = NULL;
-    /* only into an empty map: a workspace that joins one keeps it */
-    if (m->resident && mux_pane_total(m) == 1 && !mux_slot_load(m, first, &lay_why) && home &&
-        backmux_settings_get(home, "layout", deflt, sizeof(deflt)) == 0 && deflt[0]) {
-        if (!mux_layout_load(m, deflt, first, &lay_why)) mux_notice(m, "%s", lay_why);
-    }
+    /* A workspace starts with its own shell. Only the machine's first
+     * workspace loads the layouts marked to autoload, each into its zone
+     * (backmux layout autoload); its shell joins the one in its zone. */
+    if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     /* backmux shell starts with chat up but the keyboard on the shell: it is
      * the person's shell they came to type in */
     if (m->resident && m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
@@ -308,7 +302,7 @@ detach:
      * is said once the terminal is the person's again. */
     backmux_console_note_detached(NULL);
     for (int i = 0; i < MUX_SLOTS; i++)
-        if (m->base[i]) {
+        if (m->base[i] && m->base[i]->rfd >= 0) { /* a pane of another workspace's zone was not shown here */
             (void)mux_pane_frame(m->base[i], CONSOLE_FRAME_DETACH, NULL, 0);
             backmux_console_note_detached(m->base[i]->name);
         }

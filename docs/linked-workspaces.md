@@ -38,6 +38,16 @@ Step 1:
   workspace never moves it to another zone. After a handover, each
   workspace keeps its zone; the new primary frees the zone of a workspace
   that no longer runs.
+- The bus version (section 4): the hello carries `v=2`. The primary
+  answers another version, or none, with `version 2` and ignores that
+  connection. The workspace then keeps a map of its own and says that the
+  backmux versions differ. Why: a workspace of a newer build once waited
+  for a map that an older primary never sent, and then acted as the
+  machine's first workspace.
+- Layouts (section 5, rule 11): a layout holds one zone, by pane name,
+  with the ID of a saved process, and loads into the zone in view. A load
+  takes running processes and never starts a second copy
+  (`src/console/mux_layouts.c`, `src/console/mux_layout_member.c`).
 - Panes that no workspace holds (section 5, rule 7): once a second, the
   primary removes the pane of a process that has ended, by its record, as
   the Record Manager tells them apart. `backmux attach` tells the primary
@@ -118,8 +128,10 @@ when they are built.
    prefix key such as Ctrl-Space |, and returns to a plain attach when one
    pane remains (`src/console/attach.c`, `src/console/mux.c`).
 7. Ctrl-Space x exits: every pane detaches and its process keeps running.
-   The next workspace opens with the slot, `~/.config/backmux/slot`, which
-   changes only on Ctrl-Space s (`src/console/mux_layouts.c`).
+   A workspace starts with its own shell and loads no layout. A layout
+   holds one zone and loads into the zone in view; `backmux layout
+   autoload` marks one to load into a zone when `backmux shell` starts as
+   the machine's first workspace (`src/console/mux_layouts.c`).
 8. Opening chat in another terminal moves the chat window there. An unsent
    draft stays with the workspace it was typed in
    ([Interactive controls](backmux.md)). The chat window writes both sides
@@ -214,8 +226,11 @@ when they are built.
     stay on the map in a zone that no workspace shows. When the last
     workspace with a screen exits, the map is cleared, and the processes
     keep running.
-11. **(filled in)** The first workspace with a screen that finds the map
-    empty opens the slot, also when a primary with no screen is running.
+11. **(filled in)** A workspace loads no layout when it starts, unless a
+    layout is marked to autoload. Only a `backmux shell` that starts as
+    the machine's first workspace loads the marked layouts, each into its
+    zone. Why: on 2026-12-07 a second workspace opened the saved screen
+    and started 37 copies of processes that were running.
 12. **(filled in)** When the last pane in a workspace's zone leaves, the
     workspace moves to a zone that holds panes and that no workspace shows,
     as one workspace does today. When there is no such zone and the Record
@@ -298,6 +313,16 @@ when they are built.
     attached here now". The other machine then removes its pane at once.
     **(filled in)** The notice is the announcement of the process's own
     machine (section 9, rule 1), so it reaches both machines.
+11. **(filled in)** The Record Manager lists the other machine's layouts.
+    Loading one here fills the zone in view with that machine's running
+    processes: each is attached here and detached there, as rule 6 says.
+    The load starts nothing on either machine.
+12. Saving here a layout loaded from another machine makes a layout of
+    this machine. Its panes get this machine's own IDs, so they are other
+    processes than the other machine's, and a load of the local layout
+    takes nothing from that machine. Each pane links the other machine's
+    process by its name, or by its launch recipe when that process is
+    saved (section 15, question 8).
 
 ## 9. Claims and console streams across machines
 
@@ -467,3 +492,6 @@ These remain open:
    recorded in place of a screen?
 7. A plain attach has no name bar. How does it show that opening a second
    pane was refused because no zone is free?
+8. What does a local layout do with the link of a pane to another
+   machine's process (section 8, rule 12)? It can show where the pane came
+   from, or let the Record Manager offer the other machine's process.

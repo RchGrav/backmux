@@ -285,11 +285,6 @@ int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on)
     return mux_run_self_in(NULL, args, err, en, out, on);
 }
 
-/* As mux_run_self, started in cwd (NULL: here). */
-int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on) {
-    return mux_run_self_input(cwd, -1, args, err, en, out, on);
-}
-
 pid_t mux_spawn_self(const char *cwd, int input, char *const args[], FILE *errors, FILE *output, bool detached) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return -1;
@@ -339,12 +334,13 @@ void mux_read_self_line(FILE *stream, char *line, size_t size) {
     line[strcspn(line, "\n")] = '\0';
 }
 
-int mux_run_self_input(const char *cwd, int input, char *const args[], char *err, size_t en, char *out, size_t on) {
+/* As mux_run_self, started in cwd (NULL: here). */
+int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on) {
     if (err && en) err[0] = '\0';
     if (out && on) out[0] = '\0';
     /* Temporary streams allow the child to write without blocking on a pipe. */
     FILE *fe = mux_tmpfile(), *fo = out ? mux_tmpfile() : NULL;
-    pid_t pid = fe && (!out || fo) ? mux_spawn_self(cwd, input, args, fe, fo, false) : -1;
+    pid_t pid = fe && (!out || fo) ? mux_spawn_self(cwd, -1, args, fe, fo, false) : -1;
     if (pid < 0) {
         if (fe) fclose(fe);
         if (fo) fclose(fo);

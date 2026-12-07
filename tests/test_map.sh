@@ -272,7 +272,7 @@ test_layout_keeps_each_window_setting() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[-]' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" layout save hv >/dev/null 2>&1 || return 1
-  grep -qx 'wide 0' "$f" || { echo "H was not saved for window 1" >&2; cat "$f" >&2; return 1; }
+  grep -qx 'wide 1' "$f" || { echo "H was not saved for window 1" >&2; cat "$f" >&2; return 1; }
   # back to V on screen; loading the layout brings H back
   read -r c r < <(screen_pos term '[-]') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1

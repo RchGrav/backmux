@@ -58,6 +58,7 @@ struct mux_manager {
     size_t form_cursor; /* where typing goes in the form's field */
     char form_value[FORM_FIELDS][BACKMUX_PATH_MAX], form_before[FORM_FIELDS][BACKMUX_PATH_MAX];
     bool naming; /* typing a name for a new layout (into input) */
+    bool zoning; /* after a on a layout: the next key is the zone it autoloads into */
     enum export_step export_step;
     enum export_kind export_kind;
     char input[BACKMUX_PATH_MAX];

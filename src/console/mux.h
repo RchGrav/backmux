@@ -145,13 +145,16 @@ struct mux {
     struct pane *shown[MUX_SLOTS];
     bool sort;             /* the view: by name (prefix a) */
     enum arrangement arr;  /* base, Spread (prefix w), or Quadrants (prefix q) */
-    bool layout_changed;   /* the base has changed since layout_name was loaded or saved */
     char layout_result[4096];
     bool layout_partial;
-    char layout_name[ALIAS_MAX_LEN + 1]; /* the layout last loaded or saved, "" none */
-    /* the Layouts panel (mux_layouts.c) */
+    /* each zone's layout, last loaded or saved there ("" none), and a print
+     * of the zone as it was then (mux_layout_changed) */
+    char zone_layout[MUX_ZONES][ALIAS_MAX_LEN + 1];
+    uint64_t zone_print[MUX_ZONES];
+    /* the Layouts tab (mux_layouts.c): the saved layouts, and the one each
+     * zone autoloads ("" none) */
     char lay_names[MUX_LAYOUT_MAX][ALIAS_MAX_LEN + 1];
-    char lay_default[ALIAS_MAX_LEN + 1];
+    char lay_autoload[MUX_ZONES][ALIAS_MAX_LEN + 1];
     int nlay;
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
@@ -374,7 +377,6 @@ void mux_pane_identify(struct mux *m, struct pane *p);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);
 int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on);
-int mux_run_self_input(const char *cwd, int input, char *const args[], char *err, size_t en, char *out, size_t on);
 FILE *mux_tmpfile(void); /* tmpfile(), closed on exec: processes the workspace starts do not inherit it */
 /* mux_layout.c: the screen's decorations (the map functions: mux_map.h) */
 void mux_go_alt(struct mux *m);
@@ -384,10 +386,16 @@ bool mux_info_on(const struct mux *m);
 /* mux_find.c */
 struct pane *mux_find(const struct mux *m, const char *word, int *slot, const char **why);
 /* mux_slide.c */
-/* mux_layouts.c */
+/* mux_layouts.c: a layout is one zone's panes. save keeps the zone in
+ * view; load replaces zone z (-1: the zone in view), and keep, the
+ * workspace's own shell, joins it. autoload loads each zone's marked layout
+ * (backmux layout autoload) when the machine's first workspace starts. */
 bool mux_layout_save(struct mux *m, const char *name, const char **why);
-bool mux_slot_save(struct mux *m, const char **why);
-bool mux_slot_load(struct mux *m, struct pane *keep, const char **why);
+bool mux_layout_load(struct mux *m, const char *name, int z, struct pane *keep, const char **why);
+void mux_layout_autoload(struct mux *m, struct pane *first);
+bool mux_layout_changed(const struct mux *m, int z); /* zone z differs from its layout */
+bool mux_layout_set_autoload(struct mux *m, const char *name, int zone); /* zone 1-9, 0 none */
+int mux_layout_autoload_zone(const struct mux *m, const char *name);     /* 1-9, 0 none */
 void mux_manager_open(struct mux *m);
 void mux_manager_select_kind(struct mux *m, int kind);
 void mux_manager_look(struct mux *m);
@@ -397,7 +405,6 @@ bool mux_manager_moving(const struct mux *m);
 void mux_manager_draw(struct mux *m, struct comp_want *want);
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release);
-bool mux_layout_load(struct mux *m, const char *name, struct pane *keep, const char **why);
 void mux_adjust_lines(const struct mux *m, int rows, int cols, int *x, int *y);
 void mux_adjust_keep(struct mux *m);
 bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
@@ -405,7 +412,6 @@ void mux_panes_fit(struct mux *m);
 void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now);
 int mux_sync_wait(const struct mux *m);
 void mux_layouts_read(struct mux *m);
-bool mux_layout_make_default(const char *name);
 void mux_manager_name_layout(struct mux *m);
 void mux_serve_requests(struct mux *m);
 void mux_slide_begin(struct mux *m, int nx, int ny);
@@ -432,9 +438,15 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new terminal goes */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
-struct pane *mux_layout_launch(struct mux *m, const char *recipe, const char **why);
-struct pane *mux_layout_open_session(struct mux *m, const struct backmux_run_record *record, const char *name,
-                                    int slot, int *relocated, int *relaunched, int *attached, const char **why);
+/* mux_layout_member.c: one pane of a layout - its process by its launch
+ * profile's ID, else by its name. *how says what was done. */
+struct mux_lay_pane {
+    char name[ALIAS_MAX_LEN + 1];
+    char id[ID_STR_LEN]; /* "" when the process is not saved */
+};
+enum { LAY_TAKEN, LAY_ATTACHED, LAY_STARTED, LAY_NEW };
+struct pane *mux_layout_member(struct mux *m, const struct mux_lay_pane *lp, const char *cwd, int *how,
+                               const char **why);
 /* mux_chat.c */
 bool mux_write_small(const char *path, const char *text, size_t len); /* false: not written */
 size_t mux_read_small(const char *path, char *out, size_t cap);

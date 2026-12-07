@@ -37,9 +37,9 @@ sending either byte to the program.
 | Split | Ctrl-Space \|, -, / | Start your shell at the active pane's row neighbour (\|), column neighbour (-), or diagonal quad (/), in the same window. A taken quad is refused. |
 | Attach a pane | Ctrl-Space [ | Open the Record Manager's Running tab at the first running terminal; Enter attaches the selected one in the active pane's place (see Placement). Ctrl-Space ] detaches a pane. |
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
-| Save the layout | Ctrl-Space s | Save the screen into the slot: it is what `backmux shell` opens with next time. Nothing is named. |
-| Save under a name | Ctrl-Space S | Keep the screen as a named layout as well. |
-| Layouts | Ctrl-Space r, or Records on the bar | Named layouts are rows on the Record Manager's Layouts tab: Enter loads one, s saves the screen over it, d makes it the one `backmux shell` opens with, n saves the screen as a new layout. |
+| Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
+| Save under a name | Ctrl-Space S | Save the zone in view as a new layout. |
+| Layouts | Ctrl-Space r, or Records on the bar | Layouts are rows on the Record Manager's Layouts tab: Enter loads one into the zone in view, s saves the zone in view over it, a marks it to autoload into a zone, n saves the zone in view as a new layout. |
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |
@@ -428,28 +428,38 @@ held keys move at full speed. It is drawn from the panes' screens as they are (t
 programs are not asked anything); over a slow link, turn it off with
 `backmux config set slide off` or Slide on the bar.
 
-**Layouts and the slot.** `backmux shell` opens with the layout in
-`~/.config/backmux/slot`. Ctrl-Space s writes the current workspace there.
-Ctrl-Space S or `backmux layout save <name>` writes a named layout under
-`~/.config/backmux/layouts/`. Saving a view makes its pane positions the
-base layout.
+**Layouts.** A layout holds one zone: the zone in view when it was saved.
+It records each pane's place and name, each window's H or V, and the
+view's position. A pane of a saved process also keeps the process's ID; a
+pane of an unsaved process is a labeled terminal. Ctrl-Space S or
+`backmux layout save <name>` writes a layout to
+`~/.config/backmux/layouts/<name>`. Ctrl-Space s saves the zone over the
+layout it holds. Saving a view makes its pane positions the base layout. A
+layout file from an older backmux is refused: save the zone again.
 
-A layout records pane positions and the view. A layout saved by an
-earlier version can hold divider positions; they are ignored. A saved pane
-contributes its process ID. Backmux attaches to that process or relaunches
-the same ID with its retained terminal state. Loading clears references to
-removed saved processes. An unsaved pane contributes its launch recipe at
-save time. Each load starts the recipe with a fresh name and ID. Save the
-layout again to update the recipe.
+A load replaces the zone in view and changes no other zone. It finds each
+pane's process by its saved ID, else by its name, and never starts a
+second copy of a process. A running process is taken from where it is
+shown, also from the zone of another workspace. A saved process that ended
+starts again with its retained terminal state. An unsaved shell that ended
+starts again as its shell, with nothing typed into it. An unsaved program
+that ended does not start, because only a saved process keeps what is
+needed to start it again. A name with no process becomes a new shell with
+that name. Panes in the zone that are not in the layout detach and keep
+running.
 
-The Record Manager (Ctrl-Space r, or Records on the bar) lists named
-layouts on its Layouts tab. A layout's row also names the layout last
-loaded or saved and says whether panes have been added, removed or moved
-since. `backmux layout default <name>` copies one into the slot; its row
-says "opens with backmux shell", and `backmux layout default` prints its
-name, until Ctrl-Space s saves a different screen into the slot. Loading a
-named layout detaches panes outside it and leaves their processes running.
-See `backmux help layout`.
+A workspace starts with its own shell and loads no layout. `backmux layout
+autoload <name> <zone>` marks a layout to load into zone 1-9 when
+`backmux shell` starts as the machine's first workspace; that shell joins
+the layout of its zone. A zone has one autoload layout, and a layout
+autoloads into one zone. Why: a second workspace that loaded a layout would
+take the first workspace's processes or start copies of them.
+
+The Record Manager (Ctrl-Space r, or Records on the bar) lists the layouts
+on its Layouts tab, with the zone each one is loaded in and the zone it
+autoloads into. Its status line says which layout the zone in view holds
+and whether panes were added, removed or moved since the save. See
+`backmux help layout`.
 
 **One way to name a pane.** Every command takes a label as a target
 (`backmux msg w2c "..."`, `backmux peek w1B`, `backmux peek w2`), read from the terminal it runs
@@ -475,8 +485,8 @@ a new workspace keeps a map of its own.
 The workspace that has run longest is the primary. Its map is the machine's
 map. `backmux swap` and `backmux layout`, run outside every workspace while
 several run, act on the primary. A `backmux shell` that starts while another
-workspace runs joins the shared map and opens no layout from the slot. The
-design, and what is not built yet, is in
+workspace runs joins the shared map and loads no layout. The design, and
+what is not built yet, is in
 [linked-workspaces.md](linked-workspaces.md).
 
 ## Name bars and prompts

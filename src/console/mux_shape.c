@@ -176,7 +176,6 @@ void mux_base_put(struct mux *m, struct pane *p, int slot) {
     if (slot < 0 || slot >= MUX_SLOTS || m->base[slot]) return;
     m->base[slot] = p;
     p->saved = -1;
-    m->layout_changed = true;
 }
 
 /* A new pane, in the zone in view, where a new terminal goes. */
@@ -194,7 +193,6 @@ void mux_base_remove(struct mux *m, struct pane *p) {
     if (m->copying.pane == p) m->copying.pane = NULL;
     if (m->pn.mag.pane == p) mux_magnifier_cancel(m);
     if (m->pn.drag.pane == p) m->pn.drag.on = false, m->pn.drag.pane = NULL;
-    m->layout_changed = true;
 }
 
 /* Swap, by places: two panes trade homes, or a pane goes to a free place.
@@ -205,7 +203,6 @@ const char *mux_base_send(struct mux *m, struct pane *p, int to) {
     if (from == to) return NULL;
     m->base[from] = m->base[to];
     m->base[to] = p;
-    m->layout_changed = true;
     return NULL;
 }
 
@@ -236,7 +233,6 @@ const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy) {
     }
     if (z) m->base[hole] = z;
     m->base[b] = p;
-    m->layout_changed = true;
     return NULL;
 }
 
@@ -254,7 +250,6 @@ const char *mux_base_to_window(struct mux *m, struct pane *p, int w) {
     if (to < 0) return "that window is full";
     m->base[from] = NULL;
     m->base[to] = p;
-    m->layout_changed = true;
     return NULL;
 }
 
@@ -271,7 +266,6 @@ void mux_windows_swap(struct mux *m, int a, int b) {
     bool w = m->wide[a];
     m->wide[a] = m->wide[b];
     m->wide[b] = w;
-    m->layout_changed = true;
 }
 
 /* ---- the views ---------------------------------------------------------- */
@@ -332,7 +326,6 @@ const char *mux_window_send(struct mux *m, int w, int to) {
         m->base[mux_rank_slot(to * 4 + q)] = p;
     }
     m->wide[to] = m->wide[w];
-    m->layout_changed = true;
     return NULL;
 }
 

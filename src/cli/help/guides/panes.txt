@@ -111,16 +111,18 @@ the panes there. If every zone is in use, a new workspace keeps a map of
 its own.
 
 LAYOUTS
-backmux shell opens with one layout: the screen as you last saved it.
-Ctrl-Space s saves it, and nothing has to be named: what you see is what you
-start with next time. Ctrl-Space S also keeps the screen under a name, in
-~/.config/backmux/layouts/<name>, as plain text. The Record Manager
-(Ctrl-Space r, or Records on the bar) lists those on its Layouts tab: Enter
-loads one. A layout's row names the layout last loaded or saved and says
-whether panes have been added, removed or moved since. Loading attaches or
-relaunches each saved process and starts a new process for each inline
-recipe. Panes outside the layout detach and keep running. See backmux help
-layout.
+A layout holds one zone: each pane's place and name, and the ID of a saved
+process. Ctrl-Space S saves the zone in view under a name, as plain text in
+~/.config/backmux/layouts/<name>. Ctrl-Space s saves the zone over its
+layout; in a zone with no layout, it asks for a name. The Record Manager
+(Ctrl-Space r, or Records on the bar) lists the layouts on its Layouts tab.
+There, Enter loads one into the zone in view, and a marks it to autoload.
+
+A load takes each running process from wherever it is shown and never
+starts a second copy. Panes in the zone that are not in the layout detach
+and keep running, and other zones do not change. A workspace starts with
+its own shell and loads no layout, unless one is marked to autoload. See
+backmux help layout.
 
 THE RECORD MANAGER, NAME BARS AND THE BAR
 The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
