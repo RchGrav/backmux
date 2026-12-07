@@ -75,7 +75,12 @@ Release publication depends on both test jobs succeeding:
 2. `privilege-delegation-test`: `scripts/test_root.sh`.
 
 The release workflow also requires all 11 Linux and both macOS artifacts.
-Each Linux build runs a version check, using QEMU when it cross-compiles.
+The `shims` job first builds the four shims that `--host` copies to a remote
+machine (`scripts/build_remote_builds.sh`: Linux x86_64 and aarch64 on
+Ubuntu, both macOS shims on one Mac). Every Linux and macOS build downloads
+them into `remote-builds/`, builds with `BUILD_SHIM=0`, and fails unless the
+binary embeds all four. Each Linux build runs a version check, using QEMU
+when it cross-compiles.
 Both macOS jobs run the platform smoke tests. On a release tag, the workflow
 publishes the archives, installer, and checksum manifest. It then verifies
 that the published installer downloads and runs the matching Linux binary.

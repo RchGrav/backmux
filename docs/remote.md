@@ -159,18 +159,27 @@ terminal as any other, and ssh can ask for a password in it.
 
 ## Building the shims
 
-`make` builds `backmux-shim` for this machine and embeds it as
-`gen/shim/<os>-<arch>.gz`. `scripts/build_remote_builds.sh` builds the other
+`make` builds `backmux-shim` with the build's compiler and embeds it as
+`gen/shim/<os>-<arch>.gz`, named by the compiler's target
+(`$(CC) -dumpmachine`). `scripts/build_remote_builds.sh` builds the other
 systems into `remote-builds/`, and the next `make` embeds them; macOS shims
-must be built on a Mac. Compressed sizes measured on 2026-12-07 with
-`RELEASE_SIZE=1`:
+must be built on a Mac. With `BUILD_SHIM=0`, `make` builds no shim and
+embeds `remote-builds/` alone.
+
+A release embeds the same four shims in every binary. The release
+workflow's `shims` job builds them, and each Linux and macOS build downloads
+them and builds with `BUILD_SHIM=0` (`docs/CI-PARITY.md`). A release binary
+for another processor, such as armhf, carries these four shims too, so a
+machine of its own kind gets a plain ssh session.
+
+Compressed sizes measured on 2026-12-07 with `RELEASE_SIZE=1`:
 
 | Shim | Bytes |
 | --- | --- |
-| linux-x86_64 | 920,269 |
-| linux-aarch64 | 818,660 |
-| darwin-aarch64 | 447,285 |
-| darwin-x86_64 | 471,606 |
+| linux-x86_64 | 920,209 |
+| linux-aarch64 | 818,893 |
+| darwin-aarch64 | 447,354 |
+| darwin-x86_64 | 471,715 |
 
 ## Known gaps
 

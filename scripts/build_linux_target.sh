@@ -89,10 +89,12 @@ if [[ -n $rust_target ]]; then
 fi
 
 
+# BUILD_SHIM=0: the binary embeds the shims in remote-builds/ (the release
+# workflow's shims job builds them), not one built with this target's flags.
 make clean
 make "$binary" CC="$cc" CARGO="$cargo" TH_TARGET="$rust_target" \
   TH_CARGOFLAGS="$cargo_flags" TH_EXTRA_LIBS="$extra_libraries" \
-  STATIC_LDFLAGS="$static" RELEASE_SIZE=1
+  STATIC_LDFLAGS="$static" RELEASE_SIZE=1 BUILD_SHIM=0
 
 file "$binary"
 if [[ $host == "$qemu" || ( $host == armv7l && $qemu == arm ) ]]; then
