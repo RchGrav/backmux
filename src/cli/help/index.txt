@@ -30,6 +30,7 @@ PANES                                       save     Save a process for reuse
 HELP                                        config   Change your defaults
   help     Show help on a topic             remote   Configure remote machines
   mcp      Serve commands to an agent
+  acp      Run an editor's agent remotely
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux
