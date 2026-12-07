@@ -466,7 +466,7 @@ int backmux_cli_main(int argc, char **argv) {
         return rc;
     }
     int rc = 0;
-    if (backmux_remote_forward(canon, cmd_argc, cmd_argv, &rc)) { /* a target NAME@MACHINE: the command runs there */
+    if (backmux_remote_forward(&user_store, canon, cmd_argc, cmd_argv, &rc)) { /* a target NAME@MACHINE: the command runs there */
     } else if (!strcmp(canon, "info")) {
         rc = backmux_cmd_info_action(&inv, &user_store, &system_store, cmd_argv[0], oo.json);
     } else if (!strcmp(canon, "recall")) {

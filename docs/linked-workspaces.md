@@ -83,12 +83,18 @@ Step 3 (linking machines) is partly built:
   needs a backmux there that answers remote protocol 2. The link is a
   process of its own, `backmux remote _link NAME`
   (`src/runtime/linked_machines.c`), as section 9, rule 5, says. It runs
-  `backmux remote serve --link HOST` on the machine over its command, and
-  that sends the machine's process records whenever they change. The
-  link keeps them in `<store>/links/NAME.list`, with its own process ID; a
-  list whose link is gone is not read. It connects again 5 seconds after
-  the connection ends. A workspace starts it when it is not running, and a
-  lock in `<store>/links/NAME.lock` keeps one per machine.
+  `backmux remote serve --link HOST` on the machine over its command. Each
+  side sends its process records whenever they change, with its store's
+  own ID (`<store>/links/self`), and keeps the other's in
+  `<store>/links/NAME.list`, with the process ID of the process that keeps
+  it; a list whose keeper is gone is not read. NAME is the remote
+  machine's name here, or on the machine that was linked, the name of the
+  machine that linked it (section 11, rule 3). Two lists with one ID are
+  one machine linked from both sides, and the Record Manager reads the one
+  under a remote machine's name, so each process is listed once. The link
+  connects again 5 seconds after the connection ends. A workspace starts
+  it when it is not running, and a lock in `<store>/links/NAME.lock` keeps
+  one per machine.
 - The Record Manager (section 8, rules 7 and 9; section 11, rule 4): the
   Running, Ended, and Saved tabs list the other machine's processes, with
   the machine's name in the State column and the command in the details
@@ -104,7 +110,14 @@ Step 3 (linking machines) is partly built:
   (`src/runtime/remote_forward.c`), so `backmux peek build@pi` and
   `backmux attach build@pi` work. The pane's rename, save, and end use
   `ID@machine`, so they act on that machine. `msg` is not forwarded yet: its
-  sender needs section 12, rule 3.
+  sender needs section 12, rule 3. On the machine that was linked, which
+  has no command that reaches the other, the command runs over the link
+  (`src/runtime/linked_commands.c`): it asks for a stream back with
+  `run TOKEN`, as a console stream does, and the other machine runs
+  `backmux remote _run NAME TOKEN`. Standard output, standard error, and
+  the exit status come back; standard input is not passed. `attach` and
+  `top`, which need a terminal, are refused there with a pointer to the
+  Record Manager.
 - The console stream (section 9, rule 2): the pane's console is
   `backmux remote _console NAME ID`, which runs
   `backmux remote serve --console ID` there. Two pipes connect it to the
@@ -115,17 +128,23 @@ Step 3 (linking machines) is partly built:
   `SSH_CONNECTION`, and that machine's Record Manager shows them (section 8,
   rule 8). When the stream ends, the pane here closes and says that the
   connection ended.
+- The console stream back (section 8, rule 6): on the machine that was
+  linked, the pane's console is also `backmux remote _console NAME ID`
+  (`src/runtime/linked_streams.c`). It waits on
+  `<store>/links/rev-TOKEN.sock` and asks `serve --link`, through
+  `<store>/links/NAME.sock`, to send `open TOKEN ID` over the link. The
+  link starts `backmux remote _reverse NAME TOKEN ID`, which connects to
+  the process's broker, marks it as held, and runs
+  `backmux remote serve --accept TOKEN` on the other machine over its
+  command; that connects to the waiting socket.
 - This machine's name on the other machine (section 11, rule 3): its short
-  host name, as the rule says, or `host`. No number is added yet.
+  host name, as the rule says, or `host`. A number is added (`-2` to
+  `-9`) when a remote machine there has that name or another link uses
+  it.
 - A layout saved here leaves out the other machine's panes.
 
 Where step 3 differs from the rules, to be settled:
 
-- The link runs one way. Only the machine that links lists the other's
-  terminals, because the other machine has no command that reaches this
-  one and could not attach them. Linking from both machines lists both.
-  Section 8, rule 5, says that linked machines list each other's
-  processes (section 15, question 9).
 - The link does not run between primaries (section 8, rule 1), and no
   claims or generations travel over it (section 9, rules 1 and 3). An
   attach from another machine is decided as a local one is: the broker
@@ -560,7 +579,3 @@ These remain open:
 8. What does a local layout do with the link of a pane to another
    machine's process (section 8, rule 12)? It can show where the pane came
    from, or let the Record Manager offer the other machine's process.
-9. The link runs one way ("Built so far"). Should a machine that another
-   machine links to also list that machine's processes? It then needs a
-   way to reach that machine: its own `backmux remote add`, or console
-   streams over the link's connection.

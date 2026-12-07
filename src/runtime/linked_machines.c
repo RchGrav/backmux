@@ -20,11 +20,14 @@
  *   list
  *   p ID KIND SAVED NAME COMMAND
  *   end
- * The link keeps them in <store>/links/NAME.list ("pid PID" of the link,
- * then the "p" lines), which the Record Manager reads (console/mux_links.c).
- * Only the machine that links lists the other's: the other machine has no
- * command that reaches this one, so it could not attach what it listed.
- * Linked from both machines, each lists the other's. <store>/links/NAME.status says how the link
+ * Each side sends its own list, with "machine ID" (the store's own ID,
+ * linked_self_id) after "list", and keeps the other's in
+ * <store>/links/NAME.list ("pid PID" of the process that keeps it, then the
+ * list's lines), which the Record Manager reads (console/mux_links.c); NAME
+ * is the remote machine's name here, or the host name the linking machine
+ * gave. The served side also listens on <store>/links/NAME.sock, where its
+ * workspaces ask for a stream back from the linking machine
+ * (linked_streams.c): their "open TOKEN ID" goes up the link. <store>/links/NAME.status says how the link
  * stands. A workspace attaches one of those processes through backmux
  * remote _console NAME ID, which runs backmux remote serve --console ID
  * there: its standard input and output are then that process's console.
@@ -95,10 +98,29 @@ static int add_record(const char *id, const char *path, struct backmux_run_recor
     return 0;
 }
 
-/* "list\n...end\n" into text (LIST_MAX bytes); its length. */
+int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN + 1]) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (linked_path(store, "self", "", path, sizeof(path)) != 0) return -1;
+    if (backmux_read_owned_file_no_symlink(path, &text) == 0) {
+        size_t n = strcspn(text, "\n");
+        bool ok = n == LINKED_TOKEN_LEN && strspn(text, "0123456789abcdef") >= n;
+        if (ok) snprintf(out, LINKED_TOKEN_LEN + 1, "%.*s", LINKED_TOKEN_LEN, text);
+        free(text);
+        if (ok) return 0;
+    }
+    char line[LINKED_TOKEN_LEN + 2];
+    if (linked_random_hex(out, LINKED_TOKEN_LEN) != 0) return -1;
+    snprintf(line, sizeof(line), "%s\n", out);
+    remote_write_whole(path, line, LINKED_TOKEN_LEN + 1);
+    return 0;
+}
+
+/* "list\nmachine ID\n...end\n" into text (LIST_MAX bytes); its length. */
 static size_t running_list(const struct backmux_store *store, char *text) {
     struct listing l = {text, 0};
-    l.len = (size_t)snprintf(text, LIST_MAX, "list\n");
+    char self[LINKED_TOKEN_LEN + 1] = "-";
+    (void)linked_self_id(store, self);
+    l.len = (size_t)snprintf(text, LIST_MAX, "list\nmachine %s\n", self);
     (void)backmux_for_each_record(store->record_dir, add_record, &l);
     if (l.len + 5 < LIST_MAX) l.len += (size_t)snprintf(text + l.len, LIST_MAX - l.len, "end\n");
     return l.len;
@@ -119,21 +141,62 @@ static int write_wait(int fd, const char *s, size_t n) {
     return 0;
 }
 
+/* One end of the link's connection. */
+struct side {
+    const struct backmux_store *store;
+    const char *keep_as;   /* the other machine's lists are kept as <keep_as>.list */
+    const char *opens_for; /* the link: the machine's name, for its "open" lines; NULL: none taken */
+    int in, out, err;
+    int listener; /* serve --link: <keep_as>.sock, where a workspace here asks for a stream; -1: none */
+    bool (*go_on)(void *);
+    void *ctx;
+    bool *ever; /* the link: whether a list came */
+};
+
 /* The other side's lines: a whole list (between "list" and "end") is kept
- * in <store>/links/NAME.list. False when the connection ended. */
+ * in <store>/links/KEEP_AS.list. False when the connection ended. */
 struct reader {
     char buf[LIST_MAX], list[LIST_MAX];
     size_t len, list_len;
     bool in_list;
 };
 
-/* name NULL: the lines are read and not kept. */
-static bool read_lines(int fd, struct reader *rd, const struct backmux_store *store, const char *name, bool *got) {
-    ssize_t r = read(fd, rd->buf + rd->len, sizeof(rd->buf) - 1 - rd->len);
+/* backmux remote _reverse NAME TOKEN ID, or with no ID _run NAME TOKEN,
+ * apart from this process. */
+static void start_reverse(const char *name, const char *token, const char *id) {
+    char self[BACKMUX_PATH_MAX];
+    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        (void)setsid();
+        if (fork() != 0) _exit(0);
+        int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (null >= 0) dup2(null, 0), dup2(null, 1), dup2(null, 2);
+        if (id[0]) execl(self, "backmux", "remote", "_reverse", name, token, id, (char *)NULL);
+        else execl(self, "backmux", "remote", "_run", name, token, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) continue;
+}
+
+/* "open TOKEN ID" or "run TOKEN": its words, checked; id is "" for run. */
+static bool open_line(const char *line, char token[LINKED_TOKEN_LEN + 1], char id[ID_STR_LEN]) {
+    char t[LINKED_TOKEN_LEN + 2] = "", i[ID_STR_LEN + 2] = "";
+    bool run = sscanf(line, "run %17s", t) == 1;
+    if (!run && sscanf(line, "open %17s %13s", t, i) != 2) return false;
+    if (!linked_valid_token(t) || (!run && !backmux_valid_id(i))) return false;
+    snprintf(token, LINKED_TOKEN_LEN + 1, "%s", t);
+    snprintf(id, ID_STR_LEN, "%s", i);
+    return true;
+}
+
+static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
+    ssize_t r = read(s->in, rd->buf + rd->len, sizeof(rd->buf) - 1 - rd->len);
     if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) return false;
     if (r < 0) return true;
     rd->len += (size_t)r;
-    char *nl;
+    char *nl, token[LINKED_TOKEN_LEN + 1], id[ID_STR_LEN];
     while ((nl = memchr(rd->buf, '\n', rd->len))) {
         *nl = '\0';
         size_t used = (size_t)(nl - rd->buf) + 1;
@@ -141,14 +204,17 @@ static bool read_lines(int fd, struct reader *rd, const struct backmux_store *st
             rd->in_list = true, rd->list_len = (size_t)snprintf(rd->list, sizeof(rd->list), "pid %d\n", (int)getpid());
         } else if (!strcmp(rd->buf, "end") && rd->in_list) {
             char path[BACKMUX_PATH_MAX];
-            if (name && linked_path(store, name, ".list", path, sizeof(path)) == 0)
+            if (linked_path(s->store, s->keep_as, ".list", path, sizeof(path)) == 0)
                 remote_write_whole(path, rd->list, rd->list_len);
             rd->in_list = false;
             *got = true;
-        } else if (rd->in_list && !strncmp(rd->buf, "p ", 2) && rd->list_len + used < sizeof(rd->list)) {
+        } else if (rd->in_list && (!strncmp(rd->buf, "p ", 2) || !strncmp(rd->buf, "machine ", 8)) &&
+                   rd->list_len + used < sizeof(rd->list)) {
             memcpy(rd->list + rd->list_len, rd->buf, used - 1);
             rd->list[rd->list_len + used - 1] = '\n';
             rd->list_len += used;
+        } else if (!rd->in_list && s->opens_for && open_line(rd->buf, token, id)) {
+            start_reverse(s->opens_for, token, id); /* a workspace there attaches a process here */
         }
         memmove(rd->buf, rd->buf + used, rd->len - used);
         rd->len -= used;
@@ -169,44 +235,60 @@ static void set_status(const struct backmux_store *store, const char *name, cons
         remote_write_whole(path, line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
 }
 
-/* Sends this machine's list on out when out >= 0, and keeps the lists read
- * from in as NAME's when name is given, until the connection ends or
- * stopping. */
-static void exchange(const struct backmux_store *store, const char *name, int in, int out, int err, bool (*go_on)(void *),
-                     void *ctx, bool *ever) {
+/* A workspace here asks for a stream: its "open TOKEN ID" goes up the link. */
+static bool pass_request(const struct side *s) {
+    int c = accept(s->listener, NULL, NULL);
+    if (c < 0) return true;
+    char line[96] = "", token[LINKED_TOKEN_LEN + 1], id[ID_STR_LEN];
+    struct pollfd p = {.fd = c, .events = POLLIN};
+    ssize_t n = poll(&p, 1, 500) > 0 ? read(c, line, sizeof(line) - 1) : 0;
+    close(c);
+    if (n <= 0) return true;
+    line[n] = '\0';
+    if (!open_line(line, token, id)) return true;
+    char out[96];
+    int k = id[0] ? snprintf(out, sizeof(out), "open %s %s\n", token, id) : snprintf(out, sizeof(out), "run %s\n", token);
+    return write_wait(s->out, out, (size_t)k) == 0;
+}
+
+/* Sends this machine's list whenever it changes and keeps the other's,
+ * until the connection ends or stopping. */
+static void exchange(const struct side *s) {
     struct reader *rd = calloc(1, sizeof(*rd));
     char *mine = malloc(LIST_MAX), *sent = calloc(1, LIST_MAX);
     char why[300] = "";
     size_t sent_len = 0;
     int64_t tick = 0;
+    int err = s->err;
     while (rd && mine && sent && !stopping) {
         int64_t now = now_ms();
         if (now >= tick) {
             tick = now + LINK_TICK_MS;
-            if (go_on && !go_on(ctx)) break;
-            size_t n = out >= 0 ? running_list(store, mine) : 0;
-            if (out >= 0 && (n != sent_len || memcmp(mine, sent, n)) && write_wait(out, mine, n) != 0) break;
-            if (out >= 0) memcpy(sent, mine, n), sent_len = n;
+            if (s->go_on && !s->go_on(s->ctx)) break;
+            size_t n = running_list(s->store, mine);
+            if ((n != sent_len || memcmp(mine, sent, n)) && write_wait(s->out, mine, n) != 0) break;
+            memcpy(sent, mine, n), sent_len = n;
         }
-        struct pollfd p[2] = {{.fd = in, .events = POLLIN}, {.fd = err, .events = POLLIN}};
-        int ready = poll(p, err >= 0 ? 2 : 1, (int)(tick - now > 0 ? tick - now : 0));
+        struct pollfd p[3] = {{.fd = s->in, .events = POLLIN}, {.fd = err, .events = POLLIN}, {.fd = s->listener, .events = POLLIN}};
+        int ready = poll(p, 3, (int)(tick - now > 0 ? tick - now : 0));
         if (ready < 0 && errno != EINTR) break;
         if (ready <= 0) continue;
         if (p[0].revents) {
             bool got = false;
-            if (!read_lines(in, rd, store, name, &got)) break;
-            if (got && ever && !*ever) set_status(store, name, "linked");
-            if (got && ever) *ever = true;
+            if (!read_lines(rd, s, &got)) break;
+            if (got && s->ever && !*s->ever) set_status(s->store, s->keep_as, "linked");
+            if (got && s->ever) *s->ever = true;
         }
+        if (p[2].revents && !pass_request(s)) break;
         if (err >= 0 && p[1].revents) {
             ssize_t r = read(err, why, sizeof(why) - 1);
             if (r > 0) {
                 why[r] = '\0';
                 why[strcspn(why, "\r\n")] = '\0';
-                if (why[0] && ever) {
+                if (why[0] && s->ever) {
                     char text[340];
                     snprintf(text, sizeof(text), "unreachable: %s", why);
-                    set_status(store, name, text);
+                    set_status(s->store, s->keep_as, text);
                 }
             } else if (r == 0) {
                 err = -1;
@@ -254,7 +336,8 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
         bool ever = false;
         if (backmux_remote_find(home, name, &m) == 0 && backmux_split_words(m.command, &words, &nw) == 0 && nw &&
             transport_start(&t, words, script, true) == 0) {
-            exchange(store, name, t.out, -1, t.err, still_linked, &ctx, &ever);
+            struct side s = {store, name, name, t.out, t.in, t.err, -1, still_linked, &ctx, &ever};
+            exchange(&s);
             transport_stop(&t);
         }
         if (words) backmux_free_argv_alloc(words, nw);
@@ -288,85 +371,25 @@ static void stop_on_signals(void) {
 int linked_serve(const struct backmux_store *store, const char *from) {
     if (!backmux_valid_alias(from)) return BACKMUX_EXIT_USAGE;
     stop_on_signals();
-    exchange(store, NULL, STDIN_FILENO, STDOUT_FILENO, -1, NULL, NULL, NULL); /* FROM shows in ps */
-    return 0;
-}
-
-/* Copies bytes both ways until either side ends. */
-static void copy_both(int a_in, int a_out, int b_in, int b_out) {
-    char buf[16384];
-    while (!stopping) {
-        struct pollfd p[2] = {{.fd = a_in, .events = POLLIN}, {.fd = b_in, .events = POLLIN}};
-        if (poll(p, 2, -1) < 0) {
-            if (errno == EINTR) continue;
-            return;
-        }
-        for (int k = 0; k < 2; k++) {
-            if (!p[k].revents) continue;
-            ssize_t r = read(p[k].fd, buf, sizeof(buf));
-            if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) return;
-            if (r > 0 && backmux_write_all(k ? a_out : b_out, buf, (size_t)r) != 0) return;
-        }
-    }
-}
-
-int linked_serve_console(const struct backmux_store *store, const char *id, const char *from) {
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    if (!backmux_valid_id(id) || backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
-        fprintf(stderr, "backmux: no process %s here\n", id);
-        return 6;
-    }
-    bool ok = r.recipe.mode_tty && r.has_console && backmux_console_record_alive(&r);
-    char sock[BACKMUX_PATH_MAX], name[ALIAS_MAX_LEN + 1];
-    snprintf(sock, sizeof(sock), "%s", r.console_sock);
-    snprintf(name, sizeof(name), "%s", r.has_name ? r.name : id);
-    backmux_free_run_record(&r);
-    if (!ok) {
-        fprintf(stderr, "backmux: %s is not a running terminal\n", name);
-        return 1;
-    }
-    stop_on_signals(); /* the held mark is removed */
-    int w = -1, fd = backmux_open_channel(sock, 'A', &w);
-    if (fd < 0) {
-        fprintf(stderr, "backmux: cannot reach %s's console: %s\n", name, strerror(errno));
-        return 1;
-    }
-    backmux_console_tell_attached(store, id); /* its pane here leaves the map */
-    /* Who holds it, for this machine's Record Manager (section 8, rule 9):
-     * the machine's name and the address it connected from. */
-    char held[BACKMUX_PATH_MAX], line[200], addr[64] = "";
-    const char *ssh = getenv("SSH_CONNECTION");
-    if (ssh) snprintf(addr, sizeof(addr), "%.*s", (int)strcspn(ssh, " "), ssh);
-    int n = snprintf(line, sizeof(line), "%s %s %d\n", backmux_valid_alias(from) ? from : "-", addr[0] ? addr : "-",
-                     (int)getpid());
-    bool marked = linked_path(store, id, ".held", held, sizeof(held)) == 0;
-    if (marked) remote_write_whole(held, line, (size_t)n);
-    copy_both(STDIN_FILENO, STDOUT_FILENO, fd, w);
-    if (marked) (void)unlink(held);
-    if (w != fd) close(w);
-    close(fd);
-    return 0;
-}
-
-/* ---- run here for a workspace: backmux remote _console NAME ID ------------ */
-
-int linked_console_exec(const char *home, const char *name, const char *id) {
+    /* Its lists are kept as FROM's, or with a number added when a remote
+     * machine here has that name or another link to this machine uses it
+     * (section 11, rule 3). */
+    char keep[ALIAS_MAX_LEN + 1], sock[ALIAS_MAX_LEN + 8];
     struct backmux_remote m;
-    char **words = NULL, host[ALIAS_MAX_LEN + 1], script[512];
-    int nw = 0;
-    if (!backmux_valid_id(id) || backmux_remote_find(home, name, &m) != 0 || backmux_split_words(m.command, &words, &nw) != 0 ||
-        !nw) {
-        fprintf(stderr, "backmux: no remote machine is named %s\n", name);
-        return 6;
+    const char *home = getenv("HOME");
+    for (int k = 1; k <= 9; k++) {
+        if (k == 1) snprintf(keep, sizeof(keep), "%s", from);
+        else snprintf(keep, sizeof(keep), "%.*s-%d", ALIAS_MAX_LEN - 2, from, k);
+        snprintf(sock, sizeof(sock), "%s.sock", keep);
+        if (home && backmux_remote_find(home, keep, &m) == 0) continue;
+        int other = linked_socket(store, sock, false);
+        if (other < 0) break;
+        close(other); /* another link to this machine serves this name */
     }
-    linked_host(host, sizeof(host));
-    snprintf(script, sizeof(script), FIND_BACKMUX "exec \"$b\" remote serve --console %s --from %s", id, host);
-    char **argv = calloc((size_t)nw + 2, sizeof(*argv));
-    if (!argv) return 1;
-    for (int i = 0; i < nw; i++) argv[i] = words[i];
-    argv[nw] = script;
-    execvp(argv[0], argv);
-    fprintf(stderr, "backmux: cannot run %s: %s\n", argv[0], strerror(errno));
-    return 127;
+    int listener = linked_socket(store, sock, true); /* -1 where sockets are denied: no stream comes back */
+    struct side s = {store, keep, NULL, STDIN_FILENO, STDOUT_FILENO, -1, listener, NULL, NULL, NULL};
+    exchange(&s);
+    if (listener >= 0) close(listener), drop_file(store, keep, ".sock");
+    drop_file(store, keep, ".list");
+    return 0;
 }

@@ -33,6 +33,7 @@ link_setup() {
 # The link and the processes there end with the test: the harness ends
 # only the processes of the store here.
 link_cleanup() {
+  link_there remote unlink here >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" remote unlink there >/dev/null 2>&1 || true
   link_there kill farsh >/dev/null 2>&1 || true
   link_there kill tws >/dev/null 2>&1 || true
@@ -51,8 +52,8 @@ link_attach_steps() {
   [ "$out" = "Linked there: its processes are listed in the Record Manager." ] || { echo "link: $out" >&2; return 1; }
   "$BACKMUX_TEST_BIN" remote ls | grep -q '^there  *Linux .*installed, linked ' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
   link_wait_file "$(link_store_here)/there.list" "p $id tty 0 farsh " || return 1
-  # only the machine that links lists the other's: the other has no command that reaches this one
-  if ls "$(link_store_there)"/*.list 2>/dev/null; then echo "the other machine keeps a list of this one" >&2; return 1; fi
+  # the link runs both ways: the other machine lists this one's processes too
+  ls "$(link_store_there)"/*.list >/dev/null 2>&1 || { echo "the other machine keeps no list of this one" >&2; return 1; }
   # a workspace here lists it in the Record Manager and attaches it
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lkws -- "$BACKMUX_TEST_REAL_BIN" shell --name lksh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Records' --timeout 5000 >/dev/null || return 1
@@ -154,7 +155,64 @@ test_link_names() {
   return $rc
 }
 
+link_both_ways_steps() {
+  local nid list host here="$TEST_ROOT/herebin"
+  "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'echo NEAR-UP; exec cat' >/dev/null || return 1
+  nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  # the machine that was linked lists this one's processes, under this machine's host name
+  for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
+  link_wait_file "$list" "p $nid tty 0 nearsh " || return 1
+  host=$(basename "$list" .list)
+  # a workspace there attaches a terminal of this machine: the stream comes back over the link
+  link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
+  link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1
+  link_there send tws -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws --text /nearsh -k Enter || return 1
+  link_there wait tws --match "nearsh@$host" --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there send tws -k Enter || return 1
+  link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { echo "nearsh was not attached there" >&2; link_there peek tws >&2; return 1; }
+  link_there send tws --text BACK-TYPED -k Enter || return 1
+  link_there wait tws --match 'BACK-TYPED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" peek nearsh | grep -q BACK-TYPED || { echo "the typing did not reach nearsh" >&2; return 1; }
+  # this machine marks it as held by the machine's name here
+  link_wait_file "$(link_store_here)/$nid.held" "there " || return 1
+  # there, a target nearsh@HOST runs the command here, over the link
+  link_there peek "nearsh@$host" | grep -q BACK-TYPED || { echo "peek nearsh@$host did not run here" >&2; return 1; }
+  if link_there peek "nosuch@$host" 2>"$TEST_ROOT/err"; then echo "peek nosuch@$host succeeded" >&2; return 1; fi
+  grep -q "no process matches 'nosuch'" "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  if link_there attach "nearsh@$host" </dev/null 2>"$TEST_ROOT/err"; then echo "attach ran over the link" >&2; return 1; fi
+  grep -q 'attach needs a terminal' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  # linked from both machines, each process is listed once, under the remote machine's name
+  mkdir -p "$here" && ln -sf "$BACKMUX_TEST_REAL_BIN" "$here/backmux" || return 1
+  link_there remote add here -- env HOME="$HOME" BACKMUX_TEST_INVOKING_HOME="$HOME" PATH="$here:/usr/bin:/bin" sh -c >/dev/null || return 1
+  link_there remote link here >/dev/null || return 1
+  link_wait_file "$(link_store_there)/here.list" "p $nid tty 0 nearsh " || return 1
+  link_there send tws -k C-Space -k r || return 1
+  link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
+  link_there send tws --text /nearsh -k Enter || return 1
+  link_there wait tws --match 'nearsh@here' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  [ "$(link_there peek tws | grep -c 'nearsh@')" -eq 2 ] || { echo "nearsh is not listed once (its row and the name bar)" >&2; link_there peek tws >&2; return 1; }
+  link_there send tws -k Escape || return 1
+  # the pane's rename on the name bar runs here
+  link_there send tws -k C-Space -k n --text nearer -k Enter || return 1
+  for _ in $(seq 1 50); do "$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' nearer >/dev/null 2>&1 && break; sleep 0.1; done
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' "$nid")" = nearer ] || { echo "the rename did not reach this machine" >&2; link_there peek tws >&2; return 1; }
+  link_there kill tws >/dev/null 2>&1 || true
+}
+
+test_link_both_ways() {
+  link_setup || return 1
+  link_both_ways_steps
+  local rc=$?
+  link_cleanup
+  return $rc
+}
+
 register_link_tests() {
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names
+  run_test "linked machines: the link runs both ways: the machine that was linked attaches this machine's terminal and runs commands on it over the link; linked from both, each process is listed once" test_link_both_ways
   run_test "linked machines: a running terminal of the other machine is listed in the Record Manager and attached from it; attached there again, it moves back; unlink ends the link" test_link_attach
 }

@@ -257,9 +257,12 @@ Compressed sizes measured on 2026-12-07 with `RELEASE_SIZE=1`:
 
 `backmux remote link NAME` lists a machine's processes in the Record Manager
 here, and Enter attaches a running terminal: the process stays on its
-machine, with its record there. A command's target `name@NAME` runs the
-command on that machine (`src/runtime/remote_forward.c`). It needs backmux on both machines. The design, what
-is built, and where it differs are in
+machine, with its record there. The link runs both ways: that machine
+lists this one's processes and attaches them over the link. A command's
+target `name@NAME` runs the command on that machine
+(`src/runtime/remote_forward.c`); on the machine that was linked, it runs
+over the link. It needs backmux on both machines. The design, what is
+built, and where it differs are in
 [Linked workspaces](linked-workspaces.md), sections 8 and 9 and "Built so
 far". That link is not the shim's link described above.
 

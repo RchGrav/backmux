@@ -87,9 +87,12 @@ Rename, save, and end on the pane's name bar act on that machine.
 
 The link runs in the background while the machine is linked, and connects
 again after the connection is lost. A workspace starts it when it is not
-running. ls shows linked, connecting, or unreachable. Only the machine that
-links lists the other's terminals: link each machine from the other to list
-both.
+running. ls shows linked, connecting, or unreachable.
+
+The link runs both ways. The linked machine lists this machine's processes
+under this machine's host name, attaches them, and runs commands on them
+over the link. A number is added to the host name when the name is taken
+there.
 
 Edit, relaunch, and remove another machine's processes on that machine. A
 layout saved here does not keep them.
@@ -102,6 +105,10 @@ there; the machine need not be linked. This works for attach, delete, end,
 exec, info, inspect, kill, logs, peek, ports, recall, rename, resize,
 restart, save, send, set, start, stats, stop, tail, top, unset, and wait.
 The target is the first word after the command's options.
+
+On a machine that another machine links, with no remote entry for it, the
+command runs over the link instead. Standard input is not passed, and
+attach and top are refused: attach the process from the Record Manager.
 
 To start a shell on a machine named pi, run
 backmux remote add pi -- ssh pi@192.0.2.10 and then backmux -dt --host pi.
