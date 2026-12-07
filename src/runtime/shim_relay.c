@@ -99,11 +99,21 @@ static bool put(unsigned char **buf, size_t *len, size_t *cap, const void *p, si
     return true;
 }
 
-/* The environment the process gets from here: the terminal's type and
- * the language. The rest is the machine's own. */
+/* The environment the process gets from here: the terminal's type, the
+ * language, and the variables the launch set (-e, --env-file), whose names
+ * the relay is given (--env-names). The rest is the machine's own. */
+static const char *g_env_names = "";
+
 static bool passed(const char *entry) {
-    return !strncmp(entry, "TERM=", 5) || !strncmp(entry, "COLORTERM=", 10) || !strncmp(entry, "LANG=", 5) ||
-           !strncmp(entry, "LC_", 3);
+    if (!strncmp(entry, "TERM=", 5) || !strncmp(entry, "COLORTERM=", 10) || !strncmp(entry, "LANG=", 5) ||
+        !strncmp(entry, "LC_", 3))
+        return true;
+    size_t n = strcspn(entry, "=");
+    for (const char *p = g_env_names; *p; p += strcspn(p, ","), p += *p == ',') {
+        size_t len = strcspn(p, ",");
+        if (len == n && !strncmp(p, entry, n)) return true;
+    }
+    return false;
 }
 
 static int hello(struct relay *r) {
@@ -371,6 +381,7 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     struct backmux_remote machine;
     static struct relay r;
     char log_path[BACKMUX_PATH_MAX];
+    if (argc >= 2 && !strcmp(argv[0], "--env-names")) g_env_names = argv[1], argc -= 2, argv += 2;
     /* The command line's parser takes the -- that keeps the command's
      * options from being read as backmux's. */
     int skip = argc >= 2 && !strcmp(argv[1], "--") ? 2 : 1;

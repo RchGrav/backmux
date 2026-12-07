@@ -14,9 +14,9 @@
  * tells a machine's check which protocol an installed backmux speaks. */
 
 static const char usage[] =
-    "usage: backmux remote add NAME -- COMMAND...\n"
+    "usage: backmux remote add <name> -- <command>...\n"
     "       backmux remote ls\n"
-    "       backmux remote rm NAME\n";
+    "       backmux remote rm <name>\n";
 
 static int list(const char *home) {
     struct backmux_remote machines[BACKMUX_REMOTE_MAX];

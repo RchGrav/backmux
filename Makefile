@@ -51,7 +51,8 @@ SRCS := $(wildcard src/*.c) \
 SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) \
              src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/term/spawn.c \
              $(wildcard src/console/record*.c)
-SHIM_SRCS := $(filter-out src/console/recording_player.c,$(SHIM_SRCS))
+# No player and no help: help.c reads the pages compiled into backmux alone.
+SHIM_SRCS := $(filter-out src/console/recording_player.c src/core/help.c,$(SHIM_SRCS))
 
 # Vendored libvterm (third_party/libvterm, MIT): built with its own flags so the
 # project's warning set (and CI's -Werror) applies to Backmux's code only, while

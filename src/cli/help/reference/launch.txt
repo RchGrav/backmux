@@ -55,6 +55,8 @@ PROGRAM SETTINGS
                    set an environment variable; repeat for more variables
   --env-file FILE  read KEY=VALUE entries from a file
   --rm             remove the record, log, and saved screens after exit
+  --host NAME      start a terminal process on the remote machine NAME,
+                   saved with backmux remote add; see backmux help remote
   --agent          the program is an agent harness: chat lists it, and its
                    name is added to the config's agents for next time
   --restart POLICY
