@@ -5,6 +5,8 @@
 /obj/
 /obj-test/
 /gen/
+# Builds for remote machines, embedded by make (scripts/build_remote_builds.sh)
+/remote-builds/
 
 # Local release-artifact staging (scripts/release_build.sh, scripts/linux.sh release)
 /dist/

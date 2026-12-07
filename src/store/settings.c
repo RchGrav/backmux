@@ -89,8 +89,10 @@ int backmux_settings_put(const char *home, const char *name, const char *value) 
     if (had < 0) return -1;
     if (had == 1 && !value) return 0; /* nothing saved, nothing to clear */
 
-    /* Every line but this setting's, then the new value. */
+    /* Every line as it is, but this setting's: its new value goes where its
+     * first line was (a setting keeps its place), or at the end. */
     size_t want = strlen(name), cap = (old ? strlen(old) : 0) + want + (value ? strlen(value) : 0) + 4, len = 0;
+    bool placed = false;
     char *next = malloc(cap);
     if (!next) {
         free(old);
@@ -105,10 +107,13 @@ int backmux_settings_put(const char *home, const char *name, const char *value) 
             memcpy(next + len, line, (size_t)(end - line));
             len += (size_t)(end - line);
             next[len++] = '\n';
+        } else if (value && !placed) {
+            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", name, value);
+            placed = true;
         }
         line = *end ? end + 1 : end;
     }
-    if (value) len += (size_t)snprintf(next + len, cap - len, "%s %s\n", name, value);
+    if (value && !placed) len += (size_t)snprintf(next + len, cap - len, "%s %s\n", name, value);
     free(old);
 
     int rc = -1;
@@ -131,5 +136,36 @@ int backmux_settings_put(const char *home, const char *name, const char *value) 
     }
 out:
     free(next);
+    return rc;
+}
+
+int backmux_settings_each(const char *home, const char *prefix, backmux_setting_fn fn, void *ctx) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (backmux_settings_path(home, path, sizeof(path)) != 0) return -1;
+    int rc = read_settings(path, &text);
+    if (rc != 0) return rc > 0 ? 0 : -1;
+    size_t plen = strlen(prefix);
+    rc = 0;
+    for (const char *line = text; *line && rc == 0;) {
+        const char *end = strchr(line, '\n');
+        if (!end) end = line + strlen(line);
+        const char *nm;
+        size_t len;
+        if (line_name(line, end, &nm, &len) && len > plen && !memcmp(nm, prefix, plen)) {
+            char name[256], value[BACKMUX_PATH_MAX];
+            const char *v = nm + len, *ve = end;
+            while (v < ve && (*v == ' ' || *v == '\t')) v++;
+            while (ve > v && (ve[-1] == ' ' || ve[-1] == '\t' || ve[-1] == '\r')) ve--;
+            if (len < sizeof(name) && (size_t)(ve - v) < sizeof(value)) {
+                memcpy(name, nm, len);
+                name[len] = '\0';
+                memcpy(value, v, (size_t)(ve - v));
+                value[ve - v] = '\0';
+                rc = fn(name + plen, value, ctx);
+            }
+        }
+        line = *end ? end + 1 : end;
+    }
+    free(text);
     return rc;
 }

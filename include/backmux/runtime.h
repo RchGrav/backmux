@@ -46,6 +46,8 @@ struct backmux_start_options {
     const struct backmux_run_record *existing_record;
     const char *inherited_home;
     const char *env_source; /* the environment source setting, carried over a relaunch */
+    const char *host;       /* --host: run on this configured remote machine (runtime/start_remote.c) */
+    const char *shown_host; /* the machine a program here reaches (plain ssh): recorded, nothing more */
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);
@@ -56,6 +58,8 @@ int backmux_create_process(const struct backmux_invocation *inv, const struct ba
 int backmux_perform_start_options(const struct backmux_invocation *inv,
                                  const struct backmux_store *store,
                                  const struct backmux_start_options *opts);
+int backmux_start_remote(const struct backmux_invocation *inv, const struct backmux_store *store,
+                         const struct backmux_start_options *opts);
 /* list is Backmux's scoped ledger: which stores it draws from depends on the
  * requested scope, resolved against the caller's privilege. */
 enum backmux_list_scope {

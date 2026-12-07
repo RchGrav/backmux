@@ -147,4 +147,17 @@ int backmux_load_target_record(const struct backmux_resolved_target *target,
                             size_t path_len,
                             bool *ok);
 
+/* What a --restart policy decides once the program exits with status
+ * (runtime/restart_policy.c); failures counts the failed runs so far. */
+bool backmux_restart_policy_enabled(const char *policy);
+bool backmux_restart_status_failed(int status);
+bool backmux_restart_should_run_again(const char *policy, int status, int failures);
+
+/* The launched program's environment (runtime/child_env.c). Prepare, before
+ * fork, the identity a program will have; apply, in the child, the recipe's
+ * envc/env overrides (on a clean base when clean_base), HOME when home is
+ * set, TERM for a terminal, and that identity. */
+void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
+int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
+
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

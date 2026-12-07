@@ -6858,35 +6858,6 @@ test_send_mouse_off_is_reported() {
   "$BACKMUX_TEST_BIN" end nomouse >/dev/null 2>&1 || true
 }
 
-# Every process knows its own address; a process launched from inside another
-# learns its parent's.
-test_call_identity_environment() {
-  # Launched from outside any managed process (the suite itself may run inside one).
-  out=$(env -u BACKMUX_NAME -u BACKMUX_ID -u BACKMUX_PARENT "$BACKMUX_TEST_BIN" -dw --name selfaware -- /bin/sh -c 'echo "name=$BACKMUX_NAME id=$BACKMUX_ID parent=${BACKMUX_PARENT:-none}"') || return 1
-  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
-  "$BACKMUX_TEST_BIN" wait selfaware --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" logs selfaware | grep -qx "name=selfaware id=$id parent=none" || { "$BACKMUX_TEST_BIN" logs selfaware >&2; return 1; }
-  BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT name=$BACKMUX_NAME"' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait kid --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" logs kid | grep -qx 'parent=lead name=kid' || { "$BACKMUX_TEST_BIN" logs kid >&2; return 1; }
-  # From inside a process with an ID, the parent is that ID: a name can be
-  # renamed or reused, the ID cannot.
-  BACKMUX_ID="$id" BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid2 -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT"' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait kid2 --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" logs kid2 | grep -qx "parent=$id" || { "$BACKMUX_TEST_BIN" logs kid2 >&2; return 1; }
-}
-
-# Attaching repaints the live screen rather than replaying bytes.
-test_attach_repaints_live_screen() {
-  "$BACKMUX_TEST_BIN" -dt --name painted -- /bin/sh -c 'printf "first\nsecond\033[1;1Hover"; sleep 30' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait painted --match over --timeout 5000 || return 1
-  ( sleep 1.5; "$BACKMUX_TEST_BIN" end painted >/dev/null 2>&1 ) &
-  "$BACKMUX_TEST_BIN" attach painted </dev/null >"$TEST_ROOT/attach.out" 2>&1 || true
-  wait
-  grep -a -q 'overt' "$TEST_ROOT/attach.out" || { od -c "$TEST_ROOT/attach.out" | head -20 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" end painted >/dev/null 2>&1 || true
-}
-
 # the screen tests (grid, splits, shell, chat for agents, the bar)
 # shellcheck source=tests/test_screen.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
@@ -6924,6 +6895,8 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_launch.sh"
 # shellcheck source=tests/test_manager_grid.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_manager_grid.sh"
+# shellcheck source=tests/test_remote.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_remote.sh"
 
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
@@ -7190,6 +7163,10 @@ run_test "the manager protects wait-only services and inherits a selected home" 
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
 run_test "the Record Manager's tabs: Running, Ended, Saved and Layouts; Tab, Shift-Tab and a click switch them" test_manager_tabs
+run_test "backmux remote add, ls and rm keep the remote machines; --host refuses a name not among them" test_remote_machines
+run_test "a terminal on a remote machine: its screen and input pass through a lost connection, its files are copied here, and ending it removes the remote copy" test_remote_terminal
+run_test "a remote process's exit status comes back to its record" test_remote_exit_status
+run_test "a machine of a system with no shim gets a plain ssh session; one that cannot be reached starts nothing" test_remote_plain_ssh
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place

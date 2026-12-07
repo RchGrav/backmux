@@ -43,3 +43,21 @@ test_new_terminal_inherits_no_workspace_file() {
   ! ls -l "/proc/$pid/fd" 2>/dev/null | grep -q '(deleted)' || { echo "the new shell holds a workspace file:" >&2; ls -l "/proc/$pid/fd" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end inhterm inh "$name" >/dev/null 2>&1 || true
 }
+
+# Every process knows its own address; a process launched from inside another
+# learns its parent's.
+test_call_identity_environment() {
+  # Launched from outside any managed process (the suite itself may run inside one).
+  out=$(env -u BACKMUX_NAME -u BACKMUX_ID -u BACKMUX_PARENT "$BACKMUX_TEST_BIN" -dw --name selfaware -- /bin/sh -c 'echo "name=$BACKMUX_NAME id=$BACKMUX_ID parent=${BACKMUX_PARENT:-none}"') || return 1
+  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
+  "$BACKMUX_TEST_BIN" wait selfaware --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" logs selfaware | grep -qx "name=selfaware id=$id parent=none" || { "$BACKMUX_TEST_BIN" logs selfaware >&2; return 1; }
+  BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT name=$BACKMUX_NAME"' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait kid --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" logs kid | grep -qx 'parent=lead name=kid' || { "$BACKMUX_TEST_BIN" logs kid >&2; return 1; }
+  # From inside a process with an ID, the parent is that ID: a name can be
+  # renamed or reused, the ID cannot.
+  BACKMUX_ID="$id" BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid2 -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT"' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait kid2 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" logs kid2 | grep -qx "parent=$id" || { "$BACKMUX_TEST_BIN" logs kid2 >&2; return 1; }
+}

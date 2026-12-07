@@ -44,6 +44,12 @@ SRCS := $(wildcard src/*.c) \
         $(wildcard src/viewer/*.c) \
         $(wildcard src/cli/*.c)
 
+# A copy for a remote machine (scripts/build_remote_builds.sh) leaves out
+# the image renderer and its font: half of a copy's size, never used there.
+ifeq ($(REMOTE_COPY),1)
+SRCS := $(filter-out src/screen/render.c,$(SRCS)) src/screen/copy/render_none.c
+endif
+
 # Vendored libvterm (third_party/libvterm, MIT): built with its own flags so the
 # project's warning set (and CI's -Werror) applies to Backmux's code only, while
 # optimization and sanitizer flags still carry over.
@@ -58,9 +64,13 @@ VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,obj/vterm/%.o,$(VTERM_SRCS
 # generated C file compiles them in, so backmux reads no files to print help.
 HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
+# The builds a --host launch copies to a remote machine
+# (scripts/build_remote_builds.sh makes them); every one present is embedded.
+REMOTE_BUILDS := $(sort $(wildcard remote-builds/*.gz))
+REMOTE_GEN := gen/remote_embed.c
 
-OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/remote_embed.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -122,6 +132,22 @@ obj/gen/help_text.o: $(HELP_GEN) Makefile
 obj-test/gen/help_text.o: $(HELP_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+# Regenerated on every make, and replaced only when the list of builds changed.
+$(REMOTE_GEN): scripts/gen_remote_embed.sh FORCE
+	@mkdir -p $(dir $@)
+	@sh scripts/gen_remote_embed.sh $(REMOTE_BUILDS) > $@.tmp && { cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@; }
+
+obj/gen/remote_embed.o: $(REMOTE_GEN) $(REMOTE_BUILDS) src/runtime/remote_builds.h Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj-test/gen/remote_embed.o: $(REMOTE_GEN) $(REMOTE_BUILDS) src/runtime/remote_builds.h Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+.PHONY: FORCE
+FORCE:
 
 obj/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)

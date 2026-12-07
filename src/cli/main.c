@@ -1,270 +1,18 @@
-/* CLI dispatch, launch-option parsing, and privilege checks.
+/* CLI dispatch and privilege checks; cli/run_options.c parses launch options.
  * cli/specs.c defines command names, shared options, arity, usage, and help.
  * Commands with specialized arguments also parse them in runtime/. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/cli.h"
 #include "backmux/runtime.h"
+#include "backmux/remote.h"
 #include "backmux/access.h"
 #include "backmux/console.h"
 #include "backmux/store.h"
 #include "backmux/platform.h"
 #include "backmux/core.h"
 #include "launch_values.h"
-
-struct cli_run_options {
-    bool tail_flag; /* --tail/-f given: follow a named process's log, never redial it */
-    bool detach;
-    bool wait;
-    bool interactive;
-    bool tty;
-    bool auto_remove;
-    bool agent; /* --agent: the program is an agent harness; chat lists it, now and from now on */
-    const char *name;
-    char **env;
-    int envc;
-    char restart_policy[64];
-    int restart_delay_seconds;
-    bool restart_delay_seen;
-    int size_cols, size_rows; /* --size COLS ROWS: 0 = not given */
-    bool chat_key_seen;       /* retained field; --chat-key is rejected */
-    unsigned char chat_key;
-};
-
-static void free_run_options(struct cli_run_options *run) {
-    if (!run) return;
-    backmux_free_argv_alloc(run->env, run->envc);
-    memset(run, 0, sizeof(*run));
-}
-
-static struct backmux_start_options start_options_from_run(const struct cli_run_options *run,
-                                                        bool tail,
-                                                        bool console_mode,
-                                                        bool interactive_stdin,
-                                                        int argc,
-                                                        char **argv) {
-    return (struct backmux_start_options){
-        .tail = tail,
-        .console_mode = console_mode,
-        .auto_remove = run->auto_remove,
-        .wait = run->wait,
-        .interactive_stdin = interactive_stdin,
-        .argc = argc,
-        .argv = argv,
-        .run_name = run->name,
-        .envc = run->envc,
-        .env = run->env,
-        .restart_policy = run->restart_policy[0] ? run->restart_policy : NULL,
-        .restart_delay_seconds = run->restart_delay_seen ? run->restart_delay_seconds : BACKMUX_RESTART_BACKOFF,
-        .size_cols = run->size_cols,
-        .size_rows = run->size_rows,
-    };
-}
-
-static bool parse_docker_run_flag(const char *arg,
-                                  bool *detach,
-                                  bool *wait,
-                                  bool *interactive,
-                                  bool *tty) {
-    if (!arg || arg[0] != '-') return false;
-    if (!strcmp(arg, "-d") || !strcmp(arg, "--detach")) {
-        *detach = true;
-        return true;
-    }
-    if (!strcmp(arg, "-w") || !strcmp(arg, "--wait")) {
-        *wait = true;
-        return true;
-    }
-    if (!strcmp(arg, "-i") || !strcmp(arg, "--interactive")) {
-        *interactive = true;
-        return true;
-    }
-    if (!strcmp(arg, "-t") || !strcmp(arg, "--tty")) {
-        *tty = true;
-        return true;
-    }
-    /* Clusters of the boolean short flags: -it, -dt, -dw, -dit, ... */
-    if (arg[1] && arg[1] != '-' && arg[2] && strspn(arg + 1, "ditw") == strlen(arg + 1)) {
-        for (const char *p = arg + 1; *p; p++) {
-            if (*p == 'd') *detach = true;
-            else if (*p == 'w') *wait = true;
-            else if (*p == 'i') *interactive = true;
-            else *tty = true;
-        }
-        return true;
-    }
-    return false;
-}
-
-/* ---- launch options: one table drives both spellings of every value flag ---- */
-
-enum run_opt_id { OPT_NAME, OPT_ENV, OPT_ENV_FILE, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY };
-
-/* Rows with eq_form accept both --flag value and --flag=value. */
-static const struct run_value_opt {
-    const char *shortf;
-    const char *longf;
-    bool eq_form;
-    enum run_opt_id id;
-} run_value_opts[] = {
-    {NULL, "--name", true, OPT_NAME},
-    {"-e", "--env", true, OPT_ENV},
-    {NULL, "--env-file", true, OPT_ENV_FILE},
-    {NULL, "--detach-keys", true, OPT_DETACH_KEYS},
-    {NULL, "--chat-key", true, OPT_CHAT_KEY},
-    {NULL, "--restart", true, OPT_RESTART},
-    {NULL, "--restart-delay", true, OPT_RESTART_DELAY},
-};
-
-/* Command names take precedence over process names at the top level.
- * Reject new names that would prevent recall by name; existing records
- * are unaffected. */
-static int refuse_verb_name(const char *name) {
-    /* "all" too: list all and purge all would make a process named so
-     * ambiguous. */
-    if (name && (!strcmp(name, "all") || !strcmp(name, "run"))) {
-        fprintf(stderr, "backmux: error: '%s' is reserved (%s); choose another name\n", name,
-                !strcmp(name, "all") ? "backmux list all, backmux purge all" : "backmux run launches a program");
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!name || !backmux_cli_command_is_parser_owned(name)) return 0;
-    fprintf(stderr, "backmux: error: '%s' is a backmux command and cannot be used as a process name\n",
-            name);
-    return BACKMUX_EXIT_USAGE;
-}
-
-static int apply_run_value_opt(enum run_opt_id id, const char *value, struct cli_run_options *run) {
-    switch (id) {
-    case OPT_NAME:
-        if (refuse_verb_name(value) != 0) return BACKMUX_EXIT_USAGE;
-        run->name = value;
-        return 0;
-    case OPT_ENV:
-        return cli_append_env_assignment(value, &run->env, &run->envc);
-    case OPT_ENV_FILE:
-        return cli_append_env_file(value, &run->env, &run->envc);
-    case OPT_DETACH_KEYS:
-        return cli_configure_detach_keys_option(value);
-    case OPT_CHAT_KEY:
-        /* The attach client owns the chat overlay and its shortcut. */
-        (void)value;
-        fprintf(stderr, "backmux: error: --chat-key is not supported; press Ctrl-Space c while attached to open chat\n");
-        return BACKMUX_EXIT_USAGE;
-    case OPT_RESTART:
-        return cli_parse_restart_policy_arg(value, run->restart_policy);
-    case OPT_RESTART_DELAY: {
-        int rc = cli_parse_restart_delay_arg(value, &run->restart_delay_seconds);
-        if (rc == 0) run->restart_delay_seen = true;
-        return rc;
-    }
-    }
-    return 1;
-}
-
-static int parse_run_options(int argc,
-                             char **argv,
-                             int *index,
-                             struct cli_run_options *run,
-                             bool *tail,
-                             bool *console_mode,
-                             bool *parsed) {
-    const char *arg = argv[*index];
-    *parsed = true;
-    if (parse_docker_run_flag(arg, &run->detach, &run->wait, &run->interactive, &run->tty)) {
-        if (run->tty) *console_mode = true;
-        (*index)++;
-        return 0;
-    }
-    /* Backmux does not provide container port or filesystem mappings. */
-    if (!strcmp(arg, "-p") || !strcmp(arg, "--publish") ||
-        !strcmp(arg, "-P") || !strcmp(arg, "--publish-all") ||
-        !strncmp(arg, "--publish=", 10)) {
-        fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not publish or forward ports; listening ports are observed automatically and shown in `backmux ps`\n");
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!strcmp(arg, "-v") || !strcmp(arg, "--volume") || !strncmp(arg, "--volume=", 9)) {
-        fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not mount or remap volumes; pass host paths directly (prefer absolute paths)\n");
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!strcmp(arg, "--privileged")) {
-        /* Rejected, never remapped (docs/docker-familiarity-contract.md). */
-        fprintf(stderr,
-                "backmux: error: --privileged is not supported; backmux launches with the invoker's rights.\n"
-                "  To start a process in the root-managed store, run backmux as root (or with sudo).\n");
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!strcmp(arg, "--cap-add") || !strncmp(arg, "--cap-add=", 10) ||
-        !strcmp(arg, "--cap-drop") || !strncmp(arg, "--cap-drop=", 11)) {
-        /* Linux capability management is outside the launch interface. */
-        fprintf(stderr,
-                "backmux: error: %s is not supported; backmux does not manage capabilities.\n"
-                "  Constrain the command itself instead, e.g. via capsh or systemd-run.\n",
-                arg);
-        return BACKMUX_EXIT_USAGE;
-    }
-    for (size_t i = 0; i < sizeof(run_value_opts) / sizeof(run_value_opts[0]); i++) {
-        const struct run_value_opt *opt = &run_value_opts[i];
-        size_t longn = strlen(opt->longf);
-        int rc;
-        if ((opt->shortf && !strcmp(arg, opt->shortf)) || !strcmp(arg, opt->longf)) {
-            if (*index + 1 >= argc) {
-                fprintf(stderr, "usage: backmux [flags] <cmd|id|name> [args...]\n");
-                return BACKMUX_EXIT_USAGE;
-            }
-            rc = apply_run_value_opt(opt->id, argv[*index + 1], run);
-            if (rc != 0) return rc;
-            *index += 2;
-            return 0;
-        }
-        if (opt->eq_form && !strncmp(arg, opt->longf, longn) && arg[longn] == '=') {
-            rc = apply_run_value_opt(opt->id, arg + longn + 1, run);
-            if (rc != 0) return rc;
-            (*index)++;
-            return 0;
-        }
-    }
-    if (!strcmp(arg, "--size") || !strncmp(arg, "--size=", 7)) {
-        /* --size COLS ROWS (or COLSxROWS, or --size=...): the same grammar
-         * and bounds as backmux resize and the saved detach-size. */
-        bool eq = arg[6] == '=';
-        int at = eq ? *index : *index + 1;
-        const char *first = eq ? arg + 7 : (at < argc ? argv[at] : NULL);
-        const char *second = at + 1 < argc ? argv[at + 1] : NULL;
-        char why[160];
-        int used = backmux_parse_term_size(first, second, &run->size_cols, &run->size_rows, why, sizeof(why));
-        if (used < 0) {
-            fprintf(stderr, "backmux: error: --size: %s\n", why);
-            return BACKMUX_EXIT_USAGE;
-        }
-        *index = at + used;
-        return 0;
-    }
-    if (!strcmp(arg, "--rm")) {
-        run->auto_remove = true;
-        (*index)++;
-        return 0;
-    }
-    if (!strcmp(arg, "--agent")) {
-        run->agent = true;
-        (*index)++;
-        return 0;
-    }
-    if (!strcmp(arg, "--tail") || !strcmp(arg, "-f")) {
-        *tail = true;
-        run->tail_flag = true;
-        (*index)++;
-        return 0;
-    }
-    if (!strcmp(arg, "--console")) {
-        *console_mode = true;
-        (*index)++;
-        return 0;
-    }
-    *parsed = false;
-    return 0;
-}
+#include "run_options.h"
 
 /* backmux shell with no shell named: $SHELL, else the account's login shell,
  * else /bin/sh. */
@@ -313,9 +61,9 @@ int backmux_cli_main(int argc, char **argv) {
     while (argi < argc) {
         bool parsed_run_option = false;
         const char *token = argv[argi];
-        int option_rc = parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
+        int option_rc = cli_parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
         if (option_rc != 0) {
-            free_run_options(&run);
+            cli_free_run_options(&run);
             return option_rc;
         }
         if (parsed_run_option) {
@@ -351,7 +99,7 @@ int backmux_cli_main(int argc, char **argv) {
         const char *verb = NULL;
         int sr = backmux_shorten_word(argv[argi], argi == argc - 1, verbs, nverbs, &verb, short_name, sizeof(short_name));
         if (sr == 6) {
-            free_run_options(&run);
+            cli_free_run_options(&run);
             return 6;
         }
         if (sr == 1) argv[argi] = (char *)verb;
@@ -369,19 +117,19 @@ int backmux_cli_main(int argc, char **argv) {
         if (run.detach || run.interactive || run.tty || run.wait || console_mode) {
             fprintf(stderr, "backmux: error: -d/-i/-t/-w and --console cannot precede backmux %s; the command selects the launch mode\n",
                     launch_verb);
-            free_run_options(&run);
+            cli_free_run_options(&run);
             return BACKMUX_EXIT_USAGE;
         }
         while (argi < argc) {
             if (!strcmp(argv[argi], "-h") || !strcmp(argv[argi], "--help")) {
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return backmux_show_help(launch_verb);
             }
             bool d = run.detach, i = run.interactive, t = run.tty, w = run.wait;
             bool parsed_run_option = false;
-            int option_rc = parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
+            int option_rc = cli_parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
             if (option_rc != 0) {
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return option_rc;
             }
             if (parsed_run_option) {
@@ -391,7 +139,7 @@ int backmux_cli_main(int argc, char **argv) {
                     fprintf(stderr, "backmux: error: %s does not apply to backmux %s; the command selects the launch mode%s\n",
                             argv[argi - 1], launch_verb,
                             run.wait != w ? " (backmux server -w records the exit code)" : "");
-                    free_run_options(&run);
+                    cli_free_run_options(&run);
                     return BACKMUX_EXIT_USAGE;
                 }
                 continue;
@@ -413,14 +161,14 @@ int backmux_cli_main(int argc, char **argv) {
             if (argv[argi][0] == '-') {
                 fprintf(stderr, "backmux: error: unknown flag '%s' before the program\n%s\n", argv[argi],
                         backmux_cli_command_usage(launch_verb));
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return BACKMUX_EXIT_USAGE;
             }
             break;
         }
         if (argi >= argc) {
             fprintf(stderr, "%s\n", backmux_cli_command_usage(launch_verb));
-            free_run_options(&run);
+            cli_free_run_options(&run);
             return BACKMUX_EXIT_USAGE;
         }
         if (!strcmp(launch_verb, "server")) {
@@ -446,12 +194,12 @@ int backmux_cli_main(int argc, char **argv) {
         while (argi < argc) {
             bool parsed_run_option = false;
             if (!strcmp(argv[argi], "-h") || !strcmp(argv[argi], "--help")) {
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return backmux_show_help("shell");
             }
-            int option_rc = parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
+            int option_rc = cli_parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
             if (option_rc != 0) {
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return option_rc;
             }
             if (parsed_run_option) continue;
@@ -471,7 +219,7 @@ int backmux_cli_main(int argc, char **argv) {
             }
             if (argv[argi][0] == '-') {
                 fprintf(stderr, "backmux: error: unknown flag '%s' before the shell's name\n%s", argv[argi], shell_usage);
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return BACKMUX_EXIT_USAGE;
             }
             break;
@@ -479,13 +227,16 @@ int backmux_cli_main(int argc, char **argv) {
         if (run.detach || run.wait || tail || run.restart_policy[0]) {
             fprintf(stderr, "backmux: error: backmux shell requires an attached terminal; -d, -w, --tail and --restart do not apply "
                             "(use backmux detach <program> for a detached terminal process)\n");
-            free_run_options(&run);
+            cli_free_run_options(&run);
             return BACKMUX_EXIT_USAGE;
         }
         run.tty = true;
         console_mode = true;
     }
 
+    /* --host with no program: the machine's login shell, $SHELL there. */
+    static char *remote_shell[] = {"$SHELL", NULL};
+    if (argi >= argc && !shell_mode && run.host) argv = remote_shell, argc = 1, argi = 0, force_raw = true;
     if (argi >= argc && !shell_mode) {
         fprintf(stderr, "usage: backmux [flags] <cmd|id|name> [args...]\n");
         return BACKMUX_EXIT_USAGE;
@@ -498,7 +249,7 @@ int backmux_cli_main(int argc, char **argv) {
                         "  backmux help launch lists process launch options;\n"
                         "  to run a command whose name starts with a dash, put -- before it\n",
                 argv[argi]);
-        free_run_options(&run);
+        cli_free_run_options(&run);
         return BACKMUX_EXIT_USAGE;
     }
 
@@ -521,7 +272,7 @@ int backmux_cli_main(int argc, char **argv) {
                                                   cmd_argv, &cmd_argc, &oo);
         if (flag_rc != 0) {
             free(cmd_argv);
-            free_run_options(&run);
+            cli_free_run_options(&run);
             return flag_rc;
         }
     } else {
@@ -551,13 +302,13 @@ int backmux_cli_main(int argc, char **argv) {
                                    (!strcmp(cmd_argv[0], "--help") || !strcmp(cmd_argv[0], "-h"))))) {
         int rc = backmux_show_help(command);
         free(cmd_argv);
-        free_run_options(&run);
+        cli_free_run_options(&run);
         return rc;
     }
     if (owned && launch_flag) {
         fprintf(stderr, "backmux: error: %s is for launching a process; it does not apply to 'backmux %s'\n", launch_flag, command);
         free(cmd_argv);
-        free_run_options(&run);
+        cli_free_run_options(&run);
         return BACKMUX_EXIT_USAGE;
     }
     /* backmux attach <target> --detach-keys KEYS: after the target too. */
@@ -574,7 +325,7 @@ int backmux_cli_main(int argc, char **argv) {
             int keys_rc = cli_configure_detach_keys_option(value);
             if (keys_rc != 0) {
                 free(cmd_argv);
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return keys_rc;
             }
         }
@@ -590,7 +341,7 @@ int backmux_cli_main(int argc, char **argv) {
     if (run.restart_delay_seen && !cli_restart_policy_arg_enabled(run.restart_policy)) {
         fprintf(stderr, "backmux: error: --restart-delay requires --restart with an active policy\n");
         if (owned) free(cmd_argv);
-        free_run_options(&run);
+        cli_free_run_options(&run);
         return BACKMUX_EXIT_USAGE;
     }
 
@@ -627,7 +378,7 @@ int backmux_cli_main(int argc, char **argv) {
     if (oo.requested_system && !inv.euid_root && !is_read_view && !(owned && !strcmp(canon, "purge"))) {
         fprintf(stderr, "backmux: error: the root-managed store requires root; re-run as root or with sudo\n");
         if (owned) free(cmd_argv);
-        free_run_options(&run);
+        cli_free_run_options(&run);
         return 3;
     }
 
@@ -669,14 +420,14 @@ int backmux_cli_main(int argc, char **argv) {
         if (run.tail_flag && !force_raw && !shell_mode && !run.name && cmd_argc == 1) {
             int rc = backmux_cmd_tail_if_call(&inv, &user_store, &system_store, cmd_argv[0]);
             if (rc >= 0) {
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return rc;
             }
         }
         /* A lone token resolving to a retained process (ID, then name) can
          * relaunch it or reconnect to it. --, --name, and multi-token argv
          * force a fresh program launch. */
-        if (!force_raw && !shell_mode && !run.name && cmd_argc == 1) {
+        if (!force_raw && !shell_mode && !run.name && !run.host && cmd_argc == 1) {
             bool redialed = false;
             int rc = backmux_cmd_redial(&inv, &user_store, &system_store, tail, console_mode,
                                      run.auto_remove, run.wait, interactive_stdin, explicit_session_mode,
@@ -685,7 +436,7 @@ int backmux_cli_main(int argc, char **argv) {
                                      run.size_cols, run.size_rows,
                                      cmd_argv[0], &redialed);
             if (redialed) {
-                free_run_options(&run);
+                cli_free_run_options(&run);
                 return rc;
             }
         }
@@ -705,14 +456,14 @@ int backmux_cli_main(int argc, char **argv) {
             tail = true;
             interactive_stdin = false;
         }
-        struct backmux_start_options opts = start_options_from_run(&run, tail, console_mode,
+        struct backmux_start_options opts = cli_start_options_from_run(&run, tail, console_mode,
                                                                 interactive_stdin, cmd_argc, cmd_argv);
         opts.shell = shell_mode;
         opts.split_output = docker;
         opts.working = workdir;
         if (run.agent) backmux_remember_agent(&inv, cmd_argc, cmd_argv);
         int rc = create ? backmux_create_process(&inv, &start_store, &opts) : backmux_perform_start_options(&inv, &start_store, &opts);
-        free_run_options(&run);
+        cli_free_run_options(&run);
         return rc;
     }
     int rc = 0;
@@ -724,8 +475,10 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_delete_action(&inv, &user_store, &system_store, cmd_argv[0]);
     } else if (!strcmp(canon, "set") || !strcmp(canon, "unset")) {
         bool unset = !strcmp(canon, "unset");
-        rc = !unset && cmd_argc >= 2 && !strncmp(cmd_argv[1], "name=", 5) ? refuse_verb_name(cmd_argv[1] + 5) : 0;
+        rc = !unset && cmd_argc >= 2 && !strncmp(cmd_argv[1], "name=", 5) ? cli_refuse_verb_name(cmd_argv[1] + 5) : 0;
         if (rc == 0) rc = backmux_cmd_set_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, unset, NULL);
+    } else if (!strcmp(canon, "remote")) {
+        rc = backmux_cmd_remote_action(&inv, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "layout") || !strcmp(canon, "manager")) {
         rc = !strcmp(canon, "layout") ? backmux_cmd_layout_action(&inv, &user_store, cmd_argc, cmd_argv)
                                        : backmux_cmd_manager_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, oo.json);
@@ -734,7 +487,7 @@ int backmux_cli_main(int argc, char **argv) {
     } else if (!strcmp(canon, "save")) {
         rc = backmux_cmd_save_action(&inv, &user_store, &system_store, cmd_argv[0]);
     } else if (!strcmp(canon, "rename")) {
-        rc = refuse_verb_name(cmd_argv[1]);
+        rc = cli_refuse_verb_name(cmd_argv[1]);
         if (rc == 0) rc = backmux_cmd_rename_action(&inv, &user_store, &system_store, cmd_argv[0], cmd_argv[1]);
     } else if (!strcmp(canon, "ps")) {
         rc = backmux_cmd_ps(&inv, &user_store, &system_store, cmd_argc, cmd_argv);

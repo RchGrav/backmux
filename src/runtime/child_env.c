@@ -1,0 +1,101 @@
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/runtime_internal.h"
+
+/* runtime/child_env.c - the environment a launched program starts with:
+ * the recipe's overrides on the launcher's environment (or on a clean base),
+ * TERM for a terminal, and the identity variables BACKMUX_ID, BACKMUX_NAME
+ * and BACKMUX_PARENT. Set in the child, between fork and exec. */
+
+extern char **environ;
+
+static int env_entry_key(const char *entry, char key[256]) {
+    const char *eq = entry ? strchr(entry, '=') : NULL;
+    if (!entry || !*entry || !eq || eq == entry || (size_t)(eq - entry) >= 256) {
+        errno = EINVAL;
+        return -1;
+    }
+    memcpy(key, entry, (size_t)(eq - entry));
+    key[eq - entry] = '\0';
+    return 0;
+}
+
+static int clear_process_environment(void) {
+#if defined(__GLIBC__)
+    return clearenv() == 0 ? 0 : -1;
+#else
+    char key[256];
+    while (environ && environ[0]) {
+        if (env_entry_key(environ[0], key) != 0) return -1;
+        if (unsetenv(key) != 0) return -1;
+    }
+    return 0;
+#endif
+}
+
+/* Capture the launch relationship before fork. Apply these values after
+ * recipe environment overrides. */
+static struct {
+    char id[ID_STR_LEN];
+    char name[ALIAS_MAX_LEN + 1];
+    char parent[ALIAS_MAX_LEN + 1];
+    bool set;
+    bool tty;
+} g_child_identity;
+
+void backmux_child_identity_prepare(const char *id, const char *name, bool tty) {
+    memset(&g_child_identity, 0, sizeof(g_child_identity));
+    snprintf(g_child_identity.id, sizeof(g_child_identity.id), "%s", id ? id : "");
+    snprintf(g_child_identity.name, sizeof(g_child_identity.name), "%s", name ? name : "");
+    const char *parent = getenv("BACKMUX_ID");
+    if (!parent || !backmux_valid_id(parent)) parent = getenv("BACKMUX_NAME"); /* a launcher with no ID: its name */
+    if (parent && strlen(parent) < sizeof(g_child_identity.parent) && strcmp(parent, g_child_identity.name) != 0)
+        snprintf(g_child_identity.parent, sizeof(g_child_identity.parent), "%s", parent);
+    g_child_identity.set = g_child_identity.id[0] != '\0';
+    g_child_identity.tty = tty;
+}
+
+/* Set the PTY's terminal type before applying recipe environment overrides.
+ * Multiplexer variables can make a program open panes in the parent terminal. */
+static int apply_default_term(void) {
+    if (!g_child_identity.tty) return 0;
+    static const char *const launcher_terminal[] = {
+        "TMUX", "TMUX_PANE",           /* tmux (and byobu on tmux) */
+        "STY", "WINDOW",               /* GNU screen */
+        "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
+    };
+    for (size_t i = 0; i < sizeof(launcher_terminal) / sizeof(launcher_terminal[0]); i++)
+        if (unsetenv(launcher_terminal[i]) != 0) return -1;
+    return setenv("TERM", "xterm-256color", 1);
+}
+
+static int apply_child_identity(void) {
+    /* backmux remote serve's private store is not the program's. */
+    if (unsetenv("BACKMUX_STATE_DIR") != 0) return -1;
+    if (!g_child_identity.set) return 0;
+    if (setenv("BACKMUX_ID", g_child_identity.id, 1) != 0) return -1;
+    if (g_child_identity.name[0] ? setenv("BACKMUX_NAME", g_child_identity.name, 1) != 0
+                                 : unsetenv("BACKMUX_NAME") != 0)
+        return -1;
+    if (g_child_identity.parent[0] ? setenv("BACKMUX_PARENT", g_child_identity.parent, 1) != 0
+                                   : unsetenv("BACKMUX_PARENT") != 0)
+        return -1;
+    return 0;
+}
+
+int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *child_home) {
+    if (clean_base) {
+        if (clear_process_environment() != 0) return -1;
+        if (setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1) != 0) return -1;
+    }
+    if (child_home && setenv("HOME", child_home, 1) != 0) return -1;
+    if (apply_default_term() != 0) return -1;
+    for (int i = 0; i < envc; i++) {
+        const char *entry = env ? env[i] : NULL;
+        char key[256];
+        if (env_entry_key(entry, key) != 0) return -1;
+        if (setenv(key, strchr(entry, '=') + 1, 1) != 0) return -1;
+    }
+    return apply_child_identity();
+}
