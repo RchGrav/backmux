@@ -125,8 +125,8 @@ static bool filter_byte(unsigned char b) {
 }
 
 /* The filter while it is typed: a text field (mux_field.h). Enter keeps
- * it, and Esc clears it. Space, Up, Down, and the other keys a field does
- * not take still act on the rows it shows. */
+ * it, and Esc clears it. Space, Up, Down, Tab, and the other keys a field
+ * does not take still act on the rows it shows. */
 static void filter_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     if (len == 1 && key[0] == 27) {
@@ -141,7 +141,7 @@ static void filter_key(struct mux *m, const unsigned char *key, size_t len) {
     } else {
         enum field_result r = mux_field_key(manager->filter, sizeof(manager->filter) - 1, &manager->filter_cursor, key,
                                             len, filter_byte);
-        if (r == FIELD_OTHER) (void)mux_manager_grid_key(m, key, len);
+        if (r == FIELD_OTHER && !mux_manager_tab_key(m, key, len)) (void)mux_manager_grid_key(m, key, len);
         if (r != FIELD_CHANGED) return;
     }
     mux_manager_refresh(m, NULL);
@@ -192,6 +192,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         (void)mux_manager_layout_key(m, key, len);
         return;
     }
+    if (mux_manager_tab_key(m, key, len)) return;
     if (len == 1 && key[0] == '/') {
         manager->filtering = true;
         manager->filter_cursor = strlen(manager->filter);
@@ -226,10 +227,10 @@ static int column_at(const struct mux_manager *manager, int col) {
     return -1;
 }
 
-/* A click selects a row and the cell under it. A second click on the
- * selected name does what Enter does; on the selected cell, it toggles the
- * cell. Ctrl-click tags or untags the row. In playback, a press on the bar's
- * row seeks. */
+/* A click on a tab opens it. A click selects a row and the cell under it.
+ * A second click on the selected name does what Enter does; on the selected
+ * cell, it toggles the cell. Ctrl-click tags or untags the row. In
+ * playback, a press on the bar's row seeks. */
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
     if (!manager || (manager->export_step && manager->export_step != EXPORT_RANGE)) return;
@@ -248,6 +249,10 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
          * form or a name is being typed, which the click would discard. */
         m->fl = FL_NONE;
         m->dismiss_press = true;
+        m->dirty = true;
+        return;
+    }
+    if (press && !busy && mux_manager_tab_press(m, row, col)) {
         m->dirty = true;
         return;
     }

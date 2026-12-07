@@ -1,10 +1,10 @@
 /* console/mux_manager.c - the Record Manager: every process record, log,
- * and recording in one grid, with what the filter shows. Enter attaches a
- * running terminal as a pane, opens a running process without a terminal in
- * a viewer pane, launches an ended process, or plays a recorded run; with
- * rows tagged, it does that for each. Cells and tags are in
- * mux_manager_grid.c, keys in mux_manager_keys.c, drawing in
- * mux_manager_draw.c. */
+ * and recording in one grid, the rows of the open tab (mux_manager_tabs.c)
+ * that the filter shows. Enter attaches a running terminal as a pane, opens
+ * a running process without a terminal in a viewer pane, launches an ended
+ * process, or plays a recorded run; with rows tagged, it does that for
+ * each. Cells and tags are in mux_manager_grid.c, keys in
+ * mux_manager_keys.c, drawing in mux_manager_draw.c. */
 #include "mux_manager.h"
 
 #define MANAGER_KINDS_MS 1000 /* how often the list reads again which processes run */
@@ -83,6 +83,23 @@ static uint64_t purge_frees(const struct backmux_session_item *items, const int 
     return bytes;
 }
 
+/* Opening: the tab that holds the row to select, or with no such row and
+ * an empty tab, the first tab with rows. */
+static void follow_row(struct mux *m, const struct backmux_session_item *items, const int *kinds, size_t count,
+                       const char *selected) {
+    struct mux_manager *g = m->manager;
+    int n = mux_manager_tabs(m);
+    if (!g->follow) return;
+    g->follow = false;
+    for (size_t i = 0; selected && *selected && i < count; i++) {
+        if (strcmp(items[i].id, selected) || mux_manager_in_tab(g->tab, kinds[i], &items[i])) continue;
+        for (int t = 0; t < n; t++)
+            if (mux_manager_in_tab(t, kinds[i], &items[i])) { g->tab = t; return; }
+    }
+    for (int t = 0; t < n && !g->tab_rows[g->tab]; t++)
+        if (g->tab_rows[t]) g->tab = t;
+}
+
 void mux_manager_refresh(struct mux *m, const char *selected) {
     struct mux_manager *manager = m->manager;
     struct backmux_session_item *items;
@@ -129,12 +146,29 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
         kinds[kept++] = kinds[i];
     }
     count = kept;
-    manager->selected = count && manager->selected >= count ? count - 1 : manager->selected;
-    for (size_t i = 0; i < count; i++) {
-        bool same = layout[0] ? kinds[i] == MUX_MANAGER_LAYOUT && !strcmp(items[i].name, layout)
-                              : selected && *selected && !strcmp(items[i].id, selected);
-        if (same) { manager->selected = i; break; }
+    for (int t = 0; t < TAB_COUNT; t++) {
+        manager->tab_rows[t] = 0;
+        for (size_t i = 0; t < mux_manager_tabs(m) && i < count; i++)
+            manager->tab_rows[t] += mux_manager_in_tab(t, kinds[i], &items[i]);
     }
+    follow_row(m, items, kinds, count, selected);
+    kept = 0;
+    for (size_t i = 0; i < count; i++) { /* the open tab's rows */
+        if (!mux_manager_in_tab(manager->tab, kinds[i], &items[i])) continue;
+        items[kept] = items[i];
+        if (command) memcpy(command[kept], command[i], sizeof(command[kept]));
+        kinds[kept++] = kinds[i];
+    }
+    count = kept;
+    bool found = false;
+    for (size_t i = 0; i < count && !found; i++) {
+        found = layout[0] ? kinds[i] == MUX_MANAGER_LAYOUT && !strcmp(items[i].name, layout)
+                          : selected && *selected && !strcmp(items[i].id, selected);
+        if (found) manager->selected = i;
+    }
+    if (!found && manager->tab_moved) manager->selected = 0;
+    else if (!found && count && manager->selected >= count) manager->selected = count - 1;
+    manager->tab_moved = false;
     free(manager->items);
     free(manager->kinds);
     free(manager->command);
@@ -162,14 +196,19 @@ void mux_manager_reread(struct mux *m) {
 void mux_manager_open(struct mux *m) {
     mux_manager_close(m);
     m->manager = calloc(1, sizeof(*m->manager));
-    if (m->manager) mux_manager_refresh(m, m->active ? m->active->id : NULL);
-    else m->fl = FL_NONE;
+    if (!m->manager) {
+        m->fl = FL_NONE;
+        return;
+    }
+    m->manager->follow = true; /* on the tab that holds the active pane's row */
+    mux_manager_refresh(m, m->active ? m->active->id : NULL);
 }
 
-/* Select the first row of a kind (enum pick_cat): a counter on the bar
- * opens the list there. */
+/* Select the first row of a kind (enum pick_cat), on the tab that holds
+ * it: a counter on the bar opens the list there. */
 void mux_manager_select_kind(struct mux *m, int kind) {
     struct mux_manager *manager = m->manager;
+    if (manager) mux_manager_open_tab(m, mux_manager_tab_of_kind(kind));
     for (size_t i = 0; manager && i < manager->count; i++)
         if (manager->kinds[i] == kind) {
             manager->selected = i;

@@ -29,10 +29,12 @@ bool mux_manager_on_layout(const struct mux *m) {
     return manager->count && manager->kinds[manager->selected] == MUX_MANAGER_LAYOUT;
 }
 
-/* Ctrl-Space S: the list opens asking for the new layout's name. */
+/* Ctrl-Space S: the list opens on Layouts, asking for the new layout's
+ * name. */
 void mux_manager_name_layout(struct mux *m) {
     struct mux_manager *manager = m->manager;
     if (!manager || m->panel) return;
+    mux_manager_open_tab(m, TAB_LAYOUTS);
     manager->naming = true;
     manager->cursor = 0;
     manager->input[0] = '\0';

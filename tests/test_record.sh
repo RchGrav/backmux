@@ -174,7 +174,8 @@ SH
   "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is on: purge all leaves the process running.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k Left -k Left -k Left -k Left || return 1
+  # editor has only a log and a recording left: its row is on Ended
+  "$BACKMUX_TEST_BIN" send term -k Left -k Left -k Left -k Left -k Tab || return 1
   for _ in 1 2 3 4 5 6 7 8; do out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.2; done
   out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term ',' || return 1
