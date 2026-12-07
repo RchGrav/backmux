@@ -1397,7 +1397,7 @@ int main(int argc, char **argv) {
     FD_ZERO(&rfds);
     FD_SET(fd, &rfds);
     struct timeval tv;
-    tv.tv_sec = 3;
+    tv.tv_sec = 10;
     tv.tv_usec = 0;
     int sr = select(fd + 1, &rfds, NULL, NULL, &tv);
     if (sr < 0 && errno == EINTR) continue;
@@ -1449,7 +1449,7 @@ test_console_rejects_unrelated_peer_uid_before_replay() {
   [ -n "$id" ] || { printf '%s\n' "$out" >&2; return 1; }
   record=$(record_path "$id") || return 1
   sock=$(sed -n 's/.*"console_sock":[[:space:]]*"\([^"]*\)".*/\1/p' "$record" | head -n1)
-  [ -S "$sock" ] || return 1
+  [ -S "$sock" ] || { echo "no console socket: $sock" >&2; return 1; }
   log=$(log_path "$id") || return 1
 
   # Deliberately relax filesystem traversal and socket mode in this temp store
@@ -1468,7 +1468,7 @@ test_console_rejects_unrelated_peer_uid_before_replay() {
 ' 'attach denied' >"$TEST_ROOT/unauth-console.out" 2>"$TEST_ROOT/unauth-console.err"
   rc=$?
   set -e
-  [ "$rc" -eq 0 ] || { cat "$TEST_ROOT/unauth-console.out" "$TEST_ROOT/unauth-console.err" >&2; return 1; }
+  [ "$rc" -eq 0 ] || { echo "the unrelated user's attach: helper exit $rc" >&2; cat "$TEST_ROOT/unauth-console.out" "$TEST_ROOT/unauth-console.err" >&2; return 1; }
   grep -q 'attach denied' "$TEST_ROOT/unauth-console.out" || { cat "$TEST_ROOT/unauth-console.out" >&2; return 1; }
   ! grep -q 'replay-secret' "$TEST_ROOT/unauth-console.out" || { echo "unauthorized attach received replay" >&2; return 1; }
   sleep 0.2

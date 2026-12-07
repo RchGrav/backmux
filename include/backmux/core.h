@@ -18,6 +18,9 @@ void backmux_sig_note(const struct backmux_invocation *inv, const char *fmt, ...
 int backmux_checked_snprintf(char *dst, size_t n, const char *fmt, ...);
 bool backmux_has_suffix(const char *s, const char *suffix);
 int backmux_write_all(int fd, const void *buf, size_t n);
+/* Milliseconds on a clock that only goes forward: for waits that must
+ * last as long as they say, however long each look takes. */
+int64_t backmux_monotonic_ms(void);
 void backmux_close_stdio_to_devnull(void);
 int backmux_format_argv_human(char *dst, size_t n, int argc, char **argv);
 /* Splits a command line into words as a POSIX shell would, without

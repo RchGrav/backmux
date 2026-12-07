@@ -68,3 +68,45 @@ int backmux_wait_record_exit(const struct backmux_store *store, const char *id, 
         nanosleep(&sl, NULL);
     }
 }
+
+/* Prints the exit code an --rm process left when it was removed, if it left one. */
+static bool removed_exit(const struct backmux_store *user_store, const struct backmux_store *system_store,
+                         const char *token) {
+    int code;
+    if (!backmux_auto_removed_exit(user_store, token, &code) &&
+        !(system_store && backmux_auto_removed_exit(system_store, token, &code)))
+        return false;
+    printf("%d\n", code);
+    return true;
+}
+
+/* backmux wait NAME with no screen condition: docker wait. An --rm process
+ * that ended and was removed still reports how it exited (for a minute),
+ * also one removed while it is looked up here: so the first lookup is
+ * quiet, and what is not found is reported by the usual one. */
+int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                            const struct backmux_store *system_store, const char *token, long timeout_ms) {
+    struct backmux_resolved_target *found = NULL, t = {0};
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX], label[ALIAS_MAX_LEN + 16];
+    int n = 0;
+    bool ok = false;
+    int rc = backmux_resolve_quiet(inv, user_store, system_store, "wait", token, &found, &n);
+    if (rc == 0 && n > 0) t = found[0];
+    free(found);
+    if (rc == 0 && n > 0 && !t.requires_root) rc = backmux_load_target_record(&t, false, &r, path, sizeof(path), &ok);
+    if (!ok) {
+        if (rc == 5 && removed_exit(user_store, system_store, token)) return 0;
+        bool hit = false;
+        rc = backmux_resolve_single(inv, user_store, system_store, "wait", "wait", token, &t, &hit);
+        if (!hit) return rc == 0 ? 5 : rc;
+        rc = backmux_load_target_record(&t, false, &r, path, sizeof(path), &ok);
+        if (!ok) return rc;
+    }
+    if (r.has_name && r.name[0]) snprintf(label, sizeof(label), "%s", r.name);
+    else snprintf(label, sizeof(label), "%.12s", r.id);
+    rc = backmux_wait_record_exit(&t.store, r.id, label, timeout_ms);
+    if (rc == 0) backmux_auto_remove_settle(&t.store, r.id, 2000);
+    backmux_free_run_record(&r);
+    return rc;
+}

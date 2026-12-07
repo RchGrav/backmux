@@ -66,6 +66,8 @@ bool backmux_call_elsewhere(const struct backmux_run_record *r, const char *curr
  * waiter (-w, foreground, --rm, --restart) does; a plain -d process has none. */
 bool backmux_call_records_exit(const struct backmux_run_record *r);
 int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms);
+int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                            const struct backmux_store *system_store, const char *token, long timeout_ms);
 int backmux_tail_log_until_exit(const struct backmux_run_record *r, bool from_end, bool follow_until_exit);
 int backmux_print_run_log(const struct backmux_run_record *r);
 int backmux_follow_indexed_log(const struct backmux_store *store, const struct backmux_run_record *r, bool from_end, bool follow);
@@ -132,9 +134,12 @@ int backmux_resolve_action_token(const struct backmux_invocation *inv,
                                 struct backmux_resolved_target **targets_out,
                                 int *count_out);
 
-/* Single-target prologue shared by logs/inspect/tail and the screen verbs:
- * resolve one token (*hit false: return rc), then the requires-root gate and
- * record load (*ok false: return rc). */
+/* As backmux_resolve_action_token, for a caller with somewhere else to look
+ * when the word names no process: nothing is reported, and a word that
+ * cannot name one is 5, as one that names none. */
+int backmux_resolve_quiet(const struct backmux_invocation *inv, const struct backmux_store *current_user_store,
+                          const struct backmux_store *system_store, const char *command, const char *token,
+                          struct backmux_resolved_target **targets_out, int *count_out);
 /* Whether token names a process (or is malformed, which the caller reports);
  * false only for a well-formed token that matches nothing. Prints nothing. */
 bool backmux_token_resolves(const struct backmux_invocation *inv,
@@ -142,6 +147,9 @@ bool backmux_token_resolves(const struct backmux_invocation *inv,
                          const struct backmux_store *system_store,
                          const char *command,
                          const char *token);
+/* Single-target prologue shared by logs/inspect/tail and the screen verbs:
+ * resolve one token (*hit false: return rc), then the requires-root gate and
+ * record load (*ok false: return rc). */
 int backmux_resolve_single(const struct backmux_invocation *inv,
                         const struct backmux_store *user_store,
                         const struct backmux_store *system_store,

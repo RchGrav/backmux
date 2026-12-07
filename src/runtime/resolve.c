@@ -460,20 +460,33 @@ int backmux_resolve_action_token(const struct backmux_invocation *inv,
     return resolve_action_token(inv, current_user_store, system_store, command, token, true, targets_out, count_out);
 }
 
+/* Whether the word cannot name a process at all. */
+static bool cannot_name(const char *token) {
+    const char *atom = NULL;
+    enum id_token_scope scope = backmux_parse_id_token(token, &atom);
+    char friendly[ALIAS_MAX_LEN + 1];
+    return scope == ID_TOKEN_INVALID ||
+           (!backmux_valid_id_prefix(atom) && !backmux_valid_alias(atom) && !backmux_friendly_name(atom, friendly, sizeof(friendly)));
+}
+
+int backmux_resolve_quiet(const struct backmux_invocation *inv, const struct backmux_store *current_user_store,
+                          const struct backmux_store *system_store, const char *command, const char *token,
+                          struct backmux_resolved_target **targets_out, int *count_out) {
+    *targets_out = NULL;
+    *count_out = 0;
+    if (cannot_name(token)) return 5;
+    return resolve_action_token(inv, current_user_store, system_store, command, token, false, targets_out, count_out);
+}
+
 bool backmux_token_resolves(const struct backmux_invocation *inv,
                          const struct backmux_store *current_user_store,
                          const struct backmux_store *system_store,
                          const char *command,
                          const char *token) {
-    const char *atom = NULL;
-    enum id_token_scope scope = backmux_parse_id_token(token, &atom);
-    char friendly[ALIAS_MAX_LEN + 1];
-    if (scope == ID_TOKEN_INVALID ||
-        (!backmux_valid_id_prefix(atom) && !backmux_valid_alias(atom) && !backmux_friendly_name(atom, friendly, sizeof(friendly))))
-        return true; /* let the caller report it */
+    if (cannot_name(token)) return true; /* let the caller report it */
     struct backmux_resolved_target *targets = NULL;
     int count = 0;
-    int rc = resolve_action_token(inv, current_user_store, system_store, command, token, false, &targets, &count);
+    int rc = backmux_resolve_quiet(inv, current_user_store, system_store, command, token, &targets, &count);
     free(targets);
     return rc != 5;
 }
