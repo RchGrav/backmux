@@ -107,15 +107,34 @@ void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols);
 /* Whether row continues the row above: text that ran past the right edge
  * and wrapped, rather than a line of its own. */
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row);
-/* For a recorder that follows the primary screen line by line (libth
- * Appendix A): pushline gets the top row's last content as it scrolls off;
- * moverows says whole rows moved (count rows from src_top to dest_top). Both
- * come while bytes are fed, in the order they happen. */
+/* For a recorder. All hooks come while bytes are fed, in the order things
+ * happen. pushline gets the top row of the primary screen as it scrolls
+ * off. moverows says whole rows moved, and cells says cells changed. */
+struct backmux_screen_move {
+    int rows, cols; /* the screen's size at this moment */
+    bool alternate; /* the screen the rows moved on */
+    int dest_top, src_top, count; /* count rows from src_top to dest_top */
+};
+struct backmux_screen_change {
+    int rows, cols; /* the screen's size at this moment */
+    bool alternate; /* the screen written to */
+    int row, col, count;
+    const struct backmux_cell *cells;
+};
 struct backmux_screen_hooks {
     void (*pushline)(void *ctx, int cols, const struct backmux_cell *cells);
-    void (*moverows)(void *ctx, int dest_top, int src_top, int count);
+    /* True: the recorder took the move, so cells does not come for the
+     * rows that moved, only for the rows that opened. False: cells comes
+     * for both. */
+    bool (*moverows)(void *ctx, const struct backmux_screen_move *move);
+    /* Cells of one row changed: `count` cells from (row, col), as they are
+     * now. It comes for each write as the write happens, so a recorder
+     * sees the changes in the program's order. */
+    void (*cells)(void *ctx, const struct backmux_screen_change *change);
 };
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx);
+/* Where the cursor is. */
+void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col);
 void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]);
 void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *out);
 

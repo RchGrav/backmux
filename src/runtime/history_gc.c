@@ -35,7 +35,9 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         if (strlen(name) <= ID_HEX_LEN) continue;
         const char *ext = name + ID_HEX_LEN;
         bool log = !strcmp(ext, ".log") || !strcmp(ext, ".output");
-        bool recording = !strcmp(ext, ".thst"), metadata = !strcmp(ext, ".history");
+        /* A recording is its archive and, beside it, its screens. */
+        bool recording = !strcmp(ext, ".thst") || !strcmp(ext, ".th5") || !strcmp(ext, ".th5.tail") || !strcmp(ext, ".th5.closing");
+        bool metadata = !strcmp(ext, ".history");
         if (!log && !recording && !metadata) continue;
         char id[ID_STR_LEN];
         memcpy(id, name, ID_HEX_LEN);

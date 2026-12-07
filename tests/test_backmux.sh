@@ -3941,7 +3941,7 @@ PY
 # delete the binary this suite is running and leave a test build where the
 # release binary goes.
 test_build_artifact_coexistence() {
-  local src="$TEST_ROOT/tree" jobs wasm="$PWD/target/web/wasm32-unknown-unknown/release/backmux_recording_web.wasm"
+  local src="$TEST_ROOT/tree" jobs
   mkdir "$src" || return 1
   cp -R Makefile src include third_party scripts "$src/" || return 1
   mkdir -p "$src/.github/scripts" "$src/crates/libth" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
@@ -3952,10 +3952,10 @@ test_build_artifact_coexistence() {
   # build on a two-core runner outlasted the per-test timeout.
   jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
   MAKEFLAGS= make -j"$jobs" -C "$src" backmux CFLAGS='-std=c11 -O0' LDFLAGS= STATIC_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= WEB_WASM="$wasm" WEB_SRCS= >/dev/null || return 1
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] || return 1
   MAKEFLAGS= make -j"$jobs" -C "$src" backmux-dynamic backmux-test CFLAGS='-std=c11 -O0' LDFLAGS= TEST_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= WEB_WASM="$wasm" WEB_SRCS= >/dev/null || return 1
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] && [ -x "$src/backmux-dynamic" ] && [ -x "$src/backmux-test" ]
 }
 
@@ -6908,8 +6908,6 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_record.sh"
 # shellcheck source=tests/test_record_cells.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_record_cells.sh"
-# shellcheck source=tests/test_record_rate.sh
-. "$(dirname "${BASH_SOURCE[0]}")/test_record_rate.sh"
 # shellcheck source=tests/test_playback_bar.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_playback_bar.sh"
 # shellcheck source=tests/test_fields.sh
@@ -7177,7 +7175,13 @@ run_test "a terminal is recorded from its start: each moment reads back" test_te
 run_test "a recording holds a resize and a full-screen program" test_recording_resize_and_full_screen
 run_test "a wide glyph with one half overwritten records as empty; later moments rebuild" test_recording_overwritten_wide_glyph
 run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
-run_test "the recorder records at most 32 screens a second, or 16 with recording-rate 16" test_recording_rate
+run_test "every step of a spinner plays, one after another, from one beat" test_recording_keeps_every_spinner_step
+run_test "every step of a spinner on a line of text plays, one after another, from one read" test_recording_keeps_every_spinner_step_on_a_line
+run_test "pane playback shows a beat's changes across the beat; paused, the whole beat" test_pane_playback_shows_a_beat_across_the_beat
+run_test "a screen cleared and drawn again plays without the empty screen between pictures" test_page_plays_a_redrawn_screen_without_flicker
+run_test "a program that writes lines of text is recorded as lines, and the page lays them out at its terminal size" test_page_lays_out_lines_of_text
+run_test "a full-screen program that ends goes back to the lines, without the restored screen" test_page_leaves_a_screen_for_the_lines
+run_test "a recording follows scroll regions, reverse scrolls, inserted lines and the alternate screen" test_recording_follows_every_scroll
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home

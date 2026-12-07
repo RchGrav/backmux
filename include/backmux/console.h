@@ -27,15 +27,8 @@ int backmux_console_set_detach_keys(const unsigned char *keys, size_t len);
  * what detach does; q, the key before, reads as quit. */
 #define BACKMUX_DETACH_KEY_DEFAULT ']'
 #define BACKMUX_CHAT_KEY_DEFAULT 'c'    /* the prefix then c: chat */
-/* How new screen recordings are made: the keyframe-seconds and
- * recording-rate settings (backmux config). 0 is the default of each. */
-struct backmux_recording_settings {
-    unsigned keyframe_seconds; /* 1, 2, 4, 8 or 16; default 16 */
-    unsigned rate;             /* screens recorded a second: 16 or 32; default 32 */
-};
 struct backmux_console_options {
     unsigned short rows, cols;
-    struct backmux_recording_settings recording;
     /* A fresh launch on the person's terminal starts inline: the screen
      * model's cursor starts where theirs is (1-based; 0 = top, as before). */
     unsigned short start_row, start_col;

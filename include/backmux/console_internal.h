@@ -167,17 +167,16 @@ int backmux_connect_console_socket(const char *sock_path);
  * one. `pty` says how the program is connected: a terminal or pipes. Each call
  * takes the broker's pointer to it and does nothing when that is NULL; a
  * recorder that fails frees itself and sets the pointer NULL, so the
- * terminal goes on unrecorded. read is called after every read from the
- * terminal was fed to the screen: it records a resize at once and otherwise
- * marks the interval the output arrived in (recording-rate). tick is called
- * before the broker waits: it records the screen once that interval has
- * passed, tells libth the time and returns the timeout, shortened while a
- * screen or a second is still to be written. close records the last screen
- * and how it ended. */
+ * terminal goes on unrecorded. The screen's cells are recorded as the
+ * program changes them, through the screen's hooks (record_moves.c). read
+ * is called after every read from the terminal was fed to the screen: it
+ * records where the cursor rests. tick is called before the broker waits:
+ * it tells libth the time and returns the timeout. close records how the
+ * program ended. */
 struct backmux_screen;
 struct backmux_recorder;
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
-                                         bool pty, bool split_output, struct backmux_recording_settings recording);
+                                         bool pty, bool split_output);
 void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen *screen,
                           void (*feed)(void *, const char *, size_t), void *context,
                           unsigned channel, const char *buf, size_t len);

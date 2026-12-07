@@ -147,10 +147,9 @@ PYTEST
   "$BACKMUX_TEST_BIN" manager export editor log "$log" || return 1
   "$BACKMUX_TEST_BIN" manager export editor html "$html" 1 --progress >"$TEST_ROOT/progress" || return 1
   awk 'NR == 1 && $1 != "000" {exit 1} $1 < previous {exit 1} {previous = $1} END {if (NR < 3 || previous != "100") exit 1}' "$TEST_ROOT/progress" || return 1
-  python3 tests/assert_html_recording.py "$html" "$TEST_ROOT/html.thst" "$THST_TEXT" 'Editor run' 'Second run' || return 1
+  python3 tests/assert_html_recording.py "$html" 'Editor run' 'Second run' || return 1
   grep -q 'Editor run' "$log" || return 1
   "$THST_TEXT" "$archive" | grep -qx 'Second run' || return 1
-  grep -q 'CUT HERE: BEGIN BACKMUX RECORDING' "$html" && grep -q 'CUT HERE: END BACKMUX RECORDING' "$html" || return 1
   if "$BACKMUX_TEST_BIN" manager export editor archive "$archive" >/dev/null 2>&1; then return 1; fi
   if command -v ffmpeg >/dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264 ' >/dev/null; then
     "$BACKMUX_TEST_BIN" manager export editor video "$dest/editor.mp4" 1 0 0.5 || return 1

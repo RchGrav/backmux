@@ -120,17 +120,59 @@ static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
 }
 
 /* Rows moved, whole (a scroll, an insert or delete of lines). A move of
- * part of a row is a change of its cells and is seen as one. */
+ * part of a row is a change of its cells and is seen as one. Returning 1
+ * tells libvterm the move was taken: it then does not mark the rows that
+ * moved changed, and damage_cb does not send each of their cells again.
+ * The rows that open are erased, and damage_cb sends those. */
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
-    int rows = 0, cols = 0;
-    vterm_get_size(s->vt, &rows, &cols);
-    if (s->hooks && s->hooks->moverows && dest.start_col == 0 && dest.end_col == cols)
-        s->hooks->moverows(s->hooks_ctx, dest.start_row, src.start_row, dest.end_row - dest.start_row);
-    return 0; /* libvterm goes on to mark the rows changed */
+    struct backmux_screen_move move = {.dest_top = dest.start_row, .src_top = src.start_row,
+                                       .count = dest.end_row - dest.start_row};
+    vterm_get_size(s->vt, &move.rows, &move.cols);
+    if (!s->hooks || !s->hooks->moverows || dest.start_col != 0 || dest.end_col != move.cols) return 0;
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(s, &modes);
+    move.alternate = modes.alt_screen;
+    return s->hooks->moverows(s->hooks_ctx, &move) ? 1 : 0;
 }
 
-/* The two callbacks go to libvterm only while someone follows the rows. Why:
+/* Cells changed. libvterm calls this for each write as it happens, and for
+ * the whole of a region that moved or was erased. */
+static int damage_cb(VTermRect rect, void *user) {
+    struct backmux_screen *s = user;
+    int count = rect.end_col - rect.start_col;
+    if (!s->hooks || !s->hooks->cells || count <= 0) return 0;
+    if (count > s->pushcap) {
+        struct backmux_cell *p = realloc(s->pushrow, (size_t)count * sizeof(*p));
+        if (!p) return 0;
+        s->pushrow = p;
+        s->pushcap = count;
+    }
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(s, &modes);
+    struct backmux_screen_change change = {.alternate = modes.alt_screen, .col = rect.start_col, .count = count, .cells = s->pushrow};
+    vterm_get_size(s->vt, &change.rows, &change.cols);
+    for (int row = rect.start_row; row < rect.end_row; row++) {
+        for (int c = 0; c < count; c++) {
+            VTermScreenCell vc;
+            if (vterm_screen_get_cell(s->vs, (VTermPos){.row = row, .col = rect.start_col + c}, &vc))
+                backmux_screen_cell_of(s, &vc, &s->pushrow[c]);
+            else memset(&s->pushrow[c], 0, sizeof(s->pushrow[c]));
+        }
+        change.row = row;
+        s->hooks->cells(s->hooks_ctx, &change);
+    }
+    return 1;
+}
+
+void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col) {
+    VTermPos at;
+    vterm_state_get_cursorpos(s->state, &at);
+    *row = at.row;
+    *col = at.col;
+}
+
+/* The callbacks go to libvterm only while someone follows the rows. Why:
  * with a push-line callback set, libvterm copies every cell of each row
  * that scrolls off before calling it, and a screen nobody records (the
  * workspace's copy of each pane) would pay that for nothing. */
@@ -138,6 +180,7 @@ void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_scr
     s->hooks_callbacks = backmux_screen_callbacks;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;
     s->hooks_callbacks.moverect = hooks && hooks->moverows ? moverect_cb : NULL;
+    s->hooks_callbacks.damage = hooks && hooks->cells ? damage_cb : NULL;
     s->hooks = hooks;
     s->hooks_ctx = ctx;
     vterm_screen_set_callbacks(s->vs, hooks ? &s->hooks_callbacks : &backmux_screen_callbacks, s);

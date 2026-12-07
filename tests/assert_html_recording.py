@@ -1,37 +1,37 @@
+"""Checks an exported HTML recording: its colours, its chunks and lines,
+and, when node is installed, the screen its player shows at the end of the
+part it plays (tests/html_screens.py).
+
+    assert_html_recording.py PAGE.html [TEXT_ON_SCREEN [TEXT_NOT_ON_SCREEN]]
+"""
 import base64
-import gzip
+import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 html = Path(sys.argv[1]).read_text(encoding="utf-8")
-archive_path = Path(sys.argv[2])
-reader = sys.argv[3]
-
-
-def data_blocks(name):
-    blocks = re.findall(rf'<script type="application/octet-stream" {name}="(\d+)">([^<]*)</script>', html)
-    assert blocks, name
-    for size, data in blocks:
-        raw = base64.b64decode(data, validate=True)
-        assert len(raw) == int(size), name
-        yield raw
-
-
 assert "data:image/png" not in html
-palette, = data_blocks("data-palette")
-assert palette[6 + 2 * 3:6 + 3 * 3] == bytes.fromhex("0dbc79")
-assert palette[6 + 4 * 3:6 + 5 * 3] == bytes.fromhex("2472c8")
-decoder, = data_blocks("data-decoder")
-assert gzip.decompress(decoder).startswith(b"\0asm")
-with archive_path.open("wb") as archive:
-    for block in data_blocks("data-archive-block"):
-        archive.write(block)
-with archive_path.open("rb") as archive:
-    assert archive.read(8) == b"THST0001"
-if len(sys.argv) > 4:
-    frame = subprocess.check_output([reader, archive_path], text=True)
-    assert sys.argv[4] in frame.splitlines(), frame
-    if len(sys.argv) > 5:
-        assert sys.argv[5] not in frame, frame
+head = json.loads(re.search(r'<script type="application/json" data-th-head>([^<]*)</script>', html).group(1))
+assert head["to"] > head["from"] >= 0, head
+theme = base64.b64decode(head["theme"], validate=True)
+assert len(theme) == 774
+assert theme[6 + 2 * 3:6 + 3 * 3] == bytes.fromhex("0dbc79")
+assert theme[6 + 4 * 3:6 + 5 * 3] == bytes.fromhex("2472c8")
+chunks = re.findall(r'<script type="application/octet-stream" data-th-chunk="(\d+)">([^<]*)</script>', html)
+lines = re.findall(r'<script type="application/octet-stream" data-th-lines="(zstd|stored)">([^<]*)</script>', html)
+assert chunks or lines, "the page holds neither screens nor lines"
+assert len(lines) <= 1, "the page holds its lines more than once"
+for _, data in chunks:
+    assert base64.b64decode(data, validate=True)[:4] == b"THK5"
+for _, data in lines:
+    base64.b64decode(data, validate=True)
+
+if len(sys.argv) > 2 and shutil.which("node"):
+    tests = Path(__file__).resolve().parent
+    frame = subprocess.check_output([sys.executable, str(tests / "html_screens.py"), sys.argv[1], "last"], text=True)
+    assert sys.argv[2] in frame.splitlines(), frame
+    if len(sys.argv) > 3:
+        assert sys.argv[3] not in frame, frame

@@ -30,6 +30,7 @@ struct text_rec {
     struct text_glyph *glyphs;
     th_glyph *edit;
     size_t len, cap, cursor, stored, dirty;
+    size_t written_lo, written_hi; /* the glyphs written since the last version; none when lo >= hi */
     uint64_t line, now, stored_cursor;
     uint32_t utf8;
     unsigned utf8_left, utf8_len;
@@ -40,26 +41,19 @@ struct backmux_recorder {
     th_writer *w;
     struct backmux_screen *screen;
     bool pty, split_output;
-    th_state *state;        /* the screen as libth last had it handed over */
-    struct backmux_cell *prev; /* that screen's cells, to find the ones that changed */
-    int rows, cols, buffer; /* buffer: 0 primary, 1 alternate */
+    th_state *state;        /* an empty screen of the terminal's size: what a screen span in the archive starts from */
+    int rows, cols;
+    struct th_rec *moves;   /* record_moves.c: the screen as terminal moves, in NAME.th5; NULL when it failed */
+    int moves_rows, moves_cols;
+    bool moves_alternate;
+    uint64_t moves_held_until_ns; /* nothing is recorded until the hold ends, or until this time (record_moves_hold, record_moves_clear) */
+    bool moves_update_held;       /* the hold is a synchronized update: it ends when the program ends the update */
+    uint64_t moves_output_ns;     /* when the program last wrote: a hold for a clear ends when it pauses */
     uint64_t base_ns;       /* the wall clock when this run's recording began */
     uint64_t steady0_ns;    /* the steady clock at that moment */
     uint64_t last_ns;       /* the last time told to libth: its time never goes back */
     uint64_t settle_until_ns;
     uint64_t idle_marker_interval_ns, next_idle_marker_ns;
-    /* The recorder keeps its own time: it records the screen at most once
-     * in sample_ns, 1/16 or 1/32 of a second (recording-rate). Output marks
-     * the interval it arrives in, and the screen as it is when that interval
-     * has passed is recorded. Why: a program can write thousands of times a
-     * second, and each recording compares the whole screen; playback spaces
-     * a beat's recordings evenly. */
-    uint64_t sample_ns;
-    bool pending;            /* a change waits for the end of its interval */
-    uint64_t pending_sample; /* that interval: time / sample_ns */
-    unsigned row_moves;
-    uint32_t source_row, dest_row, moved_rows;
-    uint64_t sync_until_ns;
     struct {
         unsigned state, len;
         char args[48];
@@ -70,11 +64,25 @@ struct backmux_recorder {
 };
 
 th_style record_style_of(const struct backmux_cell *c);
+uint64_t record_now(struct backmux_recorder *r);
+
+/* record_moves.c */
+void record_moves_open(struct backmux_recorder *r, const char *archive_path, uint64_t now);
+void record_moves_cells(void *context, const struct backmux_screen_change *change);
+bool record_moves_rows(void *context, const struct backmux_screen_move *move);
+void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
+void record_moves_open_span(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
+void record_moves_leave(struct backmux_recorder *r);
+void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
+/* A synchronized update (DEC mode 2026) begins or ends. */
+void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held);
+void record_moves_clear(struct backmux_recorder *r);
+int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms);
+void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish);
 void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const char *buf, size_t len);
 
 /* record_text.c */
 int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now);
-void record_sync(struct backmux_recorder *r, uint64_t now, bool enabled);
 int text_start(struct backmux_recorder *r, uint64_t now);
 int text_feed(struct backmux_recorder *r, unsigned channel, uint64_t now, const char *data, size_t len);
 int text_stop(struct backmux_recorder *r, uint64_t now, th_line_ending ending);

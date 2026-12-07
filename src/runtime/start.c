@@ -622,7 +622,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
      * The broker runs with /dev/null stdio and cannot ask a terminal, so the
      * launcher samples it here, while the real one is still on its stdio. */
     struct backmux_console_options console_options = {.chat = opts->chat, .pipe = pipe_mode, .program = !opts->shell,
-                                                   .recording = brokered ? backmux_saved_recording(inv) : (struct backmux_recording_settings){0},
                                                    .split_output = opts->split_output && pipe_mode,
                                                    .initial_input = opts->initial_input};
     if (opts->chat) {

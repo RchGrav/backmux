@@ -1,8 +1,7 @@
 usage: backmux config get <setting>
        backmux config set <setting> <value>
        backmux config unset <setting>
-settings: detach-size <cols> <rows>, keyframe-seconds <seconds>,
-          recording-rate <rate>, chat-name <name>, agents <name>...,
+settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off
 
 Change your defaults
@@ -14,24 +13,6 @@ Read or change user defaults in ~/.config/backmux/config.
     Precedence: --size, detach-size, invoking terminal size, then 80 24.
     Foreground launches ignore this setting. Existing processes retain
     their size; use backmux resize to change it.
-
-  keyframe-seconds <seconds>
-    Seconds between keyframes in new screen recordings. Use 1, 2, 4, 8,
-    or 16. The default is 16. After the interval, the next screen change
-    triggers a keyframe. A keyframe comes sooner when the changes recorded
-    since the last one take 32 times the keyframe's size. A resize forces
-    a keyframe. Idle screen recordings get one keyframe per hour. A
-    shorter interval makes jumps in playback faster and recordings larger.
-    Exports place their own keyframes about 16 seconds apart, and sooner
-    by the same size rule.
-
-  recording-rate <rate>
-    Screens recorded per second in new screen recordings: 16 or 32. The
-    default is 32. The recorder keeps its own time: program output marks
-    the interval it arrives in, and the screen is recorded when that
-    interval ends. Changes within one interval are recorded as one.
-    32 plays smoother. On a screen that changes constantly, 16 makes
-    recordings about half the size and takes less processor time.
 
   chat-name <name>
     Your chat name, shared by your terminals. Setting it renames your chat
