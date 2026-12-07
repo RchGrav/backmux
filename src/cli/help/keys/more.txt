@@ -1,7 +1,9 @@
 
 WITHOUT THE PREFIX
-  Alt-arrows       Select adjacent pane or move the view at an edge
-  Ctrl-Alt-arrows  Move the pane one place; a pane in the way trades
+  Alt-arrows       Select adjacent pane or move the view at an edge,
+                   into the next zone at a zone's edge
+  Ctrl-Alt-arrows  Move the pane one quad, across zones too; a pane in
+                   the way trades
   Shift-PgUp       Scroll back one page
   With pane lock on (Ctrl-Space \), the pane's program receives these keys.
 
@@ -11,7 +13,15 @@ SELECT AND MOVE WITH THE PREFIX
   1-9               While moving: send the pane to that window
   Enter Esc         End selecting or moving
   Any other key ends selecting or moving and goes to the program.
-  Zoom stays on while panes are selected or moved.
+  Ctrl-Space z's zoom stays on while panes are selected or moved.
+
+NEW TERMINALS, SPLITS AND ZONES
+  Ctrl-Space Enter  New terminal at quad A of the zone's first empty
+                    window; with none, at D of the first window whose
+                    one pane is at A, zoomed until you move on
+  Ctrl-Space | - /  New terminal beside, above or below, or diagonal to
+                    the active pane, in its window
+  Ctrl-Space 0      Open the zone panel; 1-9 goes to a zone
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
@@ -22,9 +32,12 @@ THE RECORD MANAGER (Ctrl-Space r)
   Shift-Up/Down   Tag the rows from the last row tagged
   Ctrl-A          Tag every row shown; press again to untag them
   /               Filter the rows by name; Esc clears the filter
-  Enter           Attach a running terminal as a pane, open a running
+  Enter           Attach a running terminal in the active pane's place
+                  (a pane already shown moves there), open a running
                   process without a terminal in a pane, or launch an
-                  ended process; on a tagged row, every tagged row
+                  ended process; on a tagged row, every tagged row: the
+                  first in the active pane's place, the rest where a new
+                  terminal goes
   r               Launch; with multi=on, a new process each time
   e  p  x         Edit the launch recipe in a form, play the latest run,
                   export
@@ -77,9 +90,23 @@ MOUSE
   Press a divider twice   Put it back in the middle
   Click a bar item        Act on the item; Records and the counters open
                           the Record Manager
+  Click [|] or [-]        Switch the window between columns (V) and rows
+                          (H)
+  Click the × of a pane   End its process; a busy pane asks first (y/n)
+  Click the left map      Open or close the windows panel: click a window
+                          to show it; drag a pane onto a quad, or a window
+                          by its top border onto another window (with no
+                          view on)
+  Click the right map     Open or close the zone panel: click a window
+                          to show it. Ctrl-Space 0 also opens it
+  Drag into the zones     From the windows panel into the zone panel, or
+                          onto the right map: in the magnifier,
+                          left-click a free quad to move the pane there;
+                          right-click to follow it
+  Drag a panel title bar  Move the panel; its x closes it
   Right-click chat name   Type a new chat name; Enter renames you at once
   Drag chat's title bar   Move chat; its lower-right corner resizes it
   Click while help shows  Close help. A click on a bar item also acts on
                           the item; a click on ? only closes help
 
-Next: backmux help panes (what panes, windows and places are).
+Next: backmux help panes (what panes, windows, zones and quads are).

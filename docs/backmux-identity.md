@@ -26,7 +26,7 @@ command's syntax and options.
 | Inbox | A named message destination for a sender outside a managed process, including the person's chat identity. |
 
 Use **PID** for an operating-system process identifier and **Backmux process
-ID** for the 64-character hexadecimal record identifier. A name, full ID,
+ID** for the 12-character hexadecimal record identifier. A name, ID,
 or supported unique prefix selects a process; see `backmux help targets`.
 Names remain reserved until the record is removed. Renaming changes the name
 without changing the Backmux ID.

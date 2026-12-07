@@ -62,65 +62,103 @@ struct mux_seen {
     bool has_here;
 };
 
+/* A pane list file whole, allocated and NUL-terminated (free it), or NULL.
+ * Why not a fixed buffer: a full map lists 324 panes, each twice. A file
+ * past 1 MiB is not a pane list. */
+static char *read_list_file(const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return NULL;
+    size_t cap = 16384, len = 0;
+    char *text = malloc(cap);
+    while (text) {
+        if (len + 1 >= cap) {
+            char *grown = cap < ((size_t)1 << 20) ? realloc(text, cap * 2) : NULL;
+            if (!grown) {
+                free(text);
+                text = NULL;
+                break;
+            }
+            text = grown;
+            cap *= 2;
+        }
+        ssize_t got = read(fd, text + len, cap - 1 - len);
+        if (got < 0 && errno == EINTR) continue;
+        if (got < 0) {
+            free(text);
+            text = NULL;
+        }
+        if (got <= 0) break;
+        len += (size_t)got;
+    }
+    close(fd);
+    if (text) text[len] = '\0';
+    return text;
+}
+
 /* The pane list of the terminal showing panes (the one this runs inside, or
- * the only one), read into buf. The terminal's pid, or -1 (nothing read). */
-static pid_t read_pane_list(const struct backmux_store *user_store, char *buf, size_t n) {
+ * the only one), into *out (free it). The terminal's pid, or -1 with *out
+ * NULL (nothing read, or several terminals and none of them this one's). */
+static pid_t read_pane_list(const struct backmux_store *user_store, char **out) {
     char dir[BACKMUX_PATH_MAX];
+    *out = NULL;
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
     const char *here = getenv("BACKMUX_ID");
     DIR *d = opendir(dir);
     struct dirent *e;
     pid_t found = -1;
     int count = 0;
-    while (d && (e = readdir(d))) {
+    bool mine = false; /* found the one we are in: it decides, whatever else runs */
+    while (d && (e = readdir(d)) && !mine) {
         int pid = 0;
-        char tail[8] = "", path[BACKMUX_PATH_MAX], text[16384];
+        char tail[8] = "", path[BACKMUX_PATH_MAX];
         if (sscanf(e->d_name, "mux.%d%7s", &pid, tail) != 1 || pid <= 1) continue;
         if ((kill(pid, 0) != 0 && errno == ESRCH) || backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0) continue;
-        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-        if (fd < 0) continue;
-        ssize_t got = read(fd, text, sizeof(text) - 1);
-        close(fd);
-        if (got < 0) continue;
-        text[got] = '\0';
+        char *text = read_list_file(path);
+        if (!text) continue;
         count++;
-        if ((here && *here && strstr(text, here)) || found < 0) {
-            snprintf(buf, n, "%s", text);
+        mine = here && *here && strstr(text, here);
+        if (mine || found < 0) {
+            free(*out);
+            *out = text;
+            text = NULL;
             found = pid;
-            if (here && *here && strstr(text, here)) count = 1; /* the one we are in decides */
         }
+        free(text);
     }
     if (d) closedir(d);
-    return count == 1 ? found : -1;
+    if (mine || count == 1) return found;
+    free(*out);
+    *out = NULL;
+    return -1;
 }
 
-/* A place as the process at it, on the terminal showing panes: "32C" (zone,
- * window, letter; either case), or "2C" for that window of the zone the
- * view is in. 0 and id/name set; 1 the word is not a place, no terminal
- * says, or nothing is there. */
+/* A label as the process at it, on the terminal showing panes, in the
+ * zone on screen: "2C" (window 2, quad C; either case), or "2" for the
+ * only pane of window 2. 0 and id/name set; 2 "2" names a window with more
+ * than one pane; 1 the word is not a label, no terminal says, or no pane
+ * is there. The list's lines are "32C ID
+ * NAME" (zone, window, quad) and "viewport X Y", the view's top-left quad
+ * (a zone is 6 quads across, three zones to a row). */
 int backmux_place_to_id(const struct backmux_store *user_store, const char *word, char *id, size_t idn, char *name, size_t nn) {
     size_t n = word ? strlen(word) : 0;
-    if (n != 2 && n != 3) return 1;
-    char win = word[n - 2], let = (char)toupper((unsigned char)word[n - 1]);
-    if (win < '1' || win > '9' || let < 'A' || let > 'D' || (n == 3 && (word[0] < '1' || word[0] > '9'))) return 1;
-    char list[16384], want[4];
-    if (read_pane_list(user_store, list, sizeof(list)) < 0) return 1;
-    /* the zone: said, or the one the view's top-left place is in (the list's
-     * "viewport X Y"; a zone is 6 places across, three zones to a row) */
-    int zone = n == 3 ? word[0] - '0' : 1, vx = 0, vy = 0;
+    if (n != 1 && n != 2) return 1;
+    char win = word[0], let = n == 2 ? (char)toupper((unsigned char)word[1]) : 0;
+    if (win < '1' || win > '9' || (n == 2 && (let < 'A' || let > 'D'))) return 1;
+    char *list = NULL;
+    if (read_pane_list(user_store, &list) < 0) return 1;
+    int zone = 1, vx = 0, vy = 0, found = 0;
     const char *view = strstr(list, "viewport ");
-    if (n == 2 && view && sscanf(view, "viewport %d %d", &vx, &vy) == 2 && vx >= 0 && vy >= 0) zone = (vy / 6) * 3 + vx / 6 + 1;
-    if (zone < 1 || zone > 9) return 1;
-    want[0] = (char)('0' + zone), want[1] = win, want[2] = let, want[3] = '\0';
-    for (char *line = strtok(list, "\n"); line; line = strtok(NULL, "\n")) {
+    if (view && sscanf(view, "viewport %d %d", &vx, &vy) == 2 && vx >= 0 && vy >= 0) zone = (vy / 6) * 3 + vx / 6 + 1;
+    for (char *line = zone >= 1 && zone <= 9 ? strtok(list, "\n") : NULL; line; line = strtok(NULL, "\n")) {
         char place[8], pid[ID_STR_LEN + 2], pname[ALIAS_MAX_LEN + 2];
-        if (sscanf(line, "%7s %65s %64s", place, pid, pname) == 3 && !strcmp(place, want)) {
-            snprintf(id, idn, "%s", pid);
-            snprintf(name, nn, "%s", pname);
-            return 0;
-        }
+        if (sscanf(line, "%7s " ID_SCAN " %64s", place, pid, pname) != 3 || strlen(place) != 3) continue;
+        if (place[0] != '0' + zone || place[1] != win || (let && place[2] != let)) continue;
+        snprintf(id, idn, "%s", pid);
+        snprintf(name, nn, "%s", pname);
+        found++;
     }
-    return 1;
+    free(list);
+    return found == 1 ? 0 : found > 1 && !let ? 2 : 1;
 }
 
 /* Ask the terminal showing panes: from inside a pane, that pane's terminal;
@@ -248,11 +286,11 @@ static void list_layouts(const char *dir, const char *default_name) {
         char *line = NULL, when[32] = "Unavailable";
         size_t capacity = 0;
         while (getline(&line, &capacity, f) >= 0) {
-            char place[4], id[ID_STR_LEN];
+            char place[4], id[ID_STR_LEN + 1];
             int offset = 0;
             bool recipe = sscanf(line, "recipe %3s %n", place, &offset) == 1 && offset > 0 && line[offset] == '{';
-            bool reference = !recipe && (sscanf(line, "session %3s %64s", place, id) == 2 ||
-                             sscanf(line, "pane %3s %64s", place, id) == 2) && backmux_valid_id(id);
+            bool reference = !recipe && (sscanf(line, "session %3s " ID_SCAN, place, id) == 2 ||
+                             sscanf(line, "pane %3s " ID_SCAN, place, id) == 2) && backmux_valid_id(id);
             if ((!recipe && !reference) || strlen(place) != 3 ||
                 place[0] < '1' || place[0] > '9' || place[1] < '1' || place[1] > '9' ||
                 !strchr("ABCDabcd", place[2])) continue;

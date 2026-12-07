@@ -217,8 +217,27 @@ struct pane *mux_pane_open(const char *id, const char *name, const char *sock, i
     return NULL;
 }
 
+/* The name of the program a terminal runs in the foreground (a shell's
+ * job, such as nano), when that is not the terminal's own program. */
+static bool foreground_program(pid_t pid, char *out, size_t n) {
+    pid_t fg = 0;
+    char **argv = NULL;
+    int argc = 0;
+    if (backmux_proc_foreground_group(pid, &fg) != 0 || fg <= 0 || fg == pid) return false;
+    if (backmux_proc_argv(fg, &argv, &argc) != 0) return false;
+    bool named = argc > 0 && argv[0] && argv[0][0];
+    if (named) {
+        const char *b = strrchr(argv[0], '/');
+        b = b ? b + 1 : argv[0];
+        snprintf(out, n, "%s", b[0] == '-' ? b + 1 : b); /* a login shell's argv[0] is -bash */
+    }
+    backmux_free_argv_alloc(argv, argc);
+    return named;
+}
+
 /* A pane's process, from its record: the pid its load is read from, and
- * what it runs - the harness (chat talks only to agents) or the program. */
+ * what it runs. The name bar shows the agent (chat talks only to agents),
+ * else the terminal's foreground program, else the program it launched. */
 void mux_pane_identify(struct mux *m, struct pane *p) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
@@ -226,7 +245,10 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     p->pid = r.pid;
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
-    if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
+    char fg[sizeof(p->program)];
+    if (!p->agent[0] && r.pid > 0 && !r.has_exit_code && foreground_program(r.pid, fg, sizeof(fg))) {
+        snprintf(p->program, sizeof(p->program), "%s", fg);
+    } else if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
         const char *b = strrchr(r.recipe.argv[0], '/');
         snprintf(p->program, sizeof(p->program), "%s", b ? b + 1 : r.recipe.argv[0]);
     }
@@ -297,6 +319,19 @@ pid_t mux_spawn_self(const char *cwd, int input, char *const args[], FILE *error
     return pid;
 }
 
+/* tmpfile(), closed on exec. Why: otherwise a process that the run starts,
+ * such as a new terminal's shell, keeps the file open by number after the
+ * run ends. A shell that wrote to that number put text into a later run's
+ * output, and the workspace read "p" as a new terminal's ID. */
+FILE *mux_tmpfile(void) {
+    FILE *f = tmpfile();
+    if (f && fcntl(fileno(f), F_SETFD, FD_CLOEXEC) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    return f;
+}
+
 void mux_read_self_line(FILE *stream, char *line, size_t size) {
     rewind(stream);
     size_t got = fread(line, 1, size - 1, stream);
@@ -308,7 +343,7 @@ int mux_run_self_input(const char *cwd, int input, char *const args[], char *err
     if (err && en) err[0] = '\0';
     if (out && on) out[0] = '\0';
     /* Temporary streams allow the child to write without blocking on a pipe. */
-    FILE *fe = tmpfile(), *fo = out ? tmpfile() : NULL;
+    FILE *fe = mux_tmpfile(), *fo = out ? mux_tmpfile() : NULL;
     pid_t pid = fe && (!out || fo) ? mux_spawn_self(cwd, input, args, fe, fo, false) : -1;
     if (pid < 0) {
         if (fe) fclose(fe);

@@ -42,8 +42,8 @@ backmux() {
   "$BACKMUX_TEST_REAL_BIN" "$@"
 }
 
-extract_full64() {
-  sed -n '/^[0-9a-f]\{64\}$/p' | head -n1
+extract_id() {
+  sed -n '/^[0-9a-f]\{12\}$/p' | head -n1
 }
 
 # Bare foreground: stream the process output, print no id and no startup note.
@@ -54,12 +54,12 @@ printf '%s\n' "$out" | grep -qx 'smoke-err' || fail "foreground stderr missing"
 if printf '%s\n' "$out" | grep -q 'backmux  started'; then
   fail "foreground process printed a startup note"
 fi
-if printf '%s\n' "$out" | grep -Eq '^[0-9a-f]{12}$|^[0-9a-f]{64}$'; then
+if printf '%s\n' "$out" | grep -Eq '^[0-9a-f]{12}$'; then
   fail "foreground process printed an id line"
 fi
 full=$(basename "$(ls "$LOG_DIR/"*.log | head -n1)" .log)
-[ "${#full}" -eq 64 ] || fail "full 64-hex process ID missing from store"
-display=${full:0:12}
+[ "${#full}" -eq 12 ] || fail "12-hex process ID missing from store"
+display=$full
 log="$LOG_DIR/$full.log"
 test -s "$log" || fail "captured output log missing"
 test ! -e "$log.idx" || fail "a log index sidecar was written"
@@ -67,10 +67,10 @@ backmux logs --plain "$display" | tr -d '\r' | grep -qx 'smoke-out' || fail "log
 backmux logs -p "$display" | tr -d '\r' | grep -qx 'smoke-out' || fail "logs -p did not print raw log"
 
 # Named detached process, then redial by name reuses the same process ID and log.
-named=$(backmux -d --name named-smoke -- /bin/sh -c 'echo named; sleep 0.1' 2>&1 | extract_full64 | cut -c1-12)
+named=$(backmux -d --name named-smoke -- /bin/sh -c 'echo named; sleep 0.1' 2>&1 | extract_id | cut -c1-12)
 [ "${#named}" -eq 12 ] || fail "named process ID missing"
 sleep 0.3
-redial_id=$(backmux -d named-smoke 2>&1 | extract_full64 | cut -c1-12) || fail "redial by process name failed"
+redial_id=$(backmux -d named-smoke 2>&1 | extract_id | cut -c1-12) || fail "redial by process name failed"
 [ "$redial_id" = "$named" ] || fail "redial did not reuse existing process ID"
 sleep 0.3
 [ "$(backmux logs --plain named-smoke | grep -c '^named$')" -eq 2 ] ||
@@ -91,7 +91,7 @@ fi
 grep -q 'does not mount or remap volumes' "$TEST_ROOT"/vol.err ||
   fail "volume rejection message missing"
 
-server=$(backmux -d --name port-smoke -- python3 -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(); time.sleep(5)' 2>&1 | extract_full64 | cut -c1-12)
+server=$(backmux -d --name port-smoke -- python3 -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(); time.sleep(5)' 2>&1 | extract_id | cut -c1-12)
 [ "${#server}" -eq 12 ] || fail "server id missing"
 for _ in $(seq 1 30); do
   psout=$(backmux ps 2>/dev/null || true)
@@ -112,8 +112,8 @@ backmux end port-smoke >/dev/null 2>&1 || true
 backmux attach -h 2>&1 | grep -q 'usage: backmux attach <target>' || fail "attach help missing"
 
 rmout=$(backmux -d --rm -- /bin/sh -c 'echo rm; sleep 0.1' 2>&1)
-rmfull=$(printf '%s\n' "$rmout" | extract_full64)
-[ "${#rmfull}" -eq 64 ] || fail "--rm full id missing"
+rmfull=$(printf '%s\n' "$rmout" | extract_id)
+[ "${#rmfull}" -eq 12 ] || fail "--rm id missing"
 for _ in $(seq 1 50); do
   [ ! -e "$REC_DIR/$rmfull.json" ] && [ ! -e "$LOG_DIR/$rmfull.log" ] && break
   sleep 0.1

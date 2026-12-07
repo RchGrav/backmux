@@ -611,7 +611,7 @@ static int attach_once(const char *sock_path) {
                     term->owned;
     if (mux_keys) {
         /* Commands that transfer a plain attachment to the workspace. */
-        static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', ',', 'r', '[', 'x'};
+        static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', ',', 'r', '[', 'x', '|', '-', '/', '0'};
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
     }
     enum backmux_client_end end = BACKMUX_CLIENT_OUTPUT_ENDED;

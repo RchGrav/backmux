@@ -111,7 +111,9 @@ in the window.
 Esc hides chat. Why: chat must work from the keyboard alone, and Esc is the
 key every window closes with. The prefix command remains available while
 editing a draft. Hiding the window retains the draft while that compositor
-is active. Opening another floating window hides chat.
+is active. Opening the pane list or the Record Manager hides chat. The map
+panels open beside it, and the floating window pressed last is drawn on
+top.
 
 Assist asks the agent for help with the app on screen - the pane last in
 focus that is not an agent. Ticked (for one send), the message is your text,

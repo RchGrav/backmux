@@ -97,10 +97,11 @@ A target matching several records is reported as ambiguous (exit 6).
 Names, ID prefixes, command abbreviations, and bare program names have
 distinct resolution rules; see `backmux help targets`.
 
-IDs are 64 hex: the SHA-256 of the executable, cwd, start time in
-nanoseconds, launcher pid, argv, and a collision counter, reserved with an
-exclusive `.<id>.reserve` file. An id is unique within its store and
-against the global public index. Tables show the first 12 hex digits. Names
+IDs are 12 hex: the first 12 hex digits of the SHA-256 of the executable,
+cwd, start time in nanoseconds, launcher pid, argv, and a collision counter,
+starting with a letter, reserved with an exclusive `.<id>.reserve` file. An
+id is unique within its store and against the global public index. Tables
+show the whole id. Names
 are generated `adjective_noun`, unique per store because a name is a target
 and resolve to one process. Users can rename a process without changing its retention.
 

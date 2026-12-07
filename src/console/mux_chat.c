@@ -213,7 +213,8 @@ void mux_chat_key_pressed(struct mux *m) {
         mux_write_small(path, text, (size_t)k);
     }
     replay_log(m);
-    m->fl = FL_NONE; /* one floating window at a time */
+    m->fl = FL_NONE; /* the pane list and the Record Manager are up alone */
+    m->pn.keys = PANEL_NONE, m->pn.chat_top = true; /* chat comes up over the map panels */
     struct pane *f = m->active;
     /* on the agent in focus, if it is one; chat talks only to agents */
     if (!chat_visible(m->chat) && f && f->id[0] && f->agent[0]) chat_open_on(m->chat, f->id, f->name);
@@ -234,14 +235,17 @@ void mux_advertise(struct mux *m) {
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", m->store->base) != 0 || backmux_mkdir_p_mode(dir, 0700) != 0 ||
         backmux_checked_snprintf(path, sizeof(path), "%s/mux.%d", dir, (int)getpid()) != 0)
         return;
-    char buf[MUX_MAX_PANES * (ID_STR_LEN + 2 * ALIAS_MAX_LEN + 24) + 64];
-    size_t k = (size_t)snprintf(buf, sizeof(buf), "view %d\nviewport %d %d\n", mux_view_window(m), m->vx, m->vy);
+    /* a line for each pane where it lives and one where it is shown */
+    size_t size = (size_t)mux_pane_total(m) * 2 * (ID_STR_LEN + 2 * ALIAS_MAX_LEN + 24) + 64;
+    char *buf = malloc(size);
+    if (!buf) return;
+    size_t k = (size_t)snprintf(buf, size, "view %d\nviewport %d %d\n", mux_view_window(m), m->vx, m->vy);
     for (int r = 0; r < MUX_SLOTS; r++) { /* in the reading order of addresses */
         int i = mux_rank_slot(r);
-        if (m->base[i] && k < sizeof(buf)) {
+        if (m->base[i] && k < size) {
             char at[4];
-            mux_position_label(m, m->base[i], at);
-            k += (size_t)snprintf(buf + k, sizeof(buf) - k, "%s %s %s\n", at, m->base[i]->id[0] ? m->base[i]->id : "-",
+            mux_place_address(i, at);
+            k += (size_t)snprintf(buf + k, size - k, "%s %s %s\n", at, m->base[i]->id[0] ? m->base[i]->id : "-",
                                   m->base[i]->name);
         }
     }
@@ -249,11 +253,12 @@ void mux_advertise(struct mux *m) {
      * pack move panes on screen, never in the base) */
     for (int r = 0; r < MUX_SLOTS; r++) {
         int i = mux_rank_slot(r);
-        if (m->shown[i] && k < sizeof(buf)) {
+        if (m->shown[i] && k < size) {
             char at[4];
             mux_place_address(i, at);
-            k += (size_t)snprintf(buf + k, sizeof(buf) - k, "shown %s %s\n", at, m->shown[i]->name);
+            k += (size_t)snprintf(buf + k, size - k, "shown %s %s\n", at, m->shown[i]->name);
         }
     }
-    mux_write_small(path, buf, k < sizeof(buf) ? k : sizeof(buf) - 1);
+    mux_write_small(path, buf, k < size ? k : size - 1);
+    free(buf);
 }

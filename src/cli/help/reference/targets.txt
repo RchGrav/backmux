@@ -1,24 +1,25 @@
-backmux help targets - places, process names, IDs, and prefixes
+backmux help targets - labels, process names, IDs, and prefixes
 
   <target>          resolve in the current invocation context
   user:<target>     restrict lookup to the invoking user's store
   system:<target>   restrict lookup to the root-managed store
 
-target = place, Backmux ID, ID prefix, process name, or unique
+target = label, Backmux ID, ID prefix, process name, or unique
          name prefix
 
-A place is where a pane's home is on the terminal showing panes, as its
-name bar shows it: zone, window and letter (32C), either case. Without the
-zone (2C) it is that window of the zone on screen. It names the process
-there, for every command (backmux msg 2c "...", backmux peek 11B).
-It is read from the terminal you run it in, or the only one showing panes;
-a place that is also a process name or the start of an ID is refused (exit
-6) rather than guessed. With no terminal showing panes, the word is an
-ordinary target.
+A label is where a pane's home is on the terminal showing panes, as its
+name bar shows it, in the zone on screen: the window and the quad (2C),
+either case, or the window alone (2) for a pane alone in its window. It
+names the process there, for every command (backmux msg 2c "...", backmux
+peek 2). The window alone for a window with more than one pane is refused,
+and the error names the labels to use. A label is read from the terminal
+you run the command in, or the only one showing panes; a label that is
+also a process name is refused (exit 6) rather than guessed. With no
+terminal showing panes, the word is an ordinary target.
 
-The Backmux ID is a 64-character hexadecimal identifier, distinct
+The Backmux ID is a 12-character hexadecimal identifier, distinct
 from the operating-system PID, starting with a letter (so a word starting
-with a digit is never an ID). Full IDs address a record directly.
+with a digit is never an ID). An ID addresses a record directly.
 An exact process name takes precedence over an ID prefix. If neither
 matches, a unique name prefix can select a process.
 

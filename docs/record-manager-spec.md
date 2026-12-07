@@ -19,35 +19,50 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 ## 2. The grid
 
 ```
-╭ Record Manager ───────────────────────────────────────────────────────────────╮
-│ Filter: _                                                                     │
-│     Name           State      Launch Recipe  Logs  Recordings  Keep Running   │
-│   ■ tawny_sapper   Pane 11A        [X]        [ ]     [ ]          [ ]        │
-│ ▸ ■ codex          Running         [X]        [ ]    ‹[X]›         [ ]        │
-│   □ square_surge   Ended           [ ]        [X]     [ ]           —         │
-│   □ ready_fjord    No record        —         [X]     [X]           —         │
-│   □ web            Running         [ ]        [ ]     [ ]          [X]        │
-│   □ test           Layout           —          —       —            —         │
-│                                                                               │
-│ 2 tagged · next purge frees 116K                                              │
-├───────────────────────────────────────────────────────────────────────────────┤
-│ Enter Open  ←→ Column  Space Toggle  Shift-↑↓ Tag  Ctrl-A All  e Edit  Esc    │
-╰───────────────────────────────────────────────────────────────────────────────╯
+╭ Record Manager ─────────────────────────────────────────────────────────────────────────────────╮
+│ Filter: _                                                                                       │
+│     Name           Command           State      Launch Recipe  Logs  Recordings  Keep Running   │
+│   ■ tawny_sapper   bash              Pane 1A         [X]        [ ]     [ ]          [ ]        │
+│ ▸ ■ codex          codex             Running         [X]        [ ]    ‹[X]›         [ ]        │
+│   □ square_surge   npm test          Ended           [ ]        [X]     [ ]           —         │
+│   □ ready_fjord                      No record        —         [X]     [X]           —         │
+│   □ web            node server.js    Running         [ ]        [ ]     [ ]          [X]        │
+│   □ test                             Layout           —          —       —            —         │
+│                                                                                                 │
+│ 2 tagged · next purge frees 116K                                                                │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Enter Open  ←→ Column  Space Toggle  Shift-↑↓ Tag  Ctrl-A All  e Edit  Esc                      │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 1. There is one row for each process record, one for each log or recording
    that has no process record, and one for each named layout.
-2. **State** is one of: `Pane 11A` (shown in this workspace), `Running`,
+2. **Command** is what the row's process runs now, read again about once a
+   second:
+   - a running terminal: the foreground workload when a hosting shell runs
+     one, else the terminal's program (an idle shell shows as itself, for
+     example `bash`);
+   - a running process without a terminal: its own arguments;
+   - an ended process: its launch command, dimmed, which is also shown when
+     the running process cannot be read;
+   - a log or recording with no process record, or a layout: blank.
+
+   The program's folder is left out and a long command is cut with `…`.
+   The selected row's full launch command stays on the line under the grid.
+   Command is display only: Left and Right do not stop on it.
+   **(filled in)**
+3. **State** is one of: `Pane 1A` (shown in this workspace, by its label;
+   `Zone 3` for a pane in another zone), `Running`,
    `Ended`, `Lost`, `No record` (only a log or recording is left), or
    `Layout`.
-3. A cell shows `[X]` (kept), `[ ]` (not kept), or `—` (the item does not
+4. A cell shows `[X]` (kept), `[ ]` (not kept), or `—` (the item does not
    exist).
-4. Rows are sorted running first, then by last run, newest first.
+5. Rows are sorted running first, then by last run, newest first.
    **(filled in)**
-5. Typing letters filters the rows by name. Backspace edits the filter. Esc
+6. Typing letters filters the rows by name. Backspace edits the filter. Esc
    clears the filter, and a second Esc closes the Record Manager.
    **(filled in)**
-6. Each cell column shows its item's size on the selected row in the status
+7. Each cell column shows its item's size on the selected row in the status
    line, and the status line shows what the next `purge` would free.
    **(filled in)**
 
@@ -104,14 +119,23 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 ## 6. Launching
 
 1. Enter on a row:
-   - `Pane 11A`: selects that pane and closes the Record Manager.
-     **(filled in)**
-   - `Running`: attaches the process as a pane.
-   - `Ended` or `Lost` with a launch recipe: launches it as a pane.
+   - `Pane 1A` or `Zone 3`, on the active pane: selects it and closes the
+     Record Manager. On another pane: moves that pane to the active pane's
+     place (the hint reads "Move here"). What happens to the pane that
+     was there is in [map-spec.md](map-spec.md), section 8. With no pane
+     on screen, that pane moves into the window on screen instead
+     (section 8, item 4).
+   - `Running`: attaches the process in the active pane's place, or in the
+     window on screen when no pane is on screen.
+   - `Ended` or `Lost` with a launch recipe: launches it, as a pane in the
+     active pane's place (or the window on screen) when it has a
+     terminal.
    - `No record`: plays the latest recorded run.
    - `Layout`: loads the layout.
 2. Enter with rows tagged opens or launches every tagged row, as rule 1
-   does for one. **(filled in)**
+   does for one. **(filled in)** Only the first pane takes the active
+   pane's place; the rest go where a new terminal goes, so none detaches
+   another.
 3. **Working folder.** A launch starts in the active pane's current folder,
    read at the moment of launch from the pane process's `/proc/<pid>/cwd`.
    The workflow: `cd` in a shell, open the Record Manager, launch.
@@ -164,8 +188,11 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 2. Labels use the glossary. "Processes and layouts" replaces "Sessions and
    layouts"; "Save" replaces "Save session"; "session" means only an
    operating-system session.
-3. At narrow widths, columns are dropped in this order: Keep Running, then
-   the State text shortens to one letter. **(filled in)**
+3. As the width narrows, the grid changes in this order: the cell headings
+   shorten (`Recipe`, `Log`, `Rec`, `Keep`), the Command column is dropped,
+   the State text shortens to one letter, and the Keep Running column is
+   dropped. Name is as wide as the longest name while Command keeps 12
+   columns; Command takes the rest. **(filled in)**
 
 ## 10. Not in this spec
 

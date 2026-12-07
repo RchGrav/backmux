@@ -60,7 +60,7 @@ static void compute_run_hash(const struct run_hash_material *m, unsigned long co
     snprintf(buf, sizeof(buf), "%lu", counter);
     hash_field(&ctx, "counter", buf);
     backmux_sha256_final(&ctx, digest);
-    backmux_hex_encode(digest, sizeof(digest), out, ID_STR_LEN);
+    backmux_hex_encode(digest, ID_HEX_LEN / 2, out, ID_STR_LEN); /* the first ID_HEX_LEN hex digits */
 }
 
 static int reserve_hashed_id(const struct backmux_store *store,

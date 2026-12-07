@@ -16,6 +16,7 @@ headless screen, with line feeds translated for display.
 | `src/screen/screen.c` | The terminal wrapper: feed, resize, snapshot, mode-aware key/paste/mouse encoding, plain text, repaint. Depends on core only. |
 | `src/screen/snapshot_format.c` | The HSNAP3 snapshot format. |
 | `src/screen/marks.c` | The process's table of combining characters, which cells name by an ID. |
+| `src/screen/lines.c` | Box-drawing lines on a grid of cells: each cell keeps a light or heavy weight per arm and is drawn as the one piece with those arms, so crossing lines join. The workspace's map panels use it. |
 | `src/screen/render.c` | Snapshot to PNG: 8x16 cells (GNU Unifont subset, Noto Emoji subset for wide emoji, procedural box drawing/blocks/Braille), ruler, cursor ring, mouse reticle, footer, and a small fixed-Huffman deflate encoder. |
 | `src/console/broker.c` | Owns the PTY; one attach client plus up to 64 control clients (more are answered `error busy`, which is safe to retry because nothing was done; clients retry with backoff for up to 10 s); waits, queued messages, the final screen. |
 | `src/console/mux.c`, `compose.c`, `chat.c` | The attach-client pane compositor, interactive help, and chat window ([shell.md](shell.md)). |

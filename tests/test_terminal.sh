@@ -147,7 +147,7 @@ test_layout_retains_and_matches_terminal_configurations() {
   original=$(cd "$a" && "$BACKMUX_TEST_BIN" detach --name original -- bash --norc) || return 1
   "$BACKMUX_TEST_BIN" wait original --match '$' --timeout 5000 >/dev/null || return 1
   start_term term anchor 120 30 || return 1
-  pick_pane term mark-linked && pick_pane term --norc || return 1
+  add_pane term mark-linked Enter && add_pane term --norc Enter || return 1
   arrange_panes term original 1B linked 1C || return 1
   "$BACKMUX_TEST_BIN" layout save kept >/dev/null || return 1
   grep -qx "session 11C $linked linked" "$layout" || return 1
@@ -374,7 +374,7 @@ EOF
     "$BACKMUX_TEST_BIN" -dt --size 70 16 --name clip-ws -- \
     env BACKMUX_TEST_CLIPBOARD=1 DISPLAY=:99 WAYLAND_DISPLAY="" PATH="$bin:/usr/bin:/bin" \
     "$BACKMUX_TEST_REAL_BIN" attach oauth-pane >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k "|" || return 1
   for i in $(seq 1 50); do [ "$(mux_slots | wc -w)" -ge 2 ] && break; sleep 0.1; done
   for i in $(seq 1 30); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek clip-ws --json && break; sleep 0.1; done
   read -r col row < <(screen_pos clip-ws 'oauth-pane') && "$BACKMUX_TEST_BIN" send clip-ws --mouse "click,$col,$((row + 2))" || return 1
@@ -418,8 +418,8 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" detach --name zm2 -- sh -c 'printf "\033[?1hZM2-UP\n"; exec cat' mark-zm2 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name zm3 -- sh -c 'echo ZM3-UP; exec cat' mark-zm3 >/dev/null || return 1
   start_term zmterm zm1 120 24 || return 1
-  pick_pane zmterm mark-zm2 || return 1
-  pick_pane zmterm mark-zm3 || return 1
+  add_pane zmterm mark-zm2 Enter || return 1
+  add_pane zmterm mark-zm3 Enter || return 1
   "$BACKMUX_TEST_BIN" swap zm1 1A >/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap zm2 1B >/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap zm3 2A >/dev/null || return 1

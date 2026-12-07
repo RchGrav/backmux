@@ -459,7 +459,7 @@ setup_suite_actors
 require_tools
 
 extract_id() {
-  sed -n -e '/^[0-9a-f]\{12\}$/p' -e '/^[0-9a-f]\{64\}$/p' -e 's/^backmux: id=\([0-9a-f][0-9a-f]*\).*/\1/p' | head -n1 | cut -c1-12
+  sed -n -e '/^[0-9a-f]\{12\}$/p' -e 's/^backmux: id=\([0-9a-f][0-9a-f]*\).*/\1/p' | head -n1 | cut -c1-12
 }
 
 find_prefixed_artifact() {
@@ -598,8 +598,8 @@ path_absent_soon() {
 test_lifecycle() {
   local out id lines
   out=$("$BACKMUX_TEST_BIN" -d sleep 300 2>&1) || return 1
-  # Detached bare form prints exactly the 64-hex process id, nothing else.
-  printf '%s\n' "$out" | grep -Eqx '[0-9a-f]{64}' || { printf '%s\n' "$out" >&2; return 1; }
+  # Detached bare form prints exactly the 12-hex process id, nothing else.
+  printf '%s\n' "$out" | grep -Eqx '[0-9a-f]{12}' || { printf '%s\n' "$out" >&2; return 1; }
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || return 1
   printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{12}$' || return 1
@@ -687,13 +687,13 @@ test_exec_replacement_remains_controllable() {
 
 test_corrupt_record_handling() {
   ensure_user_fixture_store || return 1
-  printf 'garbage\n' > "$HOME/.local/state/backmux/badbad00cafe0000000000000000000000000000000000000000000000000000.json" || return 1
+  printf 'garbage\n' > "$HOME/.local/state/backmux/badbad00cafe.json" || return 1
   "$BACKMUX_TEST_BIN" list all >"$TEST_ROOT/list.out" 2>"$TEST_ROOT/list.err" || return 1
   ! grep -q '^badbad00cafe' "$TEST_ROOT/list.out"
   ! grep -Eq '^0[[:space:]]' "$TEST_ROOT/list.out"
-  grep -q 'warning: skipping corrupt record badbad00cafe0000000000000000000000000000000000000000000000000000.json' "$TEST_ROOT/list.err"
+  grep -q 'warning: skipping corrupt record badbad00cafe.json' "$TEST_ROOT/list.err"
   "$BACKMUX_TEST_BIN" prune >/dev/null || return 1
-  [ ! -e "$HOME/.local/state/backmux/badbad00cafe0000000000000000000000000000000000000000000000000000.json" ]
+  [ ! -e "$HOME/.local/state/backmux/badbad00cafe.json" ]
 }
 
 test_deep_json_record_rejected_not_crashed() {
@@ -704,21 +704,21 @@ test_deep_json_record_rejected_not_crashed() {
   json="${json}0"
   for i in $(seq 1 80); do json="${json}]"; done
   json="${json},\"version\":1,\"id\":\"abc12445cafe\",\"pid\":12345,\"pgid\":12345,\"sid\":12345,\"start_unix_ns\":0,\"argv\":[\"x\"],\"cmdline_display\":\"x\",\"uid\":0,\"gid\":0,\"proc_starttime_ticks\":0,\"exe_dev\":0,\"exe_ino\":0}"
-  printf '%s\n' "$json" > "$HOME/.local/state/backmux/abc12445cafe0000000000000000000000000000000000000000000000000000.json" || return 1
+  printf '%s\n' "$json" > "$HOME/.local/state/backmux/abc12445cafe.json" || return 1
   "$BACKMUX_TEST_BIN" list all >"$TEST_ROOT/list.out" 2>"$TEST_ROOT/list.err" || return 1
   ! grep -q '^abc12445cafe' "$TEST_ROOT/list.out" || return 1
-  grep -q 'warning: skipping corrupt record abc12445cafe0000000000000000000000000000000000000000000000000000.json' "$TEST_ROOT/list.err"
+  grep -q 'warning: skipping corrupt record abc12445cafe.json' "$TEST_ROOT/list.err"
 }
 
 test_symlinked_record_rejected() {
   ensure_user_fixture_store || return 1
   cat > "$TEST_ROOT/record-target.json" <<'JSON'
-{"version":1,"id":"abc12545cafe0000000000000000000000000000000000000000000000000000","pid":12345,"pgid":12345,"sid":12345,"start_unix_ns":0,"argv":["x"],"cmdline_display":"x","uid":0,"gid":0,"proc_starttime_ticks":0,"exe_dev":0,"exe_ino":0}
+{"version":1,"id":"abc12545cafe","pid":12345,"pgid":12345,"sid":12345,"start_unix_ns":0,"argv":["x"],"cmdline_display":"x","uid":0,"gid":0,"proc_starttime_ticks":0,"exe_dev":0,"exe_ino":0}
 JSON
-  ln -s "$TEST_ROOT/record-target.json" "$HOME/.local/state/backmux/abc12545cafe0000000000000000000000000000000000000000000000000000.json" || return 1
+  ln -s "$TEST_ROOT/record-target.json" "$HOME/.local/state/backmux/abc12545cafe.json" || return 1
   "$BACKMUX_TEST_BIN" list all >"$TEST_ROOT/list.out" 2>"$TEST_ROOT/list.err" || return 1
   ! grep -q '^abc12545cafe' "$TEST_ROOT/list.out" || return 1
-  grep -q 'warning: skipping corrupt record abc12545cafe0000000000000000000000000000000000000000000000000000.json' "$TEST_ROOT/list.err"
+  grep -q 'warning: skipping corrupt record abc12545cafe.json' "$TEST_ROOT/list.err"
 }
 
 test_symlinked_log_rejected() {
@@ -743,8 +743,8 @@ test_symlinked_log_rejected() {
 
 test_invalid_pgid_record() {
   ensure_user_fixture_store || return 1
-  cat > "$HOME/.local/state/backmux/abc12345cafe0000000000000000000000000000000000000000000000000000.json" <<'JSON'
-{"version":1,"id":"abc12345cafe0000000000000000000000000000000000000000000000000000","pid":12345,"pgid":0,"sid":12345,"start_unix_ns":0,"argv":["x"],"cmdline_display":"x","uid":0,"gid":0,"proc_starttime_ticks":0,"exe_dev":0,"exe_ino":0}
+  cat > "$HOME/.local/state/backmux/abc12345cafe.json" <<'JSON'
+{"version":1,"id":"abc12345cafe","pid":12345,"pgid":0,"sid":12345,"start_unix_ns":0,"argv":["x"],"cmdline_display":"x","uid":0,"gid":0,"proc_starttime_ticks":0,"exe_dev":0,"exe_ino":0}
 JSON
   "$BACKMUX_TEST_BIN" list all >"$TEST_ROOT/list.out" 2>"$TEST_ROOT/list.err" || return 1
   ! grep -q '^abc12345cafe' "$TEST_ROOT/list.out"
@@ -752,10 +752,10 @@ JSON
 
 test_orphan_log_cleanup() {
   ensure_user_fixture_store || return 1
-  : > "$HOME/.local/state/backmux/a1b2c3d4e5f60000000000000000000000000000000000000000000000000000.log" || return 1
-  : > "$HOME/.local/state/backmux/deadbeefcafe0000000000000000000000000000000000000000000000000000.log" || return 1
+  : > "$HOME/.local/state/backmux/a1b2c3d4e5f6.log" || return 1
+  : > "$HOME/.local/state/backmux/deadbeefcafe.log" || return 1
   "$BACKMUX_TEST_BIN" manager unprotect a1b2c3d4e5f6 log && "$BACKMUX_TEST_BIN" prune >/dev/null || return 1
-  [ ! -e "$HOME/.local/state/backmux/a1b2c3d4e5f60000000000000000000000000000000000000000000000000000.log" ] && [ -e "$HOME/.local/state/backmux/deadbeefcafe0000000000000000000000000000000000000000000000000000.log" ]
+  [ ! -e "$HOME/.local/state/backmux/a1b2c3d4e5f6.log" ] && [ -e "$HOME/.local/state/backmux/deadbeefcafe.log" ]
 }
 
 test_id_sanitization() {
@@ -865,7 +865,7 @@ test_argument_edges() {
   "$BACKMUX_TEST_BIN" --help >/dev/null || return 1
   "$BACKMUX_TEST_BIN" help >/dev/null || return 1
   "$BACKMUX_TEST_BIN" help --help >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" help targets | grep -q 'target = place, Backmux ID, ID prefix, process name, or unique' || return 1
+  "$BACKMUX_TEST_BIN" help targets | grep -q 'target = label, Backmux ID, ID prefix, process name, or unique' || return 1
   "$BACKMUX_TEST_BIN" help scripting | grep -q 'Exit codes:' || return 1
   "$BACKMUX_TEST_BIN" end -h | grep -q 'usage: backmux end' || return 1
   out=$("$BACKMUX_TEST_BIN" --version) || return 1
@@ -1706,10 +1706,10 @@ test_redial_honors_recorded_foreground_mode() {
   # Foreground recipe: redial streams the output and prints no id of its own.
   out=$("$BACKMUX_TEST_BIN" fgredial 2>/dev/null) || return 1
   printf '%s\n' "$out" | grep -q 'fg-redial-hit' || { echo "foreground redial did not stream output: [$out]" >&2; return 1; }
-  ! printf '%s\n' "$out" | grep -qE '^[0-9a-f]{64}$' || { echo "foreground redial printed a detached id" >&2; return 1; }
+  ! printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "foreground redial printed a detached id" >&2; return 1; }
   # An explicit -d on the redial overrides the recipe and detaches.
   out=$("$BACKMUX_TEST_BIN" -d fgredial 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{64}$' || { echo "-d override did not detach: [$out]" >&2; return 1; }
+  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "-d override did not detach: [$out]" >&2; return 1; }
 }
 
 test_redial_honors_recorded_detached_mode() {
@@ -1717,9 +1717,9 @@ test_redial_honors_recorded_detached_mode() {
   id=$("$BACKMUX_TEST_BIN" -d --name dredial /bin/sh -c 'echo d-redial; sleep 0.1' 2>&1 | extract_id) || return 1
   [ -n "$id" ] || return 1
   record_ended_soon "$id" || return 1
-  # Detached recipe: bare redial detaches and prints the 64-hex id.
+  # Detached recipe: bare redial detaches and prints the 12-hex id.
   out=$("$BACKMUX_TEST_BIN" dredial 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{64}$' || { echo "detached redial did not print a bare id: [$out]" >&2; return 1; }
+  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "detached redial did not print a bare id: [$out]" >&2; return 1; }
 }
 
 test_redial_honors_recorded_console_mode() {
@@ -1734,7 +1734,7 @@ test_redial_honors_recorded_console_mode() {
   # Console recipe: bare redial replays on a PTY (attaches) rather than detaching.
   out=$(pty_run "$BACKMUX_TEST_BIN itredial" 2>&1) || true
   printf '%s\n' "$out" | grep -q 'it-live-hit' || { printf '%s\n' "$out" >&2; echo "console redial did not replay on a PTY" >&2; return 1; }
-  ! printf '%s\n' "$out" | grep -qE '^[0-9a-f]{64}$' || { echo "console redial detached instead of attaching" >&2; return 1; }
+  ! printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "console redial detached instead of attaching" >&2; return 1; }
   record_ended_soon "$id" || return 1
   sm=$("$BACKMUX_TEST_BIN" inspect itredial 2>/dev/null | sed -n 's/.*"tty": \(true\).*/\1/p' | head -n1)
   [ "$sm" = "true" ] || { echo "console redial rewrote recipe tty=$sm (want true)" >&2; return 1; }
@@ -1925,7 +1925,7 @@ test_raw_start_does_not_steal_trailing_system() {
 }
 
 test_public_root_index_list_is_redacted() {
-  write_public_index_fixture abc12345cafe0000000000000000000000000000000000000000000000000000 running 2026-06-15T18:42:11Z || return 1
+  write_public_index_fixture abc12345cafe running 2026-06-15T18:42:11Z || return 1
   # Public root-index rows appear with -a in redacted form: the USER and COMMAND
   # cells both read the literal "hidden" (exists-but-not-yours-to-see, not "-"),
   # and the STATUS reflects the projected state.
@@ -1936,12 +1936,12 @@ test_public_root_index_list_is_redacted() {
 }
 
 test_public_root_index_list_reads_projected_state() {
-  local id=deadbeefcafe0000000000000000000000000000000000000000000000000000
+  local id=deadbeefcafe
   mkdir -p "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   chmod 755 "$BACKMUX_TEST_SYSTEM_STATE_DIR" "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   cat > "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$id.json" <<'JSON'
 {
-  "id": "deadbeefcafe0000000000000000000000000000000000000000000000000000",
+  "id": "deadbeefcafe",
   "root_managed": true,
   "state_hint": "exited",
   "created_at": "2026-06-15T18:42:10Z",
@@ -2010,11 +2010,11 @@ test_list_name_filter_matches_call_name() {
 # list -a renders the observed ports root projected into a global process's public
 # entry, in the same redacted row (USER and COMMAND both "hidden").
 test_list_all_renders_global_ports_projection() {
-  local id=facefeed12340000000000000000000000000000000000000000000000000000
+  local id=facefeed1234
   mkdir -p "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   chmod 755 "$BACKMUX_TEST_SYSTEM_STATE_DIR" "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   cat > "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$id.json" <<'JSON'
-{"id":"facefeed12340000000000000000000000000000000000000000000000000000","root_managed":true,"name":"global_web","state_hint":"running","created_at":"2026-06-15T18:42:11Z","observed_ports":"127.0.0.1:8080/tcp, [::]:9090/tcp","argv":["secret"],"cmdline_display":"secret command"}
+{"id":"facefeed1234","root_managed":true,"name":"global_web","state_hint":"running","created_at":"2026-06-15T18:42:11Z","observed_ports":"127.0.0.1:8080/tcp, [::]:9090/tcp","argv":["secret"],"cmdline_display":"secret command"}
 JSON
   chmod 0644 "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$id.json" || return 1
   "$BACKMUX_TEST_BIN" list all -a >"$TEST_ROOT/list.out" 2>&1 || return 1
@@ -2027,13 +2027,13 @@ JSON
 # `backmux list -s/--system` (and the equivalent `--system list`) is exactly the
 # redacted global view: no personal processes leak into it.
 test_system_list_is_redacted_global_only() {
-  local out personal_id gid=beadfeed56780000000000000000000000000000000000000000000000000000 form
+  local out personal_id gid=beadfeed5678 form
   out=$("$BACKMUX_TEST_BIN" -d --name my_personal sleep 300 2>&1) || return 1
   personal_id=$(printf '%s\n' "$out" | extract_id); [ -n "$personal_id" ] || return 1
   mkdir -p "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   chmod 755 "$BACKMUX_TEST_SYSTEM_STATE_DIR" "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   cat > "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$gid.json" <<'JSON'
-{"id":"beadfeed56780000000000000000000000000000000000000000000000000000","root_managed":true,"name":"global_only","state_hint":"running","created_at":"2026-06-15T18:42:11Z","argv":["secret"],"cmdline_display":"secret command"}
+{"id":"beadfeed5678","root_managed":true,"name":"global_only","state_hint":"running","created_at":"2026-06-15T18:42:11Z","argv":["secret"],"cmdline_display":"secret command"}
 JSON
   chmod 0644 "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$gid.json" || return 1
   # -s, --system, and the pre-command --system spelling all mean the same view.
@@ -2050,7 +2050,7 @@ JSON
 # ps shows running processes from accessible user and system stores: running processes from both scopes, the
 # global ones redacted, no USER column; -a adds ended; non-Docker flags reject.
 test_ps_is_docker_machine_wide_running_view() {
-  local live_out live_id ended_out ended_id gid=c1cadafeed990000000000000000000000000000000000000000000000000000 rc
+  local live_out live_id ended_out ended_id gid=c1cadafeed99 rc
   live_out=$("$BACKMUX_TEST_BIN" -d --name ps_live sleep 300 2>&1) || return 1
   live_id=$(printf '%s\n' "$live_out" | extract_id); [ -n "$live_id" ] || return 1
   ended_out=$("$BACKMUX_TEST_BIN" -dw --name ps_past /bin/sh -c 'exit 2' 2>&1) || return 1
@@ -2059,7 +2059,7 @@ test_ps_is_docker_machine_wide_running_view() {
   mkdir -p "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   chmod 755 "$BACKMUX_TEST_SYSTEM_STATE_DIR" "$BACKMUX_TEST_SYSTEM_STATE_DIR/public" || return 1
   cat > "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$gid.json" <<'JSON'
-{"id":"c1cadafeed990000000000000000000000000000000000000000000000000000","root_managed":true,"name":"ps_global","state_hint":"running","created_at":"2026-06-15T18:42:11Z","argv":["secret"],"cmdline_display":"secret command"}
+{"id":"c1cadafeed99","root_managed":true,"name":"ps_global","state_hint":"running","created_at":"2026-06-15T18:42:11Z","argv":["secret"],"cmdline_display":"secret command"}
 JSON
   chmod 0644 "$BACKMUX_TEST_SYSTEM_STATE_DIR/public/$gid.json" || return 1
   # ps: Docker's header (no USER column), running personal + global, past hidden.
@@ -2114,8 +2114,8 @@ test_root_list_all_labels_owner_and_walks_homes() {
   # the invoking user (so its USER resolves via /etc/passwd). The record shape
   # mirrors the minimal valid record, with a live-looking pgid so it is a row.
   mkdir -p "$homes/somebody/.local/state/backmux" || return 1
-  cat > "$homes/somebody/.local/state/backmux/aa11bb22cc330000000000000000000000000000000000000000000000000000.json" <<JSON
-{"version":1,"id":"aa11bb22cc330000000000000000000000000000000000000000000000000000","pid":2,"pgid":2,"sid":2,"start_unix_ns":0,"argv":["peer-cmd"],"cmdline_display":"peer-cmd","uid":$uid,"gid":$uid,"proc_starttime_ticks":0,"exe_dev":0,"exe_ino":0,"name":"peer_call"}
+  cat > "$homes/somebody/.local/state/backmux/aa11bb22cc33.json" <<JSON
+{"version":1,"id":"aa11bb22cc33","pid":2,"pgid":2,"sid":2,"start_unix_ns":0,"argv":["peer-cmd"],"cmdline_display":"peer-cmd","uid":$uid,"gid":$uid,"proc_starttime_ticks":0,"exe_dev":0,"exe_ino":0,"name":"peer_call"}
 JSON
   chmod -R 755 "$homes" || return 1
   # A global process in the system store (root's own view).
@@ -2782,7 +2782,7 @@ test_redial_running_call_goes_back_to_it() {
   # (following starts at the log's end, as tail -f does; the log shows runs)
   [ "$("$BACKMUX_TEST_BIN" logs uplog | grep -c log-up)" -eq 1 ] || { echo "it ran twice" >&2; "$BACKMUX_TEST_BIN" logs uplog >&2; return 1; }
   id=$("$BACKMUX_TEST_BIN" -d upcon 2>/dev/null) || { echo "-d of a running process failed" >&2; return 1; }
-  [ "${#id}" -eq 64 ] || { echo "-d printed [$id]" >&2; return 1; }
+  [ "${#id}" -eq 12 ] || { echo "-d printed [$id]" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end upcon >/dev/null 2>&1 || true
 }
 
@@ -3044,7 +3044,7 @@ test_native_record_is_readable_when_hand_authored() {
   # A minimal hand-authored native record (the one schema since 0.7) loads and
   # renders; unknown/legacy keys are ignored, never fatal.
   local id store record logdir logpath idxpath ps_out
-  id=fe4a4b8fbc063e25cd4bcb6798791b1dd03caca62f6a0b4c1304f28940992c52
+  id=fe4a4b8fbc06
   store="$HOME/.local/state/backmux"
   mkdir -p "$store" || return 1
   logdir="$HOME/.local/state/backmux-logs/$id"
@@ -3514,17 +3514,17 @@ test_docker_bare_launch_foreground_follows_output_by_default() {
     return 1
   }
   grep -q '^bare-foreground-ok$' <<<"$out" || { printf '%s\n' "$out" >&2; return 1; }
-  if grep -Eq '^[0-9a-f]{12}$|^[0-9a-f]{64}$' <<<"$out"; then
+  if grep -Eq '^[0-9a-f]{12}$' <<<"$out"; then
     printf '%s\n' "$out" >&2
     return 1
   fi
 
-  # Detached prints exactly the bare 64-hex id and hides the process output.
+  # Detached prints exactly the bare 12-hex id and hides the process output.
   out=$("$BACKMUX_TEST_BIN" -d -- /bin/sh -c 'echo bare-detached-hidden; sleep 0.1' 2>"$TEST_ROOT/docker-bare-detached.err") || {
     cat "$TEST_ROOT/docker-bare-detached.err" >&2
     return 1
   }
-  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{64\}$/p')
+  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
   [ -n "$id" ] || { printf '%s\n' "$out" >&2; return 1; }
   if grep -q '^bare-detached-hidden$' <<<"$out"; then
     printf '%s\n' "$out" >&2
@@ -3541,7 +3541,7 @@ test_docker_run_foreground_follows_output_by_default() {
   }
   grep -q '^docker-foreground-ok$' <<<"$out" || { printf '%s\n' "$out" >&2; return 1; }
   # Docker parity: foreground run prints only the process output, no id line.
-  if grep -Eq '^[0-9a-f]{12}$|^[0-9a-f]{64}$' <<<"$out"; then
+  if grep -Eq '^[0-9a-f]{12}$' <<<"$out"; then
     printf '%s\n' "$out" >&2
     return 1
   fi
@@ -3550,8 +3550,8 @@ test_docker_run_foreground_follows_output_by_default() {
     cat "$TEST_ROOT/docker-detached.err" >&2
     return 1
   }
-  # Docker parity: detach prints the full 64-hex id alone.
-  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{64\}$/p')
+  # Docker parity: detach prints the id alone.
+  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
   [ -n "$id" ] || { printf '%s\n' "$out" >&2; return 1; }
   if grep -q '^docker-detached-hidden$' <<<"$out"; then
     printf '%s\n' "$out" >&2
@@ -3667,7 +3667,7 @@ test_purge_sweep_respects_creation_reserve() {
   local store fid
   store="$HOME/.local/state/backmux"
   ensure_user_fixture_store || return 1
-  fid=$(printf '1234567890abcdef%.0s' 1 2 3 4)
+  fid=fedcba987654
   echo orphan >"$store/$fid.log"
   "$BACKMUX_TEST_BIN" manager unprotect "$fid" log || return 1
   : >"$store/.$fid.reserve"
@@ -4150,9 +4150,9 @@ test_public_index_write_rollback() {
 test_quiet_suppresses_banner_keeps_id() {
   local out id
   out=$("$BACKMUX_TEST_BIN" --quiet -d /bin/sleep 300 2>"$TEST_ROOT/q.err") || return 1
-  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{64\}$/p')
+  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
   [ -n "$id" ] || { echo "no id from --quiet start" >&2; return 1; }
-  [ "$out" = "$id" ] || { echo "--quiet stdout is not the bare 64-hex id: [$out]" >&2; return 1; }
+  [ "$out" = "$id" ] || { echo "--quiet stdout is not the bare 12-hex id: [$out]" >&2; return 1; }
   [ ! -s "$TEST_ROOT/q.err" ] || { echo "--quiet start wrote to stderr:" >&2; cat "$TEST_ROOT/q.err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" --quiet stop "$id" >/dev/null 2>"$TEST_ROOT/q2.err" || return 1
   [ ! -s "$TEST_ROOT/q2.err" ] || { echo "--quiet stop wrote to stderr" >&2; return 1; }
@@ -4534,7 +4534,7 @@ test_msg_claim_cannot_forge_or_crash() {
   "$BACKMUX_TEST_BIN" wait lead --match lead-ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" resize lead 200 24 || return 1
   local store="$HOME/.local/state/backmux" lid lpath
-  printf 'not json' >"$store/$(printf 'f%.0s' $(seq 64)).json"
+  printf 'not json' >"$store/$(printf 'f%.0s' $(seq 12)).json"
   BACKMUX_ID= BACKMUX_NAME=nosuchcall "$BACKMUX_TEST_BIN" msg lead 'past a corrupt record' || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'past a corrupt record' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
   BACKMUX_ID=$'x\nabcdef 1795129200 1 lead_agent' "$BACKMUX_TEST_BIN" msg lead 'forged' || return 1
@@ -4628,7 +4628,7 @@ test_dt_redial_stays_detached() {
   "$BACKMUX_TEST_BIN" wait dtr --exit --timeout 5000 >/dev/null || return 1
   local out
   out=$("$BACKMUX_TEST_BIN" dtr </dev/null 2>/dev/null) || return 1
-  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{64}$' || { echo "-dt redial did not detach: [$out]" >&2; return 1; }
+  printf '%s\n' "$out" | grep -qE '^[0-9a-f]{12}$' || { echo "-dt redial did not detach: [$out]" >&2; return 1; }
 }
 
 # --tail TARGET follows that process's log - no PTY and no redial, so a running
@@ -5849,9 +5849,10 @@ pick_pane() {
   # the list opens on the active pane's entry: start from the top
   "$BACKMUX_TEST_BIN" send "$term" -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
   # Each step waits for the screen to settle: a slow runner stepped past the row between two looks.
+  # The mark is looked for on the selected row's launch line ("...  in DIR"), not the rows' Command.
   for i in $(seq 1 24); do
     "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 2000 >/dev/null 2>&1 || true
-    if "$BACKMUX_TEST_BIN" peek "$term" | grep -qF -- "$mark"; then
+    if "$BACKMUX_TEST_BIN" peek "$term" | MARK="$mark" awk 'index($0, ENVIRON["MARK"]) && index($0, "  in ") { f = 1 } END { exit !f }'; then
       "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
       wait_gone "$term" 'Record Manager' || return 1
       "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
@@ -5862,6 +5863,21 @@ pick_pane() {
   echo "the Record Manager never showed $mark" >&2
   "$BACKMUX_TEST_BIN" peek "$term" >&2
   return 1
+}
+
+# The process with MARK as a new pane, the way a person adds one: a split
+# of the active pane's window (the prefix then KEY: | beside, - above or
+# below, / diagonal; Enter: a new terminal in the first empty window), then
+# the Record Manager attaches the process into it. The split's shell waits
+# at its prompt, so the attach ends it and the process takes its quad.
+add_pane() {
+  local term="$1" mark="$2" key="${3:-|}" before i
+  before=$(mux_slots | wc -w)
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k "$key" || return 1
+  for i in $(seq 1 80); do [ "$(mux_slots | wc -w)" -gt "$before" ] && break; sleep 0.1; done
+  [ "$(mux_slots | wc -w)" -gt "$before" ] || { echo "Ctrl-Space $key opened no terminal" >&2; "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
+  pick_pane "$term" "$mark"
 }
 
 # A backmux shell opens with chat up and the keyboard on the shell: the
@@ -5978,8 +5994,8 @@ test_attach_list_only_living() {
   start_term term host || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' alive  *Running ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as running" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' corpse  *Ended ' "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is not listed as ended" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' alive  *cat  *Running ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as running cat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has " corpse  *sh -c 'exec sleep 300'.*Ended " "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is not listed as ended, with what it ran" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" end alive host term >/dev/null 2>&1 || true
 }
@@ -6002,11 +6018,10 @@ test_detach_says_so_and_split_is_clean() {
   # attach again, split: nothing stale shows through
   "$BACKMUX_TEST_BIN" send dterm "\"$BACKMUX_TEST_REAL_BIN\" attach dinl" -k Enter || return 1
   wait_attached dterm dinl || return 1
-  pick_pane dterm mark-dside || return 1
+  add_pane dterm mark-dside '|' || return 1
   "$BACKMUX_TEST_BIN" wait dterm --match 'DSIDE-UP' --timeout 5000 >/dev/null || return 1
-  arrange_panes dterm dside 1B || return 1
   if "$BACKMUX_TEST_BIN" peek dterm | grep -q 'PERSON-LINE'; then echo "stale text over the panes" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
-  out_has '^─ 11A ─.*┤ dinl ├.*┬─ 11B ─.*┤ dside ├' "$BACKMUX_TEST_BIN" peek dterm || { echo "the name bars are not A dinl, B dside" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
+  out_has '^─ 1A ─.*┤ dinl ├.*┬─ 1B ─.*┤ dside ├' "$BACKMUX_TEST_BIN" peek dterm || { echo "the name bars are not A dinl, B dside (with no [|]: A and B make columns either way)" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
   # a click on the right pane focuses it; the prefix then q detaches that
   # pane (dside) only; dinl is plain attach again, and the next one leaves
   wait_mouse dterm || return 1
@@ -6056,22 +6071,6 @@ test_kill_9_gives_the_terminal_back() {
   "$BACKMUX_TEST_BIN" end app term >/dev/null 2>&1 || true
 }
 
-# V lets diagonal panes grow taller. H lets them grow wider.
-test_bar_direction_button() {
-  local c r
-  "$BACKMUX_TEST_BIN" detach --name v1 -- sh -c 'echo V1-UP; exec cat' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" detach --name v2 -- sh -c 'echo V2-UP; exec cat' mark-v2 >/dev/null || return 1
-  start_term term v1 180 30 || return 1
-  pick_pane term mark-v2 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '│' --timeout 5000 >/dev/null || { echo "under V two diagonal panes are not side by side" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  wait_mouse term || return 1
-  read -r c r < <(screen_pos term ' V ') || { echo "no V on the bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
-  wait_gone term '│' || { echo "H did not put one pane above the other" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' H ' "$BACKMUX_TEST_BIN" peek term || { echo "the button does not read H" >&2; return 1; }
-  check_quadrants_and_recording_size || return 1
-  "$BACKMUX_TEST_BIN" end v1 v2 term >/dev/null 2>&1 || true
-}
 # Place panes by name and select a pane in window 1.
 arrange_panes() {
   local term="$1" last="" n k
@@ -6086,25 +6085,6 @@ arrange_panes() {
   "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
   sleep 0.4
 }
-# The auto layout: each new pane takes the closest place to the active one
-# that is not directly beside a pane, so ten terminals opened in a row make
-# a checkerboard, diagonal to diagonal, all in the zone they started in.
-test_map_zone_fills_before_the_next() {
-  local n s w names
-  "$BACKMUX_TEST_BIN" detach --name z1 -- sh -c 'echo Z1-UP; exec cat' >/dev/null || return 1
-  start_term term z1 120 30 || return 1
-  # nine more terminals, the keys sent at once: each one is opened in turn
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter -k C-Space -k Enter -k C-Space -k Enter -k C-Space -k Enter \
-    -k C-Space -k Enter -k C-Space -k Enter -k C-Space -k Enter -k C-Space -k Enter -k C-Space -k Enter || return 1
-  for n in $(seq 1 150); do [ "$(mux_slots | wc -w)" -ge 10 ] && break; sleep 0.1; done
-  s=$(mux_slots)
-  w=$(printf '%s' "$s" | tr ' ' '\n' | cut -d: -f1 | tr '\n' ' ')
-  [ "$w" = "11A 11D 12A 12D 13A 13D 14D 15A 15D 16A " ] || { echo "ten terminals did not make the checkerboard: $w" >&2; return 1; }
-  names=$(printf '%s' "$s" | tr ' ' '\n' | sed -n 's/^[0-9][0-9][A-D]://p' | tr '\n' ' ')
-  # kill, not end: a shell ignores SIGTERM, and end waits 5 s on each of the ten
-  # shellcheck disable=SC2086
-  "$BACKMUX_TEST_BIN" kill $names term >/dev/null 2>&1 || true
-}
 test_panes_attach_beside_and_hand_back() {
   local p1col p2col
   "$BACKMUX_TEST_BIN" detach --name p1 -- sh -c 'stty -echo; echo P1-UP; exec cat' mark-one >/dev/null || return 1
@@ -6114,12 +6094,11 @@ test_panes_attach_beside_and_hand_back() {
   start_term other p2 || return 1
   start_term term p1 || return 1
   if "$BACKMUX_TEST_BIN" peek term | grep -q '│'; then echo "a lone process was split" >&2; return 1; fi
-  pick_pane term mark-two || return 1
+  # Ctrl-Space | splits p1's window; p2 is attached into the split
+  add_pane term mark-two '|' || return 1
   "$BACKMUX_TEST_BIN" wait other --timeout 8000 >/dev/null 2>&1 || { echo "the other terminal kept p2" >&2; "$BACKMUX_TEST_BIN" peek other >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'P2-UP' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # it came in diagonal to p1 (11D), never directly beside it, and shares the screen
-  [ "$(mux_slots)" = "11A:p1 11D:p2 " ] || { echo "the attached pane is not diagonal to the active one: $(mux_slots)" >&2; return 1; }
-  arrange_panes term p2 1B || return 1
+  [ "$(mux_slots)" = "11A:p1 11B:p2 " ] || { echo "the attached pane did not take the split's quad: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match '│' --timeout 5000 >/dev/null || { echo "no split once p2 was put beside p1" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   p1col=$(screen_pos term P1-UP | cut -d' ' -f1); p2col=$(screen_pos term P2-UP | cut -d' ' -f1)
   [ "$p2col" -gt "$p1col" ] || { echo "the new pane is not on the right ($p2col vs $p1col)" >&2; return 1; }
@@ -6141,7 +6120,7 @@ test_panes_attach_beside_and_hand_back() {
   # detach with panes up: the active pane (p3) lets go, p1 is plain attach
   # again, the next detach ends the attach; everything keeps running
   "$BACKMUX_TEST_BIN" detach --name p3 -- sh -c 'echo P3-UP; exec cat' mark-three >/dev/null || return 1
-  pick_pane term mark-three || return 1
+  add_pane term mark-three '|' || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   wait_gone term '│' || { echo "detaching a pane did not close it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
@@ -6186,10 +6165,10 @@ test_panes_windows_and_swap() {
     "$BACKMUX_TEST_BIN" detach --name "w$i" -- sh -c "echo W$i-UP; exec cat" "mark-w$i" >/dev/null || return 1
   done
   start_term term w1 120 30 || return 1
-  for i in 2 3 4 5; do pick_pane term "mark-w$i" || return 1; done
-  # each attach took the closest place to the active pane that is not directly beside a pane
-  for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:w1 11D:w2 12A:w3 12D:w4 13A:w5 " ] && break; sleep 0.1; done
-  [ "$(mux_slots)" = "11A:w1 11D:w2 12A:w3 12D:w4 13A:w5 " ] || { echo "attaches not in a checkerboard: $(mux_slots)" >&2; return 1; }
+  for i in 2 3 4 5; do add_pane term "mark-w$i" Enter || return 1; done
+  # each new terminal took quad A of the first empty window, and the attach its place
+  for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:w1 12A:w2 13A:w3 14A:w4 15A:w5 " ] && break; sleep 0.1; done
+  [ "$(mux_slots)" = "11A:w1 12A:w2 13A:w3 14A:w4 15A:w5 " ] || { echo "attaches not one to a window: $(mux_slots)" >&2; return 1; }
   arrange_panes term w2 1B w3 1C w4 1D w5 2A || return 1
   [ "$(mux_slots)" = "11A:w1 11B:w2 11C:w3 11D:w4 12A:w5 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
   # back to window 1, where the four sit A B / C D
@@ -6202,20 +6181,19 @@ test_panes_windows_and_swap() {
   [ "$r3" -gt "$r1" ] && [ "$(screen_pos term W3-UP | cut -d' ' -f1)" = "$c1" ] || { echo "C is not under A" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$(screen_pos term W4-UP | cut -d' ' -f1)" = "$c2" ] || { echo "D is not under B" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # swap A and C by their letters
-  "$BACKMUX_TEST_BIN" wait term --regex ' 11A .*┤ w1 ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' 11C .*┤ w3 ├' "$BACKMUX_TEST_BIN" peek term || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1A .*┤ w1 ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' 1C .*┤ w3 ├' "$BACKMUX_TEST_BIN" peek term || return 1
   "$BACKMUX_TEST_BIN" swap 1A,1C 2>/dev/null || return 1
-  : # (two places of the zone on screen; there is no key for swapping)
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:w3 11B:w2 11C:w1 11D:w4 12A:w5 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:w3 11B:w2 11C:w1 11D:w4 12A:w5 " ] || { echo "swap a c: $(mux_slots)" >&2; return 1; }
-  # backmux swap: names, ids or places
+  # backmux swap: names, ids or labels
   "$BACKMUX_TEST_BIN" swap w3,w1 2>/dev/null || return 1
   [ "$(mux_slots)" = "11A:w1 11B:w2 11C:w3 11D:w4 12A:w5 " ] || { echo "swap w3,w1: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" swap w1 2A 2>/dev/null || return 1
-  [ "$(mux_slots)" = "11A:w5 11B:w2 11C:w3 11D:w4 12A:w1 " ] || { echo "swap w1 12A: $(mux_slots)" >&2; return 1; }
+  [ "$(mux_slots)" = "11A:w5 11B:w2 11C:w3 11D:w4 12A:w1 " ] || { echo "swap w1 2A: $(mux_slots)" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" swap A,C 2>"$TEST_ROOT/swap.err" || rc=$?
   [ "$rc" -eq 1 ] && grep -q 'not a pane' "$TEST_ROOT/swap.err" || { echo "swap took a bare letter (rc=$rc)" >&2; cat "$TEST_ROOT/swap.err" >&2; return 1; }
-  # to a free place: B goes to 2B; window 1 keeps A, C, D (ACD: A across the
+  # to a free quad: B goes to 2B; window 1 keeps A, C, D (ACD: A across the
   # top) and window 2 becomes AB; the view stays
   "$BACKMUX_TEST_BIN" swap 1B 2B 2>/dev/null || return 1
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:w5 11C:w3 11D:w4 12A:w1 12B:w2 " ] && break; sleep 0.1; done
@@ -6223,7 +6201,8 @@ test_panes_windows_and_swap() {
   [ "$(mux_view)" = 0 ] || { echo "the view followed the pane sent away" >&2; return 1; }
   # Ctrl-Space 1-9: an empty window says so; a window with panes is shown
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 7 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'window 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # (in full: the window's [|] gives way to it while it shows)
+  "$BACKMUX_TEST_BIN" wait term --regex '^─ 1A ─ window 7 is empty ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 1 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 1 ] || { echo "Ctrl-Space 2 did not show window 2" >&2; return 1; }
@@ -6234,7 +6213,7 @@ test_panes_windows_and_swap() {
   [ "$(mux_view)" = 1 ] || { echo "the view followed the moved pane" >&2; return 1; }
   # pane mode g: the panes by name; Enter on the first goes to its window
   "$BACKMUX_TEST_BIN" send term -k C-Space -k g || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' 11A +w5 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1A +w5 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 0 ] || { echo "jumping by name did not go to window 1" >&2; return 1; }
@@ -6263,12 +6242,12 @@ test_footers_lock_rearrange_and_names() {
     "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "stty -echo; echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1
   done
   start_term term zed 120 30 || return 1
-  pick_pane term mark-yak || return 1
-  pick_pane term mark-xray || return 1
+  add_pane term mark-yak Enter || return 1
+  add_pane term mark-xray Enter || return 1
   arrange_panes term yak 1B xray 1C || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' 11C .*┤ xray ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^─ 11A ─.*┤ zed ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '┬─ 11B ─.*┤ yak ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1C .*┤ xray ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '^─ .[|-]. ─ 1A ─.*┤ zed ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '┬─ 1B ─.*┤ yak ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
   wait_gone term '┤ zed ├' || { echo "i did not hide the name bars" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
@@ -6297,8 +6276,9 @@ test_footers_lock_rearrange_and_names() {
   # the active pane is xray (the last attached, followed through each
   # rearrangement): lock it
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
-  # (its chip says where it is in the base, 1C, wherever the view shows it)
-  "$BACKMUX_TEST_BIN" wait term --regex '^─ 11C ─ LOCKED .*┤ xray ├' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # (its label says where it is in the base, 1C, wherever the view shows it;
+  # with Quadrants on, no [|]: the setting changes nothing there)
+  "$BACKMUX_TEST_BIN" wait term --regex '^─ 1C ─ LOCKED .*┤ xray ├' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   "$BACKMUX_TEST_BIN" send term to-xray --enter || return 1
   "$BACKMUX_TEST_BIN" wait xray --match 'to-xray' --timeout 5000 >/dev/null || { echo "locked, Alt-Right still moved the keys" >&2; "$BACKMUX_TEST_BIN" peek xray >&2; return 1; }
@@ -6317,7 +6297,7 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k n -k Backspace --text m -k Enter || return 1
   for i in $(seq 1 30); do out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list && break; sleep 0.1; done
   out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list || { echo "n did not rename yak to yam" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┬─ 11B ─.*┤ yam ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┬─ 1B ─.*┤ yam ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # a click in the name box types a new name over it; a click elsewhere keeps it
   read -r c r < <(screen_pos term '┤ yam ├') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 3)),$r" || return 1
@@ -6339,7 +6319,7 @@ test_footers_lock_rearrange_and_names() {
   for i in $(seq 1 30); do out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed && break; sleep 0.1; done
   out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed || { echo "; Enter did not save zed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # saved already: ; updates the launch record at once, with no prompt
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' && "$BACKMUX_TEST_BIN" wait term --regex '11A.* updated .*┤ zed ' --timeout 5000 >/dev/null && ! out_has ' Save as ' "$BACKMUX_TEST_BIN" peek term || { echo "; on a saved pane did not update it at once" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' && "$BACKMUX_TEST_BIN" wait term --regex ' 1A.* updated .*┤ zed ' --timeout 5000 >/dev/null && ! out_has ' Save as ' "$BACKMUX_TEST_BIN" peek term || { echo "; on a saved pane did not update it at once" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" end zed yam xray term >/dev/null 2>&1 || true
 }
@@ -6763,7 +6743,7 @@ test_attach_messages_say_what_happened() {
   "$BACKMUX_TEST_BIN" send around "\"$BACKMUX_TEST_REAL_BIN\" attach around; echo RC=\$?" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait around --match 'backmux: cannot attach to around from inside the same managed process' --timeout 8000 || { "$BACKMUX_TEST_BIN" peek around >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait around --regex '^RC=3$' --timeout 8000 || return 1
-  # names, not 64 hex digits
+  # names, not hex IDs
   "$BACKMUX_TEST_BIN" end app 2>"$TEST_ROOT/end.err" || return 1
   grep -qx 'Stopped app\.' "$TEST_ROOT/end.err" || { cat "$TEST_ROOT/end.err" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" attach app 2>"$TEST_ROOT/ended.err" || rc=$?
@@ -6881,7 +6861,7 @@ test_send_mouse_off_is_reported() {
 test_call_identity_environment() {
   # Launched from outside any managed process (the suite itself may run inside one).
   out=$(env -u BACKMUX_NAME -u BACKMUX_ID -u BACKMUX_PARENT "$BACKMUX_TEST_BIN" -dw --name selfaware -- /bin/sh -c 'echo "name=$BACKMUX_NAME id=$BACKMUX_ID parent=${BACKMUX_PARENT:-none}"') || return 1
-  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{64\}$/p')
+  id=$(printf '%s\n' "$out" | sed -n '/^[0-9a-f]\{12\}$/p')
   "$BACKMUX_TEST_BIN" wait selfaware --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" logs selfaware | grep -qx "name=selfaware id=$id parent=none" || { "$BACKMUX_TEST_BIN" logs selfaware >&2; return 1; }
   BACKMUX_NAME=lead "$BACKMUX_TEST_BIN" -dw --name kid -- /bin/sh -c 'echo "parent=$BACKMUX_PARENT name=$BACKMUX_NAME"' >/dev/null || return 1
@@ -6910,6 +6890,12 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
 # shellcheck source=tests/test_layouts.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_layouts.sh"
+# shellcheck source=tests/test_map.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_map.sh"
+# shellcheck source=tests/test_attach.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_attach.sh"
+# shellcheck source=tests/test_end.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_end.sh"
 # shellcheck source=tests/test_help.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_help.sh"
 # shellcheck source=tests/test_terminal.sh
@@ -6932,6 +6918,8 @@ test_attach_repaints_live_screen() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_chat_name.sh"
 # shellcheck source=tests/test_export.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_export.sh"
+# shellcheck source=tests/test_inherit.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_inherit.sh"
 # shellcheck source=tests/test_launch.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_launch.sh"
 # shellcheck source=tests/test_manager_grid.sh
@@ -6979,7 +6967,7 @@ run_test "ps table content-sized columns do not shear" test_ps_table_columns_do_
 run_test "ports lists a process's bound listeners" test_ports_lists_bound_listener
 run_test "stats single-shot prints the documented columns" test_stats_single_shot_shape
 run_test "inspect reports live stdio fd targets" test_inspect_reports_stdio_targets
-run_test "bare foreground streams output; -d detaches with a 64-hex id" test_docker_bare_launch_foreground_follows_output_by_default
+run_test "bare foreground streams output; -d detaches with a 12-hex id" test_docker_bare_launch_foreground_follows_output_by_default
 run_test "Docker run foreground follows output by default" test_docker_run_foreground_follows_output_by_default
 run_test "unsupported Docker-shaped options fail loudly" test_docker_unsupported_options_fail_loudly
 run_test "Docker restart policy restarts failed processes" test_docker_restart_policy_restarts_failures
@@ -7140,7 +7128,7 @@ run_test "peek --image writes a well-formed PNG" test_peek_image_png
 run_test "--size is the terminal the program first sees; redial replays it" test_size_flag_sets_first_size
 run_test "initial size: --size, saved detach-size, invoking terminal, 80x24" test_detach_size_default_and_precedence
 run_test "an invalid size starts nothing and replaces nothing" test_invalid_sizes_start_nothing
-run_test "panes: the Record Manager attaches a process diagonal to the active pane; put beside, keys and clicks; one pane is plain attach again" test_panes_attach_beside_and_hand_back
+run_test "panes: a split, then the Record Manager attaches a process into it; keys and clicks; one pane is plain attach again" test_panes_attach_beside_and_hand_back
 run_test "kill -9 of the client: a guard gives the terminal back" test_kill_9_gives_the_terminal_back
 run_test "the attach list holds only living processes" test_attach_list_only_living
 run_test "detach says so, one pane at a time; a second pane is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
@@ -7148,23 +7136,37 @@ run_test "a launch on a terminal is inline: the screen stays, chat is no eraser"
 run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
 run_test "footers, f, lock and Alt-arrows, w a d rearranging, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
-run_test "the grid: half-window slides, o and O, a new terminal at the next place" test_grid_new_terminals_and_splits
+run_test "the grid: half-window slides, o and O, a new terminal in the first empty window" test_grid_new_terminals_and_splits
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 run_test "layouts: save, load back (nothing ended, ended ones started), the default for backmux shell" test_layouts_save_load_default
-run_test "places name panes for every verb (peek 1B, msg 1b); a place that is also a name is refused" test_places_name_panes_for_every_verb
+run_test "labels name panes for every verb (peek 1B, msg 1b, peek 2); a label that is also a name is refused" test_places_name_panes_for_every_verb
+run_test "an attach takes the active pane's place: a waiting shell ends, a running pane detaches, a pane here trades" test_attach_takes_the_active_pane_place
+run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new terminal goes" test_tagged_rows_open_beside_each_other
+run_test "with no pane on screen (an empty window from the windows panel), an attach goes into the window on screen" test_attach_into_the_window_on_screen
+run_test "ending a pane (Ctrl-Space k, its x): an idle shell ends at once; a busy pane asks, n keeps it, a second click ends it" test_end_a_pane
+run_test "splits: - opens the column neighbour, / the diagonal, | the row neighbour; a taken quad is refused" test_splits_open_beside_and_refuse_a_taken_quad
+run_test "the zone panel (Ctrl-Space 0): a click shows a window, empty or not; a digit goes to that zone, an empty one gets a new terminal; Esc closes it" test_zone_panel_and_an_empty_zone
+run_test "the zone panel's magnifier, for a pane carried from the windows panel: a taken quad does nothing, leaving puts it away, a right click follows, a left click moves" test_zone_panel_magnifier
+run_test "the windows panel: a pane dragged onto a quad moves there; onto the zone map, the magnifier sends it to a quad; the panel stays open" test_windows_panel_drags_a_pane
+run_test "the windows panel: [|] or [-] only on a window it divides; the view is one heavy box" test_windows_panel_marks_only_dividing_windows
+run_test "the map panels: both open at once, a title bar drags a panel, its close control closes it, and it opens where it was put" test_map_panels_float
+run_test "the windows panel with Quadrants on: shows the view, refuses a drop on a quad, sends a pane to another zone" test_windows_panel_in_a_view
+run_test "the keys cross zone borders: Ctrl-Alt-arrows move a pane into the next zone, Alt-arrows go there; the map's edge stops them" test_keys_cross_zones
+run_test "a layout keeps each window's H or V" test_layout_keeps_each_window_setting
 run_test "a new terminal still starts after an install replaced the running binary" test_new_terminal_after_reinstall
 run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
-run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, Ctrl-Space m, addresses" test_map_moves_and_zones
+run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, Ctrl-Space m, labels; the Record Manager moves a pane here" test_map_moves_and_zones
 run_test "bare backmux opens the workspace on a terminal; help inside it and with no terminal" test_bare_backmux_opens_the_workspace
 run_test "the map: a pane moved on purpose is not pulled back when another passes its saved home" test_map_move_leaves_a_pane_moved_on_purpose
-run_test "the map: new panes make a checkerboard out from the active pane, never directly beside one" test_map_zone_fills_before_the_next
-run_test "the bar switches pane growth and quadrants and shows recording size when it fits" test_bar_direction_button
+run_test "the map: a new terminal takes the first empty window, then D of a one-pane window, zoomed for the moment; z zoom stays" test_map_zone_fills_before_the_next
+run_test "a window's [|] or [-] switches its panes between columns and rows; quadrants; recording size" test_bar_direction_button
 run_test "the log viewer: type to filter, Space excludes lines like the selected one, Ctrl-R resets" test_viewer_filters_and_excludes
 run_test "the log viewer: help for its mode; numbers and times come from the index, none shown without one" test_viewer_help_and_index
 run_test "the log viewer: follows a growing log, leaves and returns to the tail, says how the process ended" test_viewer_follows_a_growing_log
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
 run_test "backmux shell: a cleared screen of its own, chat up, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
+run_test "the name bar shows the program a terminal runs in the foreground, and the shell again after it" test_name_bar_shows_the_foreground_program
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch
 run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_key_commands_and_cancel
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
@@ -7186,6 +7188,8 @@ run_test "the playback bar keeps its end while the pane's recording grows" test_
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
 run_test "the chat name renames at once; old names deliver until the workspace ends" test_chat_name_rename
 run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
+run_test "a bash terminal started from a Backmux bash terminal drops the inherited prompt hook" test_shell_drops_an_inherited_prompt_hook
+run_test "a terminal opened with Ctrl-Space Enter inherits none of the workspace's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a line resizes panes for this screen only" test_dragging_a_line_is_not_kept

@@ -45,6 +45,52 @@ static void fill_pick(struct pick *p, const char *id, const struct backmux_run_r
     p->lost = !r->has_exit_code && r->has_boot && now && strcmp(r->boot_id, now) != 0;
 }
 
+/* A command as a person reads it: the program's name without its folder
+ * (or a login shell's leading -), then its arguments. */
+static void command_text(int argc, char **argv, char *out, size_t n) {
+    out[0] = '\0';
+    if (argc <= 0 || !argv || !argv[0]) return;
+    const char *base = strrchr(argv[0], '/');
+    base = base ? base + 1 : argv[0];
+    int k = snprintf(out, n, "%s", base[0] == '-' ? base + 1 : base);
+    if (argc > 1 && k > 0 && (size_t)k + 1 < n) {
+        out[k] = ' ';
+        (void)backmux_format_argv_human(out + k + 1, n - (size_t)k - 1, argc - 1, argv + 1);
+    }
+}
+
+/* What a record's process runs now, read from the live process as backmux
+ * list reads its COMMAND: a hosting shell's foreground workload, else the
+ * terminal's program (an idle shell shows as itself, since the grid has no
+ * SHELL column); a process without a terminal, its own arguments. When
+ * none can be read, or the process has ended, its launch command. */
+static void command_now(const struct backmux_run_record *r, int cat, char *out, size_t n) {
+    out[0] = '\0';
+    struct backmux_term_state t = {0};
+    if (cat == PK_TTY && backmux_observe_terminal(r, &t) == 0) {
+        if (t.hosting_shell && t.workload_argc > 0) command_text(t.workload_argc, t.workload_argv, out, n);
+        else command_text(t.argc, t.argv, out, n);
+    } else if (cat == PK_SCROLL && r->pid > 1) {
+        char **argv = NULL;
+        int argc = 0;
+        if (backmux_proc_argv(r->pid, &argv, &argc) == 0) command_text(argc, argv, out, n);
+        backmux_free_argv_alloc(argv, argc);
+    }
+    backmux_free_term_state(&t);
+    if (!out[0] && r->recipe.argv) command_text(r->recipe.argc, r->recipe.argv, out, n);
+}
+
+int mux_record_look(const struct mux *m, const char *id, char *command, size_t n) {
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX];
+    command[0] = '\0';
+    if (backmux_load_record_by_id(m->store->record_dir, id, &r, path, sizeof(path)) != 0) return -1;
+    int cat = record_cat(&r);
+    command_now(&r, cat, command, n);
+    backmux_free_run_record(&r);
+    return cat;
+}
+
 int mux_record_pick(const struct mux *m, const char *id, struct pick *p) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
@@ -144,35 +190,47 @@ bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, 
     return true;
 }
 
-/* A process as a pane, placed where the view puts the next one, and made
- * the active pane. */
-static bool open_pane_id(struct mux *m, const char *id, const char *fallback_name) {
+/* A process as a pane, made the active pane: at the free place at, or
+ * with at -1 where a new terminal goes. */
+static bool open_pane_id(struct mux *m, const char *id, const char *fallback_name, int at) {
     struct pane *np = mux_open_id(m, id, fallback_name);
     if (!np) return false;
-    if (mux_add_pane(m, np) != 0) {
+    if ((at >= 0 ? mux_add_pane_at(m, np, at) : mux_add_pane(m, np)) != 0) {
         mux_pane_free(np);
-        mux_notice(m, "every window is full");
+        mux_notice(m, at >= 0 ? "that quad is taken" : "this zone is full");
         return false;
     }
     mux_pane_identify(m, np);
     return true;
 }
 
-/* A terminal is attached as a pane. A process without a terminal is opened
- * in a pane of its own: a terminal process that runs backmux attach (a
- * program on pipes: its input too) or backmux logs --view -f (a service),
- * with --rm so it leaves no record once closed. An ended process is started
- * again in the background, and shown as a pane when it has a terminal. */
+/* An opened pane takes the active pane's place, or goes into the window on
+ * screen when no pane is on screen (mux_take.c). */
+static bool take_id(struct mux *m, const char *id, const char *fallback_name) {
+    struct pane *np = mux_open_id(m, id, fallback_name);
+    if (!np) return false;
+    if (mux_take_place(m, np, NULL) != 0) {
+        mux_pane_free(np);
+        return false;
+    }
+    mux_pane_identify(m, np);
+    return true;
+}
+
+/* Attach or launch in the workspace: the process's pane takes the active
+ * pane's place, or with no pane on screen goes into the window on screen
+ * (mux_take.c). A terminal is attached as a pane. A process
+ * without a terminal is opened in a pane of its own: a terminal process
+ * that runs backmux attach (a program on pipes: its input too) or backmux
+ * logs --view -f (a service), with --rm so it leaves no record once
+ * closed. An ended process is started again in the background, and shown
+ * as a pane when it has a terminal. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
-    if (cat == PK_TTY)
+    if (cat == PK_TTY) /* a pane here already: it comes to the active pane's place, or to the window on screen */
         for (int s = 0; s < MUX_SLOTS; s++)
-            if (m->base[s] && !strcmp(m->base[s]->id, p->id)) { /* already a pane here: select it and show it */
-                mux_set_focus(m, m->base[s]);
-                mux_relayout(m);
-                return true;
-            }
-    if (mux_pane_total(m) >= MUX_MAX_PANES && (cat != PK_ENDED || p->tty)) {
-        mux_notice(m, "pane limit reached (%d)", MUX_MAX_PANES);
+            if (m->base[s] && !strcmp(m->base[s]->id, p->id)) return mux_take_place(m, NULL, m->base[s]) == 0;
+    if (mux_pane_total(m) >= MUX_MAX_PANES && (cat != PK_ENDED || p->tty) && mux_take_adds(m)) {
+        mux_notice(m, MUX_PANES_FULL);
         return false;
     }
     char err[200], id[ID_STR_LEN + 8];
@@ -183,9 +241,8 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
             mux_notice(m, "cannot attach %s: %s", p->name, why ? why : "console unavailable");
             return false;
         }
-        if (mux_add_pane(m, np) != 0) {
+        if (mux_take_place(m, np, NULL) != 0) {
             mux_pane_free(np);
-            mux_notice(m, "every window is full");
             return false;
         }
         mux_pane_identify(m, np);
@@ -209,10 +266,10 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
             mux_notice(m, "cannot open %s: %s", p->name, err[0] ? err : "the viewer did not start");
             return false;
         }
-        return open_pane_id(m, id, p->name);
+        return take_id(m, id, p->name);
     }
     if (!mux_start_again(m, p->id, p->name, p->tty, p->pipe)) return false;
-    if (p->tty) return open_pane_id(m, p->id, p->name);
+    if (p->tty) return take_id(m, p->id, p->name);
     mux_notice(m, "started %s", p->name);
     return true;
 }
@@ -227,14 +284,15 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n) {
     if (backmux_proc_cwd(at, cwd, n) != 0 && backmux_proc_cwd(m->active->pid, cwd, n) != 0) cwd[0] = '\0';
 }
 
-/* A new terminal (prefix Enter): the person's shell, started in the
- * background in the active pane's working directory, then attached where
- * the view puts the next pane. Why the active pane's directory: the pane
- * you are in is almost always where the next one is wanted (Zellij does the
+/* A new terminal (prefix Enter, or a split): the person's shell, started
+ * in the background in the active pane's working directory, then attached
+ * at the free place at, or with at -1 where a new terminal goes in the zone
+ * in view (mux_new_place). Why the active pane's directory: the pane you
+ * are in is almost always where the next one is wanted (Zellij does the
  * same; tmux uses the session's). */
-void mux_new_terminal(struct mux *m) {
+void mux_new_terminal(struct mux *m, int at) {
     if (mux_pane_total(m) >= MUX_MAX_PANES) {
-        mux_notice(m, "pane limit reached (%d)", MUX_MAX_PANES);
+        mux_notice(m, MUX_PANES_FULL);
         return;
     }
     const char *shell = getenv("SHELL");
@@ -247,5 +305,5 @@ void mux_new_terminal(struct mux *m) {
         mux_notice(m, "cannot start a terminal: %s", err[0] ? err : "backmux failed");
         return;
     }
-    (void)open_pane_id(m, id, "terminal");
+    (void)open_pane_id(m, id, "terminal", at);
 }

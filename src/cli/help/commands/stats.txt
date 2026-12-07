@@ -11,7 +11,7 @@ The terminal view updates every second. Redirected output gives one sample.
 
   -a, --all        Include inactive processes when listing the store.
   --no-stream      Print one sample.
-  --no-trunc       Print full Backmux IDs.
+  --no-trunc       Accepted; IDs are always whole.
   --format FORMAT Print a template or use json for one object per line.
 
 Format fields are .ID, .Name, .CPUPerc, .MemUsage, and .PIDs.

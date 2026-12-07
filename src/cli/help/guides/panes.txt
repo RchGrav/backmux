@@ -3,7 +3,7 @@ Panes, windows and keys are a person's view of backmux; an agent works
 through commands instead. Its tasks: backmux help.
 The whole page: backmux help --full panes
 [person]
-backmux help panes - panes, windows, places, views and layouts
+backmux help panes - panes, windows, zones, views and layouts
 
 A pane shows one attached terminal process; the process runs on whether
 or not a pane shows it. backmux shell starts with panes: a cleared screen,
@@ -11,42 +11,92 @@ your shell in it, chat open, the bar along the bottom. From any attach,
 Ctrl-Space Enter adds a new terminal and the Record Manager (Ctrl-Space r)
 attaches another process. Every key is in backmux help keys.
 
-THE MAP AND ITS PLACES
-Panes live on one map. A window is four places: A (top left), B (top
-right), C (bottom left) and D (bottom right). Nine windows make a zone, and
-nine zones make the map. A place's address is its zone, window and letter:
-32C. The name bars show it, and it names its process for every command:
-backmux peek 32C (2C means window 2 of the zone on screen).
+THE MAP: ZONES, WINDOWS AND QUADS
+Panes live on one map of nine zones. A zone has nine windows, numbered 1-9
+in reading order, and a window has four quads: A (top left), B (top
+right), C (bottom left) and D (bottom right). The screen shows one zone at
+a time, and no pane reaches into another zone. A pane's label is its
+window, with its quad when the window has more than one pane: 2, or 2C.
+The name bars show it, and it names the process for every command:
+backmux peek 2C.
 
-Each pane has one home place. It also takes the free places to its right
-and below it, so a pane alone fills the screen, two side by side are each
-the full height, and four make quarters. Taller is preferred to wider. The
-screen shows four places at a time and moves by one place, which is half a
-window: Alt-arrows past the screen's edge slide it, smoothly unless
-backmux config set slide off. A pane that reaches in from the next window
-stays in sight, fitted to the room there.
+HOW PANES SHARE A WINDOW Each pane has one home quad, and the panes of a
+window cover all of it. A free quad goes to the pane beside it or the pane
+above or below it; when there are both, the window's setting decides, and
+when there is neither, the pane diagonal from it takes it. Each window has
+its own setting: [|] (V, the default) makes full-height columns, [-] (H)
+full-width rows. It shows on the name bar of the window's first pane on
+screen when a click on it changes how the panes are divided: for most
+windows, when the window has two panes on a diagonal, or three. A click
+switches it. The screen shows four quads at a time and moves one quad, half
+a window: Alt-arrows past the screen's edge slide it, smoothly unless
+backmux config set slide off; at a zone's edge they go on to the window
+across the border. Half way into an empty window, the panes beside it fill
+the screen; a screen with no pane on it says "No panes here".
+
+NEW TERMINALS, SPLITS AND ATTACHING
+Ctrl-Space Enter opens a new terminal (your shell) at quad A of the zone's
+first empty window, where it fills the screen. With no empty window, it
+goes to D of the first window whose one pane is at A, zoomed until you
+move on: the bar's Zoom button is yellow for that zoom and green for the
+zoom Ctrl-Space z turns on. Ctrl-Space | splits beside the active pane,
+Ctrl-Space - above or below it, and Ctrl-Space / to the diagonal quad. An
+attach or launch from the Record Manager takes the active pane's place: a
+shell waiting at its prompt there is ended, a pane already on screen
+trades places with it, and any other pane is detached and keeps running.
+With no pane on screen (an empty window), it goes into that window.
 
 SELECTING AND MOVING PANES
 Alt-arrows select the adjacent pane, in every view and with zoom on.
-Ctrl-Alt-arrows move the active pane one place; a pane in the way trades
-homes with it. With a layout saved or loaded, a pane that was only passed
-over goes back to its place. For terminals that do not send those keys,
-Ctrl-Space then an arrow selects the adjacent pane, and Ctrl-Space m makes
-the arrows move the active pane. Either lasts until Enter, Esc, or another
-key. Ctrl-Space 1-9 shows that window of the zone on screen. Zoom
-(Ctrl-Space z) stays on until you turn it off: selecting another pane
-zooms that pane.
+Ctrl-Alt-arrows move the active pane one quad, into the next zone at a
+zone's edge; a pane in the way trades homes with it. With a layout saved or
+loaded, a pane that was only passed over goes back to its home. For
+terminals that do not send those keys, Ctrl-Space then an arrow selects the
+adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
+Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
+window of the zone on screen, and Ctrl-Space 0 opens the zone panel, where
+1-9 goes to a zone. Zoom (Ctrl-Space z) stays on until you turn it off:
+selecting another pane zooms that pane.
+
+THE MAP PANELS
+The two braille maps on the bar open the windows panel (left) and the zone
+panel (right); a second click closes a panel. Both are floating windows
+with a title bar, as chat is, and both can be open at once, beside chat.
+Drag a title bar to move a panel, and click its x to close it. Clicks
+inside a panel leave it open. A press on a panel draws it on top and gives
+it the keyboard: 1-9 and Esc are then the panel's, and any other key goes
+to the active pane, which takes the keyboard back.
+
+The windows panel shows the zone's windows and quads, with the screen's
+part boxed in heavy lines. A window's [|] or [-] shows on its top border
+where it shows on the name bar. A click on a pane shows its window and
+makes the pane active; a click on an empty window shows it. Drag a pane
+onto a quad to move it there, or a window by its top border onto another
+window to trade them. 1-9 shows a window, and 0 opens the zone panel. With
+a view on, the panel shows the panes as the view arranges them, and a drop
+on a quad is refused.
+
+The zone panel (also Ctrl-Space 0) shows every zone's quads: a pane's home
+light gray, the active pane's green, and the zone on screen boxed in heavy
+lines. A click on a window shows it, empty or not; 1-9 goes to a zone.
+
+THE MAGNIFIER
+Drag a pane, or a window by its top border, from the windows panel into
+the zone panel, or onto the right map, which opens it. The magnifier shows
+the window under the pointer as four quads, A and B over C and D, and
+follows the pointer while the button is held. Let go over it and it stays.
+Left-click a free quad to move the pane there, or right-click to move it
+and follow it; then the magnifier closes. A click on a taken quad does
+nothing, and moving off the magnifier closes it with nothing moved. With a
+view on, a move within the pane's own zone is refused.
 
 THE BASE AND ITS VIEWS
 Where panes really are is the base layout. Attach, swap, move and a pane
-leaving change it. A new or attached pane takes the closest place to
-the active pane that is not directly left, right, above or below a pane
-(diagonal is fine), and you are moved to it. The bar's V means a pane that
-cannot have all four quadrants grows taller; a click makes it H, wider.
-The screen shows the base through a view: by name, spread one to a window,
-or packed four to a window. A view never changes the base; turning it off
-shows the base as it was. Swapping works in any view, moving only in the
-base. Layout changes never stop a process.
+leaving change it. The screen shows the base through a view: by name,
+spread one to a window, or packed four to a window. Each view arranges a
+zone's panes within that zone. A view never changes the base; turning it
+off shows the base as it was. Swapping works in any view; moving and
+splitting only in the base. Layout changes never stop a process.
 
 LAYOUTS
 backmux shell opens with one layout: the screen as you last saved it.
@@ -61,15 +111,16 @@ outside the layout detach and keep running. See backmux help layout.
 
 THE RECORD MANAGER, NAME BARS AND THE BAR
 The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
-process record, log, and recording. Enter attaches a running terminal as a
-pane, or opens a running process without a terminal (a server, a
-pipe-input process) in a viewer pane that leaves no record. r relaunches
-an ended process, and a comma plays a recording. With Info on, each
-pane's name bar shows its place and state, its name (click it to rename),
-and what it runs with its CPU and memory. The bar shows the counters, your
-chat name, Info, the window and zone maps, the windows, view toggles,
-Zoom, Move, Lock, Slide, ?, load and the clock; on a narrow terminal items
-shorten, then the least useful go.
+process record, log, and recording. Enter attaches a running terminal in the
+active pane's place, or opens a running process without a terminal (a
+server, a pipe-input process) in a viewer pane that leaves no record. r
+relaunches an ended process, and a comma plays a recording. With Info on,
+each pane's name bar shows its label and state, its name (click it to
+rename), what it runs with its CPU and memory, and an × that ends the
+process, as Ctrl-Space k does: a busy pane asks "End NAME? y/n" first. The
+bar shows the counters, your chat name, Info, the window and zone maps, the
+windows, view toggles, Zoom, Move, Lock, Slide, ?, load and the clock; on a
+narrow terminal items shorten, then the least useful go.
 
 PROCESS RETENTION, LOCK, AND DETACH
 Ctrl-Space n renames the active process. Ctrl-Space ; saves the active

@@ -405,7 +405,7 @@ the screen tests.
 
 ## Run background jobs and services
 
-A **process** has a durable 64-hex ID, a generated `adjective_noun` name when
+A **process** has a durable 12-hex ID, a generated `adjective_noun` name when
 you do not choose one, and captured logs. A detached process runs independently
 of the shell that started it, on the same host.
 

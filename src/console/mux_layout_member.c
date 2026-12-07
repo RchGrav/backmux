@@ -1,7 +1,7 @@
 #include "mux.h"
 
 struct pane *mux_layout_launch(struct mux *m, const char *recipe, const char **why) {
-    FILE *input = tmpfile();
+    FILE *input = mux_tmpfile();
     if (!input) {
         *why = "could not open the launch recipe";
         return NULL;

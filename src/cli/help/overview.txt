@@ -35,7 +35,7 @@ RETAIN PROCESSES
   backmux delete <target>                 Remove an ended record, even saved
   backmux manager                         Browse process records and recordings
 
-<target> is a process name, its ID, or its place on screen (2C): help targets.
+<target> is a process name, its ID, or its label on screen (2C): help targets.
 
 TERMINAL CONTROLS  (press Ctrl-Space, release it, then the key)
   Ctrl-Space ]                            Detach; the process keeps running
@@ -46,5 +46,5 @@ HELP AND REFERENCE
   backmux help <command>                  One command: usage, options, details
   backmux help all                        Index: commands, guides, agent tasks
   backmux help install                    Install or update Backmux
-  backmux help panes                      Panes, windows, places, layouts, chat
+  backmux help panes                      Panes, windows, zones, layouts, chat
   backmux help aliases                    Docker-style commands and options

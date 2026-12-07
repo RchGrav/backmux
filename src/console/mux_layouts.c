@@ -106,7 +106,15 @@ static bool save_file(struct mux *m, const char *path, const char **why) {
         *why = "could not prepare the layout";
         return false;
     }
-    fprintf(file, "# Backmux layout 2\nview %d %d\n", m->vx, m->vy);
+    fprintf(file, "# Backmux layout 3\nview %d %d\n", m->vx, m->vy);
+    /* the windows set to H (zone * 9 + window); every other window is V */
+    const char *lead = "wide";
+    for (int w = 0; w < MUX_WINDOWS; w++)
+        if (m->wide[w] && mux_window_residents(panes, w)) {
+            fprintf(file, "%s %d", lead, w);
+            lead = "";
+        }
+    if (!*lead) fprintf(file, "\n");
 
     int lock = backmux_store_lock(m->store->record_dir);
     bool written = lock >= 0;
@@ -189,6 +197,7 @@ static bool session_missing(const struct mux *m, const char *id) {
 struct layout_load {
     struct pane *placed[MUX_SLOTS];
     bool typed;
+    bool wide[MUX_WINDOWS];
     int vx, vy, got, relocated, relaunched, attached, detached, fresh, cleared, failed;
     char failures[3600];
 };
@@ -196,20 +205,28 @@ struct layout_load {
 /* Return false for a removed saved session entry so the caller can omit it. */
 static bool load_line(struct mux *m, struct layout_load *load, char *line, bool keep) {
     char place[8], id[ID_STR_LEN + 2], name[ALIAS_MAX_LEN + 2] = "";
-    if (!strcmp(line, "# Backmux layout 2")) { load->typed = true; return true; }
+    if (!strcmp(line, "# Backmux layout 3")) { load->typed = true; return true; }
+    if (!strncmp(line, "wide ", 5)) { /* the windows set to H */
+        for (char *at = line + 5, *end; *at; at = end) {
+            long w = strtol(at, &end, 10);
+            if (end == at) break;
+            if (w >= 0 && w < MUX_WINDOWS) load->wide[w] = true;
+        }
+        return true;
+    }
     /* "lines" held divider positions that Resize mode set; layouts saved
      * then still load, and the line is ignored. */
     if (sscanf(line, "view %d %d", &load->vx, &load->vy) == 2 || !strncmp(line, "lines ", 6)) return true;
     int offset = 0;
     bool inline_recipe = sscanf(line, "recipe %7s %n", place, &offset) == 1 && offset > 0;
     bool legacy = false;
-    if (!inline_recipe && sscanf(line, "session %7s %65s %64s", place, id, name) < 2) {
-        legacy = sscanf(line, "pane %7s %65s %64s", place, id, name) >= 2;
+    if (!inline_recipe && sscanf(line, "session %7s " ID_SCAN " %64s", place, id, name) < 2) {
+        legacy = sscanf(line, "pane %7s " ID_SCAN " %64s", place, id, name) >= 2;
         if (!legacy) return true;
     }
 
     char *recipe = NULL;
-    int slot = strlen(place) == 3 ? mux_parse_position(m, place) : -1;
+    int slot = mux_parse_address(place);
     const char *label = inline_recipe ? place : name[0] ? name : id;
     const char *problem = NULL;
     struct pane *p = NULL;
@@ -227,7 +244,7 @@ static bool load_line(struct mux *m, struct layout_load *load, char *line, bool 
         } else if (!exists) {
             problem = "process record unavailable";
         } else if (load->got >= MUX_MAX_PANES - keep) {
-            problem = "pane limit reached";
+            problem = "more than 96 panes";
         } else {
             for (int i = 0; i < MUX_SLOTS; i++)
                 if (load->placed[i] && !strcmp(load->placed[i]->id, id)) problem = "duplicate session";
@@ -242,7 +259,7 @@ static bool load_line(struct mux *m, struct layout_load *load, char *line, bool 
         }
     }
     if (!problem && (inline_recipe || recipe)) {
-        if (load->got >= MUX_MAX_PANES - keep) problem = "pane limit reached";
+        if (load->got >= MUX_MAX_PANES - keep) problem = "more than 96 panes";
         else p = mux_layout_launch(m, inline_recipe ? line + offset : recipe, &problem);
         if (p) load->fresh++;
     }
@@ -314,8 +331,9 @@ static bool load_file(struct mux *m, const char *path, const char *name, struct 
         if (m->base[i]) m->base[i]->saved = i;
     m->sort = false;
     m->arr = ARR_BASE;
-    m->vx = load.vx >= 0 && load.vx <= MUX_VIEW_MAX ? load.vx : 0;
-    m->vy = load.vy >= 0 && load.vy <= MUX_VIEW_MAX ? load.vy : 0;
+    memcpy(m->wide, load.wide, sizeof(m->wide));
+    m->vx = load.vx, m->vy = load.vy;
+    mux_view_clamp(&m->vx, &m->vy); /* inside one zone */
     if (keep && !keep_placed) (void)mux_base_add(m, keep); /* the shell joins the layout */
     mux_settle(m);
     m->layout_partial = load.failed != 0;
@@ -385,7 +403,7 @@ void mux_serve_requests(struct mux *m) {
             struct pane *pa = mux_find(m, a, &sa, &wa);
             (void)mux_find(m, b, &sb, &wb);
             if (!pa) snprintf(why2, sizeof(why2), "%s", wa ? wa : "no pane there");
-            else if (sb < 0) snprintf(why2, sizeof(why2), "%s", wb ? wb : "no such place");
+            else if (sb < 0) snprintf(why2, sizeof(why2), "%s", wb ? wb : "no such pane or quad");
             else if ((wsend = mux_base_send(m, pa, sb)) != NULL) snprintf(why2, sizeof(why2), "%s", wsend);
             else {
                 mux_relayout(m);

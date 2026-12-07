@@ -43,6 +43,7 @@ struct listed {
     struct backmux_session_item item;
     int kind;
     size_t order;
+    char command[MANAGER_COMMAND_MAX];
 };
 
 /* Running terminals first, then running processes without a terminal, then
@@ -105,20 +106,26 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
         free(items);
         return;
     }
-    for (size_t i = 0; i < count; i++)
-        list[i] = (struct listed){items[i], items[i].has_record ? mux_record_pick(m, items[i].id, NULL) : -1, i};
+    for (size_t i = 0; i < count; i++) {
+        list[i] = (struct listed){.item = items[i], .kind = -1, .order = i};
+        if (items[i].has_record) list[i].kind = mux_record_look(m, items[i].id, list[i].command, sizeof(list[i].command));
+    }
     qsort(list, count, sizeof(*list), by_kind);
     for (size_t i = 0; i < count; i++) {
         items[i] = list[i].item;
         kinds[i] = list[i].kind;
     }
+    size_t records = count;
+    mux_manager_add_layouts(m, &items, &kinds, &count); /* layouts after the records, with no command */
+    char (*command)[MANAGER_COMMAND_MAX] = calloc(count ? count : 1, sizeof(*command));
+    for (size_t i = 0; command && i < records; i++) memcpy(command[i], list[i].command, sizeof(command[i]));
     free(list);
-    mux_manager_add_layouts(m, &items, &kinds, &count);
     manager->purge_frees = purge_frees(items, kinds, count);
     size_t kept = 0;
     for (size_t i = 0; i < count; i++) {
         if (!shown(manager, &items[i])) continue;
         items[kept] = items[i];
+        if (command) memcpy(command[kept], command[i], sizeof(command[kept]));
         kinds[kept++] = kinds[i];
     }
     count = kept;
@@ -130,8 +137,10 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     }
     free(manager->items);
     free(manager->kinds);
+    free(manager->command);
     manager->items = items;
     manager->kinds = kinds;
+    manager->command = command;
     manager->count = count;
     manager->kinds_at = m->now;
     mux_manager_selected(m);
@@ -182,6 +191,7 @@ void mux_manager_close(struct mux *m) {
     recording_player_close(m->manager->player);
     free(m->manager->items);
     free(m->manager->kinds);
+    free(m->manager->command);
     free(m->manager->tags);
     free(m->manager);
     m->manager = NULL;
@@ -282,7 +292,8 @@ void mux_manager_launch(struct mux *m) {
 }
 
 /* Enter with tagged rows: each running one opens as a pane and each ended
- * one launches. A row with no process record is skipped. */
+ * one launches. The first pane takes the active pane's place and the rest
+ * go where a new terminal goes. A row with no process record is skipped. */
 static void enter_tagged(struct mux *m) {
     struct mux_manager *manager = m->manager;
     size_t n = 0;
@@ -303,7 +314,9 @@ static void enter_tagged(struct mux *m) {
         else if (kinds[i] == PK_ENDED) launched++;
         else opened++;
         any_pane = any_pane || paned;
+        m->add_new = any_pane;
     }
+    m->add_new = false;
     free(ids);
     free(kinds);
     if (any_pane && !failed) {

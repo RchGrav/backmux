@@ -100,7 +100,8 @@ void mux_key_label(unsigned char k, char out[16]) {
     else snprintf(out, 16, "%c", k);
 }
 
-/* Jump: the panes of this terminal by name, with their window's number. */
+/* Jump: the panes of this terminal by name, with their labels (and their
+ * zone, for a pane in another zone). */
 static void draw_jump(struct mux *m) {
     int rows = mux_pane_total(m);
     int w = 52 < m->tcols - 4 ? 52 : m->tcols - 4, h = rows + 4 < m->arows - 2 ? rows + 4 : m->arows - 2;
@@ -111,9 +112,9 @@ static void draw_jump(struct mux *m) {
         const struct pane *p = m->shown[mux_rank_slot(r)];
         if (!p) continue;
         const struct comp_style *st = k == m->pick_sel ? &ST_SEL : &ST_BOX;
-        char line[ALIAS_MAX_LEN + 128], at[4];
-        mux_position_label(m, p, at);
-        snprintf(line, sizeof(line), " %-3s %-*s %-10s", at, w - 20 > 4 ? w - 20 : 4, p->name,
+        char line[ALIAS_MAX_LEN + 128], at[16];
+        mux_pane_where(m, p, at, sizeof(at));
+        snprintf(line, sizeof(line), " %-9s %-*s %-10s", at, w - 26 > 4 ? w - 26 : 4, p->name,
                  p->agent[0] ? p->agent : p->program);
         comp_fill(m->comp, y + 2 + k, x + 1, w - 2, st);
         mux_put(m, y + 2 + k, x + 1, w - 2, line, st);
@@ -129,6 +130,19 @@ void mux_human_bytes(uint64_t b, char *out, size_t n) {
     else snprintf(out, n, "%lluK", (unsigned long long)(b >> 10));
 }
 
+/* Whether p's name bar carries its window's [|] or [-]: of the panes on
+ * screen from that window (as the view shows them), the one whose name bar
+ * is highest, then leftmost. */
+static bool marks_window(const struct mux *m, const struct pane *p) {
+    int w = mux_slot_window(mux_shown_slot(m, p));
+    for (int c = 0; c < 4; c++) {
+        const struct pane *q = m->cell[c];
+        if (!q || q == p || !q->visible || mux_slot_window(mux_shown_slot(m, q)) != w) continue;
+        if (q->brow < p->brow || (q->brow == p->brow && q->col < p->col)) return false;
+    }
+    return true;
+}
+
 /* A pane's name bar: its letter and flags at the left, its name boxed in the
  * middle (click it, or the prefix then n, to type a new one over it), and at
  * the right what it runs and its load. The line is green beside the focused
@@ -139,35 +153,45 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     if (row < 0 || row >= m->arows || w < 4) return;
     const struct comp_style *line = focus ? &ST_SEP_FOCUS : &ST_NB_LINE;
     for (int c = col; c < col + w; c++) comp_put(m->comp, row, c, 0x2500, line);
-    bool editing = m->prompt != PROMPT_NONE && m->prompt_pane == p;
-    /* the box: ┤ name ├, centered */
-    char shown[ALIAS_MAX_LEN + 1];
+    bool asking = m->prompt == PROMPT_END && m->prompt_pane == p; /* "End NAME? y/n" */
+    bool editing = m->prompt != PROMPT_NONE && !asking && m->prompt_pane == p;
+    /* the box: ┤ name ├, centered; asked to end, the question in its place,
+     * which shows however narrow the pane is */
+    char shown[ALIAS_MAX_LEN + 16];
     snprintf(shown, sizeof(shown), "%s", editing ? m->in : p->name);
+    if (asking) {
+        snprintf(shown, sizeof(shown), "End %s? y/n", p->name);
+        if (mux_text_cols(shown) + 4 > w - 2) snprintf(shown, sizeof(shown), "End? y/n");
+    }
     int nl = mux_text_cols(shown), bw = nl + 4;
     if (editing && bw < 14) bw = 14; /* room to type */
     if (bw > w - 2) bw = w - 2;
     int bx = col + (w - bw) / 2;
     p->box_col = bx;
     p->box_w = bw;
-    const struct comp_style *nst = editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT) : focus ? &ST_NB_NAME_F : &ST_NB_NAME;
+    const struct comp_style *nst = asking    ? &ST_NOTE
+                                   : editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT)
+                                   : focus   ? &ST_NB_NAME_F
+                                             : &ST_NB_NAME;
     comp_put(m->comp, row, bx, 0x2524, line); /* ┤ */
     comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
     /* typing: a text field, its cursor allowed the cell before ├ */
     if (editing) mux_field_draw(m, want, row, bx + 2, bw - 3, shown, m->in_cur, nst);
     else mux_put(m, row, bx + 2, bw - 4, shown, nst);
     comp_put(m->comp, row, bx + bw - 1, 0x251c, line); /* ├ */
-    /* left: its place in the base ("1A" - the same in every view, the
-     * name swap and every command take), then what is true of it now */
+    /* left: its window's [|] (V) or [-] (H) when Info is on, it is the
+     * window's first pane on screen, and a click on it changes the screen
+     * (mux_window_hv_matters), then its label
+     * ("1", or "1A" in a window with more than one pane - the same in every
+     * view, the label swap and every command take), then what is true of it
+     * now, then a notice. The [|] or [-] gives way to a notice that would
+     * not fit beside it, for the seconds the notice shows: a notice cut
+     * short says nothing. */
     int lx = col + 1, lend = bx - 1;
-    char at[4], chip[8];
+    char at[4], chip[8], flags[4][40];
+    int nf = 0;
     mux_position_label(m, p, at);
     snprintf(chip, sizeof(chip), " %s ", at);
-    if (lx + 4 < lend) {
-        lx += mux_put(m, row, lx, lend - lx, chip, &ST_NB_LETTER);
-        lx++;
-    }
-    char flags[4][40];
-    int nf = 0;
     if (editing) snprintf(flags[nf++], 40, " %s ", m->prompt == PROMPT_SAVE ? "Save as" : "Rename");
     if (mux_pane_locked(p)) snprintf(flags[nf++], 40, " LOCKED ");
     if (m->zoom && p == m->active) snprintf(flags[nf++], 40, " ZOOM ");
@@ -177,21 +201,43 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         int unread = m->chat && !chat_visible(m->chat) ? chat_unread(m->chat) : 0;
         if (unread && nf < 4) snprintf(flags[nf++], 40, " chat %d ", unread);
     }
+    bool notice = focus && m->now < m->notice_until;
+    int need = mux_text_cols(chip) + 1 + (notice ? mux_text_cols(m->notice) + 2 : 0);
+    for (int i = 0; i < nf; i++) need += mux_text_cols(flags[i]) + 1;
+    p->mark_col = -1;
+    int win = mux_slot_window(mux_shown_slot(m, p));
+    if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p) && mux_window_hv_matters(m, win) && !(notice && lx + 6 + need > lend)) {
+        bool wide = m->wide[win];
+        p->mark_col = lx + 1;
+        lx += mux_put(m, row, lx, lend - lx, wide ? " [-] " : " [|] ", &ST_NB_LETTER);
+        lx++; /* a piece of the line between: the control is not part of the label */
+    }
+    if (lx + 4 < lend) {
+        lx += mux_put(m, row, lx, lend - lx, chip, &ST_NB_LETTER);
+        lx++;
+    }
     for (int i = 0; i < nf; i++) {
         int fl = mux_text_cols(flags[i]);
         if (lx + fl >= lend) break;
         lx += mux_put(m, row, lx, lend - lx, flags[i], &ST_NB_FLAG);
         lx++;
     }
-    if (focus && m->now < m->notice_until && lx + 4 < lend) { /* a notice: in the name bar's blank space */
+    if (notice && lx + 4 < lend) { /* a notice: in the name bar's blank space */
         int room = lend - lx - 2, nw = mux_text_cols(m->notice);
         lx += mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
         lx += mux_put(m, row, lx, nw > room ? room - 1 : room, m->notice, &ST_NOTE);
         if (nw > room) lx += mux_put(m, row, lx, 1, "\xe2\x80\xa6", &ST_NOTE); /* cut, and shown to be */
         mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
     }
-    /* right: what it runs, its CPU and memory - the least needed go first */
+    /* right end: an x that ends its process (mux_end.c), when it has one;
+     * then what it runs, its CPU and memory - the least needed go first */
     int rstart = bx + bw + 1, rend = col + w - 1;
+    p->close_col = -1;
+    if (p->id[0] && rend - 3 > rstart) {
+        p->close_col = rend - 2;
+        mux_put(m, row, rend - 3, 3, " \u00d7 ", asking ? &ST_NOTE : &ST_NB_STAT);
+        rend -= 3;
+    }
     char cpu[16] = "", mem[16] = "";
     if (p->cpu_pct >= 0) snprintf(cpu, sizeof(cpu), "%d%%", p->cpu_pct);
     if (p->rss) mux_human_bytes(p->rss, mem, sizeof(mem));
@@ -214,6 +260,28 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         if (has_what) mux_put(m, row, tx + 1, wl, what, p->agent[0] ? &ST_NB_AGENT : &ST_NB_STAT);
         mux_put(m, row, tx + 1 + wl, tl - 1 - wl, text + 1 + (has_what ? strlen(what) : 0), &ST_NB_STAT);
         break;
+    }
+}
+
+/* The parts of the screen that no pane has (the whole screen over empty
+ * windows, or an empty quad with Quadrants on), each saying so in its
+ * middle. Two empty cells side by side or one above
+ * the other are one part. */
+static void draw_empty(struct mux *m) {
+    static const char text[] = "No panes here";
+    int tl = mux_text_cols(text);
+    bool done[4] = {false};
+    for (int c = 0; c < 4; c++) {
+        if (m->cell[c] || done[c]) continue;
+        bool tall = !m->cell[c ^ 2], wide = !tall && !m->cell[c ^ 1];
+        done[c] = true;
+        if (tall) done[c ^ 2] = true;
+        if (wide) done[c ^ 1] = true;
+        int r0 = tall || c < 2 ? 0 : m->gyl + 1, r1 = tall || c >= 2 ? m->arows : m->gyl;
+        int c0 = wide || c % 2 == 0 ? 0 : m->gx + 1, c1 = wide || c % 2 == 1 ? m->tcols : m->gx;
+        int w = c1 - c0;
+        if (r1 <= r0 || w < 1) continue;
+        mux_put(m, r0 + (r1 - r0) / 2, c0 + (tl < w ? (w - tl) / 2 : 0), w, text, &ST_NB_STAT);
     }
 }
 
@@ -243,6 +311,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         }
     }
     if (!full) draw_separators(m);
+    if (n > 0 && !full && !m->dry) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry) { /* nothing in this part of the grid */
         static const char empty[] = "No panes here. Ctrl-Space r opens the Record Manager.";
         int el = mux_text_cols(empty);
@@ -260,8 +329,9 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     want->bracketed_paste = modes.bracketed_paste;
     /* clicks and drags come here (click to move between panes, chat's
      * window dragged); plain movement only when the focused program asked
-     * for it, which it then gets */
-    want->mouse = modes.mouse == BACKMUX_MOUSE_MOVE ? BACKMUX_MOUSE_MOVE : BACKMUX_MOUSE_DRAG;
+     * for it, which it then gets, or while the zone panel's magnifier is
+     * out, which goes away when the pointer leaves it */
+    want->mouse = modes.mouse == BACKMUX_MOUSE_MOVE || mux_panels_want_motion(m) ? BACKMUX_MOUSE_MOVE : BACKMUX_MOUSE_DRAG;
     want->cursor_visible = false;
     if (f) {
         if (mux_play_on(m, f)) {
@@ -290,10 +360,13 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     }
 }
 
-/* Over the panes: chat, then any other floating window over chat (only one
- * is up at a time anyway), the keys, the bar; then the frame goes out. */
+/* Over the panes: chat and the map panels, the one pressed last on top;
+ * the pane list or the Record Manager, which are up alone; the keys, the
+ * bar; then the frame goes out. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
-    if (m->chat) chat_draw(m->chat, m->comp, m->now, want);
+    if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
+    mux_panels_draw(m, want);
+    if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     if (m->fl == FL_JUMP) {
         draw_jump(m);
         want->cursor_visible = false;

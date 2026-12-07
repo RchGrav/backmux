@@ -3,18 +3,19 @@ usage: backmux swap <target>,<target>
 
 Exchange two panes' places
 
-Exchange two panes' places, or send a pane to a free place. A target is a
-place (32C: zone 3, window 2, place C, as the name bars show it; 2C for the
-zone on screen), a process name, or a Backmux ID, each by the
-shortest prefix that is unique; anything that could mean two things is
-refused. A pane sent to a free place makes it its home (see backmux help
-panes).
+Exchange two panes' places, or send a pane to a free quad. A target is a
+pane's label in the zone on screen, as its name bar shows it (2C: window
+2, quad C; 2: the only pane in window 2), a process name, or a Backmux ID,
+each by the shortest prefix that is unique; anything that could mean two
+things is refused. A pane sent to a free quad makes it its home (see
+backmux help panes).
 
 From inside a pane, swap selects that pane's terminal. Otherwise, exactly one
 terminal must be displaying panes; with several, run swap from the intended
 terminal's pane. Example: backmux swap editor,reviewer
 
 On the screen, Ctrl-Alt-arrows move the active pane and trade places with a
-pane in the way. See backmux help panes.
+pane in the way, and the windows panel (a click on the left braille map on
+the bar) moves panes and whole windows by dragging. See backmux help panes.
 [agent]
 An agent's tasks don't need this command; backmux help lists them.

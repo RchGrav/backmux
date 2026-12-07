@@ -10,9 +10,10 @@
  * attach when one pane remains with no floating window, zoom, or arrows
  * that select or move after the prefix.
  *
- * Panes live on a map of places (mux_shape.c, docs/map-spec.md): each has
- * one home place and holds a rectangle of up to 2 by 2 places from it. The
- * screen shows 2 by 2 places and moves over the map one place at a time. */
+ * Panes live on a map of zones, windows and quads (mux_map.h,
+ * docs/map-spec.md): each has one home quad and fills the free quads of its
+ * window by the window's H or V setting. The screen shows 2 by 2 quads and
+ * moves inside one zone half a window at a time. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/console.h"
@@ -24,16 +25,8 @@
 #include "overlay.h"
 #include "th.h"
 
-/* The map: 3 zones of 3 windows of 2 places, each way. A place's index is
- * y * MUX_MAP + x, counted from the top left (as screenshot rulers and
- * mouse clicks count). */
-#define MUX_MAP 18
-#define MUX_ZONE 6                    /* places across a zone */
-#define MUX_SLOTS (MUX_MAP * MUX_MAP) /* places */
-#define MUX_VIEW_MAX (MUX_MAP - 2)    /* the furthest the view's top-left place goes */
-#define MUX_MAX_WINDOWS 9             /* windows in a zone, numbered 1-9 in reading order */
-#define MUX_CAM_TILES 12              /* windows kept drawn while the view travels */
-#define MUX_MAX_PANES 36              /* panes on one terminal (the limit before the map: unchanged) */
+#include "mux_map.h"
+#include "mux_panel.h"
 /* The view's arrangement: the base as it is, spread over every window, or
  * packed four to a window from the first. */
 enum arrangement { ARR_BASE, ARR_SPREAD, ARR_PACK };
@@ -69,6 +62,8 @@ struct pane {
     int brow;                 /* its name bar's row: the line above it, or its own first row at the top */
     int64_t detach_ms;        /* the detach keys went to its broker then (0 never): its closing is the detach */
     int box_col, box_w;       /* the name box in that bar, as last drawn (a click there renames) */
+    int mark_col;             /* its window's [|] or [-] in that bar, as last drawn, -1 none (a click toggles) */
+    int close_col;            /* the x at that bar's right end, as last drawn, -1 none (a click ends the process) */
     /* what it runs, for its name bar and chat: its record's pid, the
      * harness it is (agents.c) or its program's name, and its load */
     pid_t pid;
@@ -84,7 +79,8 @@ struct pane {
 };
 
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
- * every process record and attaches, starts, plays, and exports them. */
+ * every process record and attaches, starts, plays, and exports them. (The
+ * map panels are floating windows of their own: mux_panel.h.) */
 enum floater { FL_NONE, FL_JUMP, FL_MANAGER };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
@@ -102,7 +98,8 @@ enum pick_cat { PK_TTY, PK_SCROLL, PK_ENDED, PK_CATS };
 enum mode { MODE_NONE, MODE_NAV, MODE_MOVE };
 
 /* Profile name prompt in the active pane's footer: Enter confirms, Esc cancels. */
-enum prompt { PROMPT_NONE, PROMPT_RENAME, PROMPT_SAVE, PROMPT_CHAT }; /* CHAT: the person's chat name, on the bar */
+/* CHAT: the person's chat name, on the bar; END: "End NAME? y/n" in a pane's name box (mux_end.c) */
+enum prompt { PROMPT_NONE, PROMPT_RENAME, PROMPT_SAVE, PROMPT_CHAT, PROMPT_END };
 
 struct pick {
     char id[ID_STR_LEN];
@@ -120,7 +117,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_WINDOW, BA_ZOOM, BA_LOCK, BA_HELP,
-               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_RECORDS, BA_SLIDE, BA_MOVE, BA_DIR };
+               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -165,8 +162,15 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
-    /* the view's top-left place on the map (0..MUX_VIEW_MAX each): even =
-     * on a window, odd = between two */
+    bool zoom_temp;        /* that zoom is temporary: a new terminal landed in a quad; moving ends it */
+    bool add_new;   /* opening tagged rows: after the first, each pane goes where a new terminal goes (mux_take.c) */
+    /* each window's H or V setting (zone * 9 + window): with H a free quad
+     * goes to the pane beside it (full-width rows), with V to the pane above
+     * or below it (full-height columns). A window with no panes is V. */
+    bool wide[MUX_WINDOWS];
+    /* the view's top-left place on the map, always in one zone (0 to
+     * MUX_VIEW_MAX from the zone's edge each way): even = on a window, odd =
+     * between two */
     int vx, vy;
     /* the screen as laid out last: the pane owning each quarter (top-left,
      * top-right, bottom-left, bottom-right) and where the lines are */
@@ -218,6 +222,7 @@ struct mux {
     /* the floating window that is not chat */
     enum floater fl;
     int pick_sel; /* the selected row of the pane list (FL_JUMP) */
+    struct mux_panels pn; /* the map panels (mux_panel.h) */
     bool panel;   /* the Record Manager alone on a terminal (backmux manager): no panes to attach to */
     /* backmux shell: the compositor from the start, for good (never handed
      * back to plain attach), with the bar and chat */
@@ -257,11 +262,6 @@ struct mux {
 extern bool g_bar;
 extern bool g_info;
 extern bool g_slide; /* the view slides when it moves (config slide; the bar's Slide) */
-/* The way a pane grows when it cannot have all four quadrants: taller (V on
- * the bar, the default) or wider (H). Why a setting: when a pane can grow
- * only one way, both ways are valid, and which reads better depends on the
- * screen and the work, so the person chooses once and every pane follows. */
-extern bool g_wide;
 extern char g_locked[MUX_MAX_PANES][ID_STR_LEN];
 
 /* ---- drawing ----------------------------------------------------------- */
@@ -280,6 +280,11 @@ static const struct comp_style ST_HEAD = {BACKMUX_ATTR_BOLD, 110, 236};
 static const struct comp_style ST_SEL = {BACKMUX_ATTR_BOLD, 16, 150};
 static const struct comp_style ST_BAD = {BACKMUX_ATTR_BOLD, 203, 236};
 static const struct comp_style ST_LETTER = {BACKMUX_ATTR_BOLD, 16, 220};
+/* the map panels: light lines, the heavy lines of where the screen is,
+ * and the quad a drop would land in */
+static const struct comp_style ST_MAP_LINE = {0, 250, 236};
+static const struct comp_style ST_MAP_VIEW = {BACKMUX_ATTR_BOLD, 231, 236};
+static const struct comp_style ST_MAP_DROP = {BACKMUX_ATTR_BOLD, 16, 220};
 /* name bars: the line, the boxed name (green when focused), flags, stats */
 static const struct comp_style ST_NB_LINE = {0, 240, -1};
 static const struct comp_style ST_NB_NAME = {BACKMUX_ATTR_BOLD, 252, 237};
@@ -300,6 +305,8 @@ static const struct comp_style ST_BTN_OFF = {0, 248, 238};
 static const struct comp_style ST_BTN_CHAT = {BACKMUX_ATTR_BOLD, 231, 25};
 static const struct comp_style ST_BTN_INFO = {BACKMUX_ATTR_BOLD, 231, 29};
 static const struct comp_style ST_BTN_ON = {BACKMUX_ATTR_BOLD, 16, 179};
+static const struct comp_style ST_BTN_ZOOM = {BACKMUX_ATTR_BOLD, 16, 77};  /* zoom: green */
+static const struct comp_style ST_BTN_TEMP = {BACKMUX_ATTR_BOLD, 16, 220}; /* temporary zoom: yellow */
 static const struct comp_style ST_BTN_UNREAD = {BACKMUX_ATTR_BOLD | BACKMUX_ATTR_BLINK, 231, 124};
 static const struct comp_style ST_WIN = {0, 250, 237};
 static const struct comp_style ST_WIN_CUR = {BACKMUX_ATTR_BOLD, 16, 150};
@@ -367,46 +374,12 @@ void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);
 int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on);
 int mux_run_self_input(const char *cwd, int input, char *const args[], char *err, size_t en, char *out, size_t on);
-/* mux_shape.c */
-void mux_pane_rect(struct pane *const *g, int x, int y, int *w, int *h);
-struct pane *mux_place_owner(struct pane *const *g, int x, int y);
-int mux_slot_rank(int s);
-int mux_rank_slot(int r);
-void mux_place_address(int s, char out[4]);
-int mux_window_count(const struct mux *m, int w);
-int mux_base_slot(const struct mux *m, const struct pane *p);
-int mux_shown_slot(const struct mux *m, const struct pane *p);
-void mux_position_label(const struct mux *m, const struct pane *p, char out[4]);
-int mux_parse_position(const struct mux *m, const char *w);
-bool mux_base_add(struct mux *m, struct pane *p);
-void mux_base_remove(struct mux *m, struct pane *p);
-const char *mux_base_send(struct mux *m, struct pane *p, int to);
-const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy);
-const char *mux_base_to_window(struct mux *m, struct pane *p, int w);
-void mux_view_compute(struct mux *m);
-int mux_pane_total(const struct mux *m);
-/* mux_layout.c & mux_nav.c */
-int mux_view_window(const struct mux *m);
-int mux_view_zone(const struct mux *m);
-int mux_window_key(int w);
-struct pane *mux_view_place(const struct mux *m, int qx, int qy);
-void mux_base_cells(const struct mux *m, struct pane *cell[4]);
+FILE *mux_tmpfile(void); /* tmpfile(), closed on exec: processes the workspace starts do not inherit it */
+/* mux_layout.c: the screen's decorations (the map functions: mux_map.h) */
 void mux_go_alt(struct mux *m);
 bool mux_decorated(const struct mux *m);
 bool mux_bar_on(const struct mux *m);
 bool mux_info_on(const struct mux *m);
-void mux_relayout(struct mux *m);
-void mux_set_focus(struct mux *m, struct pane *p);
-void mux_align(struct mux *m, int w);
-void mux_view_show(struct mux *m, int slot);
-void mux_settle(struct mux *m);
-void mux_focus_in_view(struct mux *m);
-int mux_add_pane(struct mux *m, struct pane *p);
-struct pane *mux_pane_at(const struct mux *m, int row, int col);
-struct pane *mux_neighbor(const struct mux *m, char dir);
-bool mux_shift(struct mux *m, char dir);
-bool mux_move_allowed(struct mux *m);
-bool mux_move_pane(struct mux *m, char dir);
 /* mux_find.c */
 struct pane *mux_find(const struct mux *m, const char *word, int *slot, const char **why);
 /* mux_slide.c */
@@ -445,12 +418,17 @@ void mux_refresh_stats(struct mux *m);
 /* What the record `id` is now (enum pick_cat), -1 when it has no record.
  * *p, when given, is filled for mux_launch_pick. */
 int mux_record_pick(const struct mux *m, const char *id, struct pick *p);
-/* Attach a running terminal as a pane (select it when it is one already),
- * open a process without a terminal in a viewer pane, or start an ended
- * process again. False, with a notice, when nothing was opened. */
+/* The same, and what its process runs now into command (the Record
+ * Manager's Command column): a hosting shell's foreground workload, else
+ * the terminal's program; for an ended process, its launch command. */
+int mux_record_look(const struct mux *m, const char *id, char *command, size_t n);
+/* Attach a running terminal as a pane, open a process without a terminal
+ * in a viewer pane, or start an ended process again: the pane takes the
+ * active pane's place (mux_take.c). False, with a notice, when nothing was
+ * opened. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
-void mux_new_terminal(struct mux *m);
+void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new terminal goes */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
 struct pane *mux_layout_launch(struct mux *m, const char *recipe, const char **why);

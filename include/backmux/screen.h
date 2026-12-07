@@ -204,4 +204,28 @@ int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct
 /* UTF-8 encode one codepoint; returns bytes written (1-4), 0 if n too small. */
 size_t backmux_utf8_encode(uint32_t cp, char *out, size_t n);
 
+/* Box-drawing lines on a grid of w by h cells (src/screen/lines.c). Each
+ * cell keeps a weight per arm - up, down, left, right - and is drawn as the
+ * one piece with those arms, so lines join where they meet and a heavier
+ * arm wins. cells holds w * h bytes, given by the caller. A line or box
+ * may run past the grid: its cells there are skipped. */
+enum { BACKMUX_LINE_NONE, BACKMUX_LINE_LIGHT, BACKMUX_LINE_HEAVY };     /* an arm's weight */
+enum { BACKMUX_LINE_RIGHT = 1, BACKMUX_LINE_LEFT = 2, BACKMUX_LINE_DOWN = 4, BACKMUX_LINE_UP = 8 }; /* an arm */
+struct backmux_lines {
+    int w, h;
+    uint8_t *cell;
+};
+void backmux_lines_init(struct backmux_lines *l, uint8_t *cells, int w, int h);
+void backmux_lines_hline(struct backmux_lines *l, int y, int x0, int x1, int weight);
+void backmux_lines_vline(struct backmux_lines *l, int x, int y0, int y1, int weight);
+void backmux_lines_rect(struct backmux_lines *l, int x, int y, int w, int h, int weight); /* the outline of w by h cells */
+/* Lay a box over the lines: in the w by h cells at (x, y), keep only the
+ * arms that lead out of them. A box then drawn there joins the lines that
+ * reach its edge and hides the rest. */
+void backmux_lines_cut(struct backmux_lines *l, int x, int y, int w, int h);
+int backmux_lines_arm(const struct backmux_lines *l, int x, int y, unsigned dir);
+int backmux_lines_weight(const struct backmux_lines *l, int x, int y); /* its heaviest arm */
+uint32_t backmux_lines_piece(const struct backmux_lines *l, int x, int y); /* 0 when it has no line */
+uint32_t backmux_line_piece(int up, int down, int left, int right);       /* by arm weights; 0 for none */
+
 #endif /* BACKMUX_SCREEN_H */

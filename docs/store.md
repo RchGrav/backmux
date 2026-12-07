@@ -70,10 +70,11 @@ Under `sudo`, a launch reads the invoking user's file, and `backmux config set` 
 
 ## Backmux IDs
 
-A Backmux ID is a 64-character hexadecimal identifier. The launcher hashes
+A Backmux ID is a 12-character hexadecimal identifier. The launcher hashes
 the version tag, executable path, working directory, start time, launcher PID,
-argument array, and counter with SHA-256. It skips IDs that have a record,
-artifacts, or reservation. It tries up to 1024 counters and reserves the first
+argument array, and counter with SHA-256 and keeps the first 12 hex digits.
+It skips IDs that start with a digit and IDs that have a record, artifacts,
+or reservation. It tries up to 1024 counters and reserves the first
 free ID with `O_EXCL`.
 
 The launcher writes the name into its reservation under the store lock.

@@ -65,23 +65,22 @@ void mux_draw_bar(struct mux *m) {
     snprintf(b->full, sizeof(b->full), " Info ");
     snprintf(b->brief, sizeof(b->brief), " i ");
     /* Where the view is, pinned next to Info so changing windows or load
-     * never shifts it: two 3x3 braille maps, windows in view of the current
-     * zone on the left and the zones in view on the right. */
+     * never shifts it: two 3x3 braille maps, the windows in view on the left
+     * and the zone on the right. A click on the left one opens or closes
+     * the windows panel, on the right one the zone panel (mux_panels.c);
+     * a map is lit while its panel is open. */
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
-    for (int q = 0; q < 4; q++) {
-        int x = m->vx + q % 2, y = m->vy + q / 2;
-        int z = (y / MUX_ZONE) * 3 + x / MUX_ZONE;
-        z_view[z] = true;
-        if (z == zone) in_view[((y % MUX_ZONE) / 2) * 3 + (x % MUX_ZONE) / 2] = true;
-    }
+    z_view[zone] = true;
+    for (int q = 0; q < 4; q++) in_view[mux_slot_window((m->vy + q / 2) * MUX_MAP + m->vx + q % 2) % 9] = true;
     static const unsigned bit[2][3] = {{0x01, 0x02, 0x04}, {0x08, 0x10, 0x20}};
     for (int map = 0; map < 2; map++) {
         const bool *lit = map == 0 ? in_view : z_view;
         unsigned dots[2] = {0, 0};
         for (int w = 0; w < 9; w++)
             if (lit[w]) dots[(w % 3) / 2] |= bit[(w % 3) % 2][w / 3];
-        b = ITEM(0, 8, &ST_WIN, BA_NONE, 0);
+        bool open = mux_panel_is_open(m, map == 0 ? PANEL_WINDOWS : PANEL_ZONES);
+        b = ITEM(0, 8, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP, 0);
         char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
         *o = '\0';
@@ -122,8 +121,8 @@ void mux_draw_bar(struct mux *m) {
         for (int d = 0; d < c; d++) seen = seen || m->cell[d] == m->cell[c];
         on_screen += m->cell[c] && !seen;
     }
-    if (on_screen > 1 || m->zoom) {
-        b = ITEM(2, 4, m->zoom ? &ST_BTN_ON : &ST_BTN_OFF, BA_ZOOM, 0);
+    if (on_screen > 1 || m->zoom) { /* green: zoomed; yellow: a temporary zoom, which moving ends */
+        b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : m->zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM, 0);
         snprintf(b->full, sizeof(b->full), " Zoom ");
         snprintf(b->brief, sizeof(b->brief), " Z ");
     }
@@ -134,10 +133,6 @@ void mux_draw_bar(struct mux *m) {
     b = ITEM(2, 5, m->mode == MODE_MOVE ? &ST_MODE : &ST_BTN_OFF, BA_MOVE, 0);
     snprintf(b->full, sizeof(b->full), " Move ");
     snprintf(b->brief, sizeof(b->brief), " M ");
-    /* the way panes grow when they cannot go full: V taller, H wider (a click changes it) */
-    b = ITEM(2, 4, g_wide ? &ST_BTN_ON : &ST_BTN_OFF, BA_DIR, 0);
-    snprintf(b->full, sizeof(b->full), " %c ", g_wide ? 'H' : 'V');
-    snprintf(b->brief, sizeof(b->brief), " %c ", g_wide ? 'H' : 'V');
     b = ITEM(2, 3, mux_pane_locked(m->active) ? &ST_BTN_ON : &ST_BTN_OFF, BA_LOCK, 0);
     snprintf(b->full, sizeof(b->full), " Lock ");
     snprintf(b->brief, sizeof(b->brief), " L ");
@@ -238,9 +233,8 @@ void mux_bar_click(struct mux *m, enum bar_act act, int arg) {
         if (m->mode == MODE_MOVE) m->mode = MODE_NONE;
         else (void)mux_command(m, 'm');
         return;
-    case BA_DIR:
-        g_wide = !g_wide;
-        mux_relayout(m);
+    case BA_WINMAP: case BA_ZONEMAP: /* a map panel, or closes it when it is open */
+        mux_panel_toggle(m, act == BA_WINMAP ? PANEL_WINDOWS : PANEL_ZONES);
         return;
     case BA_ZOOM: (void)mux_command(m, 'z'); return;
     case BA_LOCK: (void)mux_command(m, '\\'); return;

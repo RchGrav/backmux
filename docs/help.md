@@ -49,7 +49,7 @@ plain text under [src/cli/help/](../src/cli/help/).
 - **Notation:** arguments in angle brackets, lowercase (`<target>`,
   `<program>`, `<args>`, `--name <name>`), as the front page writes them;
   `[...]` optional, `...` repeatable. `<target>` replaced `<name|id>` when
-  places (2C) became targets. `Ctrl-Space ]` means press and release
+  pane labels (2C) became targets. `Ctrl-Space ]` means press and release
   Ctrl-Space, then press `]`. `Ctrl-x` means press the keys together.
 - **Labels and one-line descriptions:** use familiar names for screens and
   describe actions in terms of what the reader sees or does. Name the key

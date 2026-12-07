@@ -97,6 +97,10 @@ static bool chat_byte(unsigned char b) {
  * and the other keys of a field (Backspace, the arrows) edit it in place. */
 void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n) {
     m->dirty = true;
+    if (m->prompt == PROMPT_END) { /* "End NAME? y/n": y ends it, any other key keeps it */
+        mux_end_answer(m, n == 1 && (k[0] == 'y' || k[0] == 'Y'));
+        return;
+    }
     if (n == 1 && k[0] == 0x1b) { /* Esc: nothing renamed, nothing saved */
         m->prompt = PROMPT_NONE;
         m->prompt_pane = NULL;
@@ -232,7 +236,8 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
 }
 
 void mux_open_floater(struct mux *m, enum floater f) {
-    if (m->chat && f != FL_NONE) chat_put_away(m->chat); /* one floating window at a time */
+    if (m->chat && f != FL_NONE) chat_put_away(m->chat); /* the list and the Record Manager are up alone */
+    mux_panels_stop(m); /* the map panels are hidden while either is up */
     /* The Record Manager takes the whole screen, and attaching from it adds
      * a pane: inline, the terminal goes to the alternate screen before the
      * manager draws, so the person's own screen - their lines above the
@@ -304,6 +309,10 @@ int mux_command(struct mux *m, unsigned char key) {
         else mux_notice(m, "not saved: %s", why ? why : "cannot write it");
         return 0;
     }
+    case 'k': /* end the active pane's process: an idle shell at once, else asked first (mux_end.c) */
+        if (!f || !f->visible) mux_notice(m, "no pane on screen to end");
+        else mux_end_ask(m, f);
+        return 0;
     case 'S': /* save under a name: the Record Manager asks for the name */
         mux_open_floater(m, FL_MANAGER);
         mux_manager_name_layout(m);
@@ -315,17 +324,18 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_open_floater(m, FL_MANAGER);
         mux_manager_select_kind(m, PK_TTY);
         return 0;
-    case 'm': /* move the active pane: the arrows a place, 1-9 to a window */
+    case 'm': /* move the active pane: the arrows a quad, 1-9 to a window */
         if (f) m->mode = MODE_MOVE;
         else mux_notice(m, "no pane here to move");
         return 0;
     case ',': /* open playback for the active pane, going back from the end */
         mux_play_enter(m);
         return 0;
-    case 'z':
+    case 'z': /* zoom on or off; a temporary zoom (yellow) goes off */
         if (f && (m->zoom || mux_pane_total(m) > 1)) {
             mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
             m->zoom = !m->zoom;
+            m->zoom_temp = false;
             mux_relayout(m);
         }
         return 0;
@@ -340,9 +350,21 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'g': /* go to a pane by name */
         mux_open_floater(m, FL_JUMP);
         return 0;
-    case '\r': /* a new terminal: your shell, where the view puts the next pane */
+    case '\r': /* a new terminal: your shell, in the first empty window of the zone */
     case '\n':
-        mux_new_terminal(m);
+        mux_new_terminal(m, -1);
+        return 0;
+    case '|': /* split: a new terminal beside the active pane (A and B) */
+        mux_split(m, 1, 0);
+        return 0;
+    case '-': /* split: a new terminal above or below it (A and C) */
+        mux_split(m, 0, 1);
+        return 0;
+    case '/': /* split: a new terminal diagonal from it (A and D) */
+        mux_split(m, 1, 1);
+        return 0;
+    case '0': /* the zone panel, with the keyboard: 1-9 goes to a zone */
+        mux_panel_open(m, PANEL_ZONES);
         return 0;
     case 'n':
         mux_prompt_open(m, PROMPT_RENAME);

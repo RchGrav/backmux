@@ -25,13 +25,13 @@ mux_viewport() {
 # steps: Alt-Right past the right edge slides half a window, so the right
 # column of window 1 and the left column of window 2 share the screen. A
 # click selects a pane; with help shown, a click or ? on the bar only
-# closes help. Ctrl-Space 1-9
-# shows a window. Ctrl-Space Enter opens your shell as the next pane.
+# closes help. Ctrl-Space 1-9 shows a window. Ctrl-Space Enter opens your
+# shell in the first empty window of the zone.
 test_grid_new_terminals_and_splits() {
   local i names c r
   for i in 1 2 3 4 5; do "$BACKMUX_TEST_BIN" detach --name "g$i" -- sh -c "echo G$i-UP; exec cat" "mark-g$i" >/dev/null || return 1; done
   start_term term g1 120 30 || return 1
-  for i in 2 3 4 5; do pick_pane term "mark-g$i" || return 1; done
+  for i in 2 3 4 5; do add_pane term "mark-g$i" Enter || return 1; done
   arrange_panes term g2 1B g3 1C g4 1D g5 2A || return 1
   [ "$(mux_slots)" = "11A:g1 11B:g2 11C:g3 11D:g4 12A:g5 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
@@ -60,12 +60,14 @@ test_grid_new_terminals_and_splits() {
   read -r c r < <(screen_pos term ' ? ') || { echo "no ? on the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'click closes' || { echo "? on the bar did not close help" >&2; return 1; }
-  # Enter: a new terminal (your shell) at the closest place to the active
-  # pane (g4, at 11D) that is not directly beside a pane: 15A, diagonal to it
+  # Enter: a new terminal (your shell) in the first empty window: window 3,
+  # shown whole
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do mux_slots | grep -q ' 15A:' && break; sleep 0.1; done
-  mux_slots | grep -q ' 15A:' || { echo "no new terminal at 15A: $(mux_slots)" >&2; return 1; }
-  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^15A://p')
+  for i in $(seq 1 50); do mux_slots | grep -q ' 13A:' && break; sleep 0.1; done
+  mux_slots | grep -q ' 13A:' || { echo "no new terminal at 13A: $(mux_slots)" >&2; return 1; }
+  for i in $(seq 1 30); do [ "$(mux_viewport)" = "4 0" ] && break; sleep 0.1; done
+  [ "$(mux_viewport)" = "4 0" ] || { echo "the view is not on window 3: $(mux_viewport)" >&2; return 1; }
+  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^13A://p')
   "$BACKMUX_TEST_BIN" end "$names" g1 g2 g3 g4 g5 term >/dev/null 2>&1 || true
 }
 
@@ -85,7 +87,7 @@ test_shell_is_the_persons_screen() {
   "$BACKMUX_TEST_BIN" wait sterm --match 'chat ->' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
-  out_has '^─ 11A ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  out_has '^─ 1 ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   out_has '^ \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   # the keyboard is the shell's
   "$BACKMUX_TEST_BIN" send sterm 'echo TYPED-IN-SHELL' -k Enter || return 1
@@ -168,8 +170,9 @@ test_chat_agents_only_and_assist() {
 
 # The bar's counters open the Record Manager at the first entry of their
 # kind: blue the running processes without a terminal (Enter opens a
-# server's log in a viewer pane named for it, which leaves no record when
-# closed), red the ended processes (r relaunches one, as a pane).
+# server's log in a viewer pane named for it, in the active pane's place,
+# which leaves no record when closed), red the ended processes (r
+# relaunches one, as a pane).
 test_bar_counters_launch() {
   local c r line
   "$BACKMUX_TEST_BIN" detach --name base -- sh -c 'echo BASE-UP; exec cat' >/dev/null || return 1
@@ -179,7 +182,7 @@ test_bar_counters_launch() {
   start_term term base 120 30 || return 1
   # a second pane puts the bar up
   "$BACKMUX_TEST_BIN" detach --name side -- sh -c 'echo SIDE-UP; exec cat' mark-side >/dev/null || return 1
-  pick_pane term mark-side || return 1
+  add_pane term mark-side '|' || return 1
   "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   line=$("$BACKMUX_TEST_BIN" peek term | tail -1)
   # blue: the second counter
@@ -194,7 +197,7 @@ test_bar_counters_launch() {
   c=$(printf '%s\n' "$line" | python3 -c 'import sys; l=sys.stdin.read(); i=l.index("]"); j=l.index("]", i + 1); print(l.index("[", j))')
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),29" || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Enter Launch' --timeout 5000 >/dev/null || { echo "the red counter did not select an ended process" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  for r in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep -q 'mark-gone1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
+  for r in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep '  in ' | grep -q 'mark-gone1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term r || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┤ gone1 ├' --timeout 8000 >/dev/null || { echo "the ended process did not come back as a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has 'Running .* gone1$' "$BACKMUX_TEST_BIN" list || { echo "gone1 is not running again" >&2; return 1; }
@@ -215,8 +218,7 @@ test_slide_shows_frames_between() {
   "$BACKMUX_TEST_BIN" detach --name l1 -- sh -c 'echo L1-UP; exec cat' >/dev/null || return 1
   start_term term l1 100 20 || { "$BACKMUX_TEST_BIN" logs term 2>&1 | tail -c 600 | cat -v >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --name x1 -- sh -c 'echo X1-UP; exec cat' mark-x1 >/dev/null || return 1
-  pick_pane term mark-x1 || return 1
-  "$BACKMUX_TEST_BIN" swap x1 2A >/dev/null 2>&1 || return 1
+  add_pane term mark-x1 Enter || return 1 # a new terminal in window 2, then x1 into its place
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   for try in 1 2 3; do
@@ -237,23 +239,30 @@ test_slide_shows_frames_between() {
   "$BACKMUX_TEST_BIN" end l1 x1 term >/dev/null 2>&1 || true
 }
 
-# A place is a target for every verb: 1B is the process at 1B on the
-# terminal showing panes. A place that is also a process's name is refused,
-# not guessed; with no terminal showing panes, the word is just a word.
+# A pane's label is a target for every verb: 1B is the process at 1B on
+# the terminal showing panes, and 2 the only pane of window 2. A bare
+# window number for a split window asks for the quad. A label that is also
+# a process's name is refused, not guessed; with no terminal showing panes,
+# the word is just a word.
 test_places_name_panes_for_every_verb() {
   local rc
   "$BACKMUX_TEST_BIN" detach --name pa -- sh -c 'echo PA-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name pb -- sh -c 'echo PB-UP; exec cat' mark-pb >/dev/null || return 1
   start_term term pa 120 30 || return 1
-  pick_pane term mark-pb || return 1
-  arrange_panes term pb 1B || return 1
+  add_pane term mark-pb '|' || return 1
   out_has 'PB-UP' "$BACKMUX_TEST_BIN" peek 1B || { echo "peek 1B did not reach pb" >&2; return 1; }
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg 1b 'to the place' >/dev/null 2>&1 || { echo "msg 1b failed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait pb --match 'to the place' --timeout 5000 >/dev/null || { echo "msg 1b did not reach pb" >&2; return 1; }
+  # a bare window number names a pane only while it is alone in its window
+  rc=0; "$BACKMUX_TEST_BIN" peek 1 >/dev/null 2>"$TEST_ROOT/win.err" || rc=$?
+  [ "$rc" -ne 0 ] && grep -q 'window 1 has more than one pane: say 1A, 1B, 1C or 1D' "$TEST_ROOT/win.err" || { echo "peek 1 on a split window did not ask for the quad (rc=$rc)" >&2; cat "$TEST_ROOT/win.err" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" swap pb 2A >/dev/null 2>&1 || return 1
+  out_has 'PB-UP' "$BACKMUX_TEST_BIN" peek 2 || { echo "peek 2 did not reach pb, alone in window 2" >&2; return 1; }
+  out_has 'PA-UP' "$BACKMUX_TEST_BIN" peek 1 || { echo "peek 1 did not reach pa, alone in window 1" >&2; return 1; }
   # a process named like a place: refused
   "$BACKMUX_TEST_BIN" detach --name 1a -- sh -c 'exec cat' >/dev/null || return 1
   rc=0; "$BACKMUX_TEST_BIN" info 1a >/dev/null 2>"$TEST_ROOT/amb.err" || rc=$?
-  [ "$rc" -eq 6 ] && grep -q "both place 1A (pa)" "$TEST_ROOT/amb.err" || { echo "a place and a name alike were not refused (rc=$rc)" >&2; cat "$TEST_ROOT/amb.err" >&2; return 1; }
+  [ "$rc" -eq 6 ] && grep -q "both pane 1A (pa)" "$TEST_ROOT/amb.err" || { echo "a label and a name alike were not refused (rc=$rc)" >&2; cat "$TEST_ROOT/amb.err" >&2; return 1; }
   # no terminal showing panes: 1a is the process named 1a
   "$BACKMUX_TEST_BIN" end term >/dev/null 2>&1 || true
   for rc in $(seq 1 30); do [ -z "$(mux_slots)" ] && break; sleep 0.1; done
@@ -261,37 +270,51 @@ test_places_name_panes_for_every_verb() {
   "$BACKMUX_TEST_BIN" end pa pb 1a >/dev/null 2>&1 || true
 }
 
-# The map (docs/map-spec.md): a pane has a home place and is moved a place at
+# The map (docs/map-spec.md): a pane has a home quad and is moved a quad at
 # a time. Ctrl-Alt-arrows move the active pane, and a pane in the way trades
 # homes with it. With a saved layout, a pane that was only passed over goes
 # back to its saved home when the moving pane leaves it. Arrows with Shift
-# held are not Backmux's. Ctrl-Space m moves with plain arrows. An address
-# (zone, window, letter) names a pane for every verb.
+# held are not Backmux's. Ctrl-Space m moves with plain arrows. A label
+# (window, quad) names a pane for every verb. The Record Manager moves a
+# pane that is here already to the active pane's place.
 test_map_moves_and_zones() {
-  local i
+  local i k
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "m$i" -- sh -c "echo M$i-UP; exec cat" "mark-m$i" >/dev/null || return 1; done
   start_term term m1 120 30 || return 1
-  pick_pane term mark-m2 || return 1
-  pick_pane term mark-m3 || return 1
+  add_pane term mark-m2 Enter || return 1
+  add_pane term mark-m3 Enter || return 1
   arrange_panes term m2 1B m3 1C || return 1
   [ "$(mux_slots)" = "11A:m1 11B:m2 11C:m3 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
-  # Alt-Right to the right pane, and again at the screen's edge: nothing new
-  # lies that way, so the view stays (the pane's own reach is not a reason)
+  # Alt-Right to the right pane, and again at the screen's edge: the view
+  # moves one quad, half way into empty window 2, and m2 (quads B and D)
+  # fills the screen. Once more: all of window 2, which says it has no
+  # panes. Alt-Left twice comes back (m2, then m1), Alt-Right selects m2.
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
-  sleep 0.4
-  [ "$(mux_viewport)" = "0 0" ] || { echo "Alt-Right at the edge of a plain split moved the view: $(mux_viewport)" >&2; return 1; }
-  # the Record Manager shows the place of a pane that is already here;
-  # Enter selects that pane
+  for i in $(seq 1 30); do [ "$(mux_viewport)" = "1 0" ] && break; sleep 0.1; done
+  [ "$(mux_viewport)" = "1 0" ] || { echo "Alt-Right at the screen's edge did not move the view one quad: $(mux_viewport)" >&2; return 1; }
+  for i in $(seq 1 50); do [ "$("$BACKMUX_TEST_BIN" peek m2 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["cols"])')" = 120 ] && break; sleep 0.1; done
+  [ "$i" -lt 50 ] && ! out_has 'No panes here' "$BACKMUX_TEST_BIN" peek term || { echo "m2 does not fill the screen half way into empty window 2" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'No panes here' --timeout 5000 >/dev/null || { echo "the empty window does not say it has no panes" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  for k in M-Left M-Left M-Right; do "$BACKMUX_TEST_BIN" send term -k "$k" || return 1; sleep 0.3; done
+  for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
+  [ "$(mux_viewport)" = "0 0" ] || { echo "Alt-Left did not bring the view back: $(mux_viewport)" >&2; return 1; }
+  # the Record Manager shows the label of a pane that is already here;
+  # Enter moves that pane to the active pane's place (m2, running: a trade)
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex 'm1 +Pane 11A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's place" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  for i in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep -q 'mark-m1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
-  out_has 'Enter Select pane' "$BACKMUX_TEST_BIN" peek term || { echo "the keys do not say Enter selects the pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'm1 +cat +Pane 1A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's label" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  for i in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep '  in ' | grep -q 'mark-m1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
+  out_has 'Enter Move here' "$BACKMUX_TEST_BIN" peek term || { echo "the keys do not say Enter moves the pane here" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term 'Record Manager' || return 1
+  for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:m2 11B:m1 11C:m3 " ] && break; sleep 0.1; done
+  [ "$(mux_slots)" = "11A:m2 11B:m1 11C:m3 " ] || { echo "Enter in the Record Manager did not trade m1 and m2: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term to-m1 --enter || return 1
-  "$BACKMUX_TEST_BIN" wait m1 --match 'to-m1' --timeout 5000 >/dev/null || { echo "Enter in the Record Manager did not select the pane" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait m1 --match 'to-m1' --timeout 5000 >/dev/null || { echo "the pane moved here is not the active one" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" swap m1 1A 2>/dev/null || return 1
+  for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:m1 11B:m2 11C:m3 " ] && break; sleep 0.1; done
   # the prefix and arrows select until another key: Down to m3, and the text goes to m3
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Down || return 1
   sleep 0.3
@@ -317,15 +340,15 @@ test_map_moves_and_zones() {
   "$BACKMUX_TEST_BIN" send term $'\033[1;4C' $'\033[1;8B' || return 1
   sleep 0.4
   [ "$(mux_viewport)" = "0 0" ] && [ "$(mux_slots)" = "11A:m2 11B:m1 11C:m3 " ] || { echo "a Shift-arrow moved the view or a pane: $(mux_viewport) $(mux_slots)" >&2; return 1; }
-  # Ctrl-Space m: plain arrows move the active pane (m3) until Enter; the
-  # address names it for a verb
+  # Ctrl-Space m: plain arrows move the active pane (m3) until Enter; its
+  # label names it for a verb
   "$BACKMUX_TEST_BIN" send term -k C-Space -k m -k Right || return 1
   for i in $(seq 1 30); do mux_slots | grep -q '11D:m3' && break; sleep 0.1; done
   mux_slots | grep -q '11D:m3' || { echo "Ctrl-Space m then Right did not move m3 to 11D: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter -k Left || return 1
   sleep 0.4
   mux_slots | grep -q '11D:m3' || { echo "Enter did not end moving: $(mux_slots)" >&2; return 1; }
-  out_has 'M3-UP' "$BACKMUX_TEST_BIN" peek 11D || { echo "peek 11D did not reach m3" >&2; return 1; }
+  out_has 'M3-UP' "$BACKMUX_TEST_BIN" peek 1D || { echo "peek 1D did not reach m3" >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout rm map1 2>/dev/null || true
   "$BACKMUX_TEST_BIN" end m1 m2 m3 term >/dev/null 2>&1 || true
 }
@@ -372,9 +395,9 @@ test_new_terminal_after_reinstall() {
     { echo "the notice does not say what could not be run, and why" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
   install -m 755 "$BACKMUX_TEST_REAL_BIN" "$bin" || return 1
   "$BACKMUX_TEST_BIN" send rterm -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do out_has ' 11D:' mux_slots && break; sleep 0.1; done
-  out_has '^11A:rs1 11D:[a-z0-9_-]' mux_slots || { echo "no new terminal once the binary was replaced: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
-  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^11D://p')
+  for i in $(seq 1 50); do out_has ' 12A:' mux_slots && break; sleep 0.1; done
+  out_has '^11A:rs1 12A:[a-z0-9_-]' mux_slots || { echo "no new terminal once the binary was replaced: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
+  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^12A://p')
   "$BACKMUX_TEST_BIN" end "$names" rs1 rterm >/dev/null 2>&1 || true
 }
 
@@ -413,11 +436,11 @@ test_map_move_leaves_a_pane_moved_on_purpose() {
   local i
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "p$i" -- sh -c "echo P$i-UP; exec cat" "mark-p$i" >/dev/null || return 1; done
   start_term term p1 120 30 || return 1
-  pick_pane term mark-p2 || return 1
-  pick_pane term mark-p3 || return 1
+  add_pane term mark-p2 Enter || return 1
+  add_pane term mark-p3 Enter || return 1
   arrange_panes term p2 1B p3 1C || return 1
   "$BACKMUX_TEST_BIN" layout save keep1 2>/dev/null || return 1
-  "$BACKMUX_TEST_BIN" swap p1 13A 2>/dev/null || return 1
+  "$BACKMUX_TEST_BIN" swap p1 3A 2>/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term $'\033[1;7A' || return 1
   for i in $(seq 1 30); do mux_slots | grep -q '11A:p3' && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term $'\033[1;7C' || return 1
@@ -432,16 +455,39 @@ test_dragging_a_line_is_not_kept() {
   local width='import json,sys; print(json.load(sys.stdin)["cols"])'
   "$BACKMUX_TEST_BIN" detach --size 80 12 --name dl -- /bin/sh >/dev/null || return 1
   start_term dlterm dl 100 30 || return 1
-  "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k '|' || return 1
   wait_for_cols() { local i; for i in $(seq 1 50); do [ "$("$BACKMUX_TEST_BIN" peek dl --json | python3 -c "$width")" = "$1" ] && return 0; sleep 0.1; done; return 1; }
   wait_for_cols 49 || { echo "two panes did not split the screen in the middle" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;50;6M\033[<32;60;6M\033[<32;71;6M\033[<0;71;6m' || return 1
   wait_for_cols 70 || { echo "dragging the line did not resize the pane" >&2; "$BACKMUX_TEST_BIN" peek dlterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send dlterm --text $'\033[1;3C' || return 1 # selecting the other pane keeps it
+  "$BACKMUX_TEST_BIN" send dlterm --text $'\033[1;3D' || return 1 # selecting the other pane keeps it
   sleep 0.3; wait_for_cols 70 || { echo "selecting a pane ended the adjustment" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;71;6M\033[<0;71;6m\033[<0;71;6M\033[<0;71;6m' || return 1
   wait_for_cols 49 || { echo "two presses on the line did not put it back" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;50;6M\033[<32;71;6M\033[<0;71;6m' -k C-Space -k q || return 1
   wait_for_cols 49 || { echo "turning a view on did not end the adjustment" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end dlterm dl >/dev/null 2>&1 || true
+}
+
+# The name bar names what a terminal runs in the foreground: sleep started
+# from bash shows sleep (grey, as it is no agent), and bash again once it
+# ends. An agent shows the same way, in gold; only agents are listed in chat.
+fgsh_bar_shows() { # program: fgsh's part of its name bar names it, within 8 s
+  local n
+  for n in $(seq 1 80); do
+    "$BACKMUX_TEST_BIN" peek fgterm | grep -m1 '┤ fgsh ├' | sed 's/.*┤ fgsh ├//; s/┬.*//' | grep -q " $1 " && return 0
+    sleep 0.1
+  done
+  echo "fgsh's name bar does not show $1" >&2; "$BACKMUX_TEST_BIN" peek fgterm >&2; return 1
+}
+test_name_bar_shows_the_foreground_program() {
+  command -v bash >/dev/null 2>&1 || { skip "no bash"; return; }
+  "$BACKMUX_TEST_BIN" detach --name fgsh -- bash --norc >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait fgsh --match '$' --timeout 5000 >/dev/null || return 1
+  start_term fgterm fgsh 100 24 || return 1
+  # a split opens the workspace, which draws name bars
+  "$BACKMUX_TEST_BIN" send fgterm -k C-Space -k "|" && fgsh_bar_shows bash || return 1
+  "$BACKMUX_TEST_BIN" send fgsh 'sleep 30' --enter && fgsh_bar_shows sleep || return 1
+  "$BACKMUX_TEST_BIN" send fgsh -k C-c && fgsh_bar_shows bash || return 1
+  "$BACKMUX_TEST_BIN" end fgterm fgsh >/dev/null 2>&1 || true
 }

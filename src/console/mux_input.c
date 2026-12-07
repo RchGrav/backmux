@@ -44,6 +44,9 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     /* a press ends the arrows selecting panes, as any key but an arrow does:
      * after a click, the arrows are the program's again */
     if (press && m->mode == MODE_NAV) m->mode = MODE_NONE, m->dirty = true;
+    /* the map panels (mux_panels.c): a press on one, and what follows it
+     * wherever the pointer goes, over the bar too (a drag to the zone map) */
+    if (m->prompt == PROMPT_NONE && mux_panels_mouse(m, b, row, col, release)) return;
     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE &&
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
     /* the bar: a press on a button does what its key does, whatever else is up */
@@ -63,8 +66,13 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     }
     if (m->prompt != PROMPT_NONE) {
         /* typing a name: a click in its box keeps typing; anywhere else keeps
-         * the name as it was */
+         * the name as it was. Asked to end a process: a second click on the
+         * x ends it, any other click keeps it */
         struct pane *pp = m->prompt_pane;
+        if (m->prompt == PROMPT_END) {
+            if (press) mux_end_answer(m, pp && row == pp->brow && pp->close_col >= 0 && col >= pp->close_col - 1 && col <= pp->close_col + 1);
+            return;
+        }
         bool in_box = pp && row == pp->brow && col >= pp->box_col && col < pp->box_col + pp->box_w;
         if (press && !in_box) {
             m->prompt = PROMPT_NONE;
@@ -92,6 +100,17 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
      * name box types a new name over it. */
     struct pane *p = mux_pane_at(m, row, col);
     if (press && p && mux_info_on(m) && row == p->brow && p->brow == p->row - 1) {
+        if (p->close_col >= 0 && col >= p->close_col - 1 && col <= p->close_col + 1) { /* the x: end its process */
+            mux_end_ask(m, p);
+            return;
+        }
+        if (p->mark_col >= 0 && col >= p->mark_col && col < p->mark_col + 3) { /* [|] or [-]: the window's H or V changes */
+            int w = mux_slot_window(mux_shown_slot(m, p));
+            m->wide[w] = !m->wide[w];
+            m->layout_changed = true;
+            mux_relayout(m);
+            return;
+        }
         if (p != m->active) mux_set_focus(m, p);
         if (col >= p->box_col && col < p->box_col + p->box_w && p->id[0]) mux_prompt_open(m, PROMPT_RENAME);
         return; /* the name bar is not the program's */
@@ -172,6 +191,8 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     } else if (m->help) {
         m->help = false; /* any key puts the keys away */
         m->dirty = true;
+    } else if (m->pn.keys != PANEL_NONE && mux_panel_key(m, k, n)) {
+        /* a map panel has the keyboard: 1-9 or Esc was its key */
     } else if (mux_play_on(m, m->active) && mux_play_key(m, k, n)) {
         /* the active pane is playing back: the transport has the keys */
     } else if (mux_scroll_on(m, m->active) && mux_scroll_key(m, k, n)) {
@@ -183,11 +204,13 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         chat_input(m->chat, k, n, m->now);
     } else {
         /* Alt-arrows select the adjacent pane without the prefix, and past
-         * the screen's edge the view slides half a window that way, across
-         * the map - unless the pane is locked (its program gets them), or
-         * the map ends there (then they are the program's too). Ctrl-Alt-
-         * arrows move the pane (docs/map-spec.md). Arrows with Shift held
-         * are the program's. The modifier is xterm's: 3 Alt, 7 Ctrl-Alt. */
+         * the screen's edge the view moves one quad that way, into the next
+         * zone at a zone's edge - unless the pane is locked (its program
+         * gets them). At the map's edge a notice says so. Ctrl-Alt-arrows move the pane
+         * (docs/map-spec.md). Arrows with Shift held are the program's.
+         * The modifier is xterm's: 3 Alt, 7 Ctrl-Alt. Keys typed while no
+         * pane is on screen reach no program: the active pane is out of
+         * sight. */
         int mod = 1;
         char dir = mux_arrow_of(k, n, &mod, false);
         bool mine = dir && (mod == 3 || mod == 7) && !mux_pane_locked(m->active);
@@ -195,11 +218,14 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         if (to) {
             flush_keys(m);
             mux_set_focus(m, to);
-        } else if (mine && mod == 3 && (flush_keys(m), mux_shift(m, dir))) {
-            /* moved: the view went that way */
+        } else if (mine && mod == 3) {
+            flush_keys(m);
+            if (!mux_shift(m, dir)) mux_notice(m, "the map ends there");
         } else if (mine && mod == 7) {
             flush_keys(m);
             (void)mux_move_pane(m, dir); /* says why when it cannot */
+        } else if (!m->active || !m->active->visible) {
+            mux_notice(m, "no pane on screen");
         } else {
             mux_to_pane(m, k, n);
         }
@@ -243,11 +269,18 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     bool release = s[k - 1] == 'm';
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
-                    /* chat picks out what is its own (its window, a drag
-                     * of it) and hands the rest back */
-                    if (m->fl == FL_NONE && m->prompt == PROMPT_NONE && m->chat)
+                    /* the map panels take what is theirs first (mux_panels_first);
+                     * chat picks out what is its own (its window, a drag of
+                     * it) and hands the rest back. A press on chat brings it
+                     * over the panels, with the keyboard. */
+                    bool panels = mux_panels_first(m, mb, my - 1, mx - 1, release);
+                    if (!panels && m->fl == FL_NONE && m->prompt == PROMPT_NONE && m->chat) {
+                        if ((mb & 96) == 0 && !release && chat_covers(m->chat, my - 1, mx - 1))
+                            m->pn.chat_top = true, m->pn.keys = PANEL_NONE;
                         chat_input(m->chat, s, k, m->now);
-                    else mux_handle_mouse(m, mb, mx, my, release);
+                    } else {
+                        mux_handle_mouse(m, mb, mx, my, release);
+                    }
                 }
                 continue;
             }

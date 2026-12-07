@@ -114,7 +114,7 @@ int backmux_load_public_index(const char *path, struct backmux_public_index *pi)
 int backmux_load_public_index_by_id(const struct backmux_store *store, const char *id, struct backmux_public_index *pi);
 int backmux_load_record_by_id(const char *dir, const char *id, struct backmux_run_record *r, char *path, size_t n);
 
-/* THE id resolver: exact 64-hex id if its file exists, else a prefix matching
+/* THE id resolver: exact 12-hex id if its file exists, else a prefix matching
  * exactly one <id>.json in dir. Works on record and public-index directories. */
 /* 0 one match, -1 none (or an error), -2 several. */
 int backmux_resolve_record_id(const char *dir, const char *token, char *resolved, size_t n);

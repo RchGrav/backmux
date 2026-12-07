@@ -29,12 +29,12 @@ test_layouts_save_load_default() {
   local i f c r
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "y$i" -- sh -c "echo Y$i-UP; exec cat" "mark-y$i" >/dev/null && "$BACKMUX_TEST_BIN" save "y$i" >/dev/null || return 1; done
   start_term term y1 120 30 || return 1
-  pick_pane term mark-y2 || return 1
-  pick_pane term mark-y3 || return 1
+  add_pane term mark-y2 Enter || return 1
+  add_pane term mark-y3 Enter || return 1
   arrange_panes term y2 1B y3 1C || return 1
   "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
   f="$HOME/.config/backmux/layouts/work"
-  grep -Eq '^session 11A [0-9a-f]{64} y1$' "$f" || { echo "the layout does not hold y1 at 1A" >&2; cat "$f" >&2; return 1; }
+  grep -Eq '^session 11A [0-9a-f]{12} y1$' "$f" || { echo "the layout does not hold y1 at 1A" >&2; cat "$f" >&2; return 1; }
   out_has '^ *1 *3 .* work$' "$BACKMUX_TEST_BIN" layout list || return 1
   # the prefix then s saves the screen into the slot, what backmux opens
   # with; the layout's row in the Record Manager says whether the screen
@@ -47,7 +47,7 @@ test_layouts_save_load_default() {
   layout_row_shows term 'On screen: work, changed since it was saved' || { echo "the layout is not shown changed after panes moved" >&2; return 1; }
   # a pane not in the layout, and a member that ends
   "$BACKMUX_TEST_BIN" detach --name extra -- sh -c 'echo EXTRA-UP; exec cat' mark-extra >/dev/null || return 1
-  pick_pane term mark-extra || return 1
+  add_pane term mark-extra Enter || return 1
   "$BACKMUX_TEST_BIN" end y2 >/dev/null 2>&1 || return 1
   for i in $(seq 1 30); do mux_slots | grep -q 'y2' || break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" layout load work 2>/dev/null || { echo "load failed" >&2; return 1; }
@@ -63,7 +63,7 @@ test_layouts_save_load_default() {
   for i in $(seq 1 30); do [ -z "$(mux_slots)" ] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 50); do mux_slots | grep -q 'myshell' && break; sleep 0.1; done
-  mux_slots | grep -Eq '^11A:y1 11B:y2 11C:y3 12C:myshell $' || { echo "the shell did not open with its layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  mux_slots | grep -Eq '^11A:y1 11B:y2 11C:y3 12A:myshell $' || { echo "the shell did not open with its layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   # Records on the bar opens the Record Manager; the wheel steps down to the
   # layout, after the records; a second click on Records closes it
   read -r c r < <(screen_pos sterm ' Records ') || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }

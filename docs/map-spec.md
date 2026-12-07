@@ -1,32 +1,52 @@
 # The map: how panes are placed, shown and moved
 
-See `src/console/mux_shape.c` and `src/console/mux_layout.c` for the placement
-and viewport rules. `test_map_moves_and_zones` and the pane tests exercise
-these rules. See [Interactive controls](backmux.md) for current shortcuts.
+The rules below are implemented in `src/console/mux_shape.c` (homes, labels,
+how a window is divided), `src/console/mux_layout.c` (the view, zoom, new
+panes), `src/console/mux_nav.c` (selecting, moving, splitting),
+`src/console/mux_take.c` (attaching into a pane),
+`src/console/mux_panels.c` (the panels as floating windows, with
+`src/console/floatwin.c`), `src/console/mux_map_panel.c` (the windows
+panel) and `src/console/mux_zone_panel.c` (the zone panel and its
+magnifier). Both panels draw their lines with `src/screen/lines.c`. The
+map tests in `tests/test_map.sh`, `tests/test_backmux.sh` and
+`tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
 
-Lines marked **(filled in)** are details the design did not state, chosen
-so that the rules give one answer in every case. They are not confirmed:
-check those first.
+Lines marked **(filled in)** are details the design did not state. They
+were chosen so that the rules give one answer in every case, and they are
+not confirmed: check them first.
 
-The keys that drive it: Alt-arrows select and travel, and Ctrl-Alt-arrows
-move the active pane. After Ctrl-Space and an arrow, plain arrows select;
-after Ctrl-Space m, plain arrows move the active pane. No key steps a whole
-zone and no key moves a divider. The mouse drags a divider for the screen
-as it is; the map and saved layouts do not record it.
+## 1. Zones, windows and quads
 
-## 1. The map
+1. The map has 9 **zones**, 3 by 3. A zone has 9 **windows**, 3 by 3. A
+   window has 4 **quads**, 2 by 2. The map is therefore 18 by 18 quads.
+2. Zones and windows are numbered 1 to 9 in reading order. The quads of a
+   window are A (top left), B (top right), C (bottom left) and D (bottom
+   right).
+3. A quad has coordinates (x, y), counted from 0 at the top left. Why the
+   top left: a mouse click's column and row already count that way.
+4. Zones are separate. The screen never shows two zones at once, and no
+   pane is drawn across a zone border. Why: overlapping zones gave no use
+   in practice, and positions that cross zones were hard to follow. The
+   keys still cross from zone to zone (sections 6 and 9). Why: someone who
+   uses only the keyboard must be able to reach and arrange every zone.
+5. A `backmux` or `backmux shell` workspace starts in zone 1, window 1.
 
-1. The map is a grid of **places**, 18 wide and 18 high.
-2. A place has coordinates (x, y). x counts from the left and y counts from
-   the top, both from 0. Why from the top left: the rulers on a screenshot
-   and the column and row of a mouse click already count that way.
-3. A **window** is 2 by 2 places. A **zone** is 3 by 3 windows, which is 6
-   by 6 places. The map is 3 by 3 zones.
-4. Zones and windows are numbered 1 to 9 in reading order. The places of a
-   window are lettered A (top left), B (top right), C (bottom left) and
-   D (bottom right).
-5. The **address** of a place is its zone, its window and its letter, as in
-   `32C`. For the place (x, y):
+## 2. Labels
+
+1. A pane's **label** names its home quad within its zone. A pane alone in
+   its window is labelled with the window's number: `2`. In a window with
+   more than one pane, the label adds the quad: `2A`, `2B`, `2C`, `2D`.
+2. The name bars, the Go to pane list (Ctrl-Space g), the Record Manager
+   and every command's `<target>` use labels. A label refers to the zone
+   on screen. Commands accept either case.
+3. The bare window number names a pane only when the window has one pane.
+   For a split window, `backmux` asks for the quad: "window 2 has more than
+   one pane: say 2A, 2B, 2C or 2D".
+4. A pane in another zone has no label on this screen. The Go to pane list
+   shows it as `zone 3 1A`, and the Record Manager shows `Zone 3`.
+5. Files that programs read store a quad as its zone, window and letter,
+   as in `32C`. These files are layout files and `chat/mux.<pid>`. For the
+   quad (x, y):
 
    ```
    zone   = 1 + 3 * floor(y / 6) + floor(x / 6)
@@ -34,213 +54,343 @@ as it is; the map and saved layouts do not record it.
    letter = "ABCD"[2 * (y mod 2) + (x mod 2)]
    ```
 
-6. Zones and windows are only parts of an address. Nothing is contained in
-   them: a pane can lie across a window border or a zone border. Why: one
-   rule then covers every position of the view.
+## 3. Panes and homes
 
-## 2. Panes
+1. Every pane has one **home**: a quad. No two panes share a home.
+2. A quad is **free** when it is no pane's home.
+3. A layout stores each pane with its home, the H or V setting of each
+   window that has one, and the view's position. Nothing else is stored.
 
-1. Every pane has one **home**: a place. No two panes share a home.
-2. A place is **free** when it is no pane's home.
-3. A pane's **own block** is its home, the place to the right of it, the
-   place below it and the place diagonally below right. Places off the map
-   are left out.
-4. A layout is the list of panes with their homes. Nothing else is stored.
+## 4. How a window is divided
 
-## 3. What a pane holds
+A window with at least one pane is covered completely by its panes. Each
+free quad of the window goes to one pane of the same window:
 
-A pane holds a rectangle of places inside its own block. The rectangle
-depends only on where the homes are, not on the view. For a pane with its
-home at (x, y):
+1. Its **row neighbour** is the other quad in its row. Its **column
+   neighbour** is the other quad in its column.
+2. When exactly one of those two is a home, that pane takes the quad.
+3. When both are homes, the window's setting decides. With V, the column
+   neighbour takes it. With H, the row neighbour takes it.
+4. When neither is a home, the pane at the diagonal quad takes it.
 
-1. It **holds below** when the place (x, y+1) is on the map and free.
-2. It **holds right** when the place (x+1, y) is on the map and free, and no
-   pane has its home at (x+1, y-1). Why: that pane is directly above the
-   place and would grow taller into it, and taller wins over wider.
-3. It **holds the diagonal** when it holds right, holds below, and the place
-   (x+1, y+1) is on the map and free.
-4. Rules 1 to 3 are for V, the default: taller wins. The bar has a button
-   reading V or H. With H, wider wins, and the rules are mirrored: a pane
-   always holds the free place to its right, and holds the place below it
-   only when no pane lives directly to the left of that place. (Why a
-   direction at all: a pane that cannot have all four quadrants must grow
-   one way, both ways are valid, and the person's setting decides.)
-5. Its rectangle is then, for V (for H, read right for below and wide for
-   high):
+Every pane then holds a rectangle. Examples, for a window with homes at A,
+B and D, where C is free:
 
-   | Holds | Rectangle |
-   | --- | --- |
-   | right, below and the diagonal | 2 wide, 2 high |
-   | below (with or without right) | 1 wide, 2 high |
-   | right only | 2 wide, 1 high |
-   | neither | 1 wide, 1 high |
+```
+V: A takes C          H: D takes C
++-----+-----+         +-----+-----+
+|     |  B  |         |  A  |  B  |
+|  A  +-----+         +-----+-----+
+|     |  D  |         |     D     |
++-----+-----+         +-----------+
+```
 
-   Why the second row: a pane must stay a rectangle, so when it cannot have
-   the diagonal it keeps one direction, and taller comes first.
+With homes at A and D only, V gives two columns (A and C, B and D) and H
+gives two rows (A and B, C and D).
 
-No place can end up in two panes' rectangles under these rules.
+**The setting.** Each window has its own H or V. V is the default, and a
+window with no panes goes back to V. The name bar of a window's first pane
+on screen shows the setting on its left, in a box of its own before the
+label: `[|]` for V and `[-]` for H. A click on it switches the setting. The
+setting shows only when that click would change the screen: when the
+setting decides how the window is divided (rule 3). With Quadrants on it
+never shows. Why only then: elsewhere a click on it
+would change nothing. The setting is also not shown while Info (the name
+bars) is off, or for the 3 seconds a message shows on that name bar when
+the message would not fit beside it. Why one setting per window: the screen
+can show parts of up to four windows, and each keeps its own shape.
 
-## 4. The view
+## 5. The view
 
-1. The view shows 2 by 2 places. Its top-left place is (vx, vy), and both
-   can be any value from 0 to 16. Why any value: the view moves by one
-   place, which is half a window, so the neighbour across a border is never
-   more than half a screen away.
-2. Each place in view is one quarter of the screen. The line between left
-   and right and the line between top and bottom sit in the middle and do
-   not move. They are the screen's lines, not a window's, because a pane
-   can lie across windows.
-3. A pane is **visible** when its rectangle and the view share a place. Its
-   **visible part** is those shared places.
-4. A place in view that is in no pane's rectangle is **spare**. Spare places
-   are shared out in two passes:
-   With H the two passes run in the other order, wider first.
-   - **Taller.** Take each visible pane whose visible part is one place
-     high. Look at the places in the view's other row, in the columns of
-     its visible part. If all of them are spare, the pane takes them.
-   - **Wider.** Then take each visible pane whose visible part is one place
-     wide. Look at the places in the view's other column, in the rows of
-     its visible part. If all of them are spare, the pane takes them.
-5. A pane is drawn whole, fitted to the places it has in view. It is never
-   cropped. Its program is told its new size.
-6. When no pane is visible, the view is empty.
+1. The view shows 2 by 2 quads, one quarter of the screen each. Its
+   top-left quad is (vx, vy). It moves one quad at a time, which is half a
+   window, so it shows one window, halves of two, or quarters of four.
+2. The view stays inside one zone: vx and vy are each at most 4 quads past
+   the zone's first column or row.
+3. The line between left and right and the line between top and bottom
+   sit in the middle of the screen. A drag on a line moves it for the
+   screen as it is; layouts do not record it.
+4. A quad in view that belongs to an empty window goes to the pane beside
+   it on screen, as a free quad goes to its neighbour within a window:
+   across the line into the empty window first, then the other way, then
+   diagonally. So whenever a pane is in view, the panes fill the screen.
+   Only a screen with no pane on it says "No panes here"; with no pane on
+   screen at all, the message also names Ctrl-Space r. With Quadrants on,
+   each quad is its own, and an empty quad says "No panes here". Why: an
+   empty half of the screen holds nothing, and the pane beside it can use
+   the room. The cost: one quad into an empty window, the screen can look
+   the same as before; the maps on the bar show where the view is. No
+   slide is drawn for such a move, because the slide draws whole windows
+   and would show the empty half that the panes then cover.
+5. A pane is drawn whole, fitted to the cells it has in view, and never
+   cropped. Its program is told the new size.
+6. **Sort, Spread and Quadrants** arrange each zone's panes within that
+   zone, so a pane is never shown in another zone than its home's. Sort
+   puts the zone's panes in name order into the quads that are homes.
+   Quadrants puts them four to a window from window 1, one to a quad.
+   Spread puts them one to a window, at quad A; **(filled in)** with more
+   than nine panes in the zone, the tenth and later go round again at
+   quad B, then C, then D. Why within the zone: zones are separate (1.4).
 
-Two panes never compete in a pass: inside a 2 by 2 view, a place has only
-one neighbour above or below it and only one beside it.
+## 6. Selecting panes and windows
 
-## 5. Selecting and travelling
+1. **Alt-arrow, when a pane on screen lies that way.** That pane becomes
+   the active pane.
+2. **Alt-arrow at the screen's edge.** The view moves one quad that way,
+   whether that quad holds a pane or not. The pane that came into view
+   beside the active pane becomes active. When none came in, the active
+   pane stays if it is still in view, else the pane in view nearest to it
+   becomes active. At a zone's edge the view goes on into the next zone,
+   onto the window across the border: two quads, since it never straddles
+   two zones. At the map's edge it stays, and a notice says "the map ends
+   there". Why one quad, empty or not: the screen moves as
+   far as asked, so it never jumps a gap between windows.
+   **(filled in)** While no pane is on screen, typed keys reach no
+   program, and a notice says "no pane on screen". Why: the active pane is
+   out of sight, and keys sent to it would land unseen.
+3. **Ctrl-Space 1–9.** The view goes to that window of the zone on screen,
+   and its first pane becomes active. For an empty window, a notice says
+   "window N is empty".
+4. **Ctrl-Space 0.** The zone panel opens (section 10). Pressing 1–9
+   goes to that zone: to its lowest-numbered window with a pane. **(filled in)** An empty zone gets a new terminal at window 1,
+   quad A. Why: the screen always shows a pane, and a person who picks an
+   empty zone means to work there.
 
-One visible pane is **selected**. Keys typed go to its program.
+## 7. New terminals and splits
 
-1. **An arrow, when a visible pane lies that way.** That pane becomes
-   selected. **(filled in)** When two panes lie that way, the upper one
-   wins for left and right, and the left one wins for up and down.
-2. **An arrow, when the selected pane touches the edge of the view that
-   way.** The view moves that way until a pane comes into view, and the
-   pane that came in nearest to where the selection was becomes selected.
-   If no pane lies that way, the view stays and the key goes to the
-   program. This is how the view moves today, kept as it was.
-3. **A window by its number** (Ctrl-Space 1-9). The view goes to that
-   window of the zone on screen and a pane there becomes selected. A window
-   with no panes is not shown, and a notice says so.
+1. **Ctrl-Space Enter** opens a new terminal (the person's shell) in the
+   zone on screen:
+   1. at quad A of the lowest-numbered empty window;
+   2. else at quad D of the lowest-numbered window whose only pane is at A;
+   3. else **(filled in)** at the first free quad, in reading order.
 
-## 6. Adding and removing panes
+   A full zone is refused with "this zone is full".
+2. The new pane becomes active, and the view goes to its window. A pane
+   alone in its window fills the screen. A pane that joins another (case
+   2 or 3) is shown with a **temporary zoom**, so it also fills the
+   screen. Why: a new terminal is always seen full screen first.
+3. **Zoom.** The active pane fills the screen, and its name bar shows
+   ZOOM. Ctrl-Space z turns zoom on, and the bar's Zoom button turns green.
+   It stays on while other panes are selected, until Ctrl-Space z or the
+   Zoom button turns it off. During a temporary zoom the Zoom button is
+   yellow. A temporary zoom ends when another pane becomes active or the
+   view moves, and Ctrl-Space z also ends it. Zoom of either kind ends
+   when one pane is left.
+4. **Splits.** Ctrl-Space `|` opens a new terminal at the active pane's row
+   neighbour, Ctrl-Space `-` at its column neighbour, and Ctrl-Space `/` at
+   its diagonal quad. From a pane at A, these give AB, AC and AD. The new
+   pane becomes active, without a temporary zoom: a split is made to see
+   both panes. A split is refused when the quad is taken ("1B is taken").
+   **(filled in)** It is also refused while Sort, Spread or Quadrants is
+   on, because those views do not show the base's quads.
+5. **The pane limit.** A workspace holds at most 96 panes. A new pane past
+   that (a terminal, a split, an attach that adds one) is refused with
+   "all 96 panes are open: start backmux in a new terminal". A layout with
+   more is opened up to the limit, and the rest are reported. Why 96: the
+   map has room for 324, more than a person uses; more panes need another
+   workspace.
 
-1. Auto layout places each new or attached pane by its home, the pane's
-   upper-left place. The first search requires the places immediately
-   above, below, left and right to be free of other pane homes. Diagonal
-   homes are allowed.
-2. Of the places that rule leaves, the pane takes the one closest to the
-   active pane's home. With no active pane, closest to the view's top-left
-   place. **(filled in)** Closest is by straight-line distance, so a
-   diagonal neighbour comes before a place two over; equally close, the
-   lower address.
-3. If no place meets that rule, auto layout looks for the nearest free place
-   outside the panes' saved homes. If none exists, it uses the nearest free place.
-4. The person is moved to the new pane: it is selected, and the view moves
-   the fewest places needed to show it. The same holds for a pane picked
-   from the list of terminals that is already on the map.
-5. Ten panes added one after another from 11A land at 11D, 12A, 12D, 13A,
-   13D, 16A, 15D, 15A and 14D: each diagonal to the one before.
-6. Moving a pane is how panes are put side by side. There is no split.
-7. When a pane leaves, its home becomes free. Every rectangle is worked out
-   again from section 3.
+## 8. Attaching and launching into the active pane
 
-## 7. Moving a pane
+An attach or launch from the Record Manager or the bar's counters (a
+viewer of a server's log, a relaunch) takes the active pane's place. What
+happens to the pane that was there depends on what it runs:
 
-A move takes the selected pane S one place in a direction. Let A be the
-place S is leaving and B the place it is going to.
+1. A shell waiting at its prompt is ended (`backmux end`). Its process
+   record and launch recipe stay. Backmux reads this from the kernel: the
+   process is a shell started without a command, its terminal's foreground
+   process group is the shell's own, and it has no child processes. Why:
+   that shell holds no work, and it is what a split leaves; a split and
+   then an attach puts the process into the split.
+2. Any other pane keeps running. When the incoming process is already a
+   pane in this workspace, the two trade places. Otherwise the pane that
+   was there is detached, and its process keeps running.
+3. With no active pane, the incoming pane goes where a new terminal goes
+   (section 7).
+4. With no pane on screen (an empty window shown from a map panel, or the
+   view moved onto empty quads), the incoming pane goes into the first
+   free quad on screen, and the active pane, out of sight, stays where it
+   is. A process already a pane in this workspace moves there. Why: the
+   person is looking at that empty window, so it is the place they chose.
 
-1. If B is off the map, nothing happens.
+When a pane leaves, its home becomes free and its window is divided again
+by section 4.
+
+## 9. Moving a pane
+
+A move takes the active pane S one quad in a direction (Ctrl-Alt-arrows,
+or arrows after Ctrl-Space m). Let A be the quad S leaves and B the quad
+it goes to.
+
+1. If B is off the map, nothing moves, and a notice says "the map ends
+   there". B in the next zone is allowed: S crosses the border.
 2. If B is free, S's home becomes B.
 3. If B is the home of a pane Z, the two trade: S's home becomes B and Z's
    home becomes A.
-4. **With a saved layout.** A pane's saved home is its home in the saved
-   layout. If S's previous step pushed a pane Y off Y's saved home, and that
-   saved home is A, then before rule 3 is applied Y goes back to A, and the
-   place Y came from takes A's part in rule 3: Z goes there instead. Only
-   the pane that S itself has just pushed goes back. A pane the person
-   moved away on purpose stays where it was put. **(filled in: this is the
-   exact form of "a pane that was passed over goes back". An earlier form
-   returned any pane whose saved home was A, and a review showed it pulled
-   back panes that had been moved on purpose.)**
-5. A pane with no saved home, or any pane when no layout is saved, simply
-   trades under rule 3.
-6. **(filled in)** If S's home is no longer in view after the move, the
-   view moves the fewest places needed to show it.
-7. A move is shown. When the view moves, the screen slides. When the view
-   stays, the pane glides from where it was to where it is.
+4. **With a saved layout.** A pane's saved home is its home in the layout
+   last saved or loaded. If S's previous step pushed a pane Y off Y's saved
+   home, and that saved home is A, Y goes back to A first. The quad Y came
+   from then takes A's part in rule 3. Only the pane that S itself has
+   just pushed goes back: a pane the person moved away on purpose stays
+   where it was put.
+5. After Ctrl-Space m, 1–9 sends S to the first free quad of that window
+   in the zone on screen.
+6. When S's home is no longer in view, the view moves the fewest quads
+   needed to show it, inside S's zone; after S crosses a border, into its
+   new zone. A move is shown: the screen slides
+   when the view moves, and the pane glides when the view stays.
+7. Moving needs the base layout. While Sort, Spread or Quadrants is on, a
+   notice says to turn it off first.
 
-A move changes the current layout only. The saved layout changes when the
-person saves. The saved layout is the one last saved or loaded.
+A move changes the current screen only. A saved layout changes when the
+person saves it.
 
-## 8. Worked examples
+## 10. The windows panel and the zone panel
 
-Each is a scene that can be animated. Addresses are in zone 1 and are
-written without the zone digit.
+The bar shows two small braille maps after Info: the left one for the
+windows of the zone on screen, the right one for the zones. A click on a
+map opens its panel, and a second click closes it.
 
-**Scene 1. One pane seen from four positions.** A single pane has its home
-at 1D. Its rectangle is 1D, 2C, 4B, 5A.
+**Floating windows.** Both panels are floating windows over the panes, as
+chat's window is. Both can be open at once, beside chat. Why: the person
+can click through windows and zones and watch the screen follow, or drag
+a pane from one panel into the other.
 
-```
-1A  1B | 2A  2B
-1C [1D | 2C] 2D
--------+-------
-4A [4B | 5A] 5B
-4C  4D | 5C  5D
-```
+- Each panel has a title bar: "Windows panel · zone N" and "Zone panel". A
+  drag on the title bar moves the panel. A click on the × at its right end
+  closes it.
+- A panel closes only with a click on its map, a click on its ×, or Esc
+  while it has the keyboard. Clicks inside a panel leave it open.
+- A press on a panel draws it over the other panel and chat, and gives it
+  the keyboard. A press on chat draws chat over the panels.
+- The title bar has chat's colors: blue while the panel has the keyboard,
+  gray otherwise.
+- A panel with the keyboard takes 1–9 and Esc. **(filled in)** Any other
+  key goes to the active pane, and the keyboard goes back to that pane. A
+  press on a pane also takes the keyboard back. Why: typing means the
+  person is back at work in the pane.
+- The windows panel opens above the bar, its left edge under the left map.
+  **(filled in)** It opens further left when that leaves no room for the
+  zone panel beside it. The zone panel opens to the right of the windows
+  panel.
+- **(filled in)** A panel the person moved opens where it was put, until
+  the workspace ends. A panel stays whole on the screen, above the bar.
+- The pane list and the Record Manager hide the panels while they are up.
 
-From any view that includes one of those four places, it is the only pane
-visible, so it takes the spare places and fills the screen.
+**The windows panel** draws the zone's 9 windows, each with its 4 quads,
+and a line wherever two panes or two windows meet. The view is drawn in
+heavy lines, as one closed box. Each pane shows its name in its quads: a
+generated name as its adjective over its noun, and the running program
+above the name when the pane is more than one quad wide or high. A name
+too long for its space is cut with "…". A name goes in the part of its
+pane inside the view when the pane reaches into the view. Why: the view's
+lines are drawn over the panes, and a name written across one would lose
+the letter under it. A window has its `[|]` or `[-]` on its top border when
+a click on it would change the screen, by the rule for the name bar
+(section 4): for most windows, when it has two panes on a diagonal, or
+three. A click on it switches the setting. Where a light line meets the
+view, the piece carries both (as ╃ at a corner). Why heavy lines: Unicode
+has a piece for every mix of light and heavy lines, so the box never
+breaks; double lines have no mixed corner pieces, and fonts draw their
+junctions with gaps.
 
-**Scene 2. Two panes, diagonal.** Homes at 1A and 1D. The pane at 1A holds
-right and below but not the diagonal, so its rectangle is 1A, 1C. With the
-view on window 1, the pane at 1D has one place in view, and 1B is spare. It
-grows taller into 1B.
+- A click on a pane shows its window and makes the pane active.
+  **(filled in)** A click on an empty window shows that window. Why: the
+  screen can show an empty part of a zone (section 5, rule 4).
+- A pane dragged onto a quad moves there. A pane already there trades
+  places with it.
+- A window dragged by its top border onto another window trades places
+  with it: panes, quads and setting.
+- A drag into the zone panel, or onto the right map on the bar, carries
+  the pane or window on to the zone panel's magnifier, with the button
+  still held. The right map opens the zone panel when it is closed.
+- With Sort, Spread or Quadrants on, the panel shows the zone as that view
+  arranges it, with the `[|]` or `[-]` that apply there (none with
+  Quadrants, where each quad is its own). A click on a pane still shows
+  it. A drop on a quad is refused with the notice of section 9, rule 7.
+  The zone panel still sends a pane or a window's shown panes to another
+  zone. Why: moving within the zone needs the base, which the panel does
+  not show then; sending to another zone does not.
+- 1–9 shows that window, as Ctrl-Space 1–9 does. 0 opens the zone panel.
 
-```
-+--------+--------+
-|        |        |
-|  1A    |  1D    |
-|        |        |
-+--------+--------+
-```
+**The zone panel** opens with a click on the right map, with
+Ctrl-Space 0, or from a drag (above). It draws the 9 zones, 3 by 3,
+between light lines, with no numbers. The zone on screen is drawn in heavy
+lines. A zone is 6 columns by 3 rows: a column for each quad across, a row
+for each window down. A cell's top half is a quad of its window's top row
+(A or B), and its bottom half a quad of the bottom row (C or D). The quads
+show the panes as the screen arranges them, as on the windows panel. The
+panel is dark; a pane's home is light gray, and the active pane's home is
+green. **(filled in)** The 4 quads on screen are a shade lighter. Why: the
+panel then shows where the screen is within its zone.
 
-**Scene 3. Two panes, one above the other.** Homes at 1A and 1C. Neither
-can hold below within the window, so the pane at 1A holds right.
+- A click on a window shows that window, empty or not: the view's top-left
+  quad goes to the window's quad A. Why: the person browses by clicking,
+  and an empty window is a place to move to.
+- 1–9 goes to that zone (section 6, rule 4).
 
-```
-+-----------------+
-|       1A        |
-+-----------------+
-|       1C        |
-+-----------------+
-```
+**The magnifier** moves a pane or window carried from the windows panel to
+a quad of any zone. It is out only during that drag. It shows the 4 quads
+of one window, A and B over C and D, each 2 cells wide and 1 high, side by
+side inside heavy lines. A taken quad is light gray, the carried pane's
+own home green, and a free quad dark. The magnifier shows homes, which are
+what it moves.
 
-**Scene 4. A neighbour stays in sight.** Homes at 1D and 5D. Put the view
-on window 5. The pane from 1D is visible through 5A. Places 5B and 5C are
-spare. Each pane grows taller, and they stand side by side.
+- While the button is held, the magnifier follows the pointer, which is on
+  quad D's left cell. It shows the window under the pointer. Over a line
+  between zones it stays where it is **(filled in)**.
+- When the button is released over the magnifier, the magnifier stays.
+  Released anywhere else, the drag ends and nothing moves.
+- A free quad flashes while the pointer is on it.
+- A left click on a free quad moves the terminal there. The screen stays.
+- A right click on a free quad moves the terminal there, and the screen
+  follows: the pane becomes active.
+- After a move the magnifier closes. Why: one drag moves one terminal
+  once, and the next drag starts on the windows panel.
+- A click on a taken quad does nothing, and no notice shows.
+- When the pointer leaves the magnifier with no button held, the
+  magnifier closes and nothing moves.
+- A press on the magnifier and a drag carry it on.
 
-**Scene 5. A pane reaching in keeps its place.** Homes at 1C and 4C. The
-pane at 1C holds 1C, 1D, 4A, 4B. With the view on window 4 it is shown
-across the top, and the pane at 4C is shown across the bottom. The pane at
-4C does not get 4A, because 4A is in the other pane's own block.
+**(filled in)** A window goes only to an empty window. Its panes go to the
+same quads there, and its setting goes with them. A click on any quad of
+an empty window sends the window, and all 4 quads flash together. With
+Sort, Spread or Quadrants on, a move within the terminal's own zone is
+refused with the notice of section 9, rule 7. A move to another zone
+works. Why: the same as for the windows panel.
 
-**Scene 6. Panes arriving, and panes put together.** Start with an empty
-map and add four panes. Each takes a window of its own: 11A, 12A, 13A, 14A,
-each filling the screen when the view is on it. Then put them together in
-window 1 by moving them, at 11A, 11B, 11C, 11D:
+The magnifier's lines join the panel's lines where they cross. A light
+line that reaches its edge shows as a light arm on the heavy edge (as `┷`),
+and the lines under it are hidden. The magnifier reaches up to 2 columns
+past the panel's left side, 1 past its right side, and up over its title
+bar. While the magnifier is out, Backmux asks the terminal to report
+pointer motion with no button held. Why: the magnifier closes when the
+pointer leaves it.
 
-```
-one          two          three        four
-+-------+    +---+---+    +---+---+    +---+---+
-|       |    |   |   |    | 1 |   |    | 1 | 2 |
-|   1   |    | 1 | 2 |    +---+ 2 |    +---+---+
-|       |    |   |   |    | 3 |   |    | 3 | 4 |
-+-------+    +---+---+    +---+---+    +---+---+
-```
+## 11. Worked examples
 
-**Scene 7. Moving a pane along a row.** X is moved to the right twice.
+Labels are in the zone on screen.
+
+**Scene 1. Terminals arriving.** From one shell at window 1, Ctrl-Space
+Enter eight times opens terminals at 2, 3, 4, 5, 6, 7, 8 and 9, each
+filling the screen. The ninth goes to 1D, beside the first shell. It is
+shown with a temporary zoom until the person moves on.
+
+**Scene 2. Splits.** One pane at 1. Ctrl-Space `|` opens 1B: the window is
+two columns, 1A and 1B. Ctrl-Space `-` from 1A opens 1C: with V, 1B takes
+1D and stays full height; with H, 1C takes 1D and spans the bottom.
+
+**Scene 3. Attaching into a split.** One pane at 1 runs a program. Ctrl-Space
+`|` opens a shell at 1B. Ctrl-Space r, then Enter on a running terminal
+puts it at 1B and ends the shell that was there.
+
+**Scene 4. The view across windows.** Panes at 1 and 2 (each alone in its
+window). Alt-Right at the screen's right edge moves the view half a
+window: the right column of window 1 and the left column of window 2 share
+the screen. Each pane is fitted to its half.
+
+**Scene 5. Moving a pane along a row.** X is moved right twice in a row of
+X, Y, Z.
 
 ```
              saved layout   no saved layout
@@ -249,26 +399,27 @@ one move     Y  X  Z        Y  X  Z
 two moves    Z  Y  X        Y  Z  X
 ```
 
-With a saved layout, Y is back at its saved home after the second move, and
-only Z has traded with X.
+With a saved layout, Y is back at its saved home after the second move,
+and only Z has traded with X.
 
-## 9. Consequences to know
+## 12. Consequences to know
 
-- With three panes in a window, one is always tall beside two stacked. A
-  pane across the full width beside two others cannot be made.
-- Moving the view changes the size of the panes in it, and each change makes
-  the program redraw.
-- The same pane can be visible from up to nine positions of the view.
+- Moving the view changes the size of the panes in it, and each change
+  makes their programs redraw.
+- A pane can be visible from several positions of the view, but never from
+  another zone.
 
-## 10. Not specified here
+## 13. Ending a pane's process
 
-- **Zoom.** The selected pane fills the screen. Zoom stays on until
-  Ctrl-Space z or Zoom on the bar turns it off, or one pane is left:
-  selecting another pane zooms that pane, and moving a pane, Sort, Spread,
-  and Quadrants keep it on.
-- **The three views** (alphabetize, spread, quadrants) and whether they stay
-  states laid over the layout.
-- **A pane pushed out when another grows.** It should go to a free
-  window that is not part of the saved layout. No growing action is defined
-  here that could push a pane out.
-- **Keys.** See [Interactive controls](backmux.md) or run `backmux help keys`.
+1. Ctrl-Space k ends the active pane's process. The × at the right end of
+   a pane's name bar does the same for that pane.
+2. A shell waiting at its prompt (section 8, rule 1) ends at once.
+3. Any other program asks first: the name box reads "End NAME? y/n". y,
+   or a second click on the ×, ends it; any other key or click keeps it,
+   and a notice says "not ended". Why ask: a stray click on a small × would
+   otherwise end running work, such as an agent's session.
+4. Ending is `backmux end`: a hang-up, then SIGKILL after five seconds.
+   The pane closes at once, and the next pane on screen becomes active.
+   The process record stays. The workspace does not wait for the process
+   to go.
+5. Ending the last pane closes the workspace, as detaching it does.

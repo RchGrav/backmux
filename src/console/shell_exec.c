@@ -51,6 +51,22 @@ static int shell_child(void *ctx) {
     return setenv("PROMPT_COMMAND", shell->prompt, 1);
 }
 
+/* The inherited PROMPT_COMMAND, cut before the prompt hook of the Backmux
+ * shell that started this one. That hook writes to the other shell's pipes
+ * by descriptor number. In this shell the number is closed ("bash: 11: Bad
+ * file descriptor" at each prompt) or names another file. Text after the
+ * hook comes from that shell's startup files, which run again here. */
+static char *inherited_prompt(void) {
+    const char *existing = getenv("PROMPT_COMMAND");
+    char *own = strdup(existing ? existing : "");
+    if (!own) return NULL;
+    char *hook = strstr(own, "__backmux_dispatch() {");
+    if (hook) *hook = '\0';
+    size_t n = strlen(own);
+    while (n && own[n - 1] == '\n') own[--n] = '\0';
+    return own;
+}
+
 static const char *program_name(const char *program) {
     const char *slash = strrchr(program, '/');
     const char *name = slash ? slash + 1 : program;
@@ -70,15 +86,17 @@ struct backmux_shell_exec *backmux_shell_exec_prepare(struct backmux_term_spawn 
         int flags = fcntl(fd, F_GETFL);
         if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) goto failed;
     }
-    const char *existing = getenv("PROMPT_COMMAND");
-    if (asprintf(&shell->prompt,
+    char *existing = inherited_prompt();
+    if (!existing) goto failed;
+    int made = asprintf(&shell->prompt,
                  "%s%s__backmux_dispatch() { local __backmux_request; "
                  "builtin printf 'q\\n' >&%d; "
                  "IFS= builtin read -r -u %d __backmux_request && builtin eval \"$__backmux_request\"; }; "
                  "builtin printf 'p\\n' >&%d",
-                 existing ? existing : "", existing && *existing ? "\n" : "",
-                 shell->child_fd[SHELL_STATUS], shell->child_fd[SHELL_COMMAND], shell->child_fd[SHELL_STATUS]) < 0)
-        goto failed;
+                 existing, *existing ? "\n" : "",
+                 shell->child_fd[SHELL_STATUS], shell->child_fd[SHELL_COMMAND], shell->child_fd[SHELL_STATUS]);
+    free(existing);
+    if (made < 0) goto failed;
     spawn->prepare_child = shell_child;
     spawn->context = shell;
     return shell;

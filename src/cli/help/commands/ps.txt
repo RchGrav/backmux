@@ -8,7 +8,7 @@ observed host ports, and name.
 
   -a, --all          Include inactive processes.
   -q, --quiet        Print one ID per line.
-  --no-trunc         Show full IDs and launch commands.
+  --no-trunc         Show whole launch commands.
   -f, --filter KEY=VALUE
                      Filter by id prefix, name substring, status, or type.
   --format FORMAT    Print fields using a template or JSON objects.

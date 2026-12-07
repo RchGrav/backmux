@@ -7,7 +7,6 @@
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
 bool g_slide = true; /* the view slides when it moves; config slide off, or the bar's Slide, turns it off */
-bool g_wide; /* panes that cannot go full grow wider first (H), not taller (V) */
 
 void backmux_console_set_slide(bool on) {
     g_slide = on;
@@ -232,6 +231,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         int timeout = m->dirty || mux_play_moving(m) || mux_manager_moving(m) ? MUX_FRAME_MS : MUX_LOOK_MS;
         int64_t bar = mux_scroll_due(m); /* the scrollback's bar hides then */
         if (bar >= 0 && bar < timeout) timeout = (int)bar + 1;
+        int64_t flash = mux_zone_panel_due(m); /* a free quad under the magnifier's pointer flashes */
+        if (flash >= 0 && flash < timeout) timeout = (int)flash + 1;
         if (m->chat) {
             int64_t due = chat_due_in(m->chat, m->now);
             if (due >= 0 && due < timeout) timeout = (int)due;

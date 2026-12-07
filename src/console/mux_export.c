@@ -22,8 +22,8 @@ const char *mux_export_start(struct mux *m, char *const args[]) {
     struct mux_export_job *job = calloc(1, sizeof(*job));
     if (!job) return "Could not start export.";
     m->export_job = job;
-    job->errors = tmpfile();
-    job->progress = tmpfile();
+    job->errors = mux_tmpfile();
+    job->progress = mux_tmpfile();
     if (job->errors && job->progress &&
         (job->pid = mux_spawn_self(NULL, -1, args, job->errors, job->progress, true)) > 0) return NULL;
     mux_export_forget(m);

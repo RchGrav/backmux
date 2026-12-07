@@ -32,14 +32,14 @@ HELP                                        config   Change your defaults
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux
-  panes      Panes, windows, places, views, layouts, chat
+  panes      Panes, windows, zones, views, layouts, chat
   keys       Every key in an attached terminal
   tui        Inspect and control a terminal app
   share      Work with an agent on an app
   messaging  Send messages from outside backmux
   service    Background services and jobs
   launch     Launch modes and options
-  targets    Names, IDs, places, prefixes
+  targets    Names, IDs, labels, prefixes
   system     Your store and the root-managed store
   scripting  Output, timeouts, exit codes
   aliases    Docker-style commands and options

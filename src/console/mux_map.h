@@ -1,0 +1,96 @@
+#pragma once
+#ifndef BACKMUX_CONSOLE_MUX_MAP_H
+#define BACKMUX_CONSOLE_MUX_MAP_H
+/* console/mux_map.h - the map of zones, windows and quads, and the view
+ * over it (docs/map-spec.md). Included by mux.h; the functions are in
+ * mux_shape.c (the base and placement), mux_layout.c (the view), mux_nav.c
+ * (selection and moves) and mux_take.c (attach into the active pane's
+ * place). */
+
+/* The map: 3 by 3 zones, each 3 by 3 windows, each 2 by 2 quads (A B over
+ * C D). A quad is a place; a place's index is y * MUX_MAP + x, counted from
+ * the top left (as screenshot rulers and mouse clicks count). */
+#define MUX_MAP 18
+#define MUX_ZONE 6                    /* places across a zone */
+#define MUX_SLOTS (MUX_MAP * MUX_MAP) /* places */
+#define MUX_VIEW_MAX (MUX_ZONE - 2)   /* the furthest the view's top-left place goes in its zone */
+#define MUX_MAX_WINDOWS 9             /* windows in a zone, numbered 1-9 in reading order */
+#define MUX_ZONES 9                   /* zones on the map, numbered 1-9 in reading order */
+#define MUX_WINDOWS (MUX_ZONES * MUX_MAX_WINDOWS) /* windows on the map: zone * 9 + window */
+#define MUX_CAM_TILES 12              /* windows kept drawn while the view travels */
+/* The most panes one workspace holds, and the notice at that limit. The map
+ * has room for MUX_SLOTS; 96 is the person's choice of the most one
+ * workspace should hold. More panes need another workspace. */
+#define MUX_MAX_PANES 96
+#define MUX_PANES_FULL "all 96 panes are open: start backmux in a new terminal"
+_Static_assert(MUX_MAX_PANES <= MUX_SLOTS, "every pane needs a quad");
+
+struct mux;
+struct pane;
+
+/* mux_shape.c */
+struct pane *mux_place_owner(const struct mux *m, struct pane *const *g, int x, int y);
+int mux_slot_rank(int s);
+int mux_rank_slot(int r);
+int mux_slot_window(int s);                 /* the window (zone * 9 + window) a place is in */
+int mux_window_residents(struct pane *const *g, int w); /* panes whose home is in window w */
+void mux_place_address(int s, char out[4]); /* "32C": zone, window, quad; layout files and chat/mux.<pid> */
+int mux_parse_address(const char *w);       /* "32C" as a place, -1 if not one */
+void mux_quad_label(int s, char out[4]);    /* "1B": a quad of the zone, by window and letter */
+int mux_window_count(const struct mux *m, int w);
+int mux_base_slot(const struct mux *m, const struct pane *p);
+int mux_shown_slot(const struct mux *m, const struct pane *p);
+void mux_position_label(const struct mux *m, const struct pane *p, char out[4]);
+void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n);
+int mux_parse_position(const struct mux *m, const char *w);
+int mux_new_place(const struct mux *m, int zone);
+bool mux_base_add(struct mux *m, struct pane *p);
+void mux_base_put(struct mux *m, struct pane *p, int slot);
+void mux_base_remove(struct mux *m, struct pane *p);
+const char *mux_base_send(struct mux *m, struct pane *p, int to);
+const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy);
+const char *mux_base_to_window(struct mux *m, struct pane *p, int w);
+void mux_windows_swap(struct mux *m, int a, int b);
+const char *mux_window_send(struct mux *m, int w, int to);
+void mux_view_compute(struct mux *m);
+int mux_pane_total(const struct mux *m);
+/* mux_layout.c & mux_nav.c */
+int mux_view_window(const struct mux *m);
+int mux_view_zone(const struct mux *m);
+int mux_window_key(int w);
+struct pane *mux_view_place(const struct mux *m, int qx, int qy);
+bool mux_window_hv_matters(const struct mux *m, int w);
+int mux_base_cells(const struct mux *m, struct pane *cell[4]);
+void mux_relayout(struct mux *m);
+void mux_set_focus(struct mux *m, struct pane *p);
+void mux_align(struct mux *m, int w);
+void mux_align_window(struct mux *m, int w); /* the view onto window w (zone * 9 + window), empty or not */
+void mux_go_zone(struct mux *m, int zone);
+void mux_view_show(struct mux *m, int slot);
+void mux_view_clamp(int *vx, int *vy);
+void mux_zoom_end_temporary(struct mux *m);
+void mux_settle(struct mux *m);
+void mux_focus_in_view(struct mux *m);
+int mux_add_pane(struct mux *m, struct pane *p);
+int mux_add_pane_at(struct mux *m, struct pane *p, int slot);
+struct pane *mux_pane_at(const struct mux *m, int row, int col);
+struct pane *mux_neighbor(const struct mux *m, char dir);
+bool mux_shift(struct mux *m, char dir);
+bool mux_move_allowed(struct mux *m);
+bool mux_move_pane(struct mux *m, char dir);
+void mux_split(struct mux *m, int dx, int dy);
+/* mux_take.c: a pane attached or launched in the workspace takes the
+ * active pane's place, or with no pane on screen goes into the window on
+ * screen. np is opened and not placed; known is the pane that shows the
+ * same process already, NULL when none. 0, or -1 with a notice. */
+int mux_take_place(struct mux *m, struct pane *np, struct pane *known);
+/* Whether mux_take_place adds a pane rather than taking one's place. */
+bool mux_take_adds(const struct mux *m);
+/* mux_end.c: ending a pane's process (the prefix then k, its name bar's x). */
+bool mux_pane_idle_shell(struct mux *m, struct pane *p);
+void mux_pane_let_go(struct mux *m, struct pane *p);    /* it leaves; its process runs on */
+void mux_end_pane(struct mux *m, struct pane *p);       /* it leaves; backmux end, not waited for */
+void mux_end_ask(struct mux *m, struct pane *p);        /* an idle shell ends; else "End NAME? y/n" */
+void mux_end_answer(struct mux *m, bool yes);
+
+#endif

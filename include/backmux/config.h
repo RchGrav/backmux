@@ -40,9 +40,22 @@
 #include <time.h>
 #include <unistd.h>
 
-#define ID_DISPLAY_HEX_LEN 12
-#define ID_HEX_LEN 64
+/* A Backmux ID: the first 12 hex digits of a SHA-256 of the launch
+ * (store/lifecycle.c), unique in its store because creation refuses one
+ * already used. Why 12: about 10^14 IDs make reuse after a purge and clashes
+ * between hosts unlikely, and a console socket path stays far under the
+ * Unix socket limit (104 bytes on macOS) for tools such as ssh -L. The whole
+ * ID is shown, so the display length is the same. */
+#define ID_HEX_LEN 12
+#define ID_DISPLAY_HEX_LEN ID_HEX_LEN
 #define ID_STR_LEN (ID_HEX_LEN + 1)
+/* The width for reading an ID with scanf: one more than an ID, so a longer
+ * word is read whole and rejected rather than cut to a valid ID. */
+#define ID_SCAN_WIDTH 13
+#define BACKMUX_STR_(x) #x
+#define BACKMUX_STR(x) BACKMUX_STR_(x)
+#define ID_SCAN "%" BACKMUX_STR(ID_SCAN_WIDTH) "s"
+_Static_assert(ID_SCAN_WIDTH == ID_HEX_LEN + 1, "ID_SCAN_WIDTH reads one more than an ID");
 #define ALIAS_MAX_LEN 64
 /* An operator inbox (store/inbox.c) and its messages expire after an hour
  * unused: long enough for a slow agent to answer, short enough that names

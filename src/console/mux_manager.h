@@ -21,6 +21,7 @@ extern const struct export_choice export_choices[];
 /* The grid's columns, left to right. A cell shows [X] (kept), [ ] (not
  * kept), or a dash when its row has no such item. */
 enum manager_column { COL_NAME, COL_RECIPE, COL_LOGS, COL_RECORDINGS, COL_RUNNING, COL_COUNT };
+#define MANAGER_COMMAND_MAX 96 /* a row's Command text, cut to fit when drawn */
 
 /* The edit form's fields, top to bottom (mux_manager_form.c). */
 enum manager_form_field { FORM_NAME, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_FIELDS };
@@ -29,6 +30,7 @@ struct mux_manager {
     struct backmux_session_item *items; /* the rows the filter shows */
     int *kinds; /* per row: enum pick_cat, -1 for a log or recording with no process
                  * record, or MUX_MANAGER_LAYOUT for a saved layout (name only) */
+    char (*command)[MANAGER_COMMAND_MAX]; /* per row: what its process runs now (mux_record_look); "" for none */
     size_t count, selected;
     int column;                 /* enum manager_column under the cursor */
     int64_t kinds_at;           /* when the kinds were last read */

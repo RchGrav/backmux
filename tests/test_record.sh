@@ -404,7 +404,7 @@ test_playback_of_a_pane() {
 test_live_clipboard() {
   "$BACKMUX_TEST_BIN" detach --name copy-pane -- sh -c 'printf "LIVE-COPY-2\n"; exec cat' >/dev/null || return 1
   start_term copy-workspace copy-pane 80 20 || return 1
-  "$BACKMUX_TEST_BIN" send copy-workspace -k C-Space -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send copy-workspace -k C-Space -k "|" || return 1
   local col row i
   for i in $(seq 1 20); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek copy-workspace --json && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" wait copy-workspace --match 'LIVE-COPY-2' --timeout 5000 >/dev/null || return 1

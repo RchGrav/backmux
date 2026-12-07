@@ -11,8 +11,8 @@ work in it together and talk in their chat window.
   tell them:   backmux msg {last_from_raw} "..."
   tell them:   backmux msg NAME "..."{!last_from}
 
-The app is named in their message, or by its place on screen (2C: window
-2, pane C, as its name bar shows). A selected or highlighted item shows
+The app is named in their message, or by its label on screen (2C: window
+2, quad C, as its name bar shows). A selected or highlighted item shows
 only in --image. Their keys and yours reach the same app: take turns.
 Their chat keeps line breaks; --stdin < reply.txt sends a long reply.
 

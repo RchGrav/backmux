@@ -66,7 +66,7 @@ BACKMUX ID  TYPE  COMMAND  CREATED  STATUS  PORTS  NAMES
 ~~~
 
 Use `-a` to include inactive processes and `-q` for IDs only. The flags
-combine as `-aq`. Use `--no-trunc` for complete IDs and expanded commands.
+combine as `-aq`. Use `--no-trunc` for expanded commands; IDs are always shown whole.
 `--filter` accepts `id`, `name`, `status`, and `type` filters.
 `--format` accepts documented fields and `json`.
 

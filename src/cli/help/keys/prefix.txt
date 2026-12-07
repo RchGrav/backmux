@@ -1,23 +1,26 @@
 Open and leave
   Enter       New terminal (shell)
+  | -         Split beside, stacked
+  /           Split diagonally
   r           Open Record Manager
   [           Attach a pane
   ]           Detach, keeps running
+  k           End process
   x           Exit, keeps all running
 
 Select
-  Alt-arrows  Select pane (no prefix)
   arrows      Select adjacent pane
   g           Select a pane by name
   1-9         Show that window
+  0           Select zone
 
 Arrange
   m           Move pane with arrows
   s           Save this layout
   S           Save it under a name
-  z           Toggle zoom
 
 View
+  z           Toggle zoom
   a           Toggle sort by name
   w           Toggle spread view
   q           Toggle Quadrants

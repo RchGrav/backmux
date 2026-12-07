@@ -1,8 +1,8 @@
 /* console/mux_manager_draw.c - the Record Manager on screen: a grid with a
  * row for each process record, each log or recording with no record, and
- * each saved layout; under it the selected row's command and the cell
- * under the cursor; then the keys for that cell. Also the export dialog.
- * Keys are in mux_manager_keys.c. */
+ * each saved layout; under it the selected row's launch command and the
+ * cell under the cursor; then the keys for that cell. Also the export
+ * dialog. Keys are in mux_manager_keys.c. */
 #include "mux_manager.h"
 #include "backmux/timecode.h"
 
@@ -11,16 +11,44 @@ static const char *const narrow_heads[COL_COUNT] = {"Name", "Recipe", "Log", "Re
 
 struct grid {
     const char *const *heads;
-    int name, state; /* widths */
-    bool letter;     /* the state as one letter */
+    int name, command, state; /* widths; command 0: no Command column */
+    int command_x, state_x;
+    bool letter; /* the state as one letter */
 };
 
-/* The widest form that leaves the name room: full headings; short
- * headings; then the state as one letter; then no Keep Running column.
- * Records where each column is drawn, for a click. */
+/* The widest name the rows show. */
+static int longest_name(const struct mux_manager *g) {
+    int most = 0;
+    for (size_t i = 0; i < g->count; i++) {
+        char display[ID_DISPLAY_HEX_LEN + 1];
+        const char *name = g->items[i].name[0] ? g->items[i].name : backmux_run_id_display(g->items[i].id, display);
+        int cols = mux_text_cols(name);
+        if (cols > most) most = cols;
+    }
+    return most;
+}
+
+/* The room left after the fixed columns, split between Name and Command:
+ * Name as wide as the widest name, up to what leaves Command 12 columns;
+ * Command the rest. Why: the name says which record a row is, and a
+ * command cut short still says what runs. */
+#define SPLIT_MIN 26 /* the least room for both: Name 8 and Command 12, with the gap */
+static void split_name(struct grid *out, int room, int longest) {
+    out->name = longest < 8 ? 8 : longest > room - 14 ? room - 14 : longest;
+    out->command = room - out->name - 2;
+}
+
+/* The widest form that leaves the name room: full headings with Command;
+ * short headings with Command; then without Command, short headings, the
+ * state as one letter, and no Keep Running column. Why Command goes
+ * before the full headings: the short headings still name each cell, and
+ * no other part of the grid shows what runs. (Full headings without
+ * Command need more width than short headings with it.) Records where
+ * each column is drawn, for a click. */
 static struct grid grid_of(struct mux_manager *g, int x, int width) {
-    static const struct { bool wide, letter, keep; int min_name; } forms[] = {
-        {true, false, true, 12}, {false, false, true, 10}, {false, true, true, 8}, {false, true, false, 0},
+    static const struct { bool wide, letter, keep, command; int min_name; } forms[] = {
+        {true, false, true, true, SPLIT_MIN}, {false, false, true, true, SPLIT_MIN},
+        {false, false, true, false, 10},      {false, true, true, false, 8}, {false, true, false, false, 0},
     };
     struct grid out = {0};
     for (size_t f = 0; f < sizeof(forms) / sizeof(*forms); f++) {
@@ -28,11 +56,14 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
         int state = forms[f].letter ? 1 : 9, fixed = 2 + 2 + state;
         for (int c = COL_RECIPE; c < COL_COUNT; c++)
             if (c != COL_RUNNING || forms[f].keep) fixed += 2 + (int)strlen(heads[c]);
-        out = (struct grid){heads, width - fixed, state, forms[f].letter};
-        if (out.name < 4) out.name = 4;
+        out = (struct grid){.heads = heads, .name = width - fixed < 4 ? 4 : width - fixed, .state = state, .letter = forms[f].letter};
+        if (forms[f].command && out.name >= SPLIT_MIN) split_name(&out, out.name, longest_name(g));
         int at = x + 2;
         g->col_x[COL_NAME] = at, g->col_w[COL_NAME] = out.name;
-        at += out.name + 2 + state;
+        at += out.name + 2;
+        if (out.command) out.command_x = at, at += out.command + 2;
+        out.state_x = at;
+        at += state;
         for (int c = COL_RECIPE; c < COL_COUNT; c++) {
             bool on = c != COL_RUNNING || forms[f].keep;
             g->col_x[c] = at + 2, g->col_w[c] = on ? (int)strlen(heads[c]) : 0;
@@ -44,21 +75,28 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
     return out;
 }
 
-/* The place of the pane that shows this process here, "" when none does. */
-static void pane_place(const struct mux *m, const char *id, char out[4]) {
+/* Where the pane that shows this process here is: "Pane 1A" in the zone
+ * in view (its label), "Zone 3" in another; "" when no pane shows it. */
+static void pane_place(const struct mux *m, const char *id, char out[16]) {
     out[0] = '\0';
-    for (int s = 0; s < MUX_SLOTS; s++)
-        if (m->base[s] && id[0] && !strcmp(m->base[s]->id, id)) mux_place_address(s, out);
+    for (int s = 0; s < MUX_SLOTS; s++) {
+        if (!m->base[s] || !id[0] || strcmp(m->base[s]->id, id)) continue;
+        char at[4];
+        mux_position_label(m, m->base[s], at);
+        int zone = mux_slot_rank(s) / 36;
+        if (zone == mux_view_zone(m)) snprintf(out, 16, "Pane %s", at);
+        else snprintf(out, 16, "Zone %d", zone + 1);
+    }
 }
 
 static void state_text(const struct mux *m, size_t row, bool letter, char *out, size_t size) {
     const struct mux_manager *g = m->manager;
     int kind = g->kinds[row];
-    char place[4];
+    char place[16];
     pane_place(m, g->items[row].id, place);
     const char *word = kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
                        : kind == MUX_MANAGER_LAYOUT ? "Layout" : "No record";
-    if (place[0]) snprintf(out, size, letter ? "P" : "Pane %s", place);
+    if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);
     else snprintf(out, size, "%.*s", letter ? 1 : 9, word);
 }
 
@@ -77,7 +115,14 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
     mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
     state_text(m, row, grid->letter, state, sizeof(state));
     bool quiet = g->kinds[row] < 0 || g->kinds[row] == PK_ENDED;
-    mux_put(m, y, g->col_x[COL_NAME] + grid->name + 2, grid->state, state, quiet && !selected ? &ST_BOX_DIM : style);
+    const struct comp_style *plain = quiet && !selected ? &ST_BOX_DIM : style;
+    if (grid->command && g->command) { /* what runs now; for an ended process, dimmed, what it ran */
+        const char *command = g->command[row];
+        bool cut = mux_text_cols(command) > grid->command;
+        mux_put(m, y, grid->command_x, grid->command - cut, command, plain);
+        if (cut) mux_put(m, y, grid->command_x + grid->command - 1, 1, "\u2026", plain);
+    }
+    mux_put(m, y, grid->state_x, grid->state, state, plain);
     for (int c = COL_RECIPE; c < COL_COUNT; c++) {
         if (!g->col_w[c]) continue;
         bool kept, exists = mux_manager_cell(g, row, c, &kept);
@@ -101,13 +146,14 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     } else {
         const struct backmux_session_item *item = &g->items[g->selected];
         int kind = g->kinds[g->selected];
-        char place[4];
+        char place[16];
         bool kept;
         pane_place(m, item->id, place);
         const char *enter = mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
                             : !mux_manager_enter_opens(m) ? (g->run_count ? "Play" : NULL)
                             : kind == PK_SCROLL ? "Open output" : kind == PK_ENDED ? "Launch"
-                            : place[0] ? "Select pane" : "Attach";
+                            : !place[0] ? "Attach"
+                            : m->active && !strcmp(m->active->id, item->id) ? "Select pane" : "Move here"; /* to the active pane's place */
         /* most used first: what does not fit is left out from the end */
         if (g->column != COL_NAME && mux_manager_cell(g, g->selected, g->column, &kept)) KEY("Space", "Toggle");
         if (enter) KEY("Enter", enter);
@@ -270,9 +316,9 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     if (g->count) {
         int at = 0;
         char head[256];
-        snprintf(head, sizeof(head), "  %-*.*s  %-*.*s", grid.name, grid.name, grid.heads[COL_NAME], grid.state, grid.state,
-                 grid.letter ? "S" : "State");
-        at = (int)strlen(head);
+        at = snprintf(head, sizeof(head), "  %-*.*s", grid.name, grid.name, grid.heads[COL_NAME]);
+        if (grid.command) at += snprintf(head + at, sizeof(head) - (size_t)at, "  %-*.*s", grid.command, grid.command, "Command");
+        at += snprintf(head + at, sizeof(head) - (size_t)at, "  %-*.*s", grid.state, grid.state, grid.letter ? "S" : "State");
         for (int c = COL_RECIPE; c < COL_COUNT && at < (int)sizeof(head) - 20; c++)
             if (g->col_w[c]) at += snprintf(head + at, sizeof(head) - (size_t)at, "  %s", grid.heads[c]);
         mux_put(m, y + 1, x + 2, inner, head, &ST_HEAD);
