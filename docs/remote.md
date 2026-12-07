@@ -256,7 +256,8 @@ Compressed sizes measured on 2026-12-07 with `RELEASE_SIZE=1`:
 ## Known gaps
 
 - A machine with backmux installed runs the process under the shim. A peer
-  that owns the process on that machine is not built.
+  that owns the process on that machine is not built; the design is in
+  [Linked workspaces](linked-workspaces.md).
 - A machine that is gone for good leaves the record showing the process as
   running until another `end` or `kill` after the pending-signal report,
   which leaves it Lost.
