@@ -12,8 +12,9 @@
  *
  * Panes live on a map of zones, windows and quads (mux_map.h,
  * docs/map-spec.md): each has one home quad and fills the free quads of its
- * window by the window's H or V setting. The screen shows 2 by 2 quads and
- * moves inside one zone half a window at a time. */
+ * window by the window's H or V setting. The screen shows 2 by 2 quads, or
+ * more as chosen (mux_view.c), and moves inside one zone half a window at a
+ * time. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/console.h"
@@ -172,19 +173,21 @@ struct mux {
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
     bool wide[MUX_WINDOWS];
-    /* the view's top-left place on the map, always in one zone (0 to
-     * MUX_VIEW_MAX from the zone's edge each way): even = on a window, odd =
-     * between two */
-    int vx, vy;
-    /* the screen as laid out last: the pane owning each quarter (top-left,
-     * top-right, bottom-left, bottom-right) and where the lines are */
-    struct pane *cell[4];
-    int gx, gyl, gyr;
-    /* the lines as dragged with the mouse (mux_adjust.c): 0 is the middle.
-     * For the panes in adj_cell only; never saved. */
-    int adj_x, adj_y, adj_drag, adj_last;
+    /* the view (mux_view.c): vn by vn quads (vn_want as chosen; fewer where
+     * the terminal has no room), its top-left place (vx, vy) always in one
+     * zone: even = on a window, odd = between two */
+    int vn, vn_want, vx, vy;
+    /* the screen as laid out last: the pane on each quad in view (row * vn
+     * + column), and where each column and row of quads starts, a line
+     * before each but the first (gcs[vn], grs[vn]: one past the edge) */
+    struct pane *cell[MUX_VIEW_CELLS];
+    int gcs[MUX_ZONE + 1], grs[MUX_ZONE + 1];
+    /* each zone's weights for its columns and rows of quads, 0 the usual;
+     * even: shown at even sizes for now; the line dragged (mux_adjust.c) */
+    short colw[MUX_ZONES][MUX_ZONE], roww[MUX_ZONES][MUX_ZONE];
+    bool even;
+    int adj_drag, adj_last;
     int64_t adj_press_ms;
-    struct pane *adj_cell[4];
     /* the slide (mux_slide.c): the frame before the view moved, the one
      * after, how far it moved (quadrants) and since when */
     struct backmux_snapshot slide_from, slide_to;
@@ -409,9 +412,6 @@ bool mux_manager_moving(const struct mux *m);
 void mux_manager_draw(struct mux *m, struct comp_want *want);
 void mux_manager_key(struct mux *m, const unsigned char *key, size_t len);
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release);
-void mux_adjust_lines(const struct mux *m, int rows, int cols, int *x, int *y);
-void mux_adjust_keep(struct mux *m);
-bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_panes_fit(struct mux *m);
 void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now);
 int mux_sync_wait(const struct mux *m);

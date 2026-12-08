@@ -52,6 +52,7 @@ sending either byte to the program.
 | Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
+| Even sizes | Ctrl-Space = | Show every column and row of quads at even size; press again for the weights set by dragging dividers. |
 | Pane lock | Ctrl-Space \\ | With lock on, pass Alt-arrows, Ctrl-Alt-arrows, and Shift-PgUp to the pane's program. Prefix commands remain available. |
 | Sort (view) | Ctrl-Space a | Show each zone's panes by name, in the base's quads. Again: the base's order. |
 | Spread (view) | Ctrl-Space w | Show each zone's panes over the zone's windows, as evenly as they go. Again: the base. |
@@ -251,13 +252,17 @@ the zone. The terminal
 must encode an Alt-arrow sequence recognized by Backmux. Backmux passes
 Escape-b and Escape-f to the program.
 
-The view's two dividers are in the middle of the screen: a pane's size
-follows from the quads it holds in view. Drag a divider with the mouse to
-resize the panes beside it, in any view; drag where the two cross to move
-both. The adjustment is for the screen as it is and is not saved: it ends
-when the screen shows other panes (the view moves, a pane moves, opens or
-closes, a view is turned on or off, a layout is loaded). Selecting another
-pane and zoom keep it. Press a divider twice to put it back in the middle.
+The dividers sit evenly across the screen: a pane's size follows from the
+quads it holds in view. Each of a zone's 6 columns and 6 rows of quads has
+a weight, and the columns and rows in view share the screen by their
+weights. Drag a divider with the mouse to move weight between the column
+(or row) on each side of it; no other divider moves, and the divider runs
+across the whole zone. Drag where two cross to move both. The weights stay
+until changed, and a layout saves them. A smaller view shows its columns in
+proportion to each other, so panes made narrow in a large view fill the
+screen in proportion when shown alone. Press a divider twice to even out
+its two sides. Ctrl-Space = shows even sizes, and pressed again the
+weights.
 A press on a name box renames; it does not drag.
 
 ## Add and select panes
@@ -311,10 +316,13 @@ the panes are divided: for most windows, when the window has two panes on a
 diagonal, or three; never with Quadrants on. A window with no panes goes
 back to V.
 
-**The view.** The screen shows 2 by 2 quads and moves one quad at a time,
-which is half a window, within one zone. A quad in view that belongs to an
-empty window goes to the pane beside it on screen, so the panes in view
-fill the screen. Only a screen with no pane on it says "No panes here";
+**The view.** The screen shows 2 by 2 quads, or up to the whole zone (6
+by 6) as chosen with the windows panel's slider, and moves one quad at a
+time, which is half a window, within one zone. A terminal too small for
+the size chosen shows the largest view whose quads are at least 20 columns
+by 6 rows. In a 2 by 2 view, a quad that belongs to an empty window goes
+to the pane beside it on screen, so the panes in view fill the screen; in
+a larger view an empty window stays empty. Only a screen with no pane on it says "No panes here";
 with Quadrants on, each empty quad says so. A pane is drawn whole, fitted
 to the quads it has in view. While no
 pane is on screen, typed keys reach no program.
@@ -372,7 +380,10 @@ where it shows on the name bar: where a click on it changes how the panes
 are divided. A click on a pane shows its window and makes the pane active;
 a click on an empty window shows that window. A pane dragged onto a quad
 moves there, and a window dragged by its top border trades places with
-another window. 1–9 shows a window, and 0 opens the zone panel. With Sort,
+another window. 1–9 shows a window, and 0 opens the zone panel. The
+slider on the title bar sets the view's size, from 2 by 2 quads to the
+whole zone (6 by 6); + and - step it. Sizes the terminal has no room for
+are dotted. While zoomed, the heavy box goes around the zoomed pane. With Sort,
 Spread or Quadrants on, the windows panel shows the panes as the view
 arranges them. A drop on a quad is then refused, and the zone panel still
 sends the pane, or the panes shown in the window, to another zone.
@@ -411,15 +422,15 @@ nine panes it puts the next ones at quad B, then C, then D. Each is a
 toggle on its key and on the bar, and none writes to the base.
 
 **The grid.** The nine windows of a zone form a 3×3 grid, read in order (1
-2 3 / 4 5 6 / 7 8 9), and the screen is a 2 by 2 quad view onto it that
-moves in half-window steps: on one window, between two side by side, between two
+2 3 / 4 5 6 / 7 8 9), and the screen is a view of 2 by 2 quads (or more,
+as chosen) onto it that moves in half-window steps: on one window, between two side by side, between two
 stacked, or where four meet. Why half steps: the neighbor across a window's
 edge is never more than half a screen away, and moving keeps what was beside
 you in view. Between windows a pane is fitted to what is in view: side by
 side only tall panes keep their height, stacked only wide ones keep their
 width, where four meet every pane is one quadrant; each goes back to its
-size when the view lines up with one window again. The dividers sit
-halfway unless dragged.
+size when the view lines up with one window again. The dividers sit by the
+zone's weights, evenly unless dragged.
 
 **The slide.** When the view moves, it travels over the map for about
 250 ms instead of jumping, on both axes when the move is diagonal, and the
@@ -440,7 +451,7 @@ programs are not asked anything); over a slow link, turn it off with
 
 **Layouts.** A layout holds one zone: the zone in view when it was saved.
 It records each pane's place, name and process ID, each window's H or V,
-and the view's position. For a pane of an unsaved process, the layout also
+the view's position and size, and the zone's weights when they are set. For a pane of an unsaved process, the layout also
 holds the process's record: its launch recipe and ID. A saved process's
 record stays in the store, so the layout holds only its ID. `backmux save`
 takes the record out of every layout, and `backmux manager unsave` puts it

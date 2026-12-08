@@ -47,31 +47,30 @@ void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title
     }
 }
 
-/* The split lines, from who owns each quarter of the screen: a line runs
- * between two quarters with different owners (an empty quarter too), never
- * through a pane that spans both. Each line cell's glyph comes from which
- * of its neighbors are lines, so every junction draws itself. */
+/* The split lines, from who owns each quad in view: a line runs between
+ * two quads with different owners (an empty quad too), never through a
+ * pane that spans both. Each line cell's glyph comes from which of its
+ * neighbors are lines, so every junction draws itself. */
 static void draw_separators(struct mux *m) {
-    int R = m->arows, C = m->tcols, X = m->gx, YL = m->gyl, YR = m->gyr;
+    int R = m->arows, C = m->tcols, n = mux_view_n(m);
     if (C < 3 || R < 3) return;
     struct pane *const *cell = m->cell;
     unsigned char *line = calloc((size_t)R * (size_t)C, 1);
     if (!line) return;
 #define LN(r, c) line[(size_t)(r) * (size_t)C + (size_t)(c)]
-    for (int r = 0; r < R; r++) {
-        if (r == YL || r == YR) continue; /* where rows meet: decided below */
-        struct pane *lo = r < YL ? cell[0] : cell[2], *ro = r < YR ? cell[1] : cell[3];
-        if (lo != ro) LN(r, X) = 1;
-    }
-    if (cell[0] != cell[2])
-        for (int c = 0; c < X; c++) LN(YL, c) = 1;
-    if (cell[1] != cell[3])
-        for (int c = X + 1; c < C; c++) LN(YR, c) = 1;
-    int jr[2] = {YL, YR};
-    for (int k = 0; k < 2; k++) {
-        int r = jr[k];
-        if ((r > 0 && LN(r - 1, X)) || (r + 1 < R && LN(r + 1, X)) || LN(r, X - 1) || LN(r, X + 1)) LN(r, X) = 1;
-    }
+    for (int i = 0; i < n; i++) /* within quad row or column i: the line before k */
+        for (int k = 1; k < n; k++) {
+            int X = m->gcs[k] - 1, Y = m->grs[k] - 1;
+            if (cell[i * n + k - 1] != cell[i * n + k])
+                for (int r = m->grs[i]; r < m->grs[i + 1] - 1 && r < R; r++) LN(r, X) = 1;
+            if (cell[(k - 1) * n + i] != cell[k * n + i])
+                for (int c = m->gcs[i]; c < m->gcs[i + 1] - 1 && c < C; c++) LN(Y, c) = 1;
+        }
+    for (int j = 1; j < n; j++) /* where lines cross: a line where one meets it */
+        for (int k = 1; k < n; k++) {
+            int r = m->grs[j] - 1, X = m->gcs[k] - 1;
+            if ((r > 0 && LN(r - 1, X)) || (r + 1 < R && LN(r + 1, X)) || LN(r, X - 1) || LN(r, X + 1)) LN(r, X) = 1;
+        }
     static const uint32_t glyph[16] = {
         /* u d l r */
         0x2502, 0x2500, 0x2500, 0x2500, 0x2502, 0x250c, 0x2510, 0x252c,
@@ -136,7 +135,7 @@ void mux_human_bytes(uint64_t b, char *out, size_t n) {
  * is highest, then leftmost. */
 static bool marks_window(const struct mux *m, const struct pane *p) {
     int w = mux_slot_window(mux_shown_slot(m, p));
-    for (int c = 0; c < 4; c++) {
+    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
         const struct pane *q = m->cell[c];
         if (!q || q == p || !q->visible || mux_slot_window(mux_shown_slot(m, q)) != w) continue;
         if (q->brow < p->brow || (q->brow == p->brow && q->col < p->col)) return false;
@@ -290,22 +289,26 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     }
 }
 
-/* The parts of the screen that no pane has (the whole screen over empty
- * windows, or an empty quad with Quadrants on), each saying so in its
- * middle. Two empty cells side by side or one above
- * the other are one part. */
+/* The parts of the screen that no pane has (an empty window, or an empty
+ * quad with Quadrants on), each saying so in its middle. Empty quads below
+ * one another, then beside them, make one part. */
 static void draw_empty(struct mux *m) {
     static const char text[] = "No panes here";
-    int tl = mux_text_cols(text);
-    bool done[4] = {false};
-    for (int c = 0; c < 4; c++) {
+    int tl = mux_text_cols(text), n = mux_view_n(m);
+    bool done[MUX_VIEW_CELLS] = {false};
+    for (int c = 0; c < n * n; c++) {
         if (m->cell[c] || done[c]) continue;
-        bool tall = !m->cell[c ^ 2], wide = !tall && !m->cell[c ^ 1];
-        done[c] = true;
-        if (tall) done[c ^ 2] = true;
-        if (wide) done[c ^ 1] = true;
-        int r0 = tall || c < 2 ? 0 : m->gyl + 1, r1 = tall || c >= 2 ? m->arows : m->gyl;
-        int c0 = wide || c % 2 == 0 ? 0 : m->gx + 1, c1 = wide || c % 2 == 1 ? m->tcols : m->gx;
+        int x0 = c % n, y0 = c / n, y1 = y0, x1 = x0;
+        while (y1 + 1 < n && !m->cell[(y1 + 1) * n + x0] && !done[(y1 + 1) * n + x0]) y1++;
+        for (bool clear = true; clear && x1 + 1 < n;) {
+            for (int y = y0; y <= y1 && clear; y++) clear = !m->cell[y * n + x1 + 1] && !done[y * n + x1 + 1];
+            if (clear) x1++;
+        }
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) done[y * n + x] = true;
+        int r0 = m->grs[y0], r1 = m->grs[y1 + 1] - 1, c0 = m->gcs[x0], c1 = m->gcs[x1 + 1] - 1;
+        if (r1 > m->arows) r1 = m->arows;
+        if (c1 > m->tcols) c1 = m->tcols;
         int w = c1 - c0;
         if (r1 <= r0 || w < 1) continue;
         mux_put(m, r0 + (r1 - r0) / 2, c0 + (tl < w ? (w - tl) / 2 : 0), w, text, &ST_NB_STAT);
@@ -319,9 +322,9 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     struct pane *f = m->active && m->active->visible ? m->active : NULL;
     bool full = m->zoom && f != NULL;
     /* the panes in view, each once */
-    struct pane *vis[4];
+    struct pane *vis[MUX_VIEW_CELLS];
     int n = 0;
-    for (int c = 0; c < 4; c++) {
+    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
         bool seen = false;
         for (int k = 0; k < n; k++) seen = seen || vis[k] == m->cell[c];
         if (m->cell[c] && !seen) vis[n++] = m->cell[c];

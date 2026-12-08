@@ -390,6 +390,9 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\\':
         if (f) mux_set_locked(f, !mux_pane_locked(f));
         return 0;
+    case '=': /* even sizes for the columns and rows of quads, and back (mux_adjust.c) */
+        mux_adjust_toggle(m);
+        return 0;
     case 'a': /* the view: by name, or the base's order again */
         m->sort = !m->sort;
         view_changed(m);

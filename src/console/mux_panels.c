@@ -93,6 +93,7 @@ void mux_panel_toggle(struct mux *m, int which) {
 void mux_panels_stop(struct mux *m) {
     m->pn.drag.on = false;
     m->pn.held = PANEL_NONE;
+    m->pn.slider = false;
     for (int i = PANEL_WINDOWS; i < PANELS; i++) m->pn.f[i].grab = FW_NONE;
     mux_magnifier_cancel(m);
     mux_pane_menu_close(m);
@@ -172,6 +173,10 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     m->dirty = true;
     /* the magnifier takes its own presses, even where it lies over the title bar */
     bool mag = which == PANEL_ZONES && (m->pn.mag.on || m->pn.mag.held);
+    if (which == PANEL_WINDOWS && mux_windows_slider(m, b, row, col, release)) {
+        if (release && m->pn.held == which) m->pn.held = PANEL_NONE;
+        return true;
+    }
     enum float_event ev = mag ? FE_NONE : float_pointer(&m->pn.f[which], b, row, col, release, m->arows, m->tcols);
     if (ev == FE_CLOSED) mux_panel_close(m, which);
     else if (ev == FE_NONE && which == PANEL_WINDOWS) mux_windows_panel_mouse(m, b, row, col, release);

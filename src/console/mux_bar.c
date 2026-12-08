@@ -71,7 +71,8 @@ void mux_draw_bar(struct mux *m) {
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
     z_view[zone] = true;
-    for (int q = 0; q < 4; q++) in_view[mux_slot_window((m->vy + q / 2) * MUX_MAP + m->vx + q % 2) % 9] = true;
+    int vn = mux_view_n(m);
+    for (int q = 0; q < vn * vn; q++) in_view[mux_slot_window((m->vy + q / vn) * MUX_MAP + m->vx + q % vn) % 9] = true;
     static const unsigned bit[2][3] = {{0x01, 0x02, 0x04}, {0x08, 0x10, 0x20}};
     for (int map = 0; map < 2; map++) {
         const bool *lit = map == 0 ? in_view : z_view;
@@ -110,7 +111,7 @@ void mux_draw_bar(struct mux *m) {
     snprintf(b->brief, sizeof(b->brief), " Q ");
     /* right: the toggles that act on the focused pane, help, the machine */
     int on_screen = 0; /* panes in view, each once */
-    for (int c = 0; c < 4; c++) {
+    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
         bool seen = false;
         for (int d = 0; d < c; d++) seen = seen || m->cell[d] == m->cell[c];
         on_screen += m->cell[c] && !seen;

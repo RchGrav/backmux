@@ -32,6 +32,7 @@ enum float_part float_part_at(const struct float_win *f, int row, int col);
 /* The title bar: the title, then the close control. focused: the window has
  * the keyboard (chat's colors for a window with and without it). */
 void float_draw_title(const struct float_win *f, struct compositor *comp, const char *title, bool focused);
+const struct comp_style *float_title_style(bool focused); /* the title bar's colors, for what is drawn on it */
 /* An SGR pointer report (b, 0-based row and col): a press on the title bar
  * and what follows it until the release. FE_NONE when the report is not
  * the title bar's. rows and cols bound a move. */

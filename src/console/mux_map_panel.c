@@ -5,7 +5,9 @@
  * The panel draws the zone in view as the screen shows it - with Sort,
  * Spread or Quadrants on, as that view arranges it: its 3 by 3 windows,
  * each 2 by 2 quads of 2 rows by 7 columns, with a line wherever two panes
- * or two windows meet, and the view in heavy lines. A window whose H or V
+ * or two windows meet, and the view in heavy lines (while zoomed, the
+ * zoomed pane), with a slider for the view's size on the title bar. A
+ * window whose H or V
  * decides how it is divided has its [|] or [-] on its top border (a click
  * changes it). A click on a pane shows its window and makes it the active
  * pane; a click on an empty window shows that window. A pane dragged onto
@@ -120,6 +122,51 @@ static void text_span(int a, int b, int lo, int hi, int *s, int *e) {
     }
 }
 
+/* The part of the zone the screen shows, in quads from the zone's top
+ * left: the view, or while zoomed the zoomed pane's quads. */
+static void view_box(const struct mux *m, int zx, int zy, int *x, int *y, int *w, int *h) {
+    int n = mux_view_n(m), x1 = -1, y1 = -1;
+    *x = m->vx - zx, *y = m->vy - zy, *w = *h = n;
+    if (!m->zoom || !m->active || !m->active->visible) return;
+    int x0 = MUX_ZONE, y0 = MUX_ZONE;
+    for (int qy = 0; qy < MUX_ZONE; qy++)
+        for (int qx = 0; qx < MUX_ZONE; qx++)
+            if (mux_view_place(m, zx + qx, zy + qy) == m->active) {
+                x0 = qx < x0 ? qx : x0, y0 = qy < y0 ? qy : y0;
+                x1 = qx > x1 ? qx : x1, y1 = qy > y1 ? qy : y1;
+            }
+    if (x1 >= 0) *x = x0, *y = y0, *w = x1 - x0 + 1, *h = y1 - y0 + 1;
+}
+
+/* The slider on the title bar: the view's size, from 2 by 2 quads to the
+ * whole zone, 3 columns a step. The steps the terminal has no room for
+ * are dotted. */
+#define SLIDER_LABEL 28 /* from the panel's left edge: "3x3", then the track */
+#define SLIDER_TRACK 32
+static void draw_slider(struct mux *m) {
+    const struct float_win *f = &m->pn.f[PANEL_WINDOWS];
+    const struct comp_style *st = float_title_style(m->pn.keys == PANEL_WINDOWS);
+    int want = mux_view_wanted(m), fit = mux_view_fit(m), at = f->x + SLIDER_TRACK;
+    char label[16];
+    snprintf(label, sizeof(label), "%d\xc3\x97%d", mux_view_n(m), mux_view_n(m));
+    mux_put(m, f->y, f->x + SLIDER_LABEL, 3, label, st);
+    for (int i = 0; i <= 3 * (MUX_ZONE - 2); i++) comp_put(m->comp, f->y, at + i, 2 + (i + 1) / 3 > fit ? 0x254c : 0x2500, st);
+    comp_put(m->comp, f->y, at + 3 * (want - 2), 0x25cf, st);
+}
+
+/* A press on the slider, and a drag from it: the view's size. True when
+ * the pointer report was the slider's. */
+bool mux_windows_slider(struct mux *m, int b, int row, int col, bool release) {
+    const struct float_win *f = &m->pn.f[PANEL_WINDOWS];
+    bool motion = (b & 32) != 0, press = (b & 96) == 0 && !release && (b & 3) == 0;
+    int at = f->x + SLIDER_TRACK;
+    if (press && row == f->y && col >= at - 1 && col <= at + 3 * (MUX_ZONE - 2) + 1) m->pn.slider = true;
+    else if (!m->pn.slider || (!motion && !release)) return false;
+    if (release) m->pn.slider = false;
+    else mux_view_size_set(m, 2 + (col - at + 1) / 3);
+    return true;
+}
+
 void mux_windows_panel_draw(struct mux *m) {
     int zx, zy, r0 = body_row(m), c0 = body_col(m);
     zone_origin(m, &zx, &zy);
@@ -141,12 +188,14 @@ void mux_windows_panel_draw(struct mux *m) {
             if (qy % 2 == 0 && a != mux_view_place(m, zx + qx, zy + qy + 1))
                 backmux_lines_hline(&l, (qy + 1) * (QH + 1), qx * (QW + 1), (qx + 1) * (QW + 1), BACKMUX_LINE_LIGHT);
         }
-    /* the view, in heavy lines */
-    backmux_lines_rect(&l, (m->vx - zx) * (QW + 1), (m->vy - zy) * (QH + 1), 2 * (QW + 1) + 1, 2 * (QH + 1) + 1, BACKMUX_LINE_HEAVY);
+    /* the screen's part, in heavy lines: the view, or the zoomed pane */
+    int bx, by, bw, bh;
+    view_box(m, zx, zy, &bx, &by, &bw, &bh);
+    backmux_lines_rect(&l, bx * (QW + 1), by * (QH + 1), bw * (QW + 1) + 1, bh * (QH + 1) + 1, BACKMUX_LINE_HEAVY);
     draw_lines(m, &l, false);
     /* each pane: its quads filled, its name at the top left of the part
-     * inside the view (text_span) */
-    int lx = (m->vx - zx) * (QW + 1), ly = (m->vy - zy) * (QH + 1);
+     * inside the box (text_span) */
+    int lx = bx * (QW + 1), ly = by * (QH + 1);
     for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36; r++) {
         int home = mux_rank_slot(r);
         struct pane *p = m->shown[home];
@@ -165,8 +214,8 @@ void mux_windows_panel_draw(struct mux *m) {
         const struct comp_style *st = m->pn.drag.on && m->pn.drag.pane == p ? &ST_BOX_DIM : p == m->active ? &ST_SEL : &ST_BOX;
         for (int y = 0; y < rows; y++) comp_fill(m->comp, r0 + y0 + y, c0 + x0, cols, st);
         int tx0, tx1, ty0, ty1;
-        text_span(x0, x0 + cols, lx, lx + 2 * (QW + 1), &tx0, &tx1);
-        text_span(y0, y0 + rows, ly, ly + 2 * (QH + 1), &ty0, &ty1);
+        text_span(x0, x0 + cols, lx, lx + bw * (QW + 1), &tx0, &tx1);
+        text_span(y0, y0 + rows, ly, ly + bh * (QH + 1), &ty0, &ty1);
         char lines[5][ALIAS_MAX_LEN + 1];
         int n;
         text_lines(p, ty1 - ty0, tx1 - tx0, lines, &n);
@@ -190,6 +239,7 @@ void mux_windows_panel_draw(struct mux *m) {
         int cols = whole ? 2 * QW + 1 : QW, rows = whole ? 2 * QH + 1 : QH;
         for (int y = 0; y < rows; y++) comp_fill(m->comp, r0 + y0 + y, c0 + x0, cols, &ST_MAP_DROP);
     }
+    draw_slider(m);
 }
 
 /* ---- keys and the pointer ------------------------------------------------ */
@@ -204,8 +254,13 @@ static void show_window(struct mux *m, int w) {
     mux_focus_in_view(m);
 }
 
-/* 1-9 shows that window, as Ctrl-Space 1-9 does; 0 opens the zone panel. */
+/* 1-9 shows that window, as Ctrl-Space 1-9 does; 0 opens the zone panel;
+ * + and - make the view larger or smaller, as the slider does. */
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
+    if (n == 1 && (k[0] == '+' || k[0] == '-')) {
+        mux_view_size_set(m, mux_view_wanted(m) + (k[0] == '+' ? 1 : -1));
+        return true;
+    }
     if (n != 1 || k[0] < '0' || k[0] > '9') return false;
     if (k[0] == '0') mux_panel_open(m, PANEL_ZONES);
     else show_window(m, k[0] - '1');

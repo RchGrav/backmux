@@ -13,7 +13,9 @@
 #define MUX_MAP 18
 #define MUX_ZONE 6                    /* places across a zone */
 #define MUX_SLOTS (MUX_MAP * MUX_MAP) /* places */
-#define MUX_VIEW_MAX (MUX_ZONE - 2)   /* the furthest the view's top-left place goes in its zone */
+#define MUX_VIEW_CELLS (MUX_ZONE * MUX_ZONE) /* quads in the largest view: a whole zone */
+#define MUX_QUAD_MIN_COLS 4 /* the least a column of quads in view is drawn with, whatever its weight */
+#define MUX_QUAD_MIN_ROWS 2
 #define MUX_MAX_WINDOWS 9             /* windows in a zone, numbered 1-9 in reading order */
 #define MUX_ZONES 9                   /* zones on the map, numbered 1-9 in reading order */
 #define MUX_WINDOWS (MUX_ZONES * MUX_MAX_WINDOWS) /* windows on the map: zone * 9 + window */
@@ -60,14 +62,32 @@ int mux_view_zone(const struct mux *m);
 int mux_window_key(int w);
 struct pane *mux_view_place(const struct mux *m, int qx, int qy);
 bool mux_window_hv_matters(const struct mux *m, int w);
-int mux_base_cells(const struct mux *m, struct pane *cell[4]);
+/* mux_view.c: the view's size, its quads, and the screen's grid */
+int mux_view_n(const struct mux *m);       /* quads across the view, and down: 2 to 6 */
+int mux_view_fit(const struct mux *m);     /* the most the terminal has room for */
+int mux_view_wanted(const struct mux *m);  /* the size chosen */
+void mux_view_size_fit(struct mux *m);     /* the size shown: the chosen one where it fits */
+void mux_view_size_set(struct mux *m, int n);
+int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS of them */
+bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
+void mux_view_grid(struct mux *m, int rows, int cols);
+bool mux_cells_span(const struct mux *m, const struct pane *p, int *c0, int *c1, int *r0, int *r1);
+/* mux_adjust.c: each zone's weights for its columns and rows of quads */
+void mux_adjust_weights(const struct mux *m, int *cw, int *rw);
+bool mux_adjust_any(const struct mux *m, int z);
+bool mux_adjust_on(const struct mux *m);
+void mux_adjust_toggle(struct mux *m);
+bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
+void mux_adjust_write(const struct mux *m, int z, FILE *file);
+bool mux_adjust_read(const char *line, short w[2][MUX_ZONE]);
+/* mux_layout.c */
 void mux_relayout(struct mux *m);
 void mux_set_focus(struct mux *m, struct pane *p);
 void mux_align(struct mux *m, int w);
 void mux_align_window(struct mux *m, int w); /* the view onto window w (zone * 9 + window), empty or not */
 void mux_go_zone(struct mux *m, int zone);
 void mux_view_show(struct mux *m, int slot);
-void mux_view_clamp(int *vx, int *vy);
+void mux_view_clamp(const struct mux *m, int *vx, int *vy);
 void mux_zoom_end_temporary(struct mux *m);
 void mux_settle(struct mux *m);
 void mux_focus_in_view(struct mux *m);
