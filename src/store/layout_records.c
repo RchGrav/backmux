@@ -15,7 +15,8 @@
  * removes its record (runtime/layout_cmd.c). A pane of a saved process is
  * the pane line alone: purge never removes a saved record. backmux save
  * takes the record line out of every layout (drop); backmux manager
- * unsave puts it back (put). */
+ * unsave puts it back (put). backmux rm and delete take the process out of
+ * every layout, its pane lines and its record line (forget). */
 
 #define LAYOUT_HEAD "# Backmux layout 5\n"
 
@@ -43,7 +44,7 @@ static int emit_text(FILE *f, void *ctx) {
 
 /* Each layout of format 5 through change(), which says whether it changed
  * the text (and may replace it); a changed layout is written again. */
-static void each_layout(const char *home, bool (*change)(char **text, void *ctx), void *ctx) {
+static void each_layout(const char *home, bool (*change)(char **text, const char *name, void *ctx), void *ctx) {
     char dir[BACKMUX_PATH_MAX];
     if (!home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) return;
     DIR *d = opendir(dir);
@@ -52,7 +53,7 @@ static void each_layout(const char *home, bool (*change)(char **text, void *ctx)
         if (!backmux_valid_alias(e->d_name) || backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0 ||
             backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &text, NULL) != 0)
             continue;
-        if (!strncmp(text, LAYOUT_HEAD, strlen(LAYOUT_HEAD)) && change(&text, ctx)) {
+        if (!strncmp(text, LAYOUT_HEAD, strlen(LAYOUT_HEAD)) && change(&text, e->d_name, ctx)) {
             struct text t = {text, strlen(text)};
             (void)backmux_atomic_write_json(dir, e->d_name, 0600, false, emit_text, &t, NULL, 0);
         }
@@ -76,14 +77,22 @@ static bool is_record_of(const char *line, size_t n, const char *id) {
     return n > 8 + idn && !strncmp(line, "record ", 7) && !strncmp(line + 7, id, idn) && line[7 + idn] == ' ';
 }
 
-static bool drop(char **text, void *ctx) {
-    const char *id = ctx;
+static bool is_pane_of(const char *line, size_t n, const char *id) {
+    char copy[160], place[4], name[ALIAS_MAX_LEN + 2], pid[ID_STR_LEN + 2];
+    if (n >= sizeof(copy) || strncmp(line, "pane ", 5) != 0) return false;
+    memcpy(copy, line, n), copy[n] = '\0';
+    return sscanf(copy, "pane %3s %65s %13s", place, name, pid) == 3 && !strcmp(pid, id);
+}
+
+/* The lines of text that go (the process's record line; with panes, its
+ * pane lines too) taken out; true when any went. */
+static bool take_out(char **text, const char *id, bool panes) {
     char *out = *text;
     bool changed = false;
     for (char *line = *text; *line;) {
         char *nl = strchr(line, '\n');
-        size_t n = nl ? (size_t)(nl - line) + 1 : strlen(line);
-        if (is_record_of(line, n - (nl ? 1 : 0), id)) changed = true;
+        size_t n = nl ? (size_t)(nl - line) + 1 : strlen(line), len = n - (nl ? 1 : 0);
+        if (is_record_of(line, len, id) || (panes && is_pane_of(line, len, id))) changed = true;
         else memmove(out, line, n), out += n;
         line += n;
     }
@@ -91,8 +100,39 @@ static bool drop(char **text, void *ctx) {
     return changed;
 }
 
+static bool drop(char **text, const char *name, void *ctx) {
+    (void)name;
+    return take_out(text, ctx, false);
+}
+
 void backmux_layouts_drop_record(const char *home, const char *id) {
     if (backmux_valid_id(id)) each_layout(home, drop, (void *)id);
+}
+
+struct forget {
+    const char *id;
+    char *names;
+    size_t cap, used;
+    int count;
+};
+
+static bool forget(char **text, const char *name, void *ctx) {
+    struct forget *f = ctx;
+    if (!take_out(text, f->id, true)) return false;
+    f->count++;
+    if (f->used < f->cap) {
+        int w = snprintf(f->names + f->used, f->cap - f->used, "%s%s", f->used ? ", " : "", name);
+        f->used += w > 0 ? (size_t)w : 0;
+    }
+    return true;
+}
+
+int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap) {
+    struct forget f = {id, names, cap, 0, 0};
+    if (cap) names[0] = '\0';
+    if (backmux_valid_id(id)) each_layout(home, forget, &f);
+    if (cap && f.used >= cap) names[cap - 1] = '\0';
+    return f.count;
 }
 
 struct put {
@@ -111,7 +151,8 @@ static bool look(const char *line, size_t n, void *ctx) {
     return !p->record;
 }
 
-static bool put(char **text, void *ctx) {
+static bool put(char **text, const char *name, void *ctx) {
+    (void)name;
     struct put *p = ctx;
     p->pane = p->record = false;
     each_line(*text, look, p);

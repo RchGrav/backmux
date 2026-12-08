@@ -2,8 +2,10 @@
  * native delete, and the Docker-style rm.
  *
  * Removing a process removes its record, log, saved screens and message
- * history, and frees its name. purge is a different operation (a sweep of
- * the whole store, list.c); it never takes a name. */
+ * history, frees its name, and takes it out of every layout (its panes and
+ * the copy of its record a layout holds). purge is a different operation (a
+ * sweep of the whole store, list.c); it never takes a name, and layouts
+ * keep what it removes. */
 #include "backmux/config.h"
 #include <signal.h>
 #include "backmux/types.h"
@@ -12,6 +14,15 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
+
+/* A removed process leaves every layout; the layouts it left are noted on
+ * stderr, as delete and rm note what they do there. */
+static void leave_layouts(const struct backmux_invocation *inv, const char *id, const char *label) {
+    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+    char names[512];
+    int n = backmux_layouts_forget(home, id, names, sizeof(names));
+    if (n) backmux_sig_note(inv, "%s left layout%s %s.\n", label, n > 1 ? "s" : "", names);
+}
 
 /* The name to report a process by: its name, else its short ID. */
 static void label_for(const char *record_dir, const char *id, char *out, size_t n) {
@@ -72,7 +83,10 @@ int backmux_remove_target(const struct backmux_invocation *inv, const struct bac
         }
         bool removed = false;
         rc = backmux_prune_one_run_ex(&targets[i].store, targets[i].id, boot_id, true, true, "delete", &removed);
-        if (removed) backmux_sig_note(inv, "Removed %s.\n", label);
+        if (removed) {
+            backmux_sig_note(inv, "Removed %s.\n", label);
+            leave_layouts(inv, targets[i].id, label);
+        }
         if (rc > worst) worst = rc;
     }
     free(targets);
@@ -196,7 +210,10 @@ static int rm_one(const struct backmux_invocation *inv, const struct backmux_sto
     }
     bool removed = false;
     int rc = backmux_prune_one_run_ex(&t.store, t.id, boot_id, true, force, NULL, &removed);
-    if (rc == 0 && removed) return 0;
+    if (rc == 0 && removed) {
+        leave_layouts(inv, t.id, operand);
+        return 0;
+    }
     if (rc == 4)
         fprintf(stderr, "Error: cannot remove managed process \"%s\": its record could not be removed: %s\n", operand,
                 strerror(errno));

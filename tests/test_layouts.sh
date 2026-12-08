@@ -174,8 +174,29 @@ test_layouts_autoload() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# rm and delete take a process out of every layout: its pane lines and the
+# copy of its record a layout holds. The layouts' other panes stay, and
+# stderr names the layouts it left.
+test_layouts_rm_everywhere() {
+  local a b out d="$HOME/.config/backmux/layouts"
+  a=$("$BACKMUX_TEST_BIN" detach --name ra -- sh -c 'exec cat') && "$BACKMUX_TEST_BIN" save ra >/dev/null 2>&1 || return 1
+  b=$("$BACKMUX_TEST_BIN" detach --name rb -- sh -c 'exec cat') || return 1
+  mkdir -p "$d" || return 1
+  printf '# Backmux layout 5\nview 0 0 2\npane 1A ra %s\npane 1B rb %s\nrecord %s {}\n' "$a" "$b" "$b" >"$d/one" || return 1
+  printf '# Backmux layout 5\nview 0 0 2\npane 2A ra %s\npane 2B keep\n' "$a" >"$d/two" || return 1
+  out=$("$BACKMUX_TEST_BIN" rm -f ra 2>&1 >/dev/null) || return 1
+  [[ "$out" == *'ra left layouts one, two.'* ]] || { echo "rm did not say which layouts it left: $out" >&2; return 1; }
+  ! grep -q "$a" "$d/one" "$d/two" || { echo "rm left ra in a layout" >&2; cat "$d/one" "$d/two" >&2; return 1; }
+  grep -qx "pane 1B rb $b" "$d/one" && grep -qx 'pane 2B keep' "$d/two" || { echo "rm took other panes out" >&2; cat "$d/one" "$d/two" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end rb >/dev/null 2>&1 && record_ended_soon "$b" || return 1
+  out=$("$BACKMUX_TEST_BIN" delete rb 2>&1) || { echo "$out" >&2; return 1; }
+  [[ "$out" == *'rb left layout one.'* ]] || { echo "delete did not say which layout it left: $out" >&2; return 1; }
+  ! grep -q "$b" "$d/one" || { echo "delete left rb's pane or record line in the layout" >&2; cat "$d/one" >&2; return 1; }
+}
+
 register_layout_tests() {
   run_test "layouts: one zone by ID, with the records of unsaved processes; a load takes what runs, starts what ended, never a second copy" test_layouts_one_zone_by_name
   run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
+  run_test "layouts: rm and delete take a process out of every layout, its panes and its record copy" test_layouts_rm_everywhere
   run_test "layouts: autoload into a zone when the machine's first workspace starts; the Record Manager marks the zone" test_layouts_autoload
 }
