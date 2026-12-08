@@ -524,10 +524,11 @@ becomes the active pane where it is.
 saves the machine as a remote machine under the host name it reports (`-2`
 after a name another machine has), and opens its login shell as `backmux
 NAME` does. One connection signs in, and stays open for a minute as a
-shared ssh connection, so the password is asked once. `-k`, or `backmux
-config set autokey on`, adds this machine's public key (made first when
-`~/.ssh` has none) to the machine's `~/.ssh/authorized_keys`, with the
-comment `backmux:USER@HOST`. When a key signs in, the shell is a terminal
+shared ssh connection, so the password is asked once. It adds this
+machine's public key (made first when `~/.ssh` has none) to the machine's
+`~/.ssh/authorized_keys`, with the comment `backmux:USER@HOST`, unless
+`backmux config set autokey off`; `-k` adds it even then. Why by default:
+without a key, backmux cannot start processes on the machine. When a key signs in, the shell is a terminal
 process on the machine (`--host NAME`); otherwise it is a plain ssh session
 here. `-p` answers ssh's password question through `SSH_ASKPASS` and
 accepts a new host key without asking. Why a command of its own:

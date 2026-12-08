@@ -91,7 +91,8 @@ static int parse_slide_value(int argc, char **argv, char *out, size_t n) {
     return 0;
 }
 
-/* on or off: whether backmux connect adds this machine's key, as -k does. */
+/* on or off: whether backmux connect adds this machine's key (on unless set
+ * off; -k adds it even then). */
 static int parse_autokey_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1 || (strcmp(argv[0], "on") && strcmp(argv[0], "off"))) {
         fprintf(stderr, "backmux: error: autokey is on or off\n");
@@ -111,7 +112,7 @@ static const struct setting {
     {"chat-name", parse_name_value, "chat-name is unset: new chat inboxes receive generated names"},
     {"agents", parse_agents_value, "agents is unset: chat lists only the harnesses backmux knows"},
     {"slide", parse_slide_value, "slide is unset: the view slides when it moves"},
-    {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds a key only with -k"},
+    {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds this machine's key"},
 };
 
 static const struct setting *find_setting(const char *name) {
