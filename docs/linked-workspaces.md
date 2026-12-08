@@ -394,9 +394,9 @@ when they are built.
    pane remains (`src/console/attach.c`, `src/console/mux.c`).
 7. Ctrl-Space x exits: every pane detaches and its process keeps running.
    A workspace starts with its own shell and loads no layout. A layout
-   holds one zone and loads into the zone in view; `backmux layout
-   autoload` marks one to load into a zone when `backmux shell` starts as
-   the machine's first workspace (`src/console/mux_layouts.c`).
+   holds one zone and loads into the zone in view; each zone loads the
+   layout last loaded or saved in it when `backmux shell` starts as the
+   machine's first workspace (`src/console/mux_layouts.c`).
 8. Opening chat in another terminal moves the chat window there, with its
    unsent draft ([Interactive controls](backmux.md)). The chat window writes both sides
    of the conversation to `chat/<name>.log` (`src/console/mux_chat.c`).
@@ -495,10 +495,9 @@ when they are built.
     stay on the map in a zone that no workspace shows. When the last
     workspace with a screen exits, the map is cleared, and the processes
     keep running.
-11. **(filled in)** A workspace loads no layout when it starts, unless a
-    layout is marked to autoload. Only a `backmux shell` that starts as
-    the machine's first workspace loads the marked layouts, each into its
-    zone. Why: on 2026-12-07 a second workspace opened the saved screen
+11. **(filled in)** Only a `backmux shell` that starts as the machine's
+    first workspace loads layouts: into each zone, the layout last loaded
+    or saved there. A workspace that starts later loads none. Why: on 2026-12-07 a second workspace opened the saved screen
     and started 37 copies of processes that were running.
 12. **(filled in)** When the last pane in a workspace's zone leaves, the
     workspace moves to a zone that holds panes and that no workspace shows,

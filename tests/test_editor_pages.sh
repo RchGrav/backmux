@@ -47,39 +47,41 @@ test_process_page() {
   "$BACKMUX_TEST_BIN" end pgx pgws >/dev/null 2>&1 || true
 }
 
-# backmux layout rename moves the file and its autoload mark, and refuses a
-# name another layout has. The layout page renames a layout, marks a name
-# another layout has, sets its autoload zone, and lists its panes.
+# backmux layout rename moves the file, and the zone that loads it at
+# start moves with it; a name another layout has is refused. The layout
+# page renames a layout, marks a name another layout has, shows the zone
+# that loads it at start, and lists its panes.
 test_layout_page() {
   local d="$HOME/.config/backmux/layouts"
   mkdir -p "$d" || return 1
   printf '# Backmux layout 5\nview 0 0\npane 1A lpa\npane 1B lpb\n' >"$d/lr1" || return 1
   printf '# Backmux layout 5\nview 0 0\npane 1A lpc\n' >"$d/lr2" || return 1
-  "$BACKMUX_TEST_BIN" layout autoload lr1 2 >/dev/null || return 1
+  pages_workspace || return 1
+  "$BACKMUX_TEST_BIN" layout load lr1 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" layout rename lr1 lr3 2>"$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   grep -q '^Renamed layout lr1 to lr3\.$' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   [ -e "$d/lr3" ] && [ ! -e "$d/lr1" ] || { echo "the layout file did not move" >&2; ls "$d" >&2; return 1; }
-  [ "$("$BACKMUX_TEST_BIN" layout autoload)" = 'zone 2 lr3' ] || { echo "the autoload mark did not move" >&2; "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
+  out_has 'zone 1 *lr3$' "$BACKMUX_TEST_BIN" layout list || { echo "the zone did not move with the name" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   if "$BACKMUX_TEST_BIN" layout rename lr3 lr2 2>"$TEST_ROOT/err"; then echo "a taken name was given" >&2; return 1; fi
   grep -q 'another layout is named lr2' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   if "$BACKMUX_TEST_BIN" layout rename nosuch lr9 2>/dev/null; then echo "a missing layout was renamed" >&2; return 1; fi
   # the page: the fourth tab, the layout found with the filter
-  pages_workspace || return 1
   "$BACKMUX_TEST_BIN" send pgws -k S-Tab -k S-Tab || return 1
   wait_screen pgws 'Load here' || return 1
   "$BACKMUX_TEST_BIN" send pgws / lr3 -k Enter e || return 1
   wait_screen pgws 'Edit layout: lr3' || return 1
   wait_screen pgws '1A lpa, 1B lpb' || return 1
+  wait_screen pgws 'Zone 1' || return 1
   "$BACKMUX_TEST_BIN" send pgws -k C-u --text lr2 || return 1
   wait_screen pgws '! another layout has this name' || return 1
-  "$BACKMUX_TEST_BIN" send pgws -k C-u --text lrn -k Down ' ' -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send pgws -k C-u --text lrn -k Enter || return 1
   wait_screen pgws 'Saved layout lrn.' || return 1
   [ -e "$d/lrn" ] && [ ! -e "$d/lr3" ] || { echo "the page did not rename the layout" >&2; ls "$d" >&2; return 1; }
-  [ "$("$BACKMUX_TEST_BIN" layout autoload)" = 'zone 3 lrn' ] || { echo "the zone was not set" >&2; "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
+  out_has 'zone 1 *lrn$' "$BACKMUX_TEST_BIN" layout list || { echo "the zone did not move with the page's rename" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   "$BACKMUX_TEST_BIN" end pgws >/dev/null 2>&1 || true
 }
 
 register_editor_pages_tests() {
   run_test "the process record page: arguments as a shell reads them, a failing field marked and nothing saved, Esc saves nothing, the name saved last" test_process_page
-  run_test "layout rename moves the file and its autoload mark; the layout page renames a layout, sets its autoload zone and lists its panes" test_layout_page
+  run_test "layout rename moves the file and the zone that loads it; the layout page renames a layout, shows that zone and lists its panes" test_layout_page
 }

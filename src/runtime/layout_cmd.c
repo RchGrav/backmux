@@ -1,6 +1,6 @@
 /* runtime/layout_cmd.c - backmux layout: the saved layouts
  * (~/.config/backmux/layouts/NAME), each one zone's panes by name. list,
- * rm and autoload work on the files and the config; save and load ask the
+ * rm and rename work on the files and the config; save and load ask the
  * workspace (backmux_ask_terminal), which holds the map. */
 #include "backmux/config.h"
 #include "backmux/types.h"
@@ -11,10 +11,9 @@
 #include "backmux/store.h"
 
 static const char usage[] =
-    "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | rename <name> <new-name>\n"
-    "       backmux layout autoload [<name> <zone>]\n";
+    "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | rename <name> <new-name>\n";
 
-/* The zone (1-9) NAME autoloads into, 0 for none. */
+/* The zone (1-9) that loads NAME at start, 0 for none. */
 static int autoload_zone(const char *home, const char *name) {
     for (int z = 1; z <= 9; z++) {
         char was[ALIAS_MAX_LEN + 1];
@@ -26,7 +25,7 @@ static int autoload_zone(const char *home, const char *name) {
 static void list_layouts(const char *dir, const char *home) {
     DIR *d = opendir(dir);
     struct dirent *e;
-    printf("%7s %5s %-20s %-8s %s\n", "WINDOWS", "PANES", "SAVED (UTC)", "AUTOLOAD", "NAME");
+    printf("%7s %5s %-20s %-8s %s\n", "WINDOWS", "PANES", "SAVED (UTC)", "AT START", "NAME");
     while (d && (e = readdir(d))) {
         if (!backmux_valid_alias(e->d_name)) continue;
         char path[BACKMUX_PATH_MAX];
@@ -126,7 +125,7 @@ static int start_again(const struct backmux_invocation *inv, const struct backmu
     return rc;
 }
 
-/* backmux layout rename OLD NEW: the file and its autoload mark move to
+/* backmux layout rename OLD NEW: the file and the zone that loads it move to
  * the new name. A workspace that shows the layout keeps showing its panes. */
 static int rename_layout(const struct backmux_invocation *inv, const char *home, const char *dir, const char *old,
                          const char *name) {
@@ -156,35 +155,8 @@ static int rename_layout(const struct backmux_invocation *inv, const char *home,
         return 1;
     }
     if (zone && strcmp(old, name) && (backmux_autoload_set(home, old, 0) != 0 || backmux_autoload_set(home, name, zone) != 0))
-        fprintf(stderr, "backmux: layout %s was renamed, but its autoload mark could not be moved: %s\n", name, strerror(errno));
+        fprintf(stderr, "backmux: layout %s was renamed, but its zone could not be moved: %s\n", name, strerror(errno));
     backmux_sig_note(inv, "Renamed layout %s to %s.\n", old, name);
-    return 0;
-}
-
-static int autoload(const char *home, const char *dir, int argc, char **argv) {
-    if (argc == 1) {
-        for (int z = 1; z <= 9; z++) {
-            char name[ALIAS_MAX_LEN + 1];
-            if (backmux_autoload_get(home, z, name, sizeof(name)) == 0) printf("zone %d %s\n", z, name);
-        }
-        return ferror(stdout) ? 1 : 0;
-    }
-    const char *name = argv[1], *zone = argc > 2 ? argv[2] : "";
-    if (argc != 3 || !backmux_valid_alias(name) || strlen(zone) != 1 || zone[0] < '0' || zone[0] > '9') {
-        fputs(usage, stderr);
-        return BACKMUX_EXIT_USAGE;
-    }
-    char path[BACKMUX_PATH_MAX];
-    if (zone[0] != '0' && (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0 || access(path, R_OK) != 0)) {
-        fprintf(stderr, "backmux: no layout %s\n", name);
-        return 1;
-    }
-    if (backmux_autoload_set(home, name, zone[0] - '0') != 0) {
-        fprintf(stderr, "backmux: error: cannot write the config: %s\n", strerror(errno));
-        return 1;
-    }
-    if (zone[0] == '0') printf("Layout %s does not autoload.\n", name);
-    else printf("Layout %s autoloads into zone %c when backmux shell starts as the first workspace.\n", name, zone[0]);
     return 0;
 }
 
@@ -198,7 +170,6 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
     const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
     if ((argc == 2 || argc == 3) && !strcmp(verb, "_start"))
         return start_again(inv, user_store, home, dir, name, argc == 3 ? argv[2] : NULL);
-    if (!strcmp(verb, "autoload")) return autoload(home, dir, argc, argv);
     if (argc == 3 && !strcmp(verb, "rename")) return rename_layout(inv, home, dir, argv[1], argv[2]);
     if (!strcmp(verb, "list") && !name) {
         list_layouts(dir, home);

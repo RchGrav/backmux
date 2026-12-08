@@ -1,6 +1,6 @@
 # tests/test_layouts.sh - layouts: one zone's panes by name, saved and
-# loaded into the zone in view; autoload into a zone when the machine's
-# first workspace starts; the layout rows of the Record Manager. Sourced by
+# loaded into the zone in view; each zone's layout loaded again when the
+# machine's first workspace starts; the layout rows of the Record Manager. Sourced by
 # test_backmux.sh, which calls register_layout_tests; its helpers
 # (start_term, add_pane, arrange_panes, mux_slots, wait_gone) are used here.
 # Why a file of its own: the 500-line rule (AGENTS.md).
@@ -59,7 +59,7 @@ test_layouts_one_zone_by_name() {
   # unsaved since, a process goes back into the layout with its whole record
   "$BACKMUX_TEST_BIN" manager unsave uc >/dev/null 2>&1 && "$BACKMUX_TEST_BIN" manager unsave ush >/dev/null 2>&1 || return 1
   [ "$(grep -c '^record ' "$f")" = 2 ] && grep -q "^record $ush {" "$f" && grep -q "^record $uc {.*UC-UP" "$f" || { echo "unsave did not put the record lines in the layout" >&2; cat "$f" >&2; return 1; }
-  out_has '^ *2 *5 .* -  *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  out_has '^ *2 *5 .* zone 1 *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   printf 'pane 2B fresh1\n' >>"$f" || return 1
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is not shown as its layout, unchanged" >&2; return 1; }
   "$BACKMUX_TEST_BIN" swap y1 y3 2>/dev/null || return 1
@@ -137,41 +137,40 @@ test_layouts_multi_copies() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# A layout autoloads into the zone it is marked for, only when the
-# machine's first workspace starts; its shell joins the layout of its zone.
-# A workspace that starts later loads nothing. The Record Manager marks a
-# layout with a, then the zone.
+# The zone a layout was last loaded in loads it again when the machine's
+# first workspace starts; a zone holds one layout, and loading another
+# there moves it. A workspace that starts later loads nothing, and a
+# deleted layout leaves its zone.
 test_layouts_autoload() {
-  local a1 layouts count
+  local a1 layouts count i
   layouts="$HOME/.config/backmux/layouts"
   mkdir -p "$layouts" || return 1
   a1=$("$BACKMUX_TEST_BIN" detach --name a1 -- sh -c 'echo A1-UP; exec cat') && "$BACKMUX_TEST_BIN" save a1 >/dev/null || return 1
   printf '# Backmux layout 5\nview 0 0\npane 1A a1 %s\npane 1B fresh2\n' "$a1" >"$layouts/auto1" || return 1
   printf '# Backmux layout 5\nview 0 0\npane 1A z3a\n' >"$layouts/auto3" || return 1
-  "$BACKMUX_TEST_BIN" layout autoload auto1 1 >/dev/null && "$BACKMUX_TEST_BIN" layout autoload auto3 1 >/dev/null || return 1
-  [ "$("$BACKMUX_TEST_BIN" layout autoload)" = 'zone 1 auto3' ] || { echo "a zone kept two layouts" >&2; "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
-  "$BACKMUX_TEST_BIN" layout autoload auto1 1 >/dev/null && "$BACKMUX_TEST_BIN" layout autoload auto3 3 >/dev/null || return 1
-  [ "$("$BACKMUX_TEST_BIN" layout autoload | tr '\n' ' ')" = 'zone 1 auto1 zone 3 auto3 ' ] || { "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
-  out_has '^ *1 *2 .* zone 1 *auto1$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
-  "$BACKMUX_TEST_BIN" layout autoload nothing 2 2>/dev/null && return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
-  for i in $(seq 1 80); do mux_slots | grep -q 'z3a' && mux_slots | grep -q myshell && break; sleep 0.1; done
-  mux_slots | grep -Eq '^11A:a1 11B:fresh2 .*myshell.* 31A:z3a $' || { echo "the first workspace did not autoload: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  mux_slots | grep -Eq '^11A:a1 11B:fresh2 1[1-9][A-D]:myshell 31A:z3a $' || { echo "the shell did not join zone 1: $(mux_slots)" >&2; return 1; }
+  for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
+  ! "$BACKMUX_TEST_BIN" layout list | grep -q 'zone ' || { echo "a layout loads at start before any was loaded" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  # the zone a layout is loaded in loads it at start; one layout to a zone
+  "$BACKMUX_TEST_BIN" layout load auto3 >/dev/null 2>&1 || return 1
+  out_has 'zone 1 *auto3$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  "$BACKMUX_TEST_BIN" layout load auto1 >/dev/null 2>&1 || return 1
+  out_has 'zone 1 *auto1$' "$BACKMUX_TEST_BIN" layout list && out_has ' - *auto3$' "$BACKMUX_TEST_BIN" layout list || { echo "zone 1 did not move from auto3 to auto1" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  layout_row_shows sterm 'Saved layout, loaded in zone 1' auto1 || return 1
+  # the next first workspace loads it into zone 1
+  "$BACKMUX_TEST_BIN" end sterm >/dev/null 2>&1 || return 1
+  for i in $(seq 1 80); do mux_slots | grep -q . || break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm2 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell2 /bin/sh </dev/null >/dev/null || return 1
+  for i in $(seq 1 80); do mux_slots | grep -q 'fresh2' && mux_slots | grep -q myshell2 && break; sleep 0.1; done
+  mux_slots | grep -Eq '^11A:a1 11B:fresh2 ' || { echo "the first workspace did not load zone 1's layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm2 >&2; return 1; }
   # a later workspace starts its own shell and loads nothing
   count=$("$BACKMUX_TEST_BIN" ps -q | wc -l)
-  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm2 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell2 /bin/sh </dev/null >/dev/null || return 1
-  for i in $(seq 1 80); do mux_slots | grep -q myshell2 && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm3 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell3 /bin/sh </dev/null >/dev/null || return 1
+  for i in $(seq 1 80); do mux_slots | grep -q myshell3 && break; sleep 0.1; done
   sleep 1
   [ "$("$BACKMUX_TEST_BIN" ps -q | wc -l)" = $((count + 2)) ] || { echo "a later workspace started more than its own shell" >&2; "$BACKMUX_TEST_BIN" ps >&2; return 1; }
-  layout_row_shows sterm 'Saved layout, loaded in zone 3, autoloads into zone 3' auto3 open || return 1
-  "$BACKMUX_TEST_BIN" send sterm a || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --match 'Autoload auto3 into zone: 1-9, or 0 for none' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send sterm 5 || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --match 'auto3 autoloads into zone 5' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  [ "$("$BACKMUX_TEST_BIN" layout autoload | tr '\n' ' ')" = 'zone 1 auto1 zone 5 auto3 ' ] || { "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
-  "$BACKMUX_TEST_BIN" layout autoload auto3 0 >/dev/null && "$BACKMUX_TEST_BIN" layout rm auto1 2>/dev/null || return 1
-  [ -z "$("$BACKMUX_TEST_BIN" layout autoload)" ] || { echo "a mark outlived its layout" >&2; "$BACKMUX_TEST_BIN" layout autoload >&2; return 1; }
+  "$BACKMUX_TEST_BIN" layout rm auto1 2>/dev/null || return 1
+  ! "$BACKMUX_TEST_BIN" layout list | grep -q 'zone ' || { echo "a zone kept a deleted layout" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -230,5 +229,5 @@ register_layout_tests() {
   run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
   run_test "layouts: rm and delete take a process out of every layout, its panes and its record copy" test_layouts_rm_everywhere
   run_test "layouts: d or Delete twice on the Layouts tab deletes a layout; Esc between keeps it" test_layouts_delete_key
-  run_test "layouts: autoload into a zone when the machine's first workspace starts; the Record Manager marks the zone" test_layouts_autoload
+  run_test "layouts: a zone loads the layout last loaded there when the machine's first workspace starts" test_layouts_autoload
 }

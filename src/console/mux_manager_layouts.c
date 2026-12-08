@@ -81,8 +81,8 @@ static bool name_byte(unsigned char b) {
 }
 
 /* The keys of a layout's name while it is typed (a text field,
- * mux_field.h), the zone digit after a, n on any row, and Enter, e, s, a
- * and d (or Delete, twice) on a layout's row. True when the key was a layout's. */
+ * mux_field.h), n on any row, and Enter, e, s and d (or Delete, twice) on
+ * a layout's row. True when the key was a layout's. */
 bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     if (m->panel) return manager->naming;
@@ -101,17 +101,6 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         } else {
             (void)mux_field_key(manager->input, ALIAS_MAX_LEN, &manager->cursor, key, len, name_byte);
         }
-        return true;
-    }
-    if (manager->zoning) { /* a: 1-9 the zone it autoloads into, 0 none */
-        manager->zoning = false;
-        manager->status[0] = '\0';
-        if (len != 1 || key[0] < '0' || key[0] > '9' || !mux_manager_on_layout(m)) return true;
-        const char *name = manager->items[manager->selected].name;
-        if (!mux_layout_set_autoload(m, name, key[0] - '0'))
-            snprintf(manager->status, sizeof(manager->status), "Cannot write the config.");
-        else if (key[0] == '0') snprintf(manager->status, sizeof(manager->status), "%s does not autoload.", name);
-        else snprintf(manager->status, sizeof(manager->status), "%s autoloads into zone %c when backmux shell starts as the first workspace.", name, key[0]);
         return true;
     }
     if (len == 4 && !memcmp(key, "\x1b[3~", 4)) key = (const unsigned char *)"d", len = 1; /* Delete, as d */
@@ -143,14 +132,11 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         else mux_notice(m, "%s", why ? why : "cannot load the layout");
     } else if (key[0] == 'e') { /* the layout page (mux_form_layout.c) */
         mux_form_layout_open(m);
-    } else if (machine[0] && (key[0] == 's' || key[0] == 'a')) { /* section 8, rule 12 */
+    } else if (machine[0] && key[0] == 's') { /* section 8, rule 12 */
         snprintf(manager->status, sizeof(manager->status), "A layout of %.64s: n saves the zone in view as a layout here.",
                  machine);
     } else if (key[0] == 's') {
         save_layout(m, name);
-    } else if (key[0] == 'a') {
-        manager->zoning = true;
-        snprintf(manager->status, sizeof(manager->status), "Autoload %s into zone: 1-9, or 0 for none", name);
     }
     return true; /* a record's keys do nothing on a layout */
 }
@@ -173,7 +159,7 @@ static void came_from(const char *name, char *out, size_t n) {
     free(text);
 }
 
-/* The selected layout: where it is loaded and where it autoloads, and what
+/* The selected layout: where it is loaded, the zone that loads it at start, and what
  * the zone in view holds now. */
 void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *screen, size_t sn) {
     const struct mux_manager *manager = m->manager;
@@ -184,7 +170,8 @@ void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *s
         if (!strcmp(m->zone_layout[z], label))
             snprintf(in + strlen(in), sizeof(in) - strlen(in), "%s%d", in[0] ? ", " : ", loaded in zone ", z + 1);
     int az = machine[0] ? 0 : mux_layout_autoload_zone(m, name);
-    if (az) snprintf(auto_in, sizeof(auto_in), ", autoloads into zone %d", az);
+    if (az && strcmp(m->zone_layout[az - 1], label)) /* a zone it is loaded in loads it at start: no need to say */
+        snprintf(auto_in, sizeof(auto_in), "; zone %d loads it at start", az);
     if (!machine[0]) came_from(name, from, sizeof(from));
     if (machine[0]) snprintf(what, wn, "Layout of %s%s: Enter attaches its running terminals here", machine, in);
     else snprintf(what, wn, "Saved layout%s%s%s%s", in, auto_in, from[0] ? "; panes saved from " : "", from);

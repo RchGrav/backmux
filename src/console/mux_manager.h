@@ -74,7 +74,6 @@ struct mux_manager {
     char page_state[32];             /* shown at the page's top right, as the grid shows it */
     bool page_fixed;                 /* remote: a machine that links this one; layout: a linked machine's */
     bool naming; /* typing a name for a new layout (into input) */
-    bool zoning; /* after a on a layout: the next key is the zone it autoloads into */
     bool removing;         /* d pressed once on a machine */
     bool renaming;         /* typing (into input) a new name for rename_from */
     char rename_from[ALIAS_MAX_LEN + 1];

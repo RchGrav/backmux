@@ -71,9 +71,20 @@ bool mux_layout_changed(const struct mux *m, int z) {
     return z >= 0 && z < MUX_ZONES && m->zone_layout[z][0] && zone_print(m, z) != m->zone_print[z];
 }
 
+/* Zone z holds layout NAME now, loaded or saved there; the zone loads it
+ * again when the machine's first workspace starts (mux_layout_autoload).
+ * A linked machine's layout (NAME@MACHINE) is not loaded at start. Why:
+ * the person goes to a zone and loads a layout there, so the zone, not a
+ * setting of the layout, says where it goes. */
 static void mark_zone(struct mux *m, int z, const char *name) {
     if (name != m->zone_layout[z]) snprintf(m->zone_layout[z], sizeof(m->zone_layout[z]), "%s", name);
     m->zone_print[z] = zone_print(m, z);
+    const char *home = home_dir();
+    char was[ALIAS_MAX_LEN + 1];
+    if (!home || m->dry) return;
+    if (backmux_autoload_get(home, z + 1, was, sizeof(was)) == 0 && strcmp(was, name)) (void)backmux_autoload_set(home, was, 0);
+    if (name[0] && !strchr(name, '@')) (void)backmux_autoload_set(home, name, z + 1);
+    mux_layouts_read(m);
 }
 
 /* ---- save ------------------------------------------------------------------- */
@@ -313,7 +324,8 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
     return true;
 }
 
-/* Each zone's marked layout, when the machine's first workspace starts. */
+/* Each zone's layout, the one last loaded or saved there (mark_zone), when
+ * the machine's first workspace starts. */
 void mux_layout_autoload(struct mux *m, struct pane *first) {
     const char *home = backmux_console_home();
     int here = mux_view_zone(m);
@@ -346,13 +358,6 @@ void mux_layouts_read(struct mux *m) {
         if (backmux_valid_alias(e->d_name)) snprintf(m->lay_names[m->nlay++], sizeof(m->lay_names[0]), "%.*s", ALIAS_MAX_LEN, e->d_name);
     if (d) closedir(d);
     qsort(m->lay_names, (size_t)m->nlay, sizeof(m->lay_names[0]), by_name);
-}
-
-bool mux_layout_set_autoload(struct mux *m, const char *name, int zone) {
-    const char *home = home_dir();
-    bool set = home && backmux_autoload_set(home, name, zone) == 0;
-    mux_layouts_read(m);
-    return set;
 }
 
 int mux_layout_autoload_zone(const struct mux *m, const char *name) {

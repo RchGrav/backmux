@@ -142,14 +142,14 @@ process. Ctrl-Space S saves the zone in view under a name, as plain text in
 ~/.config/backmux/layouts/<name>. Ctrl-Space s saves the zone over its
 layout; in a zone with no layout, it asks for a name. The Record Manager
 (Ctrl-Space r, or Records on the bar) lists the layouts on its Layouts tab.
-There, Enter loads one into the zone in view, a marks it to autoload, and
-d or Delete, pressed twice, deletes it; no process is touched.
+There, Enter loads one into the zone in view, and d or Delete, pressed
+twice, deletes it; no process is touched.
 
 A load takes each running process from wherever it is shown and never
 starts a second copy. Panes in the zone that are not in the layout detach
-and keep running, and other zones do not change. A workspace starts with
-its own shell and loads no layout, unless one is marked to autoload. See
-backmux help layout.
+and keep running, and other zones do not change. Each zone remembers the
+layout last loaded or saved in it, and the machine's first workspace
+loads it there when it starts. See backmux help layout.
 
 THE RECORD MANAGER, NAME BARS AND THE BAR
 The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
