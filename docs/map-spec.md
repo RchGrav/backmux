@@ -2,15 +2,17 @@
 
 The rules below are implemented in `src/console/mux_shape.c` (homes, labels,
 how a window is divided), `src/console/mux_layout.c` (the view, zoom, new
-panes), `src/console/mux_nav.c` (selecting, moving, splitting),
+panes), `src/console/mux_view.c` (the view's size and the screen's grid),
+`src/console/mux_adjust.c` (the weights), `src/console/mux_nav.c`
+(selecting, moving, splitting),
 `src/console/mux_take.c` (attaching into a pane),
 `src/console/mux_panels.c` (the panels as floating windows, with
 `src/console/floatwin.c`), `src/console/mux_map_panel.c` (the windows
 panel), `src/console/mux_pane_menu.c` (its menu for a pane) and
 `src/console/mux_zone_panel.c` (the zone panel and its magnifier). Both
 panels draw their lines with `src/screen/lines.c`. The map tests in
-`tests/test_map.sh`, `tests/test_pane_menu.sh`, `tests/test_backmux.sh`
-and `tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
+`tests/test_map.sh`, `tests/test_pane_menu.sh`, `tests/test_view_size.sh`,
+`tests/test_backmux.sh` and `tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
 
 Lines marked **(filled in)** are details the design did not state. They
 were chosen so that the rules give one answer in every case, and they are
@@ -105,15 +107,35 @@ can show parts of up to four windows, and each keeps its own shape.
 
 ## 5. The view
 
-1. The view shows 2 by 2 quads, one quarter of the screen each. Its
-   top-left quad is (vx, vy). It moves one quad at a time, which is half a
-   window, so it shows one window, halves of two, or quarters of four.
-2. The view stays inside one zone: vx and vy are each at most 4 quads past
-   the zone's first column or row.
-3. The line between left and right and the line between top and bottom
-   sit in the middle of the screen. A drag on a line moves it for the
-   screen as it is; layouts do not record it.
-4. A quad in view that belongs to an empty window goes to the pane beside
+1. The view shows N by N quads, N from 2 to 6: 2 by 2, one window's worth,
+   unless the windows panel's slider or its + and - keys choose more
+   (section 10); 6 by 6 is the whole zone. Its top-left quad is (vx, vy).
+   It moves one quad at a time, which is half a window. A terminal too
+   small for the size chosen shows the largest view whose quads are each
+   at least 20 columns by 6 rows, and the size chosen comes back when the
+   terminal grows. Each workspace has its own size; a layout saves it, and
+   loading the layout chooses it again. Why: a large terminal has room for
+   more panes at once, and each workspace shows its own zone.
+2. The view stays inside one zone: vx and vy are each at most 6 − N quads
+   past the zone's first column or row.
+3. **Weights.** Each of a zone's 6 columns and 6 rows of quads has a
+   weight. The columns in view share the screen's width by their weights,
+   and the rows its height, each column at least 4 cells wide and each row
+   2 high. The weights start equal, so the lines sit evenly. A drag on a
+   line between two panes moves weight between the column (or row) on each
+   side of it, their sum the same: no other line moves. Two presses on a
+   line in quick succession give its two columns (or rows) even weights
+   again. Ctrl-Space = shows every column and row at even size, and
+   pressed again the weights; a drag while the sizes are even starts again
+   from even weights. A layout saves the zone's weights as shown, and
+   loading it brings them back. Why weights of the zone, not places on the
+   screen: a smaller view shows its columns in proportion to each other,
+   as the larger view did, so panes made narrow in a large view fill the
+   screen in proportion when shown alone, and a view one quad on keeps the
+   sizes. A weight belongs to a whole column or row of the zone, so a line
+   runs the zone's full height or width: lines that met at different
+   places would cross panes.
+4. In a 2 by 2 view, a quad in view that belongs to an empty window goes to the pane beside
    it on screen, as a free quad goes to its neighbour within a window:
    across the line into the empty window first, then the other way, then
    diagonally. So whenever a pane is in view, the panes fill the screen.
@@ -124,7 +146,11 @@ can show parts of up to four windows, and each keeps its own shape.
    the room. The cost: one quad into an empty window, the screen can look
    the same as before; the maps on the bar show where the view is. No
    slide is drawn for such a move, because the slide draws whole windows
-   and would show the empty half that the panes then cover.
+   and would show the empty half that the panes then cover. In a larger
+   view an empty window's quads stay empty and say "No panes here". Why:
+   there an empty window can lie between panes on every side, and no pane
+   beside it would stay a rectangle. The slide is drawn only for a 2 by 2
+   view at even sizes, since it draws each window at the screen's size.
 5. A pane is drawn whole, fitted to the cells it has in view, and never
    cropped. Its program is told the new size.
 6. **Sort, Spread and Quadrants** arrange each zone's panes within that
@@ -283,7 +309,8 @@ a pane from one panel into the other.
 
 **The windows panel** draws the zone's 9 windows, each with its 4 quads,
 and a line wherever two panes or two windows meet. The view is drawn in
-heavy lines, as one closed box. Each pane shows its name in its quads: a
+heavy lines, as one closed box; while zoomed, the box goes around the
+zoomed pane's quads instead. Each pane shows its name in its quads: a
 generated name as its adjective over its noun, and the running program
 above the name when the pane is more than one quad wide or high. A name
 too long for its space is cut with "…". A name goes in the part of its
@@ -335,6 +362,11 @@ junctions with gaps.
   active pane; the panel shows every pane of the zone, so the pointer can
   pick the pane and the action together.
 - 1–9 shows that window, as Ctrl-Space 1–9 does. 0 opens the zone panel.
+- The title bar carries a slider for the view's size (section 5, rule 1),
+  with the size shown beside it ("3×3"): a click or drag on it chooses 2
+  to 6, and + and - step it while the panel has the keyboard. The steps the
+  terminal has no room for are dotted; choosing one shows the largest view
+  that fits and says "room for N×N at most".
 
 **The zone panel** opens with a click on the right map, with
 Ctrl-Space 0, or from a drag (above). It draws the 9 zones, 3 by 3,

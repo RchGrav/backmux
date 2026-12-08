@@ -449,10 +449,12 @@ test_map_move_leaves_a_pane_moved_on_purpose() {
   "$BACKMUX_TEST_BIN" layout rm keep1 2>/dev/null || true
   "$BACKMUX_TEST_BIN" end p1 p2 p3 term >/dev/null 2>&1 || true
 }
-# Dragging the line between two panes resizes them for this screen only:
-# another pane opening puts the line back in the middle.
-test_dragging_a_line_is_not_kept() {
-  local width='import json,sys; print(json.load(sys.stdin)["cols"])'
+# Dragging the line between two panes moves weight between the columns of
+# quads on each side (mux_adjust.c): selecting a pane keeps it, Ctrl-Space =
+# shows even sizes and back, a layout saves it, and two presses on the line
+# even it out again.
+test_dragging_a_line_is_kept() {
+  local width='import json,sys; print(json.load(sys.stdin)["cols"])' f="$HOME/.config/backmux/layouts/dlk"
   "$BACKMUX_TEST_BIN" detach --size 80 12 --name dl -- /bin/sh >/dev/null || return 1
   start_term dlterm dl 100 30 || return 1
   "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k '|' || return 1
@@ -462,10 +464,14 @@ test_dragging_a_line_is_not_kept() {
   wait_for_cols 70 || { echo "dragging the line did not resize the pane" >&2; "$BACKMUX_TEST_BIN" peek dlterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[1;3D' || return 1 # selecting the other pane keeps it
   sleep 0.3; wait_for_cols 70 || { echo "selecting a pane ended the adjustment" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k = || return 1
+  wait_for_cols 49 || { echo "Ctrl-Space = did not show even sizes" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k = || return 1
+  wait_for_cols 70 || { echo "Ctrl-Space = again did not show the sizes set" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" layout save dlk >/dev/null 2>&1 || return 1
+  grep -q '^columns ' "$f" || { echo "the layout did not save the weights" >&2; cat "$f" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;71;6M\033[<0;71;6m\033[<0;71;6M\033[<0;71;6m' || return 1
-  wait_for_cols 49 || { echo "two presses on the line did not put it back" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;50;6M\033[<32;71;6M\033[<0;71;6m' -k C-Space -k q || return 1
-  wait_for_cols 49 || { echo "turning a view on did not end the adjustment" >&2; return 1; }
+  wait_for_cols 49 || { echo "two presses on the line did not even it out" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end dlterm dl >/dev/null 2>&1 || true
 }
 

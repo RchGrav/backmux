@@ -397,7 +397,8 @@ void mux_chat_key_pressed(struct mux *m) {
 
 /* chat/mux.<pid>: which panes this terminal shows, for backmux swap from
  * any shell or agent: "view W" (the window the view starts on, 0-based, in
- * its zone), "viewport X Y" (the view's top-left place), then one "PLACE ID
+ * its zone), "viewport X Y" (the view's top-left place), "viewsize N" (N by
+ * N quads), then one "PLACE ID
  * NAME" per pane, its address in the base ("32C"), then one "shown PLACE
  * NAME" per pane as the view shows it. */
 void mux_advertise(struct mux *m) {
@@ -411,7 +412,8 @@ void mux_advertise(struct mux *m) {
     size_t size = (size_t)mux_pane_total(m) * 2 * (ID_STR_LEN + 2 * ALIAS_MAX_LEN + 24) + 64;
     char *buf = malloc(size);
     if (!buf) return;
-    size_t k = (size_t)snprintf(buf, size, "view %d\nviewport %d %d\n", mux_view_window(m), m->vx, m->vy);
+    size_t k = (size_t)snprintf(buf, size, "view %d\nviewport %d %d\nviewsize %d\n", mux_view_window(m), m->vx, m->vy,
+                                mux_view_n(m));
     for (int r = 0; r < MUX_SLOTS; r++) { /* in the reading order of addresses */
         int i = mux_rank_slot(r);
         if (m->base[i] && k < size) {

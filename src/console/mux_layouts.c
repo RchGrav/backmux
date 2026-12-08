@@ -5,8 +5,12 @@
  *
  * The file, format 5:
  *   # Backmux layout 5
- *   view X Y          the view's top-left place in the zone (0-4 each)
+ *   view X Y N        the view's top-left place in the zone (0-4 each),
+ *                     and its size: N by N quads (2-6)
  *   wide 1 5          the windows set to H (1-9 in the zone)
+ *   columns W1 .. W6  the zone's weights for its columns and rows of quads
+ *   rows W1 .. W6     (mux_adjust.c; 1000 the usual), when they are set
+ *                     and shown
  *   pane 1A NAME ID   a pane: window, quad, its name, and its process's ID
  *   record ID JSON    an unsaved process's whole record, its launch recipe
  *                     and ID, on one line (store/layout_records.c); a saved
@@ -129,7 +133,8 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
         *why = "could not prepare the layout";
         return false;
     }
-    fprintf(file, "# Backmux layout 5\nview %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE);
+    fprintf(file, "# Backmux layout 5\nview %d %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE,
+            mux_view_wanted(m));
     const char *lead = "wide";
     for (int w = 0; w < MUX_MAX_WINDOWS; w++)
         if (m->wide[z * 9 + w] && mux_window_residents(g, z * 9 + w)) {
@@ -137,6 +142,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
             lead = "";
         }
     if (!*lead) fprintf(file, "\n");
+    mux_adjust_write(m, z, file);
     for (int r = 0; r < 36; r++) {
         const struct pane *p = g[zone_place(z, r)];
         if (p && backmux_valid_alias(p->name)) write_pane(file, m, p, zone_place(z, r)), panes++;
@@ -164,7 +170,8 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
 struct layout_file {
     struct mux_lay_pane pane[36];
     bool listed[36], wide[MUX_MAX_WINDOWS];
-    int vx, vy, n;
+    int vx, vy, vn, n;
+    short weight[2][MUX_ZONE]; /* columns, rows */
 };
 
 /* False when the file is not a layout this backmux reads. */
@@ -174,7 +181,7 @@ static bool read_layout(char *text, struct layout_file *f) {
     if (!line || strcmp(line, "# Backmux layout 5") != 0) return false;
     while ((line = strsep(&text, "\n")) != NULL) {
         char place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2] = "";
-        if (sscanf(line, "view %d %d", &f->vx, &f->vy) == 2) continue;
+        if (sscanf(line, "view %d %d %d", &f->vx, &f->vy, &f->vn) >= 2 || mux_adjust_read(line, f->weight)) continue;
         if (!strncmp(line, "wide ", 5)) {
             for (char *at = line + 5, *end; *at; at = end) {
                 long w = strtol(at, &end, 10);
@@ -275,11 +282,16 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         keep_placed = keep_placed || (keep && placed[r] == keep);
     }
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) m->wide[z * 9 + w] = f.wide[w];
+    memcpy(m->colw[z], f.weight[0], sizeof(m->colw[z]));
+    memcpy(m->roww[z], f.weight[1], sizeof(m->roww[z]));
     if (z == mux_view_zone(m)) {
         m->sort = false;
         m->arr = ARR_BASE;
+        m->even = false;
+        if (f.vn >= 2 && f.vn <= MUX_ZONE) m->vn_want = f.vn;
+        mux_view_size_fit(m);
         m->vx = (z % 3) * MUX_ZONE + f.vx, m->vy = (z / 3) * MUX_ZONE + f.vy;
-        mux_view_clamp(&m->vx, &m->vy);
+        mux_view_clamp(m, &m->vx, &m->vy);
     }
     if (keep && !keep_placed && keep_at >= 0) (void)mux_base_add(m, keep); /* the workspace's shell joins the layout */
     mux_settle(m);

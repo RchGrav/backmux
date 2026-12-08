@@ -6896,7 +6896,7 @@ test_send_mouse_off_is_reported() {
 # shellcheck source=tests/test_remote.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_remote.sh"
 # shellcheck source=tests/test_bus.sh
-. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_view_size.sh"
 
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
@@ -7153,7 +7153,7 @@ run_test "the manager protects wait-only services and inherits a selected home" 
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 register_manager_grid_tests
 register_remote_tests
-register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests
+register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests; register_view_size_tests
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
@@ -7163,7 +7163,7 @@ run_test "a bash terminal started from a Backmux bash terminal drops the inherit
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the workspace's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
-run_test "dragging a line resizes panes for this screen only" test_dragging_a_line_is_not_kept
+run_test "dragging a line moves weight between two columns of quads; Ctrl-Space = shows even sizes; a layout saves it" test_dragging_a_line_is_kept
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52
 run_test "zoom stays on across pane and window selection, including PuTTY keys" test_zoom_navigation_and_putty_keys

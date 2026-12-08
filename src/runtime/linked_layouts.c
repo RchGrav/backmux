@@ -33,7 +33,9 @@ static bool add_layout(const char *dir, const char *name, char *out, size_t cap,
     bool fits = true;
     if (line && !strcmp(line, "# Backmux layout 5")) {
         while (fits && (line = strtok_r(NULL, "\n", &save))) {
-            if (strncmp(line, "view ", 5) && strncmp(line, "wide ", 5) && strncmp(line, "pane ", 5)) continue;
+            if (strncmp(line, "view ", 5) && strncmp(line, "wide ", 5) && strncmp(line, "pane ", 5) &&
+                strncmp(line, "columns ", 8) && strncmp(line, "rows ", 5))
+                continue;
             int w = snprintf(out + *used, cap - *used, "y %s %s\n", name, line);
             fits = w > 0 && (size_t)w < cap - *used;
             if (fits) *used += (size_t)w;

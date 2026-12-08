@@ -53,6 +53,7 @@ struct mux_panels {
     /* the windows panel's menu for a pane (mux_pane_menu.c): open or not,
      * the pane, the pointer cell it opened at, and the item selected */
     struct { bool on; struct pane *pane; int row, col, sel; } menu;
+    bool slider; /* the windows panel's slider is held (mux_map_panel.c) */
 };
 
 /* mux_panels.c */
@@ -72,6 +73,7 @@ bool mux_panels_want_motion(const struct mux *m);
 void mux_windows_panel_draw(struct mux *m);
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release);
+bool mux_windows_slider(struct mux *m, int b, int row, int col, bool release);
 /* mux_pane_menu.c: the windows panel's menu for a pane, over everything */
 void mux_pane_menu_open(struct mux *m, struct pane *p, int row, int col);
 void mux_pane_menu_close(struct mux *m);

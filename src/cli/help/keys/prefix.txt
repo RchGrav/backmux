@@ -24,6 +24,7 @@ View
   a           Toggle sort by name
   w           Toggle spread view
   q           Toggle Quadrants
+  =           Toggle even sizes
   f           Toggle the bar
   i           Toggle name bars
 

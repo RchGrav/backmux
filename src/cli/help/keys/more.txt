@@ -22,6 +22,8 @@ NEW TERMINALS, SPLITS AND ZONES
   Ctrl-Space | - /  New terminal beside, above or below, or diagonal to
                     the active pane, in its window
   Ctrl-Space 0      Open the zone panel; 1-9 goes to a zone
+  Ctrl-Space =      Even sizes for the columns and rows; again for the
+                    sizes set by dragging dividers
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
@@ -103,9 +105,9 @@ TEXT FIELDS (filter, form, filename, layout, pane or chat name)
 MOUSE
   Click a pane            Select the pane
   Drag in a pane          Copy text; hold Alt or Shift if the app uses mouse
-  Drag a divider          Resize the panes beside it; not saved, and ends
-                          when the screen shows other panes
-  Press a divider twice   Put it back in the middle
+  Drag a divider          Move weight between the columns (or rows) on
+                          each side; it stays, and a layout saves it
+  Press a divider twice   Even out its two sides
   Click a bar item        Act on the item; Records and the counters open
                           the Record Manager
   Click [|] or [-]        Switch the window between columns (V) and rows
@@ -114,7 +116,8 @@ MOUSE
   Click the left map      Open or close the windows panel: click a window
                           to show it; drag a pane onto a quad, or a window
                           by its top border onto another window (with no
-                          view on)
+                          view on); its title bar's slider (or + and -)
+                          sets how many quads the screen shows
   Right-click a pane in   Its menu: Zoom, Info (the Record Manager), Edit,
   the windows panel       Save, Detach, Kill (SIGKILL at once)
   Click the right map     Open or close the zone panel: click a window

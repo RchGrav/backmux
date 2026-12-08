@@ -30,8 +30,12 @@ enum float_part float_part_at(const struct float_win *f, int row, int col) {
     return col >= f->x + f->w - 3 ? FP_CLOSE : FP_TITLE;
 }
 
+const struct comp_style *float_title_style(bool focused) {
+    return focused ? &ST_TITLE : &ST_TITLE_IDLE;
+}
+
 void float_draw_title(const struct float_win *f, struct compositor *comp, const char *title, bool focused) {
-    const struct comp_style *st = focused ? &ST_TITLE : &ST_TITLE_IDLE;
+    const struct comp_style *st = float_title_style(focused);
     comp_fill(comp, f->y, f->x, f->w, st);
     comp_text(comp, f->y, f->x + 1, f->w - 5, title, strlen(title), st);
     comp_put(comp, f->y, f->x + f->w - 2, 0xd7, st); /* x, the close control */
