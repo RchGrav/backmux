@@ -50,6 +50,9 @@ int mux_links_spawn(char *const args[], int in, int out, int err);
  * "backmux: " ("" for none). */
 void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine);
 void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n);
+/* Whether the link to MACHINE last failed because the machine refused to
+ * sign in (<store>/links/MACHINE.status: "needs sign-in: ..."). */
+bool mux_links_needs_signin(const struct mux *m, const char *machine);
 /* The panes of a machine renamed here (backmux remote rename) take its new
  * name; it looks once a second. */
 void mux_links_follow(struct mux *m);

@@ -2,7 +2,8 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [Remote machines](remote.md)
 
-Status: proposed, not built. The owner decides which parts to build.
+Status: part B is built (2026-12-07); the owner chose it. The other parts
+are proposed, not built.
 
 This page proposes how Backmux adds, reaches, and keeps track of the
 machines it uses over ssh. Each part below can be built alone.
@@ -28,7 +29,7 @@ Checked against the code on 2026-12-07:
   Copying the shim, the relay, the link, attached streams, and file reads
   start ssh in a session of their own (`transport_start(..., true)`), with
   no terminal to ask on, so a machine that needs a password fails there.
-  Not tried on a machine: what a person sees when that happens.
+  Before part B, nothing said that a password was the reason.
 
 ## Problems a person has today
 
@@ -55,15 +56,21 @@ Checked against the code on 2026-12-07:
 - The command saved is `ssh NAME`, so ssh keeps applying its own
   configuration; Backmux copies none of it.
 
-### B. Sign-in check (problem 2)
+### B. Sign-in check (problem 2), built
+
+[Remote machines](remote.md#signing-in) describes it as built.
 
 - `backmux remote check NAME` reports whether the machine is reached
   without a prompt: for a command that starts with `ssh`, it runs once
-  with `-o BatchMode=yes`. Output: `pi: Linux aarch64, signs in without a
-  password`, or `pi: needs a password or a key: run backmux remote key pi`.
+  with `-o BatchMode=yes`. Output: `pi: Linux aarch64, installed; signs in
+  without a password`, or the error `pi needs sign-in: it did not accept a
+  key from here, and without a terminal no password can be typed (ssh
+  said: ...)`. The message names no `remote key`, since part C is not
+  built.
 - Background connections use `-o BatchMode=yes` too, so a link that cannot
-  sign in fails at once and `remote ls` and the Remotes tab say
-  `needs sign-in` instead of `unreachable`.
+  sign in fails at once and `remote ls` says `needs sign-in` instead of
+  `unreachable`; the Remotes tab's State column says Sign-in.
+  `remote link` refuses such a machine.
 
 ### C. Key setup (problem 3)
 

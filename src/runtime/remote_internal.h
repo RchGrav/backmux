@@ -10,13 +10,25 @@ struct backmux_remote;
  * word, a shell command to run there; its stdin and stdout are the link,
  * its stderr says why it failed. own_session: in a session of its own, so
  * the signals that end a relay's process group do not cut its connection
- * before the relay passes them on; ssh then cannot ask for a password. */
+ * before the relay passes them on; ssh then cannot ask for a password, and
+ * is passed -o BatchMode=yes to fail at once instead. */
 struct transport {
     pid_t pid;
     int in, out, err; /* our ends: write to in, read out and err */
 };
 int transport_start(struct transport *t, char **command, const char *script, bool own_session);
 void transport_stop(struct transport *t);
+/* Sign-in (remote_signin.c). Whether a command word runs ssh. */
+bool remote_is_ssh(const char *word);
+/* Why ssh's error line SAID means the machine refused to sign in, or NULL
+ * for any other failure. */
+const char *remote_signin_reason(const char *said);
+/* A link's state for its error line: "needs sign-in: ..." or
+ * "unreachable: ...". */
+void remote_failure_status(const char *said, char *out, size_t n);
+/* The last line the transport's stderr (fd) holds, waiting up to a second
+ * for ssh to finish writing it. false when it wrote none. */
+bool remote_last_error(int fd, char *line, size_t n);
 /* The shell command that runs the shim there if a copy of this build's
  * is there, and otherwise asks for one (REMOTE_NEED_PREFIX OS ARCH). */
 int transport_shim_script(char *out, size_t n);
@@ -36,9 +48,11 @@ struct remote_system {
     unsigned protocol;     /* of a backmux installed there; 0: none */
 };
 /* From the kept answer, else by asking the machine over transport. -1 with
- * why when the machine cannot be reached. */
-int remote_identify(const char *home, const struct backmux_remote *m, char **transport, struct remote_system *out,
-                    char *why, size_t wn);
+ * why when the machine cannot be reached; -2 with the reason when it
+ * refused to sign in. batch: for an ssh command, without a terminal, so ssh
+ * cannot ask for a password (remote check and remote link). */
+int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool batch,
+                    struct remote_system *out, char *why, size_t wn);
 /* The kept answer only: 0, or -1 when there is none for the command as it is. */
 int remote_remembered(const char *home, const struct backmux_remote *m, struct remote_system *out);
 /* Drops the kept answer (the machine's command changed or it was removed). */

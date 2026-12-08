@@ -74,10 +74,14 @@ static int link_machine(const struct backmux_store *store, const char *home, con
         return 1;
     }
     remote_forget(home, name); /* checked again: backmux there may have changed since the last check */
-    int found = remote_identify(home, &m, words, &sys, why, sizeof(why));
+    int found = remote_identify(home, &m, words, true, &sys, why, sizeof(why));
     backmux_free_argv_alloc(words, nw);
+    if (found == -2) { /* a link connects without a terminal: refused now, not retried in the background */
+        fprintf(stderr, "backmux: error: not linked: %s\n", why);
+        return 1;
+    }
     if (found != 0) {
-        fprintf(stderr, "backmux: error: cannot reach %s: %s\n", name, why);
+        fprintf(stderr, "backmux: error: %s\n", why); /* why names the machine */
         return 1;
     }
     if (sys.kind != REMOTE_KIND_INSTALLED) {
@@ -92,7 +96,7 @@ static int link_machine(const struct backmux_store *store, const char *home, con
     char status[400] = "";
     for (int waited = 0; waited < LINK_WAIT_MS; waited += 100) {
         link_status(store, name, status, sizeof(status));
-        if (!strcmp(status, "linked") || !strncmp(status, "unreachable", 11)) break;
+        if (!strcmp(status, "linked") || !strncmp(status, "unreachable", 11) || !strncmp(status, "needs sign-in", 13)) break;
         struct timespec sl = {0, 100 * 1000000L};
         nanosleep(&sl, NULL);
     }
@@ -148,14 +152,19 @@ static int check_machine(const char *home, const char *name) {
         return 1;
     }
     remote_forget(home, name);
-    int found = remote_identify(home, &m, words, &sys, why, sizeof(why));
+    bool ssh = remote_is_ssh(words[0]);
+    int found = remote_identify(home, &m, words, true, &sys, why, sizeof(why));
     backmux_free_argv_alloc(words, nw);
+    if (found == -2) {
+        fprintf(stderr, "backmux: error: %s\n", why);
+        return 1;
+    }
     if (found != 0) {
-        fprintf(stderr, "backmux: error: cannot reach %s: %s\n", name, why);
+        fprintf(stderr, "backmux: error: %s\n", why); /* why names the machine */
         return 1;
     }
     system_text(&sys, text, sizeof(text));
-    printf("%s: %s\n", name, text);
+    printf("%s: %s%s\n", name, text, ssh ? "; signs in without a password" : "");
     return 0;
 }
 

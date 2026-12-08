@@ -22,10 +22,12 @@ machine. Its process record, log, and recording stay on this machine.
   rm <name>      remove the machine; processes started there are not ended,
                  a link to it ends, and the copies of its recordings here
                  are removed
-  check <name>   ask the machine now what system it runs and whether
-                 backmux is installed there
+  check <name>   ask the machine now what system it runs, whether backmux
+                 is installed there, and, for an ssh command, whether it
+                 signs in without a password
   link <name>    list the machine's processes in the Record Manager here;
-                 backmux of this version must be installed there
+                 backmux of this version must be installed there, and the
+                 machine must sign in without a password
   unlink <name>  end the link
   color <name> [<color>]
                  print or set the machine's color: blue, orange, purple,
@@ -39,7 +41,19 @@ machine. Its process record, log, and recording stay on this machine.
 
 The Record Manager's Remotes tab does the same: n adds a machine, l links
 or unlinks it, c checks it, o sets its next color, d removes it, r renames
-a machine that links this one, and Enter lists its processes.
+a machine that links this one, and Enter lists its processes. Its State
+column shows Remote, Linked, or Sign-in.
+
+SIGNING IN
+A link, a process under the shim, and remote check connect without a
+terminal, so ssh cannot ask for a password there. For a command that
+starts with ssh, backmux passes -o BatchMode=yes to these connections,
+and ssh fails at once instead of waiting for a password. A machine that
+refuses the sign-in shows needs sign-in in ls, and Sign-in in the Remotes
+tab; remote check and remote link print ssh's reason. Set up a key that
+the machine accepts, such as with ssh-copy-id, then run remote check
+again. A plain ssh session runs in a terminal, so ssh can ask for a
+password there.
 
 A name uses letters, digits, '-' and '_'. Up to 16 machines are kept in
 ~/.config/backmux/config.
@@ -109,7 +123,7 @@ Rename, save, and end on the pane's name bar act on that machine.
 
 The link runs in the background while the machine is linked, and connects
 again after the connection is lost. A workspace starts it when it is not
-running. ls shows linked, connecting, or unreachable.
+running. ls shows linked, connecting, unreachable, or needs sign-in.
 
 When the connection of an attached pane drops, the pane stays, its name bar
 shows RECONNECTING, and it connects again for up to 60 seconds. On its

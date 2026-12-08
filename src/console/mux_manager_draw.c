@@ -97,7 +97,7 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
     const char *word = g->items[row].machine[0] ? g->items[row].machine /* a linked machine's: where it runs */
                        : kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
                        : kind == MUX_MANAGER_LAYOUT ? "Layout"
-                       : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(g->items[row].name) : "No record";
+                       : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(m, g->items[row].name) : "No record";
     if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);
     else snprintf(out, size, "%.*s", letter ? 1 : 9, word);
 }
@@ -163,7 +163,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     } else if (g->removing) {
         KEY("d", "Remove");
     } else if (mux_manager_on_remote(m)) {
-        bool linked = !strcmp(mux_manager_remote_state(g->items[g->selected].name), "Linked");
+        bool linked = strcmp(mux_manager_remote_state(m, g->items[g->selected].name), "Remote") != 0;
         char command[8];
         mux_manager_remote_command(g->items[g->selected].name, command, sizeof(command));
         if (!command[0]) { /* a machine that links this one */

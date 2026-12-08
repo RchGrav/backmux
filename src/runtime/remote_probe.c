@@ -100,9 +100,9 @@ static void remember(const char *home, const struct backmux_remote *m, const str
 }
 
 /* Runs the probe: what it printed on each stream, and how it ended. */
-static int ask(char **transport, char *out, size_t on, char *err, size_t en, int *status) {
+static int ask(char **transport, bool batch, char *out, size_t on, char *err, size_t en, int *status) {
     struct transport t;
-    if (transport_start(&t, transport, probe_script, false) != 0) return -1;
+    if (transport_start(&t, transport, probe_script, batch && remote_is_ssh(transport[0])) != 0) return -1;
     close(t.in);
     t.in = -1;
     size_t ol = 0, el = 0;
@@ -137,12 +137,12 @@ static int ask(char **transport, char *out, size_t on, char *err, size_t en, int
     return 0;
 }
 
-int remote_identify(const char *home, const struct backmux_remote *m, char **transport, struct remote_system *out,
-                    char *why, size_t wn) {
+int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool batch,
+                    struct remote_system *out, char *why, size_t wn) {
     if (remote_remembered(home, m, out) == 0) return 0;
     char text[2048], err[1024];
     int status;
-    if (ask(transport, text, sizeof(text), err, sizeof(err), &status) != 0) {
+    if (ask(transport, batch, text, sizeof(text), err, sizeof(err), &status) != 0) {
         snprintf(why, wn, "cannot run %s: %s", transport[0], strerror(errno));
         return -1;
     }
@@ -158,6 +158,11 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
         char *last = err[0] ? err : NULL;
         for (char *nl = strchr(err, '\n'); nl && nl[1]; nl = strchr(nl + 1, '\n')) last = nl + 1;
         if (last) last[strcspn(last, "\r\n")] = '\0';
+        const char *reason = remote_signin_reason(last);
+        if (reason) {
+            snprintf(why, wn, "%s needs sign-in: %s (ssh said: %s)", m->name, reason, last);
+            return -2;
+        }
         snprintf(why, wn, "cannot reach %s: %s", m->name, last && *last ? last : status == -1 ? "no answer" : "the connection failed");
         return -1;
     }

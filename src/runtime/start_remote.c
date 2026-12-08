@@ -142,7 +142,7 @@ int backmux_start_remote(const struct backmux_invocation *inv, const struct back
         return refuse("the command for %s cannot be read: check it with backmux remote ls", opts->host);
     struct remote_system sys;
     char why[400];
-    if (remote_identify(home, &machine, transport, &sys, why, sizeof(why)) != 0) {
+    if (remote_identify(home, &machine, transport, false, &sys, why, sizeof(why)) != 0) {
         backmux_free_argv_alloc(transport, tn);
         fprintf(stderr, "backmux: error: %s\n", why);
         return 1;

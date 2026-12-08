@@ -221,6 +221,29 @@ leaves a remote record with no exit code, which also shows Lost
   link starts the command again, and the relay prints that the earlier
   process ended with its holder.
 
+## Signing in
+
+A connection that runs in a session of its own has no terminal for ssh to
+ask for a password on: the link, the relay, copying the shim, attached
+streams, file reads, and the system check of `remote check` and
+`remote link`. For a command whose first word is `ssh`, `transport_start`
+passes `-o BatchMode=yes` to these connections
+(`src/runtime/remote_connect.c`), so ssh fails at once with its reason.
+When that reason is `Permission denied`, `Too many authentication
+failures`, or `Host key verification failed`, Backmux reports that the
+machine needs sign-in (`src/runtime/remote_signin.c`):
+
+- `remote check` and `remote link` exit 1 with ssh's line; the link is not
+  saved.
+- A link that was saved keeps trying, and its state is `needs sign-in`:
+  `remote ls` shows it, and the Remotes tab's State column shows Sign-in.
+- Copying the shim at a launch fails with the same reason.
+
+The system check at a launch (`--host`) still runs in the caller's
+terminal, where ssh can ask for a password, as does a plain ssh session.
+Other commands, such as `boat ssh ID --`, are run as they are.
+`tests/test_remote_signin.sh` checks this with a stand-in for ssh.
+
 ## Plain ssh sessions
 
 For a machine without a shim, the broker runs the machine's command with
@@ -302,6 +325,8 @@ the session's messages between them. See `backmux help acp`.
   was on its way through the broker's terminal at the last acknowledgment,
   and the output after it when the place written after a frame reached
   the disk and the log did not.
+- A machine that needs a password passes the system check at a launch,
+  where ssh can ask for it, and then fails when the shim is copied.
 - While the relay connects, it does not read signals. With a machine that
   does not answer, `end` and `kill` can report a pending signal for as long
   as the machine's command takes to fail; ssh's `ConnectTimeout` bounds it.
