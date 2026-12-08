@@ -8,7 +8,7 @@
 
 /* runtime/linked_rename.c - backmux remote rename OLD NEW: a new name for a
  * machine that links this one (docs/linked-workspaces.md, section 11,
- * rule 3). Its link names it from its host name, which <store>/links/
+ * rule 3). A machine added here is renamed by remote_rename.c. Its link names it from its host name, which <store>/links/
  * OLD.from holds; the new name is kept for that host name in the settings,
  * so every later link uses it. The link's connection here ends, and the
  * link connects again under the new name a few seconds later. Streams
@@ -62,12 +62,8 @@ int linked_rename(const struct backmux_store *store, const char *home, const cha
         fprintf(stderr, "backmux: error: %s is not a valid name: use letters, digits, '-' and '_'\n", name);
         return BACKMUX_EXIT_USAGE;
     }
-    if (backmux_remote_find(home, old, &m) == 0) {
-        fprintf(stderr, "backmux: error: %s is a remote machine here: remove it and add it again under the new name\n", old);
-        return BACKMUX_EXIT_USAGE;
-    }
     if (!backmux_valid_alias(old) || !exists(store, old, ".from")) {
-        fprintf(stderr, "backmux: error: no machine named %s links this one\n", old);
+        fprintf(stderr, "backmux: error: no remote machine is named %s, and no machine of that name links this one\n", old);
         return 6;
     }
     if (!strcmp(old, name)) return 0;

@@ -196,7 +196,7 @@ static int control_path(char *out, size_t n) {
     return backmux_checked_snprintf(out, n, "%s/s", dir);
 }
 
-int backmux_cmd_connect_action(const struct backmux_invocation *inv, int argc, char **argv) {
+int backmux_cmd_connect_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {
     const char *address = NULL, *user = NULL, *home = getenv("HOME");
     bool key = false;
     for (int i = 0; i < argc; i++) {
@@ -287,7 +287,7 @@ int backmux_cmd_connect_action(const struct backmux_invocation *inv, int argc, c
         fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
         return 1;
     }
-    if (!same) remote_forget(home, name);
+    if (!same) remote_forget(home, name), remote_claim_name(store, name);
     printf(same ? "%s is saved already as remote machine %s.\n" : "Saved %s as remote machine %s.\n", target, name);
     if (!strcmp(added, "added")) printf("Added this machine's key to %s's ~/.ssh/authorized_keys.\n", name);
 

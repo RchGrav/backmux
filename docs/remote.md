@@ -297,8 +297,9 @@ of linked machines and merges their chat history by time. Linked machines
 are one person: the machine that links takes the other's chat name, a
 message to the person on the other machine shows as new here, and chat
 opened on one machine moves from the other, with its unsent text.
-`backmux remote rename NAME NEW-NAME` renames a machine that links this
-one; the old name still reaches it. It needs backmux on both machines. The design, what is
+`backmux remote rename NAME NEW-NAME` renames a machine, one added here
+or one that links this one; the old name still reaches it. Linking
+needs backmux on both machines. The design, what is
 built, and where it differs are in
 [Linked workspaces](linked-workspaces.md), sections 8 to 12 and
 "Built so far". That link is not the shim's link described above.

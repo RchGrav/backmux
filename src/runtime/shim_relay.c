@@ -448,11 +448,14 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
         return BACKMUX_EXIT_USAGE;
     }
     int tn = 0;
-    if (!home || backmux_remote_find(home, argv[0], &machine) != 0 || backmux_split_words(machine.command, &r.transport, &tn) != 0 || !tn) {
+    char now[ALIAS_MAX_LEN + 1]; /* a broker that started before backmux remote rename says the old name */
+    bool found = home && (backmux_remote_find(home, argv[0], &machine) == 0 ||
+                          (backmux_link_renamed(store, argv[0], now, sizeof(now)) && backmux_remote_find(home, now, &machine) == 0));
+    if (!found || backmux_split_words(machine.command, &r.transport, &tn) != 0 || !tn) {
         say("no remote machine is named %s", argv[0]);
         return 1;
     }
-    r.id = id, r.machine = argv[0], r.argc = argc - skip, r.argv = argv + skip;
+    r.id = id, r.machine = machine.name, r.argc = argc - skip, r.argv = argv + skip;
     if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0 ||
         shim_apply_open(&r.a, log_path, STDOUT_FILENO) != 0) {
         say("%s", r.a.why[0] ? r.a.why : "the process's log path is too long");

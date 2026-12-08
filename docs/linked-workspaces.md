@@ -278,8 +278,10 @@ Step 3 (linking machines) is partly built:
   new name. `<store>/links/OLD.renamed` names the new name, so a command,
   a message, or a resume that uses the old name still reaches the machine
   (`backmux_link_renamed` in `src/store/remotes.c`). A machine with an
-  entry here (`backmux remote add`) is not renamed: remove it and add it
-  again.
+  entry here (`backmux remote add`, `backmux connect`) is renamed by
+  `src/runtime/remote_rename.c`: its command, color and link move, the
+  records of its processes name the new name, and a link connects again
+  under it; a process running there keeps running.
 
 Where step 3 differs from the rules, to be settled:
 
