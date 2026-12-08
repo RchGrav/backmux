@@ -376,9 +376,10 @@ gives it the keyboard: 1–9 and Esc are then the panel's, and any other key
 goes to the active pane, which takes the keyboard back.
 
 **The windows panel.** The zone's windows and quads, with the screen's part
-boxed in heavy lines. The panel is gray, and the active pane is green. A pane with room shows what it runs on its top line, an agent
-harness as a strip in its colors, then its name below an empty line; a
-pane one quad high shows its name, an agent's whole box in its colors.
+boxed in heavy lines. The panel is gray, and the active pane is green. A
+pane shows what it runs on its top line, an agent harness as a strip in
+its colors, then its name; a pane with no room for both shows its name,
+an agent's whole box in its colors.
 While a pane is dragged, each pane shows with its name on the quad it is
 placed at, the dragged pane's own quad shaded, and the dragged pane on
 the quad it would land on.
@@ -583,7 +584,7 @@ puts names on the screen (no names on attach, focus or click).
 An agent harness's name shows in its color; on the active pane's name
 bar it shows in its selected style, bold on its color. The windows panel
 uses the selected style for an agent pane's top line, or for its whole box
-when it is one quad high (`src/console/mux_agent_color.c`). A program that
+when it has room only for its name (`src/console/mux_agent_color.c`). A program that
 is not an agent keeps the default colors.
 
 | Agent harness | Text color | Selected (text on background) |
