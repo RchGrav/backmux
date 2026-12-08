@@ -69,7 +69,7 @@ their listed meanings.
 
 Open the **Record Manager** with Ctrl-Space r, Records or a counter on the
 bar, or `backmux manager`. In the workspace, Records on the bar closes it
-again. A press outside it also closes it, except while its edit form is
+again. A press outside it also closes it, except while an editor page is
 open or a layout name is being typed. It shows a grid with a row for each process record, and
 for each log or recording with no process record, on five tabs:
 
@@ -79,7 +79,7 @@ for each log or recording with no process record, on five tabs:
 | Ended | Ended processes, and logs and recordings with no process record. |
 | Saved | Saved processes, running or ended; each also shows on Running or Ended. |
 | Layouts | Named layouts, each with the state `Layout`. `backmux manager` has no Layouts tab. |
-| Remotes | The remote machines (`backmux remote add`), then the machines that link this one, each with the state `Linked` or `Remote` and its command. Enter lists the machine's processes on Running; n adds a machine, l links or unlinks it, c checks it, o sets its next color, and d, pressed twice, removes it. `backmux manager` has no Remotes tab. |
+| Remotes | The remote machines (`backmux remote add`), then the machines that link this one, each with the state `Linked` or `Remote` and its command. Enter lists the machine's processes on Running; n and e open the remote machine page (below), l links or unlinks it, c checks it, o sets its next color, r renames it, and d, pressed twice, removes it. `backmux manager` has no Remotes tab. |
 
 The tab row at the top shows how many rows of each tab the filter shows.
 Ctrl-Space r opens the tab that holds the active pane's row, normally
@@ -120,12 +120,12 @@ for that cell.
 | Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row the open tab shows. |
 | `p` | Play the latest recorded run. `,` does the same. |
 | `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and the record's name with the next free number (`NAME-2`, `NAME-3`). A terminal process is attached as a pane. |
-| `e` | Edit the launch recipe in a form: Name, Shell, Program, Arguments, Working folder, Environment source, and Multiple instances. Up and Down (or Tab) move between fields, which take the text-field keys below. Space switches Multiple instances, and steps Shell through Off and the installed shells (`/etc/shells`, then `pwsh` when it is on `PATH`); Enter saves, and Esc closes the form without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are split at spaces and tabs, as `backmux set NAME args=` splits them. Saving runs `backmux manager set` or `unset` for each field that changed. |
+| `e` | Open the process record page in place of the grid: Name, Shell, Program, Arguments, Working folder, Environment source, and Multiple instances, then the environment overrides by name and, for a process started with `--host`, its machine, which no field changes. Up and Down (or Tab) move between fields, which take the text-field keys below. Space switches Multiple instances, and steps Shell through Off and the installed shells (`/etc/shells`, then `pwsh` when it is on `PATH`). A field that fails its check shows why on the line under it, starting with `!`, and Enter saves nothing until it is corrected; Esc closes the page without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are read as a shell reads them, without expansion: `"two words"` is one argument. Saving runs `backmux manager set` or `unset` for each field that changed, the name last. |
 | `x` | Export: the part of the run (a recording), the file type, then the filename. |
 | Wheel | Select the row above or below, as Up and Down do. |
 | Esc, `q` | Clear the filter; with no filter, close. |
 
-**Text fields.** The filter, the edit form's fields, the export filename, a
+**Text fields.** The filter, an editor page's fields, the export filename, a
 new layout's name, a pane's name, and your chat name take the same keys. Left and Right
 move one character, and with Ctrl or Alt one word. Home and End move to the
 start or the end. Backspace and Delete remove the character before or
@@ -390,8 +390,8 @@ sends the pane, or the panes shown in the window, to another zone.
 
 A right click on a pane in the windows panel opens its menu, for that
 pane whether it is active or not: **Zoom** (or **Zoom off** on the zoomed
-pane), **Info** (the Record Manager on its row), **Edit** (the edit form
-for its launch record), **Save** (as Ctrl-Space ;), **Detach** (as
+pane), **Info** (the Record Manager on its row), **Edit** (the process
+record page for its launch record), **Save** (as Ctrl-Space ;), **Detach** (as
 Ctrl-Space ]), and **Kill**, which sends SIGKILL at once with no question;
 Ctrl-Space k ends the process more gently. Up, Down and Enter, or an
 item's first letter, also choose; Esc or a press off the menu closes it.

@@ -11,7 +11,8 @@
 #include "backmux/store.h"
 
 static const char usage[] =
-    "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | autoload [<name> <zone>]\n";
+    "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | rename <name> <new-name>\n"
+    "       backmux layout autoload [<name> <zone>]\n";
 
 /* The zone (1-9) NAME autoloads into, 0 for none. */
 static int autoload_zone(const char *home, const char *name) {
@@ -125,6 +126,41 @@ static int start_again(const struct backmux_invocation *inv, const struct backmu
     return rc;
 }
 
+/* backmux layout rename OLD NEW: the file and its autoload mark move to
+ * the new name. A workspace that shows the layout keeps showing its panes. */
+static int rename_layout(const struct backmux_invocation *inv, const char *home, const char *dir, const char *old,
+                         const char *name) {
+    char from[BACKMUX_PATH_MAX], to[BACKMUX_PATH_MAX];
+    if (!backmux_valid_alias(old) || !backmux_valid_alias(name)) {
+        fprintf(stderr, "backmux: error: %s is not a valid name: use letters, digits, '-' and '_'\n",
+                backmux_valid_alias(old) ? name : old);
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (backmux_checked_snprintf(from, sizeof(from), "%s/%s", dir, old) != 0 ||
+        backmux_checked_snprintf(to, sizeof(to), "%s/%s", dir, name) != 0)
+        return 1;
+    if (!backmux_path_exists(from)) {
+        fprintf(stderr, "backmux: error: no layout %s\n", old);
+        return 1;
+    }
+    if (strcmp(old, name) && backmux_path_exists(to)) {
+        fprintf(stderr, "backmux: error: another layout is named %s\n", name);
+        return 1;
+    }
+    int zone = autoload_zone(home, old);
+    /* link, then unlink: a layout saved under the new name since the check
+     * above is refused, not replaced, as rename would replace it */
+    if (strcmp(old, name) && (link(from, to) != 0 || unlink(from) != 0)) {
+        fprintf(stderr, "backmux: error: cannot rename layout %s: %s\n", old,
+                errno == EEXIST ? "another layout has the new name" : strerror(errno));
+        return 1;
+    }
+    if (zone && strcmp(old, name) && (backmux_autoload_set(home, old, 0) != 0 || backmux_autoload_set(home, name, zone) != 0))
+        fprintf(stderr, "backmux: layout %s was renamed, but its autoload mark could not be moved: %s\n", name, strerror(errno));
+    backmux_sig_note(inv, "Renamed layout %s to %s.\n", old, name);
+    return 0;
+}
+
 static int autoload(const char *home, const char *dir, int argc, char **argv) {
     if (argc == 1) {
         for (int z = 1; z <= 9; z++) {
@@ -163,6 +199,7 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
     if ((argc == 2 || argc == 3) && !strcmp(verb, "_start"))
         return start_again(inv, user_store, home, dir, name, argc == 3 ? argv[2] : NULL);
     if (!strcmp(verb, "autoload")) return autoload(home, dir, argc, argv);
+    if (argc == 3 && !strcmp(verb, "rename")) return rename_layout(inv, home, dir, argv[1], argv[2]);
     if (!strcmp(verb, "list") && !name) {
         list_layouts(dir, home);
         return ferror(stdout) ? 1 : 0;

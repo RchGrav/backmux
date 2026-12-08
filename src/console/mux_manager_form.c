@@ -1,145 +1,158 @@
-/* console/mux_manager_form.c - the Record Manager's edit form (e): a
- * record's launch settings, one field each. Saving runs backmux manager set
- * or unset for each field that changed, so the form changes what
- * backmux set changes and nothing else.
- *
- * Working folder: empty means the active pane's current directory at each
- * launch (backmux unset NAME working); a path pins it. Arguments are split
- * at spaces and tabs, as set args= splits them. Shell: Off, or the shell
- * the program is typed into (set NAME shell=), one of those
- * backmux_shells_list offers. */
-#include "mux_manager.h"
+/* console/mux_manager_form.c - an editor page (mux_page.h), drawn in place
+ * of the Record Manager's grid: the title names the record type and the
+ * record, and the top right its state. One field per line; under a field
+ * whose check fails, a line that starts with ! says why. Up and Down (or
+ * Tab and Shift-Tab) move between the fields that can be changed, typing
+ * edits a text field, Ctrl-U clears it, Space changes a choice, Enter
+ * saves, and Esc closes the page without saving. Enter on a page with a
+ * failing field moves to the first one and saves nothing. */
+#include "mux_page.h"
 
-static const char *const field_label[FORM_FIELDS] = {
-    [FORM_NAME] = "Name", [FORM_SHELL] = "Shell", [FORM_PROGRAM] = "Program", [FORM_ARGS] = "Arguments",
-    [FORM_WORKING] = "Working folder", [FORM_SOURCE] = "Environment source", [FORM_MULTI] = "Multiple instances",
-};
-static const char *const field_key[FORM_FIELDS] = {
-    [FORM_NAME] = "name", [FORM_SHELL] = "shell", [FORM_PROGRAM] = "program", [FORM_ARGS] = "args",
-    [FORM_WORKING] = "working", [FORM_SOURCE] = "source", [FORM_MULTI] = "multi",
-};
+static const struct page_def *def_of(const struct mux_manager *g) {
+    return g->page == PAGE_REMOTE ? &mux_page_remote : g->page == PAGE_LAYOUT ? &mux_page_layout : &mux_page_process;
+}
 
-/* Opens the form on the selected record, filled from its launch recipe. */
-void mux_manager_form_open(struct mux *m) {
-    struct mux_manager *g = m->manager;
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(m->store->record_dir, g->items[g->selected].id, &r, path, sizeof(path)) != 0) {
-        snprintf(g->status, sizeof(g->status), "Could not read the process record.");
-        return;
+static bool changeable(const struct mux_manager *g, int f) { return def_of(g)->kind(g, f) != PAGE_FIXED; }
+
+/* The next field that can be changed, a step of 1 or -1, around the end. */
+static int step_field(const struct mux_manager *g, int from, int step) {
+    for (int i = 1; i <= g->form_count; i++) {
+        int f = ((from + step * i) % g->form_count + g->form_count) % g->form_count;
+        if (changeable(g, f)) return f;
     }
-    char (*v)[BACKMUX_PATH_MAX] = g->form_value;
-    memset(g->form_value, 0, sizeof(g->form_value));
-    snprintf(v[FORM_NAME], sizeof(v[FORM_NAME]), "%s", r.has_name ? r.name : "");
-    snprintf(v[FORM_PROGRAM], sizeof(v[FORM_PROGRAM]), "%s",
-             r.recipe.has_executable ? r.recipe.executable : r.recipe.argc > 0 ? r.recipe.argv[0] : "");
-    size_t used = 0;
-    for (int i = 1; i < r.recipe.argc && used < sizeof(v[FORM_ARGS]); i++)
-        used += (size_t)snprintf(v[FORM_ARGS] + used, sizeof(v[FORM_ARGS]) - used, "%s%s", i > 1 ? " " : "", r.recipe.argv[i]);
-    if (r.recipe.explicit_working && r.recipe.has_working)
-        snprintf(v[FORM_WORKING], sizeof(v[FORM_WORKING]), "%s", r.recipe.working);
-    if (r.recipe.has_env_source) snprintf(v[FORM_SOURCE], sizeof(v[FORM_SOURCE]), "%s", r.recipe.env_source);
-    snprintf(v[FORM_MULTI], sizeof(v[FORM_MULTI]), "%s", r.recipe.allow_multi ? "On" : "Off");
-    snprintf(v[FORM_SHELL], sizeof(v[FORM_SHELL]), "%s", r.recipe.has_shell ? r.recipe.shell : "Off");
-    backmux_free_run_record(&r);
+    return from;
+}
+
+static void go_to(struct mux_manager *g, int f) {
+    g->form_field = f;
+    g->form_cursor = strlen(g->form_value[f]);
+}
+
+void mux_page_opened(struct mux *m, enum manager_page page) {
+    struct mux_manager *g = m->manager;
+    g->page = page;
     memcpy(g->form_before, g->form_value, sizeof(g->form_value));
-    g->form_field = FORM_NAME;
-    g->form_cursor = strlen(v[FORM_NAME]);
+    memset(g->form_why, 0, sizeof(g->form_why));
+    go_to(g, changeable(g, 0) ? 0 : step_field(g, 0, 1));
     g->status[0] = '\0';
     g->editing = true;
 }
 
-/* Runs set or unset for each changed field; the name goes last, so that a
- * failed setting leaves the record under the name it had. */
-static bool save(struct mux *m) {
+bool mux_page_run(struct mux *m, int field, char *const args[]) {
     struct mux_manager *g = m->manager;
-    char id[ID_STR_LEN], assign[BACKMUX_PATH_MAX + 16];
-    snprintf(id, sizeof(id), "%s", g->items[g->selected].id);
-    static const int order[] = {FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_SHELL, FORM_NAME};
-    for (size_t i = 0; i < sizeof(order) / sizeof(*order); i++) {
-        int f = order[i];
-        const char *value = g->form_value[f];
-        if (!strcmp(value, g->form_before[f])) continue;
-        bool unset = (!value[0] && f != FORM_NAME && f != FORM_PROGRAM) || (f == FORM_SHELL && !strcmp(value, "Off"));
-        if (f == FORM_MULTI) value = !strcmp(value, "On") ? "on" : "off";
-        snprintf(assign, sizeof(assign), "%s=%s", field_key[f], value);
-        char *args[] = {"manager", unset ? "unset" : "set", id, unset ? (char *)field_key[f] : assign, NULL};
-        if (!mux_manager_run(m, NULL, args, NULL, 0)) return false;
-        memcpy(g->form_before[f], g->form_value[f], sizeof(g->form_before[f]));
+    if (mux_manager_run(m, NULL, args, NULL, 0)) return true;
+    const char *why = g->status;
+    if (!strncmp(why, "backmux: error: ", 16)) why += 16;
+    snprintf(g->form_why[field], sizeof(g->form_why[field]), "%s", why);
+    g->status[0] = '\0';
+    go_to(g, field);
+    return false;
+}
+
+bool mux_page_refuse(char *why, size_t n, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(why, n, fmt, ap);
+    va_end(ap);
+    return false;
+}
+
+bool mux_page_name_ok(const char *value, char *why, size_t n) {
+    if (!value[0]) return mux_page_refuse(why, n, "a name is needed");
+    if (backmux_valid_id(value)) return mux_page_refuse(why, n, "a Backmux ID cannot be a name");
+    if (backmux_valid_alias(value)) return true;
+    return mux_page_refuse(why, n, "use letters, digits, - and _, up to %d characters, not starting with -", ALIAS_MAX_LEN);
+}
+
+/* Whether field f fails: its refusal at save, else its check; why says why. */
+static bool failing(struct mux *m, int f, char *why, size_t n) {
+    struct mux_manager *g = m->manager;
+    if (!changeable(g, f)) return false;
+    if (g->form_why[f][0]) {
+        snprintf(why, n, "%s", g->form_why[f]);
+        return true;
     }
-    return true;
+    return !def_of(g)->check(m, f, why, n);
 }
 
-/* The next choice for Shell: Off, then each shell offered, then Off. */
-static void next_shell(char *value) {
-    char shells[32][BACKMUX_PATH_MAX];
-    int n = backmux_shells_list(shells, 32), at = -1;
-    for (int i = 0; i < n; i++)
-        if (!strcmp(shells[i], value)) at = i;
-    snprintf(value, BACKMUX_PATH_MAX, "%s", at + 1 < n ? shells[at + 1] : "Off");
-}
-
-/* Up, Down, Tab and Shift-Tab move between fields, and typing goes at the
- * end of the field moved to. Each field is a text field (mux_field.h),
- * but Shell and Multiple instances, which Space changes. */
 void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
-    char *value = g->form_value[g->form_field];
+    const struct page_def *d = def_of(g);
+    char *value = g->form_value[g->form_field], why[160];
     int modifier;
     char arrow = mux_arrow_of(key, len, &modifier, false);
     if (len == 1 && key[0] == 27) {
         g->editing = false;
         g->status[0] = '\0';
     } else if (arrow == 'A' || (len == 3 && !memcmp(key, "\033[Z", 3))) {
-        g->form_field = (g->form_field + FORM_FIELDS - 1) % FORM_FIELDS;
-        g->form_cursor = strlen(g->form_value[g->form_field]);
+        go_to(g, step_field(g, g->form_field, -1));
     } else if (arrow == 'B' || (len == 1 && key[0] == '\t')) {
-        g->form_field = (g->form_field + 1) % FORM_FIELDS;
-        g->form_cursor = strlen(g->form_value[g->form_field]);
+        go_to(g, step_field(g, g->form_field, 1));
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
-        char id[ID_STR_LEN];
-        snprintf(id, sizeof(id), "%s", g->items[g->selected].id);
-        if (!save(m)) return; /* the status says why; the form stays open */
-        g->editing = false;
-        snprintf(g->status, sizeof(g->status), "Saved the launch settings.");
-        mux_manager_refresh(m, id);
-    } else if (g->form_field == FORM_MULTI) {
-        if (len == 1 && key[0] == ' ') snprintf(value, BACKMUX_PATH_MAX, "%s", strcmp(value, "On") ? "On" : "Off");
-    } else if (g->form_field == FORM_SHELL) {
-        if (len == 1 && key[0] == ' ') next_shell(value);
-    } else {
-        (void)mux_field_key(value, BACKMUX_PATH_MAX - 1, &g->form_cursor, key, len, NULL);
+        for (int f = 0; f < g->form_count; f++)
+            if (failing(m, f, why, sizeof(why))) {
+                go_to(g, f);
+                snprintf(g->status, sizeof(g->status), "Not saved: correct the fields marked !.");
+                return;
+            }
+        if (d->save(m)) g->editing = false; /* else the refusal shows under its field */
+    } else if (d->kind(g, g->form_field) == PAGE_CHOICE) {
+        if (len == 1 && key[0] == ' ') d->next(m, g->form_field, value), g->form_why[g->form_field][0] = '\0';
+    } else if (mux_field_key(value, BACKMUX_PATH_MAX - 1, &g->form_cursor, key, len, NULL) == FIELD_CHANGED) {
+        g->form_why[g->form_field][0] = '\0';
+        g->status[0] = '\0';
     }
 }
 
 void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
     struct mux_manager *g = m->manager;
-    int w = m->tcols > 82 ? 80 : m->tcols - 2, h = FORM_FIELDS + 4; /* title, fields, hint, keys */
-    if (w < 30 || m->arows < h) return;
-    int y = (m->arows - h) / 2, x = (m->tcols - w) / 2, label = 20, width = w - 4 - label;
-    char title[ALIAS_MAX_LEN + 8];
-    snprintf(title, sizeof(title), "Edit %.*s", ALIAS_MAX_LEN, g->form_before[FORM_NAME][0] ? g->form_before[FORM_NAME] : "record");
-    mux_draw_frame(m, y, x, h, w, title, NULL);
-    for (int f = 0; f < FORM_FIELDS; f++) {
-        bool on = f == g->form_field;
-        const char *value = g->form_value[f];
-        const char *shown = value[0] ? value : f == FORM_WORKING ? "Active pane" : f == FORM_SOURCE ? "None" : "";
-        mux_put(m, y + 1 + f, x + 2, label, field_label[f], on ? &ST_HEAD : &ST_BOX);
-        if (on) comp_fill(m->comp, y + 1 + f, x + 2 + label, width, &ST_NB_EDIT);
-        if (on && f != FORM_MULTI && f != FORM_SHELL) /* empty: what empty means, with the cursor at its start */
-            mux_field_draw(m, want, y + 1 + f, x + 2 + label, width, shown, value[0] ? g->form_cursor : 0, &ST_NB_EDIT);
-        else
-            mux_put(m, y + 1 + f, x + 2 + label, width, shown, on ? &ST_NB_EDIT : value[0] ? &ST_BOX : &ST_BOX_DIM);
+    const struct page_def *d = def_of(g);
+    char why[PAGE_FIELDS][160], title[ALIAS_MAX_LEN + 48], hint[200];
+    bool bad[PAGE_FIELDS], choices = false;
+    int lines = 0;
+    for (int f = 0; f < g->form_count; f++) {
+        bad[f] = failing(m, f, why[f], sizeof(why[f]));
+        lines += 1 + bad[f];
+        choices = choices || d->kind(g, f) == PAGE_CHOICE;
     }
-    const char *hint = g->form_field == FORM_WORKING ? "Empty: the active pane's current directory at each launch."
-                       : g->form_field == FORM_ARGS ? "Arguments are split at spaces and tabs."
-                       : g->form_field == FORM_MULTI ? "On: each launch starts a new process. Space changes it."
-                       : g->form_field == FORM_SHELL ? "The program runs in this shell, and its prompt stays. Space changes it."
-                       : g->form_field == FORM_SOURCE ? "A file the terminal's shell sources when it starts." : "";
-    mux_put(m, y + h - 3, x + 2, w - 4, g->status[0] ? g->status : hint, g->status[0] ? &ST_BAD : &ST_BOX_DIM);
+    int w = m->tcols > 102 ? 100 : m->tcols - 2, h = lines + 5; /* frame, a blank line, fields, hint, keys, frame */
+    if (h > m->arows) h = m->arows;
+    if (w < 30 || h < 6) return;
+    int y = (m->arows - h) / 2, x = (m->tcols - w) / 2, label = 20, width = w - 4 - label;
+    const char *name = g->page == PAGE_PROCESS && g->form_before[FORM_NAME][0] ? g->form_before[FORM_NAME] : g->page_of;
+    if (g->page == PAGE_REMOTE && !g->page_of[0]) snprintf(title, sizeof(title), "New remote machine");
+    else snprintf(title, sizeof(title), "Edit %s: %.*s", d->what, ALIAS_MAX_LEN, name);
+    mux_draw_frame(m, y, x, h, w, title, NULL);
+    if (g->page_state[0]) { /* the record's state, at the top right */
+        char state[40];
+        snprintf(state, sizeof(state), " %s ", g->page_state);
+        int cols = mux_text_cols(state);
+        if (cols + mux_text_cols(title) + 8 < w) mux_put(m, y, x + w - 2 - cols, cols, state, &ST_FRAME_TITLE);
+    }
+    for (int f = 0, row = y + 2; f < g->form_count && row < y + h - 3; f++, row++) {
+        bool on = f == g->form_field;
+        enum page_field_kind kind = d->kind(g, f);
+        const char *value = g->form_value[f], *empty = d->empty ? d->empty(f) : NULL;
+        const char *shown = value[0] ? value : empty ? empty : "";
+        mux_put(m, row, x + 2, label, d->label(g, f), on ? &ST_HEAD : &ST_BOX);
+        if (on) comp_fill(m->comp, row, x + 2 + label, width, &ST_NB_EDIT);
+        if (on && kind == PAGE_TEXT) /* empty: what empty means, with the cursor at its start */
+            mux_field_draw(m, want, row, x + 2 + label, width, shown, value[0] ? g->form_cursor : 0, &ST_NB_EDIT);
+        else
+            mux_put(m, row, x + 2 + label, width, shown,
+                    on ? &ST_NB_EDIT : kind == PAGE_FIXED || !value[0] ? &ST_BOX_DIM : &ST_BOX);
+        if (bad[f] && row + 1 < y + h - 3) {
+            char line[170];
+            snprintf(line, sizeof(line), "! %s", why[f]);
+            mux_put(m, ++row, x + 2 + label, width, line, &ST_BAD);
+        }
+    }
+    const char *about = d->hint ? d->hint(m, g->form_field, hint, sizeof(hint)) : NULL;
+    mux_put(m, y + h - 3, x + 2, w - 4, g->status[0] ? g->status : about ? about : "", g->status[0] ? &ST_BAD : &ST_BOX_DIM);
     int used = 0;
-    static const char *const keys[][2] = {{"Up/Down", "Field"}, {"Enter", "Save"}, {"Ctrl-U", "Clear"}, {"Esc", "Cancel"}};
+    const char *keys[][2] = {{"Up/Down", "Field"}, {"Space", "Change"}, {"Ctrl-U", "Clear"}, {"Enter", "Save"}, {"Esc", "Cancel"}};
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        if (i == 1 && !choices) continue;
         used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, keys[i][0], &ST_KEY) + 1;
         used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, keys[i][1], &ST_BOX_DIM) + 2;
     }

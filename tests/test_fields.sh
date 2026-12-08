@@ -34,15 +34,15 @@ test_fields_edit_in_place() {
   "$BACKMUX_TEST_BIN" send fterm -k Enter || return 1
   for i in $(seq 1 30); do out_has 'Running .* zafd$' "$BACKMUX_TEST_BIN" list && break; sleep 0.1; done
   out_has 'Running .* zafd$' "$BACKMUX_TEST_BIN" list || { echo "the edited name was not saved" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
-  # the edit form, on the active pane's row: Esc closes it unsaved
+  # the process record page, on the active pane's row: Esc closes it unsaved
   "$BACKMUX_TEST_BIN" send fterm -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait fterm --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send fterm --text e || return 1
-  "$BACKMUX_TEST_BIN" wait fterm --match 'Edit zafd' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait fterm --match 'Edit process record: zafd' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send fterm -k Home --text q || return 1
-  "$BACKMUX_TEST_BIN" wait fterm --match 'qzafd' --timeout 5000 >/dev/null || { echo "the form's field was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait fterm --match 'qzafd' --timeout 5000 >/dev/null || { echo "the page's field was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send fterm -k Escape || return 1
-  wait_gone fterm 'Edit zafd' || return 1
+  wait_gone fterm 'Edit process record' || return 1
   # the filter: zd, Left, af -> zafd
   "$BACKMUX_TEST_BIN" send fterm --text /zd -k Left --text af || return 1
   "$BACKMUX_TEST_BIN" wait fterm --match 'filter zafd' --timeout 5000 >/dev/null || { echo "the filter was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }

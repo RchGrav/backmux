@@ -1,5 +1,6 @@
 usage: backmux layout list | save <name> | load <name>[@<machine>]
-       backmux layout rm <name> | autoload [<name> <zone>]
+       backmux layout rm <name> | rename <name> <new-name>
+       backmux layout autoload [<name> <zone>]
 
 Save and load pane layouts
 
@@ -22,6 +23,9 @@ its record. Layouts are plain text files in
                    are attached here, and nothing starts
   rm <name>        remove the layout and its autoload mark; no process is
                    touched
+  rename <name> <new-name>
+                   give the layout another name; its autoload mark moves
+                   with it
   autoload <name> <zone>
                    load NAME into zone 1-9 when backmux shell starts as
                    the machine's first workspace; zone 0 removes the mark

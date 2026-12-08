@@ -285,7 +285,7 @@ bool mux_manager_moving(const struct mux *m) {
 bool mux_manager_run(struct mux *m, const char *cwd, char *const args[], char *out, size_t on) {
     char error[160];
     struct mux_manager *manager = m->manager;
-    char *system_args[12] = {args[0], "--system"};
+    char *system_args[72] = {args[0], "--system"}; /* the edit page's arguments: up to 60 words */
     if (m->store->kind == STORE_SYSTEM_MANAGED) {
         for (size_t i = 1; args[i] && i + 2 < sizeof(system_args) / sizeof(*system_args); i++) system_args[i + 1] = args[i];
         args = system_args;

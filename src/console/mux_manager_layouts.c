@@ -3,7 +3,7 @@
  * layout is kept data that is opened from a list, as a record is. The
  * layouts of linked machines follow this machine's, as name@machine
  * (docs/linked-workspaces.md, section 8, rule 11). */
-#include "mux_manager.h"
+#include "mux_page.h"
 #include "link_lists.h"
 
 #define LINKED_LAYOUT_ROWS 64
@@ -128,6 +128,8 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         m->fl = FL_NONE; /* the list closes so the layout shows */
         if (mux_layout_load(m, machine[0] ? machine : NULL, name, -1, NULL, &why)) mux_notice(m, "%s", m->layout_result);
         else mux_notice(m, "%s", why ? why : "cannot load the layout");
+    } else if (key[0] == 'e') { /* the layout page (mux_form_layout.c) */
+        mux_form_layout_open(m);
     } else if (machine[0] && (key[0] == 's' || key[0] == 'a')) { /* section 8, rule 12 */
         snprintf(manager->status, sizeof(manager->status), "A layout of %.64s: n saves the zone in view as a layout here.",
                  machine);

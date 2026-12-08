@@ -89,7 +89,7 @@ on a quad is refused.
 
 A right click on a pane in the windows panel opens its menu, for that pane
 whether it is active or not: Zoom (Zoom off on the zoomed pane), Info (the
-Record Manager on its row), Edit (the edit form for its launch record),
+Record Manager on its row), Edit (the page of its launch record),
 Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
 SIGKILL at once with no question. Up, Down and Enter, or an item's first
 letter, also choose; Esc or a press off the menu closes it.
