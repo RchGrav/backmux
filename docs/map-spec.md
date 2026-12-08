@@ -327,17 +327,18 @@ a pane from one panel into the other.
 and a line wherever two panes or two windows meet. The view is drawn in
 heavy lines, as one closed box; while zoomed, the box goes around the
 zoomed pane's quads instead. A quad no pane takes is gray; a pane's
-quads are black, and the active pane's green. Each pane shows its name
-centered in its quads, in its agent's color (white for a program that is
-not an agent; docs/backmux.md, "Name bars and prompts"): a generated name
-as its adjective over its noun, and the running program, dimmer, under
-the name when the pane is more than one quad wide or high. A name too
-long for its space is cut with "…". **(filled in)** While a pane or window
-is dragged, each pane shows as a block on its home, the quad it is placed
-at, in its agent's selected color; the dragged pane's home is shaded, and
-the dragged pane shows, with its name, on the quad it would land on. Why:
-the person's design, 2026-12-08; a pane spread over several quads hid
-which quad it was placed at. A name goes in the part of its
+quads are white on black, and the active pane's green. Text is centered.
+A pane with 3 rows or more shows what it runs on its top line, then an
+empty line, then its name; an agent harness's top line is a strip in its
+selected style (docs/backmux.md, "Name bars and prompts"). A pane with
+fewer rows shows only its name, and an agent's whole box is in its
+selected style. A generated name shows as its adjective over its noun
+when it does not fit on one line; a name too long for its space is cut
+with "…". **(filled in)** While a pane or window is dragged, each pane
+shows on its home, the quad it is placed at, with its name; the dragged
+pane's home is shaded in its color, and the dragged pane shows on the
+quad it would land on. Why: the person's design, 2026-12-08; a pane
+spread over several quads hid which quad it was placed at. A name goes in the part of its
 pane inside the view when the pane reaches into the view. Why: the view's
 lines are drawn over the panes, and a name written across one would lose
 the letter under it. A window has its `[|]` or `[-]` on its top border when
