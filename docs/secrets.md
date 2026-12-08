@@ -94,8 +94,9 @@ tokens, and gives them to the programs that use them.
 
 2. A write encrypts the whole map with a new nonce, writes a temporary file
    in the same folder, syncs it, and renames it over the vault.
-3. The encryption is compiled into Backmux (RustCrypto's
-   `chacha20poly1305` and `hkdf`, in libth); no other program runs.
+3. The encryption is compiled into Backmux's C code; no other program
+   runs. HKDF uses Backmux's SHA-256 (`src/core/sha256.c`), and the cipher
+   is Monocypher's `crypto_aead_lock`, vendored in `third_party/`.
 4. A vault that does not decrypt, because it was copied to another machine
    or the machine ID changed (a reinstalled Windows, a cloned virtual
    machine), is reported as such, with the instruction to set its secrets
