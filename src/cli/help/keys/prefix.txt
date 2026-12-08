@@ -18,6 +18,7 @@ Arrange
   m           Move pane with arrows
   s           Save this layout
   S           Save it under a name
+  Alt-1 to 5  Apply tmux layout
 
 View
   z           Toggle zoom

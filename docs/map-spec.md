@@ -134,7 +134,15 @@ can show parts of up to four windows, and each keeps its own shape.
    screen in proportion when shown alone, and a view one quad on keeps the
    sizes. A weight belongs to a whole column or row of the zone, so a line
    runs the zone's full height or width: lines that met at different
-   places would cross panes.
+   places would cross panes. Ctrl-Space Alt-1 to Alt-5 place the panes
+   of the active pane's window as tmux's preset layouts do
+   (even-horizontal, even-vertical, main-horizontal, main-vertical,
+   tiled), the active pane as the main one, and give the window's two
+   columns and two rows even weights (even-horizontal its columns only,
+   even-vertical its rows only). A pane stays in its window, so a preset
+   places at most 2 panes (the even layouts), 3 (the main layouts), or 4
+   (tiled); a window with more is left as it is, with a notice
+   (`src/console/mux_preset.c`).
 4. In a 2 by 2 view, a quad in view that belongs to an empty window goes to the pane beside
    it on screen, as a free quad goes to its neighbour within a window:
    across the line into the empty window first, then the other way, then

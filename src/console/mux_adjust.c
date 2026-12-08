@@ -118,6 +118,16 @@ static void even_line(struct mux *m, bool cols, int k) {
     w[k - 1] = w[k] = stored(mean);
 }
 
+/* Window w's (zone * 9 + window) two columns, two rows, or both, at even
+ * weights, their sum the same: no line outside the window moves. */
+void mux_adjust_even_window(struct mux *m, int w, bool cols, bool rows) {
+    if (w < 0 || w >= MUX_WINDOWS) return;
+    int z = w / MUX_MAX_WINDOWS, x = w % MUX_MAX_WINDOWS % 3 * 2, y = w % MUX_MAX_WINDOWS / 3 * 2;
+    short *c = &m->colw[z][x], *r = &m->roww[z][y];
+    if (cols) c[0] = c[1] = stored((weight(c[0]) + weight(c[1])) / 2);
+    if (rows) r[0] = r[1] = stored((weight(r[0]) + weight(r[1])) / 2);
+}
+
 /* A press on a line starts a drag, and a second press soon after evens it
  * out. True when the event was the drag's. A press is never taken: on a
  * name bar it still selects the pane. Dragging while the sizes show even

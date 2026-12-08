@@ -80,6 +80,11 @@ void mux_adjust_toggle(struct mux *m);
 bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_adjust_write(const struct mux *m, int z, FILE *file);
 bool mux_adjust_read(const char *line, short w[2][MUX_ZONE]);
+void mux_adjust_even_window(struct mux *m, int w, bool cols, bool rows); /* window w's two columns, its two rows */
+/* mux_preset.c: tmux's preset layouts for the active pane's window */
+#define MUX_PRESETS 5 /* even-horizontal, even-vertical, main-horizontal, main-vertical, tiled */
+int mux_preset_key(const unsigned char *s, size_t n); /* Alt-1 to Alt-5: 0 to 4; else -1 */
+void mux_preset(struct mux *m, int which);
 /* mux_layout.c */
 void mux_relayout(struct mux *m);
 void mux_set_focus(struct mux *m, struct pane *p);

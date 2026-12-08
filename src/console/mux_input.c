@@ -299,7 +299,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             if (m->lead) {
                 /* A sequence after the prefix: an arrow selects the
                  * adjacent pane, and arrows go on selecting until another
-                 * key (MODE_NAV); PgUp scrolls back; anything else cancels
+                 * key (MODE_NAV); Alt-1 to Alt-5 arrange the window
+                 * (mux_preset.c); PgUp scrolls back; anything else cancels
                  * the prefix. */
                 int amod = 1;
                 m->lead = false;
@@ -312,6 +313,14 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     m->mode = MODE_NAV;
                     m->help = false;
                     (void)mux_mode_key(m, s, k);
+                } else if (mux_preset_key(s, k) >= 0) { /* the prefix then Alt-1 to Alt-5: tmux's layouts */
+                    flush_keys(m);
+                    m->fl = FL_NONE;
+                    m->prompt = PROMPT_NONE;
+                    m->prompt_pane = NULL;
+                    m->mode = MODE_NONE;
+                    m->help = false;
+                    mux_preset(m, mux_preset_key(s, k));
                 } else if (k == 4 && memcmp(s, "\x1b[5~", 4) == 0) {
                     flush_keys(m); /* the prefix then PgUp: into the scrollback, a page up */
                     m->fl = FL_NONE;
