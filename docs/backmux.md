@@ -376,8 +376,7 @@ gives it the keyboard: 1–9 and Esc are then the panel's, and any other key
 goes to the active pane, which takes the keyboard back.
 
 **The windows panel.** The zone's windows and quads, with the screen's part
-boxed in heavy lines. Quads with no pane are gray, and the active pane is
-green. A pane with room shows what it runs on its top line, an agent
+boxed in heavy lines. The panel is gray, and the active pane is green. A pane with room shows what it runs on its top line, an agent
 harness as a strip in its colors, then its name below an empty line; a
 pane one quad high shows its name, an agent's whole box in its colors.
 While a pane is dragged, each pane shows with its name on the quad it is

@@ -81,18 +81,18 @@ to the active pane, which takes the keyboard back.
 The windows panel shows the zone's windows and quads, with the screen's
 part boxed in heavy lines. A pane with room shows what it runs on its top
 line, an agent in its colors, then its name; an agent pane one quad high
-is all in its colors. The active pane is green, and quads with no pane are
-gray. A window's [|] or [-] shows on its top border where it shows on the
-name bar. A click on a pane shows its window and makes the pane active; a
-click on an empty window shows it. Drag a pane onto a quad to move it
-there: while it is dragged, each pane shows with its name on the quad it
-is placed at, and the dragged pane shows where it would land. Drag a
-window by its top border onto another window to trade them. 1-9 shows a
-window, and 0 opens the zone panel. The slider on its title bar sets the
-zoom level, 1 by 1 (zoom) to the whole zone, and + and - step it; sizes
-the terminal has no room for are dotted. While zoomed, the heavy box goes
-around the zoomed pane. With a view on, the panel shows the panes as the
-view arranges them, and a drop on a quad is refused.
+is all in its colors. The active pane is green. A window's [|] or [-]
+shows on its top border where it shows on the name bar. A click on a pane
+shows its window and makes the pane active; a click on an empty window
+shows it. Drag a pane onto a quad to move it there: while it is dragged,
+each pane shows with its name on the quad it is placed at, and the dragged
+pane shows where it would land. Drag a window by its top border onto
+another window to trade them. 1-9 shows a window, and 0 opens the zone
+panel. The slider on its title bar sets the zoom level, 1 by 1 (zoom) to
+the whole zone, and + and - step it; sizes the terminal has no room for
+are dotted. While zoomed, the heavy box goes around the zoomed pane. With
+a view on, the panel shows the panes as the view arranges them, and a drop
+on a quad is refused.
 
 A right click on a pane in the windows panel opens its menu, for that pane
 whether it is active or not: Zoom (Zoom off on the zoomed pane), Info (the

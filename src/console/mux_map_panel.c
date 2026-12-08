@@ -78,11 +78,11 @@ static void put_centered(struct mux *m, int y, int tx0, int tx1, const char *t, 
  * tx0..tx1 (text_span). With 3 rows or more: what it runs on the top line
  * (an agent harness as a strip in its selected style, a program as text),
  * an empty line, then the name. With fewer: the name alone, and an agent's
- * whole box in its selected style. The box is white on black, or green
+ * whole box in its selected style. The box is in the panel's gray, or green
  * for the active pane. */
 static void pane_box(struct mux *m, const struct pane *p, int y0, int rows, int x0, int cols, int ty0, int ty1,
                      int tx0, int tx1, bool active) {
-    struct comp_style base = active ? ST_SEL : (struct comp_style){0, 255, 16};
+    struct comp_style base = active ? ST_SEL : ST_BOX;
     struct comp_style agent = mux_agent_style(p->agent, true);
     const char *runs = p->agent[0] ? p->agent : p->program;
     bool top = ty1 - ty0 >= 3 && runs[0];
@@ -242,7 +242,7 @@ void mux_windows_panel_draw(struct mux *m) {
     }
     if (homes) draw_homes(m, zx, zy);
     /* each pane's box (pane_box), its text in the part inside the view's
-     * box (text_span); the quads no pane takes stay gray */
+     * box (text_span) */
     int lx = bx * (QW + 1), ly = by * (QH + 1);
     for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36 && !homes; r++) {
         int home = mux_rank_slot(r);
