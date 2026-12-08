@@ -149,6 +149,9 @@ int backmux_layouts_dir(const char *home, char *out, size_t n);
 char *backmux_record_json_line(const char *record_dir, const char *id);
 void backmux_layouts_drop_record(const char *home, const char *id);
 void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id);
+/* Takes the process out of every layout, its pane lines and its record
+ * line; the layouts changed go into names ("a, b"). Returns how many. */
+int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap);
 /* The layout that loads into zone Z (1-9) when the machine's first
  * workspace starts: the setting "autoload-Z NAME" (backmux layout
  * autoload). A layout autoloads into one zone at most, and a zone has one

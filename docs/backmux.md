@@ -455,7 +455,9 @@ the view's position and size, and the zone's weights when they are set. For a pa
 holds the process's record: its launch recipe and ID. A saved process's
 record stays in the store, so the layout holds only its ID. `backmux save`
 takes the record out of every layout, and `backmux manager unsave` puts it
-back. Ctrl-Space S or `backmux layout save <name>` writes a layout to
+back. `backmux rm` and `backmux delete` take the process out of every
+layout, its pane and its record, and name those layouts on stderr; purge
+removes no pane from a layout. Ctrl-Space S or `backmux layout save <name>` writes a layout to
 `~/.config/backmux/layouts/<name>`. Ctrl-Space s saves the zone over the
 layout it holds. Saving a view makes its pane positions the base layout. A
 layout file from an older backmux is refused: save the zone again.

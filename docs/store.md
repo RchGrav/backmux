@@ -245,6 +245,13 @@ Removing one process (`backmux_prune_one_run_ex`) works by state:
 | running | refused (end it first) | refused | killed (SIGKILL), then removed |
 | saved, any state | as above | as above | as above |
 
+A removed process also leaves every layout that has it: its pane lines and
+the copy of its record that a layout holds (`backmux_layouts_forget` in
+src/store/layout_records.c). stderr names those layouts. Why: a removed
+process is gone everywhere; a layout that kept its ID would load a new
+shell in its place. Purge leaves layouts alone, so a layout can start an
+unsaved process again from its copy.
+
 Plain `purge` collects eligible ended process records. It keeps lost
 records until you include them with `purge lost` or `purge -a`. The sweep
 also collects obsolete console endpoints, screen snapshots, public

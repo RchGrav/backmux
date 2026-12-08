@@ -3,7 +3,8 @@ usage: backmux delete <target>
 Remove a record, even saved
 
 Remove one process's record and its log, saved screens, message history and
-console artifacts, saved or not. This releases its name.
+console artifacts, saved or not. This releases its name. The process also
+leaves every layout that has it, and stderr names those layouts.
 
 delete never ends a process: one reported as running is refused, with the
 command that ends it. A process found running on the next check (started
