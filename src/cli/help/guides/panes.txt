@@ -77,9 +77,17 @@ window to trade them. 1-9 shows a window, and 0 opens the zone panel. With
 a view on, the panel shows the panes as the view arranges them, and a drop
 on a quad is refused.
 
+A right click on a pane in the windows panel opens its menu, for that pane
+whether it is active or not: Zoom (Zoom off on the zoomed pane), Info (the
+Record Manager on its row), Edit (the edit form for its launch record),
+Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
+SIGKILL at once with no question. Up, Down and Enter, or an item's first
+letter, also choose; Esc or a press off the menu closes it.
+
 The zone panel (also Ctrl-Space 0) shows every zone's quads: a pane's home
 light gray, the active pane's green, and the zone on screen boxed in heavy
-lines. A click on a window shows it, empty or not; 1-9 goes to a zone.
+lines. A click on a window shows it, empty or not, and a double click
+also opens the windows panel; 1-9 goes to a zone.
 
 THE MAGNIFIER
 Drag a pane, or a window by its top border, from the windows panel into

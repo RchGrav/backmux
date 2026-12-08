@@ -92,5 +92,7 @@ void mux_pane_let_go(struct mux *m, struct pane *p);    /* it leaves; its proces
 void mux_end_pane(struct mux *m, struct pane *p);       /* it leaves; backmux end, not waited for */
 void mux_end_ask(struct mux *m, struct pane *p);        /* an idle shell ends; else "End NAME? y/n" */
 void mux_end_answer(struct mux *m, bool yes);
+void mux_kill_pane(struct mux *m, struct pane *p);      /* it leaves; backmux kill, not waited for */
+void mux_pane_detach(struct mux *m, struct pane *p);    /* mux_keys.c: it lets go, as the prefix then ] */
 
 #endif

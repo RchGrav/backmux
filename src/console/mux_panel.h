@@ -6,8 +6,8 @@
  * the panes, opened and closed from the two braille maps on the bar. Both
  * can be open at once, beside chat. Included by mux.h; the functions are in
  * mux_panels.c (opening, keys, the pointer, drawing order), mux_map_panel.c
- * (the windows panel) and mux_zone_panel.c (the zone panel and its
- * magnifier). */
+ * (the windows panel), mux_pane_menu.c (its menu for a pane) and
+ * mux_zone_panel.c (the zone panel and its magnifier). */
 #include "floatwin.h"
 
 struct mux;
@@ -47,6 +47,12 @@ struct mux_panels {
         int row, col, at, button, pbox, prow, pcol, win;
         struct pane *pane;
     } mag;
+    /* the zone panel's last left press on a window (zone * 9 + window) and
+     * when, for a double click */
+    struct { int win; int64_t ms; } zclick;
+    /* the windows panel's menu for a pane (mux_pane_menu.c): open or not,
+     * the pane, the pointer cell it opened at, and the item selected */
+    struct { bool on; struct pane *pane; int row, col, sel; } menu;
 };
 
 /* mux_panels.c */
@@ -66,6 +72,12 @@ bool mux_panels_want_motion(const struct mux *m);
 void mux_windows_panel_draw(struct mux *m);
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release);
+/* mux_pane_menu.c: the windows panel's menu for a pane, over everything */
+void mux_pane_menu_open(struct mux *m, struct pane *p, int row, int col);
+void mux_pane_menu_close(struct mux *m);
+bool mux_pane_menu_key(struct mux *m, const unsigned char *k, size_t n);
+bool mux_pane_menu_mouse(struct mux *m, int b, int row, int col, bool release);
+void mux_pane_menu_draw(struct mux *m);
 /* mux_zone_panel.c: the zone panel */
 void mux_zone_panel_draw(struct mux *m);
 bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n);

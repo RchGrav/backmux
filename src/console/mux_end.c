@@ -41,10 +41,10 @@ void mux_pane_let_go(struct mux *m, struct pane *p) {
     mux_pane_free(p);
 }
 
-/* backmux end ID, apart from the workspace: it can wait five seconds for
- * the process to go, and the screen must not wait with it. Forked twice,
- * so no child is left to reap. */
-static void end_apart(const char *id) {
+/* backmux VERB ID (end or kill), apart from the workspace: end can wait
+ * five seconds for the process to go, and the screen must not wait with
+ * it. Forked twice, so no child is left to reap. */
+static void run_apart(const char *verb, const char *id) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return;
     pid_t mid = fork();
@@ -61,7 +61,7 @@ static void end_apart(const char *id) {
         (void)dup2(devnull, STDOUT_FILENO);
         (void)dup2(devnull, STDERR_FILENO);
     }
-    char *argv[] = {"backmux", "end", (char *)id, NULL};
+    char *argv[] = {"backmux", (char *)verb, (char *)id, NULL};
     execv(self, argv);
     _exit(127);
 }
@@ -70,7 +70,19 @@ void mux_end_pane(struct mux *m, struct pane *p) {
     char id[ID_STR_LEN + ALIAS_MAX_LEN + 2];
     mux_links_target(p, id, sizeof(id)); /* another machine's is ended there */
     mux_pane_let_go(m, p);
-    if (id[0]) end_apart(id);
+    if (id[0]) run_apart("end", id);
+}
+
+/* The windows panel menu's Kill: the pane leaves, and backmux kill sends
+ * SIGKILL at once (mux_pane_menu.c). */
+void mux_kill_pane(struct mux *m, struct pane *p) {
+    char id[ID_STR_LEN + ALIAS_MAX_LEN + 2], name[ALIAS_MAX_LEN + 1];
+    mux_links_target(p, id, sizeof(id)); /* another machine's is killed there */
+    snprintf(name, sizeof(name), "%s", p->name);
+    mux_pane_let_go(m, p);
+    if (id[0]) run_apart("kill", id);
+    mux_settle(m); /* the next pane on screen becomes active */
+    mux_notice(m, "killed %s", name);
 }
 
 void mux_end_ask(struct mux *m, struct pane *p) {

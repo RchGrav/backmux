@@ -183,6 +183,8 @@ bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     return true;
 }
 
+#define DOUBLE_MS 400 /* two clicks this close are a double click */
+
 /* A click on a zone's window: that window on screen, empty or not. */
 static void show_at(struct mux *m, int row, int col) {
     int w = window_at(row - body_row(m), col - body_col(m));
@@ -250,5 +252,12 @@ void mux_zone_panel_mouse(struct mux *m, int b, int row, int col, bool release) 
         m->pn.mag.pbox = box_at(m, row, col);
         return;
     }
-    if (!motion && !release) show_at(m, row, col);
+    if (motion || release) return;
+    /* a click shows the window; a second left click on it, as soon as a
+     * line's double press (mux_adjust.c), opens the windows panel there too */
+    int w = window_at(row - body_row(m), col - body_col(m));
+    bool twice = w >= 0 && (b & 3) == 0 && w == m->pn.zclick.win && m->now - m->pn.zclick.ms < DOUBLE_MS;
+    show_at(m, row, col);
+    m->pn.zclick.win = twice ? -1 : w, m->pn.zclick.ms = m->now;
+    if (twice) mux_panel_open(m, PANEL_WINDOWS);
 }

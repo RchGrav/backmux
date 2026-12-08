@@ -6,10 +6,11 @@ panes), `src/console/mux_nav.c` (selecting, moving, splitting),
 `src/console/mux_take.c` (attaching into a pane),
 `src/console/mux_panels.c` (the panels as floating windows, with
 `src/console/floatwin.c`), `src/console/mux_map_panel.c` (the windows
-panel) and `src/console/mux_zone_panel.c` (the zone panel and its
-magnifier). Both panels draw their lines with `src/screen/lines.c`. The
-map tests in `tests/test_map.sh`, `tests/test_backmux.sh` and
-`tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
+panel), `src/console/mux_pane_menu.c` (its menu for a pane) and
+`src/console/mux_zone_panel.c` (the zone panel and its magnifier). Both
+panels draw their lines with `src/screen/lines.c`. The map tests in
+`tests/test_map.sh`, `tests/test_pane_menu.sh`, `tests/test_backmux.sh`
+and `tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
 
 Lines marked **(filled in)** are details the design did not state. They
 were chosen so that the rules give one answer in every case, and they are
@@ -314,6 +315,25 @@ junctions with gaps.
   The zone panel still sends a pane or a window's shown panes to another
   zone. Why: moving within the zone needs the base, which the panel does
   not show then; sending to another zone does not.
+- A right click on a pane opens its menu at the pointer, titled with the
+  pane's name. Each item acts on that pane, active or not:
+  - **Zoom**: the pane alone on the screen, as Ctrl-Space z. On the
+    zoomed pane it reads **Zoom off**.
+  - **Info**: the Record Manager, on the pane's row.
+  - **Edit**: the Record Manager's edit form, on the pane's launch record.
+  - **Save**: saves the launch record, as Ctrl-Space ; (the name is typed
+    on the pane's name bar).
+  - **Detach**: the pane lets go and its process runs on, as Ctrl-Space ].
+  - **Kill**: the pane leaves and `backmux kill` sends SIGKILL at once,
+    with no question. Ctrl-Space k and the name bar's × end the process
+    instead (SIGHUP or SIGTERM first), asking first when it is busy.
+
+  Up and Down select an item, Enter runs it, and its first letter runs it.
+  Esc, any other key, or a press off the menu closes it. Info, Edit, Save
+  and Kill are dimmed for a pane with no process record, and Edit for
+  another machine's pane. Why a menu: each action had only a key for the
+  active pane; the panel shows every pane of the zone, so the pointer can
+  pick the pane and the action together.
 - 1–9 shows that window, as Ctrl-Space 1–9 does. 0 opens the zone panel.
 
 **The zone panel** opens with a click on the right map, with
@@ -330,6 +350,9 @@ panel then shows where the screen is within its zone.
 - A click on a window shows that window, empty or not: the view's top-left
   quad goes to the window's quad A. Why: the person browses by clicking,
   and an empty window is a place to move to.
+- A double click on a window (a second left click on it within 400 ms)
+  also opens the windows panel. Why: from the zone, the next step is
+  often that window's panes.
 - 1–9 goes to that zone (section 6, rule 4).
 
 **The magnifier** moves a pane or window carried from the windows panel to
