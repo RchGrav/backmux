@@ -5,15 +5,17 @@
  *
  * Working folder: empty means the active pane's current directory at each
  * launch (backmux unset NAME working); a path pins it. Arguments are split
- * at spaces and tabs, as set args= splits them. */
+ * at spaces and tabs, as set args= splits them. Shell: Off, or the shell
+ * the program is typed into (set NAME shell=), one of those
+ * backmux_shells_list offers. */
 #include "mux_manager.h"
 
 static const char *const field_label[FORM_FIELDS] = {
-    [FORM_NAME] = "Name", [FORM_PROGRAM] = "Program", [FORM_ARGS] = "Arguments",
+    [FORM_NAME] = "Name", [FORM_SHELL] = "Shell", [FORM_PROGRAM] = "Program", [FORM_ARGS] = "Arguments",
     [FORM_WORKING] = "Working folder", [FORM_SOURCE] = "Environment source", [FORM_MULTI] = "Multiple instances",
 };
 static const char *const field_key[FORM_FIELDS] = {
-    [FORM_NAME] = "name", [FORM_PROGRAM] = "program", [FORM_ARGS] = "args",
+    [FORM_NAME] = "name", [FORM_SHELL] = "shell", [FORM_PROGRAM] = "program", [FORM_ARGS] = "args",
     [FORM_WORKING] = "working", [FORM_SOURCE] = "source", [FORM_MULTI] = "multi",
 };
 
@@ -38,6 +40,7 @@ void mux_manager_form_open(struct mux *m) {
         snprintf(v[FORM_WORKING], sizeof(v[FORM_WORKING]), "%s", r.recipe.working);
     if (r.recipe.has_env_source) snprintf(v[FORM_SOURCE], sizeof(v[FORM_SOURCE]), "%s", r.recipe.env_source);
     snprintf(v[FORM_MULTI], sizeof(v[FORM_MULTI]), "%s", r.recipe.allow_multi ? "On" : "Off");
+    snprintf(v[FORM_SHELL], sizeof(v[FORM_SHELL]), "%s", r.recipe.has_shell ? r.recipe.shell : "Off");
     backmux_free_run_record(&r);
     memcpy(g->form_before, g->form_value, sizeof(g->form_value));
     g->form_field = FORM_NAME;
@@ -52,12 +55,12 @@ static bool save(struct mux *m) {
     struct mux_manager *g = m->manager;
     char id[ID_STR_LEN], assign[BACKMUX_PATH_MAX + 16];
     snprintf(id, sizeof(id), "%s", g->items[g->selected].id);
-    static const int order[] = {FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_NAME};
+    static const int order[] = {FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_SHELL, FORM_NAME};
     for (size_t i = 0; i < sizeof(order) / sizeof(*order); i++) {
         int f = order[i];
         const char *value = g->form_value[f];
         if (!strcmp(value, g->form_before[f])) continue;
-        bool unset = !value[0] && f != FORM_NAME && f != FORM_PROGRAM;
+        bool unset = (!value[0] && f != FORM_NAME && f != FORM_PROGRAM) || (f == FORM_SHELL && !strcmp(value, "Off"));
         if (f == FORM_MULTI) value = !strcmp(value, "On") ? "on" : "off";
         snprintf(assign, sizeof(assign), "%s=%s", field_key[f], value);
         char *args[] = {"manager", unset ? "unset" : "set", id, unset ? (char *)field_key[f] : assign, NULL};
@@ -67,9 +70,18 @@ static bool save(struct mux *m) {
     return true;
 }
 
+/* The next choice for Shell: Off, then each shell offered, then Off. */
+static void next_shell(char *value) {
+    char shells[32][BACKMUX_PATH_MAX];
+    int n = backmux_shells_list(shells, 32), at = -1;
+    for (int i = 0; i < n; i++)
+        if (!strcmp(shells[i], value)) at = i;
+    snprintf(value, BACKMUX_PATH_MAX, "%s", at + 1 < n ? shells[at + 1] : "Off");
+}
+
 /* Up, Down, Tab and Shift-Tab move between fields, and typing goes at the
  * end of the field moved to. Each field is a text field (mux_field.h),
- * but Multiple instances, which Space switches. */
+ * but Shell and Multiple instances, which Space changes. */
 void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
     char *value = g->form_value[g->form_field];
@@ -93,6 +105,8 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
         mux_manager_refresh(m, id);
     } else if (g->form_field == FORM_MULTI) {
         if (len == 1 && key[0] == ' ') snprintf(value, BACKMUX_PATH_MAX, "%s", strcmp(value, "On") ? "On" : "Off");
+    } else if (g->form_field == FORM_SHELL) {
+        if (len == 1 && key[0] == ' ') next_shell(value);
     } else {
         (void)mux_field_key(value, BACKMUX_PATH_MAX - 1, &g->form_cursor, key, len, NULL);
     }
@@ -112,7 +126,7 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
         const char *shown = value[0] ? value : f == FORM_WORKING ? "Active pane" : f == FORM_SOURCE ? "None" : "";
         mux_put(m, y + 1 + f, x + 2, label, field_label[f], on ? &ST_HEAD : &ST_BOX);
         if (on) comp_fill(m->comp, y + 1 + f, x + 2 + label, width, &ST_NB_EDIT);
-        if (on && f != FORM_MULTI) /* empty: what empty means, with the cursor at its start */
+        if (on && f != FORM_MULTI && f != FORM_SHELL) /* empty: what empty means, with the cursor at its start */
             mux_field_draw(m, want, y + 1 + f, x + 2 + label, width, shown, value[0] ? g->form_cursor : 0, &ST_NB_EDIT);
         else
             mux_put(m, y + 1 + f, x + 2 + label, width, shown, on ? &ST_NB_EDIT : value[0] ? &ST_BOX : &ST_BOX_DIM);
@@ -120,6 +134,7 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
     const char *hint = g->form_field == FORM_WORKING ? "Empty: the active pane's current directory at each launch."
                        : g->form_field == FORM_ARGS ? "Arguments are split at spaces and tabs."
                        : g->form_field == FORM_MULTI ? "On: each launch starts a new process. Space changes it."
+                       : g->form_field == FORM_SHELL ? "The program runs in this shell, and its prompt stays. Space changes it."
                        : g->form_field == FORM_SOURCE ? "A file the terminal's shell sources when it starts." : "";
     mux_put(m, y + h - 3, x + 2, w - 4, g->status[0] ? g->status : hint, g->status[0] ? &ST_BAD : &ST_BOX_DIM);
     int used = 0;

@@ -267,6 +267,33 @@ int backmux_start_retained_shell(const struct backmux_invocation *inv, const str
 /* Resolve and atomically update the saved flag and optional name, then refresh
  * the public index for system-managed records. new_name==NULL saves the record;
  * a non-NULL name updates the name. */
+/* Saving a shell that runs a program (bash running claude) fills in its
+ * Shell setting: Shell on with that shell, and the program with its
+ * arguments as the launch record's, so the edit form shows and changes
+ * them; a launch types the program into the shell (runtime/restore.c), as
+ * recall did from what it observed. */
+static void take_workload(struct backmux_run_record *r, char ***argv, int *argc) {
+    const struct backmux_term_state *t = &r->term;
+    char shell[BACKMUX_PATH_MAX], program[BACKMUX_PATH_MAX];
+    if (r->recipe.has_shell || r->recipe.has_host || !r->has_term || !t->hosting_shell || strcmp(t->foreground, "workload") ||
+        t->workload_argc < 1 || !t->workload_argv || !t->workload_argv[0] || t->argc < 1 ||
+        backmux_find_binary_path(t->exe[0] ? t->exe : t->argv[0], shell, sizeof(shell)) != 0)
+        return;
+    char **copy = calloc((size_t)t->workload_argc + 1, sizeof(*copy));
+    int n = 0;
+    while (copy && n < t->workload_argc && (copy[n] = strdup(t->workload_argv[n] ? t->workload_argv[n] : ""))) n++;
+    if (!copy || n < t->workload_argc) {
+        backmux_free_argv_alloc(copy, n);
+        return;
+    }
+    r->recipe.has_executable = backmux_find_binary_path(copy[0], program, sizeof(program)) == 0;
+    snprintf(r->recipe.executable, sizeof(r->recipe.executable), "%s", r->recipe.has_executable ? program : "");
+    snprintf(r->recipe.shell, sizeof(r->recipe.shell), "%s", shell);
+    r->recipe.has_shell = r->recipe.explicit_command = true;
+    backmux_free_argv_alloc(*argv, *argc);
+    *argv = copy, *argc = n;
+}
+
 static int protect_record_action(const struct backmux_invocation *inv,
                                  const struct backmux_store *user_store,
                                  const struct backmux_store *system_store,
@@ -346,6 +373,7 @@ static int protect_record_action(const struct backmux_invocation *inv,
         r.has_name = true;
     } else {
         r.saved = true;
+        take_workload(&r, &argv, &argc);
     }
     char out_path[BACKMUX_PATH_MAX];
     if (backmux_write_record_atomic(target.store.record_dir, &r, argc, argv, out_path, sizeof(out_path)) != 0) {

@@ -23,9 +23,15 @@ Change settings on a running or ended process.
                      the name NAME-2, NAME-3, and so on; a layout load
                      does the same when another zone shows the process;
                      off (the default) starts this process again
+  shell=on|<shell>     run the program in a shell: the shell starts and the
+                     program is typed into it, so its pane stays at the
+                     prompt when the program ends. on is your login shell;
+                     <shell> is a shell /etc/shells lists (bash, zsh), pwsh,
+                     or a path. unset shell runs the program directly, and
+                     its pane closes when it ends
 
-working, program, args, and source affect the next launch through recall.
-They do not change the running program. The Backmux ID remains
+working, program, args, source, and shell affect the next launch through
+recall. They do not change the running program. The Backmux ID remains
 unchanged. Setting working also replaces the directory last observed.
 
 Examples:
@@ -33,6 +39,7 @@ Examples:
   backmux set worker 'args=--port 8080'
   backmux set worker args -- --title "Build results"
   backmux set codex multi=on
+  backmux set claude shell=bash
   backmux unset worker working
 
 See backmux help rename and help recall.
