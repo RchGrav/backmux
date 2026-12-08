@@ -28,9 +28,11 @@ the active pane. Drag on the progress bar to seek to a point in the recording.
 
 The HTML export embeds the selected range: the screens as recorded, and the
 lines of text a program wrote outside a screen. The browser applies recorded
-changes as you play or seek. Lines of text are laid out at the terminal size
-chosen beside Speed: 80×25 at first, 100×30, 120×30, or 132×43. The choice
-is greyed out while the player shows a screen.
+changes as you play or seek. Lines of text fill the player edge to edge at
+the font size chosen beside Speed (14 at first, 10 to 28), and reflow when
+the window or the font size changes. A screen keeps its recorded terminal
+size and scales to fit, so the font size is greyed out while the player
+shows one.
 
 A standalone HTML player fills the browser window and keeps the seek slider
 at the bottom. The screen scales to fit when the recording changes terminal
