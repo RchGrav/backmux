@@ -544,7 +544,9 @@ sent to ssh.
 attach again. The workspaces on a machine share one map. A workspace that
 starts while another runs moves its panes to an empty zone and shows that
 zone. Two workspaces never show the same zone: a move into a zone that
-another workspace shows is refused, with a notice. Processes in a zone that
+another workspace shows takes it, and that workspace moves to the zone this
+one left, with a notice. A zone's panes, sizes and layout are the same in
+every workspace. Processes in a zone that
 no workspace shows keep running. When a workspace exits, another workspace
 can show its zone and connects to the panes there. If every zone is in use,
 a new workspace keeps a map of its own.

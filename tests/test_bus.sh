@@ -84,16 +84,16 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k 0 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Zone panel' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'zone 1 is shown' --timeout 5000 >/dev/null || { echo "the second workspace went into the zone the first shows" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  out_has 'OM1-UP' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first workspace lost om1" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second workspace did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first workspace did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
   wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k 0 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Zone panel' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term2 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second workspace did not connect to om1 in zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term2 2 || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the second workspace did not connect to om2 in zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -197,7 +197,7 @@ old.connect(sock)
 old.settimeout(5)
 old.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)}\n'.encode())
 print('no version:', old.recv(4096).decode().strip())
-s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=2\n'.encode())
+s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=3\n'.encode())
 snap = until(lambda l: l.startswith('set seq='))
 until(lambda l: l == 'end')
 before, old = int(key(snap, 'seq')), slot_of(snap, 'rs1')
@@ -214,7 +214,7 @@ s.sendall(f'set req=2 base={now} 323={ident}/rs1 {at}=-\n'.encode())
 print('again:', until(lambda l: 'req=2' in l))
 PY
 ) || { echo "the bus client failed: $out" >&2; return 1; }
-  grep -qx 'no version: version 2' <<<"$out" || { echo "a client without the bus version was not refused alone: $out" >&2; return 1; }
+  grep -qx 'no version: version 3' <<<"$out" || { echo "a client without the bus version was not refused alone: $out" >&2; return 1; }
   grep -qx 'stale: refused' <<<"$out" || { echo "a change from before the swap was not refused: $out" >&2; return 1; }
   grep -qx 'current: applied' <<<"$out" || { echo "a change on the current map was not applied: $out" >&2; return 1; }
   grep -qx 'again: ack req=2' <<<"$out" || { echo "a request sent again was not acknowledged: $out" >&2; return 1; }
@@ -346,7 +346,7 @@ PY
   start_term term1 ov1 200 30 || { kill "$fake"; return 1; } # room for the whole notice
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || { kill "$fake"; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the workspace did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; kill "$fake"; return 1; }
-  grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=2$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
+  grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=3$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
   for _ in $(seq 1 50); do [ "$(mux_slots | wc -w)" = 2 ] && break; sleep 0.1; done
   [[ "$(mux_slots)" == "11A:ov1 11B:"* ]] || { echo "the workspace has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
   kill "$fake" 2>/dev/null || true
@@ -407,7 +407,7 @@ import os, socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
 s.settimeout(0.2)
-s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=2\n'.encode())
+s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=3\n'.encode())
 buf, lines, until = b'', [], time.time() + 3
 while time.time() < until and not any(l == 'end' for l in lines):
     try:
@@ -443,7 +443,7 @@ PY
 
 register_bus_tests() {
   run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
-  run_test "one map: a second workspace's panes go to a zone of its own; it cannot show the first one's zone; after a handover it shows it and connects" test_bus_one_map
+  run_test "one map: a second workspace's panes go to a zone of its own; showing the first one's zone takes it, and the two swap; after a handover it connects" test_bus_one_map
   run_test "one map: backmux swap from outside asks the primary; each process moves to the workspace that shows its new zone" test_bus_swap_across_workspaces
   run_test "one map: with a pane in every zone, a new workspace keeps a map of its own" test_bus_every_zone_in_use
   run_test "one map: after the primary exits, the third of three workspaces joins the new primary, and a swap reaches both" test_bus_handover_with_three

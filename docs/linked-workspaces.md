@@ -460,10 +460,15 @@ when they are built.
 4. **(filled in)** A workspace shows one zone at a time, and connects only
    to the panes of the zone it shows. A primary with no screen connects to
    no pane.
-5. **(filled in)** A workspace moves only to a zone that no other
-   workspace shows. It claims the zone through the primary, which grants
-   it. When a workspace leaves a zone, it closes its connections to the
-   zone's panes and keeps the panes on the map.
+5. A workspace claims the zone it moves to through the primary, which
+   grants it. A move into a zone that another workspace shows takes it:
+   the primary gives that workspace the zone the taker showed, else a zone
+   that no workspace shows, and the two swap (the person's design,
+   2026-12-08). When no zone is left for it, the move is refused, with a
+   notice. When a workspace leaves a zone, it closes its connections to
+   the zone's panes and keeps the panes on the map. A zone's sizes and the
+   layout last loaded or saved there are the same in every workspace
+   (`src/console/mux_share_zone.c`).
 6. **(filled in)** A pane moved between zones that two workspaces show
    moves in order: the primary tells the workspace that shows the pane to
    let it go, and the other workspace connects after that one has closed
@@ -498,8 +503,8 @@ when they are built.
 12. **(filled in)** When the last pane in a workspace's zone leaves, the
     workspace moves to a zone that holds panes and that no workspace shows,
     as one workspace does today. When there is no such zone and the Record
-    Manager is not open, the workspace exits. It never moves to a zone that
-    another workspace shows.
+    Manager is not open, the workspace exits. This move never takes a zone
+    that another workspace shows: only a move the person makes does.
 13. A machine's map holds 96 panes, for all its workspaces (section 15,
     question 2).
 

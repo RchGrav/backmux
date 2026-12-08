@@ -25,7 +25,7 @@
 #define BUS_MAX_PEERS 32
 #define BUS_LINE_MAX 16384
 #define BUS_POLL_FDS (2 + BUS_MAX_PEERS)
-#define BUS_VERSION 2
+#define BUS_VERSION 3
 
 struct backmux_store;
 struct bus;
