@@ -116,8 +116,8 @@ void mux_draw_bar(struct mux *m) {
         for (int d = 0; d < c; d++) seen = seen || m->cell[d] == m->cell[c];
         on_screen += m->cell[c] && !seen;
     }
-    if (on_screen > 1 || m->zoom) { /* green: zoomed; yellow: a temporary zoom, which moving ends */
-        b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : m->zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
+    if (on_screen > 1 || mux_zoom_level(m) != 2) { /* green: a zoom level but 2 by 2; yellow: a temporary zoom, which moving ends */
+        b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : mux_zoom_level(m) != 2 ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
         snprintf(b->full, sizeof(b->full), " Zoom ");
         snprintf(b->brief, sizeof(b->brief), " Z ");
     }

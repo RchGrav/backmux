@@ -345,13 +345,11 @@ int mux_command(struct mux *m, unsigned char key) {
     case ',': /* open playback for the active pane, going back from the end */
         mux_play_enter(m);
         return 0;
-    case 'z': /* zoom on or off; a temporary zoom (yellow) goes off */
-        if (f && (m->zoom || mux_pane_here(m) > 1)) {
-            mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
-            m->zoom = !m->zoom;
-            m->zoom_temp = false;
-            mux_relayout(m);
-        }
+    case 'z': /* 2 by 2 and the zoom level set last, and back; a temporary zoom (yellow) goes off */
+        mux_zoom_toggle(m);
+        return 0;
+    case 'Z': /* the zoom panel: the zoom level's slider */
+        mux_panel_toggle(m, PANEL_ZOOM);
         return 0;
     case 'f': /* the bar */
         g_bar = !g_bar;

@@ -30,7 +30,7 @@ full-width rows. It shows on the name bar of the window's first pane on
 screen when a click on it changes how the panes are divided: for most
 windows, when the window has two panes on a diagonal, or three. A click
 switches it. The screen shows 2 by 2 quads at a time, or more as set with
-the windows panel's slider, and moves one quad, half a window: Alt-arrows
+the zoom level's slider, and moves one quad, half a window: Alt-arrows
 past the screen's edge slide it, smoothly unless backmux config set slide
 off; at a zone's edge they go on to the window across the border. In a 2
 by 2 view half way into an empty window, the panes beside it fill the
@@ -64,7 +64,10 @@ adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
 Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
 window of the zone on screen, and Ctrl-Space 0 opens the zone panel, where
 1-9 goes to a zone. Zoom (Ctrl-Space z) stays on until you turn it off:
-selecting another pane zooms that pane.
+selecting another pane zooms that pane. Zoom is 1 by 1 on the zoom level;
+2 by 2 is the usual view, and 3 by 3 to 6 by 6 show more of the zone.
+Ctrl-Space Z opens the zoom panel, whose slider (Left and Right) sets the
+level, and Ctrl-Space z then goes from 2 by 2 to that level and back.
 
 THE MAP PANELS
 The two braille maps on the bar open the windows panel (left) and the zone
@@ -81,8 +84,8 @@ where it shows on the name bar. A click on a pane shows its window and
 makes the pane active; a click on an empty window shows it. Drag a pane
 onto a quad to move it there, or a window by its top border onto another
 window to trade them. 1-9 shows a window, and 0 opens the zone panel. The
-slider on its title bar sets how many quads the screen shows, 2 by 2 to
-the whole zone, and + and - step it; sizes the terminal has no room for
+slider on its title bar sets the zoom level, 1 by 1 (zoom) to the whole
+zone, and + and - step it; sizes the terminal has no room for
 are dotted. While zoomed, the heavy box goes around the zoomed pane. With
 a view on, the panel shows the panes as the view arranges them, and a drop
 on a quad is refused.

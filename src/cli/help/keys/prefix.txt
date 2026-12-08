@@ -21,7 +21,7 @@ Arrange
   Alt-1 to 5  Apply tmux layout
 
 View
-  z           Toggle zoom
+  z Z         Zoom
   a           Toggle sort by name
   w           Toggle spread view
   q           Toggle Quadrants

@@ -108,8 +108,8 @@ can show parts of up to four windows, and each keeps its own shape.
 ## 5. The view
 
 1. The view shows N by N quads, N from 2 to 6: 2 by 2, one window's worth,
-   unless the windows panel's slider or its + and - keys choose more
-   (section 10); 6 by 6 is the whole zone. Its top-left quad is (vx, vy).
+   unless the zoom level (section 7, rule 3) chooses more; 6 by 6 is the
+   whole zone. Its top-left quad is (vx, vy).
    It moves one quad at a time, which is half a window. A terminal too
    small for the size chosen shows the largest view whose quads are each
    at least 20 columns by 6 rows, and the size chosen comes back when the
@@ -206,13 +206,21 @@ can show parts of up to four windows, and each keeps its own shape.
    alone in its window fills the screen. A pane that joins another (case
    2 or 3) is shown with a **temporary zoom**, so it also fills the
    screen. Why: a new terminal is always seen full screen first.
-3. **Zoom.** The active pane fills the screen, and its name bar shows
-   ZOOM. Ctrl-Space z turns zoom on, and the bar's Zoom button turns green.
-   It stays on while other panes are selected, until Ctrl-Space z or the
-   Zoom button turns it off. During a temporary zoom the Zoom button is
-   yellow. A temporary zoom ends when another pane becomes active or the
-   view moves, and Ctrl-Space z also ends it. Zoom of either kind ends
-   when one pane is left.
+3. **Zoom.** The zoom level is one setting: 1 by 1, the active pane
+   filling the screen, its name bar showing ZOOM; 2 by 2, the usual view;
+   and 3 by 3 to 6 by 6, the view's size (section 5). Ctrl-Space z (or the
+   bar's Zoom button) goes from 2 by 2 to the level set last other than 2
+   by 2, and back. That level is 1 by 1 until a slider sets another, so by
+   default Ctrl-Space z zooms the active pane. Ctrl-Space Z opens or closes
+   the zoom panel, a small floating window in the lower right that holds
+   the level's slider: Left and Right step it, Esc closes it, and a drag on
+   its title bar moves it. The windows panel's slider is the same setting
+   (section 10). The Zoom button is green at every level but 2 by 2. At 1
+   by 1, zoom stays on while other panes are selected. During a temporary
+   zoom the Zoom button is yellow. A temporary zoom ends when another pane
+   becomes active or the view moves, and Ctrl-Space z also ends it,
+   leaving the level z goes to as it was. Zoom at 1 by 1 of either kind
+   ends when one pane is left (`src/console/mux_zoom_panel.c`).
 4. **Splits.** Ctrl-Space `|` opens a new terminal at the active pane's row
    neighbour, Ctrl-Space `-` at its column neighbour, and Ctrl-Space `/` at
    its diagonal quad. From a pane at A, these give AB, AC and AD. The new
@@ -370,9 +378,10 @@ junctions with gaps.
   active pane; the panel shows every pane of the zone, so the pointer can
   pick the pane and the action together.
 - 1–9 shows that window, as Ctrl-Space 1–9 does. 0 opens the zone panel.
-- The title bar carries a slider for the view's size (section 5, rule 1),
-  with the size shown beside it ("3×3"): a click or drag on it chooses 2
-  to 6, and + and - step it while the panel has the keyboard. The steps the
+- The title bar carries the zoom level's slider (section 7, rule 3), the
+  zoom panel's too, with the size shown beside it ("3×3"): a click or drag
+  on it chooses 1 (zoom) to 6, and + and - step it while the panel has the
+  keyboard. The steps the
   terminal has no room for are dotted; choosing one shows the largest view
   that fits and says "room for N×N at most".
 
