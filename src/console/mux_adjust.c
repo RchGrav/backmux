@@ -85,37 +85,60 @@ static short stored(long w) {
     return (short)(w == WEIGHT ? 0 : w < 1 ? 1 : w > WEIGHT_MAX ? WEIGHT_MAX : w);
 }
 
+/* The two segments either side of line k (mux_view_segments) given the
+ * weights a and b: each column of a segment that holds a pane scaled to
+ * it, so no other line moves. */
+static void set_pair(struct mux *m, bool cols, int k, const int *seg, const long *sw, long a, long b) {
+    int n = mux_view_n(m), z = mux_view_zone(m), cw[MUX_ZONE], rw[MUX_ZONE];
+    bool col[MUX_ZONE], row[MUX_ZONE];
+    short *keep = cols ? &m->colw[z][m->vx % MUX_ZONE] : &m->roww[z][m->vy % MUX_ZONE];
+    mux_adjust_weights(m, cw, rw);
+    mux_view_live(m, col, row);
+    const int *w = cols ? cw : rw;
+    const bool *live = cols ? col : row;
+    for (int i = 0; i < n; i++) {
+        bool left = seg[i] == seg[k - 1], right = seg[i] == seg[k];
+        if ((left || right) && live[i]) keep[i] = stored(w[i] * (left ? a : b) / sw[seg[i]]);
+    }
+}
+
 /* Line k of the columns (or rows) to screen position at: the weight of
- * the two either side of it shared again, their sum the same, so that the
- * weights before the line put it there (mux_view.c, share) and no other
+ * the two segments either side of it shared again, their sum the same, so
+ * that the weights before the line put it there (mux_view.c) and no other
  * line moves. */
 static void drag_line(struct mux *m, bool cols, int k, int at) {
-    int n = mux_view_n(m), z = mux_view_zone(m), min = cols ? MUX_QUAD_MIN_COLS : MUX_QUAD_MIN_ROWS;
-    int total = (cols ? m->tcols : m->arows) - (n - 1), extra = total - n * min, cw[MUX_ZONE], rw[MUX_ZONE];
-    if (k < 1 || k >= n || extra <= 0) return;
-    const int *s = cols ? m->gcs : m->grs, *w = cols ? cw : rw;
-    short *keep = cols ? &m->colw[z][m->vx % MUX_ZONE] : &m->roww[z][m->vy % MUX_ZONE];
-    int lo = s[k - 1] + min, hi = s[k + 1] - 2 - min; /* the line stays where both sides have their least */
+    int n = mux_view_n(m), min = cols ? MUX_QUAD_MIN_COLS : MUX_QUAD_MIN_ROWS, cw[MUX_ZONE], rw[MUX_ZONE], seg[MUX_ZONE];
+    long sw[MUX_ZONE];
+    if (k < 1 || k >= n) return;
+    mux_adjust_weights(m, cw, rw);
+    int parts = mux_view_segments(m, cols, cols ? cw : rw, seg, sw), t = seg[k];
+    int total = (cols ? m->tcols : m->arows) - (parts - 1), extra = total - parts * min;
+    if (t < 1 || extra <= 0) return;
+    const int *s = cols ? m->gcs : m->grs;
+    int a0 = 0, b1 = n; /* the first column of the left segment, one past the right one */
+    while (seg[a0] != t - 1) a0++;
+    while (seg[b1 - 1] != t) b1--;
+    int lo = s[a0] + min, hi = s[b1] - 2 - min; /* the line stays where both sides have their least */
     if (at > hi) at = hi;
     if (at < lo) at = lo;
     if (at == s[k] - 1) return;
-    mux_adjust_weights(m, cw, rw);
-    long sum = 0, before = 0, pair = w[k - 1] + w[k];
-    for (int i = 0; i < n; i++) sum += w[i], before += i < k - 1 ? w[i] : 0;
-    long reach = at - (k - 1) - (long)k * min; /* the extra cells before the line */
+    long sum = 0, before = 0, pair = sw[t - 1] + sw[t];
+    for (int i = 0; i < parts; i++) sum += sw[i], before += i < t - 1 ? sw[i] : 0;
+    long reach = at - (t - 1) - (long)t * min; /* the extra cells before the line */
     long a = (2 * reach * sum + extra) / (2 * extra) - before;
     if (a < 1) a = 1;
     if (a > pair - 1) a = pair - 1;
-    keep[k - 1] = stored(a);
-    keep[k] = stored(pair - a);
+    set_pair(m, cols, k, seg, sw, a, pair - a);
 }
 
-/* Line k's two columns (or rows) evened out. */
+/* Line k's two segments evened out. */
 static void even_line(struct mux *m, bool cols, int k) {
-    int z = mux_view_zone(m);
-    short *w = cols ? &m->colw[z][m->vx % MUX_ZONE] : &m->roww[z][m->vy % MUX_ZONE];
-    int mean = (weight(w[k - 1]) + weight(w[k])) / 2;
-    w[k - 1] = w[k] = stored(mean);
+    int cw[MUX_ZONE], rw[MUX_ZONE], seg[MUX_ZONE];
+    long sw[MUX_ZONE];
+    mux_adjust_weights(m, cw, rw);
+    mux_view_segments(m, cols, cols ? cw : rw, seg, sw);
+    long mean = (sw[seg[k - 1]] + sw[seg[k]]) / 2;
+    set_pair(m, cols, k, seg, sw, mean, mean);
 }
 
 /* Window w's (zone * 9 + window) two columns, two rows, or both, at even

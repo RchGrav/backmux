@@ -174,7 +174,7 @@ struct mux {
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
-    bool wide[MUX_WINDOWS];
+    bool wide[MUX_WINDOWS], view_wide[MUX_ZONES]; /* view_wide: a view past 2x2 fills H (mux_view_fill.c) */
     /* the view (mux_view.c): vn by vn quads (vn_want as chosen; fewer where
      * the terminal has no room), its top-left place (vx, vy) always in one
      * zone: even = on a window, odd = between two */

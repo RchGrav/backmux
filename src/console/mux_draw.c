@@ -133,12 +133,13 @@ void mux_human_bytes(uint64_t b, char *out, size_t n) {
 
 /* Whether p's name bar carries its window's [|] or [-]: of the panes on
  * screen from that window (as the view shows them), the one whose name bar
- * is highest, then leftmost. */
-static bool marks_window(const struct mux *m, const struct pane *p) {
+ * is highest, then leftmost. VIEW: the view's [|] or [-], on the highest,
+ * then leftmost, of every pane on screen. */
+static bool marks_window(const struct mux *m, const struct pane *p, bool view) {
     int w = mux_slot_window(mux_shown_slot(m, p));
     for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
         const struct pane *q = m->cell[c];
-        if (!q || q == p || !q->visible || mux_slot_window(mux_shown_slot(m, q)) != w) continue;
+        if (!q || q == p || !q->visible || (!view && mux_slot_window(mux_shown_slot(m, q)) != w)) continue;
         if (q->brow < p->brow || (q->brow == p->brow && q->col < p->col)) return false;
     }
     return true;
@@ -225,8 +226,10 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     int lx = col + 1, lend = give_way ? col + w - 1 : bx - 1;
     p->mark_col = -1;
     int win = mux_slot_window(mux_shown_slot(m, p));
-    if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p) && mux_window_hv_matters(m, win) && !(notice && lx + 6 + need > lend)) {
-        bool wide = m->wide[win];
+    bool view = mux_view_hv_view(m);
+    bool hv = view ? mux_view_hv_matters(m) : mux_window_hv_matters(m, win);
+    if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p, view) && hv && !(notice && lx + 6 + need > lend)) {
+        bool wide = view ? m->view_wide[mux_view_zone(m)] : m->wide[win];
         p->mark_col = lx + 1;
         lx += mux_put(m, row, lx, lend - lx, wide ? " [-] " : " [|] ", &ST_NB_STAT); /* on the line, not boxed as the label is */
         lx++; /* a piece of the line between: the control is not part of the label */

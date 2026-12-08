@@ -323,8 +323,12 @@ by 6) as chosen with the zoom level's slider, and moves one quad at a
 time, which is half a window, within one zone. A terminal too small for
 the size chosen shows the largest view whose quads are at least 20 columns
 by 6 rows. In a 2 by 2 view, a quad that belongs to an empty window goes
-to the pane beside it on screen, so the panes in view fill the screen; in
-a larger view an empty window stays empty. Only a screen with no pane on it says "No panes here";
+to the pane beside it on screen, so the panes in view fill the screen. In
+a larger view, a column or row of quads with no pane drops out, and the
+panes grow into the free quads left: the view's own `[|]` (V) puts them
+side by side, `[-]` (H) one above another. That `[|]` or `[-]` is on the
+first pane on screen, in place of the windows' own, and a layout keeps
+it. Only a screen with no pane on it says "No panes here";
 with Quadrants on, each empty quad says so. A pane is drawn whole, fitted
 to the quads it has in view. While no
 pane is on screen, typed keys reach no program.
@@ -571,7 +575,8 @@ what is not built yet, is in
 
 With Info on (Ctrl-Space i, or Info on the bar), each pane has a name bar on
 the line above it: the window's `[|]` or `[-]` (on the window's first pane
-on screen, when a click on it changes the screen), its label in the base (`1A` - the same in every view) and state (LOCKED, ZOOM, the active mode)
+on screen, when a click on it changes the screen; in a view larger than 2
+by 2, the view's, on the first pane on screen), its label in the base (`1A` - the same in every view) and state (LOCKED, ZOOM, the active mode)
 at the left, its name in a box in the middle, and at the right what it runs,
 with its CPU and memory (its terminal's foreground job: a harness started
 from a shell is what is busy, not the shell). What it runs is the agent

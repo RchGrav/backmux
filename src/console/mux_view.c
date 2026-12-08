@@ -67,15 +67,14 @@ void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
  * beside it on screen, as a free quad goes to its neighbour within a
  * window: across the line into the empty window first (above or below it
  * when the screen is half a window down or up, beside it when half a window
- * across), then the other way, then diagonally. Not with Quadrants, where
- * each quad is its own, and not in a larger view, where an empty window
- * shows as empty. Why not there: it can lie between panes on every side,
- * and no pane beside it would stay a rectangle. Returns how many quads went
- * to a pane beside them. */
+ * across), then the other way, then diagonally. A larger view is filled by
+ * its own H or V (mux_view_fill.c). Not with Quadrants, where each quad is
+ * its own. Returns how many quads went to a pane beside them. */
 int mux_base_cells(const struct mux *m, struct pane **cell) {
     int n = mux_view_n(m), given = 0;
     for (int c = 0; c < n * n; c++) cell[c] = mux_view_place(m, m->vx + c % n, m->vy + c / n);
-    if (m->arr == ARR_PACK || n != 2) return 0;
+    if (m->arr == ARR_PACK) return 0;
+    if (n != 2) return mux_view_fill(m, cell);
     struct pane *own[4];
     memcpy(own, cell, sizeof(own));
     bool across = (m->vx & 1) && !(m->vy & 1); /* the line into the empty window is upright */
@@ -115,19 +114,36 @@ static void share(int total, const int *w, int k, int min, int *out) {
     }
 }
 
-/* Where each column and row of quads in view starts on a screen of ROWS by
- * COLS: a line before each but the first, and gcs[vn], grs[vn] one past
- * the screen's edge. */
-void mux_view_grid(struct mux *m, int rows, int cols) {
-    int n = mux_view_n(m), cw[MUX_ZONE], rw[MUX_ZONE], wide[MUX_ZONE], high[MUX_ZONE];
-    mux_adjust_weights(m, cw, rw);
-    share(cols - (n - 1), cw, n, MUX_QUAD_MIN_COLS, wide);
-    share(rows - (n - 1), rw, n, MUX_QUAD_MIN_ROWS, high);
-    m->gcs[0] = m->grs[0] = 0;
+/* Where each column (or row) of quads in view starts, from the screen's
+ * TOTAL cells: each segment (mux_view_segments) its share and a line
+ * before each but the first; within a segment the first column that holds
+ * a pane has it all, the others none. starts[vn] is one past the edge. */
+static void lay_out(const struct mux *m, bool cols, int total, const int *w, int min, int *starts) {
+    int n = mux_view_n(m), seg[MUX_ZONE], wide[MUX_ZONE], ws[MUX_ZONE];
+    long sw[MUX_ZONE];
+    bool col[MUX_ZONE], row[MUX_ZONE];
+    int parts = mux_view_segments(m, cols, w, seg, sw);
+    for (int s = 0; s < parts; s++) ws[s] = sw[s] > 1000000 ? 1000000 : (int)sw[s];
+    share(total - (parts - 1), ws, parts, min, wide);
+    mux_view_live(m, col, row);
+    const bool *live = cols ? col : row;
+    bool given[MUX_ZONE] = {false};
+    starts[0] = 0;
     for (int k = 0; k < n; k++) {
-        m->gcs[k + 1] = m->gcs[k] + wide[k] + 1;
-        m->grs[k + 1] = m->grs[k] + high[k] + 1;
+        int s = seg[k], first = !given[s] && (live[k] || k == n - 1 || seg[k + 1] != s);
+        if (first) given[s] = true;
+        starts[k + 1] = starts[k] + (first ? wide[s] : 0) + (k == n - 1 || seg[k + 1] != s);
     }
+}
+
+/* Where each column and row of quads in view starts on a screen of ROWS by
+ * COLS: a line before each segment but the first, and gcs[vn], grs[vn]
+ * one past the screen's edge. */
+void mux_view_grid(struct mux *m, int rows, int cols) {
+    int cw[MUX_ZONE], rw[MUX_ZONE];
+    mux_adjust_weights(m, cw, rw);
+    lay_out(m, true, cols, cw, MUX_QUAD_MIN_COLS, m->gcs);
+    lay_out(m, false, rows, rw, MUX_QUAD_MIN_ROWS, m->grs);
 }
 
 /* The quads a pane covers in view, as a rectangle: columns c0 to c1 and

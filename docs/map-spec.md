@@ -155,11 +155,25 @@ can show parts of up to four windows, and each keeps its own shape.
    the room. The cost: one quad into an empty window, the screen can look
    the same as before; the maps on the bar show where the view is. No
    slide is drawn for such a move, because the slide draws whole windows
-   and would show the empty half that the panes then cover. In a larger
-   view an empty window's quads stay empty and say "No panes here". Why:
-   there an empty window can lie between panes on every side, and no pane
-   beside it would stay a rectangle. The slide is drawn only for a 2 by 2
-   view at even sizes, since it draws each window at the screen's size.
+   and would show the empty half that the panes then cover. The slide is
+   drawn only for a 2 by 2 view at even sizes, since it draws each window
+   at the screen's size.
+   **(the person's design, 2026-12-08)** A larger view is filled by its
+   panes too. A column or row of quads in view with no pane drops out: it
+   gets no width and no line. The panes then grow into the free quads
+   left, each staying a rectangle, as the view's own H or V says: V up and
+   down first (panes side by side), H left and right first (panes one
+   above another). With panes at 1A, 1B and 5A in a 3 by 3 view, V gives
+   three side by side; H gives 1A and 1B the top two thirds and 5A the
+   bottom third. The screen is shared by the columns (and rows) between
+   two lines a pane ends on, each by the quads its panes had before they
+   grew, so 1A and 1B get half the width each. The view's H or V shows as
+   `[|]` or `[-]` on the name bar of the first pane on screen, in place of
+   the windows' own, when a click on it changes the screen; each zone has
+   one, and a layout keeps it (`view X Y N H`). The windows panel still
+   shows each pane on its quads, and each window's own `[|]` or `[-]`.
+   Why: empty windows in view took the screen from the panes
+   (`src/console/mux_view_fill.c`).
 5. A pane is drawn whole, fitted to the cells it has in view, and never
    cropped. Its program is told the new size.
 6. **Sort, Spread and Quadrants** arrange each zone's panes within that
