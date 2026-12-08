@@ -54,10 +54,12 @@ connect_here() {
 # plain ssh session over the shared connection: no second password. The
 # machine is saved under its host name; another address with that name is
 # saved as lab-box-2, and the same address again is kept. A wrong password
-# saves nothing; the user given twice is refused. autokey adds the key.
+# saves nothing; the user given twice is refused. With autokey off no key
+# is added unless -k is given; by default the key is added.
 test_connect_password() {
   local out lab="$TEST_ROOT/lab"
   make_fake_ssh || return 1
+  "$BACKMUX_TEST_BIN" config set autokey off >/dev/null || return 1
   out=$(connect_here lab.example -p secret) || { echo "connect failed: $out" >&2; return 1; }
   echo "$out" | grep -q "Saved lab.example as remote machine lab-box." || { echo "not saved: $out" >&2; return 1; }
   echo "$out" | grep -q "lab-box accepts no key from here" || { echo "no plain-session note: $out" >&2; return 1; }
@@ -74,22 +76,26 @@ test_connect_password() {
   "$BACKMUX_TEST_BIN" remote ls | grep -q carol && { echo "a failed sign-in was saved" >&2; return 1; }
   out=$(connect_here alice@lab.example -u bob) && return 1
   echo "$out" | grep -q "the user is given twice" || { echo "$out" >&2; return 1; }
-  [ ! -e "$HOME/.ssh/id_ed25519" ] || { echo "a key was made without -k" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" config set autokey on || return 1
-  out=$(FAKE_SSH_NOKEY=1 connect_here lab.example -p secret) || return 1
-  echo "$out" | grep -q "Added this machine's key to lab-box's" || { echo "autokey added no key: $out" >&2; return 1; }
-  grep -q "backmux:" "$lab/home/.ssh/authorized_keys" || return 1
+  [ ! -e "$HOME/.ssh/id_ed25519" ] || { echo "a key was made with autokey off" >&2; return 1; }
+  # the machine takes no key, so each shell is a plain session and nothing waits
+  out=$(FAKE_SSH_NOKEY=1 connect_here lab.example -k -p secret) || return 1
+  echo "$out" | grep -q "Added this machine's key to lab-box's" || { echo "-k added no key: $out" >&2; return 1; }
   [ -e "$HOME/.ssh/id_ed25519" ] || { echo "no key was made" >&2; return 1; }
+  : >"$lab/home/.ssh/authorized_keys" || return 1
+  "$BACKMUX_TEST_BIN" config unset autokey >/dev/null || return 1
+  out=$(FAKE_SSH_NOKEY=1 connect_here lab.example -p secret) || return 1
+  echo "$out" | grep -q "Added this machine's key to lab-box's" || { echo "no key by default: $out" >&2; return 1; }
+  grep -q "backmux:" "$lab/home/.ssh/authorized_keys" || return 1
 }
 
-# In a terminal with -k: the key is made and added, the key then signs in,
+# In a terminal, by default: the key is made and added, the key then signs in,
 # and the shell is a terminal process on the machine (--host lab-box) in
 # that terminal.
 test_connect_key_terminal() {
   local lab="$TEST_ROOT/lab" id
   make_fake_ssh || return 1
   "$BACKMUX_TEST_BIN" -dt --size 100 30 --name conn -- env PATH="$lab/bin:$PATH" FAKE_SSH_DIR="$lab" SHELL=/bin/sh \
-    "$BACKMUX_TEST_REAL_BIN" connect -u alice lab.example -k -p secret >/dev/null || return 1
+    "$BACKMUX_TEST_REAL_BIN" connect -u alice lab.example -p secret >/dev/null || return 1
   wait_screen conn "Saved alice@lab.example as remote machine lab-box." || return 1
   wait_screen conn "Added this machine's key to lab-box's" || return 1
   grep -q "backmux:" "$lab/home/.ssh/authorized_keys" || { echo "the key was not added" >&2; return 1; }
@@ -114,7 +120,7 @@ test_connect_in_workspace() {
   make_fake_ssh || return 1
   start_shell_workspace || return 1
   "$BACKMUX_TEST_BIN" send term --text "export PATH='$lab/bin':\$PATH FAKE_SSH_DIR='$lab' SHELL=/bin/sh" -k Enter || return 1
-  type_backmux "connect lab.example -k -p secret" || return 1
+  type_backmux "connect lab.example -p secret" || return 1
   n=$(other_pane) || return 1
   id=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' "$n") || return 1
   grep -q '"host": "lab-box"' "$(record_path "$id")" || { echo "$n does not run on lab-box" >&2; return 1; }
@@ -126,7 +132,7 @@ test_connect_in_workspace() {
 }
 
 register_connect_tests() {
-  run_test "connect: a password signs in once, the machine is saved by its host name (-2 for a second address), autokey adds the key" test_connect_password
-  run_test "connect: with -k the key is added and the shell runs on the machine, in that terminal" test_connect_key_terminal
+  run_test "connect: a password signs in once, the machine is saved by its host name (-2 for a second address); the key is added unless autokey is off, and -k adds it then" test_connect_password
+  run_test "connect: by default the key is added and the shell runs on the machine, in that terminal" test_connect_key_terminal
   run_test "connect: typed in a workspace, it signs in there and the machine's shell opens in a new pane" test_connect_in_workspace
 }

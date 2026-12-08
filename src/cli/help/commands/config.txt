@@ -36,9 +36,9 @@ Read or change user defaults in ~/.config/backmux/config.
     off). Turn it off over a slow link; Slide on the bar toggles it too.
 
   autokey on|off
-    Automatic SSH public key setup: on, backmux connect adds this
-    machine's public key to the machine it signs in to, as -k does (off
-    unless set on). backmux help connect.
+    Automatic SSH public key setup: whether backmux connect adds this
+    machine's public key to the machine it signs in to (on unless set
+    off; -k adds it even then). backmux help connect.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

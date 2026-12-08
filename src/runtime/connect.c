@@ -10,9 +10,9 @@
  * ssh, save it as a remote machine under the host name it reports, and
  * open its login shell (backmux NAME opens it again).
  *
- * One ssh connection signs in, reads the host name, and with -k or the
- * autokey setting adds this machine's public key to the machine's
- * ~/.ssh/authorized_keys. ssh asks for the password on the terminal, or
+ * One ssh connection signs in, reads the host name, and adds this
+ * machine's public key to the machine's ~/.ssh/authorized_keys (unless the
+ * autokey setting is off; -k adds it even then). ssh asks for the password on the terminal, or
  * with -p asks this program (SSH_ASKPASS: src/main.c answers). That
  * connection stays open for a minute as a shared one (ControlPersist), so
  * nothing asks for the password again meanwhile. The password is in a file
@@ -235,7 +235,7 @@ int backmux_cmd_connect_action(const struct backmux_invocation *inv, int argc, c
     }
     snprintf(target, sizeof(target), "%s%s%s", user ? user : "", user ? "@" : "", host);
     char setting[16];
-    if (!key && backmux_settings_get(home, "autokey", setting, sizeof(setting)) == 0 && !strcmp(setting, "on")) key = true;
+    if (!key && !(backmux_settings_get(home, "autokey", setting, sizeof(setting)) == 0 && !strcmp(setting, "off"))) key = true;
 
     char line[17000] = "", pub[16384] = "", script[34000], control[BACKMUX_PATH_MAX], option[BACKMUX_PATH_MAX + 16];
     if (key && public_key(home, line, sizeof(line), pub, sizeof(pub)) != 0) {
