@@ -226,7 +226,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p) && mux_window_hv_matters(m, win) && !(notice && lx + 6 + need > lend)) {
         bool wide = m->wide[win];
         p->mark_col = lx + 1;
-        lx += mux_put(m, row, lx, lend - lx, wide ? " [-] " : " [|] ", &ST_NB_LETTER);
+        lx += mux_put(m, row, lx, lend - lx, wide ? " [-] " : " [|] ", &ST_NB_STAT); /* on the line, not boxed as the label is */
         lx++; /* a piece of the line between: the control is not part of the label */
     }
     if (lx + 4 < lend && !(give_way && lx + need > lend)) {
