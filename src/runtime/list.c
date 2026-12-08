@@ -69,7 +69,8 @@ static void format_status(enum run_state st, const struct backmux_run_record *r,
         if (r->has_exit_code) snprintf(out, n, "Exited (%d) %s ago", r->exit_code, human);
         else if (r->has_term_signal) snprintf(out, n, "Exited (%d) %s ago", 128 + r->term_signal, human);
         else if (!backmux_call_records_exit(r)) snprintf(out, n, "Exited %s ago", human); /* plain -d: by design */
-        else snprintf(out, n, "Exited (?) %s ago", human);
+        else if (r->has_ended_at) snprintf(out, n, "Exited (?) %s ago", human);
+        else snprintf(out, n, "Exited (?)"); /* no end recorded: the start would give a false age */
         break;
     case STATE_FAILED: snprintf(out, n, "Failed %s ago", human); break;
     /* Lost is Backmux-specific: the boot id no longer matches (a restart
