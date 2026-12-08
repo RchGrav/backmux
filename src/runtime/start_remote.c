@@ -130,7 +130,9 @@ int backmux_start_remote(const struct backmux_invocation *inv, const struct back
                          const struct backmux_start_options *opts) {
     const char *home = getenv("HOME");
     struct backmux_remote machine;
+    char now[ALIAS_MAX_LEN + 1]; /* a name from before backmux remote rename */
     int found = home ? backmux_remote_find(home, opts->host, &machine) : -1;
+    if (found == 1 && backmux_link_renamed(store, opts->host, now, sizeof(now))) found = backmux_remote_find(home, now, &machine);
     if (found != 0)
         return refuse(found > 0 ? "no remote machine is named %s (backmux remote ls lists them)" : "cannot read the remote machines (%s)",
                       found > 0 ? opts->host : strerror(errno));
@@ -152,7 +154,9 @@ int backmux_start_remote(const struct backmux_invocation *inv, const struct back
      * whether backmux is installed there or not, so a launch works the same
      * either way: an installed backmux matters only to a link. */
     bool shim = sys.os[0] && sys.arch[0] && remote_build_for(sys.os, sys.arch) >= 0;
-    int rc = shim ? start_shim(inv, store, opts) : start_plain(inv, store, opts, transport, tn);
+    struct backmux_start_options named = *opts; /* the record names the machine as it is named now */
+    named.host = machine.name;
+    int rc = shim ? start_shim(inv, store, &named) : start_plain(inv, store, &named, transport, tn);
     backmux_free_argv_alloc(transport, tn);
     return rc;
 }

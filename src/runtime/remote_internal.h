@@ -186,6 +186,16 @@ void linked_files_forget(const struct backmux_store *store, const char *name);
 #define LINKED_NAME_KEY "linked-name."
 #define LINKED_RENAMED "renamed\n"
 int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
+/* backmux remote rename OLD NEW for a machine added here (remote_rename.c).
+ * claim: a machine now has this name, so it no longer names the machine it
+ * was renamed from (<store>/links/NAME.renamed goes). */
+void remote_claim_name(const struct backmux_store *store, const char *name);
+int remote_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
+/* The link to machine name runs in the background as backmux remote _link
+ * NAME, in a session of its own: start starts it; stop ends it and waits up
+ * to 3 s for it to go (remote_cmd.c). */
+void remote_link_start(const char *name);
+void remote_link_stop(const struct backmux_store *store, const char *name);
 /* backmux remote serve --console ID --from HOST --gen GEN [--resume]: that
  * process's console on standard input and output (linked_hold). ARGS
  * start at ID. */

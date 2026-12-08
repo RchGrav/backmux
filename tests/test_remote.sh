@@ -295,6 +295,40 @@ test_remote_installed_no_shim() {
   "$BACKMUX_TEST_BIN" end p32 >/dev/null 2>&1 || true
 }
 
+# backmux remote rename on a machine added here: its color and the records of
+# its processes move to the new name; a process running there keeps running
+# and restarts there; the old name still starts a process there, recorded
+# under the new name; a name another machine has is refused.
+test_remote_rename() {
+  local out
+  "$BACKMUX_TEST_BIN" remote add box -- sh -c >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" remote add other -- sh -c >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" remote color box teal >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host box --name onbox -- sh -c 'echo "RUN $$"; exec cat' >/dev/null || return 1
+  wait_screen onbox RUN || return 1
+  if "$BACKMUX_TEST_BIN" remote rename box other 2>"$TEST_ROOT/err"; then echo "a name another machine has was taken" >&2; return 1; fi
+  grep -q 'the name other is taken by another machine' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" remote rename box crate)" = "Renamed box to crate." ] || return 1
+  out=$("$BACKMUX_TEST_BIN" remote ls)
+  { grep -q '^crate ' <<<"$out" && ! grep -q '^box ' <<<"$out"; } || { echo "ls: $out" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" remote color crate)" = teal ] || { echo "the color did not move" >&2; return 1; }
+  [ "$(record_field onbox host)" = crate ] || { echo "the record names $(record_field onbox host)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send onbox --text 'STILL-THERE' -k Enter || return 1
+  wait_screen onbox STILL-THERE || return 1
+  "$BACKMUX_TEST_BIN" restart onbox >/dev/null || return 1
+  for _ in $(seq 1 100); do [ "$("$BACKMUX_TEST_BIN" logs onbox | grep -c '^RUN')" = 2 ] && break; sleep 0.1; done
+  [ "$("$BACKMUX_TEST_BIN" logs onbox | grep -c '^RUN')" = 2 ] || { echo "restart did not run it again" >&2; "$BACKMUX_TEST_BIN" logs onbox >&2; return 1; }
+  "$BACKMUX_TEST_BIN" -dt --host box --name viaold -- sh -c 'echo VIA-OLD; exec cat' >/dev/null || return 1
+  wait_screen viaold VIA-OLD || return 1
+  [ "$(record_field viaold host)" = crate ] || { echo "a launch by the old name names $(record_field viaold host)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end onbox >/dev/null && "$BACKMUX_TEST_BIN" end viaold >/dev/null || return 1
+  wait_status onbox 'Exited' && wait_status viaold 'Exited' || return 1
+  [ "$(record_field onbox host)" = crate ] || { echo "the exit stamp wrote back $(record_field onbox host)" >&2; return 1; }
+  # renamed back: the name is the machine's again, not a pointer to crate
+  [ "$("$BACKMUX_TEST_BIN" remote rename crate box)" = "Renamed crate to box." ] || return 1
+  [ "$(record_field onbox host)" = box ] || return 1
+}
+
 # A machine whose system is not one backmux has a shim for: the process is a
 # plain ssh session, a terminal here running the machine's command.
 test_remote_plain_ssh() {
@@ -341,4 +375,5 @@ register_remote_tests() {
   run_test "restart ends the remote process and starts it again, also after the relay here was lost" test_remote_restart
   run_test "a machine of a system with no shim gets a plain ssh session; one that cannot be reached starts nothing" test_remote_plain_ssh
   run_test "a machine with backmux installed but no shim for its system gets a plain ssh session, as without backmux" test_remote_installed_no_shim
+  run_test "remote rename on a machine added here moves its color and processes; one running there keeps running and restarts; the old name still reaches it" test_remote_rename
 }

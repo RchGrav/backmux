@@ -152,7 +152,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
     if (!g->count || g->adding || g->renaming) {
         if (g->tab == TAB_LAYOUTS && !g->count) KEY("n", "New layout");
-        if (g->adding || g->renaming) KEY("Enter", g->renaming ? "Rename" : "Add");
+        if (g->adding || g->renaming) KEY("Enter", g->new_command ? "Save" : g->renaming ? "Rename" : "Add");
         else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
     } else if (g->zoning) {
         KEY("1-9", "Zone"), KEY("0", "No autoload");
@@ -169,8 +169,8 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (!command[0]) { /* a machine that links this one */
             KEY("Enter", "Processes"), KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine");
         } else {
-            KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("o", "Color");
-            KEY("n", "New machine"), KEY("d", "Remove");
+            KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("e", "Command");
+            KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine"), KEY("d", "Remove");
         }
     } else {
         const struct backmux_session_item *item = &g->items[g->selected];
@@ -248,7 +248,7 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
 static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int width) {
     struct mux_manager *g = m->manager;
     const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : g->adding ? "Name and command"
-                        : g->renaming ? "New name" : NULL;
+                        : g->new_command ? "Command" : g->renaming ? "New name" : NULL;
     if (label) {
         int used = mux_put(m, y, x, width, label, &ST_HEAD) + 1;
         mux_field_draw(m, want, y, x + used, width - used, g->filtering ? g->filter : g->input,

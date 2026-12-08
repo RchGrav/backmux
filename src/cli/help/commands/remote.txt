@@ -37,15 +37,15 @@ new machine with ssh and saves it under its host name.
                  teal, red, green, pink, or brown. A machine that links
                  this one can have one too.
   rename <name> <new-name>
-                 rename a machine that links this one. Its link connects
-                 again under the new name; the old name still reaches it.
-                 To rename a machine added here, remove it and add it
-                 again.
+                 rename a machine. Its processes, color and link move to
+                 the new name, and the old name still reaches it. A link
+                 connects again under the new name; processes running
+                 there keep running.
 
-The Record Manager's Remotes tab does the same: n adds a machine, l links
-or unlinks it, c checks it, o sets its next color, d removes it, r renames
-a machine that links this one, and Enter lists its processes. Its State
-column shows Remote, Linked, or Sign-in.
+The Record Manager's Remotes tab does the same: n adds a machine, e
+changes its command, l links or unlinks it, c checks it, o sets its next
+color, r renames it, d removes it, and Enter lists its processes. Its
+State column shows Remote, Linked, or Sign-in.
 
 SIGNING IN
 A link, a process under the shim, and remote check connect without a

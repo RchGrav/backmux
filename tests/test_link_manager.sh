@@ -33,17 +33,34 @@ link_remotes_steps() {
   "$BACKMUX_TEST_BIN" send lrws n --text 'box ssh box.example' -k Enter || return 1
   wait_screen lrws 'Added box.' || return 1
   out_has '^box  ' "$BACKMUX_TEST_BIN" remote ls || return 1
+  # e changes its command; r renames it
+  "$BACKMUX_TEST_BIN" send lrws e || return 1
+  wait_screen lrws 'Command ssh box.example' || return 1
+  "$BACKMUX_TEST_BIN" send lrws -k C-u --text 'ssh crate.example' -k Enter || return 1
+  wait_screen lrws 'Changed the command for box.' || return 1
+  out_has '^box .*ssh crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
+  "$BACKMUX_TEST_BIN" send lrws r -k C-u --text crate -k Enter || return 1
+  wait_screen lrws 'Renamed box to crate.' || return 1
+  out_has '^crate .*ssh crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
   "$BACKMUX_TEST_BIN" send lrws d || return 1
-  wait_screen lrws 'Press d again to remove box' || return 1
+  wait_screen lrws 'Press d again to remove crate' || return 1
   "$BACKMUX_TEST_BIN" send lrws d || return 1
-  wait_screen lrws 'Removed box.' || return 1
-  if "$BACKMUX_TEST_BIN" remote ls | grep -q '^box '; then echo "box was not removed" >&2; return 1; fi
+  wait_screen lrws 'Removed crate.' || return 1
+  if "$BACKMUX_TEST_BIN" remote ls | grep -q '^crate '; then echo "crate was not removed" >&2; return 1; fi
   # Enter lists the machine's processes
   link_there -dt --name farsh -- sh -c 'exec cat' >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" " farsh " || return 1
   "$BACKMUX_TEST_BIN" send lrws -k Enter || return 1
   wait_screen lrws 'farsh@there' || return 1
   "$BACKMUX_TEST_BIN" peek lrws | grep -q '@there' || return 1
+  # a linked machine added here, renamed: the link connects again under the new name
+  [ "$("$BACKMUX_TEST_BIN" remote rename there yonder)" = "Renamed there to yonder." ] || return 1
+  link_wait_file "$(link_store_here)/yonder.list" " farsh " || return 1
+  out_has '^yonder .*, linked' "$BACKMUX_TEST_BIN" remote ls || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrws -k Escape || return 1 # the filter @there
+  wait_screen lrws 'farsh@yonder' || return 1
+  [ "$("$BACKMUX_TEST_BIN" remote rename yonder there)" = "Renamed yonder to there." ] || return 1
+  link_wait_file "$(link_store_here)/there.list" " farsh " || return 1
 }
 
 test_link_remotes() {
@@ -51,6 +68,7 @@ test_link_remotes() {
   local rc=0
   link_remotes_steps || rc=$?
   "$BACKMUX_TEST_BIN" kill lrws >/dev/null 2>&1 || true
+  "$BACKMUX_TEST_BIN" remote unlink yonder >/dev/null 2>&1 || true
   link_cleanup
   return $rc
 }
@@ -233,7 +251,7 @@ link_rename_steps() {
   link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { link_there peek tws >&2; return 1; }
   # renamed with the command
   if link_there remote rename there near 2>"$TEST_ROOT/err"; then echo "a machine that does not link there was renamed" >&2; return 1; fi
-  grep -q 'no machine named there links this one' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  grep -q 'no remote machine is named there, and no machine of that name links this one' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   [ "$(link_there remote rename "$host" near)" = "Renamed $host to near." ] || return 1
   link_wait_file "$(link_store_there)/near.list" "p $nid tty 0 nearsh " || return 1
   [ ! -e "$(link_store_there)/$host.list" ] || { echo "the list is still kept under the old name" >&2; return 1; }
@@ -265,5 +283,5 @@ register_link_manager_tests() {
   run_test "linked machines: a machine that links this one is renamed with remote rename and in the Remotes tab: its link connects again under the new name, the old name still reaches it, and its pane keeps its stream" test_link_rename
   run_test "linked machines: another machine's recordings are read through remote serve --files: the scrollback and playback of its pane, p in the Record Manager, and back over the link; the bytes that never change are copied here" test_link_recordings
   run_test "linked machines: the Record Manager lists the other machine's layouts; a load takes its running terminals and starts nothing; saved here, the panes are this machine's" test_link_layouts
-  run_test "linked machines: the Remotes tab links a machine, sets its color, adds and removes a machine, and lists a machine's processes; remote check and color" test_link_remotes
+  run_test "linked machines: the Remotes tab links a machine, sets its color, adds a machine, changes its command, renames and removes it, and lists a machine's processes; remote check and color; a linked machine renamed links again under the new name" test_link_remotes
 }

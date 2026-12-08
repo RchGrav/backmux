@@ -183,7 +183,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     }
     if (len == 1 && key[0] == 27) {
         if (manager->naming || manager->zoning || manager->adding || manager->removing || manager->renaming)
-            manager->naming = manager->zoning = manager->adding = manager->removing = manager->renaming = false,
+            manager->naming = manager->zoning = manager->adding = manager->removing = manager->renaming = manager->new_command = false,
             manager->status[0] = '\0';
         else if (manager->filter[0]) {
             manager->filter[0] = '\0';

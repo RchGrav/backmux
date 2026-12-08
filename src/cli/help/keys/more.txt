@@ -75,11 +75,12 @@ THE RECORD MANAGER (Ctrl-Space r)
   On the Remotes tab (backmux help remote):
   Enter           List the machine's processes on Running
   n               Add a machine: its name, then its command, then Enter
+  e               Change the command that reaches it
   l  c            Link or unlink it; check what it runs
   o               Next color: blue, orange, purple, teal, red, green,
                   pink, brown
   d               Remove it from the list; press d twice
-  r               Rename a machine that links this one
+  r               Rename it
 
 CHAT (Ctrl-Space c)
   Tab             Pick the recipient; type to filter

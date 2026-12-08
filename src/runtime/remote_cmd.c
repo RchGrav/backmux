@@ -41,9 +41,7 @@ static void link_status(const struct backmux_store *store, const char *name, cha
     free(text);
 }
 
-/* The link runs on in the background as backmux remote _link NAME, in a
- * session of its own. */
-static void start_link(const char *name) {
+void remote_link_start(const char *name) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) return;
     pid_t pid = fork();
@@ -92,7 +90,7 @@ static int link_machine(const struct backmux_store *store, const char *home, con
         fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
         return 1;
     }
-    start_link(name);
+    remote_link_start(name);
     char status[400] = "";
     for (int waited = 0; waited < LINK_WAIT_MS; waited += 100) {
         link_status(store, name, status, sizeof(status));
@@ -105,6 +103,20 @@ static int link_machine(const struct backmux_store *store, const char *home, con
     return 0;
 }
 
+void remote_link_stop(const struct backmux_store *store, const char *name) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (linked_path(store, name, ".lock", path, sizeof(path)) != 0 || backmux_read_owned_file_no_symlink(path, &text) != 0) return;
+    int pid = atoi(text);
+    free(text);
+    if (pid > 1) (void)kill(pid, SIGTERM);
+    int lock = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    for (int waited = 0; lock >= 0 && waited < 3000 && flock(lock, LOCK_EX | LOCK_NB) != 0; waited += 50) {
+        struct timespec sl = {0, 50 * 1000000L};
+        nanosleep(&sl, NULL);
+    }
+    if (lock >= 0) close(lock);
+}
+
 static int unlink_machine(const struct backmux_store *store, const char *home, const char *name) {
     struct backmux_remote m;
     if (backmux_remote_find(home, name, &m) != 0 || !m.linked) {
@@ -115,18 +127,7 @@ static int unlink_machine(const struct backmux_store *store, const char *home, c
         fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
         return 1;
     }
-    char path[BACKMUX_PATH_MAX], *text = NULL;
-    if (linked_path(store, name, ".lock", path, sizeof(path)) == 0 && backmux_read_owned_file_no_symlink(path, &text) == 0) {
-        int pid = atoi(text);
-        free(text);
-        if (pid > 1) (void)kill(pid, SIGTERM);
-        int lock = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-        for (int waited = 0; lock >= 0 && waited < 3000 && flock(lock, LOCK_EX | LOCK_NB) != 0; waited += 50) {
-            struct timespec sl = {0, 50 * 1000000L};
-            nanosleep(&sl, NULL);
-        }
-        if (lock >= 0) close(lock);
-    }
+    remote_link_stop(store, name);
     printf("Unlinked %s.\n", name);
     return 0;
 }
@@ -254,7 +255,11 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 2 && !strcmp(argv[0], "check")) return check_machine(home, argv[1]);
     if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color")) return color_machine(store, home, argv[1], argc == 3 ? argv[2] : NULL);
     if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
-    if (argc == 3 && !strcmp(argv[0], "rename")) return linked_rename(store, home, argv[1], argv[2]);
+    if (argc == 3 && !strcmp(argv[0], "rename")) {
+        struct backmux_remote m;
+        return backmux_remote_find(home, argv[1], &m) == 0 ? remote_rename(store, home, argv[1], argv[2])
+                                                           : linked_rename(store, home, argv[1], argv[2]);
+    }
     if (argc == 2 && !strcmp(argv[0], "_link")) return linked_run(store, home, argv[1]);
     if (argc == 4 && !strcmp(argv[0], "_console")) return linked_console_exec(store, home, argv[1], argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[0], "_files")) return linked_files_exec(store, home, argv[1], argv[2]);
@@ -290,6 +295,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
             return err == EINVAL ? BACKMUX_EXIT_USAGE : 1;
         }
         remote_forget(home, argv[1]);
+        remote_claim_name(store, argv[1]);
         printf("Saved remote machine %s. Start a terminal there with: backmux -dt --host %s\n", argv[1], argv[1]);
         return 0;
     }
