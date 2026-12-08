@@ -69,8 +69,6 @@ such a pane is this machine's own pane of that name, and the file keeps a
 from line that names the process it came from. A load of that layout takes
 nothing from the other machine.
 
-A layout file from an older backmux is refused: save the zone again.
-
 To save the zone in view and load it into zone 1 when backmux shell starts,
 run backmux layout save work and then backmux layout autoload work 1.
 See backmux help panes.

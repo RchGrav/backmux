@@ -100,7 +100,7 @@ test_layouts_one_zone_by_name() {
   grep -q "^pane 2B fresh1 $fresh\$" "$f" && ! grep -q '^record ' "$f" && grep -q '"saved": true' "$(record_path "$fresh")" || { echo "s did not save the zone over work" >&2; cat "$f" >&2; return 1; }
   printf '# Backmux layout 4\nview 0 0\n' >"$HOME/.config/backmux/layouts/old" || return 1
   out=$("$BACKMUX_TEST_BIN" layout load old 2>&1) && return 1
-  [[ "$out" == *'saved by an older backmux'* ]] || { echo "$out" >&2; return 1; }
+  [[ "$out" == *'old is not a layout file'* ]] || { echo "$out" >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout rm work 2>/dev/null && [ ! -e "$f" ] || return 1
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }

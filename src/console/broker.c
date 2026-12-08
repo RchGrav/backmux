@@ -1045,8 +1045,7 @@ static void own_like_log(const struct broker *b, int fd) {
 
 /* <id>.msgs beside <id>.log: one line per delivered message, "ID UNIXTIME
  * FROMCALL SENDER HEXTEXT" - the process's message history (backmux msg
- * --received). FROMCALL is 1 when the sender is a process; the field is where an
- * older backmux put its verified flag, so logs from before read the same. */
+ * --received). FROMCALL is 1 when the sender is a process. */
 static void record_received(const struct broker *b, const char *id, bool from_call, const char *label,
                             const char *text, size_t len) {
     size_t ll = b->log_path ? strlen(b->log_path) : 0;

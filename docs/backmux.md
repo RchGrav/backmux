@@ -469,8 +469,7 @@ into the layout with its whole record, its launch recipe and ID, and
 layout, its pane and its record, and name those layouts on stderr; purge
 removes no pane from a layout. Ctrl-Space S or `backmux layout save <name>` writes a layout to
 `~/.config/backmux/layouts/<name>`. Ctrl-Space s saves the zone over the
-layout it holds. Saving a view makes its pane positions the base layout. A
-layout file from an older backmux is refused: save the zone again.
+layout it holds. Saving a view makes its pane positions the base layout.
 
 A load replaces the zone in view and changes no other zone. It finds each
 pane's process by its ID, else by its name, and never starts a second
