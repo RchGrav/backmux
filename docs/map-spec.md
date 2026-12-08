@@ -326,8 +326,8 @@ a pane from one panel into the other.
 **The windows panel** draws the zone's 9 windows, each with its 4 quads,
 and a line wherever two panes or two windows meet. The view is drawn in
 heavy lines, as one closed box; while zoomed, the box goes around the
-zoomed pane's quads instead. A quad no pane takes is gray; a pane's
-quads are white on black, and the active pane's green. Text is centered.
+zoomed pane's quads instead. The panel is gray, and the active pane's
+quads green. Text is centered.
 A pane with 3 rows or more shows what it runs on its top line, then an
 empty line, then its name; an agent harness's top line is a strip in its
 selected style (docs/backmux.md, "Name bars and prompts"). A pane with
