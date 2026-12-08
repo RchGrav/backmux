@@ -145,6 +145,7 @@ void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *s
 void mux_manager_add_remotes(struct mux *m, struct backmux_session_item **items, int **kinds, size_t *count);
 bool mux_manager_on_remote(const struct mux *m);
 void mux_manager_remote_command(const char *name, char *out, size_t n);
-const char *mux_manager_remote_state(const char *name);
+/* Remote, Linked, or Sign-in (linked, and the machine refused to sign in). */
+const char *mux_manager_remote_state(const struct mux *m, const char *name);
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size);
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len);

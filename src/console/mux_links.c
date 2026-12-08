@@ -231,6 +231,16 @@ void mux_links_said(const struct mux *m, const char *machine, char *out, size_t 
     free(text);
 }
 
+bool mux_links_needs_signin(const struct mux *m, const char *machine) {
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], *text = NULL;
+    if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_checked_snprintf(path, sizeof(path), "%s/%s.status", dir, machine) != 0 ||
+        backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return false;
+    bool refused = !strncmp(text, "needs sign-in", 13);
+    free(text);
+    return refused;
+}
+
 struct comp_style mux_links_style(const char *machine) {
     static struct backmux_remote known[BACKMUX_REMOTE_MAX];
     static struct {

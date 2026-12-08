@@ -71,9 +71,10 @@ void mux_manager_remote_command(const char *name, char *out, size_t n) {
     snprintf(out, n, "%s", entry_of(name, &r) ? r.command : "");
 }
 
-const char *mux_manager_remote_state(const char *name) {
+const char *mux_manager_remote_state(const struct mux *m, const char *name) {
     struct backmux_remote r;
-    return !entry_of(name, &r) || r.linked ? "Linked" : "Remote"; /* a machine that links this one is linked too */
+    if (entry_of(name, &r) && !r.linked) return "Remote";
+    return mux_links_needs_signin(m, name) ? "Sign-in" : "Linked"; /* a machine that links this one is linked too */
 }
 
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size) {

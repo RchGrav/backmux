@@ -30,16 +30,19 @@ int transport_start(struct transport *t, char **command, const char *script, boo
         close(in[0]), close(in[1]), close(out[0]), close(out[1]);
         return -1;
     }
-    int n = 0;
+    int n = 0, at = 0;
     while (command[n]) n++;
-    char **argv = calloc((size_t)n + 2, sizeof(*argv));
+    char **argv = calloc((size_t)n + 4, sizeof(*argv));
     pid_t pid = argv ? fork() : -1;
     if (pid == 0) {
         if (own_session) (void)setsid();
         dup2(in[0], 0), dup2(out[1], 1), dup2(err[1], 2);
         for (int fd = 3; fd < 1024; fd++) close(fd);
-        for (int i = 0; i < n; i++) argv[i] = command[i];
-        argv[n] = (char *)script;
+        for (int i = 0; i < n; i++) {
+            argv[at++] = command[i];
+            if (!i && own_session && remote_is_ssh(command[0])) argv[at++] = "-o", argv[at++] = "BatchMode=yes";
+        }
+        argv[at] = (char *)script;
         execvp(argv[0], argv);
         dprintf(2, "cannot run %s: %s\n", argv[0], strerror(errno));
         _exit(127);
@@ -150,7 +153,9 @@ int transport_upload(char **command, const char *os, const char *arch, char *why
     transport_stop(&t);
     if (rc == 0 && strstr(out, "BACKMUX-COPIED")) return 0;
     err[strcspn(err, "\n")] = '\0';
-    snprintf(why, wn, "could not copy the shim to the machine%s%s", err[0] ? ": " : "", err);
+    const char *reason = remote_signin_reason(err);
+    if (reason) snprintf(why, wn, "could not copy the shim to the machine, which needs sign-in: %s (ssh said: %s)", reason, err);
+    else snprintf(why, wn, "could not copy the shim to the machine%s%s", err[0] ? ": " : "", err);
     return -1;
 }
 

@@ -365,8 +365,8 @@ static void exchange(const struct side *s) {
                 why[r] = '\0';
                 why[strcspn(why, "\r\n")] = '\0';
                 if (why[0] && s->ever) {
-                    char text[340];
-                    snprintf(text, sizeof(text), "unreachable: %s", why);
+                    char text[400];
+                    remote_failure_status(why, text, sizeof(text));
                     set_status(s->store, s->keep_as, text);
                 }
             } else if (r == 0) {
@@ -418,6 +418,9 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
             transport_start(&t, words, script, true) == 0) {
             struct side s = {store, home, name, name, t.out, t.in, t.err, -1, still_linked, &ctx, &ever};
             exchange(&s);
+            char said[300], text[400];
+            if (!ever && remote_last_error(t.err, said, sizeof(said))) /* ssh's reason, when it ended first */
+                remote_failure_status(said, text, sizeof(text)), set_status(store, name, text);
             if (!still_linked(&ctx)) (void)write_wait(t.in, "unlinked\n", 9); /* the other side stops holding */
             transport_stop(&t);
         }
