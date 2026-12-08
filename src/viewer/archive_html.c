@@ -6,6 +6,13 @@
 #include "backmux/recording.h"
 #include "th_rec.h"
 
+/* A percentage from libth, as the line the Record Manager's bar reads
+ * (mux_export.c): three digits and a newline. */
+static void report(void *sink, unsigned percent) {
+    fprintf(sink, "%03u\n", percent);
+    fflush(sink);
+}
+
 int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, uint64_t end, FILE *out, FILE *sink) {
     if (!r->moves.play) {
         errno = ENOENT; /* the recording holds no screens */
@@ -24,16 +31,16 @@ int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, u
         fputs("000\n", sink);
         fflush(sink);
     }
-    /* Each four-minute chunk is compressed already, once, when it closed:
-     * the export copies the chunks, so it has no long step to report. */
+    /* The chunks are copied as they were compressed; reading the lines of
+     * text and compressing them is the long part, and libth reports it. */
     if (fflush(out) != 0 ||
-        th_play_export_html_fd(r->moves.play, r->reader, fileno(out), "Backmux recording", theme, start, end, -1) !=
-            TH_OK) {
+        th_play_export_html_fd(r->moves.play, r->reader, fileno(out), "Backmux recording", theme, start, end, -1,
+                               sink ? report : NULL, sink) != TH_OK) {
         errno = EIO;
         return -1;
     }
     if (sink) {
-        fputs("050\n100\n", sink);
+        fputs("100\n", sink);
         fflush(sink);
     }
     return 0;
