@@ -6,7 +6,7 @@
  * Spread or Quadrants on, as that view arranges it: its 3 by 3 windows,
  * each 2 by 2 quads of 2 rows by 7 columns, with a line wherever two panes
  * or two windows meet, and the view in heavy lines (while zoomed, the
- * zoomed pane), with a slider for the view's size on the title bar. A
+ * zoomed pane), with the zoom level's slider on the title bar. A
  * window whose H or V
  * decides how it is divided has its [|] or [-] on its top border (a click
  * changes it). A click on a pane shows its window and makes it the active
@@ -138,33 +138,18 @@ static void view_box(const struct mux *m, int zx, int zy, int *x, int *y, int *w
     if (x1 >= 0) *x = x0, *y = y0, *w = x1 - x0 + 1, *h = y1 - y0 + 1;
 }
 
-/* The slider on the title bar: the view's size, from 2 by 2 quads to the
- * whole zone, 3 columns a step. The steps the terminal has no room for
- * are dotted. */
-#define SLIDER_LABEL 28 /* from the panel's left edge: "3x3", then the track */
-#define SLIDER_TRACK 32
+/* The slider on the title bar: the zoom level (mux_zoom_panel.c), right
+ * of the title. */
+#define SLIDER_AT 25 /* from the panel's left edge */
+_Static_assert(SLIDER_AT + ZOOM_SLIDER_W + 3 <= WIN_W, "the slider fits left of the close control");
 static void draw_slider(struct mux *m) {
     const struct float_win *f = &m->pn.f[PANEL_WINDOWS];
-    const struct comp_style *st = float_title_style(m->pn.keys == PANEL_WINDOWS);
-    int want = mux_view_wanted(m), fit = mux_view_fit(m), at = f->x + SLIDER_TRACK;
-    char label[16];
-    snprintf(label, sizeof(label), "%d\xc3\x97%d", mux_view_n(m), mux_view_n(m));
-    mux_put(m, f->y, f->x + SLIDER_LABEL, 3, label, st);
-    for (int i = 0; i <= 3 * (MUX_ZONE - 2); i++) comp_put(m->comp, f->y, at + i, 2 + (i + 1) / 3 > fit ? 0x254c : 0x2500, st);
-    comp_put(m->comp, f->y, at + 3 * (want - 2), 0x25cf, st);
+    mux_zoom_slider_draw(m, f->y, f->x + SLIDER_AT, float_title_style(m->pn.keys == PANEL_WINDOWS));
 }
 
-/* A press on the slider, and a drag from it: the view's size. True when
- * the pointer report was the slider's. */
 bool mux_windows_slider(struct mux *m, int b, int row, int col, bool release) {
     const struct float_win *f = &m->pn.f[PANEL_WINDOWS];
-    bool motion = (b & 32) != 0, press = (b & 96) == 0 && !release && (b & 3) == 0;
-    int at = f->x + SLIDER_TRACK;
-    if (press && row == f->y && col >= at - 1 && col <= at + 3 * (MUX_ZONE - 2) + 1) m->pn.slider = true;
-    else if (!m->pn.slider || (!motion && !release)) return false;
-    if (release) m->pn.slider = false;
-    else mux_view_size_set(m, 2 + (col - at + 1) / 3);
-    return true;
+    return mux_zoom_slider_mouse(m, b, row, col, release, f->y, f->x + SLIDER_AT);
 }
 
 void mux_windows_panel_draw(struct mux *m) {
@@ -255,10 +240,10 @@ static void show_window(struct mux *m, int w) {
 }
 
 /* 1-9 shows that window, as Ctrl-Space 1-9 does; 0 opens the zone panel;
- * + and - make the view larger or smaller, as the slider does. */
+ * + and - step the zoom level, as the slider does. */
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     if (n == 1 && (k[0] == '+' || k[0] == '-')) {
-        mux_view_size_set(m, mux_view_wanted(m) + (k[0] == '+' ? 1 : -1));
+        mux_zoom_set(m, mux_zoom_level(m) + (k[0] == '+' ? 1 : -1));
         return true;
     }
     if (n != 1 || k[0] < '0' || k[0] > '9') return false;

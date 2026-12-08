@@ -29,6 +29,12 @@ NEW TERMINALS, SPLITS AND ZONES
                     Alt-4 main-vertical (3), Alt-5 tiled (4)
   Ctrl-Space =      Even sizes for the columns and rows; again for the
                     sizes set by dragging dividers
+  Ctrl-Space z      Zoom: from 2 by 2 to the zoom level set last, and
+                    back. Until a slider sets it, the level is 1 by 1,
+                    the active pane alone
+  Ctrl-Space Z      Open or close the zoom panel: Left and Right set the
+                    zoom level, 1 by 1 to 6 by 6 quads; Esc closes it;
+                    drag its title bar to move it
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
@@ -131,7 +137,7 @@ MOUSE
                           to show it; drag a pane onto a quad, or a window
                           by its top border onto another window (with no
                           view on); its title bar's slider (or + and -)
-                          sets how many quads the screen shows
+                          sets the zoom level, as the zoom panel does
   Right-click a pane in   Its menu: Zoom, Info (the Record Manager), Edit,
   the windows panel       Save, Detach, Kill (SIGKILL at once)
   Click the right map     Open or close the zone panel: click a window

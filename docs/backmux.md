@@ -47,7 +47,7 @@ sending either byte to the program.
 | Select a zone | Ctrl-Space 0 | Open the zone panel, or draw it on top with the keyboard; 1–9 goes to that zone. An empty zone gets a new terminal. A click on a window shows it. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the windows panel move panes on the screen. |
-| Zoom pane | Ctrl-Space z | Toggle the active pane between the window layout and full-screen zoom; the bar's Zoom button is green. Zoom stays on until this key or Zoom on the bar turns it off: selecting another pane zooms that pane, and Sort, Spread, Quadrants, and moving a pane keep it on. A temporary zoom (a new terminal joining a window; Zoom is yellow) ends when another pane is selected or the view moves. Zoom turns off when one pane is left. |
+| Zoom | Ctrl-Space z, Ctrl-Space Z | Ctrl-Space z goes from the 2 by 2 view to the zoom level set last, and back. The zoom level is one setting: 1 by 1 is the active pane alone on the screen (its name bar shows ZOOM), and 3 by 3 to 6 by 6 is how many quads the screen shows. Until a slider sets it, the level is 1 by 1, so Ctrl-Space z zooms the active pane. Ctrl-Space Z opens or closes the zoom panel, a small floating window in the lower right: Left and Right set the level, Esc closes it, and a drag on its title bar moves it. The windows panel's slider sets the same level. Zoom on the bar is green at every level but 2 by 2. At 1 by 1, selecting another pane zooms that pane, and Sort, Spread, Quadrants, and moving a pane keep it on. A temporary zoom (a new terminal joining a window; Zoom is yellow) ends when another pane is selected or the view moves. Zoom at 1 by 1 turns off when one pane is left. |
 | Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
 | Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
@@ -318,7 +318,7 @@ diagonal, or three; never with Quadrants on. A window with no panes goes
 back to V.
 
 **The view.** The screen shows 2 by 2 quads, or up to the whole zone (6
-by 6) as chosen with the windows panel's slider, and moves one quad at a
+by 6) as chosen with the zoom level's slider, and moves one quad at a
 time, which is half a window, within one zone. A terminal too small for
 the size chosen shows the largest view whose quads are at least 20 columns
 by 6 rows. In a 2 by 2 view, a quad that belongs to an empty window goes
@@ -382,8 +382,8 @@ are divided. A click on a pane shows its window and makes the pane active;
 a click on an empty window shows that window. A pane dragged onto a quad
 moves there, and a window dragged by its top border trades places with
 another window. 1–9 shows a window, and 0 opens the zone panel. The
-slider on the title bar sets the view's size, from 2 by 2 quads to the
-whole zone (6 by 6); + and - step it. Sizes the terminal has no room for
+slider on the title bar sets the zoom level, from 1 by 1 (zoom) to the
+whole zone (6 by 6), as the zoom panel's does; + and - step it. Sizes the terminal has no room for
 are dotted. While zoomed, the heavy box goes around the zoomed pane. With Sort,
 Spread or Quadrants on, the windows panel shows the panes as the view
 arranges them. A drop on a quad is then refused, and the zone panel still

@@ -1,28 +1,24 @@
-/* console/mux_panels.c - the two map panels as floating windows
- * (mux_panel.h, docs/map-spec.md section 10): opening and closing them,
- * where they open, which one has the keyboard, which pointer reports are
- * theirs, and the order they and chat are drawn in.
+/* console/mux_panels.c - the panels as floating windows (mux_panel.h,
+ * docs/map-spec.md section 10): opening and closing them, where they open,
+ * which one has the keyboard, which pointer reports are theirs, and the
+ * order they and chat are drawn in.
  *
- * A panel stays open until its map on the bar is clicked again, its close
- * control is clicked, or Esc is pressed while it has the keyboard. A press
- * on a panel brings it up, over the other panel and chat, and gives it the
- * keyboard; a press on chat brings chat up. A panel with the keyboard takes
- * 1-9 and Esc; any other key goes back to the active pane, as a press on a
- * pane does. Why both stay open: the person can click through windows and
- * zones and watch the screen follow, or drag a pane from one panel into
- * the other. */
+ * A panel stays open until its map on the bar (or, for the zoom panel, the
+ * prefix then Z) is pressed again, its close control is clicked, or Esc is
+ * pressed while it has the keyboard. A press on a panel brings it up, over
+ * the other panels and chat, and gives it the keyboard; a press on chat
+ * brings chat up. A panel with the keyboard takes its keys and Esc; any
+ * other key goes back to the active pane, as a press on a pane does. Why
+ * they stay open: the person can click through windows and zones and watch
+ * the screen follow, or drag a pane from one panel into the other. */
 #include "mux.h"
 
 static int body_w(int which) {
-    return which == PANEL_WINDOWS ? WINDOWS_PANEL_W : ZONE_PANEL_W;
+    return which == PANEL_WINDOWS ? WINDOWS_PANEL_W : which == PANEL_ZONES ? ZONE_PANEL_W : ZOOM_PANEL_W;
 }
 
 static int body_h(int which) {
-    return which == PANEL_WINDOWS ? WINDOWS_PANEL_H : ZONE_PANEL_H;
-}
-
-static int other(int which) {
-    return which == PANEL_WINDOWS ? PANEL_ZONES : PANEL_WINDOWS;
+    return which == PANEL_WINDOWS ? WINDOWS_PANEL_H : which == PANEL_ZONES ? ZONE_PANEL_H : ZOOM_PANEL_H;
 }
 
 bool mux_panel_is_open(const struct mux *m, int which) {
@@ -38,11 +34,17 @@ int mux_panel_body_col(const struct mux *m, int which) {
 }
 
 /* Where a panel opens, unless the person moved it before: above the bar,
- * the windows panel's left edge under the left map on the bar, and the zone
- * panel right of the windows panel. The windows panel opens further left
- * when that leaves the zone panel no room beside it. */
+ * the windows panel's left edge under the left map on the bar, the zone
+ * panel right of the windows panel, and the zoom panel at the right edge.
+ * The windows panel opens further left when that leaves the zone panel no
+ * room beside it. */
 static void open_at(const struct mux *m, int which, int *x, int *y) {
     int wx = 1;
+    if (which == PANEL_ZOOM) {
+        *x = m->tcols > ZOOM_PANEL_W ? m->tcols - ZOOM_PANEL_W : 0;
+        *y = m->arows - (ZOOM_PANEL_H + 1);
+        return;
+    }
     for (int i = 0; i < m->nhits; i++)
         if (m->hits[i].act == BA_WINMAP) wx = m->hits[i].x0 - 1;
     if (wx > m->tcols - (WINDOWS_PANEL_W + 1 + ZONE_PANEL_W)) wx = m->tcols - (WINDOWS_PANEL_W + 1 + ZONE_PANEL_W);
@@ -80,8 +82,10 @@ void mux_panel_close(struct mux *m, int which) {
     if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
     if (m->pn.held == which) m->pn.held = PANEL_NONE;
     if (which == PANEL_WINDOWS) m->pn.drag.on = false;
-    else mux_magnifier_cancel(m);
-    m->pn.top = other(which);
+    else if (which == PANEL_ZONES) mux_magnifier_cancel(m);
+    if (m->pn.top == which) m->pn.top = PANEL_NONE;
+    for (int i = PANEL_WINDOWS; i < PANELS && m->pn.top == PANEL_NONE; i++)
+        if (m->pn.f[i].open) m->pn.top = i;
     m->dirty = true;
 }
 
@@ -113,7 +117,10 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
         return true;
     }
     m->dirty = true;
-    if (which == PANEL_WINDOWS ? mux_windows_panel_key(m, k, n) : mux_zone_panel_key(m, k, n)) return true;
+    bool taken = which == PANEL_WINDOWS ? mux_windows_panel_key(m, k, n)
+                 : which == PANEL_ZONES ? mux_zone_panel_key(m, k, n)
+                                        : mux_zoom_panel_key(m, k, n);
+    if (taken) return true;
     give_keys(m, PANEL_NONE); /* not a panel's key: the active pane's, and the keyboard with it */
     return false;
 }
@@ -122,8 +129,8 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
 
 /* The open panel drawn at a cell, the one on top first; PANEL_NONE if none. */
 static int panel_at(const struct mux *m, int row, int col) {
-    int order[3] = {m->pn.top, PANEL_WINDOWS, PANEL_ZONES};
-    for (int i = 0; i < 3; i++)
+    int order[PANELS] = {m->pn.top, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM};
+    for (int i = 0; i < PANELS; i++)
         if (order[i] != PANEL_NONE && float_part_at(&m->pn.f[order[i]], row, col) != FP_NONE) return order[i];
     return PANEL_NONE;
 }
@@ -173,14 +180,15 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     m->dirty = true;
     /* the magnifier takes its own presses, even where it lies over the title bar */
     bool mag = which == PANEL_ZONES && (m->pn.mag.on || m->pn.mag.held);
-    if (which == PANEL_WINDOWS && mux_windows_slider(m, b, row, col, release)) {
+    if ((which == PANEL_WINDOWS && mux_windows_slider(m, b, row, col, release)) ||
+        (which == PANEL_ZOOM && mux_zoom_panel_mouse(m, b, row, col, release))) {
         if (release && m->pn.held == which) m->pn.held = PANEL_NONE;
         return true;
     }
     enum float_event ev = mag ? FE_NONE : float_pointer(&m->pn.f[which], b, row, col, release, m->arows, m->tcols);
     if (ev == FE_CLOSED) mux_panel_close(m, which);
     else if (ev == FE_NONE && which == PANEL_WINDOWS) mux_windows_panel_mouse(m, b, row, col, release);
-    else if (ev == FE_NONE) mux_zone_panel_mouse(m, b, row, col, release);
+    else if (ev == FE_NONE && which == PANEL_ZONES) mux_zone_panel_mouse(m, b, row, col, release);
     if (release && m->pn.held == which) m->pn.held = PANEL_NONE;
     return true;
 }
@@ -197,18 +205,20 @@ static void draw_one(struct mux *m, int which) {
     float_fit(f, body_w(which), body_h(which) + 1, m->arows, m->tcols);
     char title[48];
     if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Windows panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
-    else snprintf(title, sizeof(title), "Zone panel");
+    else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Zone panel" : "Zoom");
     float_draw_title(f, m->comp, title, m->pn.keys == which);
     if (which == PANEL_WINDOWS) mux_windows_panel_draw(m);
-    else mux_zone_panel_draw(m);
+    else if (which == PANEL_ZONES) mux_zone_panel_draw(m);
+    else mux_zoom_panel_draw(m);
 }
 
-/* Both panels, the one on top last; the zone panel last while its
+/* Every panel, the one on top last; the zone panel last while its
  * magnifier is out, which reaches past its edges. */
 void mux_panels_draw(struct mux *m, struct comp_want *want) {
     if (m->fl != FL_NONE) return;
     int last = m->pn.mag.on ? PANEL_ZONES : m->pn.top == PANEL_NONE ? PANEL_ZONES : m->pn.top;
-    draw_one(m, other(last));
+    for (int i = PANEL_WINDOWS; i < PANELS; i++)
+        if (i != last) draw_one(m, i);
     draw_one(m, last);
     if (m->pn.keys != PANEL_NONE) want->cursor_visible = false;
 }

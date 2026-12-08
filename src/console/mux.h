@@ -169,6 +169,7 @@ struct mux {
     struct pane *mover, *displaced;
     bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
     bool zoom_temp;        /* that zoom is temporary: a new terminal landed in a quad; moving ends it */
+    int zoom_to;           /* the zoom level z goes to from 2 by 2 (mux_zoom_panel.c); 0 is 1, zoom */
     bool add_new;   /* opening tagged rows: after the first, each pane goes where a new terminal goes (mux_take.c) */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
