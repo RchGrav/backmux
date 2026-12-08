@@ -111,8 +111,8 @@ listed = set()
 for line in lines(pages / "keys" / "prefix.txt"):
     if line.startswith("  "):
         key = line.strip().split("  ")[0]
-        if key in ("Alt-arrows", "arrows", "PgUp", "Ctrl-Space", "]", "1-9"):
-            continue  # no prefix; two sequences, read before the keys; the prefix; the detach key; the default case
+        if key in ("Alt-arrows", "arrows", "Alt-1 to 5", "PgUp", "Ctrl-Space", "]", "1-9"):
+            continue  # no prefix; sequences, read before the keys (mux_input.c); the prefix; the detach key; the default case
         for k in key.split():
             listed.add("\r" if k == "Enter" else k)
 assert listed == handled, ("panel and prefix code differ", sorted(listed ^ handled))

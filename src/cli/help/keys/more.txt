@@ -22,6 +22,11 @@ NEW TERMINALS, SPLITS AND ZONES
   Ctrl-Space | - /  New terminal beside, above or below, or diagonal to
                     the active pane, in its window
   Ctrl-Space 0      Open the zone panel; 1-9 goes to a zone
+  Ctrl-Space Alt-1 to Alt-5
+                    tmux's layouts for the active pane's window, the
+                    active pane as main: Alt-1 even-horizontal and Alt-2
+                    even-vertical (2 panes), Alt-3 main-horizontal and
+                    Alt-4 main-vertical (3), Alt-5 tiled (4)
   Ctrl-Space =      Even sizes for the columns and rows; again for the
                     sizes set by dragging dividers
 
