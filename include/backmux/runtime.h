@@ -58,6 +58,21 @@ struct backmux_start_options {
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);
+/* A lone word that names a remote machine and no program on PATH: the
+ * machine's name (until the next call), else NULL; one that names a saved
+ * layout and no program (runtime/pane_open.c). */
+const char *backmux_lone_machine(const char *word);
+bool backmux_lone_layout(const char *word);
+/* Whether a terminal with panes shows the pane this runs in (BACKMUX_ID). */
+bool backmux_shown_in_terminal(const struct backmux_store *user_store);
+/* backmux NAME typed in a pane that a workspace shows: NAME opens in a new
+ * pane there (runtime/pane_open.c). argv: every word after backmux, ending
+ * in the cmd_argc command words; plain: no -- and no --host; named:
+ * --name given. -1 when it cannot (the caller runs NAME as before), else
+ * the exit status. */
+int backmux_open_as_pane(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                         const struct backmux_store *system_store, int argc, char **argv, int cmd_argc, char **cmd_argv,
+                         bool plain, bool named);
 int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struct backmux_store *user,
                             const struct backmux_store *system, int argc, char **argv, bool json);
 int backmux_create_process(const struct backmux_invocation *inv, const struct backmux_store *store,

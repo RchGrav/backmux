@@ -98,10 +98,7 @@ int backmux_cli_main(int argc, char **argv) {
         size_t nverbs = backmux_cli_verb_names(verbs, 64);
         const char *verb = NULL;
         int sr = backmux_shorten_word(argv[argi], argi == argc - 1, verbs, nverbs, &verb, short_name, sizeof(short_name));
-        if (sr == 6) {
-            cli_free_run_options(&run);
-            return 6;
-        }
+        if (sr == 6) return cli_free_run_options(&run), 6;
         if (sr == 1) argv[argi] = (char *)verb;
         if (sr == 2) argv[argi] = short_name;
     }
@@ -419,15 +416,22 @@ int backmux_cli_main(int argc, char **argv) {
          * A word that names no process is still a command to launch. */
         if (run.tail_flag && !force_raw && !shell_mode && !run.name && cmd_argc == 1) {
             int rc = backmux_cmd_tail_if_call(&inv, &user_store, &system_store, cmd_argv[0]);
-            if (rc >= 0) {
-                cli_free_run_options(&run);
-                return rc;
-            }
+            if (rc >= 0) return cli_free_run_options(&run), rc;
         }
-        /* A lone token resolving to a retained process (ID, then name) can
-         * relaunch it or reconnect to it. --, --name, and multi-token argv
-         * force a fresh program launch. */
-        if (!force_raw && !shell_mode && !run.name && !run.host && cmd_argc == 1) {
+        /* A bare launch (no -d, -i, -t, -w, restart) typed in a pane that a
+         * workspace shows opens in a new pane there (runtime/pane_open.c).
+         * Otherwise a lone token naming a retained process (ID, then name)
+         * relaunches it or reconnects to it; --, --name, and several words
+         * launch a program. */
+        bool restart_asked = run.restart_policy[0] && strcmp(run.restart_policy, "no") != 0;
+        bool bare = !run.detach && !run.interactive && !run.tty && !console_mode && !run.tail_flag && !run.wait &&
+                    !restart_asked;
+        bool lone = !force_raw && !shell_mode && !run.name && !run.host && cmd_argc == 1;
+        int open_rc = !shell_mode && bare && !docker && backmux_shown_in_terminal(&user_store)
+                          ? backmux_open_as_pane(&inv, &user_store, &system_store, argc - 1, argv + 1, cmd_argc, cmd_argv,
+                                                 !force_raw && !run.host, run.name != NULL) : -1;
+        if (open_rc >= 0) return cli_free_run_options(&run), open_rc;
+        if (lone) {
             bool redialed = false;
             int rc = backmux_cmd_redial(&inv, &user_store, &system_store, tail, console_mode,
                                      run.auto_remove, run.wait, interactive_stdin, explicit_session_mode,
@@ -435,20 +439,15 @@ int backmux_cli_main(int argc, char **argv) {
                                      run.restart_delay_seen ? run.restart_delay_seconds : BACKMUX_RESTART_BACKOFF,
                                      run.size_cols, run.size_rows,
                                      cmd_argv[0], &redialed);
-            if (redialed) {
-                cli_free_run_options(&run);
-                return rc;
-            }
+            if (redialed) return cli_free_run_options(&run), rc;
         }
-        /* Resolution fell through to a PATH command: exec argv directly (a missing
-         * command fails without leaving a record), matching the doc's "process id ->
-         * process name -> PATH command" order; shell snippets use `backmux -- sh -c`. */
-        /* A bare program launch uses an attached PTY, like backmux call.
-         * Chat and pane controls belong to the attach client; they do not
-         * change the launched program's message-delivery mode. */
-        bool restart_asked = run.restart_policy[0] && strcmp(run.restart_policy, "no") != 0;
-        bool bare = !run.detach && !run.interactive && !run.tty && !console_mode && !run.tail_flag && !run.wait &&
-                    !restart_asked;
+        if (lone && (run.host = backmux_lone_machine(cmd_argv[0])) != NULL) cmd_argv[0] = (char *)"$SHELL"; /* its login shell */
+        if (lone && !run.host && backmux_lone_layout(cmd_argv[0])) /* a saved layout, into the zone in view */
+            return cli_free_run_options(&run), backmux_cmd_layout_action(&inv, &user_store, 2, (char *[]){"load", cmd_argv[0], NULL});
+        /* No process of that name: a PATH command, exec'd directly (a missing one
+         * leaves no record); shell snippets use `backmux -- sh -c`. A bare launch
+         * attaches a PTY, like backmux call; chat and pane controls stay the
+         * attach client's, not the program's message-delivery mode. */
         if (!shell_mode && bare) {
             run.interactive = run.tty = true;
             console_mode = true;

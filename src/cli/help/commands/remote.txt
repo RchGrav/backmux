@@ -10,8 +10,10 @@ usage: backmux remote add <name> -- <command>...
 Configure remote machines
 
 A remote machine is a name and the command that reaches it, such as
-ssh user@host. backmux -dt --host <name> starts a terminal process on that
-machine. Its process record, log, and recording stay on this machine.
+ssh user@host. backmux <name> connects to its login shell (in a workspace,
+in a new pane), unless a program has that name; backmux -dt --host <name>
+starts a terminal process on that machine. Its process record, log, and
+recording stay on this machine.
 
   add <name> -- <command>...
                  save the machine, or replace its command. The command

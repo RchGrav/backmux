@@ -505,6 +505,20 @@ only while it is alone in its window; for a split window the error names
 the labels to use. Outside every workspace, with several running, a label
 must name its zone (`w2Cz3`); see `backmux help swap`.
 
+**backmux NAME.** A lone word is, in this order, a command, a process by
+its whole name or ID prefix, a linked machine's process by its whole name
+(no machine after it), a program on PATH, a remote machine (its login
+shell), a saved layout (loaded into the zone in view), then the unique
+start of a command, process, linked process or machine name
+(`backmux help targets`). A program wins over a machine of its name, since
+a machine can be renamed and a program cannot. Typed in a pane that a
+workspace shows, `backmux NAME`, or a program with its arguments, opens in
+a new pane, in that pane's current folder, and becomes the active pane;
+the pane it was typed in stays. When it ends, the focus goes back to that
+pane. Why: typing `backmux` before a command asks for a pane of its own; to
+run it in the same pane, run it without `backmux`. A process already shown
+becomes the active pane where it is.
+
 **Several workspaces.** A workspace is a terminal that shows panes:
 `backmux shell`, or an attach after a Ctrl-Space key, until it is a plain
 attach again. The workspaces on a machine share one map. A workspace that

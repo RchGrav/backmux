@@ -1,7 +1,8 @@
 /* runtime/shorten.c - a word at the top level that is the start of exactly
- * one verb or one process name (backmux li for list, backmux hel for
- * helper): what it stands for, or the matches listed when it could be
- * several. */
+ * one verb, one process name, one remote machine's name or one linked
+ * machine's process name (backmux li for list, backmux hel for helper,
+ * backmux p for pi): what it stands for, or the matches listed when it
+ * could be several. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
@@ -15,8 +16,10 @@
 /* ---- a shortened word at the top level ------------------------------------
  *
  * `backmux <word>` where word is no verb: a process by its whole name or an id
- * prefix (redial), else a program on PATH, else - only then - the start of
- * a verb or of a process's name, when exactly one fits. In that order so that
+ * prefix (redial), or a linked machine's process by its whole name, else a
+ * program on PATH, else a remote machine or a saved layout by its whole
+ * name, else - only then - the start of a verb or of one of those names
+ * (not a layout's), when exactly one fits. In that order so that
  * nothing that worked before changes meaning: a whole name, an id, and a
  * program all still win; a shortened word is only ever what would have been
  * "command not found". Why at all: less typing (`backmux li`, `backmux
@@ -61,8 +64,12 @@ int backmux_shorten_word(const char *word, bool lone, const char *const *verbs, 
     if (lone && (backmux_valid_alias(word) || backmux_valid_id_prefix(word)) &&
         backmux_token_resolves(&inv, &user_store, &system_store, "start-existing", word))
         return 0;
+    struct backmux_remote one, machines[BACKMUX_REMOTE_MAX];
+    if (lone && backmux_valid_alias(word) && backmux_linked_find(&user_store, word, false, NULL) > 0) return 0;
     char found[BACKMUX_PATH_MAX];
     if (backmux_resolve_binary_path(word, found, sizeof(found)) == 0) return 0;
+    if (lone && home && backmux_valid_alias(word) && backmux_remote_find(home, word, &one) == 0) return 0;
+    if (lone && backmux_lone_layout(word)) return 0; /* a layout's whole name, last (runtime/pane_open.c) */
 
     size_t wl = strlen(word);
     const char *verb_hits[16];
@@ -76,6 +83,21 @@ int backmux_shorten_word(const char *word, bool lone, const char *const *verbs, 
         if (user_store.record_dir[0]) backmux_for_each_record(user_store.record_dir, short_name_cb, &w);
         if (inv.euid_root && system_store.record_dir[0]) backmux_for_each_record(system_store.record_dir, short_name_cb, &w);
     }
+    /* remote machines, and linked machines' processes (runtime/pane_open.c) */
+    int nmachines = lone && home && backmux_valid_alias(word) ? backmux_remotes_read(home, machines, BACKMUX_REMOTE_MAX) : 0;
+    for (int i = 0; i < nmachines; i++)
+        if (!strncmp(machines[i].name, word, wl)) {
+            if (w.matches < 8) snprintf(w.shown[w.matches], sizeof(w.shown[0]), "%.*s", ALIAS_MAX_LEN, machines[i].name);
+            snprintf(w.name, sizeof(w.name), "%.*s", ALIAS_MAX_LEN, machines[i].name);
+            w.matches++;
+        }
+    struct backmux_linked_hit hit;
+    int linked = lone && backmux_valid_alias(word) ? backmux_linked_find(&user_store, word, true, &hit) : 0;
+    if (linked) {
+        if (w.matches < 8) snprintf(w.shown[w.matches], sizeof(w.shown[0]), "%s", hit.name);
+        snprintf(w.name, sizeof(w.name), "%s", hit.name);
+        w.matches += linked;
+    }
     size_t total = nverb_hits + (size_t)w.matches;
     if (total == 0) return 0;
     if (total == 1) {
@@ -86,14 +108,14 @@ int backmux_shorten_word(const char *word, bool lone, const char *const *verbs, 
         snprintf(name_out, name_n, "%s", w.name);
         return 2;
     }
-    fprintf(stderr, "backmux: error: ambiguous command or process-name prefix '%s':\n", word);
+    fprintf(stderr, "backmux: error: ambiguous command, process or machine name prefix '%s':\n", word);
     if (nverb_hits) {
         fprintf(stderr, "  commands:");
         for (size_t i = 0; i < nverb_hits; i++) fprintf(stderr, " %s", verb_hits[i]);
         fprintf(stderr, "\n");
     }
     if (w.matches) {
-        fprintf(stderr, "  processes:");
+        fprintf(stderr, "  processes and machines:");
         for (int i = 0; i < w.matches && i < 8; i++) fprintf(stderr, " %s", w.shown[i]);
         if (w.matches > 8) fprintf(stderr, " ... and %d more", w.matches - 8);
         fprintf(stderr, "\n");
