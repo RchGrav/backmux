@@ -16,7 +16,9 @@
  * of a backmux installed there) is kept in ~/.cache/backmux/remotes/NAME with
  * the command it was asked over, and asked again when that changes. The
  * kind is worked out from it at each launch, so a later build that carries a
- * shim for that system uses it. */
+ * shim for that system uses it. A launch uses the shim whenever this build
+ * carries one for the system, installed or not (start_remote.c); the kind
+ * installed matters to a link. */
 
 #define PROBE_MS 30000
 
