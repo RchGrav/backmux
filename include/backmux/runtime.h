@@ -63,7 +63,8 @@ int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct 
  * layout and no program (runtime/pane_open.c). */
 const char *backmux_lone_machine(const char *word);
 bool backmux_lone_layout(const char *word);
-/* Whether a terminal with panes shows the pane this runs in (BACKMUX_ID). */
+/* Whether a terminal with panes shows the pane this runs in (BACKMUX_ID):
+ * here, or on a linked machine whose workspace holds it over the link. */
 bool backmux_shown_in_terminal(const struct backmux_store *user_store);
 /* backmux NAME typed in a pane that a workspace shows: NAME opens in a new
  * pane there (runtime/pane_open.c). argv: every word after backmux, ending

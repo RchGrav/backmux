@@ -265,6 +265,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 3 && !strcmp(argv[0], "_files")) return linked_files_exec(store, home, argv[1], argv[2]);
     if (argc >= 5 && !strcmp(argv[0], "_reverse")) return linked_reverse(store, home, argc - 1, argv + 1);
     if (argc == 3 && !strcmp(argv[0], "_run")) return linked_run_back(home, argv[1], argv[2]);
+    if (argc == 5 && !strcmp(argv[0], "_open")) return linked_open_pane(store, argc - 1, argv + 1);
     if (argc == 2 && !strcmp(argv[0], "_flush") && backmux_valid_alias(argv[1])) return linked_flush(store, home, argv[1]);
     if (argc == 2 && !strcmp(argv[0], "rm")) {
         struct backmux_remote found;

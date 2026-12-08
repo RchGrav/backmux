@@ -39,10 +39,10 @@ bool mux_link_wait(struct mux *m, struct pane *p) {
     return true;
 }
 
-bool mux_link_waiting(const struct mux *m, const char *id) {
+struct pane *mux_link_waiting(const struct mux *m, const char *id) {
     for (int i = 0; m->link_waits && i < m->link_waits->n; i++)
-        if (!strcmp(m->link_waits->w[i].p->id, id)) return true;
-    return false;
+        if (!strcmp(m->link_waits->w[i].p->id, id)) return m->link_waits->w[i].p;
+    return NULL;
 }
 
 /* The stream is up: the pane takes the place chosen at the attach, if that

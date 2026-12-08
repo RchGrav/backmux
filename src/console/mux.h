@@ -430,7 +430,8 @@ void mux_refresh_stats(struct mux *m);
 /* What the record `id` is now (enum pick_cat), -1 when it has no record.
  * *p, when given, is filled for mux_launch_pick. */
 int mux_record_pick(const struct mux *m, const char *id, struct pick *p);
-int mux_open_request(struct mux *m, const char *id, const char *from, char *why, size_t wn);
+int mux_open_request(struct mux *m, const char *id, const char *from, const char *machine, const char *name, char *why,
+                     size_t wn);
 struct pane *mux_back_of(const struct mux *m, const struct pane *p);
 /* The same, and what its process runs now into command (the Record
  * Manager's Command column): a hosting shell's foreground workload, else

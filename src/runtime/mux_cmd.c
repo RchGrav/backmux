@@ -11,6 +11,8 @@
 #include "backmux/platform.h"
 #include "backmux/store.h"
 #include "backmux/console.h"
+#include "backmux/remote.h"
+#include "remote_internal.h"
 
 /* --agent: the program's name joins the person's list of agent harnesses
  * (the config's "agents"), so chat lists it - this time and every time it
@@ -227,6 +229,7 @@ bool backmux_shown_in_terminal(const struct backmux_store *user_store) {
     char dir[BACKMUX_PATH_MAX];
     struct mux_seen seen[16];
     if (!getenv("BACKMUX_ID") || backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return false;
+    if (linked_held_by(user_store, getenv("BACKMUX_ID"), NULL, 0)) return true;
     int nseen = scan_terminals(dir, seen);
     for (int i = 0; i < nseen; i++)
         if (seen[i].has_here) return true;

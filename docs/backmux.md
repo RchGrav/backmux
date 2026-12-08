@@ -517,7 +517,10 @@ a new pane, in that pane's current folder, and becomes the active pane;
 the pane it was typed in stays. When it ends, the focus goes back to that
 pane. Why: typing `backmux` before a command asks for a pane of its own; to
 run it in the same pane, run it without `backmux`. A process already shown
-becomes the active pane where it is.
+becomes the active pane where it is. In a pane of a linked machine's
+process, `backmux NAME` starts on that machine and opens in a new pane of
+the workspace that shows the pane, over the link; a layout of that machine
+loads there as `NAME@MACHINE` loads.
 
 **backmux connect ADDRESS.** `backmux connect [USER@]ADDRESS [-u USER] [-k]
 [-p PASSWORD]` signs in with ssh to a host name, domain name, or IP address,
