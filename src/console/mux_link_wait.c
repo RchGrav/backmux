@@ -13,7 +13,7 @@
 #define WAITS 8
 
 struct mux_link_waits {
-    struct wait {
+    struct attach_wait {
         struct pane *p;
         struct pane *place; /* the active pane at the attach; NULL: none */
         bool add_new;       /* where a new terminal goes (mux_take.c) */
@@ -22,7 +22,7 @@ struct mux_link_waits {
     int n;
 };
 
-static void say_connecting(struct mux *m, struct wait *w) {
+static void say_connecting(struct mux *m, struct attach_wait *w) {
     char label[2 * ALIAS_MAX_LEN + 2];
     mux_links_label(w->p->name, w->p->machine, label, sizeof(label));
     mux_notice(m, "Connecting to %s.", label);
@@ -33,8 +33,8 @@ bool mux_link_wait(struct mux *m, struct pane *p) {
     if (!m->link_waits && !(m->link_waits = calloc(1, sizeof(*m->link_waits)))) return false;
     struct mux_link_waits *ws = m->link_waits;
     if (ws->n == WAITS) return false;
-    struct wait *w = &ws->w[ws->n++];
-    *w = (struct wait){p, m->active, m->add_new, m->now + WAIT_MS, 0};
+    struct attach_wait *w = &ws->w[ws->n++];
+    *w = (struct attach_wait){p, m->active, m->add_new, m->now + WAIT_MS, 0};
     say_connecting(m, w);
     return true;
 }
@@ -47,7 +47,7 @@ bool mux_link_waiting(const struct mux *m, const char *id) {
 
 /* The stream is up: the pane takes the place chosen at the attach, if that
  * pane is still on the map, and else the active pane's. */
-static void take(struct mux *m, const struct wait *w) {
+static void take(struct mux *m, const struct attach_wait *w) {
     struct pane *active = m->active;
     bool add_new = m->add_new, there = false;
     for (int s = 0; s < MUX_SLOTS && w->place; s++) there = there || m->base[s] == w->place;
@@ -81,7 +81,7 @@ static const char *first_bytes(struct mux *m, struct pane *p) {
 void mux_link_wait_tick(struct mux *m) {
     struct mux_link_waits *ws = m->link_waits;
     for (int i = 0; ws && i < ws->n;) {
-        struct wait *w = &ws->w[i];
+        struct attach_wait *w = &ws->w[i];
         struct pollfd pf = {.fd = w->p->rfd, .events = POLLIN};
         const char *why = poll(&pf, 1, 0) > 0 ? first_bytes(m, w->p) : m->now >= w->until ? "it did not answer" : "";
         if (why && !*why) { /* still connecting */
@@ -89,7 +89,7 @@ void mux_link_wait_tick(struct mux *m) {
             i++;
             continue;
         }
-        struct wait done = *w;
+        struct attach_wait done = *w;
         memmove(w, w + 1, (size_t)(ws->n - i - 1) * sizeof(*w));
         ws->n--;
         if (!why) {
