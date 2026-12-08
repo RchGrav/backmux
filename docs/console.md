@@ -252,7 +252,8 @@ uses the shared store and the process's broker instead of consulting that PID:
   `-i` process whose endpoint came up as a FIFO, or the waiter that a `-w`,
   `--rm`, `--restart`, or foreground launch leaves behind. A recorded exit
   gives `Exited (N)`. Successfully checking that the lifetime lock is no
-  longer held gives `Exited (?)` if no exit was recorded. A missing or
+  longer held gives `Exited (?)` if no exit was recorded, with no age when no
+  end time was recorded either (`src/runtime/list.c`). A missing or
   unreadable log, or an error checking its lock, gives `Unknown`: failure to
   inspect a lock is not evidence that it was released. A plain `-d` process has
   no supervisor; its output descriptors carry the lock, but its program may
