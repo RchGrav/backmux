@@ -451,11 +451,13 @@ programs are not asked anything); over a slow link, turn it off with
 
 **Layouts.** A layout holds one zone: the zone in view when it was saved.
 It records each pane's place, name and process ID, each window's H or V,
-the view's position and size, and the zone's weights when they are set. For a pane of an unsaved process, the layout also
-holds the process's record: its launch recipe and ID. A saved process's
-record stays in the store, so the layout holds only its ID. `backmux save`
-takes the record out of every layout, and `backmux manager unsave` puts it
-back. `backmux rm` and `backmux delete` take the process out of every
+the view's position and size, and the zone's weights when they are set.
+Saving a layout saves every pane's launch record, as `backmux save` does,
+so each pane is a saved launch record and the layout holds its ID. Why: a
+load must find each pane's process by its ID and name, and never start a
+second copy. A process unsaved since (`backmux manager unsave`) goes back
+into the layout with its whole record, its launch recipe and ID, and
+`backmux save` takes that record out again. `backmux rm` and `backmux delete` take the process out of every
 layout, its pane and its record, and name those layouts on stderr; purge
 removes no pane from a layout. Ctrl-Space S or `backmux layout save <name>` writes a layout to
 `~/.config/backmux/layouts/<name>`. Ctrl-Space s saves the zone over the

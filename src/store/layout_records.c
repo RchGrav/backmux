@@ -9,11 +9,12 @@
 /* store/layout_records.c - the process records that layouts hold
  * (~/.config/backmux/layouts/NAME, format 5; console/mux_layouts.c).
  *
- * A pane of an unsaved process is "pane PLACE NAME ID", and the layout
- * holds the process's whole record, launch recipe and ID, as "record ID
- * JSON" on one line, so a load can start it again under its ID after purge
- * removes its record (runtime/layout_cmd.c). A pane of a saved process is
- * the pane line alone: purge never removes a saved record. backmux save
+ * Saving a layout saves every pane's launch record, so a pane is "pane
+ * PLACE NAME ID" alone: purge never removes a saved record. A process that
+ * is not saved (its save failed, or unsaved since) also has its whole
+ * record, launch recipe and ID, as "record ID JSON" on one line, so a load
+ * can start it again under its ID after purge removes its record
+ * (runtime/layout_cmd.c). backmux save
  * takes the record line out of every layout (drop); backmux manager
  * unsave puts it back (put). backmux rm and delete take the process out of
  * every layout, its pane lines and its record line (forget). */

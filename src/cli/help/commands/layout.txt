@@ -5,12 +5,12 @@ Save and load pane layouts
 
 A layout holds one zone: the zone in view when it was saved. It records
 where each pane is, each pane's name and process ID, each window's H or V,
-and the view's position. For a pane of an unsaved process, the layout also
-holds the process's record: its launch recipe and ID. A saved process's
-record stays in the store, so the layout holds only its ID. backmux save
-takes the record out of every layout, and backmux manager unsave puts it
-back. backmux rm and backmux delete take the process out of every layout,
-its pane and its record. Layouts are plain text files in
+and the view's position. Saving a layout saves every pane's launch record,
+as backmux save does, so each pane is a saved launch record and the layout
+holds its ID. A process unsaved since (backmux manager unsave) goes back
+into the layout with its whole record: its launch recipe and ID. backmux
+rm and backmux delete take the process out of every layout, its pane and
+its record. Layouts are plain text files in
 ~/.config/backmux/layouts/.
 
   list             list layouts: windows, panes, save time, autoload zone

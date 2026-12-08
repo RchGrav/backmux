@@ -11,11 +11,12 @@
  *   columns W1 .. W6  the zone's weights for its columns and rows of quads
  *   rows W1 .. W6     (mux_adjust.c; 1000 the usual), when they are set
  *                     and shown
- *   pane 1A NAME ID   a pane: window, quad, its name, and its process's ID
- *   record ID JSON    an unsaved process's whole record, its launch recipe
- *                     and ID, on one line (store/layout_records.c); a saved
- *                     process's record stays in the store, so the pane
- *                     line alone names it
+ *   pane 1A NAME ID   a pane: window, quad, its name, and its process's ID;
+ *                     saving the layout saves each pane's launch record
+ *                     (backmux save), so the store keeps it
+ *   record ID JSON    the whole record of a process that is not saved (one
+ *                     whose save failed, or unsaved since), launch recipe
+ *                     and ID, on one line (store/layout_records.c)
  *   pane 1A NAME      a pane with no ID: the process of that name, else a
  *                     new shell of that name
  *   from 1A MACHINE NAME [ID]
@@ -23,8 +24,8 @@
  *                     was saved: its name there, and its ID there when it
  *                     is saved there (section 8, rule 12)
  * Why IDs: a load takes the running process of each ID and never starts a
- * second copy of it (mux_layout_member.c); an unsaved process whose record
- * is gone starts again under its ID from the layout's record line. A
+ * second copy of it (mux_layout_member.c); a process whose record is gone
+ * starts again under its ID from the layout's record line. A
  * linked machine's layouts come in its list (link_lists.h), and a load of
  * one takes its running terminals. */
 #include "mux.h"
@@ -90,7 +91,10 @@ static bool saved_row(const struct link_row *row, void *v) {
 }
 
 /* A pane of a linked machine's process is this machine's own pane of that
- * name, which the load takes or starts here, and a "from" line. */
+ * name, which the load takes or starts here, and a "from" line. A pane of
+ * this machine's process has its launch record saved as it is now (what
+ * runs in it, its folder), as backmux save does; one that could not be
+ * saved goes in with its whole record. */
 static void write_pane(FILE *file, const struct mux *m, const struct pane *p, int slot) {
     char place[4], path[BACKMUX_PATH_MAX];
     struct backmux_run_record r;
@@ -101,6 +105,10 @@ static void write_pane(FILE *file, const struct mux *m, const struct pane *p, in
         fprintf(file, "pane %s %s\nfrom %s %s %s%s%s\n", place + 1, p->name, place + 1, p->machine, p->name,
                 s.saved ? " " : "", s.saved ? p->id : "");
         return;
+    }
+    if (p->id[0]) {
+        char *args[] = {"save", (char *)p->id, NULL};
+        (void)mux_run_self(args, NULL, 0, NULL, 0);
     }
     bool record = p->id[0] && backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) == 0;
     fprintf(file, "pane %s %s%s%s\n", place + 1, p->name, record ? " " : "", record ? r.id : "");

@@ -53,11 +53,12 @@ test_layouts_one_zone_by_name() {
   "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
   [ "$(head -1 "$f")" = '# Backmux layout 5' ] || { echo "the layout is not format 5" >&2; cat "$f" >&2; return 1; }
   grep -Eq '^pane 1A y1 [0-9a-f]{12}$' "$f" && grep -q "^pane 1D ush $ush\$" "$f" && grep -q "^pane 2A uc $uc\$" "$f" || { echo "the layout does not hold each pane's ID" >&2; cat "$f" >&2; return 1; }
-  [ "$(grep -c '^record ' "$f")" = 2 ] && grep -q "^record $ush {" "$f" && grep -q "^record $uc {.*UC-UP" "$f" || { echo "the layout does not hold the unsaved processes' records" >&2; cat "$f" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" save uc >/dev/null 2>&1 || return 1
-  ! grep -q "^record $uc " "$f" || { echo "save left the record line in the layout" >&2; cat "$f" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" manager unsave uc >/dev/null 2>&1 || return 1
-  grep -q "^record $uc {" "$f" || { echo "unsave did not put the record line back in the layout" >&2; cat "$f" >&2; return 1; }
+  # saving the layout saved every pane's launch record: no record lines
+  ! grep -q '^record ' "$f" || { echo "the layout holds record lines" >&2; cat "$f" >&2; return 1; }
+  grep -q '"saved": true' "$(record_path "$ush")" && grep -q '"saved": true' "$(record_path "$uc")" || { echo "saving the layout did not save every pane's launch record" >&2; return 1; }
+  # unsaved since, a process goes back into the layout with its whole record
+  "$BACKMUX_TEST_BIN" manager unsave uc >/dev/null 2>&1 && "$BACKMUX_TEST_BIN" manager unsave ush >/dev/null 2>&1 || return 1
+  [ "$(grep -c '^record ' "$f")" = 2 ] && grep -q "^record $ush {" "$f" && grep -q "^record $uc {.*UC-UP" "$f" || { echo "unsave did not put the record lines in the layout" >&2; cat "$f" >&2; return 1; }
   out_has '^ *2 *5 .* -  *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   printf 'pane 2B fresh1\n' >>"$f" || return 1
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is not shown as its layout, unchanged" >&2; return 1; }
@@ -92,11 +93,11 @@ test_layouts_one_zone_by_name() {
   [[ "$out" == *'Taken 6, attached 0, started 0, new 0, detached 0, failed 0.'* ]] || { echo "$out" >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" ps -q | wc -l)" = "$count" ] || { echo "loading again started processes" >&2; "$BACKMUX_TEST_BIN" ps >&2; return 1; }
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is shown changed right after it was loaded" >&2; return 1; }
-  # the prefix then s saves the zone over its layout: fresh1 now with its ID and record line
+  # the prefix then s saves the zone over its layout: fresh1 now with its ID, saved
   "$BACKMUX_TEST_BIN" send term -k C-Space -k s || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'saved layout' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   fresh=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' fresh1) || return 1
-  grep -q "^pane 2B fresh1 $fresh\$" "$f" && grep -q "^record $fresh {" "$f" || { echo "s did not save the zone over work" >&2; cat "$f" >&2; return 1; }
+  grep -q "^pane 2B fresh1 $fresh\$" "$f" && ! grep -q '^record ' "$f" && grep -q '"saved": true' "$(record_path "$fresh")" || { echo "s did not save the zone over work" >&2; cat "$f" >&2; return 1; }
   printf '# Backmux layout 4\nview 0 0\n' >"$HOME/.config/backmux/layouts/old" || return 1
   out=$("$BACKMUX_TEST_BIN" layout load old 2>&1) && return 1
   [[ "$out" == *'saved by an older backmux'* ]] || { echo "$out" >&2; return 1; }
@@ -195,7 +196,7 @@ test_layouts_rm_everywhere() {
 }
 
 register_layout_tests() {
-  run_test "layouts: one zone by ID, with the records of unsaved processes; a load takes what runs, starts what ended, never a second copy" test_layouts_one_zone_by_name
+  run_test "layouts: one zone by ID; saving it saves every pane, an unsaved one goes back in whole; a load takes what runs, starts what ended, never a second copy" test_layouts_one_zone_by_name
   run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
   run_test "layouts: rm and delete take a process out of every layout, its panes and its record copy" test_layouts_rm_everywhere
   run_test "layouts: autoload into a zone when the machine's first workspace starts; the Record Manager marks the zone" test_layouts_autoload
