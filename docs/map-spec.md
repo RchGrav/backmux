@@ -328,20 +328,22 @@ and a line wherever two panes or two windows meet. The view is drawn in
 heavy lines, as one closed box; while zoomed, the box goes around the
 zoomed pane's quads instead. The panel is gray, and the active pane's
 quads green. Text is centered.
-A pane with 3 rows or more shows what it runs on its top line, then an
-empty line, then its name; an agent harness's top line is a strip in its
-selected style (docs/backmux.md, "Name bars and prompts"). A pane with
-fewer rows shows only its name, and an agent's whole box is in its
-selected style. A generated name shows as its adjective over its noun
+A pane shows what it runs on its top line, then its name: below an empty
+line with 3 rows or more, on the next line with 2 when the name fits on
+one line. An agent harness's top line is a strip in its selected style
+(docs/backmux.md, "Name bars and prompts"). A pane with no room for both
+shows only its name, and an agent's whole box is in its selected style. A generated name shows as its adjective over its noun
 when it does not fit on one line; a name too long for its space is cut
 with "…". **(filled in)** While a pane or window is dragged, each pane
 shows on its home, the quad it is placed at, with its name; the dragged
 pane's home is shaded in its color, and the dragged pane shows on the
 quad it would land on. Why: the person's design, 2026-12-08; a pane
-spread over several quads hid which quad it was placed at. A name goes in the part of its
-pane inside the view when the pane reaches into the view. Why: the view's
-lines are drawn over the panes, and a name written across one would lose
-the letter under it. A window has its `[|]` or `[-]` on its top border when
+spread over several quads hid which quad it was placed at. A pane that
+the view's box crosses has its text in the part inside the box; any other
+pane has it centered in its whole box, even beside, above or below the
+view. Why: the box's lines are drawn over the panes, and a name written
+across one would lose the letter under it; only a pane inside the box on
+both axes is crossed. A window has its `[|]` or `[-]` on its top border when
 a click on it would change the screen, by the rule for the name bar
 (section 4): for most windows, when it has two panes on a diagonal, or
 three. A click on it switches the setting. Where a light line meets the

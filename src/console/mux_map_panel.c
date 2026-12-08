@@ -75,23 +75,25 @@ static void put_centered(struct mux *m, int y, int tx0, int tx1, const char *t, 
 }
 
 /* A pane's box: rows by cols from (y0, x0), its text in the part ty0..ty1,
- * tx0..tx1 (text_span). With 3 rows or more: what it runs on the top line
- * (an agent harness as a strip in its selected style, a program as text),
- * an empty line, then the name. With fewer: the name alone, and an agent's
- * whole box in its selected style. The box is in the panel's gray, or green
+ * tx0..tx1. What it runs goes on the top line (an agent harness as a
+ * strip in its selected style, a program as text), then, with 3 rows or
+ * more, an empty line, then the name; with 2 rows, only when the name fits
+ * on one line. Otherwise the name alone, and an agent's whole box in its
+ * selected style. The box is in the panel's gray, or green
  * for the active pane. */
 static void pane_box(struct mux *m, const struct pane *p, int y0, int rows, int x0, int cols, int ty0, int ty1,
                      int tx0, int tx1, bool active) {
     struct comp_style base = active ? ST_SEL : ST_BOX;
     struct comp_style agent = mux_agent_style(p->agent, true);
     const char *runs = p->agent[0] ? p->agent : p->program;
-    bool top = ty1 - ty0 >= 3 && runs[0];
+    int h = ty1 - ty0;
+    bool top = runs[0] && (h >= 3 || (h == 2 && mux_text_cols(p->name) <= tx1 - tx0));
     const struct comp_style *st = p->agent[0] && !top ? &agent : &base;
     for (int y = 0; y < rows; y++) comp_fill(m->comp, body_row(m) + y0 + y, body_col(m) + x0, cols, st);
     if (top) {
         if (p->agent[0]) comp_fill(m->comp, body_row(m) + ty0, body_col(m) + tx0, tx1 - tx0, &agent);
         put_centered(m, ty0, tx0, tx1, runs, p->agent[0] ? &agent : &base);
-        ty0 += 2;
+        ty0 += h >= 3 ? 2 : 1;
     }
     char lines[2][ALIAS_MAX_LEN + 1];
     int n;
@@ -129,25 +131,11 @@ static void draw_lines(struct mux *m, const struct backmux_lines *l, bool view) 
         }
 }
 
-/* Where a pane's text goes along one axis: its cells run from a to b
- * (exclusive), and the view's heavy lines are at lo and hi. The part
- * inside the view if the pane reaches into it, else its longest part
- * between the lines. Why: the view's lines are drawn over the panes, and
- * a name written across one would lose the letter under it. */
-static void text_span(int a, int b, int lo, int hi, int *s, int *e) {
-    int in0 = a > lo ? a : lo + 1, in1 = b < hi ? b : hi;
-    if (in0 < in1) {
-        *s = in0, *e = in1;
-        return;
-    }
-    int start = a, cut[2] = {lo, hi};
-    *s = a, *e = a;
-    for (int i = 0; i <= 2; i++) {
-        int end = i < 2 ? cut[i] : b;
-        if (end <= start || end > b) continue;
-        if (end - start > *e - *s) *s = start, *e = end;
-        start = end + 1;
-    }
+/* The part of a pane's cells a to b (exclusive) inside the view's heavy
+ * lines at lo and hi, along one axis; false when there is none. */
+static bool in_view(int a, int b, int lo, int hi, int *s, int *e) {
+    *s = a > lo ? a : lo + 1, *e = b < hi ? b : hi;
+    return *s < *e;
 }
 
 /* The part of the zone the screen shows, in quads from the zone's top
@@ -242,7 +230,7 @@ void mux_windows_panel_draw(struct mux *m) {
     }
     if (homes) draw_homes(m, zx, zy);
     /* each pane's box (pane_box), its text in the part inside the view's
-     * box (text_span) */
+     * box (in_view) */
     int lx = bx * (QW + 1), ly = by * (QH + 1);
     for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36 && !homes; r++) {
         int home = mux_rank_slot(r);
@@ -260,8 +248,11 @@ void mux_windows_panel_draw(struct mux *m) {
         int y0 = qy0 * (QH + 1) + 1, x0 = qx0 * (QW + 1) + 1;
         int rows = (qy1 + 1) * (QH + 1) - y0, cols = (qx1 + 1) * (QW + 1) - x0;
         int tx0, tx1, ty0, ty1;
-        text_span(x0, x0 + cols, lx, lx + bw * (QW + 1), &tx0, &tx1);
-        text_span(y0, y0 + rows, ly, ly + bh * (QH + 1), &ty0, &ty1);
+        /* a pane the view's box crosses: its text inside the box, where
+         * the box's lines do not cover a letter; any other: its whole box */
+        bool in = in_view(x0, x0 + cols, lx, lx + bw * (QW + 1), &tx0, &tx1);
+        if (!(in_view(y0, y0 + rows, ly, ly + bh * (QH + 1), &ty0, &ty1) && in))
+            tx0 = x0, tx1 = x0 + cols, ty0 = y0, ty1 = y0 + rows;
         pane_box(m, p, y0, rows, x0, cols, ty0, ty1, tx0, tx1, p == m->active && !dragging);
     }
     /* the view last: a pane's fill or name never covers it */
