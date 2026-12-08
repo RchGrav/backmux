@@ -77,8 +77,8 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
     return out;
 }
 
-/* Where the pane that shows this process here is, by its label: "Pane w1A"
- * in the zone in view, "Pane w1Az3" in zone 3; "" when no pane shows it. */
+/* Where the pane that shows this process here is, by its label: "Pane 1A"
+ * in the zone in view, "Pane 1Az3" in zone 3; "" when no pane shows it. */
 static void pane_place(const struct mux *m, const char *id, char out[16]) {
     out[0] = '\0';
     for (int s = 0; s < MUX_SLOTS; s++) {

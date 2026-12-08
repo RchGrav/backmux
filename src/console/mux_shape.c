@@ -88,7 +88,7 @@ int mux_parse_address(const char *w) {
     return mux_rank_slot(zone * 36 + win * 4 + let);
 }
 
-/* "w1B": window 1, quad B, in its zone. */
+/* "1B": window 1, quad B, in its zone. */
 void mux_quad_label(int s, char out[BACKMUX_LABEL_MAX]) {
     if (s < 0 || s >= MUX_SLOTS) {
         snprintf(out, BACKMUX_LABEL_MAX, "?");
@@ -111,9 +111,8 @@ int mux_shown_slot(const struct mux *m, const struct pane *p) {
 }
 
 /* A pane's label, from its home in the base (the same in every view): its
- * window when it is the window's only pane ("w1"), else the window and its
- * quad ("w1A"); with the zone after it ("w1Az3") when zone_too is set and
- * the pane is in another zone than the one in view. */
+ * window and quad ("1A"), with the zone after it ("1Az3") when zone_too is
+ * set and the pane is in another zone than the one in view. */
 static void label_of(const struct mux *m, const struct pane *p, bool zone_too, char *out, size_t n) {
     int s = mux_base_slot(m, p);
     if (s < 0) {
@@ -121,9 +120,7 @@ static void label_of(const struct mux *m, const struct pane *p, bool zone_too, c
         return;
     }
     int r = mux_slot_rank(s), zone = r / 36;
-    bool alone = mux_window_residents(m->base, mux_slot_window(s)) == 1;
-    backmux_format_label(out, n, zone_too && zone != mux_view_zone(m) ? zone + 1 : 0, 1 + (r % 36) / 4,
-                         alone ? 0 : "ABCD"[r % 4]);
+    backmux_format_label(out, n, zone_too && zone != mux_view_zone(m) ? zone + 1 : 0, 1 + (r % 36) / 4, "ABCD"[r % 4]);
 }
 
 void mux_position_label(const struct mux *m, const struct pane *p, char out[BACKMUX_LABEL_MAX]) {
@@ -136,8 +133,8 @@ void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t
     label_of(m, p, true, out, n);
 }
 
-/* A label as a place (backmux_parse_label): "w2C" is window 2, quad C, of
- * the zone in view, "w2Cz3" of zone 3; "w2" is the home of window 2's only
+/* A label as a place (backmux_parse_label): "2C" is window 2, quad C, of
+ * the zone in view, "2Cz3" of zone 3; "w2" is the home of window 2's only
  * pane, or quad A when the window is empty. -1 when the word is not one,
  * or "w2" names a window with more than one pane. */
 int mux_parse_position(const struct mux *m, const char *w) {

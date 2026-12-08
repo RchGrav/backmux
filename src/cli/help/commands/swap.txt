@@ -4,8 +4,8 @@ usage: backmux swap <target>,<target>
 Exchange two panes' places
 
 Exchange two panes' places, or send a pane to a free quad. A target is a
-pane's label, as its name bar shows it (w2C: window 2, quad C; w2: the
-only pane in window 2; w2Cz3: in zone 3), a process name, or a Backmux ID,
+pane's label, as its name bar shows it (2C: window 2, quad C; w2: the
+only pane in window 2; 2Cz3: in zone 3), a process name, or a Backmux ID,
 each by the shortest prefix that is unique; anything that could mean two
 things is refused. A pane sent to a free quad makes it its home (see
 backmux help panes).
