@@ -19,6 +19,7 @@
  * a view on, only that last drag works: a drop on a quad would move panes
  * in the base, which the panel does not show then. */
 #include "mux.h"
+#include "mux_agent_color.h"
 
 #define QW 7                     /* a quad's columns */
 #define QH 2                     /* a quad's rows */
@@ -44,8 +45,11 @@ static int body_col(const struct mux *m) {
 
 /* ---- the windows panel: drawing ---------------------------------------- */
 
-static void text_lines(const struct pane *p, int rows, int cols, char out[5][ALIAS_MAX_LEN + 1], int *n) {
-    *n = 0;
+/* A pane's text in a box rows by cols: its name (a generated name's two
+ * words one over the other when it does not fit), then, with room, what
+ * it runs; *what is that line, -1 none. */
+static void text_lines(const struct pane *p, int rows, int cols, char out[5][ALIAS_MAX_LEN + 1], int *n, int *what) {
+    *n = 0, *what = -1;
     const char *name = p->name, *cut = strchr(name, '_');
     int len = mux_text_cols(name);
     if (len <= cols || !cut || rows < 2) {
@@ -54,11 +58,10 @@ static void text_lines(const struct pane *p, int rows, int cols, char out[5][ALI
         snprintf(out[(*n)++], ALIAS_MAX_LEN + 1, "%.*s", (int)(cut - name), name);
         snprintf(out[(*n)++], ALIAS_MAX_LEN + 1, "%s", cut + 1);
     }
-    const char *what = p->agent[0] ? p->agent : p->program;
-    if (what[0] && *n < rows && (rows > QH || cols > QW)) { /* room: the program above the name */
-        for (int i = *n; i > 0; i--) memcpy(out[i], out[i - 1], sizeof(out[0]));
-        snprintf(out[0], ALIAS_MAX_LEN + 1, "%s", what);
-        (*n)++;
+    const char *runs = p->agent[0] ? p->agent : p->program;
+    if (runs[0] && *n < rows && (rows > QH || cols > QW)) { /* room: what it runs, under the name */
+        snprintf(out[*n], ALIAS_MAX_LEN + 1, "%s", runs);
+        *what = (*n)++;
     }
 }
 
@@ -70,6 +73,21 @@ static void put_cut(struct mux *m, int row, int col, int cols, const char *t, co
     }
     mux_put(m, row, col, cols - 1, t, st);
     mux_put(m, row, col + cols - 1, 1, "\xe2\x80\xa6", st);
+}
+
+/* A pane's text, centered in the panel's rows ty0..ty1 and columns
+ * tx0..tx1: the name in st, what it runs in runs_st. */
+static void put_text(struct mux *m, const struct pane *p, int ty0, int ty1, int tx0, int tx1,
+                     const struct comp_style *st, const struct comp_style *runs_st) {
+    char lines[5][ALIAS_MAX_LEN + 1];
+    int n, what, w = tx1 - tx0, top;
+    text_lines(p, ty1 - ty0, w, lines, &n, &what);
+    top = n < ty1 - ty0 ? ty0 + (ty1 - ty0 - n) / 2 : ty0;
+    for (int i = 0; i < n && top + i < ty1; i++) {
+        int len = mux_text_cols(lines[i]);
+        int at = len < w ? tx0 + (w - len) / 2 : tx0;
+        put_cut(m, body_row(m) + top + i, body_col(m) + at, len < w ? len : w, lines[i], i == what ? runs_st : st);
+    }
 }
 
 /* The quad of the zone in view at panel cell (y, x); a line cell counts as
@@ -158,7 +176,7 @@ void mux_windows_panel_draw(struct mux *m) {
     uint8_t cells[WIN_H * WIN_W];
     struct backmux_lines l;
     backmux_lines_init(&l, cells, WIN_W, WIN_H);
-    for (int y = 0; y < WIN_H; y++) comp_fill(m->comp, r0 + y, c0, WIN_W, &ST_BOX);
+    for (int y = 0; y < WIN_H; y++) comp_fill(m->comp, r0 + y, c0, WIN_W, &ST_MAP_LINE);
     for (int i = 0; i <= 3; i++) { /* window borders */
         backmux_lines_hline(&l, i * WROWS, 0, WIN_W - 1, BACKMUX_LINE_LIGHT);
         backmux_lines_vline(&l, i * WCOLS, 0, WIN_H - 1, BACKMUX_LINE_LIGHT);
@@ -178,8 +196,20 @@ void mux_windows_panel_draw(struct mux *m) {
     view_box(m, zx, zy, &bx, &by, &bw, &bh);
     backmux_lines_rect(&l, bx * (QW + 1), by * (QH + 1), bw * (QW + 1) + 1, bh * (QH + 1) + 1, BACKMUX_LINE_HEAVY);
     draw_lines(m, &l, false);
-    /* each pane: its quads filled, its name at the top left of the part
-     * inside the box (text_span) */
+    /* a drag over the panel: the quads it would land in (with a view on,
+     * none: a drop there moves nothing) */
+    bool dragging = m->pn.drag.on && m->pn.drag.moved;
+    int dy = m->pn.drag.row - r0, dx = m->pn.drag.col - c0, ty = -1, tx = -1, tcols = 0, trows = 0;
+    if (dragging && base_shown(m) && dy >= 0 && dy < WIN_H && dx >= 0 && dx < WIN_W) {
+        int q = quad_at(m, dy, dx), qx = q % MUX_MAP - zx, qy = q / MUX_MAP - zy;
+        bool whole = !m->pn.drag.pane;
+        tx = (whole ? qx & ~1 : qx) * (QW + 1) + 1, ty = (whole ? qy & ~1 : qy) * (QH + 1) + 1;
+        tcols = whole ? 2 * QW + 1 : QW, trows = whole ? 2 * QH + 1 : QH;
+    }
+    /* each pane: its quads filled, its name in its agent's color, centered
+     * in the part inside the view's box (text_span); the active pane
+     * inverted. While a drag goes on, every other pane is a block in its
+     * color, and the pane dragged shows where it would land. */
     int lx = bx * (QW + 1), ly = by * (QH + 1);
     for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36; r++) {
         int home = mux_rank_slot(r);
@@ -196,15 +226,16 @@ void mux_windows_panel_draw(struct mux *m) {
                 }
         int y0 = qy0 * (QH + 1) + 1, x0 = qx0 * (QW + 1) + 1;
         int rows = (qy1 + 1) * (QH + 1) - y0, cols = (qx1 + 1) * (QW + 1) - x0;
-        const struct comp_style *st = m->pn.drag.on && m->pn.drag.pane == p ? &ST_BOX_DIM : p == m->active ? &ST_SEL : &ST_BOX;
-        for (int y = 0; y < rows; y++) comp_fill(m->comp, r0 + y0 + y, c0 + x0, cols, st);
+        bool carried = dragging && p == m->pn.drag.pane;
+        if (carried && ty >= 0) continue; /* drawn where it would land */
+        struct comp_style st = mux_agent_style(p->agent, p == m->active || (dragging && !carried));
+        struct comp_style runs = st.bg == 16 ? (struct comp_style){0, 244, 16} : st;
+        for (int y = 0; y < rows; y++) comp_fill(m->comp, r0 + y0 + y, c0 + x0, cols, &st);
+        if (dragging && !carried) continue;
         int tx0, tx1, ty0, ty1;
         text_span(x0, x0 + cols, lx, lx + bw * (QW + 1), &tx0, &tx1);
         text_span(y0, y0 + rows, ly, ly + bh * (QH + 1), &ty0, &ty1);
-        char lines[5][ALIAS_MAX_LEN + 1];
-        int n;
-        text_lines(p, ty1 - ty0, tx1 - tx0, lines, &n);
-        for (int i = 0; i < n && i < ty1 - ty0; i++) put_cut(m, r0 + ty0 + i, c0 + tx0, tx1 - tx0, lines[i], st);
+        put_text(m, p, ty0, ty1, tx0, tx1, &st, &runs);
     }
     /* the view last: a pane's fill or name never covers it */
     draw_lines(m, &l, true);
@@ -214,15 +245,13 @@ void mux_windows_panel_draw(struct mux *m) {
         if (!mux_window_hv_matters(m, id)) continue;
         mux_put(m, r0 + (w / 3) * WROWS, c0 + (w % 3) * WCOLS + 2, 3, m->wide[id] ? "[-]" : "[|]", &ST_MAP_VIEW);
     }
-    /* a drag over the panel: the quad it would land in (with a view on,
-     * none: a drop there moves nothing) */
-    int dy = m->pn.drag.row - r0, dx = m->pn.drag.col - c0;
-    if (m->pn.drag.on && m->pn.drag.moved && base_shown(m) && dy >= 0 && dy < WIN_H && dx >= 0 && dx < WIN_W) {
-        int q = quad_at(m, dy, dx), qx = q % MUX_MAP - zx, qy = q / MUX_MAP - zy;
-        bool whole = !m->pn.drag.pane;
-        int x0 = (whole ? qx & ~1 : qx) * (QW + 1) + 1, y0 = (whole ? qy & ~1 : qy) * (QH + 1) + 1;
-        int cols = whole ? 2 * QW + 1 : QW, rows = whole ? 2 * QH + 1 : QH;
-        for (int y = 0; y < rows; y++) comp_fill(m->comp, r0 + y0 + y, c0 + x0, cols, &ST_MAP_DROP);
+    if (ty >= 0 && m->pn.drag.pane) { /* the pane dragged, a block with its name, where it would land */
+        struct comp_style st = mux_agent_style(m->pn.drag.pane->agent, true);
+        for (int y = 0; y < trows; y++) comp_fill(m->comp, r0 + ty + y, c0 + tx, tcols, &st);
+        put_text(m, m->pn.drag.pane, ty, ty + trows, tx, tx + tcols, &st, &st);
+    } else if (ty >= 0) { /* a window dragged: the window it would land on, hatched */
+        for (int y = 0; y < trows; y++)
+            for (int x = 0; x < tcols; x++) comp_put(m->comp, r0 + ty + y, c0 + tx + x, 0x2591, &ST_MAP_VIEW);
     }
     draw_slider(m);
 }

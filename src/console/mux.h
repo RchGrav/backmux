@@ -296,19 +296,16 @@ static const struct comp_style ST_BAD = {BACKMUX_ATTR_BOLD, 203, 236};
 static const struct comp_style ST_LETTER = {BACKMUX_ATTR_BOLD, 16, 220};
 /* the map panels: light lines, the heavy lines of where the screen is,
  * and the quad a drop would land in */
-static const struct comp_style ST_MAP_LINE = {0, 250, 236};
-static const struct comp_style ST_MAP_VIEW = {BACKMUX_ATTR_BOLD, 231, 236};
+static const struct comp_style ST_MAP_LINE = {0, 250, 16};
+static const struct comp_style ST_MAP_VIEW = {BACKMUX_ATTR_BOLD, 231, 16};
 static const struct comp_style ST_MAP_DROP = {BACKMUX_ATTR_BOLD, 16, 220};
-/* name bars: the line, the boxed name (green when focused), flags, stats */
+/* name bars: the line, flags, stats (the name box: mux_agent_color.h) */
 static const struct comp_style ST_NB_LINE = {0, 240, -1};
-static const struct comp_style ST_NB_NAME = {BACKMUX_ATTR_BOLD, 252, 237};
-static const struct comp_style ST_NB_NAME_F = {BACKMUX_ATTR_BOLD, 231, 22};
 static const struct comp_style ST_NB_EDIT = {BACKMUX_ATTR_UNDERLINE, 231, 24};
 static const struct comp_style ST_NB_FRESH = {BACKMUX_ATTR_BOLD, 16, 152};
 static const struct comp_style ST_NB_LETTER = {0, 250, 238};
 static const struct comp_style ST_NB_FLAG = {BACKMUX_ATTR_BOLD, 16, 179};
 static const struct comp_style ST_NB_STAT = {0, 245, -1};
-static const struct comp_style ST_NB_AGENT = {0, 179, -1};
 /* the bar: dark, its counters in green, blue and red, its toggles in two states */
 static const struct comp_style ST_BAR = {0, 250, 235};
 static const struct comp_style ST_BAR_DIM = {0, 242, 235};
