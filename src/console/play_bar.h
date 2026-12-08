@@ -7,7 +7,6 @@
 
 enum play_bar_part {
     PLAY_BAR_NONE, PLAY_BAR_REWIND, PLAY_BAR_TOGGLE, PLAY_BAR_FORWARD, PLAY_BAR_TIME, PLAY_BAR_SEEK,
-    PLAY_BAR_START, PLAY_BAR_END, /* (S)tart and (E)nd, while a part to export is chosen */
 };
 
 struct play_bar {
@@ -26,7 +25,7 @@ struct play_bar {
 
 /* Where the parts were drawn, for clicks. A part not drawn has width 0. */
 struct play_bar_hit {
-    int row, buttons_x, buttons_w, time_x, time_w, bar_x, bar_w, start_x, start_w, end_x, end_w;
+    int row, buttons_x, buttons_w, time_x, time_w, bar_x, bar_w;
 };
 
 void play_bar_draw(struct compositor *comp, int row, int col, int width, const struct play_bar *bar, struct play_bar_hit *hit);

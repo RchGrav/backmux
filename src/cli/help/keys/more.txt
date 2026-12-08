@@ -69,10 +69,10 @@ THE RECORD MANAGER (Ctrl-Space r)
   removes what is not kept once its process has ended.
   In playback: the playback keys, except / and ?. Space also starts
   playback, [ ] change runs, x exports, Enter or Esc returns to the list.
-  Export of a recording starts on the playback bar, all of the run
-  chosen: S or a click on (S)tart moves the playhead to the start, E or
-  (E)nd to the end, and the playback keys then move that end. Enter
-  chooses the file type, then the filename; Esc goes back a step.
+  Export of a recording starts on the playback bar (Trim), all of the
+  run chosen: a press or drag on the bar moves the nearer end. S or E
+  puts the playhead on the start or end, and the playback keys move it.
+  Enter chooses the file type, then the filename; Esc goes back a step.
   n               Save the zone in view as a new layout (Ctrl-Space S)
   On a linked machine's row (backmux remote link; State shows the machine):
   Enter           Attach it in the active pane's place; the pane there
