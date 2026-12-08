@@ -15,11 +15,10 @@ THE MAP: ZONES, WINDOWS AND QUADS
 Panes live on one map of nine zones. A zone has nine windows, numbered 1-9
 in reading order, and a window has four quads: A (top left), B (top
 right), C (bottom left) and D (bottom right). The screen shows one zone at
-a time, and no pane reaches into another zone. A pane's label is w and
-its window, with its quad when the window has more than one pane: w2, or
-w2C. z and a zone's number after it name another zone: w2Cz3. The name
-bars show it, and it names the process for every command: backmux peek
-w2C.
+a time, and no pane reaches into another zone. A pane's label is its
+window and its quad: 2C. z and a zone's number after it name another
+zone: 2Cz3. The name bars show it, and it names the process for every
+command: backmux peek 2C.
 
 HOW PANES SHARE A WINDOW Each pane has one home quad, and the panes of a
 window cover all of it. A free quad goes to the pane beside it or the pane

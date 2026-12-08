@@ -22,17 +22,21 @@ bool backmux_record_json_filename_id(const char *name, char *id, size_t n) {
     return backmux_valid_id(id);
 }
 
-/* A pane's label (docs/map-spec.md, section 2): "w2" is window 2, "w2C"
- * window 2's quad C, and either with "z3" after it is in zone 3. Either
- * case is read. *zone is 0 when no zone is given (the zone on screen) and
- * *quad 0 when no quad is. Why a letter first: a label is never read as a
- * number, a size or a PID. */
+/* A pane's label (docs/map-spec.md, section 2): "2C" is window 2's quad
+ * C, and with "z3" after it in zone 3. With a w first ("w2C", "w2"), the
+ * quad may be left out (window 2) and either case is read. *zone is 0 when
+ * no zone is given (the zone on screen) and *quad 0 when no quad is. Why a
+ * capital quad without the w: a label is never read as a number, a size,
+ * a PID or a process ID, which is lowercase hex. */
 bool backmux_parse_label(const char *word, int *zone, int *win, char *quad) {
-    if (!word || (word[0] != 'w' && word[0] != 'W') || word[1] < '1' || word[1] > '9') return false;
-    size_t i = 2;
+    bool w = word && (word[0] == 'w' || word[0] == 'W');
+    if (w) word++;
+    if (!word || word[0] < '1' || word[0] > '9') return false;
+    size_t i = 1;
     char q = 0;
     int z = 0;
-    if (word[i] && strchr("ABCDabcd", word[i])) q = (char)toupper((unsigned char)word[i++]);
+    if (word[i] && strchr(w ? "ABCDabcd" : "ABCD", word[i])) q = (char)toupper((unsigned char)word[i++]);
+    if (!w && !q) return false;
     if (word[i] == 'z' || word[i] == 'Z') {
         if (word[i + 1] < '1' || word[i + 1] > '9') return false;
         z = word[i + 1] - '0';
@@ -40,17 +44,17 @@ bool backmux_parse_label(const char *word, int *zone, int *win, char *quad) {
     }
     if (word[i]) return false;
     *zone = z;
-    *win = word[1] - '0';
+    *win = word[0] - '0';
     *quad = q;
     return true;
 }
 
-/* The label as people see it: "w2", "w2C", "w2Cz3" (zone 0: none). */
+/* The label as people see it: "2", "2C", "2Cz3" (zone 0: none). */
 void backmux_format_label(char *out, size_t n, int zone, int win, char quad) {
     char z[12] = "";
     if (zone > 0) snprintf(z, sizeof(z), "z%d", zone);
-    if (quad) snprintf(out, n, "w%d%c%s", win, quad, z);
-    else snprintf(out, n, "w%d%s", win, z);
+    if (quad) snprintf(out, n, "%d%c%s", win, quad, z);
+    else snprintf(out, n, "%d%s", win, z);
 }
 
 bool backmux_valid_id_prefix(const char *id) {

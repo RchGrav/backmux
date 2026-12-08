@@ -87,7 +87,7 @@ test_shell_is_the_persons_screen() {
   "$BACKMUX_TEST_BIN" wait sterm --match 'chat ->' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
-  out_has '^─ w1 ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  out_has '^─ 1A ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   out_has '^ \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   # the keyboard is the shell's
   "$BACKMUX_TEST_BIN" send sterm 'echo TYPED-IN-SHELL' -k Enter || return 1
@@ -255,14 +255,14 @@ test_places_name_panes_for_every_verb() {
   "$BACKMUX_TEST_BIN" wait pb --match 'to the place' --timeout 5000 >/dev/null || { echo "msg 1b did not reach pb" >&2; return 1; }
   # a bare window number names a pane only while it is alone in its window
   rc=0; "$BACKMUX_TEST_BIN" peek w1 >/dev/null 2>"$TEST_ROOT/win.err" || rc=$?
-  [ "$rc" -ne 0 ] && grep -q 'w1 has more than one pane: say w1A, w1B, w1C or w1D' "$TEST_ROOT/win.err" || { echo "peek w1 on a split window did not ask for the quad (rc=$rc)" >&2; cat "$TEST_ROOT/win.err" >&2; return 1; }
+  [ "$rc" -ne 0 ] && grep -q 'w1 has more than one pane: say 1A, 1B, 1C or 1D' "$TEST_ROOT/win.err" || { echo "peek w1 on a split window did not ask for the quad (rc=$rc)" >&2; cat "$TEST_ROOT/win.err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" swap pb w2A >/dev/null 2>&1 || return 1
   out_has 'PB-UP' "$BACKMUX_TEST_BIN" peek w2 || { echo "peek w2 did not reach pb, alone in window 2" >&2; return 1; }
   out_has 'PA-UP' "$BACKMUX_TEST_BIN" peek w1 || { echo "peek w1 did not reach pa, alone in window 1" >&2; return 1; }
   # a process named like a label: refused
   "$BACKMUX_TEST_BIN" detach --name w1a -- sh -c 'exec cat' >/dev/null || return 1
   rc=0; "$BACKMUX_TEST_BIN" info w1a >/dev/null 2>"$TEST_ROOT/amb.err" || rc=$?
-  [ "$rc" -eq 6 ] && grep -q "both pane w1A (pa)" "$TEST_ROOT/amb.err" || { echo "a label and a name alike were not refused (rc=$rc)" >&2; cat "$TEST_ROOT/amb.err" >&2; return 1; }
+  [ "$rc" -eq 6 ] && grep -q "both pane 1A (pa)" "$TEST_ROOT/amb.err" || { echo "a label and a name alike were not refused (rc=$rc)" >&2; cat "$TEST_ROOT/amb.err" >&2; return 1; }
   # no terminal showing panes: w1a is the process named w1a
   "$BACKMUX_TEST_BIN" end term >/dev/null 2>&1 || true
   for rc in $(seq 1 30); do [ -z "$(mux_slots)" ] && break; sleep 0.1; done
@@ -304,7 +304,7 @@ test_map_moves_and_zones() {
   # the Record Manager shows the label of a pane that is already here;
   # Enter moves that pane to the active pane's place (m2, running: a trade)
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex 'm1 +cat +Pane w1A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's label" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'm1 +cat +Pane 1A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's label" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   for i in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep '  in ' | grep -q 'mark-m1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
   out_has 'Enter Move here' "$BACKMUX_TEST_BIN" peek term || { echo "the keys do not say Enter moves the pane here" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1

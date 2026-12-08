@@ -163,7 +163,7 @@ static pid_t read_pane_list(const struct backmux_store *user_store, char **out, 
 }
 
 /* A label (backmux_parse_label) as the process at it, on the terminal
- * showing panes: "w2C" (window 2, quad C) or "w2" (the only pane of window
+ * showing panes: "2C" or "w2C" (window 2, quad C), or "w2" (the only pane of window
  * 2), in the zone on screen or, with "z3" after it, in zone 3. 0 and
  * id/name set; 2 "w2" names a window with more than one pane; 1 the word is
  * not a label, no terminal says, or no pane is there. The list's lines are
@@ -297,7 +297,7 @@ int backmux_cmd_swap_action(const struct backmux_invocation *inv,
     if (argc == 1) {
         const char *comma = strchr(argv[0], ',');
         if (!comma || comma == argv[0] || !comma[1] || (size_t)(comma - argv[0]) >= sizeof(a)) {
-            fprintf(stderr, "usage: backmux swap TARGET,TARGET | TARGET TARGET   (labels like w2C, process names or IDs)\n");
+            fprintf(stderr, "usage: backmux swap TARGET,TARGET | TARGET TARGET   (labels like 2C, process names or IDs)\n");
             return BACKMUX_EXIT_USAGE;
         }
         snprintf(a, sizeof(a), "%.*s", (int)(comma - argv[0]), argv[0]);

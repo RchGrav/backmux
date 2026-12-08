@@ -85,7 +85,7 @@ for each log or recording with no process record, on five tabs:
 The tab row at the top shows how many rows of each tab the filter shows.
 Ctrl-Space r opens the tab that holds the active pane's row, normally
 Running; a counter on the bar opens the tab of its kind, and Ctrl-Space S
-opens Layouts. The window is as tall as the fullest tab needs. The columns are the name, the command, the state (`Pane w1A`
+opens Layouts. The window is as tall as the fullest tab needs. The columns are the name, the command, the state (`Pane 1A`
 when a pane shows the process, by its label, `Pane w1Az3` for a pane in
 zone 3, `Running`, `Ended`, or `No record`), and four cells.
 The command is what the process runs now, read again about once a second:
@@ -291,10 +291,11 @@ at a time, and no pane reaches into another zone. Why separate zones:
 overlapping zones gave no use in practice and made positions hard to
 follow.
 
-**Labels.** A pane's label is `w` and its window's number when it is alone
-in its window (`w2`), and the window and quad otherwise (`w2C`). Labels
-refer to the zone on screen; `z` and a zone's number after a label name
-another zone (`w2Cz3`). The name bars show them, and every command takes
+**Labels.** A pane's label is its window's number and its quad (`2C`).
+Commands also take `w` first (`w2C`), and `w` with the window alone
+(`w2`) for a pane alone in its window. Labels refer to the zone on
+screen; `z` and a zone's number after a label name another zone
+(`2Cz3`). The name bars show them, and every command takes
 them as targets. Why `w` first: a label is never read as a number, a size
 or a PID, and `w` is not a hex digit, so a label is never an ID. Layout files and `chat/mux.<pid>`,
 which programs read, store a quad as zone, window and quad: `32C`.
@@ -502,7 +503,7 @@ and whether panes were added, removed or moved since the save. See
 `backmux help layout`.
 
 **One way to name a pane.** Every command takes a label as a target
-(`backmux msg w2c "..."`, `backmux peek w1B`, `backmux peek w2`), read from the terminal it runs
+(`backmux msg 2C "..."`, `backmux peek 1B`, `backmux peek w2`), read from the terminal it runs
 in or the only one showing panes, as well as a process name or id by the
 shortest prefix that is unique (`backmux help targets`); `backmux swap` and
 the compositor's requests resolve the same way. An exact name or id wins; anything that could mean
@@ -568,8 +569,7 @@ what is not built yet, is in
 
 With Info on (Ctrl-Space i, or Info on the bar), each pane has a name bar on
 the line above it: the window's `[|]` or `[-]` (on the window's first pane
-on screen, when a click on it changes the screen), its label in the base (`w1A`, or `w1` when it is alone in its
-window - the same in every view) and state (LOCKED, ZOOM, the active mode)
+on screen, when a click on it changes the screen), its label in the base (`1A` - the same in every view) and state (LOCKED, ZOOM, the active mode)
 at the left, its name in a box in the middle, and at the right what it runs,
 with its CPU and memory (its terminal's foreground job: a harness started
 from a shell is what is busy, not the shell). What it runs is the agent

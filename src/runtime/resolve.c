@@ -373,8 +373,9 @@ static int resolve_name_or_id(const struct backmux_invocation *inv,
     return report_missing ? backmux_report_not_found(token) : 5;
 }
 
-/* A word as a target: a pane's label on the terminal showing panes ("w2C"
- * or "w2", as its name bars show it, "w2Cz3" in zone 3), or a process name or id
+/* A word as a target: a pane's label on the terminal showing panes ("2C",
+ * as its name bars show it, or "w2C"; "w2" for a window's only pane; "2Cz3"
+ * in zone 3), or a process name or id
  * (resolve_name_or_id). A label that is also a name or the start of an id
  * is refused, not guessed. Why labels: every verb takes the words a person
  * sees on the screen. */
@@ -399,7 +400,7 @@ static int resolve_word(const struct backmux_invocation *inv,
         if (rc == 5 && report_missing) {
             char q[5][BACKMUX_LABEL_MAX];
             for (int i = 0; i < 5; i++) backmux_format_label(q[i], sizeof(q[i]), zone, win, i ? "ABCD"[i - 1] : 0);
-            fprintf(stderr, "backmux: error: %s has more than one pane: say %s, %s, %s or %s\n", q[0], q[1], q[2], q[3], q[4]);
+            fprintf(stderr, "backmux: error: %s has more than one pane: say %s, %s, %s or %s\n", token, q[1], q[2], q[3], q[4]);
         }
         return rc;
     }
