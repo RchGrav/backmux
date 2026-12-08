@@ -19,7 +19,7 @@ static const char set_usage[] =
     "usage: backmux set <target> <setting>[=<value>]\n"
     "       backmux unset <target> <setting>\n"
     "settings: working=DIR, program=PROGRAM, args=ARGS (or: args -- ARG...), name=NAME, source=FILE,\n"
-    "          multi=on|off\n";
+    "          multi=on|off, shell=on|SHELL\n";
 
 static const char *label_of(const struct backmux_run_record *r, char *display, size_t n) {
     if (r->has_name && r->name[0]) return r->name;
@@ -79,7 +79,7 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
         return BACKMUX_EXIT_USAGE;
     }
     if (strcmp(key, "working") && strcmp(key, "program") && !is_args && strcmp(key, "name") && strcmp(key, "source") &&
-        strcmp(key, "multi")) {
+        strcmp(key, "multi") && strcmp(key, "shell")) {
         fprintf(stderr, "backmux: error: unknown setting '%s'\n%s", key, set_usage);
         return BACKMUX_EXIT_USAGE;
     }
@@ -93,7 +93,8 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
                                         : "the process name is required; use backmux set NAME name=...");
         return BACKMUX_EXIT_USAGE;
     }
-    if (!unset && (!strcmp(key, "working") || !strcmp(key, "program") || !strcmp(key, "name") || !strcmp(key, "source")) &&
+    if (!unset &&
+        (!strcmp(key, "working") || !strcmp(key, "program") || !strcmp(key, "name") || !strcmp(key, "source") || !strcmp(key, "shell")) &&
         (!value || !*value)) {
         fprintf(stderr, "backmux: error: %s requires a value: backmux set %s %s=...\n", key, token, key);
         return BACKMUX_EXIT_USAGE;
@@ -108,6 +109,12 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
     char new_working[BACKMUX_PATH_MAX] = "";
     char new_program[BACKMUX_PATH_MAX] = "";
     char new_source[BACKMUX_PATH_MAX] = "";
+    char new_shell[BACKMUX_PATH_MAX] = "";
+    if (!unset && !strcmp(key, "shell") && backmux_shell_resolve(value, new_shell, sizeof(new_shell)) != 0) {
+        fprintf(stderr, "backmux: error: shell: '%s' was not found: give on (your login shell), a shell /etc/shells lists, or a path\n",
+                value);
+        return 127;
+    }
     if (!unset && !strcmp(key, "source")) {
         char cwd[BACKMUX_PATH_MAX], abs[BACKMUX_PATH_MAX];
         struct stat st;
@@ -174,6 +181,16 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
     } else if (!strcmp(key, "multi")) {
         /* on: each launch from the Record Manager starts a new process. */
         r.recipe.allow_multi = !unset && !strcmp(value, "on");
+    } else if (!strcmp(key, "shell")) {
+        if (r.recipe.has_host && !unset) {
+            fprintf(stderr, "backmux: error: shell: %s runs on %s, where its command starts in the login shell\n", token, r.recipe.host);
+            rc = BACKMUX_EXIT_USAGE;
+            goto out;
+        }
+        /* on: the program is typed into this shell at launch, and its pane
+         * stays at the prompt when it ends (runtime/restore.c) */
+        r.recipe.has_shell = !unset;
+        snprintf(r.recipe.shell, sizeof(r.recipe.shell), "%s", unset ? "" : new_shell);
     } else if (!strcmp(key, "source")) {
         r.recipe.has_env_source = !unset;
         snprintf(r.recipe.env_source, sizeof(r.recipe.env_source), "%s", unset ? "" : new_source);
@@ -215,7 +232,8 @@ int backmux_cmd_set_action(const struct backmux_invocation *inv,
         new_argv[0] = old_argv[0];
         for (int i = 0; i < nwords; i++) new_argv[1 + i] = words[i];
     }
-    if (is_args || !strcmp(key, "program")) r.recipe.explicit_command = true;
+    /* the launch record, not the terminal last observed, says what starts */
+    if (is_args || !strcmp(key, "program") || !strcmp(key, "shell")) r.recipe.explicit_command = true;
     char out_path[BACKMUX_PATH_MAX];
     if (backmux_write_record_atomic(target.store.record_dir, &r, new_argc, new_argv, out_path, sizeof(out_path)) != 0) {
         fprintf(stderr, "backmux: error: cannot write %s's record: %s\n", token, strerror(errno));
@@ -367,6 +385,7 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     }
     print_terminal_state(&r, st);
     puts("\nLAUNCH AND RESTORATION");
+    if (r.recipe.has_shell) printf("shell:     %s (the program is typed into it)\n", r.recipe.shell);
     printf("program:   %s\n", r.recipe.has_executable ? r.recipe.executable :
            r.recipe.argc > 0 && r.recipe.argv ? r.recipe.argv[0] : "?");
     printf("args:      %s\n", args[0] ? args : "-");

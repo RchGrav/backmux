@@ -101,6 +101,7 @@ struct backmux_restore {
     const char *exec_path; /* borrowed from the process record */
     int argc;
     char **argv;           /* borrowed from the process record */
+    char *shell_argv[2];   /* Shell on: the shell, borrowed */
     char *input;
     char note[BACKMUX_PATH_MAX + 160]; /* room for a directory's path */
 };

@@ -131,6 +131,7 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
     key_string(f, &first, "restart", recipe->has_restart_policy ? recipe->restart_policy : NULL);
     key_string(f, &first, "env_source", recipe->has_env_source ? recipe->env_source : NULL);
     key_string(f, &first, "host", recipe->has_host ? recipe->host : NULL);
+    key_string(f, &first, "shell", recipe->has_shell ? recipe->shell : NULL);
     start_object(f, &first, "mode", &in);
     key_bool(f, &in, "tty", recipe->mode_tty);
     key_bool(f, &in, "interactive", recipe->mode_interactive);

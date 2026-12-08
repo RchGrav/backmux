@@ -88,5 +88,11 @@ int backmux_resolve_existing_path_from_cwd(const char *token, const char *cwd, c
 bool backmux_path_is_within_dir(const char *path, const char *dir);
 int backmux_resolve_self_executable_path(const char *argv0, char *out, size_t n);
 int backmux_lookup_passwd_by_uid(uid_t uid, struct backmux_passwd_entry *out);
+/* The shells a launch record's Shell setting offers, up to max: /etc/shells,
+ * one per program name, then pwsh when it is on PATH; their count. resolve:
+ * on (the login shell, $SHELL), a name among them, or a path or a program
+ * on PATH, as an absolute path; -1 when none is found (platform/shells.c). */
+int backmux_shells_list(char (*out)[BACKMUX_PATH_MAX], int max);
+int backmux_shell_resolve(const char *value, char *out, size_t n);
 
 #endif /* BACKMUX_PLATFORM_H */

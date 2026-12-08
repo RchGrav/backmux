@@ -30,7 +30,7 @@ enum manager_column { COL_NAME, COL_RECIPE, COL_LOGS, COL_RECORDINGS, COL_RUNNIN
 enum manager_tab { TAB_RUNNING, TAB_ENDED, TAB_SAVED, TAB_LAYOUTS, TAB_REMOTES, TAB_COUNT };
 
 /* The edit form's fields, top to bottom (mux_manager_form.c). */
-enum manager_form_field { FORM_NAME, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_FIELDS };
+enum manager_form_field { FORM_NAME, FORM_SHELL, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_FIELDS };
 
 struct mux_manager {
     struct backmux_session_item *items; /* the rows the filter shows */
