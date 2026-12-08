@@ -115,6 +115,18 @@ int backmux_start_retained_shell(const struct backmux_invocation *inv, const str
 /* Ask the workspace that shows panes (chat/mux.<pid>.ask) and wait for its
  * answer: 0 and *answer "ok..." or "error WHY"; -1 when there was nobody
  * to ask (said on stderr). */
+/* A linked machine's process, by its name (runtime/linked_find.c). */
+struct backmux_linked_hit {
+    char machine[ALIAS_MAX_LEN + 1], id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
+    bool running, tty;
+};
+/* How many linked machines' processes have the name word (prefix: whose
+ * name starts with it); the first in hit. */
+int backmux_linked_find(const struct backmux_store *store, const char *word, bool prefix, struct backmux_linked_hit *hit);
+/* The process record a lone backmux TOKEN names (an ID, then a name), as
+ * redial finds it: 1 found (its ID in out), 0 none, -2 ambiguous (said on
+ * stderr), -1 unreadable. */
+int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN]);
 int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
                          char *answer, size_t an);
 int backmux_collect_history(const struct backmux_store *store, const char *boot, bool include_lost, int *removed);

@@ -28,9 +28,12 @@ static bool detaching(const struct mux *m, const struct pane *p) {
 
 static void drop_ended(struct mux *m) {
     bool any = false;
+    char back[ID_STR_LEN] = "";
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
         if (p && p->ended) {
+            struct pane *to = m->active == p ? mux_back_of(m, p) : NULL;
+            if (to) snprintf(back, sizeof(back), "%s", to->id);
             bool detached = detaching(m, p);
             if (!detached && mux_play_on(m, p)) continue;
             if (detached && mux_pane_here(m) == 1) {
@@ -53,6 +56,8 @@ static void drop_ended(struct mux *m) {
         }
     }
     if (any) mux_settle(m);
+    for (int i = 0; back[0] && i < MUX_SLOTS; i++) /* the pane it was opened from, by backmux NAME */
+        if (m->base[i] && !m->base[i]->ended && !strcmp(m->base[i]->id, back)) mux_set_focus(m, m->base[i]), back[0] = '\0';
 }
 
 /* The one pane left is a linked machine's process: plain attach cannot

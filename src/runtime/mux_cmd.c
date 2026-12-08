@@ -195,14 +195,11 @@ int backmux_place_to_id(const struct backmux_store *user_store, const char *word
  * inside one). The request goes in chat/mux.<pid>.ask; the answer comes in
  * chat/mux.<pid>.result within wait_ms. 0 and *answer "ok..." or "error
  * WHY"; -1 when there was nobody to ask (said on stderr). */
-int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
-                         char *answer, size_t an) {
-    answer[0] = '\0';
-    char dir[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
+/* The live terminals with panes (chat/mux.<pid>), up to 16, each with
+ * whether it shows the pane here (BACKMUX_ID). */
+static int scan_terminals(const char *dir, struct mux_seen seen[16]) {
     DIR *d = opendir(dir);
     const char *here = getenv("BACKMUX_ID");
-    struct mux_seen seen[16];
     int nseen = 0;
     struct dirent *e;
     while (d && (e = readdir(d)) && nseen < 16) {
@@ -223,6 +220,26 @@ int backmux_ask_terminal(const struct backmux_store *user_store, const char *bod
         nseen++;
     }
     if (d) closedir(d);
+    return nseen;
+}
+
+bool backmux_shown_in_terminal(const struct backmux_store *user_store) {
+    char dir[BACKMUX_PATH_MAX];
+    struct mux_seen seen[16];
+    if (!getenv("BACKMUX_ID") || backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return false;
+    int nseen = scan_terminals(dir, seen);
+    for (int i = 0; i < nseen; i++)
+        if (seen[i].has_here) return true;
+    return false;
+}
+
+int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
+                         char *answer, size_t an) {
+    answer[0] = '\0';
+    char dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
+    struct mux_seen seen[16];
+    int nseen = scan_terminals(dir, seen);
     int pick = -1;
     for (int i = 0; i < nseen; i++)
         if (seen[i].has_here) pick = i;

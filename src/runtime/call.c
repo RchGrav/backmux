@@ -40,6 +40,10 @@ static int find_restart_record(const struct backmux_store *store, const char *to
     return 1;
 }
 
+int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN]) {
+    return find_restart_record(store, token, out);
+}
+
 static int restart_existing_run(const struct backmux_invocation *inv,
                                 const struct backmux_store *store,
                                 bool tail,

@@ -35,11 +35,27 @@ those names; process-ID prefixes and user:/system: scopes apply to process
 targets. An active inbox name cannot also name a process in the same store.
 swap and layout ask the terminal showing panes; see backmux help swap.
 
-COMMAND ABBREVIATIONS
+A LONE WORD AND ABBREVIATIONS
 A unique command prefix is accepted, such as backmux li for backmux list.
-Top-level resolution checks a full command name, a lone process name or ID
-prefix, an executable, then command prefixes and lone process-name prefixes.
+backmux WORD with nothing after it is checked in this order:
+  1. a command name
+  2. a process's whole name, or an ID prefix
+  3. a linked machine's process by its whole name, with no machine after it
+  4. a program on PATH
+  5. a remote machine's whole name: a terminal there, its login shell
+  6. a saved layout's whole name: loaded into the zone in view
+  7. the unique start of a command, a process's name, a linked machine's
+     process's name, or a machine's name
 Multiple matches produce an ambiguity error (exit 6). Names followed by
-arguments are treated as programs, not as requests to reconnect.
+arguments are treated as programs, not as requests to reconnect. A program
+wins over a machine of its name: save a launch record for that machine's
+terminal to start it by another name.
+
+Typed in a pane that a workspace shows, backmux WORD, or a program with its
+arguments, opens in a new pane and makes it the active pane; the pane it was
+typed in stays. It starts in that pane's current folder. A process already
+shown becomes the active pane where it is. When the new pane's process ends,
+the focus goes back to the pane it was typed in. -d, -i, -t, -w and
+--restart start it as they do anywhere.
 
 See backmux help system for store selection and permissions.
