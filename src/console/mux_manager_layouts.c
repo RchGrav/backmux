@@ -81,8 +81,8 @@ static bool name_byte(unsigned char b) {
 }
 
 /* The keys of a layout's name while it is typed (a text field,
- * mux_field.h), the zone digit after a, n on any row, and Enter, s and a
- * on a layout's row. True when the key was a layout's. */
+ * mux_field.h), the zone digit after a, n on any row, and Enter, e, s, a
+ * and d (or Delete, twice) on a layout's row. True when the key was a layout's. */
 bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     if (m->panel) return manager->naming;
@@ -114,8 +114,10 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         else snprintf(manager->status, sizeof(manager->status), "%s autoloads into zone %c when backmux shell starts as the first workspace.", name, key[0]);
         return true;
     }
+    if (len == 4 && !memcmp(key, "\x1b[3~", 4)) key = (const unsigned char *)"d", len = 1; /* Delete, as d */
     if (len != 1) return false;
     if (key[0] == 'n') {
+        manager->removing = false;
         mux_manager_name_layout(m);
         return true;
     }
@@ -123,7 +125,18 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
     char name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
     snprintf(name, sizeof(name), "%s", manager->items[manager->selected].name);
     snprintf(machine, sizeof(machine), "%s", manager->items[manager->selected].machine);
-    if (key[0] == '\r' || key[0] == '\n') {
+    bool removing = manager->removing;
+    manager->removing = false;
+    if (key[0] == 'd' && machine[0]) {
+        snprintf(manager->status, sizeof(manager->status), "A layout of %.64s: delete it on that machine.", machine);
+    } else if (key[0] == 'd' && !removing) { /* d or Delete twice: backmux layout rm */
+        manager->removing = true;
+        snprintf(manager->status, sizeof(manager->status), "Press d or Delete again to delete layout %s; no process is touched.", name);
+    } else if (key[0] == 'd') {
+        char *args[] = {"layout", "rm", name, NULL};
+        if (mux_manager_run(m, NULL, args, NULL, 0)) snprintf(manager->status, sizeof(manager->status), "Deleted layout %s.", name);
+        mux_manager_reread(m);
+    } else if (key[0] == '\r' || key[0] == '\n') {
         const char *why = NULL;
         m->fl = FL_NONE; /* the list closes so the layout shows */
         if (mux_layout_load(m, machine[0] ? machine : NULL, name, -1, NULL, &why)) mux_notice(m, "%s", m->layout_result);

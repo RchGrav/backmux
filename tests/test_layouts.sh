@@ -195,9 +195,40 @@ test_layouts_rm_everywhere() {
   ! grep -q "$b" "$d/one" || { echo "delete left rb's pane or record line in the layout" >&2; cat "$d/one" >&2; return 1; }
 }
 
+# On the Layouts tab, d or Delete asks, and a second d or Delete deletes
+# the layout as backmux layout rm does; Esc between them keeps it.
+test_layouts_delete_key() {
+  local d="$HOME/.config/backmux/layouts"
+  "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match myshell --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" layout save gone1 >/dev/null 2>&1 && "$BACKMUX_TEST_BIN" layout save gone2 >/dev/null 2>&1 || return 1
+  layout_row_shows term 'gone1' gone1 open || return 1
+  "$BACKMUX_TEST_BIN" send term -k d || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Press d or Delete again to delete layout gone1' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k Delete || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Deleted layout gone1' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ ! -e "$d/gone1" ] && [ -e "$d/gone2" ] || { echo "d then Delete did not delete only gone1" >&2; ls "$d" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  wait_gone term 'filter gone1' || return 1
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  wait_gone term 'Record Manager' || return 1
+  layout_row_shows term 'gone2' gone2 open || return 1
+  "$BACKMUX_TEST_BIN" send term -k Delete || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Press d or Delete again' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  wait_gone term 'Press d or Delete again' || return 1
+  "$BACKMUX_TEST_BIN" send term -k d || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Press d or Delete again to delete layout gone2' --timeout 5000 >/dev/null || return 1
+  [ -e "$d/gone2" ] || { echo "Esc did not keep gone2" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k d || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Deleted layout gone2' --timeout 5000 >/dev/null || return 1
+  [ ! -e "$d/gone2" ] || { echo "d d did not delete gone2" >&2; return 1; }
+}
+
 register_layout_tests() {
   run_test "layouts: one zone by ID; saving it saves every pane, an unsaved one goes back in whole; a load takes what runs, starts what ended, never a second copy" test_layouts_one_zone_by_name
   run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
   run_test "layouts: rm and delete take a process out of every layout, its panes and its record copy" test_layouts_rm_everywhere
+  run_test "layouts: d or Delete twice on the Layouts tab deletes a layout; Esc between keeps it" test_layouts_delete_key
   run_test "layouts: autoload into a zone when the machine's first workspace starts; the Record Manager marks the zone" test_layouts_autoload
 }

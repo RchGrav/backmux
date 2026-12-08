@@ -156,12 +156,12 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
     } else if (g->zoning) {
         KEY("1-9", "Zone"), KEY("0", "No autoload");
+    } else if (g->removing) {
+        KEY("d", mux_manager_on_layout(m) ? "Delete" : "Remove");
     } else if (mux_manager_on_layout(m) && g->items[g->selected].machine[0]) { /* a linked machine's */
         KEY("Enter", "Load here"), KEY("e", "Edit"), KEY("n", "New layout");
     } else if (mux_manager_on_layout(m)) {
-        KEY("Enter", "Load here"), KEY("e", "Edit"), KEY("s", "Save over"), KEY("a", "Autoload"), KEY("n", "New layout");
-    } else if (g->removing) {
-        KEY("d", "Remove");
+        KEY("Enter", "Load here"), KEY("e", "Edit"), KEY("s", "Save over"), KEY("a", "Autoload"), KEY("d", "Delete"), KEY("n", "New layout");
     } else if (mux_manager_on_remote(m)) {
         bool linked = strcmp(mux_manager_remote_state(m, g->items[g->selected].name), "Remote") != 0;
         char command[8];
