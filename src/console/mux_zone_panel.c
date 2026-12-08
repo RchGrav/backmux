@@ -31,6 +31,7 @@
  * the panel's left side, 1 past its right side, and up over its title
  * bar. */
 #include "mux.h"
+#include "mux_agent_color.h"
 
 #define ZW 6                   /* a zone's columns: one per quad across */
 #define ZH 3                   /* a zone's rows: one per window down */
@@ -42,9 +43,10 @@ _Static_assert(ZP_W == ZONE_PANEL_W && ZP_H == ZONE_PANEL_H, "mux_panel.h gives 
 #define CV_H (ZP_H + 2 * MG)
 #define FLASH_MS 250           /* a free quad under the pointer: on and off this long */
 
-/* A quad's color (256-color palette): free, free on screen, a home, a home
- * on screen, the active pane's home. */
-enum { Q_FREE = 236, Q_FREE_SEEN = 239, Q_HOME = 250, Q_HOME_SEEN = 255, Q_ACTIVE = 150 };
+/* A quad's color (256-color palette): free, free on screen, the home of a
+ * program that is not an agent, the same on screen, the active pane's
+ * home. An agent's home is in its color (mux_agent_color.h). */
+enum { Q_FREE = 16, Q_FREE_SEEN = 236, Q_HOME = 244, Q_HOME_SEEN = 250, Q_ACTIVE = 231 };
 
 static int body_row(const struct mux *m) {
     return mux_panel_body_row(m, PANEL_ZONES);
@@ -122,6 +124,7 @@ static int quad_color(const struct mux *m, int x, int y) {
     int last = mux_view_n(m) - 1;
     bool seen = x >= m->vx && x <= m->vx + last && y >= m->vy && y <= m->vy + last;
     if (p && p == m->active) return Q_ACTIVE;
+    if (p && p->agent[0]) return mux_agent_color(p->agent);
     if (p) return seen ? Q_HOME_SEEN : Q_HOME;
     return seen ? Q_FREE_SEEN : Q_FREE;
 }
@@ -137,7 +140,7 @@ static void draw_box(struct mux *m, int row, int col, int q) {
     int f = flashing(m);
     bool lit = f >= 0 && (m->pn.mag.pane ? f == q : true) && (m->now / FLASH_MS) % 2 == 0;
     const struct pane *p = m->base[mux_rank_slot(m->pn.mag.at * 4 + q)];
-    struct comp_style st = {0, 16, p && p == m->pn.mag.pane ? Q_ACTIVE : p ? Q_HOME : Q_FREE};
+    struct comp_style st = {0, 16, p && p == m->pn.mag.pane ? Q_ACTIVE : p && p->agent[0] ? mux_agent_color(p->agent) : p ? Q_HOME : Q_FREE};
     for (int i = 0; i < 2; i++) put_cell(m, row, col + i, ' ', lit ? &ST_MAP_DROP : &st);
 }
 

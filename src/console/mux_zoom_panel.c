@@ -67,8 +67,8 @@ bool mux_zoom_slider_mouse(struct mux *m, int b, int row, int col, bool release,
 
 void mux_zoom_panel_draw(struct mux *m) {
     const struct float_win *f = &m->pn.f[PANEL_ZOOM];
-    comp_fill(m->comp, f->y + 1, f->x, ZOOM_PANEL_W, &ST_BOX);
-    mux_zoom_slider_draw(m, f->y + 1, f->x + 1, &ST_BOX);
+    comp_fill(m->comp, f->y + 1, f->x, ZOOM_PANEL_W, &ST_MAP_LINE);
+    mux_zoom_slider_draw(m, f->y + 1, f->x + 1, &ST_MAP_LINE);
 }
 
 bool mux_zoom_panel_key(struct mux *m, const unsigned char *k, size_t n) {
