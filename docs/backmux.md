@@ -637,7 +637,7 @@ the keys do. From the left:
 | Records | Highlighted while the Record Manager is open | Open or close the Record Manager |
 | Sort, Spread, Pack | The view; highlighted while on | Toggle it |
 | Slide | Whether the view slides when it moves | Toggle it (kept in the config) |
-| Zoom, Lock | Highlighted while on, for the active pane | Toggle |
+| Zoom, Lock | Always shown; highlighted while on, for the active pane | Toggle |
 | Move | Highlighted while the arrows move the active pane | Start or end moving |
 | `?` | Highlighted while keyboard help is shown | Show or close keyboard help |
 | CPU, MEM, time | The machine's load and memory | |

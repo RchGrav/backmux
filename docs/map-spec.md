@@ -215,7 +215,10 @@ can show parts of up to four windows, and each keeps its own shape.
    the zoom panel, a small floating window in the lower right that holds
    the level's slider: Left and Right step it, Esc closes it, and a drag on
    its title bar moves it. The windows panel's slider is the same setting
-   (section 10). The Zoom button is green at every level but 2 by 2. At 1
+   (section 10). The Zoom button is always on the bar, green at every
+   level but 2 by 2. Why always: a button that came and went moved the
+   buttons beside it, and with it gone a zoom could not be undone from the
+   bar (the person's report, 2026-12-08). At 1
    by 1, zoom stays on while other panes are selected. During a temporary
    zoom the Zoom button is yellow. A temporary zoom ends when another pane
    becomes active or the view moves, and Ctrl-Space z also ends it,
