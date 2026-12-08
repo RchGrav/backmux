@@ -247,7 +247,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
     free(text);
     if (!readable || !f.n) {
         snprintf(m->layout_result, sizeof(m->layout_result), readable ? "Layout %s has no panes." :
-                 "Layout %s was saved by an older backmux: save it again.", label);
+                 "%s is not a layout file: backmux layout rm deletes it.", label);
         *why = m->layout_result;
         return false;
     }
