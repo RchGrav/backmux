@@ -33,7 +33,10 @@ the zoom level's slider, and moves one quad, half a window: Alt-arrows
 past the screen's edge slide it, smoothly unless backmux config set slide
 off; at a zone's edge they go on to the window across the border. In a 2
 by 2 view half way into an empty window, the panes beside it fill the
-screen; a screen with no pane on it says "No panes here".
+screen. In a larger view, columns and rows of quads with no pane drop out
+and the panes grow into the free quads; the view's own [|] or [-], on the
+first pane on screen, decides which way. A screen with no pane on it says
+"No panes here".
 
 Each of a zone's 6 columns and 6 rows of quads has a weight, and those in
 view share the screen by it. Drag a divider to move weight between its two

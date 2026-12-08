@@ -152,8 +152,8 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
         *why = "could not prepare the layout";
         return false;
     }
-    fprintf(file, "# Backmux layout 5\nview %d %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE,
-            mux_view_wanted(m));
+    fprintf(file, "# Backmux layout 5\nview %d %d %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE,
+            mux_view_wanted(m), m->view_wide[z]);
     const char *lead = "wide";
     for (int w = 0; w < MUX_MAX_WINDOWS; w++)
         if (m->wide[z * 9 + w] && mux_window_residents(g, z * 9 + w)) {
@@ -189,7 +189,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
 struct layout_file {
     struct mux_lay_pane pane[36];
     bool listed[36], wide[MUX_MAX_WINDOWS];
-    int vx, vy, vn, n;
+    int vx, vy, vn, vwide, n;
     short weight[2][MUX_ZONE]; /* columns, rows */
 };
 
@@ -200,7 +200,7 @@ static bool read_layout(char *text, struct layout_file *f) {
     if (!line || strcmp(line, "# Backmux layout 5") != 0) return false;
     while ((line = strsep(&text, "\n")) != NULL) {
         char place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2] = "";
-        if (sscanf(line, "view %d %d %d", &f->vx, &f->vy, &f->vn) >= 2 || mux_adjust_read(line, f->weight)) continue;
+        if (sscanf(line, "view %d %d %d %d", &f->vx, &f->vy, &f->vn, &f->vwide) >= 2 || mux_adjust_read(line, f->weight)) continue;
         if (!strncmp(line, "wide ", 5)) {
             for (char *at = line + 5, *end; *at; at = end) {
                 long w = strtol(at, &end, 10);
@@ -301,6 +301,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         keep_placed = keep_placed || (keep && placed[r] == keep);
     }
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) m->wide[z * 9 + w] = f.wide[w];
+    m->view_wide[z] = f.vwide == 1;
     memcpy(m->colw[z], f.weight[0], sizeof(m->colw[z]));
     memcpy(m->roww[z], f.weight[1], sizeof(m->roww[z]));
     if (z == mux_view_zone(m)) {

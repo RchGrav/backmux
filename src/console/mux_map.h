@@ -71,6 +71,18 @@ void mux_view_size_set(struct mux *m, int n);
 int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS of them */
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
 void mux_view_grid(struct mux *m, int rows, int cols);
+/* A view past 2x2 filled by its panes (mux_view_fill.c): the columns and
+ * rows of quads that hold a pane; free quads given to panes, H or V by
+ * view_wide; and whether H or V changes the screen. */
+void mux_view_live(const struct mux *m, bool *col, bool *row);
+int mux_view_fill(const struct mux *m, struct pane **cell);
+bool mux_view_hv_matters(const struct mux *m);
+/* Whether a name bar's [|] or [-] is the view's, not its window's: past 2x2. */
+bool mux_view_hv_view(const struct mux *m);
+/* Column (or row) k's segment in seg, each segment's weight in sw, from
+ * the weights w; returns how many. Past 2x2 a segment runs between two
+ * lines a pane ends on; else each column is its own. */
+int mux_view_segments(const struct mux *m, bool cols, const int *w, int *seg, long *sw);
 bool mux_cells_span(const struct mux *m, const struct pane *p, int *c0, int *c1, int *r0, int *r1);
 /* mux_adjust.c: each zone's weights for its columns and rows of quads */
 void mux_adjust_weights(const struct mux *m, int *cw, int *rw);
