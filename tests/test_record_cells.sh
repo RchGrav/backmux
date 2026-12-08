@@ -193,8 +193,9 @@ test_page_plays_a_redrawn_screen_without_flicker() {
 }
 
 # A program that writes lines of text is recorded as lines only, with no
-# screen, and the page lays the lines out at its terminal size: 80 columns
-# at first, so a line of 100 from a terminal 120 wide wraps after 80.
+# screen, and the page lays the lines out at the size it has: read at
+# 80x25 (tests/html_screens.py), a line of 100 from a terminal 120 wide
+# wraps after 80.
 test_page_lays_out_lines_of_text() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
   local page="$TEST_ROOT/lines.html" long
