@@ -182,7 +182,7 @@ SH
   "$BACKMUX_TEST_BIN" wait term --match 'Run 2/2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term '[' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term x && "$BACKMUX_TEST_BIN" wait term --match '(S)tart' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term x && "$BACKMUX_TEST_BIN" wait term --match 'Trim' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter && "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use all of run 1.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1

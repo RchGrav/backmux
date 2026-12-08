@@ -71,7 +71,7 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
      * (their keys still work), the speed, the timecode. The progress bar
      * takes what is left. */
     int time_w = (int)strlen(code) + 1, run_w = run[0] ? (int)strlen(run) + 1 : 0;
-    int ends_w = bar->range ? 8 + 6 : 0; /* "(S)tart " and " (E)nd": kept, as Enter needs them seen */
+    int ends_w = bar->range ? 5 + 6 : 0; /* "Trim " and " Enter": kept, as they say what the bar does now */
     width -= ends_w;
     int buttons_w = 3 * BUTTON_W + 1, speed_w = SPEED_W + 1;
     if (width < buttons_w + speed_w + time_w + run_w + BAR_MIN) run_w = 0;
@@ -101,12 +101,11 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         put(comp, row, x, run_w - 1, run, &ST_DIM);
         x += run_w;
     }
-    if (bar->range) {
-        hit->start_x = x, hit->start_w = 7;
-        put(comp, row, x, 7, "(S)tart", bar->end_moving ? &ST_BUTTON : &ST_END_ON);
-        x += 8;
+    if (bar->range) { /* choosing the part to export: a press on the bar drags the nearer end */
+        put(comp, row, x, 4, "Trim", &ST_END_ON);
+        x += 5;
     }
-    hit->bar_x = x, hit->bar_w = col + width + (ends_w ? 8 : 0) - x;
+    hit->bar_x = x, hit->bar_w = col + width + (ends_w ? 5 : 0) - x;
     double total = bar->total_ns ? (double)bar->total_ns : 1.0;
     double from = bar->range ? (double)bar->from_ns / total : 0.0;
     double to = bar->range ? (double)bar->to_ns / total : bar->total_ns ? (double)bar->done_ns / total : 1.0;
@@ -116,10 +115,7 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         if (to > 1.0) from = 1.0 - eighth, to = 1.0;
     }
     if (hit->bar_w > 0) draw_progress(comp, row, hit->bar_x, hit->bar_w, from, to, state);
-    if (bar->range) {
-        hit->end_x = hit->bar_x + hit->bar_w + 1, hit->end_w = 5;
-        put(comp, row, hit->end_x, 5, "(E)nd", bar->end_moving ? &ST_END_ON : &ST_BUTTON);
-    }
+    if (bar->range) put(comp, row, hit->bar_x + hit->bar_w + 1, 5, "Enter", &ST_DIM);
 }
 
 enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {
@@ -129,8 +125,6 @@ enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {
     }
     if (hit->time_w && col >= hit->time_x && col < hit->time_x + hit->time_w) return PLAY_BAR_TIME;
     if (hit->bar_w > 0 && col >= hit->bar_x && col < hit->bar_x + hit->bar_w) return PLAY_BAR_SEEK;
-    if (hit->start_w && col >= hit->start_x && col < hit->start_x + hit->start_w) return PLAY_BAR_START;
-    if (hit->end_w && col >= hit->end_x && col < hit->end_x + hit->end_w) return PLAY_BAR_END;
     return PLAY_BAR_NONE;
 }
 

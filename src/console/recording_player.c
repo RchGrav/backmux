@@ -170,9 +170,14 @@ bool recording_player_press(struct recording_player *p, int row, int col, int64_
     case PLAY_BAR_FORWARD: (void)recording_player_key(p, (const unsigned char *)".", 1, now); break;
     case PLAY_BAR_TOGGLE: (void)recording_player_key(p, (const unsigned char *)" ", 1, now); break;
     case PLAY_BAR_TIME: p->remaining = !p->remaining; break;
-    case PLAY_BAR_SEEK: recording_player_seek(p, col); return true;
-    case PLAY_BAR_START: recording_player_range_pick(p, false); break;
-    case PLAY_BAR_END: recording_player_range_pick(p, true); break;
+    case PLAY_BAR_SEEK:
+        if (p->ranging) { /* the end nearer the press, which the drag then moves */
+            uint64_t t = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
+            uint64_t to_from = t > p->from ? t - p->from : p->from - t, to_to = t > p->to ? t - p->to : p->to - t;
+            recording_player_range_pick(p, to_to < to_from || (to_to == to_from && t >= p->to));
+        }
+        recording_player_seek(p, col);
+        return true;
     default: break;
     }
     return false;

@@ -145,12 +145,11 @@ directory that `backmux manager` was run from.
 
 Use `[` and `]` to switch runs in playback.
 Press `x` to export. For a recording, the export starts on the playback
-bar with all of the run chosen: `(S)tart` is at the left end of the
-progress bar and `(E)nd` at the right, and the bar is filled between them.
-`S`, or a click on `(S)tart`, moves the playhead to the start; `E`, or a
-click on `(E)nd`, to the end. The playback keys, and a press or drag on the
-bar, then move that end, which is highlighted; the start and end do not
-cross. `[` and `]` change runs and choose all of the new run. Enter goes on;
+bar with all of the run chosen, the bar filled between the start and the
+end, `Trim` at its left and `Enter` at its right. A press on the bar moves
+the end nearer to the pointer there, and a drag goes on moving it; the
+start and end do not cross. From the keyboard, `S` moves the playhead to
+the start and `E` to the end, and the playback keys then move that end. `[` and `]` change runs and choose all of the new run. Enter goes on;
 Esc cancels the export. HTML and MP4 export the chosen part; an archive
 holds every run, and an output log the whole log. Choose a file type with
 Up or Down, then press Enter. The filename starts as the suggestion and
