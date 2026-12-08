@@ -110,17 +110,12 @@ void mux_draw_bar(struct mux *m) {
     snprintf(b->full, sizeof(b->full), " Quadrants ");
     snprintf(b->brief, sizeof(b->brief), " Q ");
     /* right: the toggles that act on the focused pane, help, the machine */
-    int on_screen = 0; /* panes in view, each once */
-    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
-        bool seen = false;
-        for (int d = 0; d < c; d++) seen = seen || m->cell[d] == m->cell[c];
-        on_screen += m->cell[c] && !seen;
-    }
-    if (on_screen > 1 || mux_zoom_level(m) != 2) { /* green: a zoom level but 2 by 2; yellow: a temporary zoom, which moving ends */
-        b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : mux_zoom_level(m) != 2 ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
-        snprintf(b->full, sizeof(b->full), " Zoom ");
-        snprintf(b->brief, sizeof(b->brief), " Z ");
-    }
+    /* Zoom, always there, so the bar never shifts and a zoom can always be
+     * undone: green at a zoom level but 2 by 2, yellow for a temporary zoom,
+     * which moving ends */
+    b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : mux_zoom_level(m) != 2 ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
+    snprintf(b->full, sizeof(b->full), " Zoom ");
+    snprintf(b->brief, sizeof(b->brief), " Z ");
     /* Move (Ctrl-Space m): lit while the arrows move the active pane. Why a
      * button and not only the lit ?: the arrows then do not reach the
      * program, and a person who forgot would move a pane when they meant
