@@ -375,12 +375,12 @@ zones and watch the screen follow. A press on a panel draws it on top and
 gives it the keyboard: 1–9 and Esc are then the panel's, and any other key
 goes to the active pane, which takes the keyboard back.
 
-**The windows panel.** The zone's windows and quads, on black, with the
-screen's part boxed in heavy lines. Each pane shows its name centered in
-its quads, in its agent's color (white for another program), and what it
-runs under the name where there is room; the active pane is inverted.
-While a pane is dragged, every other pane shows as a block in its color,
-and the dragged pane shows, with its name, on the quad it would land on.
+**The windows panel.** The zone's windows and quads, with the screen's part
+boxed in heavy lines. Each pane's name shows centered in its quads, in its
+agent's color, with what it runs under it where there is room; the active
+pane is green, and quads with no pane are gray. While a pane is dragged,
+each pane shows as a block on the quad it is placed at, and the dragged
+pane shows with its name on the quad it would land on.
 A window's `[|]` or `[-]` shows on its top border
 where it shows on the name bar: where a click on it changes how the panes
 are divided. A click on a pane shows its window and makes the pane active;
@@ -405,9 +405,8 @@ item's first letter, also choose; Esc or a press off the menu closes it.
 **The zone panel.** Ctrl-Space 0, or a click on the right braille map,
 opens it to the right of the windows panel. Each zone shows as 6 columns by
 3 rows: a column per quad across, a row per window down, each cell's halves
-the two quads above each other, on black. An agent's home is in its
-color, another program's gray, the active pane's white, and the quads on
-screen a shade lighter; the zone on screen
+the two quads above each other. A pane's home is light gray, the active
+pane's green, and the quads on screen a shade lighter; the zone on screen
 is boxed in heavy lines. A click on a window shows it, empty or not, and
 a double click also opens the windows panel. Pressing 1–9 goes to a zone,
 and an empty zone gets a new terminal.
@@ -573,31 +572,32 @@ window - the same in every view) and state (LOCKED, ZOOM, the active mode)
 at the left, its name in a box in the middle, and at the right what it runs,
 with its CPU and memory (its terminal's foreground job: a harness started
 from a shell is what is busy, not the shell). What it runs is the agent
-harness, in its color; else the program its terminal runs in the foreground, in
+harness, in its color (below); else the program its terminal runs in the foreground, in
 grey (`nano` started from bash shows `nano`, and `bash` again when it exits);
 else the program it was launched with. The bar sits on the split line where there is one, so it costs a row
 only at the top of the screen. Why: the name is what `msg`, `attach` and every
 agent take, and status belongs in one steady place per pane; nothing else
 puts names on the screen (no names on attach, focus or click).
 
-The name box shows the name in the color of the agent harness the pane
-runs, on black: white for a program that is not an agent. The active
-pane's box is inverted, the name in black or white on the color. The
-windows panel and the zone panel use the same colors
-(`src/console/mux_agent_color.c`):
+An agent harness's name shows in its color; on the active pane's name
+bar it shows in its selected style, bold on its color. The windows panel
+shows each agent pane's name in the same color, and, during a drag, a
+block in the selected background (`src/console/mux_agent_color.c`). A
+program that is not an agent keeps the name bar's gray.
 
-| Agent harness | Color (256-color) |
-|---|---|
-| claude | 166, orange |
-| gemini, agy, antigravity | 33, blue |
-| codex | 35, green |
-| copilot | 99, purple |
-| cursor, cursor-agent | 31, teal |
-| aider | 172, amber |
-| opencode | 196, red |
-| goose, cline | 38, cyan |
-| any other agent (pi, hermes, crush, one named with `--agent`) | 220, yellow |
-| a program that is not an agent | 255, white |
+| Agent harness | Text color | Selected (text on background) |
+|---|---|---|
+| claude | 208 | 16 on 208 |
+| gemini, agy, antigravity | 39 | 231 on 27 |
+| codex | 42 | 16 on 35 |
+| copilot | 141 | 231 on 92 |
+| cursor, cursor-agent | 45 | 231 on 24 |
+| aider | 178 | 16 on 178 |
+| opencode | 203 | 231 on 160 |
+| goose, cline | 51 | 16 on 51 |
+| any other agent (pi, hermes, crush, one named with `--agent`) | 226 | 16 on 220 |
+
+The colors are indexes in the 256-color palette.
 
 The × at the right end of a name bar ends that pane's process, as
 Ctrl-Space k does for the active pane. A shell waiting at its prompt ends

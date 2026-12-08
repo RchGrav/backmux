@@ -145,10 +145,10 @@ static bool marks_window(const struct mux *m, const struct pane *p) {
 }
 
 /* A pane's name bar: its letter and flags at the left, its name boxed in the
- * middle in its agent's color on black, inverted for the focused pane
- * (mux_agent_color.h; click it, or the prefix then n, to type a new one over
- * it), and at the right what it runs, an agent in its color, and its load.
- * The line is green beside the focused pane, as the split lines are. */
+ * middle (click it, or the prefix then n, to type a new one over it), and at
+ * the right what it runs and its load. An agent harness's name is in its
+ * color, on the focused pane in its selected style (mux_agent_color.h). The
+ * line is green beside the focused pane, as the split lines are. */
 static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want) {
     bool focus = p == m->active;
     int row = p->brow, col = p->col, w = p->cols;
@@ -198,10 +198,10 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     bool give_way = notice && !asking && !editing && col + 2 + need > bx;
     p->box_col = bx;
     p->box_w = give_way ? 0 : bw; /* 0: nothing there to click */
-    struct comp_style name_st = mux_agent_style(p->agent, focus);
     const struct comp_style *nst = asking    ? &ST_NOTE
                                    : editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT)
-                                             : &name_st;
+                                   : focus   ? &ST_NB_NAME_F
+                                             : &ST_NB_NAME;
     if (!give_way) {
         comp_put(m->comp, row, bx, 0x2524, line); /* ┤ */
         comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
@@ -284,10 +284,14 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         if (rend - tl < rstart) continue;
         int tx = rend - tl;
         int wl = has_what ? mux_text_cols(what) : 0;
-        mux_put(m, row, tx, 1, " ", &ST_NB_STAT);
-        struct comp_style agent_st = {0, mux_agent_color(p->agent), -1};
-        if (has_what) mux_put(m, row, tx + 1, wl, what, p->agent[0] ? &agent_st : &ST_NB_STAT);
-        mux_put(m, row, tx + 1 + wl, tl - 1 - wl, text + 1 + (has_what ? strlen(what) : 0), &ST_NB_STAT);
+        mux_put(m, row, tx, tl, text, &ST_NB_STAT);
+        if (has_what && p->agent[0] && focus) { /* " what ": the text after it starts with a space */
+            struct comp_style chip = mux_agent_style(p->agent, true);
+            mux_put(m, row, tx, wl + 2, text, &chip);
+        } else if (has_what && p->agent[0]) {
+            struct comp_style agent_st = {0, mux_agent_color(p->agent), -1};
+            mux_put(m, row, tx + 1, wl, what, &agent_st);
+        }
         break;
     }
 }
