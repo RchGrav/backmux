@@ -519,6 +519,21 @@ pane. Why: typing `backmux` before a command asks for a pane of its own; to
 run it in the same pane, run it without `backmux`. A process already shown
 becomes the active pane where it is.
 
+**backmux connect ADDRESS.** `backmux connect [USER@]ADDRESS [-u USER] [-k]
+[-p PASSWORD]` signs in with ssh to a host name, domain name, or IP address,
+saves the machine as a remote machine under the host name it reports (`-2`
+after a name another machine has), and opens its login shell as `backmux
+NAME` does. One connection signs in, and stays open for a minute as a
+shared ssh connection, so the password is asked once. `-k`, or `backmux
+config set autokey on`, adds this machine's public key (made first when
+`~/.ssh` has none) to the machine's `~/.ssh/authorized_keys`, with the
+comment `backmux:USER@HOST`. When a key signs in, the shell is a terminal
+process on the machine (`--host NAME`); otherwise it is a plain ssh session
+here. `-p` answers ssh's password question through `SSH_ASKPASS` and
+accepts a new host key without asking. Why a command of its own:
+`backmux NAME` never tries a word as an address, so a mistyped name is not
+sent to ssh.
+
 **Several workspaces.** A workspace is a terminal that shows panes:
 `backmux shell`, or an attach after a Ctrl-Space key, until it is a plain
 attach again. The workspaces on a machine share one map. A workspace that

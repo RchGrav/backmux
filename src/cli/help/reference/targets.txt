@@ -49,7 +49,9 @@ backmux WORD with nothing after it is checked in this order:
 Multiple matches produce an ambiguity error (exit 6). Names followed by
 arguments are treated as programs, not as requests to reconnect. A program
 wins over a machine of its name: save a launch record for that machine's
-terminal to start it by another name.
+terminal to start it by another name. A word nothing matches is not tried
+as a host name or address: backmux connect <address> signs in to a new
+machine and saves it.
 
 Typed in a pane that a workspace shows, backmux WORD, or a program with its
 arguments, opens in a new pane and makes it the active pane; the pane it was

@@ -9,6 +9,7 @@ LAUNCH PROGRAMS
   backmux detach <program> [<args>]       Start a terminal program, detached
   backmux server <program> [<args>]       Start a program with no terminal
   backmux <name>                          Open it, in a new pane in a workspace
+  backmux connect [<user>@]<address>      Sign in to a new machine and save it
   Put --name <name> before <program> to name it; otherwise one is made.
 
 MANAGE PROCESSES

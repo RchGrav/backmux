@@ -13,7 +13,8 @@ A remote machine is a name and the command that reaches it, such as
 ssh user@host. backmux <name> connects to its login shell (in a workspace,
 in a new pane), unless a program has that name; backmux -dt --host <name>
 starts a terminal process on that machine. Its process record, log, and
-recording stay on this machine.
+recording stay on this machine. backmux connect <address> signs in to a
+new machine with ssh and saves it under its host name.
 
   add <name> -- <command>...
                  save the machine, or replace its command. The command

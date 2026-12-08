@@ -12,7 +12,7 @@ static const char config_usage[] =
     "usage: backmux config get <setting>\n"
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
-    "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off\n";
+    "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -91,6 +91,16 @@ static int parse_slide_value(int argc, char **argv, char *out, size_t n) {
     return 0;
 }
 
+/* on or off: whether backmux connect adds this machine's key, as -k does. */
+static int parse_autokey_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1 || (strcmp(argv[0], "on") && strcmp(argv[0], "off"))) {
+        fprintf(stderr, "backmux: error: autokey is on or off\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
 static const struct setting {
     const char *name;
     setting_parse parse;
@@ -101,6 +111,7 @@ static const struct setting {
     {"chat-name", parse_name_value, "chat-name is unset: new chat inboxes receive generated names"},
     {"agents", parse_agents_value, "agents is unset: chat lists only the harnesses backmux knows"},
     {"slide", parse_slide_value, "slide is unset: the view slides when it moves"},
+    {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds a key only with -k"},
 };
 
 static const struct setting *find_setting(const char *name) {
