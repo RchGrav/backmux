@@ -1,6 +1,6 @@
 #pragma once
 /* console/mux_share_int.h - what mux_share.c, mux_share_map.c and
- * mux_share_hold.c share: the state of the machine's map here, its changes,
+ * mux_share_hold.c and mux_share_zone.c share: the state of the machine's map here, its changes,
  * and the handshake that moves a pane's connection between workspaces
  * (mux_share.h). */
 #include "mux.h"
@@ -41,7 +41,11 @@ struct mux_share {
     int mine_at[MUX_MAX_PANES], nmine;
     int zone_pid[MUX_ZONES]; /* who shows each zone, 0 nobody */
     int sent_zone;           /* the zone last said to be shown here, -1 none */
+    int taking;              /* the zone asked for from another workspace, -1 none (mux_share_zone.c) */
     int last_vx, last_vy;    /* the view before a move into a zone another shows */
+    short synced_colw[MUX_ZONES][MUX_ZONE], synced_roww[MUX_ZONES][MUX_ZONE]; /* each zone's sizes, as last agreed */
+    char synced_layout[MUX_ZONES][BACKMUX_AT_MACHINE_MAX];                  /* and its layout */
+    uint64_t synced_print[MUX_ZONES];
     char held[MUX_MAX_PANES][ID_STR_LEN]; /* connections last said to be held here */
     int nheld;
     char wanting[MUX_MAX_PANES][ID_STR_LEN]; /* wants sent, not yet taken */
@@ -93,5 +97,15 @@ void share_prim_shows(struct mux *m, int who, int pid, int z);
 void share_prim_check(struct mux *m);                   /* removes the panes of processes that ended */
 void share_prim_attached(struct mux *m, const char *id); /* a plain attach took id's process */
 void share_prim_return(struct mux *m, const char *id);   /* another machine let go of id at the end of the grace period */
+/* mux_share_zone.c: taking a zone another workspace shows; each zone's
+ * sizes and layout, the same in every workspace */
+bool share_workspace_ended(int pid); /* mux_share.c */
+void share_zone_agreed(struct mux *m);
+void share_zone_send_all(struct mux *m, int peer);
+void share_zone_send_changes(struct mux *m);
+void share_zone_follow(struct mux *m);
+void share_zone_kept(struct mux *m, int z);
+void share_prim_takes(struct mux *m, int who, int pid, int z);
+bool share_zone_line(struct mux *m, int peer, const char *line);
 /* A pane on the map with no connection here (mux_share_map.c). */
 struct pane *share_unheld_pane(const char *id, const char *name);

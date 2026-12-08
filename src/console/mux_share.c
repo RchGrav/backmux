@@ -17,7 +17,9 @@
  *   release id=ID                 let go of ID's connection (from the primary)
  *   take id=ID                    connect to ID now (from the primary)
  *   attached id=ID                another terminal took ID's console (to the primary)
- *   return id=ID                  another machine let go of ID: back to its place (to the primary) */
+ *   return id=ID                  another machine let go of ID: back to its place (to the primary)
+ *
+ * and the zone lines of mux_share_zone.c: takes, kept, sizes, zlayout. */
 
 struct pane *share_find_id(const struct mux *m, const char *id, int *at) {
     for (int i = 0; i < MUX_SLOTS; i++)
@@ -159,7 +161,8 @@ static void from_primary(struct mux *m, const char *line) {
     struct mux_share *sh = m->share;
     char id[ID_STR_LEN] = "", z[8], pid[16];
     (void)word(line, "id", id, sizeof(id));
-    if (!strncmp(line, "set ", 4)) {
+    if (share_zone_line(m, -1, line)) {
+    } else if (!strncmp(line, "set ", 4)) {
         share_on_set(m, line);
     } else if (!strncmp(line, "refused ", 8)) {
         share_on_refused(m, line);
@@ -186,7 +189,8 @@ static void from_primary(struct mux *m, const char *line) {
 static void from_client(struct mux *m, int peer, const char *line) {
     char id[ID_STR_LEN] = "", z[8], pid[16];
     (void)word(line, "id", id, sizeof(id));
-    if (!strncmp(line, "set ", 4)) {
+    if (share_zone_line(m, peer, line)) {
+    } else if (!strncmp(line, "set ", 4)) {
         share_prim_set(m, peer, line);
     } else if (!strncmp(line, "wide ", 5) && word(line, "w", z, sizeof(z)) && atoi(z) >= 0 && atoi(z) < MUX_WINDOWS) {
         m->wide[atoi(z)] = m->share->synced_wide[atoi(z)] = strstr(line, " v=1") != NULL;
@@ -222,6 +226,7 @@ static void on_peer(void *ctx, int peer, bool came) {
             if (m->wide[w]) share_say(m, peer, "wide w=%d v=1", w);
         share_send_map(m, peer);
         for (int z = 0; z < MUX_ZONES; z++) share_say(m, peer, "shown z=%d pid=%d", z, sh->zone_pid[z]);
+        share_zone_send_all(m, peer);
         share_say(m, peer, "end");
         return;
     }
@@ -240,7 +245,7 @@ static void on_peer(void *ctx, int peer, bool came) {
  * parent has not reaped yet has ended too, though kill(pid, 0) still finds
  * it: its bus connection closed as it exited, so another workspace can
  * take the bus before it is reaped. */
-static bool workspace_ended(int pid) {
+bool share_workspace_ended(int pid) {
     char state = 0;
     if (kill(pid, 0) != 0) return errno == ESRCH;
     return backmux_read_proc_stat_tokens(pid, &state, NULL) == 0 && state == 'Z';
@@ -255,6 +260,8 @@ static void on_role(void *ctx, enum bus_role role) {
         sh->joined = false;
         memset(sh->synced, 0, sizeof(sh->synced));
         memset(sh->synced_wide, 0, sizeof(sh->synced_wide));
+        share_zone_agreed(m); /* the primary's sizes and layouts come with its map */
+        sh->taking = -1;
     } else if (role == BUS_PRIMARY) {
         /* This copy's map is the machine's map now. */
         share_took_over(m);
@@ -262,13 +269,14 @@ static void on_role(void *ctx, enum bus_role role) {
         /* The zones of the workspaces still running stay theirs while they
          * connect again; the last primary's zone is free. */
         for (int z = 0; z < MUX_ZONES; z++)
-            if (sh->zone_pid[z] && sh->zone_pid[z] != (int)getpid() && workspace_ended(sh->zone_pid[z]))
+            if (sh->zone_pid[z] && sh->zone_pid[z] != (int)getpid() && share_workspace_ended(sh->zone_pid[z]))
                 sh->zone_pid[z] = 0;
         memset(sh->peer_pid, 0, sizeof(sh->peer_pid));
         for (int s = 0; s < MUX_SLOTS; s++) snprintf(sh->synced[s], ID_STR_LEN, "%s", m->base[s] ? m->base[s]->id : "");
         memcpy(sh->synced_wide, m->wide, sizeof(sh->synced_wide));
+        share_zone_agreed(m);
         sh->nheld = sh->nwanting = 0;
-        sh->sent_zone = -1;
+        sh->sent_zone = sh->taking = -1;
         sh->joined = true;
     }
 }
@@ -278,7 +286,7 @@ static void on_role(void *ctx, enum bus_role role) {
 void mux_share_open(struct mux *m) {
     m->share = calloc(1, sizeof(*m->share));
     if (!m->share) return;
-    m->share->sent_zone = -1;
+    m->share->sent_zone = m->share->taking = -1;
     m->now = mux_mono_ms(); /* a notice from the join lasts from now */
     m->bus = bus_open(m->store, &(struct bus_events){.ctx = m, .line = on_line, .role = on_role, .peer = on_peer});
     /* A new client waits for the primary's map, so the keys that started
@@ -336,7 +344,7 @@ static bool other_workspace_runs(const struct mux *m) {
         int pid = 0;
         char tail[2] = "";
         if (sscanf(e->d_name, "mux.%d%1s", &pid, tail) == 1 && pid > 1 && pid != (int)getpid() &&
-            !workspace_ended(pid))
+            !share_workspace_ended(pid))
             found = true;
     }
     if (d) closedir(d);
@@ -361,20 +369,10 @@ void mux_share_sync(struct mux *m) {
         m->bus = NULL;
     }
     if (!sh || !m->bus || !sh->joined || bus_role(m->bus) == BUS_WAITING) return;
-    /* The zone shown here: never one another workspace shows. */
+    /* The zone shown here: a move into one another workspace shows takes
+     * it, and the two swap (mux_share_zone.c). */
+    share_zone_follow(m);
     int z = mux_view_zone(m);
-    if (mux_share_zone_taken(m, z) && sh->sent_zone >= 0) {
-        mux_notice(m, "zone %d is shown in another workspace", z + 1);
-        m->vx = sh->last_vx, m->vy = sh->last_vy;
-        m->active = NULL; /* a pane in the zone left: settle would follow it back */
-        mux_settle(m);
-        if (mux_view_zone(m) != sh->sent_zone) {
-            m->vx = sh->last_vx, m->vy = sh->last_vy;
-            mux_relayout(m);
-        }
-        z = mux_view_zone(m);
-    }
-    sh->last_vx = m->vx, sh->last_vy = m->vy;
     /* Once a second: a workspace that ended without leaving the bus (it
      * never connected again after a handover) frees its zone, and the pane
      * of a process that ended in a zone nobody holds leaves the map. */
@@ -382,10 +380,10 @@ void mux_share_sync(struct mux *m) {
         sh->zones_checked = m->now;
         share_prim_check(m);
         for (int i = 0; i < MUX_ZONES; i++)
-            if (sh->zone_pid[i] && sh->zone_pid[i] != (int)getpid() && workspace_ended(sh->zone_pid[i]))
+            if (sh->zone_pid[i] && sh->zone_pid[i] != (int)getpid() && share_workspace_ended(sh->zone_pid[i]))
                 share_prim_shows(m, NOBODY, sh->zone_pid[i], -1);
     }
-    if (z != sh->sent_zone) {
+    if (z != sh->sent_zone && sh->taking != z) {
         if (primary(m)) share_prim_shows(m, SELF, (int)getpid(), z);
         else share_say(m, -1, "shows z=%d pid=%d", z, (int)getpid());
         sh->sent_zone = z;
@@ -398,6 +396,7 @@ void mux_share_sync(struct mux *m) {
             sh->synced_wide[w] = m->wide[w];
             share_say(m, -1, "wide w=%d v=%d", w, m->wide[w]);
         }
+    share_zone_send_changes(m);
     /* Connections: let go of a pane in a zone another workspace shows;
      * want one in the zone shown here; say which are held. */
     for (int s = 0; s < MUX_SLOTS; s++) {
