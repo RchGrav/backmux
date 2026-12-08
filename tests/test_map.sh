@@ -157,8 +157,10 @@ test_windows_panel_drags_a_pane() {
   read -r c r < <(screen_pos_last term wptwo) || { echo "the windows panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   read -r w1c w1r < <(screen_pos_last term wpone) || return 1
   [ "$w1r" = "$r" ] && [ "$c" -gt "$w1c" ] || { echo "the windows panel does not show windows 1 and 2 side by side" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # wptwo onto quad B of window 1: 8 columns right of quad A's name
-  "$BACKMUX_TEST_BIN" send term --mouse "press,$c,$r" --mouse "drag,$((w1c + 8)),$w1r" --mouse "release,$((w1c + 8)),$w1r" || return 1
+  # wptwo onto quad B of window 1: 8 columns right of quad A's name. wpone
+  # fills window 1, so its name is on its third line, under what it runs
+  # and an empty line: quad A's top line is 2 rows up.
+  "$BACKMUX_TEST_BIN" send term --mouse "press,$c,$r" --mouse "drag,$((w1c + 8)),$((w1r - 2))" --mouse "release,$((w1c + 8)),$((w1r - 2))" || return 1
   wait_slots "11A:wpone 11B:wptwo " || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # onto the zone map, then zone 5's window 1
   read -r c r < <(screen_pos_last term wptwo) || { echo "the panel closed after a drag" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
