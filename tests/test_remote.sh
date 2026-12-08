@@ -278,6 +278,23 @@ test_remote_restart() {
   wait_status again 'Exited (129)' || return 1
 }
 
+# backmux installed on a machine whose system this build has no shim for (a
+# 32-bit Raspberry Pi): the launch is a plain ssh session, as it is when
+# backmux is not installed there, and remote ls says it is installed.
+test_remote_installed_no_shim() {
+  local there="$TEST_ROOT/pi32" out
+  mkdir -p "$there" || return 1
+  printf '#!/bin/sh\ncase $1 in -s) echo Linux ;; -m) echo armv7l ;; *) exec /bin/uname "$@" ;; esac\n' >"$there/uname" || return 1
+  chmod +x "$there/uname" && ln -s "$BACKMUX_TEST_REAL_BIN" "$there/backmux" || return 1
+  "$BACKMUX_TEST_BIN" remote add pi32 -- env "PATH=$there:/usr/bin:/bin" /bin/sh -c >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --host pi32 --name p32 -- sh -c 'echo "ON PI32"; exec cat' >/dev/null || return 1
+  wait_screen p32 'ON PI32' || return 1
+  out=$("$BACKMUX_TEST_BIN" remote ls | grep '^pi32 ')
+  grep -q 'Linux armv7l, installed' <<<"$out" || { echo "ls: $out" >&2; return 1; }
+  [ ! -d "$HOME/.cache/backmux/remote" ] || { echo "a shim was copied for a system with none" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end p32 >/dev/null 2>&1 || true
+}
+
 # A machine whose system is not one backmux has a shim for: the process is a
 # plain ssh session, a terminal here running the machine's command.
 test_remote_plain_ssh() {
@@ -323,4 +340,5 @@ register_remote_tests() {
   run_test "kill waits for a machine that cannot be reached; asked again it stops waiting, and the record shows Lost" test_remote_kill_while_unreachable
   run_test "restart ends the remote process and starts it again, also after the relay here was lost" test_remote_restart
   run_test "a machine of a system with no shim gets a plain ssh session; one that cannot be reached starts nothing" test_remote_plain_ssh
+  run_test "a machine with backmux installed but no shim for its system gets a plain ssh session, as without backmux" test_remote_installed_no_shim
 }

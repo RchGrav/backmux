@@ -8,6 +8,7 @@
 #include "backmux/runtime_internal.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include "remote_builds.h"
 
 /* runtime/start_remote.c - a launch with --host NAME: the process runs on
  * that configured machine, and everything Backmux keeps for it is here. It
@@ -147,7 +148,11 @@ int backmux_start_remote(const struct backmux_invocation *inv, const struct back
         fprintf(stderr, "backmux: error: %s\n", why);
         return 1;
     }
-    int rc = sys.kind == REMOTE_KIND_SSH ? start_plain(inv, store, opts, transport, tn) : start_shim(inv, store, opts);
+    /* The shim whenever this build carries one for the machine's system,
+     * whether backmux is installed there or not, so a launch works the same
+     * either way: an installed backmux matters only to a link. */
+    bool shim = sys.os[0] && sys.arch[0] && remote_build_for(sys.os, sys.arch) >= 0;
+    int rc = shim ? start_shim(inv, store, opts) : start_plain(inv, store, opts, transport, tn);
     backmux_free_argv_alloc(transport, tn);
     return rc;
 }
