@@ -402,8 +402,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why);
 bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why);
 void mux_layout_autoload(struct mux *m, struct pane *first);
 bool mux_layout_changed(const struct mux *m, int z); /* zone z differs from its layout */
-bool mux_layout_set_autoload(struct mux *m, const char *name, int zone); /* zone 1-9, 0 none */
-int mux_layout_autoload_zone(const struct mux *m, const char *name);     /* 1-9, 0 none */
+int mux_layout_autoload_zone(const struct mux *m, const char *name); /* the zone that loads it at start, 1-9; 0 none */
 void mux_manager_open(struct mux *m);
 void mux_manager_select_kind(struct mux *m, int kind);
 void mux_manager_look(struct mux *m);

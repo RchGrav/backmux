@@ -171,8 +171,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     if (cmd == BACKMUX_MUX_CMD_SCROLLBACK) mux_scroll_enter(m, -1); /* handed over by Shift-PgUp or the prefix then PgUp */
     else if (mux_command(m, cmd) == 1) goto detach;
     /* A workspace starts with its own shell. Only the machine's first
-     * workspace loads the layouts marked to autoload, each into its zone
-     * (backmux layout autoload); its shell joins the one in its zone. */
+     * workspace loads into each zone the layout last loaded or saved there;
+     * its shell joins the one in its zone. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any workspace does (one each) */
     /* backmux shell starts with chat up but the keyboard on the shell: it is

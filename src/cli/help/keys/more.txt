@@ -81,9 +81,9 @@ THE RECORD MANAGER (Ctrl-Space r)
   On a layout's row:
   Enter           Load the layout into the zone in view; a linked
                   machine's (name@machine) attaches its running terminals
-  e               Edit its name and autoload zone on its page
+  e               Edit its name on its page
   s               Save the zone in view over the layout
-  a               Autoload: then 1-9 for the zone, or 0 for none
+  d, Delete       Delete the layout: press twice; no process is touched
   On the Remotes tab (backmux help remote):
   Enter           List the machine's processes on Running
   n  e            Add a machine, or edit its name, command and color, on

@@ -39,7 +39,7 @@ sending either byte to the program.
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
 | Save under a name | Ctrl-Space S | Save the zone in view as a new layout. |
-| Layouts | Ctrl-Space r, or Records on the bar | Layouts are rows on the Record Manager's Layouts tab: Enter loads one into the zone in view, s saves the zone in view over it, a marks it to autoload into a zone, n saves the zone in view as a new layout, and d or Delete, pressed twice, deletes it (as `backmux layout rm`; no process is touched). |
+| Layouts | Ctrl-Space r, or Records on the bar | Layouts are rows on the Record Manager's Layouts tab: Enter loads one into the zone in view, s saves the zone in view over it, n saves the zone in view as a new layout, and d or Delete, pressed twice, deletes it (as `backmux layout rm`; no process is touched). |
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |
@@ -485,16 +485,18 @@ another zone shows starts a new process from its launch recipe, named
 with no process becomes a new shell with that name. Panes in the zone that
 are not in the layout detach and keep running.
 
-A workspace starts with its own shell and loads no layout. `backmux layout
-autoload <name> <zone>` marks a layout to load into zone 1-9 when
-`backmux shell` starts as the machine's first workspace; that shell joins
-the layout of its zone. A zone has one autoload layout, and a layout
-autoloads into one zone. Why: a second workspace that loaded a layout would
-take the first workspace's processes or start copies of them.
+Each zone remembers the layout last loaded or saved in it. When `backmux
+shell` starts as the machine's first workspace, it loads each zone's
+layout into that zone, and that shell joins the layout of its zone. A
+workspace that starts later loads no layout. Why: a second workspace that
+loaded a layout would take the first workspace's processes or start
+copies of them. Why the zone and not a setting: the person loads a layout
+by going to a zone and loading it there, so the zone says where it goes
+(2026-12-08).
 
 The Record Manager (Ctrl-Space r, or Records on the bar) lists the layouts
-on its Layouts tab, with the zone each one is loaded in and the zone it
-autoloads into. A linked machine's layouts follow, as `name@machine`:
+on its Layouts tab, with the zone each one is loaded in, and the zone that
+loads it at start when that zone shows another layout now. A linked machine's layouts follow, as `name@machine`:
 Enter or `backmux layout load <name>@<machine>` attaches that machine's
 running terminals into the zone in view and starts nothing. Saved here,
 such a pane is this machine's own pane of that name, and the layout file
