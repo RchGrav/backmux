@@ -54,6 +54,7 @@ is available without a network connection or separate documentation files.
 - [Store](store.md): user-local and root-managed records and logs.
 - [Remote machines](remote.md): processes started on other computers with `--host`, the shim, and its protocol.
 - [Linked workspaces](linked-workspaces.md): design, not built: one map shared by a machine's workspaces, linked machines, and the MCP and ACP adapters.
+- [Secrets](secrets.md): design, not built: an encrypted vault bound to the machine and the person, secrets given to programs at launch, and masking.
 - [Managing SSH machines](ssh-manager.md): the sign-in check is built; the rest is proposed: machines from `~/.ssh/config`, keys, and one connection per machine.
 - [Editor pages](editor-pages.md): built on 2026-12-08: a page per record type in the Record Manager, with each field checked as it is typed.
 - [Process identity](identity.md): validation before sending signals.
