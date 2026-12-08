@@ -339,7 +339,11 @@ a pane from one panel into the other.
   panel.
 - **(filled in)** A panel the person moved opens where it was put, until
   the workspace ends. A panel stays whole on the screen, above the bar.
-- The pane list and the Record Manager hide the panels while they are up.
+- The pane list and the Record Manager close the panels when they open,
+  and opening a panel or chat closes them. The panels and chat can be up
+  together, but never with the pane list or the Record Manager.
+  **(the person's request, 2026-12-08)** Why: the bar opens each, and the
+  one clicked last is the one the person wants to see.
 
 **The windows panel** draws the zone's 9 windows, each with its 4 quads,
 and a line wherever two panes or two windows meet. The view is drawn in

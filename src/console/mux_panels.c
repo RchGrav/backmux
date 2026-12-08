@@ -65,8 +65,11 @@ static void give_keys(struct mux *m, int which) {
     m->dirty = true;
 }
 
+/* Opening a panel closes the Record Manager and the pane list, as opening
+ * either closes the panels (mux_open_floater). */
 void mux_panel_open(struct mux *m, int which) {
     struct float_win *f = &m->pn.f[which];
+    m->fl = FL_NONE;
     if (!f->open) {
         int x, y;
         open_at(m, which, &x, &y);

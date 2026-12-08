@@ -361,6 +361,37 @@ open_windows_panel() {
   "$BACKMUX_TEST_BIN" send "$1" --mouse "click,$((info + 6)),$(($2 - 1))"
 }
 
+# Opening the Record Manager closes the map panels, and opening a map
+# panel or chat from the bar closes the Record Manager.
+test_panels_close_record_manager() {
+  local map
+  "$BACKMUX_TEST_BIN" detach --name pr -- sh -c 'exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name pr2 -- sh -c 'exec cat' mark-pr2 >/dev/null || return 1
+  start_term term pr 120 30 && add_pane term mark-pr2 '|' && wait_mouse term || return 1
+  map=$("$BACKMUX_TEST_BIN" peek term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 7)') || return 1
+  for target in windows zones chat; do
+    "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
+    wait_screen term 'Record Manager' || return 1
+    case $target in
+      windows) "$BACKMUX_TEST_BIN" send term --mouse "click,$map,29" ;;
+      zones) "$BACKMUX_TEST_BIN" send term --mouse "click,$((map + 3)),29" ;;
+      chat) "$BACKMUX_TEST_BIN" send term -k C-Space -k c ;;
+    esac
+    wait_gone term 'Record Manager' || { echo "opening $target did not close the Record Manager" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+    case $target in
+      windows) wait_screen term 'Windows panel' ;;
+      zones) wait_screen term 'Zone panel' ;;
+      chat) true ;;
+    esac || return 1
+    "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
+    wait_screen term 'Record Manager' || return 1
+    ! out_has 'Windows panel\|Zone panel' "$BACKMUX_TEST_BIN" peek term || { echo "the Record Manager left a panel open" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+    wait_gone term 'Record Manager' || return 1
+  done
+  "$BACKMUX_TEST_BIN" end pr pr2 term >/dev/null 2>&1 || true
+}
+
 # The windows panel shows a window's [|] or [-] only where H or V decides
 # how the window is divided: window 1, panes at A and D, has it; window 2,
 # one pane, has none. A click on it still switches it. The view (window 2)
@@ -464,4 +495,5 @@ register_map_tests() {
   run_test "a layout keeps each window's H or V" test_layout_keeps_each_window_setting
   run_test "the map: a new terminal takes the first empty window, then D of a one-pane window, zoomed for the moment; z zoom stays" test_map_zone_fills_before_the_next
   run_test "a window's [|] or [-] switches its panes between columns and rows; quadrants; recording size" test_bar_direction_button
+  run_test "opening a map panel or chat closes the Record Manager, as opening it closes them" test_panels_close_record_manager
 }
