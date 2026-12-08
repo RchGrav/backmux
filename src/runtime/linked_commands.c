@@ -219,7 +219,15 @@ int linked_run_back(const char *home, const char *name, const char *token) {
     char sender[LINKED_SENDER_MAX] = "";
     char **words = read_request(t.out, &count, sender, sizeof(sender));
     bool terminal = true;
-    if (words && linked_verb_forwarded(words[1], &terminal) && !terminal) {
+    /* remote _open WHAT FROM NAME (linked_open.c): with the name this
+     * machine has for the one that asks, never one it gives */
+    bool open_pane = words && count == 6 && !strcmp(words[1], "remote") && !strcmp(words[2], "_open");
+    if (open_pane) {
+        char *open_words[] = {"backmux", "remote", "_open", (char *)name, words[3], words[4], words[5], NULL};
+        char code[24];
+        int k = snprintf(code, sizeof(code), "x %d\n", run_words(open_words, sender, t.out, t.in));
+        (void)backmux_write_all(t.in, code, (size_t)k);
+    } else if (words && linked_verb_forwarded(words[1], &terminal) && !terminal) {
         char code[24];
         int k = snprintf(code, sizeof(code), "x %d\n", run_words(words, sender, t.out, t.in));
         (void)backmux_write_all(t.in, code, (size_t)k);

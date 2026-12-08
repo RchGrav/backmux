@@ -82,7 +82,49 @@ test_pane_open_machine() {
   "$BACKMUX_TEST_BIN" end "$n" term myshell >/dev/null 2>&1 || true
 }
 
+# Typed in a pane of a linked machine's process that the workspace here
+# shows: a lone name of a process there, and a program, start on that
+# machine (the program in that pane's folder) and open in new panes here;
+# the pane typed in keeps its place. A linked process typed here opens in
+# a new pane too, once its stream is up. The link helpers are
+# test_link.sh's.
+pane_open_linked_steps() {
+  local d="$TEST_ROOT/there/po dir"
+  mkdir -p "$d" || return 1
+  link_there -dt --name farsh -- /bin/sh >/dev/null || return 1
+  link_there -dt --name porec2 -- sh -c 'echo POREC2-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  link_wait_file "$(link_store_here)/there.list" " porec2 " || return 1
+  start_shell_workspace || return 1
+  type_backmux farsh || return 1
+  wait_screen term '┤ farsh@there ├' || return 1
+  mux_slots | grep -q '11A:myshell' || { echo "farsh took the shell's pane: $(mux_slots)" >&2; return 1; }
+  # in farsh, on the other machine
+  "$BACKMUX_TEST_BIN" send term --text "cd '$d'" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send term --text "'$BACKMUX_TEST_REAL_BIN' porec2" -k Enter || return 1
+  wait_screen term '┤ porec2@there ├' || return 1
+  wait_screen term 'POREC2-UP' || return 1
+  link_there end porec2 >/dev/null || return 1
+  for _ in $(seq 1 100); do mux_slots | grep -q ':porec2' || break; sleep 0.1; done
+  ! mux_slots | grep -q ':porec2' || { echo "porec2's pane stayed: $(mux_slots)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term --text "'$BACKMUX_TEST_REAL_BIN' --name po2 sh -c 'echo PO2-UP; pwd; exec cat'" -k Enter || return 1
+  wait_screen term '┤ po2@there ├' || return 1
+  wait_screen term "$d" || { echo "po2 did not start in farsh's folder" >&2; return 1; }
+  mux_slots | grep -q ':farsh' || { echo "farsh lost its pane: $(mux_slots)" >&2; return 1; }
+  link_there end po2 >/dev/null || return 1
+}
+
+test_pane_open_linked() {
+  link_setup || return 1
+  local rc=0
+  pane_open_linked_steps || rc=$?
+  "$BACKMUX_TEST_BIN" end term myshell >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
 register_pane_open_tests() {
   run_test "backmux NAME in a pane: a program, a running and an ended record open in a new pane in the shell's folder; the focus goes back when it ends" test_pane_open_program_and_record
   run_test "backmux NAME in a pane: the start of a machine's name opens a terminal there; a program of a machine's name runs here" test_pane_open_machine
+  run_test "backmux NAME in a pane of a linked machine's process: it starts on that machine, in that pane's folder, and opens in a new pane here" test_pane_open_linked
 }

@@ -19,7 +19,10 @@
  * new process starts from its launch recipe; one that ended is launched as
  * the Record Manager launches it (backmux manager launch). A program
  * starts as backmux -dt starts it, with every option given. A record
- * without a terminal is left to the caller, which runs it as before. */
+ * without a terminal is left to the caller, which runs it as before.
+ *
+ * When a linked machine's workspace holds the pane over the link, NAME
+ * starts here the same way, and that workspace opens it (linked_open.c). */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
@@ -27,6 +30,8 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
+#include "backmux/remote.h"
+#include "remote_internal.h"
 
 /* backmux WORDS (words[0] is replaced by this program's path); what it
  * prints on stdout, its first line, in out. Its stderr is this command's,
@@ -115,8 +120,9 @@ int backmux_open_as_pane(const struct backmux_invocation *inv, const struct back
                          const struct backmux_store *system_store, int argc, char **argv, int cmd_argc, char **cmd_argv,
                          bool plain, bool named) {
     const char *here = getenv("BACKMUX_ID");
-    char id[ID_STR_LEN + 8] = "", line[ID_STR_LEN + 8];
+    char id[ID_STR_LEN + 8] = "", line[ID_STR_LEN + 8], by[ALIAS_MAX_LEN + 1];
     if (!backmux_valid_id(here) || cmd_argc < 1 || argc < cmd_argc) return -1;
+    bool held = linked_held_by(user_store, here, by, sizeof(by)); /* the workspace is on machine by */
     struct backmux_run_record r;
     bool lone = plain && !named && cmd_argc == 1;
     int found = lone ? find_record(inv, user_store, system_store, cmd_argv[0], &r) : 0;
@@ -152,12 +158,26 @@ int backmux_open_as_pane(const struct backmux_invocation *inv, const struct back
         snprintf(id, sizeof(id), "%s", hit.id);
     } else {
         const char *machine = lone ? backmux_lone_machine(cmd_argv[0]) : NULL;
+        if (lone && !machine && backmux_lone_layout(cmd_argv[0]) && held) {
+            char layout[ALIAS_MAX_LEN + 2];
+            snprintf(layout, sizeof(layout), "@%s", cmd_argv[0]);
+            return linked_open_there(user_store, by, layout, here, NULL);
+        }
         if (lone && !machine && backmux_lone_layout(cmd_argv[0])) {
             char *words[] = {"load", cmd_argv[0], NULL};
             return backmux_cmd_layout_action(inv, user_store, 2, words);
         }
         int rc = start_program(argc, argv, machine, id, sizeof(id));
         if (rc != 0) return rc;
+    }
+    if (held) {
+        char path[BACKMUX_PATH_MAX];
+        struct backmux_run_record started;
+        bool named = backmux_load_record_by_id(user_store->record_dir, id, &started, path, sizeof(path)) == 0;
+        char label[ALIAS_MAX_LEN + 1] = "";
+        if (named && started.has_name) snprintf(label, sizeof(label), "%s", started.name);
+        if (named) backmux_free_run_record(&started);
+        return linked_open_there(user_store, by, id, here, label);
     }
     char body[2 * ID_STR_LEN + 16], answer[240];
     snprintf(body, sizeof(body), "open %s %s\n", id, here);

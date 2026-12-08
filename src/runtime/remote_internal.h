@@ -186,6 +186,15 @@ void linked_files_forget(const struct backmux_store *store, const char *name);
 #define LINKED_NAME_KEY "linked-name."
 #define LINKED_RENAMED "renamed\n"
 int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
+/* backmux NAME typed in a pane a linked machine's workspace holds
+ * (linked_open.c). held_by: whether a workspace on another machine holds
+ * process id now, and its name for that machine in by. open_there: asks
+ * that workspace to open what (a process ID, or @LAYOUT) as a new pane
+ * beside from, name its name; the exit status. open_pane: backmux remote
+ * _open MACHINE WHAT FROM NAME, there. */
+bool linked_held_by(const struct backmux_store *store, const char *id, char *by, size_t n);
+int linked_open_there(const struct backmux_store *store, const char *by, const char *what, const char *from, const char *name);
+int linked_open_pane(const struct backmux_store *store, int argc, char **argv);
 /* backmux remote rename OLD NEW for a machine added here (remote_rename.c).
  * claim: a machine now has this name, so it no longer names the machine it
  * was renamed from (<store>/links/NAME.renamed goes). */

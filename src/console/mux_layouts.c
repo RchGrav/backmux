@@ -364,7 +364,7 @@ int mux_layout_autoload_zone(const struct mux *m, const char *name) {
 /* ---- requests from the command line (backmux swap, backmux layout) ------- */
 
 /* chat/mux.<pid>.ask holds one request - "swap A B", "layout save NAME",
- * "layout load NAME[@MACHINE]", "open ID FROM" (mux_open.c) - and the
+ * "layout load NAME[@MACHINE]", "open ID FROM [MACHINE NAME]" (mux_open.c) - and the
  * answer goes in chat/mux.<pid>.result. */
 void mux_serve_requests(struct mux *m) {
     char req_path[BACKMUX_PATH_MAX], req[256];
@@ -391,7 +391,9 @@ void mux_serve_requests(struct mux *m) {
                 ok = 0;
             }
         } else if (!strcmp(verb, "open")) {
-            ok = mux_open_request(m, a, b, why2, sizeof(why2));
+            char machine[ALIAS_MAX_LEN + 1] = "", name[ALIAS_MAX_LEN + 1] = "";
+            (void)sscanf(req, "%*s %*s %*s %64s %64s", machine, name);
+            ok = mux_open_request(m, a, b, machine[0] ? machine : NULL, name, why2, sizeof(why2));
         } else if (!strcmp(verb, "layout") && b[0] && (!strcmp(a, "save") || !strcmp(a, "load"))) {
             bool save = !strcmp(a, "save");
             char *at = save ? NULL : strchr(b, '@'); /* NAME@MACHINE: a linked machine's */

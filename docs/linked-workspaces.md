@@ -265,6 +265,17 @@ Step 3 (linking machines) is partly built:
   host name, as the rule says, or `host`. A number is added (`-2` to
   `-9`) when a remote machine there has that name or another link uses
   it.
+- `backmux NAME` typed in a pane of a linked machine's process
+  (`src/runtime/linked_open.c`): NAME starts on that machine as it does in
+  a pane shown there (`src/runtime/pane_open.c`), and the workspace that
+  holds the pane (`<store>/links/ID.held`) opens it as a new pane:
+  `backmux remote _open MACHINE ID FROM NAME` runs on the workspace's
+  machine, over the link when that machine links this one (its
+  `backmux remote _run` puts in its own name for this machine), or over
+  its command when it is a machine added here. The workspace's request is
+  `open ID FROM MACHINE NAME` (`src/console/mux_open.c`); a linked pane
+  opens in a new place once its stream is up. A layout of that machine
+  loads there as `layout load NAME@MACHINE`.
 - Renaming a machine that links this one (section 11, rule 3):
   `backmux remote rename NAME NEW-NAME`, or `r` on its row in the Remotes
   tab **(filled in: the details follow)** (`src/runtime/linked_rename.c`).

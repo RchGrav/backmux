@@ -34,7 +34,7 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
  * tick looks at the streams; due is how long until the next look, -1 with
  * none waiting; drop lets go of them all. */
 bool mux_link_wait(struct mux *m, struct pane *p);
-bool mux_link_waiting(const struct mux *m, const char *id);
+struct pane *mux_link_waiting(const struct mux *m, const char *id); /* its pane, or NULL */
 void mux_link_wait_tick(struct mux *m);
 int64_t mux_link_wait_due(const struct mux *m);
 void mux_link_wait_drop(struct mux *m);
