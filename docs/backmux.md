@@ -39,7 +39,7 @@ sending either byte to the program.
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
 | Save under a name | Ctrl-Space S | Save the zone in view as a new layout. |
-| Layouts | Ctrl-Space r, or Records on the bar | Layouts are rows on the Record Manager's Layouts tab: Enter loads one into the zone in view, s saves the zone in view over it, a marks it to autoload into a zone, n saves the zone in view as a new layout. |
+| Layouts | Ctrl-Space r, or Records on the bar | Layouts are rows on the Record Manager's Layouts tab: Enter loads one into the zone in view, s saves the zone in view over it, a marks it to autoload into a zone, n saves the zone in view as a new layout, and d or Delete, pressed twice, deletes it (as `backmux layout rm`; no process is touched). |
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |

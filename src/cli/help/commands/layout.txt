@@ -60,7 +60,8 @@ In the terminal, Ctrl-Space s saves the zone in view over its layout. In a
 zone with no layout of this machine, it asks for a name, as Ctrl-Space S
 does. The Record
 Manager (Ctrl-Space r) lists the layouts on its Layouts tab: Enter loads
-one into the zone in view, s saves over it, and a marks it to autoload.
+one into the zone in view, s saves over it, a marks it to autoload, and
+d or Delete, pressed twice, deletes it as backmux layout rm does.
 
 A linked machine's layouts (backmux help remote) follow this machine's, as
 name@machine. A load of one takes that machine's running terminals and

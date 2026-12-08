@@ -217,7 +217,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     if (len == 1 && (key[0] == 'q' || key[0] == 3)) { m->fl = FL_NONE; return; }
     const struct backmux_session_item *item = &manager->items[manager->selected];
     if (mux_manager_grid_key(m, key, len)) return;
-    if (len != 1 || mux_manager_layout_key(m, key, len)) return;
+    if (mux_manager_layout_key(m, key, len) || len != 1) return; /* a layout's keys take Delete too */
     if (key[0] == '\r' || key[0] == '\n') {
         mux_manager_enter(m);
     } else if (key[0] == 'p' || key[0] == ',') {
