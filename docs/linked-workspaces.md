@@ -202,10 +202,10 @@ Step 3 (linking machines) is partly built:
   `draft WHERE NAME HEX` with the unsent text of a chat that moved
   (`src/runtime/linked_person.c`, remote protocol 6). The machine that ran
   `backmux remote link` takes the other's chat name when the link first
-  starts (`<store>/links/NAME.person` keeps the other's), unless it has the
-  chat name of another machine it links. After that, a rename on either
-  machine is followed on the other when the two had the same name; a name
-  taken by a process or another chat name is not followed. `chat taken`
+  starts (`<store>/links/NAME.person` keeps the other's). After that, a
+  rename on either machine is followed on the other when the two had the
+  same name, so the machines it links already take the name as well; a
+  name taken by a process or another chat name is not followed. `chat taken`
   writes `link MACHINE` to `<store>/chat/<name>.active`, so every workspace
   here puts chat away and writes its draft, which the link sends to that
   machine, with its conversation when it is with a process on either of
@@ -677,8 +677,10 @@ when they are built.
    and one chat window, which moves to the workspace that opens it, on any
    of them, with its unsent text. **(filled in)** The machine that links
    takes the other machine's chat name when the link first starts; after
-   that, a rename on either machine is followed on the other. A message
-   to the person on another machine shows here as new.
+   that, a rename on either machine is followed on the other, so a machine
+   that links a third machine takes its name, and the machines it linked
+   before take it too. A message to the person on another machine shows
+   here as new.
 
 ## 13. Agents: MCP and ACP
 

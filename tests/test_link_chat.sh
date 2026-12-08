@@ -70,6 +70,37 @@ test_link_one_person() {
   return $rc
 }
 
+# Three machines are one person too: this machine links there, then a
+# third machine with a name of its own. It takes the third's name, and
+# there, which had this machine's name, follows.
+link_chat_three_steps() {
+  local third="$TEST_ROOT/third" i
+  mkdir -p "$third/bin" && chmod 700 "$third" && ln -s "$BACKMUX_TEST_REAL_BIN" "$third/bin/backmux" || return 1
+  "$BACKMUX_TEST_BIN" remote add third -- env HOME="$third" BACKMUX_TEST_INVOKING_HOME="$third" \
+    PATH="$third/bin:/usr/bin:/bin" sh -c >/dev/null || return 1
+  link_there config set chat-name groupme >/dev/null 2>&1 || return 1
+  BACKMUX_ACTOR_HOME="$third" "$BACKMUX_TEST_BIN" config set chat-name thirdme >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
+  for i in $(seq 1 100); do out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name 2>/dev/null && break; sleep 0.1; done
+  out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "this machine did not take there's name" >&2; link_chat_said; return 1; }
+  "$BACKMUX_TEST_BIN" remote link third >/dev/null || return 1
+  for i in $(seq 1 100); do out_has '^thirdme$' link_there config get chat-name 2>/dev/null && break; sleep 0.1; done
+  out_has '^thirdme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "this machine did not take the third machine's name" >&2; link_chat_said; return 1; }
+  out_has '^thirdme$' link_there config get chat-name || { echo "there did not follow the new name" >&2; link_chat_said; return 1; }
+  out_has '^thirdme$' env BACKMUX_ACTOR_HOME="$third" "$BACKMUX_TEST_BIN" config get chat-name || { echo "the third machine's name changed" >&2; return 1; }
+}
+
+test_link_three_one_person() {
+  link_setup || return 1
+  local rc=0
+  link_chat_three_steps || rc=$?
+  "$BACKMUX_TEST_BIN" remote unlink third >/dev/null 2>&1 || true
+  BACKMUX_ACTOR_HOME="$TEST_ROOT/third" "$BACKMUX_TEST_BIN" remote unlink here >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
 register_link_chat_tests() {
   run_test "linked machines are one person: the machine that links takes the other's chat name; a message to the person there is new here; chat opened on one machine leaves the other, with its unsent text" test_link_one_person
+  run_test "three linked machines are one person: the machine that links a third takes its name, and the machine it linked first follows" test_link_three_one_person
 }

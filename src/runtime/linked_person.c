@@ -6,7 +6,6 @@
 #include "backmux/runtime.h"
 #include "remote_internal.h"
 
-#include <dirent.h>
 
 /* runtime/linked_person.c - linked machines are one person
  * (docs/linked-workspaces.md, section 12, rule 8): one chat name, and one
@@ -22,10 +21,11 @@
  *                        process NAME on the receiving one; "none" (NAME -)
  *
  * The name: the machine that linked (`backmux remote link`) takes the other
- * machine's chat name, unless it has the chat name of another machine it
- * links already. After that, a rename on either machine is followed on the
- * other, when the two had the same name. A name taken here by a process or
- * another chat name is not followed.
+ * machine's chat name when the link first starts. After that, a rename on
+ * either machine is followed on the other, when the two had the same name,
+ * so the machines it links already take the name too: every machine linked
+ * to another, directly or through others, has one chat name. A name taken
+ * here by a process or another chat name is not followed.
  *
  * The window: chat/NAME.active holds the process ID of the workspace that
  * shows chat (console/mux_chat.c). "chat taken" writes "link M" there, M
@@ -106,24 +106,6 @@ size_t linked_person_collect(const struct backmux_store *store, const char *home
 
 /* ---- receiving ------------------------------------------------------------ */
 
-/* Whether name is the chat name of a machine linked here, other than skip. */
-static bool a_links_name(const struct backmux_store *store, const char *skip, const char *name) {
-    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], theirs[ALIAS_MAX_LEN + 1];
-    bool found = false;
-    if (!name[0] || backmux_checked_snprintf(dir, sizeof(dir), "%s/links", store->base) != 0) return false;
-    DIR *d = opendir(dir);
-    for (struct dirent *e; d && !found && (e = readdir(d));) {
-        size_t n = strlen(e->d_name);
-        if (n <= 7 || strcmp(e->d_name + n - 7, ".person") || (n - 7 == strlen(skip) && !strncmp(e->d_name, skip, n - 7)))
-            continue;
-        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) == 0 &&
-            read_line_of(path, theirs, sizeof(theirs)) == 0)
-            found = !strcmp(theirs, name);
-    }
-    if (d) closedir(d);
-    return found;
-}
-
 static void person(const struct backmux_store *store, const char *home, const char *keep_as, bool joins,
                    const char *name) {
     char path[BACKMUX_PATH_MAX], prev[ALIAS_MAX_LEN + 1] = "", own[ALIAS_MAX_LEN + 1] = "", was[ALIAS_MAX_LEN + 1];
@@ -136,7 +118,7 @@ static void person(const struct backmux_store *store, const char *home, const ch
         backmux_settings_get(home, "chat-name", own, sizeof(own)) != 0)
         own[0] = '\0'; /* no chat name yet: the setting is the one it gets */
     if (!strcmp(own, name)) return;
-    bool follow = had ? !strcmp(own, prev) : joins && !a_links_name(store, keep_as, own);
+    bool follow = had ? !strcmp(own, prev) : joins;
     if (!follow || backmux_person_chat_rename(store, name, was, sizeof(was)) < 0) return; /* taken here */
     (void)backmux_settings_put(home, "chat-name", name);
 }

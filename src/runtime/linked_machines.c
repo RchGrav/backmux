@@ -169,7 +169,7 @@ struct side {
 struct reader {
     char buf[LIST_MAX], list[LIST_MAX];
     size_t len, list_len;
-    bool in_list;
+    bool in_list, person; /* person: a "person" line came; the name here may have changed */
     char peer_id[LINKED_TOKEN_LEN + 1]; /* the other machine's store ID, from its list */
 };
 
@@ -260,7 +260,7 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
         } else if (!rd->in_list && (!strncmp(rd->buf, "c ", 2) || !strncmp(rd->buf, "h ", 2))) {
             linked_chat_keep(s->store, s->keep_as, rd->peer_id, rd->buf); /* a line of its chat history */
         } else if (!rd->in_list && linked_person_line(s->store, s->home, s->keep_as, s->opens_for != NULL, rd->buf)) {
-            /* one person: the chat name, chat moving there, its draft */
+            rd->person = rd->person || !strncmp(rd->buf, "person ", 7); /* one person: the name, chat, its draft */
         } else if (!rd->in_list && !strcmp(rd->buf, "unlinked")) {
             drop_file(s->store, s->keep_as, ".from"); /* messages to it are no longer held */
         } else if (!rd->in_list && s->opens_for && open_line(rd->buf, &a)) {
@@ -354,6 +354,7 @@ static void exchange(const struct side *s) {
         if (p[0].revents) {
             bool got = false;
             if (!read_lines(rd, s, &got)) break;
+            if (rd->person) rd->person = false, tick = 0; /* a name taken from it is sent back now, before another rename */
             heard = heard || got;
             if (got && s->ever && !*s->ever) set_status(s->store, s->keep_as, "linked");
             if (got && s->ever) *s->ever = true;

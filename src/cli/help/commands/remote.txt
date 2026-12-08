@@ -154,7 +154,9 @@ in order when the link is up again, for up to an hour.
 
 Linked machines are one person in chat. backmux remote link takes the
 other machine's chat name, and a rename on one machine is made on the
-other. A message to you on the other machine shows here as new. Chat
+machines linked to it, so machines linked directly or through others
+have one chat name. A message to you on the other machine shows here as
+new. Chat
 opened on one machine closes on the other, and its unsent text moves
 with it.
 
