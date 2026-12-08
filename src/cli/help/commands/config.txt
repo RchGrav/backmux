@@ -2,7 +2,7 @@ usage: backmux config get <setting>
        backmux config set <setting> <value>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
-          slide on|off
+          slide on|off, autokey on|off
 
 Change your defaults
 
@@ -34,6 +34,11 @@ Read or change user defaults in ~/.config/backmux/config.
   slide on|off
     Whether the view slides when it moves between windows (on unless set
     off). Turn it off over a slow link; Slide on the bar toggles it too.
+
+  autokey on|off
+    Automatic SSH public key setup: on, backmux connect adds this
+    machine's public key to the machine it signs in to, as -k does (off
+    unless set on). backmux help connect.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

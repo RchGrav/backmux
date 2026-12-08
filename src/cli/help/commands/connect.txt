@@ -1,0 +1,43 @@
+usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]
+
+Sign in to a new machine
+
+Signs in with ssh to the machine at <address> (a host name, a fully
+qualified domain name, or an IP address), saves it as a remote machine
+under the host name it reports, and opens its login shell: in a
+workspace, in a new pane; elsewhere, in this terminal. After that,
+backmux <name> opens its shell, unless a program has that name.
+
+ssh asks for the password, and the first time asks you to accept the
+machine's host key. A name another machine already has is saved with -2
+after it. backmux <name> does not try addresses: a word it does not know
+is never sent to ssh.
+
+  -u, --user <user>
+                 sign in as <user>, as <user>@<address> does
+  -k, --key      add this machine's public key to the machine's
+                 ~/.ssh/authorized_keys, so later sign-ins need no
+                 password. With no key in ~/.ssh, one is made first,
+                 ~/.ssh/id_ed25519, without a passphrase. The line added
+                 ends with backmux:<user>@<this machine>.
+  -p, --password <password>
+                 give the password here, so ssh does not ask for it; a new
+                 host key is then accepted without asking (a changed one is
+                 still refused). The password stays in your shell's
+                 history, and others on this computer can see it in the
+                 process list for a moment.
+
+backmux starts processes on a machine only when a key signs in there.
+Without one, the shell is a plain ssh session on this machine, and
+connect says how to add a key.
+
+Automatic SSH public key setup:
+  backmux config set autokey on
+                 every connect adds the key, as -k does
+
+Examples:
+  backmux connect 192.168.1.20
+  backmux connect alice@nas.example.com -k
+  backmux connect nas.example.com -u alice -p 'the password'
+
+Related: backmux help remote, backmux help config

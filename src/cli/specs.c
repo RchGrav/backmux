@@ -69,6 +69,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"swap", NULL, 1, 2, SPEC_STRICT, "usage: backmux swap <target>,<target>"},
     {"layout", NULL, 1, 3, SPEC_STRICT, "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | autoload [<name> <zone>]"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
+    {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
     {"mcp", NULL, 0, 0, SPEC_STRICT, "usage: backmux mcp"},
     {"acp", NULL, 1, -1, 0, "usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]"},
@@ -109,7 +110,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux config get <setting>\n"
      "       backmux config set <setting> <value>\n"
      "       backmux config unset <setting>\n"
-     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off"},
+     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"

@@ -74,6 +74,11 @@ Checked against the code on 2026-12-07:
 
 ### C. Key setup (problem 3)
 
+Built differently, for a new machine (2026-12-08): `backmux connect ADDRESS
+-k`, or the `autokey` setting, adds this machine's key while it signs in
+and saves the machine (`backmux help connect`). The proposal below, a key
+for a machine already saved, is not built.
+
 - `backmux remote key NAME` makes a key with `ssh-keygen` when
   `~/.ssh/id_ed25519` does not exist, then runs `ssh-copy-id` over the
   machine's command, in the caller's terminal, where ssh asks for the
