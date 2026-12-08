@@ -170,19 +170,42 @@ bool mux_windows_slider(struct mux *m, int b, int row, int col, bool release) {
     return mux_zoom_slider_mouse(m, b, row, col, release, f->y, f->x + SLIDER_AT);
 }
 
+/* A block on quad (qx, qy) of the zone in view, in panel cells. */
+static void quad_block(struct mux *m, int qx, int qy, uint32_t cp, const struct comp_style *st) {
+    for (int y = 0; y < QH; y++)
+        for (int x = 0; x < QW; x++)
+            comp_put(m->comp, body_row(m) + qy * (QH + 1) + 1 + y, body_col(m) + qx * (QW + 1) + 1 + x, cp, st);
+}
+
+/* While a drag goes on: each pane a block in its color on its home quad,
+ * the quad it is anchored to, so the taken quads show; the pane carried
+ * hatched there. */
+static void draw_homes(struct mux *m, int zx, int zy) {
+    for (int qy = 0; qy < 6; qy++)
+        for (int qx = 0; qx < 6; qx++) {
+            const struct pane *p = m->base[(zy + qy) * MUX_MAP + zx + qx];
+            if (!p) continue;
+            struct comp_style st = mux_agent_style(p->agent, true);
+            if (p == m->pn.drag.pane) st = (struct comp_style){0, st.bg, 236};
+            quad_block(m, qx, qy, p == m->pn.drag.pane ? 0x2591 : ' ', &st);
+        }
+}
+
 void mux_windows_panel_draw(struct mux *m) {
     int zx, zy, r0 = body_row(m), c0 = body_col(m);
     zone_origin(m, &zx, &zy);
+    bool dragging = m->pn.drag.on && m->pn.drag.moved, homes = dragging && base_shown(m);
     uint8_t cells[WIN_H * WIN_W];
     struct backmux_lines l;
     backmux_lines_init(&l, cells, WIN_W, WIN_H);
-    for (int y = 0; y < WIN_H; y++) comp_fill(m->comp, r0 + y, c0, WIN_W, &ST_MAP_LINE);
+    for (int y = 0; y < WIN_H; y++) comp_fill(m->comp, r0 + y, c0, WIN_W, &ST_BOX);
     for (int i = 0; i <= 3; i++) { /* window borders */
         backmux_lines_hline(&l, i * WROWS, 0, WIN_W - 1, BACKMUX_LINE_LIGHT);
         backmux_lines_vline(&l, i * WCOLS, 0, WIN_H - 1, BACKMUX_LINE_LIGHT);
     }
-    /* inside a window with panes: a line where two panes meet */
-    for (int qy = 0; qy < 6; qy++)
+    /* inside a window with panes: a line where two panes meet (not while a
+     * drag shows homes, one block to a quad) */
+    for (int qy = 0; qy < 6 && !homes; qy++)
         for (int qx = 0; qx < 6; qx++) {
             struct pane *a = mux_view_place(m, zx + qx, zy + qy);
             if (!a) continue;
@@ -198,20 +221,19 @@ void mux_windows_panel_draw(struct mux *m) {
     draw_lines(m, &l, false);
     /* a drag over the panel: the quads it would land in (with a view on,
      * none: a drop there moves nothing) */
-    bool dragging = m->pn.drag.on && m->pn.drag.moved;
     int dy = m->pn.drag.row - r0, dx = m->pn.drag.col - c0, ty = -1, tx = -1, tcols = 0, trows = 0;
-    if (dragging && base_shown(m) && dy >= 0 && dy < WIN_H && dx >= 0 && dx < WIN_W) {
+    if (homes && dy >= 0 && dy < WIN_H && dx >= 0 && dx < WIN_W) {
         int q = quad_at(m, dy, dx), qx = q % MUX_MAP - zx, qy = q / MUX_MAP - zy;
         bool whole = !m->pn.drag.pane;
         tx = (whole ? qx & ~1 : qx) * (QW + 1) + 1, ty = (whole ? qy & ~1 : qy) * (QH + 1) + 1;
         tcols = whole ? 2 * QW + 1 : QW, trows = whole ? 2 * QH + 1 : QH;
     }
-    /* each pane: its quads filled, its name in its agent's color, centered
-     * in the part inside the view's box (text_span); the active pane
-     * inverted. While a drag goes on, every other pane is a block in its
-     * color, and the pane dragged shows where it would land. */
+    if (homes) draw_homes(m, zx, zy);
+    /* each pane: its quads black, its name centered in the part inside the
+     * view's box (text_span), in its agent's color; the active pane green.
+     * The quads no pane takes stay gray. */
     int lx = bx * (QW + 1), ly = by * (QH + 1);
-    for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36; r++) {
+    for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36 && !homes; r++) {
         int home = mux_rank_slot(r);
         struct pane *p = m->shown[home];
         if (!p) continue;
@@ -226,12 +248,10 @@ void mux_windows_panel_draw(struct mux *m) {
                 }
         int y0 = qy0 * (QH + 1) + 1, x0 = qx0 * (QW + 1) + 1;
         int rows = (qy1 + 1) * (QH + 1) - y0, cols = (qx1 + 1) * (QW + 1) - x0;
-        bool carried = dragging && p == m->pn.drag.pane;
-        if (carried && ty >= 0) continue; /* drawn where it would land */
-        struct comp_style st = mux_agent_style(p->agent, p == m->active || (dragging && !carried));
-        struct comp_style runs = st.bg == 16 ? (struct comp_style){0, 244, 16} : st;
+        bool active = p == m->active && !dragging;
+        struct comp_style st = active ? ST_SEL : mux_agent_style(p->agent, false);
+        struct comp_style runs = active ? ST_SEL : (struct comp_style){0, 244, 16};
         for (int y = 0; y < rows; y++) comp_fill(m->comp, r0 + y0 + y, c0 + x0, cols, &st);
-        if (dragging && !carried) continue;
         int tx0, tx1, ty0, ty1;
         text_span(x0, x0 + cols, lx, lx + bw * (QW + 1), &tx0, &tx1);
         text_span(y0, y0 + rows, ly, ly + bh * (QH + 1), &ty0, &ty1);
@@ -245,13 +265,12 @@ void mux_windows_panel_draw(struct mux *m) {
         if (!mux_window_hv_matters(m, id)) continue;
         mux_put(m, r0 + (w / 3) * WROWS, c0 + (w % 3) * WCOLS + 2, 3, m->wide[id] ? "[-]" : "[|]", &ST_MAP_VIEW);
     }
-    if (ty >= 0 && m->pn.drag.pane) { /* the pane dragged, a block with its name, where it would land */
+    if (ty >= 0 && m->pn.drag.pane) { /* the pane carried, a block with its name, where it would land */
         struct comp_style st = mux_agent_style(m->pn.drag.pane->agent, true);
         for (int y = 0; y < trows; y++) comp_fill(m->comp, r0 + ty + y, c0 + tx, tcols, &st);
         put_text(m, m->pn.drag.pane, ty, ty + trows, tx, tx + tcols, &st, &st);
-    } else if (ty >= 0) { /* a window dragged: the window it would land on, hatched */
-        for (int y = 0; y < trows; y++)
-            for (int x = 0; x < tcols; x++) comp_put(m->comp, r0 + ty + y, c0 + tx + x, 0x2591, &ST_MAP_VIEW);
+    } else if (ty >= 0) { /* a window carried: the window it would land on */
+        for (int y = 0; y < trows; y++) comp_fill(m->comp, r0 + ty + y, c0 + tx, tcols, &ST_MAP_DROP);
     }
     draw_slider(m);
 }

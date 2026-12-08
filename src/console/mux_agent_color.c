@@ -1,39 +1,36 @@
 #include "mux_agent_color.h"
 #include <string.h>
 
-/* console/mux_agent_color.c - each agent harness's color (mux_agent_color.h),
- * as the person chose them on 2026-12-08: 256-color indexes, with the text
- * color that reads on each when the pane is selected. */
+/* console/mux_agent_color.c - each agent harness's colors (mux_agent_color.h),
+ * as the person chose them on 2026-12-08, in the 256-color palette: the text
+ * color, and the text and background of the selected style. Bold white text
+ * goes on the dark backgrounds, black on the light ones. */
 
-static const struct {
+struct agent_colors {
     const char *agent;
-    int color, on;
-} colors[] = {
-    {"claude", 166, 231}, {"gemini", 33, 231},   {"agy", 33, 231},     {"antigravity", 33, 231},
-    {"codex", 35, 231},   {"copilot", 99, 231},  {"cursor", 31, 231},  {"cursor-agent", 31, 231},
-    {"aider", 172, 16},   {"opencode", 196, 231}, {"goose", 38, 16},   {"cline", 38, 16},
+    int fg, sel_fg, sel_bg;
 };
 
-#define PLAIN 255       /* a program that is not an agent */
-#define OTHER_AGENT 220 /* an agent with no color of its own */
-#define BLACK 16
+static const struct agent_colors colors[] = {
+    {"claude", 208, 16, 208},      {"gemini", 39, 231, 27},       {"agy", 39, 231, 27},
+    {"antigravity", 39, 231, 27},  {"codex", 42, 16, 35},         {"copilot", 141, 231, 92},
+    {"cursor", 45, 231, 24},       {"cursor-agent", 45, 231, 24}, {"aider", 178, 16, 178},
+    {"opencode", 203, 231, 160},   {"goose", 51, 16, 51},         {"cline", 51, 16, 51},
+};
+static const struct agent_colors other_agent = {"", 226, 16, 220}; /* no colors of its own */
+static const struct agent_colors plain = {"", 255, 16, 255};       /* not an agent */
 
-/* Black on white and on the other agents' yellow. */
-static int text_on(const char *agent) {
-    for (size_t i = 0; agent && i < sizeof(colors) / sizeof(colors[0]); i++)
-        if (!strcmp(agent, colors[i].agent)) return colors[i].on;
-    return BLACK;
-}
-
-int mux_agent_color(const char *agent) {
-    if (!agent || !agent[0]) return PLAIN;
+static const struct agent_colors *find(const char *agent) {
+    if (!agent || !agent[0]) return &plain;
     for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
-        if (!strcmp(agent, colors[i].agent)) return colors[i].color;
-    return OTHER_AGENT;
+        if (!strcmp(agent, colors[i].agent)) return &colors[i];
+    return &other_agent;
 }
+
+int mux_agent_color(const char *agent) { return find(agent)->fg; }
 
 struct comp_style mux_agent_style(const char *agent, bool selected) {
-    int color = mux_agent_color(agent);
-    if (!selected) return (struct comp_style){0, color, BLACK};
-    return (struct comp_style){0, text_on(agent), color};
+    const struct agent_colors *c = find(agent);
+    if (!selected) return (struct comp_style){0, c->fg, 16};
+    return (struct comp_style){BACKMUX_ATTR_BOLD, c->sel_fg, c->sel_bg};
 }

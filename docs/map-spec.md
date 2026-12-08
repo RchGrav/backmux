@@ -326,17 +326,18 @@ a pane from one panel into the other.
 **The windows panel** draws the zone's 9 windows, each with its 4 quads,
 and a line wherever two panes or two windows meet. The view is drawn in
 heavy lines, as one closed box; while zoomed, the box goes around the
-zoomed pane's quads instead. The panel is black. Each pane shows its name
-in its quads, centered, in its agent's color (white for a program that is
-not an agent; docs/backmux.md, "Name bars and prompts"); the active pane
-is inverted, its name on its color. A generated name shows as its
-adjective over its noun, and the running program, dimmer, under the name
-when the pane is more than one quad wide or high. A name too long for its
-space is cut with "…". **(filled in)** While a pane or window is dragged,
-every other pane is a block in its color, with no name, so the taken
-quads show at a glance; the dragged pane, a block with its name, shows on
-the quad it would land on, and a dragged window's target is hatched. Why:
-the person's design, 2026-12-08. A name goes in the part of its
+zoomed pane's quads instead. A quad no pane takes is gray; a pane's
+quads are black, and the active pane's green. Each pane shows its name
+centered in its quads, in its agent's color (white for a program that is
+not an agent; docs/backmux.md, "Name bars and prompts"): a generated name
+as its adjective over its noun, and the running program, dimmer, under
+the name when the pane is more than one quad wide or high. A name too
+long for its space is cut with "…". **(filled in)** While a pane or window
+is dragged, each pane shows as a block on its home, the quad it is placed
+at, in its agent's selected color; the dragged pane's home is shaded, and
+the dragged pane shows, with its name, on the quad it would land on. Why:
+the person's design, 2026-12-08; a pane spread over several quads hid
+which quad it was placed at. A name goes in the part of its
 pane inside the view when the pane reaches into the view. Why: the view's
 lines are drawn over the panes, and a name written across one would lose
 the letter under it. A window has its `[|]` or `[-]` on its top border when
@@ -399,11 +400,9 @@ lines. A zone is 6 columns by 3 rows: a column for each quad across, a row
 for each window down. A cell's top half is a quad of its window's top row
 (A or B), and its bottom half a quad of the bottom row (C or D). The quads
 show the panes as the screen arranges them, as on the windows panel. The
-panel is black; an agent's home is in its color, the home of a program
-that is not an agent is gray, and the active pane's home is white.
-**(filled in)** The 4 quads on screen are a shade lighter, for free quads
-and gray homes. Why: the panel then shows where the screen is within its
-zone.
+panel is dark; a pane's home is light gray, and the active pane's home is
+green. **(filled in)** The 4 quads on screen are a shade lighter. Why: the
+panel then shows where the screen is within its zone.
 
 - A click on a window shows that window, empty or not: the view's top-left
   quad goes to the window's quad A. Why: the person browses by clicking,
@@ -416,8 +415,8 @@ zone.
 **The magnifier** moves a pane or window carried from the windows panel to
 a quad of any zone. It is out only during that drag. It shows the 4 quads
 of one window, A and B over C and D, each 2 cells wide and 1 high, side by
-side inside heavy lines. A taken quad is gray or its agent's color, the
-carried pane's own home white, and a free quad black. The magnifier shows homes, which are
+side inside heavy lines. A taken quad is light gray, the carried pane's
+own home green, and a free quad dark. The magnifier shows homes, which are
 what it moves.
 
 - While the button is held, the magnifier follows the pointer, which is on

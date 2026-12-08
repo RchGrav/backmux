@@ -78,20 +78,20 @@ inside a panel leave it open. A press on a panel draws it on top and gives
 it the keyboard: 1-9 and Esc are then the panel's, and any other key goes
 to the active pane, which takes the keyboard back.
 
-The windows panel shows the zone's windows and quads on black, with the
-screen's part boxed in heavy lines. Each pane's name is centered in its
-quads, in its agent's color (white for another program); the active pane
-is inverted. A window's [|] or [-] shows on its top border where it shows
-on the name bar. A click on a pane shows its window and makes the pane
-active; a click on an empty window shows it. Drag a pane onto a quad to
-move it there: while it is dragged, the other panes show as blocks in
-their colors, and the pane shows where it would land. Drag a window by
-its top border onto another window to trade them. 1-9 shows a window, and
-0 opens the zone panel. The slider on its title bar sets the zoom level,
-1 by 1 (zoom) to the whole zone, and + and - step it; sizes the terminal
-has no room for are dotted. While zoomed, the heavy box goes around the
-zoomed pane. With a view on, the panel shows the panes as the view
-arranges them, and a drop on a quad is refused.
+The windows panel shows the zone's windows and quads, with the screen's
+part boxed in heavy lines. Each pane's name is centered in its quads, in
+its agent's color; the active pane is green, and quads with no pane are
+gray. A window's [|] or [-] shows on its top border where it shows on the
+name bar. A click on a pane shows its window and makes the pane active; a
+click on an empty window shows it. Drag a pane onto a quad to move it
+there: while it is dragged, each pane shows as a block on the quad it is
+placed at, and the dragged pane shows where it would land. Drag a window
+by its top border onto another window to trade them. 1-9 shows a window,
+and 0 opens the zone panel. The slider on its title bar sets the zoom
+level, 1 by 1 (zoom) to the whole zone, and + and - step it; sizes the
+terminal has no room for are dotted. While zoomed, the heavy box goes
+around the zoomed pane. With a view on, the panel shows the panes as the
+view arranges them, and a drop on a quad is refused.
 
 A right click on a pane in the windows panel opens its menu, for that pane
 whether it is active or not: Zoom (Zoom off on the zoomed pane), Info (the
@@ -100,11 +100,10 @@ Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
 SIGKILL at once with no question. Up, Down and Enter, or an item's first
 letter, also choose; Esc or a press off the menu closes it.
 
-The zone panel (also Ctrl-Space 0) shows every zone's quads on black: an
-agent's home in its color, another program's gray, the active pane's
-white, and the zone on screen boxed in heavy lines. A click on a window
-shows it, empty or not, and a double click also opens the windows panel;
-1-9 goes to a zone.
+The zone panel (also Ctrl-Space 0) shows every zone's quads: a pane's home
+light gray, the active pane's green, and the zone on screen boxed in heavy
+lines. A click on a window shows it, empty or not, and a double click
+also opens the windows panel; 1-9 goes to a zone.
 
 THE MAGNIFIER
 Drag a pane, or a window by its top border, from the windows panel into
