@@ -40,10 +40,10 @@ test_manager_grid_tags_and_toggles() {
   "$BACKMUX_TEST_BIN" wait gridterm --match '2 tagged' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send gridterm -k Escape || return 1
   "$BACKMUX_TEST_BIN" wait gridterm --regex '─ Record Manager ─' --timeout 5000 >/dev/null || { echo "Esc did not clear the filter" >&2; return 1; }
-  # e opens the edit form: Shell and Multiple instances turn on with Space,
+  # e opens the process record page: Shell and Multiple instances change with Space,
   # and a typed working folder pins the directory; Enter saves them
   "$BACKMUX_TEST_BIN" send gridterm / keepa -k Enter e || return 1
-  "$BACKMUX_TEST_BIN" wait gridterm --match 'Edit keepa' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait gridterm --match 'Edit process record: keepa' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }
   dir=$(actor_dir) || return 1
   "$BACKMUX_TEST_BIN" send gridterm -k Down ' ' -k Down -k Down -k Down "$dir" -k Down -k Down ' ' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait gridterm --match 'Saved the launch settings.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek gridterm >&2; return 1; }

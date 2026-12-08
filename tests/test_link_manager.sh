@@ -29,19 +29,26 @@ link_remotes_steps() {
   "$BACKMUX_TEST_BIN" send lrws o || return 1
   wait_screen lrws 'there is green now.' || return 1
   out_has '^green$' "$BACKMUX_TEST_BIN" remote color there || return 1
-  # n adds a machine, and d twice removes it
-  "$BACKMUX_TEST_BIN" send lrws n --text 'box ssh box.example' -k Enter || return 1
+  # n opens the remote machine page; a command not on PATH is not saved.
+  # false reaches no machine, so the check after a save fails at once.
+  "$BACKMUX_TEST_BIN" send lrws n || return 1
+  wait_screen lrws 'New remote machine' || return 1
+  "$BACKMUX_TEST_BIN" send lrws --text box -k Down --text 'nosuch-ssh box.example' -k Enter || return 1
+  wait_screen lrws 'not found on PATH: nosuch-ssh' || return 1
+  if "$BACKMUX_TEST_BIN" remote ls | grep -q '^box '; then echo "a refused machine was added" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send lrws -k C-u --text 'false box.example' -k Enter || return 1
   wait_screen lrws 'Added box.' || return 1
-  out_has '^box  ' "$BACKMUX_TEST_BIN" remote ls || return 1
-  # e changes its command; r renames it
+  out_has '^box .*false box.example' "$BACKMUX_TEST_BIN" remote ls || return 1
+  # e opens its page: a new command and name are saved together; r renames it
   "$BACKMUX_TEST_BIN" send lrws e || return 1
-  wait_screen lrws 'Command ssh box.example' || return 1
-  "$BACKMUX_TEST_BIN" send lrws -k C-u --text 'ssh crate.example' -k Enter || return 1
-  wait_screen lrws 'Changed the command for box.' || return 1
-  out_has '^box .*ssh crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
+  wait_screen lrws 'Edit remote machine: box' || return 1
+  "$BACKMUX_TEST_BIN" send lrws -k Down -k C-u --text 'false crate.example' -k Up -k C-u --text cask -k Enter || return 1
+  wait_screen lrws 'Saved cask.' || return 1
+  out_has '^cask .*false crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
   "$BACKMUX_TEST_BIN" send lrws r -k C-u --text crate -k Enter || return 1
-  wait_screen lrws 'Renamed box to crate.' || return 1
-  out_has '^crate .*ssh crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
+  wait_screen lrws 'Renamed cask to crate.' || return 1
+  out_has '^crate .*false crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
+  # d twice removes it
   "$BACKMUX_TEST_BIN" send lrws d || return 1
   wait_screen lrws 'Press d again to remove crate' || return 1
   "$BACKMUX_TEST_BIN" send lrws d || return 1
@@ -89,9 +96,16 @@ link_layouts_steps() {
   wait_screen lyws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send lyws -k S-Tab -k S-Tab || return 1 # Layouts, past Remotes
   wait_screen lyws 'farlay@there' || return 1
-  wait_screen lyws 'Enter Load here  n New layout' || return 1
+  wait_screen lyws 'Enter Load here  e Edit  n New layout' || return 1
   "$BACKMUX_TEST_BIN" send lyws s || return 1
   wait_screen lyws 'A layout of there: n saves the zone in view as a layout here.' || return 1
+  # e opens its page read-only: its panes are listed from that machine
+  "$BACKMUX_TEST_BIN" send lyws e || return 1
+  wait_screen lyws 'Edit layout: farlay' || return 1
+  wait_screen lyws 'Read-only' || return 1
+  wait_screen lyws 'farsh' || return 1
+  "$BACKMUX_TEST_BIN" send lyws -k Escape || return 1
+  wait_gone lyws 'Edit layout' || return 1
   "$BACKMUX_TEST_BIN" send lyws -k Enter || return 1
   wait_screen lyws '┤ farsh@there ├' || return 1
   wait_screen lyws '┤ fartwo@there ├' || return 1
@@ -283,5 +297,5 @@ register_link_manager_tests() {
   run_test "linked machines: a machine that links this one is renamed with remote rename and in the Remotes tab: its link connects again under the new name, the old name still reaches it, and its pane keeps its stream" test_link_rename
   run_test "linked machines: another machine's recordings are read through remote serve --files: the scrollback and playback of its pane, p in the Record Manager, and back over the link; the bytes that never change are copied here" test_link_recordings
   run_test "linked machines: the Record Manager lists the other machine's layouts; a load takes its running terminals and starts nothing; saved here, the panes are this machine's" test_link_layouts
-  run_test "linked machines: the Remotes tab links a machine, sets its color, adds a machine, changes its command, renames and removes it, and lists a machine's processes; remote check and color; a linked machine renamed links again under the new name" test_link_remotes
+  run_test "linked machines: the Remotes tab links a machine, sets its color, adds a machine and changes its name and command on the remote machine page, renames and removes it, and lists a machine's processes; remote check and color; a linked machine renamed links again under the new name" test_link_remotes
 }

@@ -44,7 +44,7 @@ THE RECORD MANAGER (Ctrl-Space r)
                   first in the active pane's place, the rest where a new
                   terminal goes
   r               Launch; with multi=on, a new process each time
-  e  p  x         Edit the launch recipe in a form, play the latest run,
+  e  p  x         Edit the launch recipe on its page, play the latest run,
                   export
   Click           Select a row and cell; click again for Enter or to
                   toggle the cell. Ctrl-click tags the row
@@ -70,17 +70,25 @@ THE RECORD MANAGER (Ctrl-Space r)
   On a layout's row:
   Enter           Load the layout into the zone in view; a linked
                   machine's (name@machine) attaches its running terminals
+  e               Edit its name and autoload zone on its page
   s               Save the zone in view over the layout
   a               Autoload: then 1-9 for the zone, or 0 for none
   On the Remotes tab (backmux help remote):
   Enter           List the machine's processes on Running
-  n               Add a machine: its name, then its command, then Enter
-  e               Change the command that reaches it
+  n  e            Add a machine, or edit its name, command and color, on
+                  its page
   l  c            Link or unlink it; check what it runs
   o               Next color: blue, orange, purple, teal, red, green,
                   pink, brown
   d               Remove it from the list; press d twice
   r               Rename it
+
+EDITOR PAGE (e in the Record Manager)
+  Up/Down Tab     Move between fields
+  Space           Change a choice, such as Shell or Color
+  Ctrl-U          Clear the field
+  Enter           Save; a field marked ! must be corrected first
+  Esc             Close without saving
 
 CHAT (Ctrl-Space c)
   Tab             Pick the recipient; type to filter

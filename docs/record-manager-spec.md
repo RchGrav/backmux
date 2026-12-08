@@ -2,7 +2,8 @@
 
 **Status: built on 2026-12-03; tabs added on 2026-12-07.** The grid is in
 `src/console/mux_manager_grid.c`, `mux_manager_keys.c`, and
-`mux_manager_draw.c`; the edit form in `mux_manager_form.c`; the tabs in
+`mux_manager_draw.c`; the editor pages in `mux_manager_form.c` and
+`mux_form_*.c` ([Editor pages](editor-pages.md)); the tabs in
 `mux_manager_tabs.c`. Section 11 lists where the build differs from this
 spec.
 The owner's decisions of 2026-12-03 are stated as rules. Lines marked
@@ -244,10 +245,9 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    directory, then a message or what the cell under the cursor holds. The
    name column's line gives the run count, the tag count, and what the next
    purge frees.
-6. In the form, Tab and Shift-Tab move between fields, not tabs; Ctrl-U clears
-   a field, and Space switches Multiple instances. Arguments show joined
-   by spaces and are split at spaces when saved, as `backmux set NAME
-   args=` splits them: an argument that holds a space does not survive an
-   edit of that field. An unchanged field is not saved.
+6. On an editor page, Tab and Shift-Tab move between fields, not tabs;
+   Ctrl-U clears a field, and Space changes a choice. Arguments are shown
+   and read with shell quoting, so an argument that holds a space survives
+   an edit. An unchanged field is not saved.
 7. The window is as tall as the fullest tab needs, so it keeps its size
    when the tab changes.

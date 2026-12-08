@@ -5,7 +5,7 @@
  * the backmux remote command for it. Link, unlink, and check reach the
  * machine, so they run apart from the workspace, and the details line
  * shows what they printed (mux_links_said). */
-#include "mux_manager.h"
+#include "mux_page.h"
 #include "mux_links.h"
 
 #include <dirent.h>
@@ -91,32 +91,6 @@ void mux_manager_remote_text(const struct mux *m, char *text, size_t size) {
              backmux_remote_color_name(color));
 }
 
-/* A new machine, typed as NAME COMMAND...: backmux remote add NAME --
- * COMMAND... */
-static void add_typed(struct mux *m) {
-    struct mux_manager *g = m->manager;
-    char **words = NULL, *args[64] = {"remote", "add"};
-    int nw = 0, n = 2;
-    if (backmux_split_words(g->input, &words, &nw) != 0 || nw < 2) {
-        snprintf(g->status, sizeof(g->status), "Not added: type the name, then the command, as in: pi ssh pi@192.0.2.10");
-        if (words) backmux_free_argv_alloc(words, nw);
-        return;
-    }
-    args[n++] = words[0];
-    args[n++] = "--";
-    for (int i = 1; i < nw && n < (int)(sizeof(args) / sizeof(*args)) - 1; i++) args[n++] = words[i];
-    args[n] = NULL;
-    if (mux_manager_run(m, NULL, args, NULL, 0)) {
-        snprintf(g->status, sizeof(g->status), "Added %s. l links it; c checks it.", words[0]);
-        char name[ALIAS_MAX_LEN + 1];
-        snprintf(name, sizeof(name), "%s", words[0]);
-        mux_manager_reread(m);
-        for (size_t i = 0; i < g->count; i++)
-            if (g->kinds[i] == MUX_MANAGER_REMOTE && !strcmp(g->items[i].name, name)) g->selected = i;
-    }
-    backmux_free_argv_alloc(words, nw);
-}
-
 /* backmux remote rename: the machine keeps its row, under the new name. */
 static void rename_typed(struct mux *m) {
     struct mux_manager *g = m->manager;
@@ -129,23 +103,6 @@ static void rename_typed(struct mux *m) {
     mux_manager_reread(m);
     for (size_t i = 0; i < g->count; i++)
         if (g->kinds[i] == MUX_MANAGER_REMOTE && !strcmp(g->items[i].name, name)) g->selected = i;
-}
-
-/* backmux remote add NAME -- COMMAND... over the machine's command. */
-static void command_typed(struct mux *m) {
-    struct mux_manager *g = m->manager;
-    char **words = NULL, *args[64] = {"remote", "add", g->rename_from, "--"};
-    int nw = 0, n = 4;
-    if (backmux_split_words(g->input, &words, &nw) != 0 || nw < 1) {
-        snprintf(g->status, sizeof(g->status), "Not changed: the command cannot be read.");
-        if (words) backmux_free_argv_alloc(words, nw);
-        return;
-    }
-    for (int i = 0; i < nw && n < (int)(sizeof(args) / sizeof(*args)) - 1; i++) args[n++] = words[i];
-    args[n] = NULL;
-    if (mux_manager_run(m, NULL, args, NULL, 0))
-        snprintf(g->status, sizeof(g->status), "Changed the command for %s. c checks it.", g->rename_from);
-    backmux_free_argv_alloc(words, nw);
 }
 
 static void next_color(struct mux *m, const char *name) {
@@ -162,23 +119,19 @@ static void next_color(struct mux *m, const char *name) {
 
 bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
-    if (g->adding || g->renaming) { /* typing a new machine or name: a text field (mux_field.h) */
+    if (g->renaming) { /* typing a new name: a text field (mux_field.h) */
         if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
-            bool adding = g->adding, command = g->new_command;
-            g->adding = g->renaming = g->new_command = false;
-            if (g->input[0] && adding) add_typed(m);
-            else if (g->input[0] && command) command_typed(m);
-            else if (g->input[0] && strcmp(g->input, g->rename_from)) rename_typed(m);
+            g->renaming = false;
+            if (g->input[0] && strcmp(g->input, g->rename_from)) rename_typed(m);
         } else {
             (void)mux_field_key(g->input, sizeof(g->input) - 1, &g->cursor, key, len, NULL);
         }
         return true;
     }
     if (len != 1) return false;
-    if (key[0] == 'n') {
-        g->adding = true, g->removing = false;
-        g->input[0] = '\0', g->cursor = 0;
-        snprintf(g->status, sizeof(g->status), "New machine: its name, then the command that reaches it, then Enter.");
+    if (key[0] == 'n') { /* the remote machine page, empty (mux_form_remote.c) */
+        g->removing = false;
+        mux_form_remote_open(m, true);
         return true;
     }
     if (!mux_manager_on_remote(m)) return false;
@@ -195,17 +148,14 @@ bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)
         mux_manager_refresh(m, NULL);
     } else if (key[0] == 'o') {
         next_color(m, name);
+    } else if (key[0] == 'e') {
+        mux_form_remote_open(m, false);
     } else if (key[0] == 'r') {
-        g->renaming = true, g->new_command = false;
+        g->renaming = true;
         snprintf(g->rename_from, sizeof(g->rename_from), "%s", name);
         snprintf(g->input, sizeof(g->input), "%s", name), g->cursor = strlen(g->input);
         snprintf(g->status, sizeof(g->status), "New name for %s, then Enter.", name);
-    } else if (key[0] == 'e' && entry) {
-        g->renaming = g->new_command = true;
-        snprintf(g->rename_from, sizeof(g->rename_from), "%s", name);
-        snprintf(g->input, sizeof(g->input), "%s", r.command), g->cursor = strlen(g->input);
-        snprintf(g->status, sizeof(g->status), "The command that reaches %s, then Enter.", name);
-    } else if (!entry && (key[0] == 'l' || key[0] == 'c' || key[0] == 'd' || key[0] == 'e')) {
+    } else if (!entry && (key[0] == 'l' || key[0] == 'c' || key[0] == 'd')) {
         snprintf(g->status, sizeof(g->status), "%s links this machine: change its link there.", name);
     } else if (key[0] == 'l' || key[0] == 'c') {
         char *args[] = {"remote", key[0] == 'c' ? "check" : r.linked ? "unlink" : "link", name, NULL};

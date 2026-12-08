@@ -150,16 +150,16 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     const char *keys[12], *labels[12];
     int n = 0;
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
-    if (!g->count || g->adding || g->renaming) {
+    if (!g->count || g->renaming) {
         if (g->tab == TAB_LAYOUTS && !g->count) KEY("n", "New layout");
-        if (g->adding || g->renaming) KEY("Enter", g->new_command ? "Save" : g->renaming ? "Rename" : "Add");
+        if (g->renaming) KEY("Enter", "Rename");
         else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
     } else if (g->zoning) {
         KEY("1-9", "Zone"), KEY("0", "No autoload");
     } else if (mux_manager_on_layout(m) && g->items[g->selected].machine[0]) { /* a linked machine's */
-        KEY("Enter", "Load here"), KEY("n", "New layout");
+        KEY("Enter", "Load here"), KEY("e", "Edit"), KEY("n", "New layout");
     } else if (mux_manager_on_layout(m)) {
-        KEY("Enter", "Load here"), KEY("s", "Save over"), KEY("a", "Autoload"), KEY("n", "New layout");
+        KEY("Enter", "Load here"), KEY("e", "Edit"), KEY("s", "Save over"), KEY("a", "Autoload"), KEY("n", "New layout");
     } else if (g->removing) {
         KEY("d", "Remove");
     } else if (mux_manager_on_remote(m)) {
@@ -167,9 +167,9 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         char command[8];
         mux_manager_remote_command(g->items[g->selected].name, command, sizeof(command));
         if (!command[0]) { /* a machine that links this one */
-            KEY("Enter", "Processes"), KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine");
+            KEY("Enter", "Processes"), KEY("e", "Edit"), KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine");
         } else {
-            KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("e", "Command");
+            KEY("Enter", "Processes"), KEY("l", linked ? "Unlink" : "Link"), KEY("c", "Check"), KEY("e", "Edit");
             KEY("r", "Rename"), KEY("o", "Color"), KEY("n", "New machine"), KEY("d", "Remove");
         }
     } else {
@@ -247,8 +247,7 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
  * the cursor. */
 static void draw_status(struct mux *m, struct comp_want *want, int y, int x, int width) {
     struct mux_manager *g = m->manager;
-    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : g->adding ? "Name and command"
-                        : g->new_command ? "Command" : g->renaming ? "New name" : NULL;
+    const char *label = g->filtering ? "Filter" : g->naming ? "Layout name" : g->renaming ? "New name" : NULL;
     if (label) {
         int used = mux_put(m, y, x, width, label, &ST_HEAD) + 1;
         mux_field_draw(m, want, y, x + used, width - used, g->filtering ? g->filter : g->input,
@@ -350,6 +349,10 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
         if (g->playback_only) { m->fl = FL_NONE; return; }
         snprintf(g->status, sizeof(g->status), "Could not read the recording.");
     }
+    if (g->editing) { /* an editor page, in place of the grid (mux_page.h) */
+        mux_manager_form_draw(m, want);
+        return;
+    }
     /* the frame: title; tabs; headings; rows; command; status; keys. As tall
      * as the fullest tab needs, so the window keeps its size across tabs. */
     int w = m->tcols > 102 ? 100 : m->tcols - 2, h = m->arows - 2, chrome = 7;
@@ -384,5 +387,4 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     }
     draw_status(m, want, y + h - 3, x + 2, inner);
     draw_footer(m, y + h - 2, x + 2, inner);
-    if (g->editing) mux_manager_form_draw(m, want);
 }

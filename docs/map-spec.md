@@ -347,7 +347,7 @@ junctions with gaps.
   - **Zoom**: the pane alone on the screen, as Ctrl-Space z. On the
     zoomed pane it reads **Zoom off**.
   - **Info**: the Record Manager, on the pane's row.
-  - **Edit**: the Record Manager's edit form, on the pane's launch record.
+  - **Edit**: the Record Manager's process record page, on the pane's launch record.
   - **Save**: saves the launch record, as Ctrl-Space ; (the name is typed
     on the pane's name bar).
   - **Detach**: the pane lets go and its process runs on, as Ctrl-Space ].

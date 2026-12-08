@@ -2,133 +2,119 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [Record Manager spec](record-manager-spec.md)
 
-Status: proposed, not built. The owner checks it first; the questions at
-the end need an answer before the parts they name are built.
+Status: built on 2026-12-08. The page is in
+`src/console/mux_manager_form.c` and `src/console/mux_page.h`; the record
+types are in `mux_form_process.c`, `mux_form_layout.c`, and
+`mux_form_remote.c`. Tests: `tests/test_editor_pages.sh` and the Remotes
+tab test in `tests/test_link_manager.sh`.
 
 An editor page edits one record in the Record Manager: a process record, a
 layout, or a remote machine. Each field is checked as it is typed, and a
 page with a field that fails its check cannot be saved.
-
-## What exists
-
-Checked against the code on 2026-12-07:
-
-- `e` on a row of the Running, Ended, or Saved tab opens the edit form
-  (`src/console/mux_manager_form.c`): a framed box with Name, Program,
-  Arguments, Working folder, Environment source, and Multiple instances.
-  Up and Down, Tab and Shift-Tab move; Ctrl-U clears; Enter saves; Esc
-  cancels.
-- Nothing is checked while typing. Enter runs `backmux manager set` or
-  `unset` for each changed field, name last; the first refusal stops the
-  save, and its message shows on the form's one status line, in the
-  command's words (`working: cannot resolve '~/x' to an existing
-  directory`), which name the setting, not the field.
-- Names of processes, layouts, and remote machines follow one rule
-  (`backmux_valid_alias`, `src/core/validate.c`): letters, digits, `_`,
-  and `-`, up to 64 characters, not starting with `-`, and not in the form
-  of a Backmux ID.
-- `set` checks (`src/runtime/settings.c`): a name is valid and free; the
-  program is found (`backmux_find_binary_path`); the working folder is an
-  existing directory; the environment source is an existing file; multiple
-  instances is on or off. Arguments are split at spaces and tabs, so an
-  argument that holds a space cannot be entered.
-- Layouts have no editor. The Layouts tab loads (Enter), saves over (`s`),
-  sets the autoload zone (`a`, then 1-9 or 0), and adds (`n`). `backmux
-  layout` has no rename.
-- Remote machines have no editor. `n` in the Remotes tab takes the name
-  and the command as one typed line. A machine added here is renamed by
-  removing it and adding it again.
 
 ## The page
 
 One page for every record type, in place of the grid (not a box over it):
 
 ```
- Edit process record: sleek_carbon                              Saved
- ──────────────────────────────────────────────────────────────────────
-   Name                sleek_carbon
-   Program             claude
-   Arguments           --model opus "two words"
- > Working folder      ~/src/projx
-                       ! not a folder: /home/rich/src/projx
-   Environment source
-   Multiple instances  [ ] On
- ──────────────────────────────────────────────────────────────────────
- Up/Down Field  Space Toggle  Ctrl-U Clear  Enter Save  Esc Cancel
+ ╭─ Edit process record: worker ─────────────────────────── Running ─╮
+ │                                                                   │
+ │ Name                worker                                        │
+ │ Shell               Off                                           │
+ │ Program             /usr/bin/sh                                   │
+ │ Arguments           --port 8080 "two words"                       │
+ │ Working folder      ~/nowhere                                     │
+ │                     ! not a folder: /home/user/nowhere            │
+ │ Environment source  None                                          │
+ │ Multiple instances  Off                                           │
+ │ Environment         None                                          │
+ │ Not saved: correct the fields marked !.                           │
+ │ Up/Down Field  Space Change  Ctrl-U Clear  Enter Save  Esc Cancel │
+ ╰───────────────────────────────────────────────────────────────────╯
 ```
 
 1. The title names the record type and the record. The top-right corner
    shows its state as the grid does.
-2. One field per line: label, value, and, under a field that fails its
-   check, one line that says why, starting with `!`.
-3. Keys are the form's keys, the same on every page: Up and Down (or Tab
-   and Shift-Tab) move, typing edits the field, Ctrl-U clears it, Space
-   toggles a choice, Enter saves, Esc closes without saving.
+2. One field per line: label and value. Under a field that fails its
+   check, one line says why, starting with `!`. A field that no setting
+   changes is drawn dim, and the cursor skips it.
+3. Keys, the same on every page: Up and Down (or Tab and Shift-Tab) move,
+   typing edits the field, Ctrl-U clears it, Space changes a choice, Enter
+   saves, Esc closes without saving.
 4. Enter on a page with a failing field does not save: the cursor goes to
    the first failing field.
-5. A save runs the commands the command line runs (`set`, `layout`,
-   `remote`), so the page and the command line accept the same values.
-   A refusal at save shows under the field it is for.
+5. A save runs the commands the command line runs (`manager set`,
+   `layout`, `remote`), so the page and the command line accept the same
+   values. A refusal at save shows under the field it is for.
 6. Checks while typing read only this machine: names in use, files,
    folders, and programs on `PATH`. Nothing reaches another machine while
    typing.
 
-## Checks by record type
+## Fields by record type
 
 ### Process record (Running, Ended, Saved: `e`)
 
 | Field | Check while typing | Saved with |
 | --- | --- | --- |
-| Name | the name rule above; not taken by another process or inbox | `set NAME name=` |
-| Program | found on `PATH`, or an executable file | `set NAME program=` |
-| Arguments | quotes balanced (see question 1) | `set NAME args --` |
-| Working folder | empty (the active pane's folder) or an existing folder | `set` / `unset NAME working` |
-| Environment source | empty or an existing file | `set` / `unset NAME source` |
-| Multiple instances | a toggle | `set NAME multi=on\|off` |
+| Name | the name rule; not taken by another process or a live inbox | `manager set ID name=`, last |
+| Shell | a choice: Off, then each shell `/etc/shells` lists, then `pwsh` on `PATH` | `set` / `unset ID shell` |
+| Program | found on `PATH`, or an executable file | `manager set ID program=` |
+| Arguments | quotes closed; at most 60 words | `manager set ID args -- WORD...` |
+| Working folder | empty (the active pane's folder) or an existing folder; `~/` is the home folder | `set` / `unset ID working` |
+| Environment source | empty or an existing file | `set` / `unset ID source` |
+| Multiple instances | a choice: Off or On | `manager set ID multi=on\|off` |
+| Environment | shown: the overrides' names, not their values | no setting |
+| Machine | shown, for a process started with `--host` | no setting |
 
-A process started with `--host` shows its machine as a field that cannot
-be changed.
+The name rule (`backmux_valid_alias`, `src/core/validate.c`) is the same
+for processes, layouts, and remote machines: letters, digits, `_`, and
+`-`, up to 64 characters, not starting with `-`, and not in the form of a
+Backmux ID. The pane menu's Edit opens this page on the pane's record. A
+process on a remote machine shows Shell as a field that cannot change.
 
 ### Layout (Layouts: `e`)
 
 | Field | Check while typing | Saved with |
 | --- | --- | --- |
-| Name | the name rule; not taken by another layout | new: `layout rename OLD NEW` |
-| Autoload zone | none or 1-9; a zone that another layout autoloads says which, and that the mark moves | `layout autoload NAME ZONE` |
-| Panes | a list: each pane's name, saved or not (see question 3) | new commands |
+| Name | the name rule; not taken by another layout | `layout rename OLD NEW` |
+| Autoload zone | a choice: None, 1-9; a zone another layout autoloads says which, and that the mark moves | the autoload mark, as `a` sets it |
+| Panes | shown: each pane's place and name | no setting |
 
-A layout of another machine (`name@machine`) opens read-only.
+A layout of another machine (`name@machine`) opens with every field shown
+and none changed. `backmux layout rename` moves the file and its autoload
+mark; a workspace that shows the layout keeps its panes.
 
 ### Remote machine (Remotes: `e`, and `n` for a new one)
 
 | Field | Check while typing | Saved with |
 | --- | --- | --- |
-| Name | the name rule; not taken by another machine | `remote add`; a rename needs question 4 |
-| Command | not empty; its first word is found on `PATH` | `remote add NAME -- COMMAND` |
+| Name | the name rule; not taken by another machine | `remote add`; `remote rename`, last |
+| Command | not empty; quotes closed; its first word found on `PATH` | `remote add NAME -- COMMAND...` |
 | Color | a choice of eight | `remote color NAME COLOR` |
 
-Saving a new machine, or a changed command, runs `remote check` after the
-save and shows its answer under Command, including whether the machine
-signs in without a password; the machine is saved either way, so one that
-is off can be added. The check is never run while typing. A machine that
-links this one, with no entry here, opens with Name and Color only.
+Saving a new machine, or a changed command, runs `remote check` apart from
+the workspace after the save. The page closes; the Remotes tab's details
+line shows the check's answer. The machine is saved either way, so a
+machine that is off can be added. A machine that links this one, with no
+entry here, shows its Command as the words `Links this machine`, which no
+field changes; its page changes Name and Color.
 
-## Order
+## Decisions
 
-1. The page and the process record checks: it replaces the edit form.
-2. The remote machine page; `n` opens it empty.
-3. The layout page, after question 3.
+The owner chose on 2026-12-08 to build all three pages, the process record
+page first, then the remote machine page, then the layout page, and to
+show environment overrides read-only, by name.
 
-## Questions
+Filled in while building, for the owner to check:
 
-1. **Arguments with spaces.** Today they are split at spaces. Should the
-   page read and show arguments as a shell does, with quotes
-   (`"two words"`)? `set NAME args -- a "b c"` already takes them whole
-   from the command line.
-2. **Environment overrides.** The page cannot change them: `set` has no
-   setting for them. Show them read-only, or add a setting?
-3. **Layout panes.** Name and autoload only, or also remove a pane from a
-   layout, and edit an unsaved pane's launch recipe that the layout holds?
-4. **Renaming a remote machine added here.** It needs part F of
-   [Managing SSH machines](ssh-manager.md), which is not chosen. Leave the
-   name fixed on the page, or build that rename with it?
+1. **Arguments with spaces.** The page shows and reads arguments as a
+   shell does, with quotes (`backmux_format_argv_human` and
+   `backmux_split_words`), without expansion.
+2. **Layout panes.** The page renames the layout and sets its autoload
+   zone; the panes are listed and not changed.
+3. **Renaming a remote machine.** The page renames it with `backmux remote
+   rename`, built on 2026-12-07.
+4. **The check after a save.** It shows on the Remotes tab, not under
+   Command: the page closes on save.
+5. The Remotes tab keeps `r` (rename on the details line) and `o` (next
+   color) beside the page.

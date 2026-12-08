@@ -29,8 +29,13 @@ enum manager_column { COL_NAME, COL_RECIPE, COL_LOGS, COL_RECORDINGS, COL_RUNNIN
  * The manager in its own terminal has no Layouts or Remotes tab. */
 enum manager_tab { TAB_RUNNING, TAB_ENDED, TAB_SAVED, TAB_LAYOUTS, TAB_REMOTES, TAB_COUNT };
 
-/* The edit form's fields, top to bottom (mux_manager_form.c). */
-enum manager_form_field { FORM_NAME, FORM_SHELL, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_FIELDS };
+/* The process record page's fields (mux_form_process.c); Environment and
+ * Machine are shown, never changed there. */
+enum manager_form_field {
+    FORM_NAME, FORM_SHELL, FORM_PROGRAM, FORM_ARGS, FORM_WORKING, FORM_SOURCE, FORM_MULTI, FORM_ENV, FORM_MACHINE, FORM_FIELDS
+};
+#define PAGE_FIELDS FORM_FIELDS /* the most fields a page has */
+enum manager_page { PAGE_PROCESS, PAGE_REMOTE, PAGE_LAYOUT };
 
 struct mux_manager {
     struct backmux_session_item *items; /* the rows the filter shows */
@@ -59,15 +64,19 @@ struct mux_manager {
     int64_t linking_until;
     char linking_machine[ALIAS_MAX_LEN + 1];
     bool dragging, playback_only, runs_known;
-    bool editing; /* the edit form is open */
-    int form_field;
-    size_t form_cursor; /* where typing goes in the form's field */
-    char form_value[FORM_FIELDS][BACKMUX_PATH_MAX], form_before[FORM_FIELDS][BACKMUX_PATH_MAX];
+    bool editing; /* an editor page is open (mux_page.h) */
+    enum manager_page page;
+    int form_field, form_count;
+    size_t form_cursor; /* where typing goes in the page's field */
+    char form_value[PAGE_FIELDS][BACKMUX_PATH_MAX], form_before[PAGE_FIELDS][BACKMUX_PATH_MAX];
+    char form_why[PAGE_FIELDS][160]; /* a refusal at save, under its field */
+    char page_of[BACKMUX_PATH_MAX];  /* the record: a process ID, a machine's or a layout's name; "" a new machine */
+    char page_state[32];             /* shown at the page's top right, as the grid shows it */
+    bool page_fixed;                 /* remote: a machine that links this one; layout: a linked machine's */
     bool naming; /* typing a name for a new layout (into input) */
     bool zoning; /* after a on a layout: the next key is the zone it autoloads into */
-    bool adding, removing; /* typing a new machine (into input); d pressed once on a machine */
+    bool removing;         /* d pressed once on a machine */
     bool renaming;         /* typing (into input) a new name for rename_from */
-    bool new_command;      /* with renaming: what is typed is rename_from's command, not its name */
     char rename_from[ALIAS_MAX_LEN + 1];
     enum export_step export_step;
     enum export_kind export_kind;
