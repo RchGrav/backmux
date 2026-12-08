@@ -394,6 +394,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
+    if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the windows panel's menu, over all of them */
     if (m->fl == FL_JUMP) {
         draw_jump(m);
         want->cursor_visible = false;

@@ -377,13 +377,22 @@ Spread or Quadrants on, the windows panel shows the panes as the view
 arranges them. A drop on a quad is then refused, and the zone panel still
 sends the pane, or the panes shown in the window, to another zone.
 
+A right click on a pane in the windows panel opens its menu, for that
+pane whether it is active or not: **Zoom** (or **Zoom off** on the zoomed
+pane), **Info** (the Record Manager on its row), **Edit** (the edit form
+for its launch record), **Save** (as Ctrl-Space ;), **Detach** (as
+Ctrl-Space ]), and **Kill**, which sends SIGKILL at once with no question;
+Ctrl-Space k ends the process more gently. Up, Down and Enter, or an
+item's first letter, also choose; Esc or a press off the menu closes it.
+
 **The zone panel.** Ctrl-Space 0, or a click on the right braille map,
 opens it to the right of the windows panel. Each zone shows as 6 columns by
 3 rows: a column per quad across, a row per window down, each cell's halves
 the two quads above each other. A pane's home is light gray, the active
 pane's green, and the quads on screen a shade lighter; the zone on screen
-is boxed in heavy lines. A click on a window shows it, empty or not.
-Pressing 1–9 goes to a zone, and an empty zone gets a new terminal.
+is boxed in heavy lines. A click on a window shows it, empty or not, and
+a double click also opens the windows panel. Pressing 1–9 goes to a zone,
+and an empty zone gets a new terminal.
 
 **The magnifier.** Drag a pane, or a window by its top border, from the
 windows panel into the zone panel, or onto the right map, which opens it.

@@ -138,6 +138,7 @@ void mux_pane_forget(struct mux *m, struct pane *p) {
         m->prompt = PROMPT_NONE;
         m->prompt_pane = NULL;
     }
+    if (m->pn.menu.pane == p) mux_pane_menu_close(m);
     if (m->chat) chat_set_screen(m->chat, NULL, NULL);
 }
 

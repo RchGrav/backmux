@@ -261,9 +261,24 @@ static bool over_zone_panel(const struct mux *m, int row, int col) {
     return m->pn.top == PANEL_ZONES || float_part_at(&m->pn.f[PANEL_WINDOWS], row, col) == FP_NONE;
 }
 
+/* The pane drawn at a cell of the panel, NULL on a window's top border or
+ * off the body. */
+static struct pane *pane_at(struct mux *m, int row, int col) {
+    int y = row - body_row(m), x = col - body_col(m);
+    if (y < 0 || x < 0 || y >= WIN_H || x >= WIN_W || (y % WROWS == 0 && y < WIN_H - 1)) return NULL;
+    int q = quad_at(m, y, x);
+    return mux_view_place(m, q % MUX_MAP, q / MUX_MAP);
+}
+
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
     if (wheel) return;
+    if (!motion && !release && (b & 3) == 2 && !m->pn.drag.on) { /* a right click on a pane: its menu */
+        struct pane *p = pane_at(m, row, col);
+        m->pn.held = PANEL_NONE; /* the menu takes the release */
+        if (p) mux_pane_menu_open(m, p, row, col);
+        return;
+    }
     if (!m->pn.drag.on) {
         if (!motion && !release) windows_press(m, row, col);
         return;

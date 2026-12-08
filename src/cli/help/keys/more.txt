@@ -115,8 +115,11 @@ MOUSE
                           to show it; drag a pane onto a quad, or a window
                           by its top border onto another window (with no
                           view on)
+  Right-click a pane in   Its menu: Zoom, Info (the Record Manager), Edit,
+  the windows panel       Save, Detach, Kill (SIGKILL at once)
   Click the right map     Open or close the zone panel: click a window
-                          to show it. Ctrl-Space 0 also opens it
+                          to show it, double-click it to open the
+                          windows panel there. Ctrl-Space 0 also opens it
   Drag into the zones     From the windows panel into the zone panel, or
                           onto the right map: in the magnifier,
                           left-click a free quad to move the pane there;

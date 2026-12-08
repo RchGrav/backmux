@@ -255,6 +255,11 @@ void mux_open_floater(struct mux *m, enum floater f) {
     m->dirty = true;
 }
 
+void mux_pane_detach(struct mux *m, struct pane *p) {
+    (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
+    p->detach_ms = m->now ? m->now : 1;
+}
+
 /* Dispatch a key following the prefix. Return 1 to detach the last pane.
  * Unrecognized command keys are consumed; repeating the prefix forwards it. */
 /* A view toggle changed: lay out again with the active pane still in view
@@ -291,12 +296,8 @@ int mux_command(struct mux *m, unsigned char key) {
          * leaves the terminal - or, when an attach runs nested inside that
          * process (backmux attach typed in a shell), hands the keys inward:
          * the innermost attach, the one on screen, lets go first. */
-        if (!f) {
-            mux_notice(m, "no pane here to detach");
-            return 0;
-        }
-        (void)mux_pane_frame(f, CONSOLE_FRAME_DETACH, NULL, 0);
-        f->detach_ms = m->now ? m->now : 1;
+        if (!f) mux_notice(m, "no pane here to detach");
+        else mux_pane_detach(m, f);
         return 0;
     }
     switch (key) {
