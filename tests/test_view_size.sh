@@ -212,7 +212,49 @@ test_view_bands() {
   "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
 }
 
+# The windows panel's keys (docs/view-redesign.md, section 5), with the
+# panel opened by four_panes: 2b] cuts vd, 1c[ pastes it at 1C; Esc with a
+# cut held cancels it and leaves the panel open;
+# Shift+Right widens the view to 3 by 2; 2a Enter moves the view's
+# top-left corner to 2A, as close as the zone allows; a drag on the view's
+# corner handle sets its size; 1- and 1| set window 1's control.
+test_windows_panel_keys() {
+  local i
+  four_panes || return 1
+  "$BACKMUX_TEST_BIN" send term 2 b ']' 1 c '[' || return 1
+  wait_slots "11A:va 11B:vb 11C:vd 12A:vc " || { echo "2b] then 1c[ did not move vd to 1C" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term 1 a ']' -k Escape || return 1
+  sleep 0.3
+  out_has 'Windows panel' "$BACKMUX_TEST_BIN" peek term || { echo "Esc with a cut held closed the panel" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term 2 a '[' || return 1
+  sleep 0.3
+  [ "$(mux_slots)" = "11A:va 11B:vb 11C:vd 12A:vc " ] || { echo "a cancelled cut was pasted: $(mux_slots)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k S-Right || return 1
+  wait_viewsize "3 2" || return 1
+  "$BACKMUX_TEST_BIN" send term 2 a -k Enter || return 1
+  for i in $(seq 1 50); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
+  [ "$(mux_viewport)" = "2 0" ] || { echo "2a Enter did not move the view to 2A: $(mux_viewport)" >&2; return 1; }
+  # the corner handle: the view's box spans quads 2 to 4 across and 0 to 1
+  # down, its corner at panel cell (40, 6); dragged to (48, 9): 4 by 3
+  local c r x y
+  read -r c r < <(screen_pos_last term 'Windows panel') || return 1
+  x=$((c + 40)) y=$((r + 8)) # 1-based: the title is at (c, r) from 0, the body a row under it
+  "$BACKMUX_TEST_BIN" send term --text $'\033[<0;'"$x;$y"$'M\033[<32;'"$((x + 4));$((y + 2))"$'M\033[<32;'"$((x + 8));$((y + 3))"$'M\033[<0;'"$((x + 8));$((y + 3))"'m' || return 1
+  wait_viewsize "4 3" || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # 1- sets window 1 to [-], and 1| back to [|]: its control shows which
+  "$BACKMUX_TEST_BIN" send term 1 '-' || return 1
+  "$BACKMUX_TEST_BIN" wait term --match '[-]' --timeout 5000 >/dev/null || { echo "1- did not set window 1 to [-]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term 1 '|' || return 1
+  for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek term | grep -qF '[-]' || break; sleep 0.1; done
+  if "$BACKMUX_TEST_BIN" peek term | grep -qF '[-]'; then echo "1| did not set window 1 to [|]" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek term | grep -q 'Windows panel' || break; sleep 0.1; done
+  if "$BACKMUX_TEST_BIN" peek term | grep -q 'Windows panel'; then echo "Esc did not close the panel" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
+}
+
 register_view_size_tests() {
+  run_test "the windows panel's keys: the cursor, a label typed, cut and paste, Esc, Shift+arrows, Enter" test_windows_panel_keys
   run_test "the view's size: the zoom bar's width and height, capped by the terminal" test_view_size_capped
   run_test "the zoom bar sets width and height, the size box shows them; Ctrl-Space z zooms the active pane; a change of size ends zoom" test_zoom_bar_and_z
   run_test "a view other than 2 by 2 is filled by its panes: a pane that has not grown claims free quads by its window's [|] or [-], shown where it matters; windows grow by turns; a layout keeps it" test_view_fill

@@ -2,12 +2,12 @@
 #ifndef BACKMUX_CONSOLE_MUX_PANEL_H
 #define BACKMUX_CONSOLE_MUX_PANEL_H
 /* console/mux_panel.h - the panels (docs/map-spec.md, section 10): the
- * windows panel and the zone panel, opened and closed from the two braille
+ * windows panel and the terminal panel, opened and closed from the two braille
  * maps on the bar, and the zoom bar (the prefix then Z), floating windows
  * (floatwin.h) over the panes. All can be open at once, beside chat.
  * Included by mux.h; the functions are in mux_panels.c (opening, keys, the
  * pointer, drawing order), mux_map_panel.c (the windows panel),
- * mux_pane_menu.c (its menu for a pane), mux_zone_panel.c (the zone panel
+ * mux_pane_menu.c (its menu for a pane), mux_zone_panel.c (the terminal panel
  * and its magnifier) and mux_zoom_panel.c (the zoom bar). */
 #include "floatwin.h"
 
@@ -22,7 +22,7 @@ enum { PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
 
 /* The bodies, under the title bar. The windows panel: 3 by 3 windows, each
  * 2 by 2 quads of 2 rows by 7 columns, with a line between and around. The
- * zone panel: 3 by 3 zones, each a column per quad across and a row per
+ * terminal panel: 3 by 3 zones, each a column per quad across and a row per
  * window down, with a line between and around. */
 #define WINDOWS_PANEL_W (3 * 2 * (7 + 1) + 1)
 #define WINDOWS_PANEL_H (3 * 2 * (2 + 1) + 1)
@@ -39,9 +39,9 @@ struct mux_panels {
     bool chat_top; /* chat is drawn over the panels: it was pressed last */
     /* a drag from the windows panel: a pane, or a whole window (zone * 9 + window) */
     struct { bool on, moved; struct pane *pane; int win, row, col; } drag;
-    /* the zone panel's magnifier (mux_zone_panel.c), while it carries a
+    /* the terminal panel's magnifier (mux_zone_panel.c), while it carries a
      * terminal dragged from the windows panel: shown or not; the pointer
-     * cell it is drawn around, from the zone panel's body, and the window it
+     * cell it is drawn around, from the terminal panel's body, and the window it
      * shows (zone * 9 + window); the button held since the drag or a press
      * on it, which box that press was on and whether the pointer has left
      * that box since; the pointer's cell; and the terminal it moves: a pane,
@@ -51,12 +51,17 @@ struct mux_panels {
         int row, col, at, button, pbox, prow, pcol, win;
         struct pane *pane;
     } mag;
-    /* the zone panel's last left press on a window (zone * 9 + window) and
+    /* the terminal panel's last left press on a window (zone * 9 + window) and
      * when, for a double click */
     struct { int win; int64_t ms; } zclick;
     /* the windows panel's menu for a pane (mux_pane_menu.c): open or not,
      * the pane, the pointer cell it opened at, and the item selected */
     struct { bool on; struct pane *pane; int row, col, sel; } menu;
+    /* the windows panel's cursor, a quad of the zone in view (mux_map_keys.c);
+     * the ID of the pane cut, "" for none; the view's corner handle held */
+    int cx, cy;
+    char cut[ID_STR_LEN];
+    bool handle;
 };
 
 /* mux_panels.c */
@@ -75,6 +80,9 @@ bool mux_panels_want_motion(const struct mux *m);
 /* mux_map_panel.c: the windows panel */
 void mux_windows_panel_draw(struct mux *m);
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n);
+void mux_windows_panel_opened(struct mux *m);
+bool mux_windows_panel_uncut(struct mux *m); /* Esc with a cut held: the cut cancelled */
+struct pane *mux_windows_panel_cut(const struct mux *m);
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release);
 /* mux_zoom_panel.c: the zoom bar, and the size box on the bar */
 void mux_zoom_size_label(const struct mux *m, char *out, size_t size);
@@ -86,11 +94,11 @@ void mux_pane_menu_close(struct mux *m);
 bool mux_pane_menu_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_pane_menu_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_pane_menu_draw(struct mux *m);
-/* mux_zone_panel.c: the zone panel */
+/* mux_zone_panel.c: the terminal panel */
 void mux_zone_panel_draw(struct mux *m);
 bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_zone_panel_mouse(struct mux *m, int b, int row, int col, bool release);
-void mux_magnifier_carry(struct mux *m, struct pane *pane, int win); /* a drag goes on in the zone panel */
+void mux_magnifier_carry(struct mux *m, struct pane *pane, int win); /* a drag goes on in the terminal panel */
 void mux_magnifier_cancel(struct mux *m);
 bool mux_magnifier_covers(const struct mux *m, int row, int col);
 int64_t mux_zone_panel_due(const struct mux *m);

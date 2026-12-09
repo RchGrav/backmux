@@ -20,7 +20,7 @@ NEW TERMINALS AND ZONES
                     first free quad in the order A, D, B, C; with the
                     window full, the next window; with the zone
                     full, the next zone no other workspace shows
-  Ctrl-Space 0      Open the zone panel; 1-9 goes to a zone
+  Ctrl-Space T      Open the terminal panel: arrows and 1-9 go to a zone
   Ctrl-Space w      Open the windows panel
   Ctrl-Space Alt-1 to Alt-5
                     tmux's layouts for the active pane's window, the
@@ -33,6 +33,17 @@ NEW TERMINALS AND ZONES
   Ctrl-Space Z      Open or close the zoom bar: Left and Right change the
                     view's width, Up and Down its height, 1 to 6 quads;
                     Esc closes it; drag its title bar to move it
+
+THE WINDOWS PANEL (Ctrl-Space w)
+  Arrows          Move the cursor over the quads
+  1-9, then a-d   Move the cursor to that window, then that quad (3d)
+  Enter           Move the view's top-left corner to the cursor
+  Shift-arrows    Change the view's size
+  /               Toggle the window's [|] or [-]
+  | or \  -        Set the window's control to [|], or to [-]
+  ]  [            Cut the pane under the cursor; paste it at the cursor
+  z               Open the terminal panel
+  Esc             Cancel a cut; else close the panel
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
@@ -136,13 +147,13 @@ MOUSE
   Click the left map      Open or close the windows panel: click a window
                           to show it; drag a pane onto a quad, or a window
                           by its top border onto another window (with no
-                          view on)
+                          view on); drag the view's corner to resize it
   Right-click a pane in   Its menu: Zoom, Info (the Record Manager), Edit,
   the windows panel       Save, Detach, Kill (SIGKILL at once)
-  Click the right map     Open or close the zone panel: click a window
+  Click the right map     Open or close the terminal panel: click a window
                           to show it, double-click it to open the
-                          windows panel there. Ctrl-Space 0 also opens it
-  Drag into the zones     From the windows panel into the zone panel, or
+                          windows panel there. Ctrl-Space T also opens it
+  Drag into the zones     From the windows panel into the terminal panel, or
                           onto the right map: in the magnifier,
                           left-click a free quad to move the pane there;
                           right-click to follow it

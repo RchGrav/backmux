@@ -156,7 +156,8 @@ static void focus_told(struct mux *m, struct pane *to) {
 }
 
 /* Put the view's top-left quad at (nx, ny), sliding there. */
-static void view_to(struct mux *m, int nx, int ny) {
+/* The view's top-left place to (nx, ny), or as close as the zone allows. */
+void mux_view_to(struct mux *m, int nx, int ny) {
     mux_view_clamp(m, &nx, &ny);
     if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
@@ -174,7 +175,7 @@ void mux_set_focus(struct mux *m, struct pane *p) {
     mux_base_cells(m, base);
     if (!mux_cells_have(m, base, p)) {
         int s = mux_base_slot(m, p);
-        if (s >= 0) view_to(m, (s % MUX_MAP) & ~1, (s / MUX_MAP) & ~1);
+        if (s >= 0) mux_view_to(m, (s % MUX_MAP) & ~1, (s / MUX_MAP) & ~1);
     } else {
         mux_relayout(m);
     }
@@ -189,14 +190,14 @@ void mux_view_show(struct mux *m, int slot) {
     if (slot < 0) return;
     int x = slot % MUX_MAP, y = slot / MUX_MAP, nx = m->vx, ny = m->vy, farx = mux_view_w(m) - 1, fary = mux_view_h(m) - 1;
     if (mux_slot_rank(slot) / 36 != mux_view_zone(m)) {
-        view_to(m, x & ~1, y & ~1);
+        mux_view_to(m, x & ~1, y & ~1);
         return;
     }
     if (x < nx) nx = x;
     if (x > nx + farx) nx = x - farx;
     if (y < ny) ny = y;
     if (y > ny + fary) ny = y - fary;
-    view_to(m, nx, ny);
+    mux_view_to(m, nx, ny);
 }
 
 /* The view onto window w (0-8) of the zone it is in, or onto window w
@@ -208,7 +209,7 @@ void mux_align(struct mux *m, int w) {
 void mux_align_window(struct mux *m, int w) {
     int zone = w / 9;
     w %= 9;
-    view_to(m, (zone % 3) * MUX_ZONE + (w % 3) * 2, (zone / 3) * MUX_ZONE + (w / 3) * 2);
+    mux_view_to(m, (zone % 3) * MUX_ZONE + (w % 3) * 2, (zone / 3) * MUX_ZONE + (w / 3) * 2);
 }
 
 /* Zone z (0-8): the view goes to its lowest-numbered window with a pane,
@@ -220,7 +221,7 @@ void mux_go_zone(struct mux *m, int zone) {
     for (int r = zone * 36; r < zone * 36 + 36; r++) {
         int s = mux_rank_slot(r);
         if (!m->base[s]) continue;
-        view_to(m, s % MUX_MAP & ~1, s / MUX_MAP & ~1);
+        mux_view_to(m, s % MUX_MAP & ~1, s / MUX_MAP & ~1);
         mux_focus_in_view(m);
         return;
     }
@@ -294,7 +295,7 @@ int mux_add_pane(struct mux *m, struct pane *p) {
     for (int k = 1; to < 0 && k < MUX_ZONES; k++)
         if (!mux_share_zone_taken(m, (zone + k) % MUX_ZONES)) to = mux_new_place(m, (zone + k) % MUX_ZONES);
     if (mux_add_pane_at(m, p, to) != 0) return -1;
-    view_to(m, to % MUX_MAP & ~1, to / MUX_MAP & ~1);
+    mux_view_to(m, to % MUX_MAP & ~1, to / MUX_MAP & ~1);
     return 0;
 }
 

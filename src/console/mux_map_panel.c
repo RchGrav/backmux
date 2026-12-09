@@ -11,9 +11,11 @@
  * pane; a click on an empty window shows that window. A pane dragged onto
  * a quad moves there, trading places with a pane already there; a window
  * dragged by its top border onto another window trades places with it.
- * Dragged into the zone panel, or onto the zone map on the bar (which
- * opens the zone panel), the pane or window goes on to the zone panel's
- * magnifier (mux_zone_panel.c), which sends it to a quad of any zone. */
+ * Dragged into the terminal panel, or onto the zone map on the bar (which
+ * opens the terminal panel), the pane or window goes on to the terminal panel's
+ * magnifier (mux_zone_panel.c), which sends it to a quad of any zone. The
+ * view's lower-right corner is a handle (◢) that sets the view's size, and
+ * the keys' cursor and cut pane (mux_map_keys.c) are drawn here. */
 #include "mux.h"
 #include "mux_agent_color.h"
 
@@ -230,8 +232,25 @@ void mux_windows_panel_draw(struct mux *m) {
             tx0 = x0, tx1 = x0 + cols, ty0 = y0, ty1 = y0 + rows;
         pane_box(m, p, y0, rows, x0, cols, ty0, ty1, tx0, tx1, p == m->active && !dragging);
     }
-    /* the view last: a pane's fill or name never covers it */
+    /* the pane cut (mux_map_keys.c): halftone blocks on its home, in its colors */
+    struct pane *cut = mux_windows_panel_cut(m);
+    int cs = mux_base_slot(m, cut);
+    if (cut && !dragging && mux_slot_rank(cs) / 36 == mux_view_zone(m)) {
+        struct comp_style st = {0, mux_agent_style(cut->agent, true).bg, 236};
+        quad_block(m, cs % MUX_MAP - zx, cs / MUX_MAP - zy, 0x2592, &st);
+    }
+    /* the view last: a pane's fill or name never covers it; its corner
+     * handle in place of the bottom-right corner, but while zoomed */
     draw_lines(m, &l, true);
+    if (!m->zoom) comp_put(m->comp, r0 + (by + bh) * (QH + 1), c0 + (bx + bw) * (QW + 1), 0x25e2, &ST_MAP_VIEW);
+    /* the cursor: corners inside its quad */
+    if (m->pn.keys == PANEL_WINDOWS && !dragging) {
+        int cy = r0 + m->pn.cy * (QH + 1) + 1, cx = c0 + m->pn.cx * (QW + 1) + 1;
+        comp_put(m->comp, cy, cx, 0x250c, &ST_MAP_CURSOR);
+        comp_put(m->comp, cy, cx + QW - 1, 0x2510, &ST_MAP_CURSOR);
+        comp_put(m->comp, cy + QH - 1, cx, 0x2514, &ST_MAP_CURSOR);
+        comp_put(m->comp, cy + QH - 1, cx + QW - 1, 0x2518, &ST_MAP_CURSOR);
+    }
     /* each window that its H or V divides: its [|] or [-] on its top border */
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) {
         int id = mux_view_zone(m) * 9 + w;
@@ -255,14 +274,6 @@ static void show_window(struct mux *m, int w) {
     }
     mux_align(m, w);
     mux_focus_in_view(m);
-}
-
-/* 1-9 shows that window, as Ctrl-Space 1-9 does; 0 opens the zone panel. */
-bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
-    if (n != 1 || k[0] < '0' || k[0] > '9') return false;
-    if (k[0] == '0') mux_panel_open(m, PANEL_ZONES);
-    else show_window(m, k[0] - '1');
-    return true;
 }
 
 static void drop_on_quad(struct mux *m, int q) {
@@ -307,8 +318,8 @@ static void windows_press(struct mux *m, int row, int col) {
     m->pn.drag.row = row, m->pn.drag.col = col;
 }
 
-/* The pointer is in the zone panel's body, and the windows panel is not
- * drawn over it there: a drag goes on in the zone panel. */
+/* The pointer is in the terminal panel's body, and the windows panel is not
+ * drawn over it there: a drag goes on in the terminal panel. */
 static bool over_zone_panel(const struct mux *m, int row, int col) {
     if (float_part_at(&m->pn.f[PANEL_ZONES], row, col) != FP_BODY) return false;
     return m->pn.top == PANEL_ZONES || float_part_at(&m->pn.f[PANEL_WINDOWS], row, col) == FP_NONE;
@@ -323,9 +334,32 @@ static struct pane *pane_at(struct mux *m, int row, int col) {
     return mux_view_place(m, q % MUX_MAP, q / MUX_MAP);
 }
 
+/* The view's corner handle at panel cell (y, x): a press there holds it,
+ * and the view's bottom-right corner follows the pointer to the nearest
+ * quad boundary, the top-left corner staying. True when the event was the
+ * handle's. */
+static bool handle_mouse(struct mux *m, bool press, bool motion, bool release, int y, int x) {
+    int zx, zy, bx, by, bw, bh;
+    zone_origin(m, &zx, &zy);
+    view_box(m, zx, zy, &bx, &by, &bw, &bh);
+    if (press && !m->zoom && y == (by + bh) * (QH + 1) && x == (bx + bw) * (QW + 1)) return m->pn.handle = true;
+    if (!m->pn.handle) return false;
+    if (release) {
+        m->pn.handle = false;
+        return true;
+    }
+    if (!motion) return true;
+    int w = (x + (QW + 1) / 2) / (QW + 1) - bx, h = (y + (QH + 1) / 2) / (QH + 1) - by;
+    w = w < 1 ? 1 : w > MUX_ZONE - bx ? MUX_ZONE - bx : w;
+    h = h < 1 ? 1 : h > MUX_ZONE - by ? MUX_ZONE - by : h;
+    mux_view_size_set(m, w, h);
+    return true;
+}
+
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
     if (wheel) return;
+    if (handle_mouse(m, !motion && !release && (b & 3) == 0, motion, release, row - body_row(m), col - body_col(m))) return;
     if (!motion && !release && (b & 3) == 2 && !m->pn.drag.on) { /* a right click on a pane: its menu */
         struct pane *p = pane_at(m, row, col);
         m->pn.held = PANEL_NONE; /* the menu takes the release */
@@ -340,7 +374,7 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
         m->pn.drag.moved = m->pn.drag.moved || row != m->pn.drag.row || col != m->pn.drag.col;
         m->pn.drag.row = row, m->pn.drag.col = col;
         if (over_zone_map(m, row, col) || over_zone_panel(m, row, col)) {
-            /* the zone panel, opened if need be, carries it on in its
+            /* the terminal panel, opened if need be, carries it on in its
              * magnifier, the button still held */
             mux_panel_open(m, PANEL_ZONES);
             m->pn.drag.on = false;

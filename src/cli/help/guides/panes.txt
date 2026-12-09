@@ -66,9 +66,10 @@ loaded, a pane that was only passed over goes back to its home. For
 terminals that do not send those keys, Ctrl-Space then an arrow selects the
 adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
 Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
-window of the zone on screen, and Ctrl-Space 0 opens the zone panel, where
-1-9 goes to a zone. Zoom (Ctrl-Space z) shows the active pane alone and
-stays on until you turn it off: selecting another pane zooms that pane.
+window of the zone on screen, and Ctrl-Space T opens the terminal panel,
+where arrows and 1-9 go to a zone. Zoom (Ctrl-Space z) shows the active
+pane alone and stays on until you turn it off: selecting another pane zooms
+that pane.
 Ctrl-Space Z opens the zoom bar: Left and Right change the view's width,
 Up and Down its height, 1 to 6 quads each; 2 by 2 is the usual view. A
 change of size ends zoom. The size box at the left end of the bar shows
@@ -92,8 +93,13 @@ shows its window and makes the pane active; a click on an empty window
 shows it. Drag a pane onto a quad to move it there: while it is dragged,
 each pane shows with its name on the quad it is placed at, and the dragged
 pane shows where it would land. Drag a window by its top border onto
-another window to trade them. 1-9 shows a window, and 0 opens the zone
-panel. While zoomed, the heavy box goes around the zoomed pane. With
+another window to trade them. Drag the view's lower-right corner to change
+its size. The panel's keys move a cursor over the quads: arrows, or a
+window number and then a quad letter, as a label reads (3d). Enter moves
+the view to the cursor, Shift-arrows change its size, / | \ and - set the
+window's control, ] cuts the pane under the cursor and [ pastes it, z opens
+the terminal panel, and Esc cancels a cut or closes the panel. While zoomed,
+the heavy box goes around the zoomed pane. With
 a view on, the panel shows the panes as the view arranges them, and a drop
 on a quad is refused.
 
@@ -104,14 +110,17 @@ Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
 SIGKILL at once with no question. Up, Down and Enter, or an item's first
 letter, also choose; Esc or a press off the menu closes it.
 
-The zone panel (also Ctrl-Space 0) shows every zone's quads: a pane's home
-light gray, the active pane's green, and the zone on screen boxed in heavy
-lines. A click on a window shows it, empty or not, and a double click
-also opens the windows panel; 1-9 goes to a zone.
+The terminal panel (also Ctrl-Space T, or z on the windows panel) shows
+every zone's quads: a pane's home light gray, the active pane's green, and
+the zone on screen boxed in heavy lines. A click on a window shows it,
+empty or not, and a double click also opens the windows panel. Arrows go
+to the zone beside at once; 1-9 goes to that zone and returns the keys to
+the windows panel, as Enter and w do. An empty zone gets no terminal:
+Ctrl-Space Enter starts one, or [ on the windows panel pastes a pane.
 
 THE MAGNIFIER
 Drag a pane, or a window by its top border, from the windows panel into
-the zone panel, or onto the right map, which opens it. The magnifier shows
+the terminal panel, or onto the right map, which opens it. The magnifier shows
 the window under the pointer as four quads, A and B over C and D, and
 follows the pointer while the button is held. Let go over it and it stays.
 Left-click a free quad to move the pane there, or right-click to move it

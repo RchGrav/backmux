@@ -10,8 +10,8 @@ Select
   arrows      Select adjacent pane
   g           Select a pane by name
   1-9         Show that window
-  0           Select zone
   w           Open the windows panel
+  T           Open the terminal panel
 
 Arrange
   m           Move pane with arrows

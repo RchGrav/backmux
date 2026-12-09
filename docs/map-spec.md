@@ -9,7 +9,7 @@ panes), `src/console/mux_view.c` (the view's size and the screen's grid),
 `src/console/mux_panels.c` (the panels as floating windows, with
 `src/console/floatwin.c`), `src/console/mux_map_panel.c` (the windows
 panel), `src/console/mux_pane_menu.c` (its menu for a pane) and
-`src/console/mux_zone_panel.c` (the zone panel and its magnifier). Both
+`src/console/mux_zone_panel.c` (the terminal panel and its magnifier). Both
 panels draw their lines with `src/screen/lines.c`. The map tests in
 `tests/test_map.sh`, `tests/test_pane_menu.sh`, `tests/test_view_size.sh`,
 `tests/test_backmux.sh` and `tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
@@ -202,10 +202,11 @@ can show parts of up to four windows, and each keeps its own shape.
 3. **Ctrl-Space 1–9.** The view goes to that window of the zone on screen,
    and its first pane becomes active. For an empty window, a notice says
    "window N is empty".
-4. **Ctrl-Space 0.** The zone panel opens (section 10). Pressing 1–9
-   goes to that zone: to its lowest-numbered window with a pane. **(filled in)** An empty zone gets a new terminal at window 1,
-   quad A. Why: the screen always shows a pane, and a person who picks an
-   empty zone means to work there.
+4. **Ctrl-Space T.** The terminal panel opens (section 10). Arrows go to
+   the zone beside, and 1–9 to that zone: to its lowest-numbered window
+   with a pane, or for an empty zone to window 1, with no new terminal.
+   Why none: arrows pass through empty zones, and a cut pane can be pasted
+   into one from the windows panel.
 
 ## 7. New terminals
 
@@ -297,7 +298,7 @@ it goes to.
 A move changes the current screen only. A saved layout changes when the
 person saves it.
 
-## 10. The windows panel and the zone panel
+## 10. The windows panel and the terminal panel
 
 The bar shows two small braille maps after Info: the left one for the
 windows of the zone on screen, the right one for the zones. A click on a
@@ -323,7 +324,7 @@ a pane from one panel into the other.
   person is back at work in the pane.
 - The windows panel opens above the bar, its left edge under the left map.
   **(filled in)** It opens further left when that leaves no room for the
-  zone panel beside it. The zone panel opens to the right of the windows
+  terminal panel beside it. The terminal panel opens to the right of the windows
   panel.
 - **(filled in)** A panel the person moved opens where it was put, until
   the workspace ends. A panel stays whole on the screen, above the bar.
@@ -369,9 +370,9 @@ junctions with gaps.
   places with it.
 - A window dragged by its top border onto another window trades places
   with it: panes, quads and setting.
-- A drag into the zone panel, or onto the right map on the bar, carries
-  the pane or window on to the zone panel's magnifier, with the button
-  still held. The right map opens the zone panel when it is closed.
+- A drag into the terminal panel, or onto the right map on the bar, carries
+  the pane or window on to the terminal panel's magnifier, with the button
+  still held. The right map opens the terminal panel when it is closed.
 - A right click on a pane opens its menu at the pointer, titled with the
   pane's name. Each item acts on that pane, active or not:
   - **Zoom**: the pane alone on the screen, as Ctrl-Space z. On the
@@ -391,10 +392,20 @@ junctions with gaps.
   another machine's pane. Why a menu: each action had only a key for the
   active pane; the panel shows every pane of the zone, so the pointer can
   pick the pane and the action together.
-- 1–9 shows that window, as Ctrl-Space 1–9 does. 0 opens the zone panel.
+- The panel's keys move a cursor over the quads (docs/view-redesign.md,
+  section 5): arrows; 1–9, then a–d, typed as a label reads; Enter moves
+  the view's top-left corner to the cursor, as close as the zone allows;
+  Shift+arrows change the view's size; / toggles the window's [|] or [-],
+  | or \ sets [|], - sets [-]; ] cuts the pane under the cursor (halftone
+  blocks on its quad, its process running) and [ pastes it at the cursor;
+  z opens the terminal panel; Esc cancels a cut, else closes the panel
+  (`src/console/mux_map_keys.c`). The view's lower-right corner is a
+  handle, drawn ◢: a drag on it moves that corner to the nearest quad
+  boundary, the top-left corner staying.
 
-**The zone panel** opens with a click on the right map, with
-Ctrl-Space 0, or from a drag (above). It draws the 9 zones, 3 by 3,
+**The terminal panel** opens with a click on the right map, with
+Ctrl-Space T, with z on the windows panel, or from a drag (above). Each
+zone is owned by one terminal, so the panel is named for them. It draws the 9 zones, 3 by 3,
 between light lines, with no numbers. The zone on screen is drawn in heavy
 lines. A zone is 6 columns by 3 rows: a column for each quad across, a row
 for each window down. A cell's top half is a quad of its window's top row

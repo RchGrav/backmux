@@ -71,7 +71,7 @@ void mux_draw_bar(struct mux *m) {
     /* Where the view is, pinned next to Info so changing windows or load
      * never shifts it: two 3x3 braille maps, the windows in view on the left
      * and the zone on the right. A click on the left one opens or closes
-     * the windows panel, on the right one the zone panel (mux_panels.c);
+     * the windows panel, on the right one the terminal panel (mux_panels.c);
      * a map is lit while its panel is open. */
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};

@@ -36,7 +36,7 @@ int mux_panel_body_col(const struct mux *m, int which) {
 /* Where a panel opens, unless the person moved it before: above the bar,
  * the windows panel's left edge under the left map on the bar, the zone
  * panel right of the windows panel, and the zoom bar at the right edge.
- * The windows panel opens further left when that leaves the zone panel no
+ * The windows panel opens further left when that leaves the terminal panel no
  * room beside it. */
 static void open_at(const struct mux *m, int which, int *x, int *y) {
     int wx = 1;
@@ -74,6 +74,7 @@ void mux_panel_open(struct mux *m, int which) {
         int x, y;
         open_at(m, which, &x, &y);
         float_open(f, x, y, body_w(which), body_h(which) + 1);
+        if (which == PANEL_WINDOWS) mux_windows_panel_opened(m);
     }
     give_keys(m, which);
 }
@@ -115,7 +116,7 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
         return false;
     }
     if (n == 1 && k[0] == 0x1b) {
-        mux_panel_close(m, which);
+        if (which != PANEL_WINDOWS || !mux_windows_panel_uncut(m)) mux_panel_close(m, which);
         return true;
     }
     m->dirty = true;
@@ -202,14 +203,14 @@ static void draw_one(struct mux *m, int which) {
     float_fit(f, body_w(which), body_h(which) + 1, m->arows, m->tcols);
     char title[48];
     if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Windows panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
-    else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Zone panel" : "Zoom bar");
+    else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal panel" : "Zoom bar");
     float_draw_title(f, m->comp, title, m->pn.keys == which);
     if (which == PANEL_WINDOWS) mux_windows_panel_draw(m);
     else if (which == PANEL_ZONES) mux_zone_panel_draw(m);
     else mux_zoom_panel_draw(m);
 }
 
-/* Every panel, the one on top last; the zone panel last while its
+/* Every panel, the one on top last; the terminal panel last while its
  * magnifier is out, which reaches past its edges. */
 void mux_panels_draw(struct mux *m, struct comp_want *want) {
     if (m->fl != FL_NONE) return;
