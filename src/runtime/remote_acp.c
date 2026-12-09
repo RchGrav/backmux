@@ -170,8 +170,10 @@ static int no_machine(const struct backmux_store *store, const char *host) {
 
 static int run_rust_acp_broker(const struct backmux_store *store, const char *host, const char *cwd,
                                const char *agent, const char *session_id, bool use_vault, int argc, char **argv) {
-    char self[BACKMUX_PATH_MAX] = "backmux";
-    (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+    char self[BACKMUX_PATH_MAX] = "";
+    const char *bin = NULL;
+    if (!host && backmux_resolve_self_executable_path("backmux", self, sizeof(self)) == 0 && self[0] == '/')
+        bin = self;
     char vault_path[BACKMUX_PATH_MAX] = "";
     if (store && store->base[0]) {
         char vp[BACKMUX_PATH_MAX];
@@ -180,7 +182,7 @@ static int run_rust_acp_broker(const struct backmux_store *store, const char *ho
             snprintf(vault_path, sizeof(vault_path), "%s", vp);
     }
     bm_acp_broker_cfg_t cfg = {
-        .backmux_bin = self,
+        .backmux_bin = bin,
         .backmux_session_id = session_id ? session_id : getenv("BACKMUX_ID"),
         .host = host,
         .cwd = cwd,
