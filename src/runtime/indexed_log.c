@@ -1,5 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/core.h"
+#include "backmux/runtime_internal.h"
 #include "indexed_log.h"
 
 static ssize_t read_at(int fd, void *buf, size_t size, off_t at) {
@@ -47,14 +48,14 @@ static int print_data(struct backmux_indexed_log *reader, const char *buf, size_
     int fd = reader->merged_fd > 0 ? reader->merged_fd : stream == BACKMUX_OUTPUT_STDERR ? STDERR_FILENO : STDOUT_FILENO;
     if (!reader->timestamps || !time) {
         reader->line_start[stream] = buf[n - 1] == '\n';
-        return backmux_write_all(fd, buf, n);
+        return backmux_secret_mask_write(reader->masker, fd, buf, n);
     }
     const char *last = buf + n;
     for (const char *p = buf; p < last;) {
         const char *nl = memchr(p, '\n', (size_t)(last - p));
         const char *next = nl ? nl + 1 : last;
         if (reader->line_start[stream] && print_time(time, fd) != 0) return -1;
-        if (backmux_write_all(fd, p, (size_t)(next - p)) != 0) return -1;
+        if (backmux_secret_mask_write(reader->masker, fd, p, (size_t)(next - p)) != 0) return -1;
         reader->line_start[stream] = nl != NULL;
         p = next;
     }

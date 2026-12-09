@@ -425,9 +425,22 @@ static int peek_action_impl(const struct backmux_invocation *inv,
         }
     }
     if (rc == 0 && (!image || want_text || json) && !(image && !strcmp(image, "-"))) {
-        if (json) write_peek_json(&t, &snap, image, stdout);
-        else backmux_snapshot_write_text(&snap, stdout, text_ruler);
-        if (fflush(stdout) != 0) rc = 3;
+        char *buf = NULL;
+        size_t len = 0;
+        FILE *mf = open_memstream(&buf, &len);
+        if (mf) {
+            if (json) write_peek_json(&t, &snap, image, mf);
+            else backmux_snapshot_write_text(&snap, mf, text_ruler);
+            fclose(mf);
+            struct backmux_secret_masker *m = backmux_secret_masker_open(user_store);
+            if (backmux_secret_mask_write(m, STDOUT_FILENO, buf, len) != 0) rc = 3;
+            backmux_secret_masker_close(m);
+            free(buf);
+        } else {
+            if (json) write_peek_json(&t, &snap, image, stdout);
+            else backmux_snapshot_write_text(&snap, stdout, text_ruler);
+            if (fflush(stdout) != 0) rc = 3;
+        }
     }
     backmux_snapshot_free(&snap);
     close_screen_target(&t);

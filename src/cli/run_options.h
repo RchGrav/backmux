@@ -17,6 +17,8 @@ struct cli_run_options {
     const char *host; /* --host: a configured remote machine */
     char **env;
     int envc;
+    char **secrets;
+    int secretc;
     char restart_policy[64];
     int restart_delay_seconds;
     bool restart_delay_seen;

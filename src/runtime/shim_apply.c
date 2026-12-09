@@ -112,7 +112,9 @@ static bool screens(struct shim_apply *a) {
 
 static int record(struct shim_apply *a, unsigned char type, const unsigned char *p, size_t n) {
     switch (type) {
-    case SHIM_REC_OUTPUT: return backmux_write_all(a->out, p, n) == 0 ? 0 : fail(a, "the terminal here closed");
+    case SHIM_REC_OUTPUT:
+        if (a->on_output) a->on_output(a->on_output_ctx, p, n);
+        return backmux_write_all(a->out, p, n) == 0 ? 0 : fail(a, "the terminal here closed");
     /* Calls for another relay's replay name ids this one never got. */
     case SHIM_REC_CALLS: return a->replay ? calls(a, p, n) : 0;
     case SHIM_REC_RUN:

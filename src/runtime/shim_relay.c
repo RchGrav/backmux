@@ -63,6 +63,7 @@ struct relay {
     struct shim_apply a;
     struct transport t;
     struct remote_link link;
+    struct shim_oauth oauth;
     bool up;
     bool reached;  /* the shim answered a hello */
     bool attached; /* to this run of the process there: a hello no longer asks to start it */
@@ -159,6 +160,7 @@ static int hello(struct relay *r) {
 }
 
 static void disconnect(struct relay *r) {
+    shim_oauth_on_disconnect(&r->oauth);
     if (r->up) remote_link_free(&r->link);
     transport_stop(&r->t);
     r->up = false;
@@ -242,6 +244,7 @@ static void last_ack(struct relay *r) {
 }
 
 static int finish(struct relay *r) {
+    shim_oauth_destroy(&r->oauth);
     last_ack(r);
     if (r->up) remote_link_free(&r->link), r->up = false;
     transport_stop(&r->t);
@@ -330,7 +333,14 @@ static void frame(struct relay *r, const struct remote_frame *f) {
         say("%s", why);
         if (r->attached) lost(r, NULL, true);
         _exit(1);
+    } else if (f->type == SHIM_TCP_OPEN || f->type == SHIM_TCP_DATA || f->type == SHIM_TCP_CLOSE) {
+        shim_oauth_on_tcp(&r->oauth, &r->link, f);
     }
+}
+
+static void on_applied_output(void *ctx, const unsigned char *p, size_t n) {
+    struct relay *r = ctx;
+    shim_oauth_scan_output(&r->oauth, r->up ? &r->link : NULL, p, n);
 }
 
 static void input(struct relay *r) {
@@ -381,6 +391,7 @@ static void timers(struct relay *r) {
         r->ping_ms = now;
     }
     if (now - r->rx_ms >= SILENT_MS) r->link.closed = true;
+    shim_oauth_tick(&r->oauth, r->up ? &r->link : NULL);
 }
 
 static int run(struct relay *r) {
@@ -409,13 +420,15 @@ static int run(struct relay *r) {
         int64_t wait = r->up ? ACK_MS : r->retry_at - now;
         if (r->ending && !r->killed && r->up && r->end_by - now < wait) wait = r->end_by - now;
         int timeout = wait > 0 ? (int)wait : 0;
-        struct pollfd p[4] = {{.fd = r->hung_up ? -1 : STDIN_FILENO, .events = POLLIN}, {.fd = g_sig[0], .events = POLLIN},
+        struct pollfd p[5] = {{.fd = r->hung_up ? -1 : STDIN_FILENO, .events = POLLIN}, {.fd = g_sig[0], .events = POLLIN},
                               {.fd = r->up ? r->t.out : -1, .events = POLLIN},
-                              {.fd = r->up && remote_link_queued(&r->link) ? r->t.in : -1, .events = POLLOUT}};
-        if (poll(p, 4, timeout) < 0 && errno != EINTR) return 1;
+                              {.fd = r->up && remote_link_queued(&r->link) ? r->t.in : -1, .events = POLLOUT},
+                              {.fd = r->up ? shim_oauth_wake_fd(&r->oauth) : -1, .events = POLLIN}};
+        if (poll(p, 5, timeout) < 0 && errno != EINTR) return 1;
         if (p[1].revents & POLLIN) signals(r);
         if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) input(r);
         if (!r->up) continue;
+        if (p[4].revents & POLLIN) shim_oauth_drain(&r->oauth, &r->link);
         if (p[2].revents & (POLLIN | POLLHUP | POLLERR)) {
             remote_link_read(&r->link);
             struct remote_frame f;
@@ -476,6 +489,8 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     int sigs[] = {SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2};
     for (size_t i = 0; i < sizeof(sigs) / sizeof(*sigs); i++) sigaction(sigs[i], &sa, NULL);
     r.t.pid = -1, r.t.in = r.t.out = r.t.err = -1;
+    shim_oauth_init(&r.oauth);
+    r.a.on_output = on_applied_output, r.a.on_output_ctx = &r;
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0 || read(fd, &r.session, sizeof(r.session)) != (ssize_t)sizeof(r.session))
         r.session = (uint64_t)getpid() << 32 ^ (uint64_t)mono_ms() ^ (uint64_t)time(NULL) << 20;

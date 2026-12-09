@@ -114,6 +114,10 @@ static void read_launch_details(const char *j, struct backmux_run_record *r) {
         r->recipe.env = NULL;
         r->recipe.envc = 0;
     }
+    if (backmux_json_get_secrets_alloc(j, &r->recipe.secrets, &r->recipe.secretc) != 0) {
+        r->recipe.secrets = NULL;
+        r->recipe.secretc = 0;
+    }
 }
 
 int backmux_load_record(const char *path, struct backmux_run_record *r) {

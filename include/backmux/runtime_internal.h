@@ -189,6 +189,14 @@ bool backmux_restart_should_run_again(const char *policy, int status, int failur
  * envc/env overrides (on a clean base when clean_base), HOME when home is
  * set, TERM for a terminal, and that identity. */
 void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
+int backmux_child_secrets_prepare(const char *store_base, int secretc, char **secrets);
+void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
+struct backmux_secret_masker;
+struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store);
+int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len);
+int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len);
+int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd);
+void backmux_secret_masker_close(struct backmux_secret_masker *m);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

@@ -71,8 +71,10 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
-    {"mcp", NULL, 0, 0, SPEC_STRICT, "usage: backmux mcp"},
-    {"acp", NULL, 1, -1, 0, "usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]"},
+    {"mcp", NULL, 0, -1, SPEC_OWN_HELP,
+     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] | add <name> ... -- <cmd>... | ls | rm <name>"},
+    {"acp", NULL, 1, -1, SPEC_OWN_HELP,
+     "usage: backmux acp [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
      "usage: backmux ps [OPTIONS]"},
     {"end", NULL, 1, -1, SPEC_PRINT | SPEC_STRICT, usage_end},
@@ -111,6 +113,8 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "       backmux config set <setting> <value>\n"
      "       backmux config unset <setting>\n"
      "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off"},
+    {"secret", NULL, 1, -1, SPEC_OWN_HELP,
+     "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"

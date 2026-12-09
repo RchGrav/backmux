@@ -23,6 +23,8 @@ struct backmux_start_options {
     const char *run_name;
     int envc;
     char **env;
+    int secretc;
+    char **secrets; /* ENV=SECRET_NAME references */
     const char *restart_policy;
     int restart_delay_seconds; /* BACKMUX_RESTART_BACKOFF: none given, back off */
     int restart_signal, restart_timeout_ms;
@@ -207,6 +209,10 @@ int backmux_cmd_msg_action(const struct backmux_invocation *inv, const struct ba
                         const struct backmux_store *system_store, int argc, char **argv);
 /* backmux config get|set|unset <setting> [value] (src/runtime/config_cmd.c). */
 int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
+/* backmux secret set|ls|rm|get (src/runtime/secret_cmd.c). */
+int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
+/* backmux mcp add|ls|rm and broker mode (src/runtime/mcp_cmd.c). */
+int backmux_cmd_mcp_action(int argc, char **argv);
 /* The saved detach-size default: 0 with the size, 1 when unset, -1 (message
  * printed) when what is saved does not read as a size. */
 int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, int *rows);

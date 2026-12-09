@@ -1,0 +1,266 @@
+//! C ABI exports for the Backmux secrets vault (`bm_vault_*`).
+
+use std::ffi::CString;
+use std::os::raw::{c_char, c_int};
+use std::ptr;
+
+use zeroize::Zeroize;
+
+use crate::ffi_util::{
+    alloc_cstring, clear_error, cstr_to_str, ffi_catch_ptr, ffi_catch_status, ffi_catch_void,
+    status_of, write_error, BM_ERR_INVALID_ARG, BM_OK,
+};
+use crate::vault::{Vault, VaultError};
+
+/// Opaque C handle to an opened secrets vault.
+#[repr(C)]
+pub struct bm_vault_t {
+    pub(crate) inner: Vault,
+}
+
+/// # Safety
+/// `path` must be a valid NUL-terminated C string; `err` (if non-null) must hold `err_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_open(
+    path: *const c_char,
+    err: *mut c_char,
+    err_cap: usize,
+) -> *mut bm_vault_t {
+    ffi_catch_ptr(err, err_cap, || {
+        clear_error(err, err_cap);
+        let path_str = match cstr_to_str(path, "path") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return ptr::null_mut();
+            }
+        };
+        match Vault::open(path_str) {
+            Ok(inner) => Box::into_raw(Box::new(bm_vault_t { inner })),
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// # Safety
+/// `vault` must be NULL or a handle returned by `bm_vault_open`, freed at most once.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_close(vault: *mut bm_vault_t) {
+    ffi_catch_void(|| {
+        if !vault.is_null() {
+            drop(Box::from_raw(vault));
+        }
+    });
+}
+
+/// # Safety
+/// `vault`, `name`, `out_value`, and `err` (if non-null) must be valid pointers per `backmux_core.h`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_get(
+    vault: *const bm_vault_t,
+    name: *const c_char,
+    out_value: *mut *mut c_char,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if !out_value.is_null() {
+            *out_value = ptr::null_mut();
+        }
+        if vault.is_null() || out_value.is_null() {
+            write_error(err, err_cap, "invalid argument: vault or out_value is null");
+            return BM_ERR_INVALID_ARG;
+        }
+        let name_str = match cstr_to_str(name, "name") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        match (*vault).inner.get(name_str) {
+            Some(val) => match alloc_cstring(val) {
+                Ok(ptr) => {
+                    *out_value = ptr;
+                    BM_OK
+                }
+                Err(e) => {
+                    write_error(err, err_cap, &e.to_string());
+                    status_of(&e)
+                }
+            },
+            None => {
+                let e = VaultError::NotFound(name_str.to_string());
+                write_error(err, err_cap, &e.to_string());
+                status_of(&e)
+            }
+        }
+    })
+}
+
+/// # Safety
+/// `vault`, `name`, `value`, and `err` (if non-null) must be valid pointers per `backmux_core.h`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_set(
+    vault: *mut bm_vault_t,
+    name: *const c_char,
+    value: *const c_char,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if vault.is_null() {
+            write_error(err, err_cap, "invalid argument: vault is null");
+            return BM_ERR_INVALID_ARG;
+        }
+        let name_str = match cstr_to_str(name, "name") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        let val_str = match cstr_to_str(value, "value") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        match (*vault).inner.set(name_str, val_str) {
+            Ok(()) => BM_OK,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                status_of(&e)
+            }
+        }
+    })
+}
+
+/// # Safety
+/// `vault`, `name`, and `err` (if non-null) must be valid pointers per `backmux_core.h`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_remove(
+    vault: *mut bm_vault_t,
+    name: *const c_char,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if vault.is_null() {
+            write_error(err, err_cap, "invalid argument: vault is null");
+            return BM_ERR_INVALID_ARG;
+        }
+        let name_str = match cstr_to_str(name, "name") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        match (*vault).inner.remove(name_str) {
+            Ok(()) => BM_OK,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                status_of(&e)
+            }
+        }
+    })
+}
+
+/// # Safety
+/// `vault`, `out_names`, `out_count`, and `err` (if non-null) must be valid pointers per `backmux_core.h`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_list(
+    vault: *const bm_vault_t,
+    out_names: *mut *mut *mut c_char,
+    out_count: *mut usize,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if !out_names.is_null() {
+            *out_names = ptr::null_mut();
+        }
+        if !out_count.is_null() {
+            *out_count = 0;
+        }
+        if vault.is_null() || out_names.is_null() || out_count.is_null() {
+            write_error(err, err_cap, "invalid argument: null pointer");
+            return BM_ERR_INVALID_ARG;
+        }
+
+        let names = (*vault).inner.list();
+        if names.is_empty() {
+            return BM_OK;
+        }
+
+        let mut c_names: Vec<*mut c_char> = Vec::with_capacity(names.len());
+        for name in names {
+            match alloc_cstring(name) {
+                Ok(p) => c_names.push(p),
+                Err(e) => {
+                    for p in c_names {
+                        drop(CString::from_raw(p));
+                    }
+                    write_error(err, err_cap, &e.to_string());
+                    return status_of(&e);
+                }
+            }
+        }
+
+        let mut boxed = c_names.into_boxed_slice();
+        *out_count = boxed.len();
+        *out_names = boxed.as_mut_ptr();
+        std::mem::forget(boxed);
+        BM_OK
+    })
+}
+
+/// # Safety
+/// `names` and `count` must match a prior `bm_vault_list` call and be freed at most once.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_list_free(names: *mut *mut c_char, count: usize) {
+    ffi_catch_void(|| {
+        if names.is_null() || count == 0 {
+            return;
+        }
+        let slice_vec = Vec::from_raw_parts(names, count, count);
+        for p in slice_vec {
+            if !p.is_null() {
+                drop(CString::from_raw(p));
+            }
+        }
+    });
+}
+
+/// # Safety
+/// `secret` must be NULL or a string returned by `bm_vault_get`, freed at most once.
+#[no_mangle]
+pub unsafe extern "C" fn bm_secret_free(secret: *mut c_char) {
+    ffi_catch_void(|| {
+        if secret.is_null() {
+            return;
+        }
+        let mut bytes = CString::from_raw(secret).into_bytes_with_nul();
+        bytes.zeroize();
+    });
+}
+
+/// # Safety
+/// `buf` and `len` must match a prior masker allocation and be freed at most once.
+#[no_mangle]
+pub unsafe extern "C" fn bm_bytes_free(buf: *mut u8, len: usize) {
+    ffi_catch_void(|| {
+        if !buf.is_null() && len > 0 {
+            drop(Vec::from_raw_parts(buf, len, len));
+        }
+    });
+}

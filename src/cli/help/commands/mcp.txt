@@ -1,18 +1,26 @@
-usage: backmux mcp
+usage: backmux mcp [--session <id>] [--expose <csv>] [--broker]
+       backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]...
+                       [--desc <text>] -- <cmd> [<args>...]
+       backmux mcp ls
+       backmux mcp rm <name>
 
 Serve commands to an agent
 
-backmux mcp is a server for MCP (Model Context Protocol) on standard input
-and output. An agent harness starts it as a stdio MCP server. For Claude
-Code, run: claude mcp add backmux -- backmux mcp
+backmux mcp with no arguments starts the built-in stdio MCP server exposing
+non-terminal backmux commands as tools. For Claude Code, run:
+  claude mcp add backmux -- backmux mcp
 
-Each tool is a backmux command that needs no terminal, under the same name:
-ps, peek, send, msg, wait, logs, help, and the others. A call gives the
-command's arguments in argv, as typed after backmux NAME, and text for its
-standard input in stdin. The result is what the command printed, followed
-by its exit code when the code is not 0. The command stops after timeout_ms
-milliseconds: 30000 when the call does not say, at most 600000.
+With --broker, --session <id>, or --expose <csv>, backmux mcp runs the
+discovery and secret-masking MCP broker bound to that session ID.
 
-attach, shell, manager, and top need a terminal, so they are not tools.
+  add <name> ... -- <cmd> [<args>...]
+    Register an upstream MCP server in ~/.config/backmux/mcp.json.
+    Use --tag for catalog filtering and --secret ENV=SECRET for vault keys.
+
+  ls
+    Print registered MCP servers from ~/.config/backmux/mcp.json.
+
+  rm <name>
+    Remove a registered MCP server.
 
 See backmux help for an agent's tasks.

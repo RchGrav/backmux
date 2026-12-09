@@ -10,6 +10,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/cli.h"
+#include "backmux/runtime.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/help_text.h"
@@ -332,10 +333,7 @@ static void initialize(const char *id, const char *params, const char *version) 
 
 int backmux_cli_mcp(const char *version, int argc, char **argv) {
     (void)argv;
-    if (argc) {
-        fprintf(stderr, "usage: backmux mcp\n");
-        return BACKMUX_EXIT_USAGE;
-    }
+    if (argc) return backmux_cmd_mcp_action(argc, argv);
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         fprintf(stderr, "backmux: error: cannot find the backmux executable\n");

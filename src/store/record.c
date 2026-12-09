@@ -208,6 +208,10 @@ static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_r
         backmux_emit_kv(f, first, "env");
         backmux_write_json_argv(f, r->recipe.envc, r->recipe.env);
     }
+    if (r->recipe.secretc > 0 && r->recipe.secrets) {
+        backmux_emit_kv(f, first, "secrets");
+        backmux_write_json_argv(f, r->recipe.secretc, r->recipe.secrets);
+    }
     if (r->recipe.mode_interactive || r->recipe.mode_tty || r->recipe.mode_detach || r->recipe.mode_wait ||
         r->recipe.allow_multi || r->recipe.mode_chat || r->recipe.mode_shell) {
         backmux_emit_kv(f, first, "mode");

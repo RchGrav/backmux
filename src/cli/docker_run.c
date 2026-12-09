@@ -110,6 +110,8 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
             if (rc) return rc;
         } else if (long_value(argc, argv, i, "--env-file", &v, &rc)) {
             if (rc || push_env(d, "--env-file", v) != 0) return rc ? rc : 125;
+        } else if (long_value(argc, argv, i, "--secret", &v, &rc)) {
+            if (rc || push_env(d, "--secret", v) != 0) return rc ? rc : 125;
         } else if (long_value(argc, argv, i, "--env", &v, &rc)) {
             if (rc || add_env(d, v) != 0) return rc ? rc : 125;
         } else if (a[1] == '-') {

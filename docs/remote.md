@@ -51,7 +51,7 @@ The processes, from this machine to the remote one:
    session of its own, so the signals that end the relay's process group
    do not cut the connection first. For the same reason, ssh cannot ask for
    a password there.
-3. On the machine, the link (`src/shim/main.c`) prints `BACKMUX-SHIM 2`,
+3. On the machine, the link (`src/shim/main.c`) prints `BACKMUX-SHIM 3`,
    reads the relay's hello, and connects to the holder's socket. When no
    holder runs, the link starts one if the hello asks to start the
    process. Otherwise it answers that no process runs there. Then it
@@ -81,7 +81,8 @@ holder's first answer says that an earlier run was lost.
 
 ## The protocol
 
-Frames carry a type byte, a channel (u32, big-endian, always 0), a length
+Frames carry a type byte, a channel (u32, big-endian: 0 for terminal and control
+frames; `conn_id > 0` for `O`, `D`, and `C` frames), a length
 (u32, big-endian), and at most 1 MiB of payload (`include/backmux/link.h`).
 
 | Frame | Direction | Payload |
@@ -96,6 +97,17 @@ Frames carry a type byte, a channel (u32, big-endian, always 0), a length
 | `P`, `p` | either way | ping and its answer |
 | `L` log | there to here | u64 offset, then spool log bytes from it |
 | `G` gone | there to here | why the process cannot be reached, as text |
+| `O` tcp open | here to there (ch > 0) | u16 big-endian port (`>= 1024`) on `127.0.0.1` |
+| `D` tcp data | either way (ch > 0) | raw TCP stream bytes |
+| `C` tcp close | either way (ch > 0) | empty payload (EOF or connect error) |
+
+For remote OAuth sign-in, the relay (`src/runtime/shim_oauth.c`) scans remote
+terminal output (`SHIM_REC_OUTPUT`) for `https://` URLs with a loopback
+`redirect_uri` (`127.0.0.1`, `localhost`, or `[::1]`) and unprivileged port
+(`1024..=65535`). Valid URLs start a local loopback listener that tunnels
+callbacks over `O`/`D`/`C` frames without modifying the remote shell's
+environment. Invalid or unrelated URLs are ignored and never disrupt an active
+relay.
 
 The spool log holds records: a type byte, a length (u32, big-endian), and
 the payload. The types are output (`o`), the recorder's archive calls

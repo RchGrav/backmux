@@ -177,15 +177,18 @@ void backmux_free_run_record(struct backmux_run_record *r) {
     if (!r) return;
     backmux_free_argv_alloc(r->recipe.argv, r->recipe.argc);
     backmux_free_argv_alloc(r->recipe.env, r->recipe.envc);
+    backmux_free_argv_alloc(r->recipe.secrets, r->recipe.secretc);
     backmux_free_argv_alloc(r->observed_argv, r->observed_argc);
     backmux_free_argv_alloc(r->initial.argv, r->initial.argc);
     backmux_free_argv_alloc(r->initial.env, r->initial.envc);
     backmux_free_term_state(&r->term);
     r->recipe.argv = NULL;
     r->recipe.env = NULL;
+    r->recipe.secrets = NULL;
     r->observed_argv = NULL;
     r->recipe.argc = 0;
     r->recipe.envc = 0;
+    r->recipe.secretc = 0;
     r->observed_argc = 0;
     r->initial.argv = r->initial.env = NULL;
     r->initial.argc = r->initial.envc = 0;

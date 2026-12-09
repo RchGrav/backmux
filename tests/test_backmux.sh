@@ -3942,18 +3942,21 @@ test_build_artifact_coexistence() {
   local src="$TEST_ROOT/tree" jobs
   mkdir "$src" || return 1
   cp -R Makefile src include third_party scripts "$src/" || return 1
-  mkdir -p "$src/.github/scripts" "$src/crates/libth" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
+  mkdir -p "$src/.github/scripts" "$src/crates/libth" "$src/crates/backmux-core" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
   cp -R crates/libth/include "$src/crates/libth/" || return 1 # th.h; the library itself is the one this tree built
+  cp -R crates/backmux-core/include "$src/crates/backmux-core/" || return 1 # backmux_core.h
   # Two object sets from scratch, so: in parallel, unoptimized, and without
   # the outer build's flags (a sanitizer run passes them down in MAKEFLAGS).
   # What is tested is the artifacts' names, not their code; a sanitizer
   # build on a two-core runner outlasted the per-test timeout.
   jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
   MAKEFLAGS= make -j"$jobs" -C "$src" backmux CFLAGS='-std=c11 -O0' LDFLAGS= STATIC_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= >/dev/null || return 1
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
+    CORE_LIB="$PWD/target/release/libbackmux_core.a" CORE_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] || return 1
   MAKEFLAGS= make -j"$jobs" -C "$src" backmux-dynamic backmux-test CFLAGS='-std=c11 -O0' LDFLAGS= TEST_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= >/dev/null || return 1
+    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
+    CORE_LIB="$PWD/target/release/libbackmux_core.a" CORE_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] && [ -x "$src/backmux-dynamic" ] && [ -x "$src/backmux-test" ]
 }
 

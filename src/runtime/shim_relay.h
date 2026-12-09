@@ -38,6 +38,8 @@ struct shim_apply {
     bool exited;
     int status;
     char why[256]; /* what failed, once something did */
+    void (*on_output)(void *ctx, const unsigned char *p, size_t n);
+    void *on_output_ctx;
 };
 /* Opens the recording beside log_path (NAME.log) to go on in it, and the
  * place an earlier relay kept. */
@@ -60,6 +62,21 @@ int shim_apply_log(struct shim_apply *a, uint64_t offset, const unsigned char *p
 /* A new connection sends the log again from the last whole record. */
 void shim_apply_reconnect(struct shim_apply *a);
 void shim_apply_close(struct shim_apply *a);
+
+/* Local OAuth loopback relay bridge (shim_oauth.c). */
+struct shim_oauth_state;
+struct shim_oauth {
+    struct shim_oauth_state *st;
+};
+void shim_oauth_init(struct shim_oauth *o);
+int shim_oauth_wake_fd(const struct shim_oauth *o);
+void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len);
+void shim_oauth_on_tcp(struct shim_oauth *o, struct remote_link *link, const struct remote_frame *f);
+void shim_oauth_on_disconnect(struct shim_oauth *o);
+void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link);
+void shim_oauth_tick(struct shim_oauth *o, struct remote_link *link);
+void shim_oauth_stop(struct shim_oauth *o, struct remote_link *flush_closes);
+void shim_oauth_destroy(struct shim_oauth *o);
 
 /* backmux remote relay NAME -- COMMAND... (shim_relay.c), run by the broker. */
 struct backmux_store;

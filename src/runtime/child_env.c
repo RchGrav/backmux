@@ -2,6 +2,7 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/runtime_internal.h"
+#include "backmux_core.h"
 
 /* runtime/child_env.c - the environment a launched program starts with:
  * the recipe's overrides on the launcher's environment (or on a clean base),
@@ -82,6 +83,66 @@ static int apply_child_identity(void) {
     return 0;
 }
 
+/* Resolved secrets prepared before fork, applied in the child right before
+ * exec, and zeroed immediately in both parent and child. */
+#define CHILD_SECRETS_MAX 64
+static struct {
+    char key[256];
+    char *value; /* owned by backmux-core; freed via bm_secret_free */
+} g_child_secrets[CHILD_SECRETS_MAX];
+static int g_child_secret_count;
+
+void backmux_child_secrets_clear(void) {
+    for (int i = 0; i < g_child_secret_count; i++) {
+        if (g_child_secrets[i].value) bm_secret_free(g_child_secrets[i].value);
+        memset(g_child_secrets[i].key, 0, sizeof(g_child_secrets[i].key));
+        g_child_secrets[i].value = NULL;
+    }
+    g_child_secret_count = 0;
+}
+
+int backmux_child_secrets_prepare(const char *store_base, int secretc, char **secrets) {
+    backmux_child_secrets_clear();
+    if (secretc <= 0 || !secrets) return 0;
+    if (secretc > CHILD_SECRETS_MAX) {
+        fprintf(stderr, "backmux: error: too many --secret entries (max %d)\n", CHILD_SECRETS_MAX);
+        return -1;
+    }
+    char vpath[BACKMUX_PATH_MAX], err[256] = {0};
+    if (!store_base || !store_base[0] || backmux_checked_snprintf(vpath, sizeof(vpath), "%s/vault", store_base) != 0) {
+        fprintf(stderr, "backmux: error: cannot resolve vault path\n");
+        return -1;
+    }
+    bm_vault_t *v = bm_vault_open(vpath, err, sizeof(err));
+    if (!v) {
+        fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to open vault");
+        return -1;
+    }
+    for (int i = 0; i < secretc; i++) {
+        const char *spec = secrets[i];
+        char key[256];
+        if (env_entry_key(spec, key) != 0) {
+            fprintf(stderr, "backmux: error: invalid --secret '%s' (expected ENV=NAME)\n", spec ? spec : "");
+            bm_vault_close(v);
+            backmux_child_secrets_clear();
+            return -1;
+        }
+        const char *name = strchr(spec, '=') + 1;
+        char *val = NULL;
+        if (bm_vault_get(v, name, &val, err, sizeof(err)) != BM_OK || !val) {
+            fprintf(stderr, "backmux: error: secret '%s': %s\n", name, err[0] ? err : "not found");
+            bm_vault_close(v);
+            backmux_child_secrets_clear();
+            return -1;
+        }
+        snprintf(g_child_secrets[g_child_secret_count].key, sizeof(g_child_secrets[0].key), "%s", key);
+        g_child_secrets[g_child_secret_count].value = val;
+        g_child_secret_count++;
+    }
+    bm_vault_close(v);
+    return 0;
+}
+
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *child_home) {
     if (clean_base) {
         if (clear_process_environment() != 0) return -1;
@@ -95,5 +156,12 @@ int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *c
         if (env_entry_key(entry, key) != 0) return -1;
         if (setenv(key, strchr(entry, '=') + 1, 1) != 0) return -1;
     }
+    for (int i = 0; i < g_child_secret_count; i++) {
+        if (setenv(g_child_secrets[i].key, g_child_secrets[i].value, 1) != 0) {
+            backmux_child_secrets_clear();
+            return -1;
+        }
+    }
+    backmux_child_secrets_clear();
     return apply_child_identity();
 }

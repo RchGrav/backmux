@@ -1,0 +1,268 @@
+/* backmux_core.h - C interface to backmux-core (secrets vault and masker).
+ *
+ * Every fallible function accepts an optional error buffer (`err`, `err_cap`).
+ * When `err` is non-NULL and `err_cap > 0`, the function writes a NUL-terminated
+ * error message on failure and an empty string on success.
+ *
+ * Secret values returned by `bm_vault_get` must be freed with `bm_secret_free`,
+ * which zeroes the buffer before releasing it. Byte buffers returned by masker
+ * functions must be freed with `bm_bytes_free`.
+ *
+ * Note: FFI `catch_unwind` guards are a dev/test safeguard only; release
+ * builds compiled with `panic=abort` abort directly on panic. */
+#ifndef BACKMUX_CORE_FFI_H
+#define BACKMUX_CORE_FFI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    BM_OK              =  0,
+    BM_ERR_INVALID_ARG = -1,
+    BM_ERR_IO          = -2,
+    BM_ERR_DECRYPT     = -3,
+    BM_ERR_CORRUPT     = -4,
+    BM_ERR_MACHINE_ID  = -5,
+    BM_ERR_NOT_FOUND   = -6,
+    BM_ERR_INTERNAL    = -7
+} bm_status_t;
+
+typedef struct bm_vault       bm_vault_t;
+typedef struct bm_masker      bm_masker_t;
+typedef struct bm_mask_stream bm_mask_stream_t;
+
+/* --- Secrets vault --- */
+
+/* Opens an existing vault at `path`, or prepares a new empty vault if the file
+ * does not exist. Derives the vault key from the machine ID and current user
+ * account. Returns NULL on failure. */
+bm_vault_t *bm_vault_open(const char *path, char *err, size_t err_cap);
+
+/* Zeroes the vault key and secret map in memory and frees the vault handle. */
+void bm_vault_close(bm_vault_t *vault);
+
+/* Reads the secret named `name` into a newly allocated NUL-terminated string
+ * stored in `*out_value`. Free with `bm_secret_free`. Returns BM_ERR_NOT_FOUND
+ * if the secret does not exist. */
+int bm_vault_get(const bm_vault_t *vault,
+                 const char *name,
+                 char **out_value,
+                 char *err,
+                 size_t err_cap);
+
+/* Sets or updates the secret named `name` to `value` and atomically writes the
+ * encrypted vault file with mode 0600. */
+int bm_vault_set(bm_vault_t *vault,
+                 const char *name,
+                 const char *value,
+                 char *err,
+                 size_t err_cap);
+
+/* Removes the secret named `name` and atomically writes the updated vault file.
+ * Returns BM_ERR_NOT_FOUND if the secret does not exist. */
+int bm_vault_remove(bm_vault_t *vault,
+                    const char *name,
+                    char *err,
+                    size_t err_cap);
+
+/* Lists all secret names in sorted order. Allocates an array of `*out_count`
+ * NUL-terminated strings in `*out_names`. Free with `bm_vault_list_free`. */
+int bm_vault_list(const bm_vault_t *vault,
+                  char ***out_names,
+                  size_t *out_count,
+                  char *err,
+                  size_t err_cap);
+
+/* Frees a list returned by `bm_vault_list`. */
+void bm_vault_list_free(char **names, size_t count);
+
+/* Zeroes and frees a secret string returned by `bm_vault_get`. */
+void bm_secret_free(char *secret);
+
+/* Frees a byte buffer returned by `bm_masker_apply` or `bm_mask_stream_*`. */
+void bm_bytes_free(uint8_t *buf, size_t len);
+
+/* --- Secret masker --- */
+
+/* Builds a masker from all secrets currently stored in `vault`. */
+bm_masker_t *bm_masker_new(const bm_vault_t *vault, char *err, size_t err_cap);
+
+/* Builds a masker from explicit parallel arrays of secret names and values. */
+bm_masker_t *bm_masker_new_from_pairs(const char *const *names,
+                                      const char *const *values,
+                                      size_t count,
+                                      char *err,
+                                      size_t err_cap);
+
+/* Frees a masker handle. Existing streams created from it remain valid. */
+void bm_masker_free(bm_masker_t *masker);
+
+/* Masks all occurrences of active secret values in `input[0..input_len]`,
+ * replacing each with `[secret:NAME]`. Writes a newly allocated buffer to
+ * `*out_buf` and its byte length to `*out_len`. Free with `bm_bytes_free`. */
+int bm_masker_apply(const bm_masker_t *masker,
+                    const uint8_t *input,
+                    size_t input_len,
+                    uint8_t **out_buf,
+                    size_t *out_len,
+                    char *err,
+                    size_t err_cap);
+
+/* Creates a streaming masker that handles secrets split across chunk boundaries. */
+bm_mask_stream_t *bm_mask_stream_new(const bm_masker_t *masker,
+                                     char *err,
+                                     size_t err_cap);
+
+/* Feeds a chunk of bytes into the stream and returns any bytes that are safe
+ * to emit now in `*out_buf` / `*out_len`. Free with `bm_bytes_free`. */
+int bm_mask_stream_push(bm_mask_stream_t *stream,
+                        const uint8_t *chunk,
+                        size_t chunk_len,
+                        uint8_t **out_buf,
+                        size_t *out_len,
+                        char *err,
+                        size_t err_cap);
+
+/* Flushes any buffered tail bytes at end-of-stream and returns the final
+ * masked bytes in `*out_buf` / `*out_len`. Free with `bm_bytes_free`. */
+int bm_mask_stream_finish(bm_mask_stream_t *stream,
+                          uint8_t **out_buf,
+                          size_t *out_len,
+                          char *err,
+                          size_t err_cap);
+
+/* Zeroes any buffered state and frees a streaming masker. */
+void bm_mask_stream_free(bm_mask_stream_t *stream);
+
+/* --- OAuth loopback relay --- */
+
+typedef struct bm_oauth_relay bm_oauth_relay_t;
+
+typedef enum {
+    BM_BROWSER_LAUNCHED = 0,
+    BM_BROWSER_FALLBACK = 1
+} bm_browser_status_t;
+
+/* Callback table bridging local loopback connections to the remote tunnel
+ * (SHIM_TCP_OPEN / SHIM_TCP_DATA / SHIM_TCP_CLOSE). Callbacks are invoked from
+ * background relay threads and must remain valid until `bm_oauth_relay_stop`
+ * returns. */
+typedef struct {
+    void *ctx;
+    void (*on_open)(void *ctx, uint32_t conn_id, uint16_t port);
+    void (*on_data)(void *ctx, uint32_t conn_id, const uint8_t *data, size_t len);
+    void (*on_close)(void *ctx, uint32_t conn_id);
+} bm_oauth_callbacks_t;
+
+/* Validates an incoming `https://` OAuth URL and extracts its loopback
+ * `redirect_uri` port (1024..=65535) into `*out_port`. */
+int bm_oauth_validate_url(const char *url,
+                          uint16_t *out_port,
+                          char *err,
+                          size_t err_cap);
+
+/* Validates `url` and attempts to launch the local browser. Sets `*out_status`
+ * to BM_BROWSER_LAUNCHED or BM_BROWSER_FALLBACK (with reason written to `err`
+ * on fallback while still returning BM_OK). */
+int bm_oauth_open_browser(const char *url,
+                          int *out_status,
+                          char *err,
+                          size_t err_cap);
+
+/* Validates `url`, binds `127.0.0.1:P`, optionally launches the local browser
+ * (`launch_browser != 0`), and starts forwarding loopback connections through
+ * `callbacks`. `timeout_secs == 0` uses the default 300s timeout. Returns NULL
+ * on failure. */
+bm_oauth_relay_t *bm_oauth_relay_start(const char *url,
+                                       const bm_oauth_callbacks_t *callbacks,
+                                       uint32_t timeout_secs,
+                                       int launch_browser,
+                                       int *out_browser_status,
+                                       char *err,
+                                       size_t err_cap);
+
+/* Returns the bound local loopback port, or 0 if `relay` is NULL. */
+uint16_t bm_oauth_relay_port(const bm_oauth_relay_t *relay);
+
+/* Writes remote tunnel bytes (SHIM_TCP_DATA) to local connection `conn_id`. */
+int bm_oauth_relay_send(bm_oauth_relay_t *relay,
+                        uint32_t conn_id,
+                        const uint8_t *data,
+                        size_t len,
+                        char *err,
+                        size_t err_cap);
+
+/* Closes local connection `conn_id` in response to remote SHIM_TCP_CLOSE. */
+void bm_oauth_relay_close_conn(bm_oauth_relay_t *relay, uint32_t conn_id);
+
+/* Returns non-zero if the relay session timeout has elapsed. */
+int bm_oauth_relay_is_expired(const bm_oauth_relay_t *relay);
+
+/* Stops the listener, closes all active connections, joins relay threads, and
+ * frees the relay handle. */
+void bm_oauth_relay_stop(bm_oauth_relay_t *relay);
+
+/* --- ACP stdio broker --- */
+
+typedef struct {
+    const char *backmux_bin;        /* NULL defaults to "backmux" */
+    const char *backmux_session_id; /* NULL disables automatic mcpServers injection */
+    const char *host;               /* Optional --host <name> SSH target */
+    const char *cwd;                /* Optional --cwd <dir> */
+    const char *harness;            /* Optional built-in harness name */
+    const char *vault_path;         /* Optional vault path for secrets & masking */
+    const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
+    size_t command_argc;
+} bm_acp_broker_cfg_t;
+
+/* Returns 1 if `name` is a built-in ACP harness, 0 otherwise. */
+int bm_acp_has_harness(const char *name);
+
+/* Runs the ACP stdio broker until EOF on stdin/stdout. */
+int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
+                      char *err,
+                      size_t err_cap);
+
+/* --- MCP stdio server and registry --- */
+
+typedef struct {
+    const char *session_id;    /* Caller identity from --session <backmux_id> */
+    const char *registry_path; /* NULL defaults to ~/.config/backmux/mcp.json */
+    const char *vault_path;    /* Optional vault path for upstream secrets & masking */
+    const char *backmux_bin;   /* NULL defaults to "backmux" */
+    const char *expose_csv;    /* Optional comma-separated servers for --expose */
+} bm_mcp_server_cfg_t;
+
+/* Runs the Backmux MCP stdio server loop until stdin EOF. */
+int bm_mcp_run_server(const bm_mcp_server_cfg_t *cfg,
+                      char *err,
+                      size_t err_cap);
+
+/* Registers or updates an upstream MCP server in `registry_path`.
+ * `secret_refs_csv` accepts comma-separated `ENV=SECRET_NAME` entries. */
+int bm_mcp_registry_add(const char *registry_path,
+                        const char *name,
+                        const char *command,
+                        const char *const *args,
+                        size_t argc,
+                        const char *secret_refs_csv,
+                        const char *tags_csv,
+                        const char *description,
+                        char *err,
+                        size_t err_cap);
+
+/* Removes a registered MCP server from `registry_path`. */
+int bm_mcp_registry_remove(const char *registry_path,
+                           const char *name,
+                           char *err,
+                           size_t err_cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BACKMUX_CORE_FFI_H */
