@@ -49,7 +49,8 @@ Ctrl-Space Enter opens a new terminal (your shell) in the active pane's
 window, at its first free quad in the order A, D, B, C. A, then D, puts
 the second pane on the diagonal, so the window's [|] or [-] decides at
 once whether the two stand side by side or one above the other. With the
-window full, the terminal goes to the next window by number. An attach or
+window full, the terminal goes to the next window by number; with the zone
+full, to the next zone that no other workspace shows. An attach or
 launch from the Record Manager takes the active pane's place: a shell
 waiting at its prompt there is ended, a pane already on screen trades
 places with it, and any other pane is detached and keeps running. With no

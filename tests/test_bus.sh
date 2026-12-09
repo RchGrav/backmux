@@ -311,6 +311,36 @@ test_bus_unheld_panes() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# With its zone full, a new terminal goes to the next zone that no other
+# workspace shows, and the view goes there (spec section 7, rule 1): zone
+# 1 full and zone 2 shown by the second workspace, it opens at zone 3's 1A.
+test_bus_new_terminal_rolls_over() {
+  socket_console_only || return $? # the bus is a Unix socket
+  local p1 keys=() i names
+  "$BACKMUX_TEST_BIN" detach --name ro1 -- sh -c 'echo RO1-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name ro2 -- sh -c 'echo RO2-UP; exec cat' >/dev/null || return 1
+  start_term term1 ro1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  start_term term2 ro2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 21A:ro2 21D:"* ]] && break; sleep 0.1; done
+  for i in $(seq 1 34); do keys+=(-k C-Space -k Enter); done
+  "$BACKMUX_TEST_BIN" send term1 "${keys[@]}" || return 1
+  for _ in $(seq 1 300); do [ "$(mux_map_of "$p1" | tr ' ' '\n' | grep -c '^1')" -ge 36 ] && break; sleep 0.1; done
+  [ "$(mux_map_of "$p1" | tr ' ' '\n' | grep -c '^1')" -eq 36 ] || { echo "zone 1 did not fill: $(mux_map_of "$p1")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 31A:"* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p1")" == *" 31A:"* ]] || { echo "the new terminal did not go to zone 3: $(mux_map_of "$p1")" >&2; return 1; }
+  for _ in $(seq 1 30); do grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p1" && break; sleep 0.1; done
+  grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p1" || { echo "the view did not go to zone 3: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p1")" >&2; return 1; }
+  # kill, not end: a shell ignores SIGTERM, and end waits on each
+  names=$("$BACKMUX_TEST_BIN" ps -q | tr '\n' ' ')
+  # shellcheck disable=SC2086
+  "$BACKMUX_TEST_BIN" kill $names >/dev/null 2>&1 || true
+}
+
 # A workspace whose primary speaks another version of the bus lines (a
 # copy of another build) says so and keeps a map of its own. A fake
 # primary holds the lock and answers the hello with "version 1".
@@ -449,6 +479,7 @@ register_bus_tests() {
   run_test "one map: after the primary exits, the third of three workspaces joins the new primary, and a swap reaches both" test_bus_handover_with_three
   run_test "one map: a change from another workspace never moves this workspace's view to another zone" test_bus_view_stays_in_its_zone
   run_test "one map: the primary removes the pane of an ended process and of one attached plainly elsewhere, in a zone no workspace holds" test_bus_unheld_panes
+  run_test "one map: with its zone full, a new terminal goes to the next zone no other workspace shows, and the view follows" test_bus_new_terminal_rolls_over
   run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
   run_test "the bus: a workspace whose primary speaks another version says so and keeps its own map" test_bus_other_version
   run_test "the bus: two workspaces made from plain attaches stay idle, and Ctrl-Space x leaves one naming only its panes" test_bus_two_workspaces_stay_idle

@@ -33,7 +33,7 @@ sending either byte to the program.
 | End process | Ctrl-Space k | End the active pane's process (`backmux end`) and close its pane; the process record stays. A shell waiting at its prompt ends at once. Any other program asks "End NAME? y/n" in the name box first. The × at the right end of a pane's name bar does the same for that pane. |
 | Exit the workspace | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running; Backmux lists the ones it detached. |
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
-| New terminal | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window (see Placement). |
+| New terminal | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window, else in the next zone no other workspace shows (see Placement). |
 | Attach a pane | Ctrl-Space [ | Open the Record Manager's Running tab at the first running terminal; Enter attaches the selected one in the active pane's place (see Placement). Ctrl-Space ] detaches a pane. |
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
@@ -325,7 +325,9 @@ pane is on screen, typed keys reach no program.
 **Where a new pane goes.** Ctrl-Space Enter puts a new terminal in the
 selected window: the active pane's, else the one at the view's top left.
 It takes the window's first free quad in the order A, D, B, C, and with
-the window full, the next window's, by number, round to window 1. Why A,
+the window full, the next window's, by number, round to window 1. With
+the zone full, it goes to the next zone by number that no other workspace
+shows, and the view goes with it. Why A,
 then D: the second pane goes on the diagonal, so the window's `[|]` or
 `[-]` decides at once whether the two stand side by side or one above the
 other; B before C keeps A the window's full height under `[|]`. The map holds at

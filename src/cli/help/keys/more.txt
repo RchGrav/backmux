@@ -18,7 +18,8 @@ SELECT AND MOVE WITH THE PREFIX
 NEW TERMINALS AND ZONES
   Ctrl-Space Enter  New terminal in the active pane's window, at its
                     first free quad in the order A, D, B, C; with the
-                    window full, in the next window
+                    window full, the next window; with the zone
+                    full, the next zone no other workspace shows
   Ctrl-Space 0      Open the zone panel; 1-9 goes to a zone
   Ctrl-Space w      Open the windows panel
   Ctrl-Space Alt-1 to Alt-5

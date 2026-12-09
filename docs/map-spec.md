@@ -205,11 +205,16 @@ can show parts of up to four windows, and each keeps its own shape.
    selected window: the active pane's, else the one at the view's top
    left. It takes the window's first free quad in the order A, D, B, C;
    with the window full, the next window's, by number, round to window 1.
-   A full zone is refused with "this zone is full". Why A, then D: the
+   With the zone full, the next zone by number that no other workspace
+   shows, at its window 1 in the same order, and the view goes there. When
+   no zone has room, the notice says so. Why: opening the terminal
+   somewhere is better than refusing it; the person asked for a new
+   terminal, so the view goes to it. Why A, then D: the
    second pane goes on the diagonal, so the window's H or V decides at
    once whether two panes stand side by side or one above the other; B
    before C keeps A the window's full height under V, since screens are
-   wider than tall (the person's design, 2026-12-08).
+   wider than tall (the person's design, 2026-12-08; the zone rollover,
+   2026-12-09).
 2. The new pane becomes active, and the view goes to its window.
 3. **Zoom.** The zoom level is one setting: 1 by 1, the active pane
    filling the screen, its name bar showing ZOOM; 2 by 2, the usual view;
