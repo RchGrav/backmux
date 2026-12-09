@@ -21,6 +21,7 @@
 #include "backmux/console.h"
 #include "backmux/console_internal.h"
 #include "backmux/store.h"
+#include "backmux/term.h"
 
 #define RUN_CHUNK (480u * 1024u) /* output bytes per request; hex doubles them, under the 1 MiB limit */
 
@@ -145,8 +146,8 @@ static int run_program(char **argv, const unsigned char *input, size_t input_len
                        struct run *r) {
     int in[2] = {-1, -1}, out[2] = {-1, -1}, err[2] = {-1, -1};
     /* close-on-exec: the program gets only the ends dup2 puts on 0, 1, 2 */
-    if ((want_input && pipe2(in, O_CLOEXEC) != 0) ||
-        (!detached && (pipe2(out, O_CLOEXEC) != 0 || pipe2(err, O_CLOEXEC) != 0))) {
+    if ((want_input && backmux_cloexec_pipe(in) != 0) ||
+        (!detached && (backmux_cloexec_pipe(out) != 0 || backmux_cloexec_pipe(err) != 0))) {
         close_pipe(in), close_pipe(out), close_pipe(err);
         return -1;
     }
