@@ -47,6 +47,7 @@ struct backmux_cell {
     uint8_t flags;                /* BACKMUX_CELL_* */
     uint8_t fg[3], bg[3];         /* resolved RGB, reverse NOT applied */
     uint8_t fg_idx, bg_idx;       /* palette index, with BACKMUX_CELL_*_INDEXED */
+    uint16_t link;                /* an OSC 8 link's id, 0 none: backmux_screen_link */
 };
 
 /* The characters a cell holds after its base character, ended by 0; none
@@ -104,6 +105,9 @@ void backmux_screen_free(struct backmux_screen *s);
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n);
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols);
 void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols);
+/* The address of the OSC 8 link a cell carries (src/screen/links.c); NULL
+ * for 0 or an id this screen does not know. */
+const char *backmux_screen_link(const struct backmux_screen *s, unsigned id);
 /* Whether row continues the row above: text that ran past the right edge
  * and wrapped, rather than a line of its own. */
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row);

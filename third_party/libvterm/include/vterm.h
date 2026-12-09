@@ -264,6 +264,7 @@ typedef enum {
   VTERM_ATTR_SMALL,      // bool:   73, 74, 75
   VTERM_ATTR_BASELINE,   // number: 73, 74, 75
   VTERM_ATTR_DIM,        // bool:   2, 22 (backmux patch: faint)
+  VTERM_ATTR_LINK,       // number: OSC 8 (backmux patch: a link's id, 0 none)
 
   VTERM_N_ATTRS
 } VTermAttr;
@@ -481,6 +482,10 @@ void *vterm_state_get_cbdata(VTermState *state);
 void  vterm_state_set_unrecognised_fallbacks(VTermState *state, const VTermStateFallbacks *fallbacks, void *user);
 void *vterm_state_get_unrecognised_fbdata(VTermState *state);
 
+/* backmux patch: the link (OSC 8) the next characters carry, by an id the
+ * caller keeps (0: none). It goes with the pen into each cell written, and
+ * moves with the cells; SGR 0 leaves it, as OSC 8 is not a graphic rendition. */
+void vterm_state_set_link(VTermState *state, int id);
 void vterm_state_reset(VTermState *state, int hard);
 void vterm_state_get_cursorpos(const VTermState *state, VTermPos *cursorpos);
 void vterm_state_get_default_colors(const VTermState *state, VTermColor *default_fg, VTermColor *default_bg);
@@ -529,6 +534,7 @@ typedef struct {
     unsigned int small     : 1;
     unsigned int baseline  : 2;
     unsigned int dim       : 1; /* backmux patch: SGR 2 faint */
+    unsigned int link      : 16; /* backmux patch: OSC 8 link id, 0 none */
 } VTermScreenCellAttrs;
 
 enum {
@@ -610,8 +616,9 @@ typedef enum {
   VTERM_ATTR_SMALL_MASK      = 1 << 10,
   VTERM_ATTR_BASELINE_MASK   = 1 << 11,
   VTERM_ATTR_DIM_MASK        = 1 << 12, /* backmux patch */
+  VTERM_ATTR_LINK_MASK       = 1 << 13, /* backmux patch */
 
-  VTERM_ALL_ATTRS_MASK = (1 << 13) - 1
+  VTERM_ALL_ATTRS_MASK = (1 << 14) - 1
 } VTermAttrMask;
 
 int vterm_screen_get_attrs_extent(const VTermScreen *screen, VTermRect *extent, VTermPos pos, VTermAttrMask attrs);

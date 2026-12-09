@@ -34,10 +34,25 @@ test_ctrl_click_opens_a_link() {
   "$BACKMUX_TEST_BIN" send lkterm --text $'\033[<16;'"$col"';'"$row"$'M\033[<16;'"$col"';'"$row"'m' || return 1
   sleep 0.5
   [ "$(wc -l <"$opened")" -eq 1 ] || { echo "plain words opened something" >&2; cat "$opened" >&2; return 1; }
+  # an OSC 8 link opens its address, whatever its text says
+  "$BACKMUX_TEST_BIN" send lk --text $'\033]8;;https://example.org/doc?a=1\033\\Click here\033]8;;\033\\ after' --enter || return 1
+  "$BACKMUX_TEST_BIN" wait lkterm --match 'Click here after' --timeout 5000 >/dev/null || return 1
+  row=$("$BACKMUX_TEST_BIN" peek lkterm | grep -n 'Click here after' | head -1 | cut -d: -f1)
+  line=$("$BACKMUX_TEST_BIN" peek lkterm | sed -n "${row}p")
+  pre=${line%%Click*}
+  col=$(( ${#pre} + 3 ))
+  "$BACKMUX_TEST_BIN" send lkterm --text $'\033[<16;'"$col"';'"$row"$'M\033[<16;'"$col"';'"$row"'m' || return 1
+  for i in $(seq 1 50); do [ "$(wc -l <"$opened")" -ge 2 ] && break; sleep 0.1; done
+  [ "$(sed -n 2p "$opened")" = 'https://example.org/doc?a=1' ] || { echo "the OSC 8 link opened '$(sed -n 2p "$opened")'" >&2; return 1; }
+  # the text after the link is plain
+  col=$(( ${#pre} + 13 ))
+  "$BACKMUX_TEST_BIN" send lkterm --text $'\033[<16;'"$col"';'"$row"$'M\033[<16;'"$col"';'"$row"'m' || return 1
+  sleep 0.5
+  [ "$(wc -l <"$opened")" -eq 2 ] || { echo "text after the link opened something" >&2; cat "$opened" >&2; return 1; }
   unset BACKMUX_TEST_OPENED
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
 register_link_click_tests() {
-  run_test "links: Ctrl-click on a web address in a pane opens it, without the brackets and full stop around it" test_ctrl_click_opens_a_link
+  run_test "links: Ctrl-click on a web address in a pane opens it, without the brackets and full stop around it, and an OSC 8 link opens its address" test_ctrl_click_opens_a_link
 }

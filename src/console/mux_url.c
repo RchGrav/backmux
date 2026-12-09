@@ -1,7 +1,8 @@
 /* console/mux_url.c - Ctrl-click on a web address in a pane opens it in the
- * person's browser (platform/open_url.c). The address is read from the
- * screen's text: the clicked row and the rows it wraps into or from, so an
- * address longer than the pane is whole. Only http and https addresses. */
+ * person's browser (platform/open_url.c): an OSC 8 link's address, else an
+ * address in the screen's text, read from the clicked row and the rows it
+ * wraps into or from, so an address longer than the pane is whole. Only
+ * http and https addresses. */
 #include "mux.h"
 
 #define LINE_MAX_CELLS 16384
@@ -41,6 +42,15 @@ bool mux_url_at(const struct pane *p, int row, int col, char *out, size_t n) {
     bool found = false;
     char *line = NULL;
     if (row < 0 || col < 0 || row >= snap.rows || col >= snap.cols) goto out;
+    /* an OSC 8 link: the address the program gave, whatever its text */
+    const char *linked = backmux_screen_link(p->scr, snap.cells[(size_t)row * snap.cols + col].link);
+    if (linked) {
+        if (strlen(linked) < n && backmux_url_openable(linked)) {
+            snprintf(out, n, "%s", linked);
+            found = true;
+        }
+        goto out;
+    }
     int first = row, last = row;
     while (first > 0 && backmux_screen_row_continues(p->scr, first)) first--;
     while (last + 1 < snap.rows && backmux_screen_row_continues(p->scr, last + 1)) last++;

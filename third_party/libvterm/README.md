@@ -32,3 +32,10 @@ replace these files from a new release tarball and rerun `make check`.
   screen rebuilds the table from its cells when it fills.
   `vterm_screen_get_cell` gives every character, as before. Marked
   `backmux patch` in `include/vterm.h` and `src/screen.c`.
+- An OSC 8 hyperlink's id is a pen and cell attribute (`link`, 16 bits,
+  `VTERM_ATTR_LINK`, `VTERM_ATTR_LINK_MASK`), set by the new
+  `vterm_state_set_link`. Upstream 0.3.3 drops OSC 8. The id goes into every
+  cell written while it is set and moves with the cells; SGR 0 leaves it.
+  Backmux parses OSC 8 through the state's fallback and keeps the addresses
+  (`src/screen/links.c`). Marked `backmux patch` in `include/vterm.h`,
+  `src/vterm_internal.h`, `src/pen.c`, `src/screen.c`, and `src/vterm.c`.

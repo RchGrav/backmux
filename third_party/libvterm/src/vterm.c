@@ -279,6 +279,7 @@ VTermValueType vterm_get_attr_type(VTermAttr attr)
     case VTERM_ATTR_SMALL:      return VTERM_VALUETYPE_BOOL;
     case VTERM_ATTR_BASELINE:   return VTERM_VALUETYPE_INT;
     case VTERM_ATTR_DIM:        return VTERM_VALUETYPE_BOOL; /* backmux patch */
+    case VTERM_ATTR_LINK:       return VTERM_VALUETYPE_INT; /* backmux patch */
 
     case VTERM_N_ATTRS: return 0;
   }

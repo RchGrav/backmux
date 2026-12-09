@@ -49,7 +49,7 @@ SRCS := $(wildcard src/*.c) \
 # process there (src/shim). It has its own main, and only what it uses:
 # the terminal's model, the PTY, and the recorder. No store, no CLI.
 SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) \
-             src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/term/spawn.c \
+             src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/term/spawn.c \
              $(wildcard src/console/record*.c)
 # No player and no help: help.c reads the pages compiled into backmux alone.
 SHIM_SRCS := $(filter-out src/console/recording_player.c src/core/help.c,$(SHIM_SRCS))
@@ -228,7 +228,7 @@ test: backmux-test viewer-demo $(THST_TEXT)
 	@$(MAKE) test-040
 
 # The screen layer without the renderer and the recording frame.
-SCREEN_TEST_SRCS := src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/snapshot_format.c
+SCREEN_TEST_SRCS := src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/screen/snapshot_format.c
 screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
 	@./screen-test

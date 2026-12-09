@@ -31,6 +31,7 @@ struct backmux_screen {
     void *hooks_ctx;
     struct backmux_cell *pushrow; /* the row scrolling off, for the hook: kept, as rows go by thousands a second */
     int pushcap;
+    struct backmux_links *links; /* OSC 8 addresses by id (links.c) */
 };
 
 /* libvterm's cell as backmux's. */
@@ -39,5 +40,7 @@ void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCel
  * two for rows that move and leave, only to a screen that has hooks. */
 extern const VTermScreenCallbacks backmux_screen_callbacks;
 void backmux_screen_init_selection(struct backmux_screen *s);
+void backmux_screen_init_links(struct backmux_screen *s);
+void backmux_screen_free_links(struct backmux_screen *s);
 
 #endif
