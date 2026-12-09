@@ -118,6 +118,21 @@ static int export_file(const struct backmux_store *store, const char *id, const 
     return rc;
 }
 
+/* The lines the recorder wrote when it stopped (record_stop in
+ * src/console/record.c), after the runs. */
+static void print_stops(const struct backmux_store *store, const char *id) {
+    char path[BACKMUX_PATH_MAX], line[512];
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.thst.error", store->log_dir, id) != 0) return;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    FILE *f = fd >= 0 ? fdopen(fd, "r") : NULL;
+    if (!f) {
+        if (fd >= 0) close(fd);
+        return;
+    }
+    while (fgets(line, sizeof(line), f)) fputs(line, stdout);
+    fclose(f);
+}
+
 static int list_runs(const struct backmux_store *store, const char *id, bool json) {
     struct backmux_recording recording;
     if (open_recording(store, id, &recording) != 0) return -1;
@@ -139,6 +154,7 @@ static int list_runs(const struct backmux_store *store, const char *id, bool jso
         run++;
     }
     if (json) puts("]");
+    else print_stops(store, id);
     backmux_recording_close(&recording);
     if (status == TH_ERR_NOT_FOUND && !ferror(stdout)) return 0;
     errno = EINVAL;

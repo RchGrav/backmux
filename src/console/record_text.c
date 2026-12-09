@@ -24,7 +24,7 @@ static uint64_t cursor_glyph(const struct text_rec *t) {
 static int flush_line(struct text_rec *t, th_line_ending ending) {
     if (!t->line) {
         if (!t->len && ending == TH_ENDING_OPEN) return 0;
-        if (th_begin_line(t->writer, t->now, t->source, &t->line) != TH_OK) return -1;
+        if (record_th(t->recorder, "th_begin_line", th_begin_line(t->writer, t->now, t->source, &t->line)) != 0) return -1;
         t->recorder->lines_since_commit++;
     }
     uint64_t cursor = cursor_glyph(t);
@@ -38,7 +38,7 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
         th_text_edit edit = {.start_glyph = start, .removed_glyphs = t->stored - start,
                              .inserted_glyphs = count ? t->edit : NULL, .inserted_count = count,
                              .theme_id = t->theme, .cursor_glyph = cursor};
-        if (th_edit_line(t->writer, t->now, t->line, &edit) != TH_OK) return -1;
+        if (record_th(t->recorder, "th_edit_line", th_edit_line(t->writer, t->now, t->line, &edit)) != 0) return -1;
         t->dirty = SIZE_MAX;
         t->stored = t->len;
         t->stored_cursor = cursor;
@@ -46,7 +46,7 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
     t->written_lo = SIZE_MAX;
     t->written_hi = 0;
     if (ending != TH_ENDING_OPEN) {
-        if (th_end_line(t->writer, t->now, t->line, ending) != TH_OK) return -1;
+        if (record_th(t->recorder, "th_end_line", th_end_line(t->writer, t->now, t->line, ending)) != 0) return -1;
         t->line = 0;
         t->len = t->stored = t->cursor = t->stored_cursor = 0;
     }
@@ -65,7 +65,7 @@ static void keep_written(struct text_rec *t, size_t from, size_t to) {
     if (from >= t->written_hi || to <= t->written_lo) return;
     /* In one read every version has the read's time: libth keeps this one
      * apart from the next instead of folding the two (th_keep_line). */
-    if (flush_line(t, TH_ENDING_OPEN) != 0 || (t->line && th_keep_line(t->writer, t->line) != TH_OK)) t->failed = true;
+    if (flush_line(t, TH_ENDING_OPEN) != 0 || (t->line && record_th(t->recorder, "th_keep_line", th_keep_line(t->writer, t->line)) != 0)) t->failed = true;
 }
 
 static void mark_written(struct text_rec *t, size_t from, size_t to) {
@@ -283,11 +283,11 @@ int text_start(struct backmux_recorder *r, uint64_t now) {
         th_line_source source = r->pty ? TH_SOURCE_PTY : r->split_output ? TH_SOURCE_STDOUT : TH_SOURCE_MERGED;
         backmux_screen_palette(r->screen, theme.fg_rgb, theme.bg_rgb, (uint8_t(*)[3])theme.palette_rgb);
         memcpy(theme.cursor_rgb, theme.fg_rgb, 3);
-        if (th_register_theme(r->w, &theme, &theme_id) != TH_OK ||
+        if (record_th(r, "th_register_theme", th_register_theme(r->w, &theme, &theme_id)) != 0 ||
             text_init(r, &r->text, source, theme_id) != 0 ||
             (r->split_output && text_init(r, &r->stderr_text, TH_SOURCE_STDERR, theme_id) != 0)) return -1;
     }
-    if (th_begin_logical_span(r->w, now, NULL) != TH_OK) return -1;
+    if (record_th(r, "th_begin_logical_span", th_begin_logical_span(r->w, now, NULL)) != 0) return -1;
     r->lines_ns = now;
     r->text.active = true;
     r->stderr_text.active = r->split_output;
@@ -317,14 +317,14 @@ int text_stop(struct backmux_recorder *r, uint64_t now, th_line_ending ending) {
     if (text_end(&r->text, now, ending) != 0 || text_end(&r->stderr_text, now, ending) != 0) return -1;
     r->dirty_since = 0;
     r->lines_since_commit = 0;
-    return th_end_span(r->w, now) == TH_OK ? 0 : -1;
+    return record_th(r, "th_end_span", th_end_span(r->w, now));
 }
 
 int64_t text_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
     if (!r->text.active || !r->dirty_since) return timeout_ms;
     uint64_t at = r->dirty_since + COMMIT_NS;
     if (now >= at || r->lines_since_commit >= COMMIT_LINES) {
-        if (th_commit(r->w) != TH_OK) return -1;
+        if (record_th(r, "th_commit", th_commit(r->w)) != 0) return -1;
         r->dirty_since = 0;
         r->lines_since_commit = 0;
         return timeout_ms;
