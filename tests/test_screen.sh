@@ -148,7 +148,7 @@ test_chat_agents_only_and_assist() {
   "$BACKMUX_TEST_BIN" send term -k C-s || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[x] Assist' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'the menu is wrong' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait g1 --regex "typed:\\[msg from $me; reply: backmux msg $me \"\\.\\.\\.\"\\] the menu is wrong +The user is seeking assistance" --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait g1 --regex "typed:\\[msg from $me to g1; reply: backmux msg --as g1 $me ?\"\\.\\.\\.\"\\] the menu is wrong +The user is seeking assistance" --timeout 5000 >/dev/null ||
     { echo "the Assist request did not arrive" >&2; "$BACKMUX_TEST_BIN" peek g1 >&2; return 1; }
   out_has 'backmux peek plainapp --image /tmp/backmux-plainapp.png --cursor-ring' "$BACKMUX_TEST_BIN" logs g1 || { echo "Assist did not name the app on screen" >&2; "$BACKMUX_TEST_BIN" logs g1 >&2; return 1; }
   out_has "backmux msg $me \"Your response\"" "$BACKMUX_TEST_BIN" logs g1 || { echo "Assist did not say how to answer" >&2; return 1; }

@@ -65,6 +65,15 @@ int backmux_for_each_group_process(pid_t pgid, pid_t sid, int (*cb)(pid_t pid, v
 int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long inode, void *ctx), void *ctx,
                             bool *denied);
 
+/* cb(inode, peer, ctx) for each connected Unix socket the kernel reports
+ * (Linux sock_diag; none elsewhere); nonzero cb stops. rc -1: unreadable. */
+int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long long peer, void *ctx), void *ctx);
+
+/* cb(pid, ctx) for every process in /proc (Linux; none elsewhere, where
+ * no Unix socket peers are seen either); nonzero cb stops the walk and is
+ * returned. rc -1: /proc was unreadable. */
+int backmux_for_each_pid(int (*cb)(pid_t pid, void *ctx), void *ctx);
+
 /* Scan the kernel's socket tables (tcp/tcp6 LISTEN, bound unconnected
  * udp/udp6) for inodes listed in inodes[], reporting each match to cb as
  * "host:port/proto"; nonzero cb stops the scan. */

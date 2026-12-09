@@ -254,7 +254,7 @@ backmux msg worker "Review the current diff. Report findings with backmux msg le
 The receiver sees:
 
 ```text
-[msg from lead; reply: backmux msg lead "..."] Review the current diff. ...
+[msg from lead to worker; reply: backmux msg --as worker lead "..."] Review the current diff. ...
 ```
 
 The name is the sending process's name as it is now; a message from outside any

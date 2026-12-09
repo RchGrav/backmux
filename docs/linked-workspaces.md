@@ -677,7 +677,7 @@ when they are built.
    broker.
 3. **(filled in)** A message that crosses machines carries the sender as
    `name@machine`:
-   `[msg from rich@desktop; reply: backmux msg rich@desktop "..."]`.
+   `[msg from rich@desktop to NAME; reply: backmux msg --as NAME rich@desktop "..."]`.
    The broker accepts a sender of that form for messages that come over a
    link (`handle_msg` in `src/console/broker.c`).
 4. **(filled in)** A message to `name@machine` while the link is down is

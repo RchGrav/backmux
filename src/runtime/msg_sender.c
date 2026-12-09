@@ -1,0 +1,196 @@
+/* runtime/msg_sender.c - the pane a backmux msg is sent from.
+ *
+ * A command run inside a pane is that pane's: the pane's process is one of
+ * its ancestors. BACKMUX_ID is not proof of that: a program that several
+ * panes share (an agent's app server started from the first of them) passes
+ * the first pane's BACKMUX_ID to the commands it runs for all of them. For a
+ * command outside every pane, the panes whose programs are connected over a
+ * Unix socket to one of its ancestors are the ones it may run for: one is
+ * the sender; several, and the command names its pane with --as. */
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/platform.h"
+#include "backmux/store.h"
+#include "backmux/runtime.h"
+#include "backmux/runtime_internal.h"
+
+#define ANCESTRY_MAX 64
+
+struct pane_rec {
+    char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
+    pid_t pid, broker;
+};
+
+struct ino_set {
+    unsigned long long *v;
+    size_t n, cap;
+};
+
+struct sender_scan {
+    struct pane_rec *panes;
+    size_t npanes, cap;
+    char boot[128];
+    bool has_boot;
+    pid_t ancestors[ANCESTRY_MAX];
+    int nancestors;
+    struct ino_set mine, peers;
+    bool found[]; /* sized npanes: panes a peer belongs to */
+};
+
+static bool ino_has(const struct ino_set *s, unsigned long long v) {
+    for (size_t i = 0; i < s->n; i++)
+        if (s->v[i] == v) return true;
+    return false;
+}
+
+static int ino_add(struct ino_set *s, unsigned long long v) {
+    if (ino_has(s, v)) return 0;
+    if (s->n == s->cap) {
+        size_t cap = s->cap ? s->cap * 2 : 64;
+        unsigned long long *v2 = realloc(s->v, cap * sizeof(*v2));
+        if (!v2) return -1;
+        s->v = v2, s->cap = cap;
+    }
+    s->v[s->n++] = v;
+    return 0;
+}
+
+/* Running records of this boot: a pane's program and its broker. r is NULL
+ * for a record that does not parse. */
+static int add_pane(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
+    struct sender_scan *s = ctx;
+    (void)id; (void)path;
+    if (!r || !r->has_state || strcmp(r->state, "running") != 0) return 0;
+    if (s->has_boot && r->has_boot && strcmp(r->boot_id, s->boot) != 0) return 0;
+    if (r->pid <= 1 && r->broker_pid <= 1) return 0;
+    if (s->npanes == s->cap) {
+        size_t cap = s->cap ? s->cap * 2 : 32;
+        struct pane_rec *p = realloc(s->panes, cap * sizeof(*p));
+        if (!p) return -1;
+        s->panes = p, s->cap = cap;
+    }
+    struct pane_rec *p = &s->panes[s->npanes++];
+    snprintf(p->id, sizeof(p->id), "%s", r->id);
+    char display[ID_DISPLAY_HEX_LEN + 1];
+    snprintf(p->name, sizeof(p->name), "%s", r->has_name && r->name[0] ? r->name : backmux_run_id_display(r->id, display));
+    p->pid = r->pid, p->broker = r->broker_pid;
+    return 0;
+}
+
+/* The pane whose program or broker is pid or one of its ancestors; -1 none. */
+static int pane_of(const struct pane_rec *panes, size_t n, pid_t pid) {
+    for (int step = 0; step < ANCESTRY_MAX && pid > 1; step++) {
+        for (size_t i = 0; i < n; i++)
+            if (panes[i].pid == pid || panes[i].broker == pid) return (int)i;
+        pid_t ppid = 0;
+        char name[32];
+        if (backmux_proc_parent_and_name(pid, &ppid, name, sizeof(name)) != 0) return -1;
+        pid = ppid;
+    }
+    return -1;
+}
+
+static int add_mine(unsigned long long inode, void *ctx) { return ino_add(ctx, inode); }
+
+static int add_peer(unsigned long long inode, unsigned long long peer, void *ctx) {
+    struct sender_scan *s = ctx;
+    return ino_has(&s->mine, inode) ? ino_add(&s->peers, peer) : 0;
+}
+
+static int is_peer(unsigned long long inode, void *ctx) { return ino_has(ctx, inode) ? 1 : 0; }
+
+static int mark_peer_pane(pid_t pid, void *ctx) {
+    struct sender_scan *s = ctx;
+    for (int i = 0; i < s->nancestors; i++)
+        if (s->ancestors[i] == pid) return 0;
+    if (backmux_proc_socket_inodes(pid, is_peer, &s->peers, NULL) == 0) return 0; /* none is a peer */
+    int at = pane_of(s->panes, s->npanes, pid);
+    if (at >= 0) s->found[at] = true;
+    return 0;
+}
+
+/* The ancestors to trace: not pid 1, and not the init or service manager
+ * processes that hold sockets to everything. */
+static void list_ancestors(struct sender_scan *s) {
+    pid_t pid = getppid();
+    for (int step = 0; step < ANCESTRY_MAX && pid > 1; step++) {
+        pid_t ppid = 0;
+        char name[32] = "";
+        if (backmux_proc_parent_and_name(pid, &ppid, name, sizeof(name)) != 0) break;
+        if (strcmp(name, "init") != 0 && strcmp(name, "systemd") != 0) s->ancestors[s->nancestors++] = pid;
+        pid = ppid;
+    }
+}
+
+static void list_names(const struct sender_scan *s, char *out, size_t n) {
+    size_t used = 0;
+    out[0] = '\0';
+    for (size_t i = 0; i < s->npanes; i++)
+        if (s->found[i] && used < n) used += (size_t)snprintf(out + used, n - used, "%s%s", used ? ", " : "", s->panes[i].name);
+}
+
+static bool names_pane(const struct pane_rec *p, const char *as) {
+    return !strcmp(p->name, as) || (strlen(as) >= 4 && !strncmp(p->id, as, strlen(as)));
+}
+
+int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]) {
+    id[0] = '\0';
+    struct sender_scan head = {0};
+    head.has_boot = backmux_current_boot_id(head.boot, sizeof(head.boot));
+    if (backmux_for_each_record(store->record_dir, add_pane, &head) != 0 && head.npanes == 0) {
+        free(head.panes);
+        return as ? (fprintf(stderr, "backmux: message not sent: cannot read the process records\n"), -1) : 0;
+    }
+    struct sender_scan *s = calloc(1, sizeof(*s) + (head.npanes + 1) * sizeof(bool));
+    if (!s) {
+        free(head.panes);
+        return -1;
+    }
+    memcpy(s, &head, sizeof(head));
+    int rc = 0;
+    int here = pane_of(s->panes, s->npanes, getpid());
+    if (here >= 0) {
+        if (as && !names_pane(&s->panes[here], as)) {
+            fprintf(stderr, "backmux: message not sent: this command runs in %s, not %s\n", s->panes[here].name, as);
+            rc = -1;
+        } else {
+            memcpy(id, s->panes[here].id, ID_STR_LEN);
+        }
+        goto out;
+    }
+    list_ancestors(s);
+    for (int i = 0; i < s->nancestors; i++)
+        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, NULL) != 0) break;
+    if (s->mine.n) (void)backmux_unix_socket_peers(add_peer, s);
+    if (s->peers.n) (void)backmux_for_each_pid(mark_peer_pane, s);
+    int count = 0, last = -1, named = -1;
+    for (size_t i = 0; i < s->npanes; i++)
+        if (s->found[i]) {
+            count++, last = (int)i;
+            if (as && names_pane(&s->panes[i], as)) named = (int)i;
+        }
+    char names[512];
+    list_names(s, names, sizeof(names));
+    if (as && named < 0) {
+        fprintf(stderr, "backmux: message not sent: --as %s is not a pane this command runs for (%s)\n", as,
+                count ? names : "it runs for none");
+        rc = -1;
+    } else if (as) {
+        memcpy(id, s->panes[named].id, ID_STR_LEN);
+    } else if (count == 1) {
+        memcpy(id, s->panes[last].id, ID_STR_LEN);
+    } else if (count > 1) {
+        fprintf(stderr,
+                "backmux: message not sent: this command runs for a program that several panes share (%s).\n"
+                "Name the pane it is sent from: backmux msg --as NAME ...\n",
+                names);
+        rc = -1;
+    }
+out:
+    free(s->mine.v);
+    free(s->peers.v);
+    free(s->panes);
+    free(s);
+    return rc;
+}

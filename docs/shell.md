@@ -79,7 +79,7 @@ While attached to your shell, press **Ctrl-Space c**, then **Tab** to select
 your chat inbox name and the reply command:
 
 ```text
-[msg from CHAT_NAME; reply: backmux msg CHAT_NAME "..."] Review the build output.
+[msg from CHAT_NAME to helper; reply: backmux msg --as helper CHAT_NAME "..."] Review the build output.
 ```
 
 The recipient replies to `CHAT_NAME`, not the shell's process name. Its

@@ -209,6 +209,10 @@ void backmux_recorder_commit(struct backmux_recorder **rp);
  * place (the decoded length, or -1), and "key=value" lookup in a
  * space-separated argument line. */
 int backmux_console_hex_value(int ch); /* one hex digit's value, or -1 */
+
+/* The line before a delivered message (console/msg_header.c): its sender
+ * FROM (NULL: from outside backmux) and the receiver, process run_id. */
+void backmux_msg_header(const struct backmux_store *store, const char *run_id, const char *from, char *out, size_t n);
 ssize_t backmux_console_hex_decode(char *s);
 const char *backmux_console_kv_get(const char *line, const char *key);
 

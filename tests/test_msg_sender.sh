@@ -1,0 +1,92 @@
+# tests/test_msg_sender.sh - the pane a backmux msg is sent from
+# (src/runtime/msg_sender.c). Sourced by test_backmux.sh, which calls
+# register_msg_sender_tests.
+#
+# A program shared by several panes - an agent's app server, started from
+# the first of them - runs commands for all of them, and passes the first
+# pane's BACKMUX_ID to each. Here a small server outside every pane plays
+# it: the panes' programs connect to it, and it runs each command it is
+# given with the first pane's BACKMUX_ID.
+
+# shared_server SOCK DIR: runs the command in DIR/req.N as DIR/res.N.
+shared_server() {
+  python3 - "$1" "$2" <<'PY' &
+import os, socket, subprocess, sys, threading, time
+path, d = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(8)
+held = []
+threading.Thread(target=lambda: [held.append(s.accept()[0]) for _ in iter(int, 1)], daemon=True).start()
+n = 0
+while not os.path.exists(os.path.join(d, "stop")):
+    req = os.path.join(d, "req.%d" % n)
+    if not os.path.exists(req):
+        time.sleep(0.05); continue
+    time.sleep(0.05)
+    p = subprocess.run(["sh", "-c", open(req).read()], capture_output=True, text=True)
+    with open(os.path.join(d, "res.%d.tmp" % n), "w") as f: f.write("rc=%d\n%s%s" % (p.returncode, p.stdout, p.stderr))
+    os.rename(os.path.join(d, "res.%d.tmp" % n), os.path.join(d, "res.%d" % n))
+    n += 1
+PY
+}
+
+# serve DIR N COMMAND: the server's answer to COMMAND, its Nth.
+serve() {
+  local i
+  printf '%s' "$3" >"$1/req.$2"
+  for i in $(seq 1 100); do [ -f "$1/res.$2" ] && break; sleep 0.1; done
+  cat "$1/res.$2" 2>/dev/null
+}
+
+test_msg_sender_shared_program() {
+  [ -d /proc/self/fd ] || { skip "no /proc"; return; }
+  command -v python3 >/dev/null || { skip "no python3"; return; }
+  local d="$TEST_ROOT/shared" sock="$TEST_ROOT/shared.sock" ida out n
+  mkdir -p "$d"
+  shared_server "$sock" "$d"
+  for n in $(seq 1 50); do [ -S "$sock" ] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" -dt --name rcv -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait rcv --match ready --timeout 5000 >/dev/null || return 1
+  local client="import socket,sys,time; c=socket.socket(socket.AF_UNIX); c.connect(sys.argv[1]); print('UP', flush=True); time.sleep(600)"
+  ida=$("$BACKMUX_TEST_BIN" -dt --name pa -- python3 -c "$client" "$sock") || return 1
+  "$BACKMUX_TEST_BIN" wait pa --match UP --timeout 5000 >/dev/null || return 1
+  ida=$(printf '%s\n' "$ida" | sed -n '/^[0-9a-f]\{12\}$/p')
+  # one pane connected: the message is from it, whatever BACKMUX_ID says
+  out=$(serve "$d" 0 "BACKMUX_ID=000000000000 '$BACKMUX_TEST_BIN' msg rcv one")
+  case "$out" in rc=0*) ;; *) echo "msg from the shared program failed: $out" >&2; return 1 ;; esac
+  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pa to rcv; reply: backmux msg --as rcv pa "\.\.\."\] one$' --timeout 5000 >/dev/null ||
+    { echo "not sent as pa" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" -dt --name pb -- python3 -c "$client" "$sock" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait pb --match UP --timeout 5000 >/dev/null || return 1
+  # two: refused, naming both, even with the first pane's BACKMUX_ID
+  out=$(serve "$d" 1 "BACKMUX_ID=$ida '$BACKMUX_TEST_BIN' msg rcv two")
+  case "$out" in rc=1*"several panes share (pa, pb)"*|rc=1*"several panes share (pb, pa)"*) ;;
+    *) echo "two panes sharing a program were not refused: $out" >&2; return 1 ;; esac
+  # --as picks one of them, and only one of them
+  out=$(serve "$d" 2 "BACKMUX_ID=$ida '$BACKMUX_TEST_BIN' msg --as pb rcv three")
+  case "$out" in rc=0*) ;; *) echo "msg --as pb failed: $out" >&2; return 1 ;; esac
+  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pb to rcv; reply: backmux msg --as rcv pb "\.\.\."\] three$' --timeout 5000 >/dev/null ||
+    { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
+  out=$(serve "$d" 3 "'$BACKMUX_TEST_BIN' msg --as rcv rcv four")
+  case "$out" in rc=1*"is not a pane this command runs for"*) ;; *) echo "msg --as a pane it does not run for was sent: $out" >&2; return 1 ;; esac
+  touch "$d/stop"
+  "$BACKMUX_TEST_BIN" end rcv pa pb >/dev/null 2>&1 || true
+}
+
+# Inside a pane, the pane is the sender, whatever BACKMUX_ID says, and
+# --as must name it.
+test_msg_sender_inside_a_pane() {
+  [ -d /proc/self/fd ] || { skip "no /proc"; return; }
+  "$BACKMUX_TEST_BIN" -dt --name rcv2 -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait rcv2 --match ready --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dw --name inner -- sh -c "BACKMUX_ID=000000000000 '$BACKMUX_TEST_BIN' msg rcv2 hi; '$BACKMUX_TEST_BIN' msg --as rcv2 rcv2 no; echo rc=\$?" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait inner --timeout 5000 >/dev/null 2>&1
+  "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; reply: backmux msg --as rcv2 inner "\.\.\."\] hi$' --timeout 5000 >/dev/null ||
+    { echo "not sent as inner" >&2; "$BACKMUX_TEST_BIN" peek rcv2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" logs inner | grep -q 'this command runs in inner, not rcv2' || { "$BACKMUX_TEST_BIN" logs inner >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end rcv2 >/dev/null 2>&1 || true
+}
+
+register_msg_sender_tests() {
+  run_test "msg: from a program several panes share, the sender is the one connected pane, or --as among several" test_msg_sender_shared_program
+  run_test "msg: inside a pane, the pane is the sender whatever BACKMUX_ID says" test_msg_sender_inside_a_pane
+}

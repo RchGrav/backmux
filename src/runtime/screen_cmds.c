@@ -302,7 +302,7 @@ static const char *const send_value_flags[] = {"-k", "--key", "--keys", "--text"
 static const char *const send_optional_flags[] = {NULL};
 static const char *const wait_value_flags[] = {"--timeout", "--match", "--regex", "--since", NULL};
 static const char *const wait_optional_flags[] = {"--idle", NULL};
-static const char *const msg_value_flags[] = {"--timeout", NULL};
+static const char *const msg_value_flags[] = {"--timeout", "--as", NULL};
 static const char *const msg_optional_flags[] = {"--received", NULL};
 
 /* ---- peek ----------------------------------------------------------------- */
@@ -905,8 +905,8 @@ int backmux_cmd_resize_action(const struct backmux_invocation *inv,
 /* ---- msg ------------------------------------------------------------------ */
 
 static const char msg_usage[] =
-    "usage: backmux msg <target> TEXT... [--stdin] [--no-enter] [-- TEXT...]\n"
-    "                   [--wait-reply [--timeout MS]]\n"
+    "usage: backmux msg <target> TEXT... [--stdin] [--no-enter] [--as PANE]\n"
+    "                   [--wait-reply [--timeout MS]] [-- TEXT...]\n"
     "       backmux msg [<target>] --received [ID]\n";
 
 /* Message delivery to a managed process. The receiving broker puts the
@@ -920,11 +920,14 @@ static bool is_msg_id(const char *s) {
 }
 
 /* backmux msg [TARGET] --received [ID]: a process's message history (by default
- * the process we run in), from its <id>.msgs log: one line per message, or with
+ * the pane we run in or for, or --as), from its <id>.msgs log: one line per message, or with
  * ID that message's sender and full text. */
 static int msg_received(const struct backmux_invocation *inv, const struct backmux_store *user_store,
-                        const struct backmux_store *system_store, const char *token, const char *want) {
-    if (!token || !*token) token = getenv("BACKMUX_ID");
+                        const struct backmux_store *system_store, const char *token, const char *want,
+                        const char *as) {
+    char self[ID_STR_LEN] = "";
+    if ((!token || !*token) && backmux_msg_sender(user_store, as, self) != 0) return 1;
+    if (!token || !*token) token = self[0] ? self : getenv("BACKMUX_ID");
     if (!token || !*token) {
         fprintf(stderr, "backmux: msg --received reads a process's messages: run it inside a backmux call, or name one "
                         "(backmux msg CALL --received)\n");
@@ -1008,7 +1011,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
                         const struct backmux_store *system_store,
                         int argc,
                         char **argv) {
-    const char *token = NULL, *recv_id = NULL;
+    const char *token = NULL, *recv_id = NULL, *as = NULL;
     bool submit = true, from_stdin = false, received = false, wait_reply = false;
     long reply_timeout_ms = 0;
     struct reqbuf text = {0};
@@ -1037,6 +1040,12 @@ static int msg_action_impl(const struct backmux_invocation *inv,
             }
         } else if (!strcmp(a, "--stdin")) {
             from_stdin = true;
+        } else if (!strcmp(a, "--as")) {
+            as = i + 1 < argc && argv[i + 1][0] ? argv[++i] : NULL;
+            if (!as) {
+                fprintf(stderr, "backmux: error: --as takes the name of the pane the message is sent from\n%s", msg_usage);
+                goto out;
+            }
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             rc = BACKMUX_RC_SHOW_HELP;
             goto out;
@@ -1050,7 +1059,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
             fputs(msg_usage, stderr);
             goto out;
         }
-        rc = msg_received(inv, user_store, system_store, token, recv_id);
+        rc = msg_received(inv, user_store, system_store, token, recv_id, as);
         goto out;
     }
     if (from_stdin) {
@@ -1072,7 +1081,14 @@ static int msg_action_impl(const struct backmux_invocation *inv,
     /* From a process on another machine (runtime/linked_msgs.c): name@machine. */
     char linked_from[BACKMUX_AT_MACHINE_MAX] = "";
     bool linked = backmux_linked_sender(user_store, linked_from, sizeof(linked_from));
-    const char *self_id = linked ? NULL : getenv("BACKMUX_ID");
+    /* The pane this runs in or for (runtime/msg_sender.c); BACKMUX_ID only
+     * when none is found, as for a program that left its pane. */
+    char sender[ID_STR_LEN] = "";
+    if (!linked && backmux_msg_sender(user_store, as, sender) != 0) {
+        rc = 1;
+        goto out;
+    }
+    const char *self_id = linked ? NULL : sender[0] ? sender : getenv("BACKMUX_ID");
     const char *self_name = linked ? linked_from : getenv("BACKMUX_NAME");
     bool outside = !(self_id && *self_id) && !(self_name && *self_name);
     char opname[ALIAS_MAX_LEN + 1] = "";

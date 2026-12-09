@@ -1,14 +1,17 @@
-usage: backmux msg <target> <text>... [--stdin] [--no-enter] [-- <text>...]
-                   [--wait-reply [--timeout <ms>]]
-       backmux msg [<target>] --received [<id>]
+usage: backmux msg <target> <text>... [--stdin] [--no-enter] [--as <pane>]
+                   [--wait-reply [--timeout <ms>]] [-- <text>...]
+       backmux msg [<target>] --received [<id>] [--as <pane>]
 
 Message a process or person
 
 Send a message to a managed process or an inbox. Terminal and pipe-input
-processes receive it as program input, behind a header naming the sender
-and how to reply, followed by Enter by default:
+processes receive it as program input, behind a header naming the sender,
+the receiver and how to reply, followed by Enter by default:
 
-  [msg from <name>; reply: backmux msg <name> "..."] <text>
+  [msg from <sender> to <receiver>;
+   reply: backmux msg --as <receiver> <sender> "..."] <text>
+
+The header is one line; it is shown on two here.
 
 To type text into a program as it is, use backmux send. Messages to an
 outside sender or a person's chat name are stored in that inbox.
@@ -16,6 +19,7 @@ outside sender or a person's chat name are stored in that inbox.
 SEND OPTIONS
   --stdin          append text read from stdin
   --no-enter       omit Enter after program input
+  --as <pane>      send from <pane>, one of the panes this command runs for
   --               treat remaining arguments as text, including leading dashes
   --wait-reply     from outside a managed process, send and wait for the first
                    new inbox message; a message from any sender can satisfy it
@@ -37,9 +41,13 @@ reached, the message is held on this machine and sent when the link is up
 again, for up to an hour; later messages to that machine wait behind it.
 
 SENDER AND DELIVERY
-Inside a managed process, BACKMUX_ID or BACKMUX_NAME identifies the sender.
+Inside a pane, that pane is the sender, whatever BACKMUX_ID says. A command
+outside every pane, run by a program that the programs in several panes
+connect to (such as an agent's app server), is sent from the one connected
+pane; when more than one is connected, msg refuses, lists them, and --as
+<pane> names the sender. Otherwise BACKMUX_ID or BACKMUX_NAME names it.
 Outside managed processes, the first send creates an inbox and prints its
-name on stderr. Replies use backmux msg <name> <text> in either case.
+name on stderr. Replies use the command in the header.
 
 <text> arguments are joined with spaces. For program input, terminal control
 sequences are stripped; multiline text uses bracketed paste when enabled,
