@@ -118,6 +118,14 @@ static void read_launch_details(const char *j, struct backmux_run_record *r) {
         r->recipe.secrets = NULL;
         r->recipe.secretc = 0;
     }
+    if (backmux_json_get_str_array_alloc(j, "sandbox_mounts", &r->recipe.sandbox_mounts, &r->recipe.sandbox_mountc) != 0) {
+        r->recipe.sandbox_mounts = NULL;
+        r->recipe.sandbox_mountc = 0;
+    }
+    if (backmux_json_get_str_array_alloc(j, "sandbox_tmpfs", &r->recipe.sandbox_tmpfs, &r->recipe.sandbox_tmpfsc) != 0) {
+        r->recipe.sandbox_tmpfs = NULL;
+        r->recipe.sandbox_tmpfsc = 0;
+    }
 }
 
 int backmux_load_record(const char *path, struct backmux_run_record *r) {

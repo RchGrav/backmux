@@ -1,5 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/core.h"
+#include "backmux/sandbox.h"
 #include "backmux/term.h"
 
 /* Shared spawn implementation for console-brokered PTY and pipe processes.
@@ -139,6 +140,12 @@ static int term_spawn(const struct backmux_term_spawn *spec, const struct term_s
         if (spec->cwd && *spec->cwd && chdir(spec->cwd) != 0) term_child_fail(hs[1]);
         if (term_child_stdio(io) != 0) term_child_fail(hs[1]);
         if (spec->prepare_child && spec->prepare_child(spec->context) != 0) term_child_fail(hs[1]);
+        if (spec->sandbox && spec->sandbox->enabled) {
+            char sberr[512] = {0};
+            (void)backmux_sandbox_exec(spec->sandbox, hs[1], spec->exec_path, spec->argv, sberr, sizeof(sberr));
+            backmux_write_exec_handshake_msg(hs[1], errno ? errno : EPERM, sberr);
+            _exit(127);
+        }
         if (spec->exec_path && *spec->exec_path) {
             execv(spec->exec_path, spec->argv);
         } else {
@@ -148,7 +155,7 @@ static int term_spawn(const struct backmux_term_spawn *spec, const struct term_s
     }
     close(hs[1]);
     int child_errno = 0;
-    int handshake = backmux_read_exec_handshake(hs[0], &child_errno);
+    int handshake = backmux_read_exec_handshake_msg(hs[0], &child_errno, spec->sandbox_err, spec->sandbox_err_cap);
     int read_errno = errno;
     close(hs[0]);
     if (handshake != 0) {

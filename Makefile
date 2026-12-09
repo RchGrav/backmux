@@ -38,6 +38,7 @@ endif
 # under src/; the layers live in src/<layer>/.
 SRCS := $(wildcard src/*.c) \
         $(wildcard src/core/*.c) \
+        $(wildcard src/sandbox/*.c) \
         $(wildcard src/link/*.c) \
         $(wildcard src/platform/*.c) \
         $(wildcard src/store/*.c) \
@@ -52,7 +53,7 @@ SRCS := $(wildcard src/*.c) \
 # The shim: the program a --host launch copies to a remote machine to run a
 # process there (src/shim). It has its own main, and only what it uses:
 # the terminal's model, the PTY, and the recorder. No store, no CLI.
-SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) \
+SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) $(wildcard src/sandbox/*.c) \
              src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/term/spawn.c \
              $(wildcard src/console/record*.c)
 # No player and no help: help.c reads the pages compiled into backmux alone.
@@ -244,6 +245,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh
 	@$(MAKE) network-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh

@@ -20,3 +20,11 @@ run prints the full Backmux ID and retains the program's exit status.
                      -t); see backmux help remote.
   --restart POLICY   Set the restart policy.
   --detach-keys KEYS Set the terminal detach sequence.
+  --sandbox          Run the program in a sandbox (hides store/config/vault).
+  -v, --volume HOST:PATH[:ro]
+                     With --sandbox, bind-mount HOST at PATH (:ro read-only).
+  --read-only        With --sandbox, keep filesystem read-only except cwd,
+                     /tmp, writable -v targets, and --tmpfs paths.
+  --tmpfs PATH       With --sandbox, mount a private writable tmpfs at PATH.
+  --network MODE     With --sandbox, set network isolation (none or host;
+                     default: none).

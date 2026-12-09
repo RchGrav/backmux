@@ -25,6 +25,13 @@ struct cli_run_options {
     int size_cols, size_rows; /* --size COLS ROWS: 0 = not given */
     bool chat_key_seen;       /* retained field; --chat-key is rejected */
     unsigned char chat_key;
+    bool sandbox;
+    bool sandbox_read_only;
+    const char *sandbox_network;
+    char **sandbox_mounts;
+    int sandbox_mountc;
+    char **sandbox_tmpfs;
+    int sandbox_tmpfsc;
 };
 
 void cli_free_run_options(struct cli_run_options *run);
@@ -36,5 +43,6 @@ int cli_refuse_verb_name(const char *name);
  * and *index moved past it and its value. Nonzero: a usage error, said. */
 int cli_parse_run_options(int argc, char **argv, int *index, struct cli_run_options *run, bool *tail,
                           bool *console_mode, bool *parsed);
+int cli_validate_sandbox_options(const struct cli_run_options *run);
 
 #endif

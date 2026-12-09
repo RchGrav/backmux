@@ -8,6 +8,8 @@
 
 #include "backmux/config.h"
 
+struct backmux_sandbox_cfg;
+
 struct backmux_term_spawn {
     int (*prepare_child)(void *context);
     void *context;
@@ -16,6 +18,9 @@ struct backmux_term_spawn {
     const char *cwd;       /* chdir in the child before exec; NULL/"" => inherit */
     unsigned short rows;   /* initial PTY window size; 0x0 => 80x24 preset */
     unsigned short cols;
+    const struct backmux_sandbox_cfg *sandbox; /* optional process sandbox */
+    char *sandbox_err;                         /* optional buffer for sandbox error detail */
+    size_t sandbox_err_cap;
 };
 
 /* Spawns argv on a fresh PTY: opens the pair (nonzero winsize before exec),
