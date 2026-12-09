@@ -70,6 +70,14 @@ int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long inode, vo
  * Linux: ENOSYS), or cb returned nonzero. */
 int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long long peer, void *ctx), void *ctx);
 
+/* A web address in the person's browser (platform/open_url.c): on WSL
+ * through Windows by its full path, on macOS open, else xdg-open; no shell.
+ * Only http and https addresses without blanks or quotes are opened
+ * (backmux_url_openable); -1 with errno otherwise, ENOENT when no opener is
+ * found. */
+bool backmux_url_openable(const char *url);
+int backmux_open_url(const char *url);
+
 /* cb(pid, ctx) for every process in /proc (Linux; none elsewhere, where
  * no Unix socket peers are seen either); nonzero cb stops the walk and is
  * returned. rc -1: /proc was unreadable. */

@@ -217,6 +217,18 @@ clipboard writes emitted by programs inside a pane.
 
 Paste with your terminal's paste shortcut.
 
+## Open links
+
+Ctrl-click a web address (`http://` or `https://`) in a pane to open it in your
+browser, also when the program uses the mouse. An address that wraps onto the
+next row is read whole; brackets and a full stop around it are left out. On
+WSL, Windows opens it through interop
+(`/mnt/c/Windows/System32/rundll32.exe`, by its full path, not from `PATH`);
+on macOS, `open`; elsewhere, `xdg-open`. With one pane, the terminal shows the
+program directly, so your terminal's own link handling applies. Links whose
+text is not the address (OSC 8 hyperlinks) are not opened yet: the screen does
+not keep them (`src/console/mux_url.c`, `src/platform/open_url.c`).
+
 ## Select and move panes
 
 | Keys | Operation |

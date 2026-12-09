@@ -245,6 +245,7 @@ struct mux {
     struct pane *app; /* the pane Assist asks about: the last one in focus that is not an agent */
     char notice[160];
     int64_t notice_until;
+    bool link_click; /* a Ctrl-click opened a link: its release is not the program's */
     /* The user's chat window, floating over the panes. */
     struct chat *chat;
     struct bus *bus; /* the machine's bus (bus.h); NULL without one */
@@ -327,6 +328,9 @@ bool mux_pane_locked(const struct pane *p);
 void mux_set_locked(const struct pane *p, bool on);
 int64_t mux_mono_ms(void);
 void mux_notice(struct mux *m, const char *fmt, ...);
+/* mux_url.c: the web address at a pane's screen cell; Ctrl-click opens it */
+bool mux_url_at(const struct pane *p, int row, int col, char *out, size_t n);
+bool mux_open_link(struct mux *m, struct pane *p, int row, int col);
 
 /* Playback (mux_play.c): the active pane shows its own recording. enter is
  * the prefix then `,`. key is offered every key while a pane plays and says
