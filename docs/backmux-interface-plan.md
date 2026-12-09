@@ -145,7 +145,10 @@ design, `make ci`, and the interface driven in a scratch HOME with
 2. **ui-commands**: the command menu, every Backmux command (the parity
    test), `!` commands, and `@` file completion. No agent needed.
 3. **ui-wizard**: the first-run wizard and the no-agent setup
-   (`agent-features off`). No agent needed.
+   (`agent-features off`). No agent needed. The question "start with
+   the shell or the interface" (design, section 7, item 6) waits until
+   bare `backmux` can open the interface: `src/cli/main.c` is at its
+   line ceiling, so it needs a split first.
 4. **ui-session**: attach to a broker as controller or observer, replay,
    send prompts, show message text and reasoning, Esc to interrupt, the
    status line's right side (harness, model, thinking level), and Ctrl-T.

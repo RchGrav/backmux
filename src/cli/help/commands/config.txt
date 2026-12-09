@@ -3,7 +3,7 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          start shell|interface, wizard done|skipped
+          wizard done|skipped
 
 Change your defaults
 
@@ -46,10 +46,6 @@ Read or change user defaults in ~/.config/backmux/config.
     off). Off: the interface menu leaves out /mcp and /acp, the status
     line says no agents, and plain text in the input gets a notice. The
     rest of Backmux is unchanged in this build.
-
-  start shell|interface
-    What bare backmux is to open. This build saves the value only: bare
-    backmux opens the shell either way.
 
   wizard done|skipped
     Whether the first-run wizard was saved or declined. While it is

@@ -13,7 +13,7 @@ static const char config_usage[] =
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
-    "          agent-features on|off, start shell|interface, wizard done|skipped\n";
+    "          agent-features on|off, wizard done|skipped\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -119,11 +119,6 @@ static int parse_agent_features_value(int argc, char **argv, char *out, size_t n
     return parse_one_of("agent-features", "on", "off", argc, argv, out, n);
 }
 
-/* What bare backmux is to open. Saved only: bare backmux opens the shell. */
-static int parse_start_value(int argc, char **argv, char *out, size_t n) {
-    return parse_one_of("start", "shell", "interface", argc, argv, out, n);
-}
-
 /* The first-run wizard was saved or declined: the interface stops offering it. */
 static int parse_wizard_value(int argc, char **argv, char *out, size_t n) {
     return parse_one_of("wizard", "done", "skipped", argc, argv, out, n);
@@ -141,7 +136,6 @@ static const struct setting {
     {"slide", parse_slide_value, "slide is unset: the view slides when it moves"},
     {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds this machine's key"},
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
-    {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface offers the first-run wizard"},
 };
 

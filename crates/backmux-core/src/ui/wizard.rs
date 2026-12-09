@@ -11,29 +11,11 @@ pub enum Step {
     ChatName,
     Remote,
     Address,
-    Start,
     Summary,
 }
 
 /// Number of question steps shown in the progress mark (`2/5`).
-pub const QUESTION_COUNT: usize = 5;
-
-/// What bare `backmux` opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartWith {
-    Shell,
-    Interface,
-}
-
-impl StartWith {
-    /// The `start` setting's value.
-    pub fn value(self) -> &'static str {
-        match self {
-            StartWith::Shell => "shell",
-            StartWith::Interface => "interface",
-        }
-    }
-}
+pub const QUESTION_COUNT: usize = 4;
 
 /// The answers so far, with harness-like defaults before the person answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +24,6 @@ pub struct Answers {
     pub chat_name: String,
     /// `[user@]address` to sign in to with `backmux connect` after saving.
     pub connect: Option<String>,
-    pub start: StartWith,
 }
 
 /// A key the wizard handles. Other keys are ignored while it is open.
@@ -90,15 +71,13 @@ impl Wizard {
                 agents: true,
                 chat_name,
                 connect: None,
-                start: StartWith::Shell,
             },
         }
     }
 
     /// Starts the answers from saved settings, so a second run shows them.
-    pub fn with_saved(mut self, agents: bool, start: StartWith) -> Self {
+    pub fn with_saved(mut self, agents: bool) -> Self {
         self.answers.agents = agents;
-        self.answers.start = start;
         self
     }
 
@@ -139,7 +118,6 @@ impl Wizard {
             Step::Usage => Some(2),
             Step::ChatName => Some(3),
             Step::Remote | Step::Address => Some(4),
-            Step::Start => Some(5),
             Step::Summary => None,
         }
     }
@@ -153,7 +131,6 @@ impl Wizard {
                 "Terminal multiplexer only (no agents)",
             ],
             Step::Remote => &["Later", "Add one now with backmux connect"],
-            Step::Start => &["The shell (panes)", "The interface"],
             Step::ChatName | Step::Address | Step::Summary => &[],
         }
     }
@@ -210,7 +187,7 @@ impl Wizard {
             }
             Step::Remote if self.selected == 0 => {
                 self.answers.connect = None;
-                Step::Start
+                Step::Summary
             }
             Step::Remote => Step::Address,
             Step::Address => {
@@ -221,14 +198,6 @@ impl Wizard {
                     return Outcome::Stay;
                 }
                 self.answers.connect = Some(addr);
-                Step::Start
-            }
-            Step::Start => {
-                self.answers.start = if self.selected == 0 {
-                    StartWith::Shell
-                } else {
-                    StartWith::Interface
-                };
                 Step::Summary
             }
             Step::Summary => return Outcome::Save,
@@ -255,7 +224,6 @@ impl Wizard {
         self.selected = match step {
             Step::Usage => usize::from(!self.answers.agents),
             Step::Remote => usize::from(self.answers.connect.is_some()),
-            Step::Start => usize::from(self.answers.start == StartWith::Interface),
             _ => 0,
         };
         self.text = match step {
@@ -289,18 +257,17 @@ mod tests {
     fn defaults_walk_every_step_in_order_to_save() {
         let mut w = wizard();
         let mut seen = vec![w.step()];
-        for _ in 0..5 {
+        for _ in 0..4 {
             w.handle_key(Enter);
             seen.push(w.step());
         }
         use Step::*;
-        assert_eq!(seen, [Harnesses, Usage, ChatName, Remote, Start, Summary]);
+        assert_eq!(seen, [Harnesses, Usage, ChatName, Remote, Summary]);
         assert_eq!(w.handle_key(Enter), Outcome::Save);
         let a = w.answers();
         assert!(a.agents);
         assert_eq!(a.chat_name, "alice");
         assert_eq!(a.connect, None);
-        assert_eq!(a.start, StartWith::Shell);
     }
 
     #[test]
@@ -318,22 +285,20 @@ mod tests {
     }
 
     #[test]
-    fn no_agents_path_with_name_and_interface_start() {
+    fn no_agents_path_with_a_chat_name() {
         let mut w = wizard();
         press(&mut w, &[Enter, Down, Enter]);
         press(&mut w, &[Backspace; 5]);
         type_text(&mut w, "rich-9");
-        press(&mut w, &[Enter, Enter, Down, Enter]);
+        press(&mut w, &[Enter, Enter]);
         assert_eq!(w.step(), Step::Summary);
         assert_eq!(w.progress(), None);
         let a = w.answers();
         assert!(!a.agents);
         assert_eq!(a.chat_name, "rich-9");
-        assert_eq!(a.start, StartWith::Interface);
-        assert_eq!(a.start.value(), "interface");
         press(&mut w, &[Esc]);
-        assert_eq!(w.step(), Step::Start);
-        assert_eq!(w.selected(), 1);
+        assert_eq!(w.step(), Step::Remote);
+        assert_eq!(w.selected(), 0);
     }
 
     #[test]
@@ -360,7 +325,7 @@ mod tests {
         assert!(w.error().is_some(), "an empty address is refused");
         type_text(&mut w, "pi@nas");
         press(&mut w, &[Enter]);
-        assert_eq!(w.step(), Step::Start);
+        assert_eq!(w.step(), Step::Summary);
         assert_eq!(w.answers().connect.as_deref(), Some("pi@nas"));
         press(&mut w, &[Esc]);
         assert_eq!(w.step(), Step::Address);
@@ -369,7 +334,7 @@ mod tests {
         assert_eq!(w.step(), Step::Remote);
         assert_eq!(w.selected(), 1);
         press(&mut w, &[Up, Enter]);
-        assert_eq!(w.step(), Step::Start);
+        assert_eq!(w.step(), Step::Summary);
         assert_eq!(w.answers().connect, None, "Later drops the address");
     }
 
@@ -387,12 +352,9 @@ mod tests {
 
     #[test]
     fn saved_settings_preselect_their_choices() {
-        let mut w = wizard().with_saved(false, StartWith::Interface);
+        let mut w = wizard().with_saved(false);
         press(&mut w, &[Enter]);
         assert_eq!(w.selected(), 1, "no agents preselected");
-        press(&mut w, &[Enter, Enter, Enter]);
-        assert_eq!(w.step(), Step::Start);
-        assert_eq!(w.selected(), 1, "the interface preselected");
     }
 
     #[test]
@@ -403,7 +365,7 @@ mod tests {
             marks.push(w.progress().unwrap());
             w.handle_key(Enter);
         }
-        assert_eq!(marks, [1, 2, 3, 4, 5]);
-        assert_eq!(QUESTION_COUNT, 5);
+        assert_eq!(marks, [1, 2, 3, 4]);
+        assert_eq!(QUESTION_COUNT, 4);
     }
 }

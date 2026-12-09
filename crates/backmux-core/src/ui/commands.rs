@@ -71,7 +71,7 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     },
     CommandHelpRow {
         name: "/wizard",
-        description: "Set up Backmux: agents, chat name, remote, start",
+        description: "Set up Backmux: agents, chat name, remote machine",
     },
     CommandHelpRow {
         name: "/exit",

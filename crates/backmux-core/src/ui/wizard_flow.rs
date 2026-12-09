@@ -13,9 +13,9 @@ use super::exec::split_command_args;
 use super::screen::entries_to_lines;
 use super::setup::{
     default_chat_name, detect_harnesses, is_agent_command, save_setting, UiSettings,
-    AGENT_FEATURES_KEY, CHAT_NAME_KEY, START_KEY, WIZARD_KEY,
+    AGENT_FEATURES_KEY, CHAT_NAME_KEY, WIZARD_KEY,
 };
-use super::wizard::{Outcome, StartWith, Wizard, WizardKey};
+use super::wizard::{Outcome, Wizard, WizardKey};
 use super::{insert_lines, run_in_terminal, UiContext};
 
 /// Whether the first-run offer or the wizard is open.
@@ -45,17 +45,12 @@ impl SetupState {
         let user = std::env::var("USER").ok();
         self.offer = false;
         self.from_offer = from_offer;
-        let start = if settings.start_interface {
-            StartWith::Interface
-        } else {
-            StartWith::Shell
-        };
         self.wizard = Some(
             Wizard::new(
                 detect_harnesses(&path, &home),
                 default_chat_name(settings.chat_name.as_deref(), user.as_deref()),
             )
-            .with_saved(!settings.agents_off, start),
+            .with_saved(!settings.agents_off),
         );
     }
 }
@@ -143,7 +138,6 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
         writes.push((CHAT_NAME_KEY, a.chat_name.as_str()));
     }
     writes.push((AGENT_FEATURES_KEY, if a.agents { "on" } else { "off" }));
-    writes.push((START_KEY, a.start.value()));
     writes.push((WIZARD_KEY, "done"));
     for (key, value) in writes {
         if let Err(e) = save_setting(key, value) {
@@ -155,10 +149,9 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
     ctx.setup.from_offer = false;
     set_agent_features(ctx, a.agents);
     let summary = format!(
-        "Setup saved: agent features {}, chat name {}, start {}.",
+        "Setup saved: agent features {}, chat name {}.",
         if a.agents { "on" } else { "off" },
-        a.chat_name,
-        a.start.value()
+        a.chat_name
     );
     insert_lines(terminal, entries_to_lines(&[TranscriptEntry::Notice(summary)]))?;
     if let Some(addr) = a.connect {
