@@ -102,8 +102,8 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show interface keys or a Backmux help topic",
     },
     CommandHelpRow {
-        name: "/agent [harness | id]",
-        description: "Start an agent, or attach to a running one",
+        name: "/agent [list|default|id]",
+        description: "Browse, install, set default, or attach an agent",
     },
     CommandHelpRow {
         name: "/diff",

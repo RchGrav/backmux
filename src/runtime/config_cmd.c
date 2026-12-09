@@ -13,7 +13,7 @@ static const char config_usage[] =
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
-    "          agent-features on|off, start shell|interface, wizard done|skipped\n";
+    "          agent-features on|off, default-agent ID, start shell|interface, wizard done|skipped\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -129,6 +129,24 @@ static int parse_wizard_value(int argc, char **argv, char *out, size_t n) {
     return parse_one_of("wizard", "done", "skipped", argc, argv, out, n);
 }
 
+/* Default ACP registry agent ID for backmux interface startup; empty clears it. */
+static int parse_default_agent_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1) {
+        fprintf(stderr, "backmux: error: default-agent requires a registry ID (lowercase letters, digits, hyphens; max 64 chars) or empty string\n");
+        return -1;
+    }
+    if (argv[0][0] == '\0') {
+        out[0] = '\0';
+        return 0;
+    }
+    if (!backmux_valid_agent_id(argv[0])) {
+        fprintf(stderr, "backmux: error: default-agent must match [a-z0-9][a-z0-9-]* (1-64 characters)\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
 static const struct setting {
     const char *name;
     setting_parse parse;
@@ -141,6 +159,7 @@ static const struct setting {
     {"slide", parse_slide_value, "slide is unset: the view slides when it moves"},
     {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds this machine's key"},
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
+    {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface offers the first-run wizard"},
 };
@@ -237,14 +256,15 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
             return 3;
         }
     }
-    if (backmux_settings_put(home, s->name, set ? value : NULL) != 0) {
+    bool clearing = !set || value[0] == '\0';
+    if (backmux_settings_put(home, s->name, clearing ? NULL : value) != 0) {
         fprintf(stderr, "backmux: error: cannot save settings: %s\n", strerror(errno));
         return 3;
     }
     if (renamed == 0 && strcmp(was, value) != 0)
         backmux_sig_note(inv, "Renamed your chat name from %s to %s. Messages to %s still arrive until Backmux restarts.\n",
                          was, value, was);
-    else if (set) backmux_sig_note(inv, "Updated %s to %s.\n", s->name, value);
+    else if (!clearing) backmux_sig_note(inv, "Updated %s to %s.\n", s->name, value);
     else backmux_sig_note(inv, "Reset %s to its default.\n", s->name);
     return 0;
 }

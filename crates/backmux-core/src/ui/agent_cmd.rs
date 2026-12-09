@@ -7,13 +7,22 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::setup::detect_harnesses;
+use super::commands::TranscriptEntry;
+use super::session::SessionTarget;
+use super::setup::{
+    detect_harnesses, is_valid_agent_id, save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY,
+};
 use crate::acp::harnesses::find_harness;
+use crate::acp::registry::{detect_registry_agents, load_registry, Platform};
 use crate::acp::sock::connect_unix_socket;
 
 /// What `/agent` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentPlan {
+    /// Open the interactive registry selector.
+    Picker,
+    /// Show, set, or clear `default-agent`.
+    Default { value: Option<String> },
     /// Start a broker for `harness`, running `command` when one is given.
     Start { harness: String, command: Vec<String> },
     /// Attach to the broker that this ID or name names.
@@ -26,40 +35,51 @@ pub struct BrokerRecord {
     pub id: String,
     pub harness: String,
     pub host: Option<String>,
+    pub cwd: Option<String>,
 }
 
-pub const AGENT_USAGE: &str = "Usage: /agent [<harness> [-- <command> [<args>...]] | <id>]";
+pub const AGENT_USAGE: &str =
+    "Usage: /agent [list | default [<id>|none] | <harness> [-- <command> [<args>...]] | <id>]";
 
 /// Chooses what `/agent ARGS` does. `running` holds the IDs of the brokers
-/// that run; `installed` is the first installed harness the broker knows.
-pub fn plan(args: &[String], running: &[String], installed: Option<&str>) -> Result<AgentPlan, String> {
+/// that run; `registry_ids` holds the IDs known to the ACP registry.
+pub fn plan(
+    args: &[String],
+    running: &[String],
+    registry_ids: &[String],
+) -> Result<AgentPlan, String> {
     let split = args.iter().position(|a| a == "--");
     let (words, command) = match split {
         Some(at) => (&args[..at], args[at + 1..].to_vec()),
         None => (args, Vec::new()),
     };
-    if words.iter().any(|w| w == "-h" || w == "--help") || words.len() > 1 {
+    if words.iter().any(|w| w == "-h" || w == "--help") {
+        return Err(AGENT_USAGE.to_string());
+    }
+    if split.is_none() && words.first().map(String::as_str) == Some("default") {
+        return match words.len() {
+            1 => Ok(AgentPlan::Default { value: None }),
+            2 => Ok(AgentPlan::Default { value: Some(words[1].clone()) }),
+            _ => Err(AGENT_USAGE.to_string()),
+        };
+    }
+    if words.len() > 1 {
         return Err(AGENT_USAGE.to_string());
     }
     let Some(name) = words.first() else {
         if split.is_some() {
             return Err(AGENT_USAGE.to_string());
         }
-        return match (running, installed) {
-            ([one], _) => Ok(AgentPlan::Attach { target: one.clone() }),
-            ([], Some(h)) => Ok(AgentPlan::Start { harness: h.to_string(), command }),
-            ([], None) => Err(
-                "No agent harness was found on PATH or in ~/.cache/backmux/agents. \
-                 Install one (claude, codex, gemini, agy, or opencode), then run /agent."
-                    .to_string(),
-            ),
-            (many, _) => Err(format!(
-                "Several agents are running: {}. Run /agent <id>.",
-                many.join(", ")
-            )),
+        return match running {
+            [one] => Ok(AgentPlan::Attach { target: one.clone() }),
+            _ => Ok(AgentPlan::Picker),
         };
     };
-    if split.is_some() || find_harness(name).is_some() {
+    if split.is_none() && matches!(name.as_str(), "list" | "ls" | "pick") {
+        return Ok(AgentPlan::Picker);
+    }
+    let known_registry = registry_ids.iter().any(|id| id.eq_ignore_ascii_case(name));
+    if split.is_some() || find_harness(name).is_some() || known_registry {
         if command.is_empty() && split.is_some() {
             return Err(AGENT_USAGE.to_string());
         }
@@ -139,6 +159,107 @@ pub fn inspect_broker(target: &str, cwd: &Path) -> Result<BrokerRecord, String> 
     Ok(record)
 }
 
+/// Handles `/agent default [<id>|none|clear]`.
+pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<TranscriptEntry> {
+    match value {
+        None => {
+            let msg = match &settings.default_agent {
+                Some(id) => format!("Default agent: {id}."),
+                None => "No default agent is set. Run /agent default <id> to set one.".into(),
+            };
+            vec![TranscriptEntry::Notice(msg)]
+        }
+        Some("none" | "clear") => match unset_setting(DEFAULT_AGENT_KEY) {
+            Ok(()) => vec![TranscriptEntry::Notice("Cleared default-agent.".into())],
+            Err(e) => vec![TranscriptEntry::Notice(format!("Cannot clear default-agent: {e}"))],
+        },
+        Some(id) => {
+            if !is_valid_agent_id(id) {
+                return vec![TranscriptEntry::Notice(
+                    "Invalid agent ID: use lowercase letters, digits, and hyphens (1-64 chars)."
+                        .into(),
+                )];
+            }
+            match save_setting(DEFAULT_AGENT_KEY, id) {
+                Ok(()) => vec![TranscriptEntry::Notice(format!("Default agent set to {id}."))],
+                Err(e) => vec![TranscriptEntry::Notice(format!("Cannot set default-agent: {e}"))],
+            }
+        }
+    }
+}
+
+/// Resolves auto-start/auto-attach for `default_agent` in `cwd`: attaches to a
+/// matching running broker in `cwd` if one exists, otherwise starts a new one.
+pub fn resolve_default_start(
+    store: &Path,
+    home: &Path,
+    cwd: &Path,
+    agent_id: &str,
+    client_name: String,
+) -> Result<(SessionTarget, bool), String> {
+    let cwd_str = cwd.to_string_lossy().into_owned();
+    if let Some(rec) = find_running_broker_for_agent(store, agent_id, cwd) {
+        return Ok((
+            SessionTarget {
+                broker_id: rec.id,
+                harness: rec.harness,
+                machine: rec.host,
+                cwd: cwd_str,
+                want_control: false,
+                client_name,
+            },
+            false,
+        ));
+    }
+    let path_var = std::env::var("PATH").unwrap_or_default();
+    let reg = load_registry(home);
+    let entries = detect_registry_agents(&reg, &path_var, home, &Platform::current());
+    let entry = entries.iter().find(|e| e.agent.id.eq_ignore_ascii_case(agent_id));
+    let installed = entry.is_some_and(|e| e.is_installed()) || find_harness(agent_id).is_some();
+    if !installed {
+        return Err(format!(
+            "Default agent '{agent_id}' is not installed. Run /agent to install it."
+        ));
+    }
+    start_broker(agent_id, &[], cwd).map(|id| {
+        (
+            SessionTarget {
+                broker_id: id,
+                harness: agent_id.to_string(),
+                machine: None,
+                cwd: cwd_str,
+                want_control: true,
+                client_name,
+            },
+            true,
+        )
+    })
+}
+
+/// Finds a running broker for `harness` in `cwd`, if any.
+pub fn find_running_broker_for_agent(
+    store: &Path,
+    harness: &str,
+    cwd: &Path,
+) -> Option<BrokerRecord> {
+    let want_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    for id in running_brokers(store) {
+        let Ok(rec) = inspect_broker(&id, cwd) else {
+            continue;
+        };
+        if !rec.harness.eq_ignore_ascii_case(harness) {
+            continue;
+        }
+        if let Some(ref rec_cwd) = rec.cwd {
+            let got = std::fs::canonicalize(rec_cwd).unwrap_or_else(|_| Path::new(rec_cwd).to_path_buf());
+            if got == want_cwd {
+                return Some(rec);
+            }
+        }
+    }
+    None
+}
+
 /// The broker details in a record's `argv`, which runs
 /// `backmux acp _serve [--agent H] [--host M] ... [-- COMMAND...]`.
 fn broker_record(rec: &Value) -> Option<BrokerRecord> {
@@ -154,10 +275,15 @@ fn broker_record(rec: &Value) -> Option<BrokerRecord> {
         .position(|a| *a == "--")
         .and_then(|i| rest.get(i + 1))
         .map(|p| p.rsplit('/').next().unwrap_or(p).to_string());
+    let cwd = value("--cwd")
+        .or_else(|| rec["working"].as_str().map(str::to_string))
+        .or_else(|| rec["initial_launch"]["cwd"].as_str().map(str::to_string))
+        .or_else(|| rec["observed"]["cwd"].as_str().map(str::to_string));
     Some(BrokerRecord {
         id: rec["id"].as_str()?.to_string(),
         harness: value("--agent").or(program).unwrap_or_else(|| "agent".to_string()),
         host: value("--host"),
+        cwd,
     })
 }
 
@@ -171,25 +297,40 @@ mod tests {
     }
 
     #[test]
-    fn plans_start_attach_and_defaults() {
+    fn plans_start_attach_picker_and_default() {
         let start = |h: &str, c: &str| Ok(AgentPlan::Start { harness: h.into(), command: words(c) });
-        assert_eq!(plan(&words("claude"), &[], None), start("claude", ""));
-        assert_eq!(plan(&words("fake -- python3 f.py"), &[], None), start("fake", "python3 f.py"));
-        assert_eq!(plan(&words("ab12"), &[], None), Ok(AgentPlan::Attach { target: "ab12".into() }));
-        assert_eq!(plan(&[], &["x1".into()], Some("codex")), Ok(AgentPlan::Attach { target: "x1".into() }));
-        assert_eq!(plan(&[], &[], Some("codex")), start("codex", ""));
-        assert!(plan(&[], &[], None).unwrap_err().contains("Install one"));
-        assert!(plan(&[], &["a".into(), "b".into()], None).unwrap_err().contains("a, b"));
-        assert_eq!(plan(&words("fake --"), &[], None), Err(AGENT_USAGE.into()));
-        assert_eq!(plan(&words("a b"), &[], None), Err(AGENT_USAGE.into()));
+        let reg = vec!["my-agent".to_string()];
+        assert_eq!(plan(&words("claude"), &[], &reg), start("claude", ""));
+        assert_eq!(plan(&words("my-agent"), &[], &reg), start("my-agent", ""));
+        assert_eq!(plan(&words("fake -- python3 f.py"), &[], &reg), start("fake", "python3 f.py"));
+        assert_eq!(plan(&words("ab12"), &[], &reg), Ok(AgentPlan::Attach { target: "ab12".into() }));
+        assert_eq!(plan(&[], &["x1".into()], &reg), Ok(AgentPlan::Attach { target: "x1".into() }));
+        assert_eq!(plan(&[], &[], &reg), Ok(AgentPlan::Picker));
+        assert_eq!(plan(&words("list"), &["x1".into()], &reg), Ok(AgentPlan::Picker));
+        assert_eq!(plan(&words("default"), &[], &reg), Ok(AgentPlan::Default { value: None }));
+        assert_eq!(
+            plan(&words("default claude"), &[], &reg),
+            Ok(AgentPlan::Default { value: Some("claude".into()) })
+        );
+        assert_eq!(plan(&words("fake --"), &[], &reg), Err(AGENT_USAGE.into()));
+        assert_eq!(plan(&words("a b"), &[], &reg), Err(AGENT_USAGE.into()));
     }
 
     #[test]
     fn reads_the_broker_from_a_record() {
-        let rec = json!({"id": "abc", "argv": ["/bin/backmux", "acp", "_serve", "--agent", "fake", "--host", "pi", "--", "/x/fake.py", "--agent", "no"]});
+        let rec = json!({
+            "id": "abc",
+            "initial_launch": { "cwd": "/tmp/work" },
+            "argv": ["/bin/backmux", "acp", "_serve", "--agent", "fake", "--host", "pi", "--", "/x/fake.py", "--agent", "no"]
+        });
         assert_eq!(
             broker_record(&rec),
-            Some(BrokerRecord { id: "abc".into(), harness: "fake".into(), host: Some("pi".into()) })
+            Some(BrokerRecord {
+                id: "abc".into(),
+                harness: "fake".into(),
+                host: Some("pi".into()),
+                cwd: Some("/tmp/work".into()),
+            })
         );
         let cmd_only = json!({"id": "d", "argv": ["backmux", "acp", "_serve", "--", "/x/fake.py"]});
         assert_eq!(broker_record(&cmd_only).unwrap().harness, "fake.py");

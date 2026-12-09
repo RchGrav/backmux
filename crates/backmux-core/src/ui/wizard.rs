@@ -8,11 +8,19 @@ use super::setup::{chat_name_error, Harness};
 pub enum Step {
     Harnesses,
     Usage,
+    DefaultAgent,
     ChatName,
     Remote,
     Address,
     Start,
     Summary,
+}
+
+/// One ACP registry agent selectable as `default-agent` in the wizard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WizardAgent {
+    pub id: String,
+    pub installed: bool,
 }
 
 /// Number of question steps shown in the progress mark (`2/5`).
@@ -39,6 +47,7 @@ impl StartWith {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answers {
     pub agents: bool,
+    pub default_agent: Option<String>,
     pub chat_name: String,
     /// `[user@]address` to sign in to with `backmux connect` after saving.
     pub connect: Option<String>,
@@ -74,6 +83,7 @@ pub struct Wizard {
     text: String,
     error: Option<String>,
     harnesses: Vec<Harness>,
+    registry_agents: Vec<WizardAgent>,
     answers: Answers,
 }
 
@@ -86,8 +96,10 @@ impl Wizard {
             text: String::new(),
             error: None,
             harnesses,
+            registry_agents: Vec::new(),
             answers: Answers {
                 agents: true,
+                default_agent: None,
                 chat_name,
                 connect: None,
                 start: StartWith::Shell,
@@ -95,11 +107,28 @@ impl Wizard {
         }
     }
 
+    /// Supplies detected installed and available ACP registry agents.
+    pub fn with_registry_agents(mut self, mut agents: Vec<WizardAgent>) -> Self {
+        agents.sort_by_key(|a| !a.installed);
+        self.registry_agents = agents;
+        self
+    }
+
     /// Starts the answers from saved settings, so a second run shows them.
     pub fn with_saved(mut self, agents: bool, start: StartWith) -> Self {
         self.answers.agents = agents;
         self.answers.start = start;
         self
+    }
+
+    /// Preselects a saved `default-agent` value.
+    pub fn with_default_agent(mut self, default_agent: Option<String>) -> Self {
+        self.answers.default_agent = default_agent;
+        self
+    }
+
+    pub fn registry_agents(&self) -> &[WizardAgent] {
+        &self.registry_agents
     }
 
     pub fn step(&self) -> Step {
@@ -136,7 +165,7 @@ impl Wizard {
     pub fn progress(&self) -> Option<usize> {
         match self.step {
             Step::Harnesses => Some(1),
-            Step::Usage => Some(2),
+            Step::Usage | Step::DefaultAgent => Some(2),
             Step::ChatName => Some(3),
             Step::Remote | Step::Address => Some(4),
             Step::Start => Some(5),
@@ -145,16 +174,24 @@ impl Wizard {
     }
 
     /// The choices of the current step; empty on a text or summary step.
-    pub fn choices(&self) -> &'static [&'static str] {
+    pub fn choice_labels(&self) -> Vec<String> {
         match self.step {
-            Step::Harnesses => &["Continue"],
-            Step::Usage => &[
-                "Terminal multiplexer with agents",
-                "Terminal multiplexer only (no agents)",
+            Step::Harnesses => vec!["Continue".into()],
+            Step::Usage => vec![
+                "Terminal multiplexer with agents".into(),
+                "Terminal multiplexer only (no agents)".into(),
             ],
-            Step::Remote => &["Later", "Add one now with backmux connect"],
-            Step::Start => &["The shell (panes)", "The interface"],
-            Step::ChatName | Step::Address | Step::Summary => &[],
+            Step::DefaultAgent => {
+                let mut out = vec!["None (start idle)".into()];
+                for a in &self.registry_agents {
+                    let tag = if a.installed { "installed" } else { "available" };
+                    out.push(format!("{} ({tag})", a.id));
+                }
+                out
+            }
+            Step::Remote => vec!["Later".into(), "Add one now with backmux connect".into()],
+            Step::Start => vec!["The shell (panes)".into(), "The interface".into()],
+            Step::ChatName | Step::Address | Step::Summary => Vec::new(),
         }
     }
 
@@ -168,7 +205,7 @@ impl Wizard {
             WizardKey::Esc => return self.go_back(),
             WizardKey::Enter => return self.choose(),
             WizardKey::Up | WizardKey::Down => {
-                let n = self.choices().len();
+                let n = self.choice_labels().len();
                 if n > 0 {
                     self.selected = if key == WizardKey::Up {
                         (self.selected + n - 1) % n
@@ -197,6 +234,21 @@ impl Wizard {
             Step::Harnesses => Step::Usage,
             Step::Usage => {
                 self.answers.agents = self.selected == 0;
+                if !self.answers.agents {
+                    self.answers.default_agent = None;
+                    Step::ChatName
+                } else if self.registry_agents.is_empty() {
+                    Step::ChatName
+                } else {
+                    Step::DefaultAgent
+                }
+            }
+            Step::DefaultAgent => {
+                self.answers.default_agent = self
+                    .selected
+                    .checked_sub(1)
+                    .and_then(|i| self.registry_agents.get(i))
+                    .map(|a| a.id.clone());
                 Step::ChatName
             }
             Step::ChatName => {
@@ -254,6 +306,13 @@ impl Wizard {
         self.error = None;
         self.selected = match step {
             Step::Usage => usize::from(!self.answers.agents),
+            Step::DefaultAgent => self
+                .answers
+                .default_agent
+                .as_deref()
+                .and_then(|id| self.registry_agents.iter().position(|a| a.id == id))
+                .map(|i| i + 1)
+                .unwrap_or(0),
             Step::Remote => usize::from(self.answers.connect.is_some()),
             Step::Start => usize::from(self.answers.start == StartWith::Interface),
             _ => 0,

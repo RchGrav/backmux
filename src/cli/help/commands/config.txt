@@ -3,7 +3,7 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          start shell|interface, wizard done|skipped
+          default-agent <id>, start shell|interface, wizard done|skipped
 
 Change your defaults
 
@@ -46,6 +46,12 @@ Read or change user defaults in ~/.config/backmux/config.
     off). Off: the interface menu leaves out /agent, /mcp, and /acp, the
     status line says no agents, and plain text in the input gets a
     notice. The rest of Backmux is unchanged in this build.
+
+  default-agent <id>
+    ACP registry agent ID started or attached when backmux interface
+    opens (with agent-features on). Accepts lowercase letters, digits,
+    and hyphens (1-64 characters), or an empty string to clear. Set in
+    the wizard or with /agent default <id>.
 
   start shell|interface
     What bare backmux opens on a terminal (shell unless set to interface).

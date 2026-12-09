@@ -63,6 +63,42 @@ fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
+/// Wraps `text` at spaces into rows of at most `width` characters; a word
+/// longer than a row is cut.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    for para in text.split('\n') {
+        let mut row = String::new();
+        for word in para.split(' ') {
+            let mut word = word.to_string();
+            loop {
+                let len = row.chars().count();
+                let wlen = word.chars().count();
+                let need = if len == 0 { wlen } else { len + 1 + wlen };
+                if need <= width {
+                    if len > 0 {
+                        row.push(' ');
+                    }
+                    row.push_str(&word);
+                    break;
+                }
+                if len > 0 {
+                    rows.push(std::mem::take(&mut row));
+                    continue;
+                }
+                let head: String = word.chars().take(width).collect();
+                word = word.chars().skip(width).collect();
+                rows.push(head);
+                if word.is_empty() {
+                    break;
+                }
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,5 +114,12 @@ mod tests {
         assert_eq!(rows, ["Plan", "  ◐ Look", "◐ Read src/main.rs  src/main.rs"]);
         let rows: Vec<String> = turn_lines(&t, 8).iter().map(|l| l.to_string()).collect();
         assert_eq!(rows[2], "◐ Read s");
+    }
+
+    #[test]
+    fn wraps_at_spaces_and_cuts_long_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("a\nb", 10), ["a", "b"]);
     }
 }

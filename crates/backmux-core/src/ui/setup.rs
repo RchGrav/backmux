@@ -16,6 +16,7 @@ pub const WIZARD_KEY: &str = "wizard";
 /// Setting that turns the agent features on or off (`on` unless set `off`).
 /// `agents` already holds the list of extra harness program names.
 pub const AGENT_FEATURES_KEY: &str = "agent-features";
+pub const DEFAULT_AGENT_KEY: &str = "default-agent";
 pub const CHAT_NAME_KEY: &str = "chat-name";
 
 /// Harness programs the wizard looks for, in the order it lists them.
@@ -39,6 +40,7 @@ pub const CHAT_NAME_MAX: usize = 64;
 pub struct UiSettings {
     pub wizard: Option<String>,
     pub agents_off: bool,
+    pub default_agent: Option<String>,
     pub chat_name: Option<String>,
 }
 
@@ -49,6 +51,7 @@ impl UiSettings {
         Self {
             wizard: setting_in(&text, WIZARD_KEY),
             agents_off: setting_in(&text, AGENT_FEATURES_KEY).as_deref() == Some("off"),
+            default_agent: setting_in(&text, DEFAULT_AGENT_KEY).filter(|s| !s.is_empty()),
             chat_name: setting_in(&text, CHAT_NAME_KEY),
         }
     }
@@ -95,6 +98,38 @@ pub fn save_setting(name: &str, value: &str) -> Result<(), String> {
     } else {
         first.to_string()
     })
+}
+
+/// Removes one setting with `backmux config unset NAME`.
+pub fn unset_setting(name: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))?;
+    let out = Command::new(exe)
+        .args(["config", "unset", name])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run backmux config: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let first = err.lines().next().unwrap_or("").trim();
+    let first = first.strip_prefix("backmux: error: ").unwrap_or(first);
+    Err(if first.is_empty() {
+        format!("backmux config unset {name} failed ({})", out.status)
+    } else {
+        first.to_string()
+    })
+}
+
+/// Checks whether `id` is a valid ACP registry agent ID (`[a-z0-9][a-z0-9-]*`, 1..=64).
+pub fn is_valid_agent_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
 /// Where a harness program was found.

@@ -6,7 +6,10 @@ pub mod deploy;
 pub mod error;
 pub mod event_log;
 pub mod harnesses;
+pub mod install;
 pub mod protocol;
+pub mod registry;
+pub mod registry_detect;
 pub mod server;
 pub mod server_client;
 pub mod server_handshake;
@@ -19,6 +22,8 @@ mod server_turns;
 pub mod sock;
 pub mod transport;
 
+#[cfg(test)]
+mod registry_tests;
 #[cfg(test)]
 mod server_edge_tests;
 #[cfg(test)]
