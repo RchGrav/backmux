@@ -39,8 +39,8 @@ def send(msg):
     sys.stdout.flush()
 
 
-def update(kind, **fields):
-    body = {"sessionUpdate": kind}
+def update(session_update, **fields):
+    body = {"sessionUpdate": session_update}
     body.update(fields)
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
 

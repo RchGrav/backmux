@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Integration test for tool calls, the plan, and permission requests in
+# `backmux interface`. The prompt "tools" makes the fake agent
+# (tests/fake_acp_agent.py) run a read tool call, send a plan, and ask
+# permission for an execute tool call ("rm -rf build"). The controlling pane
+# shows the permission box and answers with 2 (Reject); a watching pane
+# shows "waiting for" the controller and no box. No real agent starts.
+set -euo pipefail
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"
+
+if [ ! -x "$BM" ]; then
+  echo "test_interface_tools: $BM not found; run 'make backmux-test' first" >&2
+  exit 1
+fi
+BM="$(CDPATH= cd -- "$(dirname -- "$BM")" && pwd)/$(basename -- "$BM")"
+FAKE="$ROOT/tests/fake_acp_agent.py"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-tools-test.XXXXXX")"
+export HOME="$TMP"
+export XDG_STATE_HOME="$TMP/.local/state"
+export XDG_CONFIG_HOME="$TMP/.config"
+unset BACKMUX_ID BACKMUX_NAME
+ANSWERS="$TMP/answers.jsonl"
+
+cleanup() {
+  # purge all leaves a server running; end the brokers first.
+  local id
+  for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
+    "$BM" end "$id" >/dev/null 2>&1 || true
+  done
+  "$BM" purge all >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "test_interface_tools: FAIL: $*" >&2
+  exit 1
+}
+
+# expect PANE TEXT: waits for TEXT on PANE's screen.
+expect() {
+  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+}
+
+"$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
+"$BM" config set chat-name tester >/dev/null || fail "config set chat-name failed"
+
+# 1. A controlling pane and a watching pane on one fake agent.
+"$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
+expect ui-a 'idle · no agent'
+"$BM" send ui-a "/agent fake -- python3 $FAKE --answers $ANSWERS" --enter || fail "send /agent failed"
+expect ui-a 'idle · controller'
+"$BM" detach --name ui-b --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-b failed"
+expect ui-b 'idle · no agent'
+"$BM" send ui-b '/agent' --enter || fail "send /agent to ui-b failed"
+expect ui-b 'idle · watching'
+
+# 2. The turn: the completed read tool call, its folded output, the plan, and
+# the permission box with both options.
+"$BM" send ui-a 'tools' --enter || fail "send tools failed"
+expect ui-a 'Permission request'
+screen="$("$BM" peek ui-a)"
+grep -q '✓ Read README.md  README.md:1' <<<"$screen" || fail "tool line missing: $screen"
+grep -q '⎿ 3 lines · # Fake project' <<<"$screen" || fail "folded output missing: $screen"
+grep -q '☑ Read the README' <<<"$screen" || fail "plan entry 1 missing: $screen"
+grep -q '◐ Remove the build folder' <<<"$screen" || fail "plan entry 2 missing: $screen"
+grep -q 'Run Remove the build folder' <<<"$screen" || fail "box title missing: $screen"
+grep -q 'rm -rf build' <<<"$screen" || fail "box command missing: $screen"
+grep -q '▸ 1. Allow once' <<<"$screen" || fail "option 1 missing: $screen"
+grep -q '2. Reject' <<<"$screen" || fail "option 2 missing: $screen"
+grep -q 'waiting for you · controller' <<<"$screen" || fail "status missing: $screen"
+
+# 3. The watching pane waits for the controller and shows no box.
+expect ui-b "waiting for tester's interface · watching"
+"$BM" peek ui-b | grep -q 'Permission request' && fail "watching pane shows a box: $("$BM" peek ui-b)"
+
+# 4. Keys go to the box, not the input; 2 rejects; the turn ends.
+"$BM" send ui-a --text 'x' || fail "send x failed"
+"$BM" send ui-a --text '2' || fail "send 2 failed"
+expect ui-a 'Permission for Remove the build folder: Reject.'
+expect ui-a 'idle · controller'
+grep -q '"optionId": "reject-once"' "$ANSWERS" || fail "the agent got no reject: $(cat "$ANSWERS" 2>/dev/null)"
+screen="$("$BM" peek ui-a)"
+grep -q '✗ Run Remove the build folder' <<<"$screen" || fail "failed tool line missing: $screen"
+grep -q '☑ Remove the build folder' <<<"$screen" || fail "printed plan missing: $screen"
+grep -q '^> x' <<<"$screen" && fail "a key reached the input while the box was open: $screen"
+grep -q 'Permission request' <<<"$screen" && fail "box still open: $screen"
+expect ui-b "tester's interface answered a permission request: reject-once."
+expect ui-b 'idle · watching'
+
+# 5. Ctrl-O opens the latest tool output.
+"$BM" send ui-a -k C-u || fail "send C-u failed"
+"$BM" send ui-a -k C-o || fail "send C-o failed"
+expect ui-a 'Output of Remove the build folder · Ctrl-O or Esc to close'
+"$BM" send ui-a -k Escape || fail "send Esc failed"
+
+echo "test_interface_tools: PASS"

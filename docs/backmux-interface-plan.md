@@ -111,8 +111,10 @@ and a test fails when the two disagree, as the Ctrl-Space ? panel and
 A request appears in the transcript as a box with its title, its
 description, the subject (the tool call or command), and its options
 numbered 1, 2, 3. The controller chooses with the number, or with Up, Down
-and Enter. The input is held while the box is open. An observer sees the
-box and, afterwards, who answered and how. This is the controller's pane,
+and Enter; Esc rejects once. The input is held while the box is open. An
+observer sees no box: its status line says "waiting for" the controller,
+and afterwards the transcript says who answered and how. **(built in
+ui-tools, 2026-12-09)** This is the controller's pane,
 so the keys are its own; popups on the bar for a person anywhere follow
 the sign-in routing (design, section 9.7, item 8).
 

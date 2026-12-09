@@ -24,12 +24,17 @@ Keys:
   / (at start)            Open command menu, filtered as you type
   @                       Complete a file name from the working folder
   Tab                     Accept a completion
-  Esc                     Interrupt the turn; close a menu; previous wizard step
+  Esc                     Interrupt the turn; close a menu or panel; previous wizard step
   Esc Esc                 Clear non-empty input
   Shift-Tab               Next value of the agent's mode
-  Ctrl-O                  Open or close the latest reasoning
+  Ctrl-O                  Open or close the latest tool output or reasoning
   Ctrl-T                  Take control of the agent (when watching)
   Ctrl-D (empty input)    Exit the interface
+
+Permission request keys (while the permission box is open):
+  1-9                     Choose that option
+  Up / Down, Enter        Select an option and choose it
+  Esc                     Reject once: the reject_once option, else cancelled
 
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
@@ -80,16 +85,36 @@ The broker is a server record: it keeps running after the interface exits,
 and backmux end <id> stops it.
 
 When this pane attaches, the broker replays the session's agent messages,
-reasoning, and tool calls; the person's earlier prompts are not replayed.
-Enter sends the input as a prompt. The agent's text appears as it arrives,
-and its reasoning appears as one dimmed "Thinking…" line. Tool calls and the
-plan show one line each. The status line shows idle, running, or "waiting
+reasoning, and tool calls. Enter sends the input as a prompt. The agent's
+text appears as it arrives, and its reasoning appears as one dimmed
+"Thinking…" line. The status line shows idle, running, or "waiting
 for you", and controller or watching; on the right, the harness, the model,
 the thinking level, and the machine when it is not this one. Esc interrupts
 a turn that this pane started. An ACP v1 agent takes one prompt at a time: a
 prompt sent during a turn is queued and sent when the turn ends. A watching
-pane sends nothing. This interface does not answer permission requests yet:
-the turn waits, and Esc cancels it.
+pane sends nothing.
+
+Tool calls: each tool call shows one line with a status mark (○ pending,
+◐ in progress, ✓ completed, ✗ failed), the tool kind as a verb (Read, Edit,
+Run, Search, Fetch, Think), the title, and the first location, dimmed. Its
+output is folded under it to one dimmed line: the number of lines and the
+first line of text, "+N −M path" for a diff, or "terminal <id>". Ctrl-O shows
+the whole output of the latest tool call, or the latest reasoning when that
+is newer. A tool call that has not ended stays above the input and moves to
+the transcript when it completes or fails, or when the turn ends.
+
+Plan: the agent's plan shows above the input as a checklist (☐ pending,
+◐ in progress, ☑ completed). Each plan update replaces it. The checklist is
+printed to the transcript when the turn ends.
+
+Permission requests: when the agent asks permission for a tool call, the
+controlling pane shows a box above the input with the tool's kind and title,
+its command or location, and the agent's options in the order given. The
+status line says "waiting for you". While the box is open, keys go to the box
+and the input keeps its text. The answer goes to the agent through the
+broker, and the transcript records it. A watching pane shows no box; its
+status line says "waiting for <controller>", and it shows who answered. When
+the turn is cancelled, the box closes and the request is answered cancelled.
 
 The agent's own commands are in the menu after Backmux's, as
 /<harness>:<command>; the interface sends /<command> to the agent as a
