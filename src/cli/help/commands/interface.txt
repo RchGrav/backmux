@@ -77,11 +77,12 @@ closes the wizard. The steps:
   2. Use: with agents, or terminal multiplexer only (agent-features off).
   3. Chat name: proposes your saved chat name or $USER.
   4. Remote machines: later, or an address for backmux connect.
+  5. Start with: the shell (panes) or the interface for bare backmux.
 The summary saves the answers with backmux config set, so the values are
 checked as that command checks them. A refused value, such as a chat name that
 is taken, stays on the summary with the error. After a save, backmux connect
 runs on the terminal when you gave an address. backmux help config describes
-the agent-features and wizard settings.
+the agent-features, start, and wizard settings.
 
 Agents: /agent <harness> starts an ACP broker for that harness (claude,
 codex, opencode, agy, or gemini) with backmux acp --serve and attaches this
