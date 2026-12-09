@@ -143,7 +143,7 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
                     on ? &ST_NB_EDIT : kind == PAGE_FIXED || !value[0] ? &ST_BOX_DIM : &ST_BOX);
         if (bad[f] && row + 1 < y + h - 3) {
             char line[170];
-            snprintf(line, sizeof(line), "! %s", why[f]);
+            snprintf(line, sizeof(line), "! %.166s", why[f]);
             mux_put(m, ++row, x + 2 + label, width, line, &ST_BAD);
         }
     }
