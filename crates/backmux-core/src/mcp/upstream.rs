@@ -5,7 +5,7 @@
 //! and masks all tool outputs through `SecretMasker`.
 
 use std::collections::HashMap;
-use std::io::{BufReader, Write};
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::io::AsRawFd;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -18,7 +18,7 @@ use crate::mcp::registry::{McpError, McpRegistry, McpServerEntry};
 use crate::mcp::MCP_PROTOCOL_VERSION;
 use crate::vault::mask::{mask_json_value, SecretMasker};
 use crate::vault::Vault;
-use crate::{read_bounded_line, MAX_LINE_BYTES};
+use crate::MAX_LINE_BYTES;
 
 /// Default per-call timeout for upstream MCP requests (30s).
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -27,7 +27,8 @@ pub const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 
 struct UpstreamConn {
     child: Child,
-    reader: BufReader<ChildStdout>,
+    stdout: ChildStdout,
+    read_buf: Vec<u8>,
     writer: ChildStdin,
     next_id: i64,
     cached_tools: Option<Vec<Value>>,
@@ -76,10 +77,22 @@ impl UpstreamConn {
             .stdout
             .take()
             .ok_or_else(|| McpError::Upstream("upstream stdout unavailable".to_string()))?;
+        #[cfg(unix)]
+        {
+            let fd = stdout.as_raw_fd();
+            // SAFETY: valid fd owned by `stdout`.
+            unsafe {
+                let flags = libc::fcntl(fd, libc::F_GETFL);
+                if flags >= 0 {
+                    let _ = libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                }
+            }
+        }
 
         let mut conn = Self {
             child,
-            reader: BufReader::new(stdout),
+            stdout,
+            read_buf: Vec::new(),
             writer: stdin,
             next_id: 1,
             cached_tools: None,
@@ -116,10 +129,7 @@ impl UpstreamConn {
         self.send_json(&req)?;
 
         loop {
-            self.wait_readable(deadline)?;
-            let Some(line) = read_bounded_line(&mut self.reader, MAX_LINE_BYTES)
-                .map_err(|e| McpError::Io(e.to_string()))?
-            else {
+            let Some(line) = self.read_line_until(deadline)? else {
                 return Err(McpError::Io("upstream MCP server closed stdout".to_string()));
             };
             let trimmed = line.trim();
@@ -147,10 +157,56 @@ impl UpstreamConn {
         }
     }
 
-    fn wait_readable(&self, deadline: Instant) -> Result<(), McpError> {
-        if !self.reader.buffer().is_empty() {
-            return Ok(());
+    fn take_buffered_line(&mut self) -> Result<Option<String>, McpError> {
+        if let Some(pos) = self.read_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = self.read_buf.drain(..=pos).collect();
+            let s = String::from_utf8(line_bytes)
+                .map_err(|_| McpError::Io("upstream MCP server emitted invalid UTF-8".to_string()))?;
+            return Ok(Some(s));
         }
+        Ok(None)
+    }
+
+    /// Reads one newline-delimited UTF-8 line enforcing `deadline` across the
+    /// entire read (including partial lines that arrive slowly without `\n`).
+    fn read_line_until(&mut self, deadline: Instant) -> Result<Option<String>, McpError> {
+        if let Some(line) = self.take_buffered_line()? {
+            return Ok(Some(line));
+        }
+        let mut chunk = [0u8; 8192];
+        loop {
+            match self.stdout.read(&mut chunk) {
+                Ok(0) => {
+                    if self.read_buf.is_empty() {
+                        return Ok(None);
+                    }
+                    let rest = std::mem::take(&mut self.read_buf);
+                    let s = String::from_utf8(rest).map_err(|_| {
+                        McpError::Io("upstream MCP server emitted invalid UTF-8".to_string())
+                    })?;
+                    return Ok(Some(s));
+                }
+                Ok(n) => {
+                    if self.read_buf.len() + n > MAX_LINE_BYTES {
+                        return Err(McpError::Io(format!(
+                            "upstream MCP line exceeds maximum size of {MAX_LINE_BYTES} bytes"
+                        )));
+                    }
+                    self.read_buf.extend_from_slice(&chunk[..n]);
+                    if let Some(line) = self.take_buffered_line()? {
+                        return Ok(Some(line));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    self.wait_readable(deadline)?;
+                }
+                Err(e) => return Err(McpError::Io(e.to_string())),
+            }
+        }
+    }
+
+    fn wait_readable(&self, deadline: Instant) -> Result<(), McpError> {
         #[cfg(unix)]
         {
             loop {
@@ -160,7 +216,7 @@ impl UpstreamConn {
                 }
                 let rem_ms = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
                 let mut pfd = libc::pollfd {
-                    fd: self.reader.get_ref().as_raw_fd(),
+                    fd: self.stdout.as_raw_fd(),
                     events: libc::POLLIN,
                     revents: 0,
                 };
@@ -380,31 +436,16 @@ mod tests {
         let marker = dir.join("crashed_once");
 
         let crash_script = format!(
-            r#"
-while IFS= read -r line; do
-  case "$line" in
-    *'"initialize"'*)
-      printf '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":"2024-11-05","capabilities":{{"tools":{{}}}}}}}}\n'
-      ;;
-    *'"tools/call"'*)
-      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-      if [ ! -f "{marker}" ]; then
-        : > "{marker}"
-        exit 1
-      fi
-      case "$line" in
-        *'"fail_secret"'*)
-          printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"bad key %s"}}}}\n' "$id" "$UPSTREAM_SECRET"
-          ;;
-        *)
-          printf '{{"jsonrpc":"2.0","id":%s,"result":{{"%s":"ok"}}}}\n' "$id" "$UPSTREAM_SECRET"
-          ;;
-      esac
-      ;;
-  esac
-done
-"#,
-            marker = marker.display()
+            "while IFS= read -r line; do case \"$line\" in \
+             *'\"initialize\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}}}}}}\\n' ;; \
+             *'\"tools/call\"'*) id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p'); \
+               if [ ! -f \"{m}\" ]; then : > \"{m}\"; exit 1; fi; \
+               case \"$line\" in \
+                 *'\"fail_secret\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{{\"code\":-32000,\"message\":\"bad key %s\"}}}}\\n' \"$id\" \"$UPSTREAM_SECRET\" ;; \
+                 *) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"%s\":\"ok\"}}}}\\n' \"$id\" \"$UPSTREAM_SECRET\" ;; \
+               esac ;; \
+             esac; done",
+            m = marker.display()
         );
 
         with_machine_id_override("mcp-respawn-machine", || {
@@ -440,24 +481,15 @@ done
                 json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_call","arguments":{"target":"flaky/ping","arguments":{}}}}),
                 json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"backmux_call","arguments":{"target":"flaky/ping","arguments":{}}}}),
                 json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"backmux_call","arguments":{"target":"flaky/fail_secret","arguments":{}}}}),
-            ]
-            .iter()
-            .map(|v| format!("{v}\n"))
-            .collect::<String>();
-
+            ].iter().map(|v| format!("{v}\n")).collect::<String>();
             let mut out = Vec::new();
             server.run_streams(Cursor::new(input.as_bytes()), &mut out).unwrap();
-            let resps: Vec<Value> = String::from_utf8(out)
-                .unwrap()
-                .lines()
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect();
+            let resps: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
             assert_eq!(resps.len(), 3);
             assert!(resps[0].get("error").is_some());
             assert_eq!(resps[1]["result"]["[secret:api-tok]"], "ok");
             let err_msg = resps[2]["error"]["message"].as_str().unwrap();
-            assert!(err_msg.contains("[secret:api-tok]"), "got: {err_msg}");
-            assert!(!err_msg.contains("tok_crash_secret_777"));
+            assert!(err_msg.contains("[secret:api-tok]") && !err_msg.contains("tok_crash_secret_777"));
         });
 
         let _ = fs::remove_dir_all(&dir);

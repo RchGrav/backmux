@@ -432,8 +432,16 @@ static int peek_action_impl(const struct backmux_invocation *inv,
             if (json) write_peek_json(&t, &snap, image, mf);
             else backmux_snapshot_write_text(&snap, mf, text_ruler);
             fclose(mf);
-            struct backmux_secret_masker *m = backmux_secret_masker_open(user_store);
-            if (backmux_secret_mask_write(m, STDOUT_FILENO, buf, len) != 0) rc = 3;
+            bool mask_err = false;
+            struct backmux_secret_masker *m = backmux_secret_masker_open(user_store, &mask_err);
+            if (mask_err && t.r.recipe.secretc > 0) {
+                fprintf(stderr, "backmux: error: refusing to print unmasked screen for process with secrets\n");
+                rc = 1;
+            } else if (!json && !text_ruler) {
+                if (backmux_secret_mask_write_wrapped(m, STDOUT_FILENO, buf, len, snap.cols) != 0) rc = 3;
+            } else if (backmux_secret_mask_write(m, STDOUT_FILENO, buf, len) != 0) {
+                rc = 3;
+            }
             backmux_secret_masker_close(m);
             free(buf);
         } else {

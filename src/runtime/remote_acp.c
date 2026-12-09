@@ -190,12 +190,13 @@ static int run_rust_acp_broker(const struct backmux_store *store, const char *ho
         .command_argc = argc > 0 ? (size_t)argc : 0,
     };
     char err[256] = {0};
-    int rc = bm_acp_run_broker(&cfg, err, sizeof(err));
+    int exit_code = 0;
+    int rc = bm_acp_run_broker(&cfg, &exit_code, err, sizeof(err));
     if (rc != BM_OK) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "ACP broker failed");
-        return 1;
+        return exit_code ? exit_code : 1;
     }
-    return 0;
+    return exit_code;
 }
 
 int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {

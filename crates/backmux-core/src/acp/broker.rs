@@ -6,8 +6,10 @@
 //! and masks all secret values in forwarded agent output.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,11 +17,13 @@ use serde_json::Value;
 
 use crate::acp::client::AcpError;
 use crate::acp::harnesses::find_harness;
-use crate::acp::protocol::{backmux_mcp_server_config, inject_backmux_mcp_server};
+use crate::acp::protocol::{
+    backmux_mcp_server_config, inject_backmux_mcp_server, JsonRpcId, JsonRpcResponse,
+};
 use crate::acp::transport::build_ssh_env_command;
 use crate::vault::mask::{mask_json_value, MaskStream, SecretMasker};
 use crate::vault::Vault;
-use crate::{read_bounded_line, MAX_LINE_BYTES};
+use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
 /// Configuration for running the ACP stdio broker.
 #[derive(Debug, Clone)]
@@ -93,7 +97,7 @@ pub fn mask_agent_line(line: &str, masker: &SecretMasker) -> String {
 /// Runs the bidirectional JSON-RPC line proxy over arbitrary streams.
 pub fn run_proxy_streams<CR, CW, AR, AW>(
     client_in: CR,
-    mut client_out: CW,
+    client_out: CW,
     agent_in: AR,
     mut agent_out: AW,
     backmux_bin: String,
@@ -106,11 +110,29 @@ where
     AR: BufRead + Send + 'static,
     AW: Write + Send + 'static,
 {
+    let client_out = Arc::new(Mutex::new(client_out));
+    let client_out_c2a = Arc::clone(&client_out);
     let c2a = thread::spawn(move || -> Result<(), AcpError> {
         let mut reader = client_in;
-        while let Some(line) =
-            read_bounded_line(&mut reader, MAX_LINE_BYTES).map_err(|e| AcpError::Io(e.to_string()))?
-        {
+        loop {
+            let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
+                .map_err(|e| AcpError::Io(e.to_string()))?
+            {
+                BoundedLine::Eof => break,
+                BoundedLine::Oversized | BoundedLine::InvalidUtf8 => {
+                    let resp = JsonRpcResponse::err(
+                        JsonRpcId::Null,
+                        -32700,
+                        "parse error: oversized or invalid UTF-8 JSON-RPC line",
+                    );
+                    if let Ok(s) = serde_json::to_string(&resp) {
+                        let mut out = client_out_c2a.lock().unwrap_or_else(|e| e.into_inner());
+                        let _ = out.write_all(s.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush());
+                    }
+                    continue;
+                }
+                BoundedLine::Line(s) => s,
+            };
             let rewritten = rewrite_client_line(&line, &backmux_bin, session_id.as_deref());
             agent_out
                 .write_all(rewritten.as_bytes())
@@ -123,15 +145,20 @@ where
 
     let a2c = thread::spawn(move || -> Result<(), AcpError> {
         let mut reader = agent_in;
-        while let Some(line) =
-            read_bounded_line(&mut reader, MAX_LINE_BYTES).map_err(|e| AcpError::Io(e.to_string()))?
-        {
+        loop {
+            let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
+                .map_err(|e| AcpError::Io(e.to_string()))?
+            {
+                BoundedLine::Eof => break,
+                BoundedLine::Oversized | BoundedLine::InvalidUtf8 => continue,
+                BoundedLine::Line(s) => s,
+            };
             let trimmed = line.trim_end_matches(['\r', '\n']);
             let masked = mask_agent_line(trimmed, &masker);
-            client_out
-                .write_all(masked.as_bytes())
-                .and_then(|_| client_out.write_all(b"\n"))
-                .and_then(|_| client_out.flush())
+            let mut out = client_out.lock().unwrap_or_else(|e| e.into_inner());
+            out.write_all(masked.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
                 .map_err(|e| AcpError::Io(e.to_string()))?;
         }
         Ok(())
@@ -153,8 +180,9 @@ where
 }
 
 /// Resolves the command and environment from `config` and `vault`, spawns the
-/// target ACP agent (locally or via SSH), and proxies stdin/stdout/stderr.
-pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Result<(), AcpError> {
+/// target ACP agent (locally or via SSH), proxies stdin/stdout/stderr, and
+/// returns the child's exit status (or `128 + sig` when signaled).
+pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Result<i32, AcpError> {
     let (argv, env_pairs) = resolve_target(config, vault)?;
     let masker = match vault {
         Some(v) => Arc::new(
@@ -249,9 +277,9 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         masker,
     );
 
-    wait_or_kill_child(&mut child, Duration::from_secs(2));
+    let exit_code = wait_or_kill_child(&mut child, Duration::from_secs(2));
     let _ = stderr_thread.join();
-    res
+    res.map(|()| exit_code)
 }
 
 fn validate_remote_env(env_pairs: &[(String, String)]) -> Result<(), AcpError> {
@@ -292,16 +320,30 @@ fn write_remote_env_preamble<W: Write>(
         .map_err(|e| AcpError::Io(format!("failed to flush remote env over stdin: {e}")))
 }
 
-fn wait_or_kill_child(child: &mut Child, timeout: Duration) {
+fn exit_status_code(status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    if let Some(sig) = status.signal() {
+        return 128 + sig;
+    }
+    1
+}
+
+fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> i32 {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
+            Ok(Some(st)) => return exit_status_code(st),
+            Err(_) => return 1,
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
-                    let _ = child.wait();
-                    return;
+                    return match child.wait() {
+                        Ok(st) => exit_status_code(st),
+                        Err(_) => 128 + 9,
+                    };
                 }
                 thread::sleep(Duration::from_millis(20));
             }

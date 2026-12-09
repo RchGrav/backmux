@@ -105,4 +105,32 @@ case "$peek_out" in
   *super-secret-launch-val-999*) fail "backmux peek leaked raw secret!" ;;
 esac
 
-echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch, logs/peek masking)"
+# 12. backmux recall preserves recipe.secrets and injects the decrypted secret again.
+recall_file="$TMP/recalled.out"
+"$BM" run --name secret-recall-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$recall_file\"" >/dev/null
+[ "$(cat "$recall_file")" = "super-secret-launch-val-999" ] || fail "initial run did not receive secret"
+rm -f "$recall_file"
+"$BM" recall secret-recall-test >/dev/null || fail "recall secret-recall-test failed"
+"$BM" wait secret-recall-test --exit --timeout 5000 >/dev/null || true
+[ "$(cat "$recall_file")" = "super-secret-launch-val-999" ] || fail "recalled run did not receive secret"
+recall_rec="$(grep -rl 'secret-recall-test' "$XDG_STATE_HOME/backmux" 2>/dev/null | grep '\.json$' | head -n 1)"
+[ -f "$recall_rec" ] || fail "missing recalled process record"
+grep -q 'MY_API_KEY=demo' "$recall_rec" || fail "recalled record lost MY_API_KEY=demo"
+if grep -q 'super-secret-launch-val-999' "$recall_rec"; then
+  fail "recalled record leaked raw secret value!"
+fi
+
+# 13. Narrow-pane soft-wrapped secret in backmux peek is masked as [secret:demo].
+"$BM" detach --size 16 6 --name secret-wrap-test --secret MY_API_KEY=demo -- sh -c 'printf "%s\n" "$MY_API_KEY"; sleep 5' >/dev/null
+"$BM" wait secret-wrap-test --idle 200 --timeout 5000 >/dev/null || true
+wrap_out="$("$BM" peek secret-wrap-test)"
+"$BM" kill secret-wrap-test >/dev/null 2>&1 || true
+case "$wrap_out" in
+  *"[secret:demo]"*) ;;
+  *) fail "expected wrapped secret to mask as [secret:demo], got: $wrap_out" ;;
+esac
+case "$wrap_out" in
+  *super-secret-la*|*launch-val-999*) fail "narrow-pane peek leaked wrapped secret!" ;;
+esac
+
+echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall, logs/peek/wrap masking)"

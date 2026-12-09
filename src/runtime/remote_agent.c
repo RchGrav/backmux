@@ -79,24 +79,29 @@ int remote_agent_install(const char *home, const char *host, const char *harness
 
 static const char *default_login_script(const char *harness) {
     if (!strcasecmp(harness, "claude"))
-        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/claude/node_modules/.bin:$PATH\"; "
-               "if command -v claude >/dev/null 2>&1; then exec claude auth login; "
+        return "if [ -x \"$HOME/.local/bin/claude\" ]; then exec \"$HOME/.local/bin/claude\" auth login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/claude/node_modules/.bin/claude\" ]; then exec \"$HOME/.cache/backmux/agents/claude/node_modules/.bin/claude\" auth login; "
+               "elif command -v claude >/dev/null 2>&1; then exec claude auth login; "
                "else echo 'backmux: claude CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "codex"))
-        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/codex/node_modules/.bin:$PATH\"; "
-               "if command -v codex >/dev/null 2>&1; then exec codex login; "
+        return "if [ -x \"$HOME/.local/bin/codex\" ]; then exec \"$HOME/.local/bin/codex\" login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/codex/node_modules/.bin/codex\" ]; then exec \"$HOME/.cache/backmux/agents/codex/node_modules/.bin/codex\" login; "
+               "elif command -v codex >/dev/null 2>&1; then exec codex login; "
                "else echo 'backmux: codex CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "agy"))
-        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/agy:$PATH\"; "
-               "if command -v agy >/dev/null 2>&1; then exec agy login; "
+        return "if [ -x \"$HOME/.local/bin/agy\" ]; then exec \"$HOME/.local/bin/agy\" login; "
+               "elif command -v agy >/dev/null 2>&1; then exec agy login; "
                "else echo 'backmux: agy CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "opencode"))
-        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/opencode:$HOME/.opencode/bin:$PATH\"; "
-               "if command -v opencode >/dev/null 2>&1; then exec opencode auth login; "
+        return "if [ -x \"$HOME/.local/bin/opencode\" ]; then exec \"$HOME/.local/bin/opencode\" auth login; "
+               "elif [ -x \"$HOME/.opencode/bin/opencode\" ]; then exec \"$HOME/.opencode/bin/opencode\" auth login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/opencode/opencode\" ]; then exec \"$HOME/.cache/backmux/agents/opencode/opencode\" auth login; "
+               "elif command -v opencode >/dev/null 2>&1; then exec opencode auth login; "
                "else echo 'backmux: opencode CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "gemini"))
-        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/gemini/node_modules/.bin:$PATH\"; "
-               "if command -v gemini >/dev/null 2>&1; then exec gemini; "
+        return "if [ -x \"$HOME/.local/bin/gemini\" ]; then exec \"$HOME/.local/bin/gemini\"; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/gemini/node_modules/.bin/gemini\" ]; then exec \"$HOME/.cache/backmux/agents/gemini/node_modules/.bin/gemini\"; "
+               "elif command -v gemini >/dev/null 2>&1; then exec gemini; "
                "else echo 'backmux: gemini CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     return NULL;
 }
@@ -295,8 +300,15 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
     char lost_why[360] = "";
     for (;;) {
         if (log.exited) {
-            exit_rc = WIFEXITED(log.status) ? WEXITSTATUS(log.status)
-                      : WIFSIGNALED(log.status) ? 128 + WTERMSIG(log.status) : 1;
+            if (WIFEXITED(log.status)) {
+                exit_rc = WEXITSTATUS(log.status);
+            } else if (WIFSIGNALED(log.status)) {
+                exit_rc = 128 + WTERMSIG(log.status);
+            } else {
+                log.exited = false;
+                snprintf(lost_why, sizeof(lost_why), "remote login ended with unexpected wait status %d", log.status);
+                exit_rc = 255;
+            }
             break;
         }
         struct pollfd pfds[5] = {

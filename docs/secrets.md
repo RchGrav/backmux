@@ -2,8 +2,9 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [Remote machines](remote.md)
 
-Status: design, not built (2026-12-08). The owner chose this design. It is
-built with the ACP agents, which are the first to need it.
+Status: implemented (2026-12-09). Backmux includes the encrypted user vault,
+`backmux secret` CLI, `--secret ENV=NAME` launch injection, and output masking
+across `peek`, `logs`, and the ACP/MCP brokers.
 
 This page describes how Backmux keeps secrets, such as API keys and sign-in
 tokens, and gives them to the programs that use them.
@@ -38,6 +39,10 @@ tokens, and gives them to the programs that use them.
    shown in the process list.
 2. `backmux secret ls` lists the names. It never shows a value.
 3. `backmux secret rm NAME` deletes a secret.
+4. `backmux secret get NAME` writes the raw secret value to standard output.
+5. `backmux run|call|detach|server --secret ENV=NAME` resolves `NAME` from the
+   user vault right before child `exec` and injects `ENV=VALUE` into the child
+   environment only. Process records store only `ENV=NAME`, never the value.
 4. `backmux secret get NAME` writes the value, and nothing else, to
    standard output. It is for tools that ask a helper program for a key
    when they need one, such as Claude Code's `apiKeyHelper`, so that the
@@ -120,16 +125,32 @@ tokens, and gives them to the programs that use them.
 
 ## 7. Masking
 
-1. Backmux replaces every secret value with `[secret:NAME]` in everything
-   it shows or hands on: `peek`, `logs`, MCP tools, the Record Manager,
-   recordings, exports, chat, and error messages.
-2. Masking covers what passes through Backmux. It does not cover output
+1. Backmux replaces every active vault secret value (8 bytes or longer) with
+   `[secret:NAME]` in:
+   - `peek` text and JSON output (including soft-wrapped narrow-pane rows),
+   - `logs` output (streaming across consecutive log records),
+   - ACP broker agent stdout and stderr,
+   - MCP broker tool output, `tools/list`, and upstream error messages.
+   If a vault file exists on disk but cannot be opened or decrypted, Backmux
+   emits a warning on stderr and refuses (fails closed) to print unmasked
+   `peek` or `logs` output for any process whose recipe references secrets.
+2. Masking limits: matching is exact-byte only. Secrets shorter than 8 bytes
+   are not masked (to avoid garbling normal output). Base64-encoded,
+   URL-encoded, or ANSI-escape-split copies of a secret are not covered.
+3. Not yet masked in this phase: `logs --view` interactive viewer, recordings
+   and exports (`.thst`/`.th5`), chat/inbox/msg transcripts, and rendered
+   `peek --image` PNG files. These surfaces operate on archived or binary
+   streams outside the text-output path and are planned for a follow-up pass.
+4. Masking covers what passes through Backmux. It does not cover output
    that an agent reads directly from a command it runs with its own tool.
 
 ## 8. Not covered
 
 1. Protection from the person, or from a program that sets out to read a
-   secret (rule 1.3).
+   secret (rule 1.3). The vault key is derived from machine ID + UID +
+   username + salt; it keeps secrets out of output and agent context, and is
+   not encryption against someone holding both your vault file and
+   `/etc/machine-id`.
 2. Sharing a vault between machines. Each machine has its own; a secret is
    set again on each machine that keeps one.
 3. A system keychain, such as Windows Credential Manager, macOS Keychain,

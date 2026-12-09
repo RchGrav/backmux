@@ -226,10 +226,15 @@ impl Vault {
             ))
         })?;
 
-        let plaintext = Zeroizing::new(
-            serde_json::to_vec(&self.secrets)
-                .map_err(|e| VaultError::Internal(format!("failed to serialize vault: {e}")))?,
-        );
+        let est_cap: usize = self
+            .secrets
+            .iter()
+            .map(|(k, v)| k.len() + v.len() + 16)
+            .sum::<usize>()
+            + 32;
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(est_cap));
+        serde_json::to_writer(&mut *plaintext, &self.secrets)
+            .map_err(|e| VaultError::Internal(format!("failed to serialize vault: {e}")))?;
         let (nonce, ciphertext) = crypto::encrypt(&self.key, &self.salt, &plaintext)?;
 
         let tmp_path = temp_path_for(&self.path);

@@ -15,6 +15,47 @@ pub mod vault;
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
+/// Result of reading a bounded newline-delimited line with recovery.
+pub(crate) enum BoundedLine {
+    Line(String),
+    Oversized,
+    InvalidUtf8,
+    Eof,
+}
+
+/// Reads a single newline-delimited UTF-8 line up to `max_bytes` bytes.
+/// On an oversized line, discards remaining bytes through the next `\n` so
+/// callers can emit a JSON-RPC `-32700` parse error and keep serving.
+pub(crate) fn read_bounded_line_recovering<R: std::io::BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLine> {
+    use std::io::{BufRead, Read};
+    let mut buf = Vec::new();
+    let n = reader.take((max_bytes + 1) as u64).read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(BoundedLine::Eof);
+    }
+    if buf.len() > max_bytes {
+        // Discard remainder of the oversized line up to and including `\n`.
+        if !buf.ends_with(b"\n") {
+            let mut discard = Vec::new();
+            loop {
+                discard.clear();
+                let chunk = reader.take(65536).read_until(b'\n', &mut discard)?;
+                if chunk == 0 || discard.ends_with(b"\n") {
+                    break;
+                }
+            }
+        }
+        return Ok(BoundedLine::Oversized);
+    }
+    match String::from_utf8(buf) {
+        Ok(s) => Ok(BoundedLine::Line(s)),
+        Err(_) => Ok(BoundedLine::InvalidUtf8),
+    }
+}
+
 /// Reads a single newline-delimited UTF-8 line up to `max_bytes` bytes.
 /// Returns `Ok(None)` on clean EOF and `Err(InvalidData)` if the line exceeds
 /// `max_bytes` or is not valid UTF-8.
@@ -22,21 +63,18 @@ pub(crate) fn read_bounded_line<R: std::io::BufRead>(
     reader: &mut R,
     max_bytes: usize,
 ) -> std::io::Result<Option<String>> {
-    use std::io::{BufRead, Read};
-    let mut buf = Vec::new();
-    let n = reader.take((max_bytes + 1) as u64).read_until(b'\n', &mut buf)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    if buf.len() > max_bytes {
-        return Err(std::io::Error::new(
+    match read_bounded_line_recovering(reader, max_bytes)? {
+        BoundedLine::Line(s) => Ok(Some(s)),
+        BoundedLine::Eof => Ok(None),
+        BoundedLine::Oversized => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("JSON-RPC line exceeds maximum size of {max_bytes} bytes"),
-        ));
+        )),
+        BoundedLine::InvalidUtf8 => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid UTF-8 line",
+        )),
     }
-    let s = String::from_utf8(buf)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid UTF-8 line"))?;
-    Ok(Some(s))
 }
 
 #[cfg(test)]

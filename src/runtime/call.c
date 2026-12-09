@@ -138,6 +138,8 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         .working = old.recipe.explicit_working ? old.recipe.working : NULL,
         .envc = old.recipe.envc,
         .env = old.recipe.env,
+        .secretc = old.recipe.secretc,
+        .secrets = old.recipe.secrets,
         .restart_policy = restart_policy ? restart_policy : (old.recipe.has_restart_policy ? old.recipe.restart_policy : NULL),
         .restart_delay_seconds = restart_delay_seconds != BACKMUX_RESTART_BACKOFF
                                      ? restart_delay_seconds
