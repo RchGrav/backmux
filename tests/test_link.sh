@@ -43,7 +43,8 @@ link_cleanup() {
 
 link_attach_steps() {
   local out id held
-  link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat' >/dev/null || return 1
+  # Run farsh in /tmp so the Record Manager's "in <cwd>" detail line leaves room for "attached on <machine>".
+  (cd /tmp && link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat') >/dev/null || return 1
   id=$(link_there inspect --format '{{.Id}}' farsh) || return 1
   # a machine where backmux is not installed cannot be linked
   "$BACKMUX_TEST_BIN" remote add bare -- env PATH=/usr/bin:/bin HOME=/nonexistent sh -c >/dev/null || return 1
