@@ -82,6 +82,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("exit", "Leave the interface", "", false),
     cmd("quit", "Leave the interface (alias for /exit)", "", false),
     cmd("wizard", "Set up Backmux: agents, chat name, remote", "", false),
+    cmd("agent", "Start an agent, or attach to a running one", "[harness | id]", false),
     // Watch and inspect
     cmd("list", "List processes", "[all] [name]", false),
     cmd("ps", "List managed processes", "[options]", false),
