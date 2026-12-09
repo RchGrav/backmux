@@ -5,11 +5,10 @@
 use std::io;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::backend::CrosstermBackend;
-use ratatui::Terminal;
 
 use super::permission::PermKey;
 use super::screen::entries_to_lines;
+use super::viewport::InlineTerminal;
 use super::wizard_flow::handle_setup_key;
 use super::{insert_lines, print_session, submit_input, sync_popups, UiContext};
 
@@ -17,7 +16,7 @@ use super::{insert_lines, print_session, submit_input, sync_popups, UiContext};
 pub(super) fn handle_key_event(
     key: KeyEvent,
     ctx: &mut UiContext<'_>,
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut InlineTerminal,
 ) -> io::Result<bool> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);

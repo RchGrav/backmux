@@ -9,8 +9,6 @@ use std::sync::Arc;
 use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::backend::CrosstermBackend;
-use ratatui::Terminal;
 
 use super::commands::TranscriptEntry;
 use super::exec::split_command_args;
@@ -19,6 +17,7 @@ use super::setup::{
     default_chat_name, detect_harnesses, is_agent_command, save_setting, setting_in, settings_path,
     unset_setting, UiSettings, AGENT_FEATURES_KEY, CHAT_NAME_KEY, DEFAULT_AGENT_KEY, WIZARD_KEY,
 };
+use super::viewport::InlineTerminal;
 use super::wizard::{Outcome, StartWith, Wizard, WizardAgent, WizardKey};
 use super::{insert_lines, run_in_terminal, UiContext};
 use crate::acp::registry::{detect_registry_agents, load_registry_env_cancellable, Platform};
@@ -126,7 +125,7 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-type Term = Terminal<CrosstermBackend<io::Stdout>>;
+type Term = InlineTerminal;
 
 /// Handles `key` while the offer or the wizard is open. Returns `None` when
 /// neither is open or the key goes to the interface (Ctrl keys during the
