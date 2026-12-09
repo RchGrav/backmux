@@ -9,8 +9,9 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use super::permission::PermKey;
+use super::screen::entries_to_lines;
 use super::wizard_flow::handle_setup_key;
-use super::{print_session, submit_input, sync_popups, UiContext};
+use super::{insert_lines, print_session, submit_input, sync_popups, UiContext};
 
 /// Processes a single key event. Returns `Ok(true)` when the interface should exit.
 pub(super) fn handle_key_event(
@@ -54,6 +55,20 @@ pub(super) fn handle_key_event(
 
     // The first-run offer and the wizard take the keys while they are open.
     if handle_setup_key(key, ctx, terminal)?.is_some() {
+        return Ok(false);
+    }
+
+    // The unverified-install confirmation prompt takes every key while open.
+    if ctx.agent.install_prompt().is_some() {
+        let entries = ctx.agent.install_prompt_key(key.code);
+        insert_lines(terminal, entries_to_lines(&entries))?;
+        return Ok(false);
+    }
+
+    // The /agent registry selector takes every key while open.
+    if ctx.agent.picker().is_some() {
+        let entries = ctx.agent.picker_key(key.code);
+        insert_lines(terminal, entries_to_lines(&entries))?;
         return Ok(false);
     }
 

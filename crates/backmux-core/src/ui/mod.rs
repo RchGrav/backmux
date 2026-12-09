@@ -3,6 +3,8 @@
 pub mod agent_cmd;
 pub mod agent_conn;
 pub mod agent_pane;
+pub mod agent_picker;
+mod agent_tasks;
 pub mod commands;
 pub mod complete;
 pub mod diff;
@@ -155,11 +157,20 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         cwd: cfg.cwd,
     };
     insert_lines(&mut terminal, welcome_lines(&welcome))?;
+    if !settings.agents_off && !setup.offer {
+        if let Some(default_id) = settings.default_agent.as_deref() {
+            let entries = agent.auto_start_default(default_id);
+            insert_lines(&mut terminal, entries_to_lines(&entries))?;
+        }
+    }
 
     // Draw only after a change: a pane that redraws on every tick is never
     // idle to `backmux wait --idle`.
     let mut dirty = true;
     loop {
+        if setup.pump() {
+            dirty = true;
+        }
         if let Some(printed) = agent.pump() {
             print_session(&mut terminal, &printed)?;
             dirty = true;
@@ -222,6 +233,10 @@ fn active_popup<'a>(
         InlinePopup::Wizard(wizard)
     } else if setup.offer {
         InlinePopup::Offer
+    } else if let Some(prompt) = agent.install_prompt() {
+        InlinePopup::InstallPrompt(prompt)
+    } else if let Some(picker) = agent.picker() {
+        InlinePopup::AgentPicker(picker)
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
     } else if complete.is_open() {

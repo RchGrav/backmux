@@ -34,12 +34,10 @@ fn row(label: &str, value: impl Into<String>) -> Line<'static> {
 /// Width of a harness-name list after its label, so a row fits 80 columns.
 const NAMES_WIDTH: usize = 58;
 
-/// Adds `label` and the harness names, comma-separated and wrapped under the
-/// first row; `none` when there are none.
-fn name_rows(lines: &mut Vec<Line<'static>>, label: &str, hs: &[&Harness]) {
+fn name_list_rows(lines: &mut Vec<Line<'static>>, label: &str, names: &[&str]) {
     let mut rows: Vec<String> = Vec::new();
-    for (i, h) in hs.iter().enumerate() {
-        let item = if i + 1 < hs.len() { format!("{}, ", h.name) } else { h.name.to_string() };
+    for (i, name) in names.iter().enumerate() {
+        let item = if i + 1 < names.len() { format!("{name}, ") } else { (*name).to_string() };
         match rows.last_mut() {
             Some(r) if r.len() + item.trim_end().len() <= NAMES_WIDTH => r.push_str(&item),
             _ => rows.push(item),
@@ -51,6 +49,13 @@ fn name_rows(lines: &mut Vec<Line<'static>>, label: &str, hs: &[&Harness]) {
     for (i, r) in rows.into_iter().enumerate() {
         lines.push(row(if i == 0 { label } else { "" }, r.trim_end().to_string()));
     }
+}
+
+/// Adds `label` and the harness names, comma-separated and wrapped under the
+/// first row; `none` when there are none.
+fn name_rows(lines: &mut Vec<Line<'static>>, label: &str, hs: &[&Harness]) {
+    let names: Vec<&str> = hs.iter().map(|h| h.name).collect();
+    name_list_rows(lines, label, &names);
 }
 
 /// The wizard's lines for its current step, and the row and column of the
@@ -80,6 +85,15 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
             let (found, missing): (Vec<_>, Vec<_>) =
                 w.harnesses().iter().partition(|h| h.found.is_some());
             name_rows(&mut lines, "Installed", &found);
+            let avail: Vec<&str> = w
+                .registry_agents()
+                .iter()
+                .filter(|a| !a.installed)
+                .map(|a| a.id.as_str())
+                .collect();
+            if !avail.is_empty() {
+                name_list_rows(&mut lines, "Available", &avail);
+            }
             name_rows(&mut lines, "Not found", &missing);
             if found.iter().any(|h| matches!(h.found, Some(Found::Cache(_)))) {
                 lines.push(note("  Some are installed by Backmux in ~/.cache/backmux/agents."));
@@ -89,6 +103,10 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
         Step::Usage => {
             lines.push(plain("How will you use Backmux?"));
             lines.push(note("  No agents: the interface hides agent commands. /wizard changes it."));
+        }
+        Step::DefaultAgent => {
+            lines.push(plain("Default agent: started or attached when backmux interface opens."));
+            lines.push(note("  /agent default <id> changes this at any time."));
         }
         Step::ChatName => {
             lines.push(plain("Your chat name: the sender name of your messages."));
@@ -110,6 +128,12 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
         Step::Summary => {
             let a = w.answers();
             lines.push(row("Agent features", if a.agents { "on" } else { "off (no agents)" }));
+            if a.agents {
+                lines.push(row(
+                    "Default agent",
+                    a.default_agent.as_deref().unwrap_or("none (start idle)").to_string(),
+                ));
+            }
             lines.push(row("Chat name", a.chat_name.clone()));
             lines.push(row(
                 "Remote machine",
@@ -130,7 +154,14 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
         }
     }
 
-    for (idx, choice) in w.choices().iter().enumerate() {
+    let choices = w.choice_labels();
+    let max_choices = 7usize;
+    let start = if choices.len() > max_choices && w.selected() >= max_choices {
+        (w.selected() + 1 - max_choices).min(choices.len() - max_choices)
+    } else {
+        0
+    };
+    for (idx, choice) in choices.iter().enumerate().skip(start).take(max_choices) {
         lines.push(if idx == w.selected() {
             Line::from(Span::styled(
                 format!("▸ {choice}"),
@@ -150,7 +181,7 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
     lines.push(note(match w.step() {
         Step::Summary => "Enter save · Esc back".to_string(),
         _ if w.is_text_step() => "Enter next · Esc back".to_string(),
-        _ if w.choices().len() == 1 => format!("Enter continue · Esc {leave}"),
+        _ if choices.len() == 1 => format!("Enter continue · Esc {leave}"),
         _ => format!("Up/Down select · Enter choose · Esc {leave}"),
     }));
     (lines, cursor)
@@ -260,5 +291,34 @@ mod tests {
         assert!(t.contains("Set up Backmux · 5/5"));
         assert!(t.contains("▸ The shell (panes)"));
         assert!(t.contains("  The interface"));
+    }
+
+    #[test]
+    fn default_agent_step_selects_and_summarizes() {
+        use crate::ui::wizard::WizardAgent;
+        let mut w = Wizard::new(Vec::new(), "al".into()).with_registry_agents(vec![
+            WizardAgent { id: "avail-one".into(), installed: false },
+            WizardAgent { id: "inst-one".into(), installed: true },
+        ]);
+        w.handle_key(WizardKey::Enter);
+        w.handle_key(WizardKey::Enter);
+        assert_eq!(w.step(), Step::DefaultAgent);
+        let t = text(&wizard_lines(&w).0);
+        assert!(t.contains("None (start idle)"));
+        assert!(t.contains("inst-one (installed)"));
+        assert!(t.contains("avail-one (available)"));
+        for k in [
+            WizardKey::Down,
+            WizardKey::Enter,
+            WizardKey::Enter,
+            WizardKey::Enter,
+            WizardKey::Enter,
+        ] {
+            w.handle_key(k);
+        }
+        assert_eq!(w.step(), Step::Summary);
+        assert_eq!(w.answers().default_agent.as_deref(), Some("inst-one"));
+        let sum = text(&wizard_lines(&w).0);
+        assert!(sum.contains("Default agent    inst-one"));
     }
 }

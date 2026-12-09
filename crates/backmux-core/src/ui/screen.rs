@@ -7,6 +7,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use ratatui::Frame;
 
+use super::agent_picker::{
+    render_agent_picker, render_install_prompt, AgentPicker, InstallPrompt,
+};
 use super::commands::TranscriptEntry;
 use super::complete::{render_file_complete, FileComplete};
 use super::diff_files::SessionDiffs;
@@ -26,6 +29,8 @@ pub enum InlinePopup<'a> {
     /// The one-line first-run offer.
     Offer,
     Wizard(&'a Wizard),
+    AgentPicker(&'a AgentPicker),
+    InstallPrompt(&'a InstallPrompt),
     /// Rows that each fit the width: the agent's text still arriving, or
     /// the reasoning panel.
     Lines(Vec<Line<'static>>),
@@ -41,6 +46,8 @@ impl InlinePopup<'_> {
             InlinePopup::FileComplete(comp) => comp.desired_height(max_rows),
             InlinePopup::Offer => max_rows.min(1),
             InlinePopup::Wizard(w) => wizard_height(w, max_rows),
+            InlinePopup::AgentPicker(p) => p.desired_height(max_rows),
+            InlinePopup::InstallPrompt(p) => p.desired_height(max_rows),
             InlinePopup::Lines(lines) => (lines.len() as u16).min(max_rows),
             InlinePopup::Diff(_, _, rows) => (*rows).min(max_rows as usize) as u16,
         }
@@ -215,6 +222,8 @@ pub fn render_inline_chrome(
             InlinePopup::FileComplete(comp) => render_file_complete(frame, chunks[0], comp),
             InlinePopup::Offer => render_offer(frame, chunks[0]),
             InlinePopup::Wizard(w) => popup_cursor = render_wizard(frame, chunks[0], w),
+            InlinePopup::AgentPicker(p) => render_agent_picker(frame, chunks[0], p),
+            InlinePopup::InstallPrompt(p) => render_install_prompt(frame, chunks[0], p),
             InlinePopup::Diff(panel, diffs, _) => render_diff_panel(frame, chunks[0], panel, diffs),
             InlinePopup::Lines(lines) => {
                 let skip = lines.len().saturating_sub(chunks[0].height as usize);

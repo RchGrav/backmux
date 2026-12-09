@@ -7,26 +7,29 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use crossterm::event::KeyCode;
+use ratatui::text::Line;
 
-use super::agent_cmd::{first_installed_harness, inspect_broker, plan, running_brokers, start_broker, AgentPlan};
+use super::agent_cmd::{
+    handle_default_cmd, inspect_broker, plan, running_brokers, start_broker, AgentPlan,
+};
 use super::agent_conn::{ConnEvent, Connection};
+use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
+use super::agent_tasks::{LoadedRegistry, PendingTask, TaskFinished};
 use super::commands::TranscriptEntry;
 use super::diff_files::SessionDiffs;
 use super::menu::CommandMenu;
 use super::permission::PermKey;
 use super::session::{Effect, Session, SessionTarget};
-use super::session_stream::Live;
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
-use super::tool_view::turn_lines;
+use super::tool_view::{agent_panel_lines, fold};
+use crate::acp::install::InstallOutcome;
+use crate::acp::registry::AgentAvailability;
 use crate::acp::sock::broker_socket_path;
 
 /// How long the interface tries to reach a broker's socket.
 const CONNECT_WAIT: Duration = Duration::from_secs(15);
-/// Most rows the Ctrl-O panel takes.
-const PANEL_ROWS: usize = 12;
 
 /// The name this pane gives the broker: "<chat name>'s interface", or
 /// "interface" when the `chat-name` setting is unset.
@@ -42,51 +45,252 @@ pub struct AgentPane {
     store: Option<PathBuf>,
     cwd: PathBuf,
     attached: Option<(Session, Connection)>,
+    pending: Option<PendingTask>,
+    picker: Option<AgentPicker>,
+    install_prompt: Option<InstallPrompt>,
     reasoning_open: bool,
 }
 
 impl AgentPane {
     pub fn new(store: Option<PathBuf>, cwd: &Path) -> Self {
-        Self { store, cwd: cwd.to_path_buf(), attached: None, reasoning_open: false }
+        Self {
+            store,
+            cwd: cwd.to_path_buf(),
+            attached: None,
+            pending: None,
+            picker: None,
+            install_prompt: None,
+            reasoning_open: false,
+        }
     }
 
     pub fn is_attached(&self) -> bool {
         self.attached.is_some()
     }
 
-    /// `/agent ARGS`: starts a broker or finds one, then attaches to it.
-    /// Returns the notices to print.
+    pub fn picker(&self) -> Option<&AgentPicker> {
+        self.picker.as_ref()
+    }
+
+    pub fn install_prompt(&self) -> Option<&InstallPrompt> {
+        self.install_prompt.as_ref()
+    }
+
+    /// Starts or attaches to `default_agent` in the background on interface open.
+    /// Pressing Esc cancels startup and leaves the interface idle.
+    pub fn auto_start_default(&mut self, default_agent: &str) -> Vec<TranscriptEntry> {
+        let Some(store) = self.store.clone() else {
+            return Vec::new();
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        self.pending = Some(PendingTask::spawn_start(
+            store,
+            home,
+            self.cwd.clone(),
+            default_agent.to_string(),
+            cname,
+        ));
+        vec![TranscriptEntry::Notice(format!(
+            "Starting default agent {default_agent}… (Esc to cancel)"
+        ))]
+    }
+
+    /// `/agent ARGS`: handles immediate commands or loads the registry on a
+    /// background thread so the UI never freezes.
     pub fn command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let settings = UiSettings::load(&home);
+        if args.first().map(String::as_str) == Some("default") && !args.iter().any(|a| a == "--") {
+            let value = match args.len() {
+                1 => None,
+                2 => Some(args[1].as_str()),
+                _ => return vec![TranscriptEntry::Notice(super::agent_cmd::AGENT_USAGE.into())],
+            };
+            return handle_default_cmd(value, &settings);
+        }
+        if args.iter().any(|a| a == "--") {
+            return match plan(args, &[], &[]) {
+                Ok(AgentPlan::Start { harness, command }) => self.launch_broker(&harness, &command),
+                Err(msg) => vec![TranscriptEntry::Notice(msg)],
+                _ => Vec::new(),
+            };
+        }
+        if args.is_empty() {
+            let running = self.store.as_deref().map(running_brokers).unwrap_or_default();
+            if let [one] = running.as_slice() {
+                return self.attach_broker(one);
+            }
+        }
+        self.pending = Some(PendingTask::spawn_registry(
+            home,
+            args.to_vec(),
+            settings.default_agent,
+        ));
+        vec![TranscriptEntry::Notice(
+            "Loading ACP agent registry… (Esc to cancel)".into(),
+        )]
+    }
+
+    fn complete_registry_command(&mut self, args: &[String], loaded: LoadedRegistry) -> Vec<TranscriptEntry> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let reg_ids: Vec<String> = loaded.entries.iter().map(|e| e.agent.id.clone()).collect();
+        let running = if args.is_empty() {
+            self.store.as_deref().map(running_brokers).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        match plan(args, &running, &reg_ids) {
+            Err(msg) => vec![TranscriptEntry::Notice(msg)],
+            Ok(AgentPlan::Default { value }) => {
+                handle_default_cmd(value.as_deref(), &UiSettings::load(&home))
+            }
+            Ok(AgentPlan::Picker) => {
+                self.picker = Some(AgentPicker::new(
+                    loaded.entries,
+                    loaded.default_agent,
+                    loaded.allow_local_archive,
+                ));
+                Vec::new()
+            }
+            Ok(AgentPlan::Start { harness, command }) => {
+                if command.is_empty() {
+                    if let Some(entry) = loaded
+                        .entries
+                        .into_iter()
+                        .find(|e| e.agent.id.eq_ignore_ascii_case(&harness))
+                    {
+                        match entry.availability {
+                            AgentAvailability::Available(method) => {
+                                let act = prepare_install_action(
+                                    &entry.agent,
+                                    &method,
+                                    &home,
+                                    loaded.allow_local_archive,
+                                );
+                                return self.finish_picker_action(act);
+                            }
+                            AgentAvailability::Unsupported(why) => {
+                                return vec![TranscriptEntry::Notice(format!(
+                                    "{harness} cannot be installed here: {why}."
+                                ))];
+                            }
+                            AgentAvailability::Installed {
+                                registry_changed, ..
+                            } => {
+                                let mut out = if registry_changed {
+                                    vec![TranscriptEntry::Notice(
+                                        "registry changed; /agent to review".into(),
+                                    )]
+                                } else {
+                                    Vec::new()
+                                };
+                                out.extend(self.launch_broker(&harness, &command));
+                                return out;
+                            }
+                        }
+                    }
+                }
+                self.launch_broker(&harness, &command)
+            }
+            Ok(AgentPlan::Attach { target }) => self.attach_broker(&target),
+        }
+    }
+
+    /// Handles a key while the `/agent` registry selector is open.
+    pub fn picker_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
+        let Some(picker) = self.picker.as_mut() else {
+            return Vec::new();
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let act = picker.handle_key(code, &home);
+        if !matches!(act, PickerAction::Stay) {
+            self.picker = None;
+        }
+        self.finish_picker_action(act)
+    }
+
+    /// Handles a key while the first-install confirmation prompt is open.
+    pub fn install_prompt_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
+        let Some(prompt) = self.install_prompt.as_ref() else {
+            return Vec::new();
+        };
+        let act = prompt.handle_key(code);
+        if !matches!(act, PickerAction::Stay) {
+            self.install_prompt = None;
+        }
+        self.finish_picker_action(act)
+    }
+
+    fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
+        match act {
+            PickerAction::Stay | PickerAction::Close => Vec::new(),
+            PickerAction::Notice(msg) => vec![TranscriptEntry::Notice(msg)],
+            PickerAction::Prompt(prompt) => {
+                self.install_prompt = Some(*prompt);
+                Vec::new()
+            }
+            PickerAction::InstallBackground(prompt) => {
+                let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                let agent_id = prompt.agent.id.clone();
+                self.pending = Some(PendingTask::spawn_install(home, *prompt));
+                vec![TranscriptEntry::Notice(format!(
+                    "Installing {agent_id}… (Esc to cancel)"
+                ))]
+            }
+            PickerAction::Start { harness, notice } => {
+                let mut out: Vec<TranscriptEntry> =
+                    notice.into_iter().map(TranscriptEntry::Notice).collect();
+                out.extend(self.launch_broker(&harness, &[]));
+                out
+            }
+        }
+    }
+
+    fn launch_broker(&mut self, harness: &str, command: &[String]) -> Vec<TranscriptEntry> {
         let Some(store) = self.store.clone() else {
             return vec![TranscriptEntry::Notice("The Backmux store cannot be found, so no agent can start.".into())];
         };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let running = if args.is_empty() { running_brokers(&store) } else { Vec::new() };
-        let installed = if args.is_empty() && running.is_empty() { first_installed_harness(&home) } else { None };
-        let client_name = client_name(UiSettings::load(&home).chat_name.as_deref());
-        let result = match plan(args, &running, installed) {
-            Err(msg) => Err(msg),
-            Ok(AgentPlan::Start { harness, command }) => start_broker(&harness, &command, &self.cwd).map(|id| {
-                let (machine, cwd) = (None, self.cwd_text());
-                (SessionTarget { broker_id: id, harness, machine, cwd, want_control: true, client_name }, true)
-            }),
-            Ok(AgentPlan::Attach { target }) => inspect_broker(&target, &self.cwd).map(|rec| {
-                let target = SessionTarget {
-                    broker_id: rec.id,
-                    harness: rec.harness,
-                    machine: rec.host,
-                    cwd: self.cwd_text(),
-                    want_control: false,
-                    client_name,
-                };
-                (target, false)
-            }),
-        };
-        let (target, started) = match result {
-            Ok(t) => t,
+        let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let id = match start_broker(harness, command, &self.cwd) {
+            Ok(id) => id,
             Err(msg) => return vec![TranscriptEntry::Notice(msg)],
         };
-        let sock = match broker_socket_path(&store, &target.broker_id) {
+        let target = SessionTarget {
+            broker_id: id,
+            harness: harness.to_string(),
+            machine: None,
+            cwd: self.cwd_text(),
+            want_control: true,
+            client_name: cname,
+        };
+        self.connect_target(&store, target, true)
+    }
+
+    fn attach_broker(&mut self, target_name: &str) -> Vec<TranscriptEntry> {
+        let Some(store) = self.store.clone() else {
+            return vec![TranscriptEntry::Notice("The Backmux store cannot be found, so no agent can start.".into())];
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let rec = match inspect_broker(target_name, &self.cwd) {
+            Ok(r) => r,
+            Err(msg) => return vec![TranscriptEntry::Notice(msg)],
+        };
+        let target = SessionTarget {
+            broker_id: rec.id,
+            harness: rec.harness,
+            machine: rec.host,
+            cwd: self.cwd_text(),
+            want_control: false,
+            client_name: cname,
+        };
+        self.connect_target(&store, target, false)
+    }
+
+    fn connect_target(&mut self, store: &Path, target: SessionTarget, started: bool) -> Vec<TranscriptEntry> {
+        let sock = match broker_socket_path(store, &target.broker_id) {
             Ok(p) => p,
             Err(e) => return vec![TranscriptEntry::Notice(e.to_string())],
         };
@@ -104,9 +308,48 @@ impl AgentPane {
         self.cwd.to_string_lossy().into_owned()
     }
 
-    /// Handles what arrived on the connection. Returns the entries to
-    /// print, or `None` when nothing arrived.
+    /// Handles pending background tasks and what arrived on the connection.
     pub fn pump(&mut self) -> Option<Vec<TranscriptEntry>> {
+        if let Some(task) = self.pending.take() {
+            match task.poll() {
+                TaskFinished::Pending(t) => self.pending = Some(t),
+                TaskFinished::Disconnected(msg) => return Some(vec![TranscriptEntry::Notice(msg.into())]),
+                TaskFinished::Start(Ok((target, started, registry_changed))) => {
+                    let mut entries = if registry_changed {
+                        vec![TranscriptEntry::Notice(
+                            "registry changed; /agent to review".into(),
+                        )]
+                    } else {
+                        Vec::new()
+                    };
+                    if let Some(store) = self.store.clone() {
+                        entries.extend(self.connect_target(&store, target, started));
+                    }
+                    return Some(entries);
+                }
+                TaskFinished::Start(Err(msg)) => return Some(vec![TranscriptEntry::Notice(msg)]),
+                TaskFinished::RegistryCommand { args, loaded } => {
+                    return Some(self.complete_registry_command(&args, loaded));
+                }
+                TaskFinished::Install { agent_id, result } => {
+                    let out = match result {
+                        Ok(InstallOutcome::Installed { install_dir, .. }) => {
+                            let mut v = vec![TranscriptEntry::Notice(format!(
+                                "Installed {agent_id} into {}.",
+                                install_dir.display()
+                            ))];
+                            v.extend(self.launch_broker(&agent_id, &[]));
+                            v
+                        }
+                        Ok(InstallOutcome::NeedsConfirm(_)) => {
+                            vec![TranscriptEntry::Notice("Installation requires confirmation.".into())]
+                        }
+                        Err(e) => vec![TranscriptEntry::Notice(format!("Install failed: {e}"))],
+                    };
+                    return Some(out);
+                }
+            }
+        }
         let (session, conn) = self.attached.as_mut()?;
         let events = conn.poll();
         if events.is_empty() {
@@ -168,9 +411,16 @@ impl AgentPane {
         self.with_session(Session::cycle_mode)
     }
 
-    /// Esc: interrupts this pane's running turn. `None` when no turn of this
-    /// pane runs, so Esc keeps its other meanings.
+    /// Esc: cancels pending background startup/registry/install or interrupts a running turn.
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
+        if let Some(task) = self.pending.take() {
+            return Some(vec![TranscriptEntry::Notice(task.cancel_and_notice().into())]);
+        }
+        if self.attached.as_ref().is_some_and(|(s, _)| s.state() == SessionState::Connecting) {
+            self.attached = None;
+            self.reasoning_open = false;
+            return Some(vec![TranscriptEntry::Notice("Agent startup cancelled.".into())]);
+        }
         let running = self.attached.as_ref().is_some_and(|(s, _)| s.is_running() && s.controlling());
         running.then(|| self.with_session(Session::cancel))
     }
@@ -212,6 +462,10 @@ impl AgentPane {
     /// Copies the session's state into the status line and its commands into
     /// the menu.
     pub fn sync(&mut self, status: &mut StatusState, menu: &mut CommandMenu) {
+        if self.pending.is_some() {
+            status.session = SessionState::Connecting;
+            return;
+        }
         match self.attached.as_mut() {
             Some((session, _)) => {
                 status.session = session.state();
@@ -233,91 +487,9 @@ impl AgentPane {
     /// the running tool calls, the text still arriving, and the permission
     /// box. Each row fits `width`.
     pub fn panel_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let Some((session, _)) = &self.attached else {
-            return Vec::new();
-        };
-        let dim = Style::default().fg(Color::DarkGray);
-        let cols = usize::from(width.max(10));
-        if let Some((heading, text)) = fold(session).filter(|_| self.reasoning_open) {
-            let mut rows = vec![Line::from(Span::styled(
-                format!("{heading} · Ctrl-O or Esc to close"),
-                dim.add_modifier(Modifier::BOLD),
-            ))];
-            let body = wrap(&text, cols);
-            let skip = body.len().saturating_sub(PANEL_ROWS - 1);
-            rows.extend(body.into_iter().skip(skip).map(|r| Line::from(Span::styled(r, dim))));
-            return rows;
+        match &self.attached {
+            Some((session, _)) => agent_panel_lines(session, self.reasoning_open, width),
+            None => Vec::new(),
         }
-        let mut rows = turn_lines(session.turn(), cols);
-        match session.live() {
-            Some(Live::Agent(text)) => rows.extend(wrap(&text, cols).into_iter().map(Line::from)),
-            Some(Live::Thought(folded)) => {
-                let row: String = folded.chars().take(cols).collect();
-                rows.push(Line::from(Span::styled(row, dim)));
-            }
-            None => {}
-        }
-        if let Some(b) = session.turn().permission_box() {
-            rows.extend(b.lines(width));
-        }
-        rows
-    }
-}
-
-/// What Ctrl-O opens: the newest of the latest tool output and the latest
-/// reasoning, as a heading and the text.
-fn fold(session: &Session) -> Option<(String, String)> {
-    if let Some((title, text)) = session.turn().newest_output() {
-        return Some((format!("Output of {title}"), text.clone()));
-    }
-    let thought = session.last_thought();
-    (!thought.is_empty()).then(|| ("Reasoning".to_string(), thought.to_string()))
-}
-
-/// Wraps `text` at spaces into rows of at most `width` characters; a word
-/// longer than a row is cut.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    for para in text.split('\n') {
-        let mut row = String::new();
-        for word in para.split(' ') {
-            let mut word = word.to_string();
-            loop {
-                let len = row.chars().count();
-                let wlen = word.chars().count();
-                let need = if len == 0 { wlen } else { len + 1 + wlen };
-                if need <= width {
-                    if len > 0 {
-                        row.push(' ');
-                    }
-                    row.push_str(&word);
-                    break;
-                }
-                if len > 0 {
-                    rows.push(std::mem::take(&mut row));
-                    continue;
-                }
-                let head: String = word.chars().take(width).collect();
-                word = word.chars().skip(width).collect();
-                rows.push(head);
-                if word.is_empty() {
-                    break;
-                }
-            }
-        }
-        rows.push(row);
-    }
-    rows
-}
-
-#[cfg(test)]
-mod tests {
-    use super::wrap;
-
-    #[test]
-    fn wraps_at_spaces_and_cuts_long_words() {
-        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
-        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("a\nb", 10), ["a", "b"]);
     }
 }

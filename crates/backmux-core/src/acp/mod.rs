@@ -1,12 +1,17 @@
 //! Agent Client Protocol (ACP) client, harness registry, and stdio broker.
 
+pub mod archive_safe;
 pub mod broker;
 pub mod client;
 pub mod deploy;
 pub mod error;
 pub mod event_log;
 pub mod harnesses;
+pub mod install;
 pub mod protocol;
+pub mod registry;
+pub mod registry_detect;
+pub mod registry_net;
 pub mod server;
 pub mod server_client;
 pub mod server_handshake;
@@ -19,6 +24,12 @@ mod server_turns;
 pub mod sock;
 pub mod transport;
 
+#[cfg(test)]
+mod archive_safe_tests;
+#[cfg(test)]
+mod registry_security_tests;
+#[cfg(test)]
+mod registry_tests;
 #[cfg(test)]
 mod server_edge_tests;
 #[cfg(test)]
