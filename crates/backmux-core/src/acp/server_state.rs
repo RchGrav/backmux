@@ -4,15 +4,16 @@
 //! per-client request ID remapping in both directions, pending `a2c` request
 //! preservation across disconnects/handovers, bounded per-client queues,
 //! replay queued for each client's writer thread, and clean agent-exit
-//! draining. The client handshake handlers are in `server_join.rs`.
+//! draining. The client handshake handlers are in `server_join.rs`; prompts,
+//! turn state, and client names are in `server_turns.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
 use serde_json::{json, Value};
 
 use crate::acp::client::AcpError;
-use crate::acp::event_log::{EventDir, EventLog};
+use crate::acp::event_log::{EventDir, EventLog, EventRecord};
 use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
 use crate::acp::server_client::{
     flush_and_join_all, ClientHandle, ClientRole, ClientWriter, PushError, CLIENT_WRITE_TIMEOUT,
@@ -38,6 +39,10 @@ pub struct BrokerState {
     pub(crate) next_broker_req_id: i64,
     pub(crate) in_flight_c2a: HashMap<i64, (ClientId, JsonRpcId)>,
     pub(crate) pending_a2c: PendingA2cQueue,
+    /// Agent request IDs of forwarded prompts that have no response yet.
+    pub(crate) running_prompts: HashSet<i64>,
+    /// The `turn_started` record of the running turn.
+    pub(crate) turn_record: Option<EventRecord>,
 }
 
 impl BrokerState {
@@ -65,13 +70,15 @@ impl BrokerState {
             next_broker_req_id: 1,
             in_flight_c2a: HashMap::new(),
             pending_a2c: PendingA2cQueue::default(),
+            running_prompts: HashSet::new(),
+            turn_record: None,
         }
     }
 
     /// Adds a connection. It takes a role only when it sends its first
     /// message (`register_client`), so a liveness probe changes nothing.
     pub fn handle_client_connected(&mut self, client_id: ClientId, writer: ClientWriter) {
-        let handle = ClientHandle { writer, role: ClientRole::Observer, joined: false, registered: false };
+        let handle = ClientHandle { writer, role: ClientRole::Observer, joined: false, registered: false, name: None };
         self.clients.insert(client_id, handle);
     }
 
@@ -99,6 +106,7 @@ impl BrokerState {
             self.drop_client(client_id, PushError::Closed);
             return;
         }
+        let name = self.client_name(client_id);
         if let Some(handle) = self.clients.remove(&client_id) {
             handle.writer.abort();
         }
@@ -108,7 +116,9 @@ impl BrokerState {
             self.record_and_broadcast_broker_event(json!({
                 "type": "controller_changed",
                 "controller": Value::Null,
-                "previous": client_id
+                "controllerName": Value::Null,
+                "previous": client_id,
+                "previousName": name
             }));
         }
     }
@@ -117,6 +127,7 @@ impl BrokerState {
     /// client request with `-32603`, and flushes + joins all client writers.
     pub fn handle_agent_exited(&mut self, code: Option<i32>, signal: Option<i32>) {
         let exit_data = json!({"code": code, "signal": signal});
+        self.end_turn_on_exit();
         self.record_and_broadcast_broker_event(json!({
             "type": "agent_exited", "code": code, "signal": signal
         }));
@@ -208,12 +219,14 @@ impl BrokerState {
             if method == "session/request_permission" {
                 self.record_and_broadcast_broker_event(json!({
                     "type": "permission_requested", "sessionId": self.session_id,
-                    "toolCall": tool_call, "controller": self.controller_id
+                    "toolCall": tool_call, "controller": self.controller_id,
+                    "controllerName": self.client_name_value(self.controller_id)
                 }));
             }
             return Ok(());
         }
         if let Some(agent_num) = msg.get("id").and_then(Value::as_i64) {
+            self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
                 let mut resp = msg;
                 resp["id"] = serde_json::to_value(orig_id).unwrap_or(Value::Null);
@@ -230,13 +243,18 @@ impl BrokerState {
             return Ok(());
         }
 
+        let mut agent_id = None;
         if let Some(orig_id) = id {
-            let agent_id = self.alloc_agent_req_id();
-            self.in_flight_c2a.insert(agent_id, (client_id, orig_id));
-            val["id"] = json!(agent_id);
+            let new_id = self.alloc_agent_req_id();
+            self.in_flight_c2a.insert(new_id, (client_id, orig_id));
+            val["id"] = json!(new_id);
+            agent_id = Some(new_id);
         }
-        self.event_log.append(EventDir::C2a, val.clone())?;
+        let rec = self.event_log.append(EventDir::C2a, val.clone())?;
         self.write_agent_json(&val)?;
+        if method == "session/prompt" {
+            self.prompt_forwarded(client_id, &rec, agent_id);
+        }
 
         // Per ACP, cancelling a turn resolves pending permission requests as cancelled.
         if method == "session/cancel" {
@@ -251,7 +269,8 @@ impl BrokerState {
                     "sessionId": self.session_id,
                     "toolCall": perm.params.get("toolCall").cloned().unwrap_or(Value::Null),
                     "outcome": outcome,
-                    "answeredBy": client_id
+                    "answeredBy": client_id,
+                    "answeredByName": self.client_name(client_id)
                 }));
             }
         }
@@ -288,7 +307,8 @@ impl BrokerState {
                     "sessionId": self.session_id,
                     "toolCall": req.params.get("toolCall").cloned().unwrap_or(Value::Null),
                     "outcome": outcome,
-                    "answeredBy": client_id
+                    "answeredBy": client_id,
+                    "answeredByName": self.client_name(client_id)
                 }));
             }
         }
@@ -303,10 +323,12 @@ impl BrokerState {
         }
     }
 
-    pub(crate) fn record_and_broadcast_broker_event(&mut self, event: Value) {
-        if let Ok(rec) = self.event_log.append(EventDir::Broker, event) {
-            self.broadcast_to_joined(&broker_event_notification(&rec, &self.session_id, false));
-        }
+    /// Logs a broker event and sends it to every joined client. Returns the
+    /// log record, or `None` when the log write failed.
+    pub(crate) fn record_and_broadcast_broker_event(&mut self, event: Value) -> Option<EventRecord> {
+        let rec = self.event_log.append(EventDir::Broker, event).ok()?;
+        self.broadcast_to_joined(&broker_event_notification(&rec, &self.session_id, false));
+        Some(rec)
     }
 
     /// Removes a client whose push failed, and records why: `client_overflow`
@@ -325,13 +347,16 @@ impl BrokerState {
             PushError::Overflow => "client_overflow",
             PushError::Closed => "client_closed",
         };
-        self.record_and_broadcast_broker_event(json!({"type": kind, "clientId": client_id}));
+        let name = handle.name.unwrap_or_else(|| format!("editor {client_id}"));
+        self.record_and_broadcast_broker_event(json!({"type": kind, "clientId": client_id, "clientName": name}));
         if self.controller_id == Some(client_id) {
             self.controller_id = None;
             self.record_and_broadcast_broker_event(json!({
                 "type": "controller_changed",
                 "controller": Value::Null,
-                "previous": client_id
+                "controllerName": Value::Null,
+                "previous": client_id,
+                "previousName": name
             }));
         }
     }

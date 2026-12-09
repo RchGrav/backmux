@@ -33,8 +33,8 @@ pub struct Turn {
     boxes: VecDeque<PermissionBox>,
     /// Requests that the broker says are open, for any client.
     open_requests: usize,
-    /// The controller's client ID when the last request was made.
-    controller: Option<u64>,
+    /// The controller's name when the last request was made.
+    controller: Option<String>,
     newest: Newest,
 }
 
@@ -92,24 +92,28 @@ impl Turn {
         self.boxes.front()
     }
 
-    /// A broker event about permission requests (live or replayed).
-    pub fn broker_event(&mut self, event: &Value) {
-        match event["type"].as_str() {
-            Some("permission_requested") => {
-                self.open_requests += 1;
-                self.controller = event["controller"].as_u64();
-            }
-            Some("permission_answered") => self.open_requests = self.open_requests.saturating_sub(1),
-            _ => {}
+    /// A broker event about permission requests (live or replayed). A live
+    /// answer by another client (not `me`) prints who answered and how.
+    pub fn broker_event(&mut self, event: &Value, replayed: bool, me: Option<u64>) -> Vec<TranscriptEntry> {
+        if event["type"] == "permission_requested" {
+            self.open_requests += 1;
+            self.controller = event["controllerName"].as_str().map(str::to_string);
+            return Vec::new();
         }
+        self.open_requests = self.open_requests.saturating_sub(1);
+        let by = event["answeredBy"].as_u64();
+        if replayed || by.is_none() || by == me {
+            return Vec::new();
+        }
+        let name = event["answeredByName"].as_str().map_or_else(|| format!("client {}", by.unwrap_or(0)), str::to_string);
+        let outcome = &event["outcome"];
+        let how = outcome["optionId"].as_str().or(outcome["outcome"].as_str()).unwrap_or("answered");
+        vec![TranscriptEntry::Notice(format!("{name} answered a permission request: {how}."))]
     }
 
     /// Whom a watching pane waits for: `None` when no request is open.
     pub fn waiting_for(&self) -> Option<String> {
-        (self.open_requests > 0).then(|| match self.controller {
-            Some(id) => format!("client {id}"),
-            None => "the controller".to_string(),
-        })
+        (self.open_requests > 0).then(|| self.controller.clone().unwrap_or_else(|| "the controller".to_string()))
     }
 
     /// A key for the open box: once the key chooses an answer, the
@@ -194,10 +198,16 @@ mod tests {
     fn a_watching_pane_counts_open_requests_from_broker_events() {
         let mut t = Turn::default();
         assert_eq!(t.waiting_for(), None);
-        t.broker_event(&json!({"type": "permission_requested", "controller": 4}));
-        assert_eq!(t.waiting_for().as_deref(), Some("client 4"));
-        t.broker_event(&json!({"type": "permission_answered"}));
+        let asked = json!({"type": "permission_requested", "controller": 4, "controllerName": "rich's interface"});
+        assert!(t.broker_event(&asked, false, Some(5)).is_empty());
+        assert_eq!(t.waiting_for().as_deref(), Some("rich's interface"));
+        let answered = json!({"type": "permission_answered", "answeredBy": 4, "answeredByName": "rich's interface",
+            "outcome": {"outcome": "selected", "optionId": "reject"}});
+        let shown = t.broker_event(&answered, false, Some(5));
+        assert_eq!(shown, vec![TranscriptEntry::Notice("rich's interface answered a permission request: reject.".into())]);
         assert_eq!(t.waiting_for(), None);
+        assert!(t.broker_event(&asked, true, Some(5)).is_empty());
+        assert!(t.broker_event(&answered, true, Some(5)).is_empty(), "a replayed answer prints nothing");
     }
 
     #[test]

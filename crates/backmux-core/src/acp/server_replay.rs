@@ -128,16 +128,61 @@ pub(crate) fn replay_complete_notifications(
     out
 }
 
-/// Converts a stored `EventRecord` into a safe replay notification, returning
-/// `None` for raw JSON-RPC responses and requests (which are never replayed).
-pub(crate) fn replay_notification_for(rec: &EventRecord, session_id: &str) -> Option<Value> {
+/// The text a prompt's content block shows as in a `user_message_chunk`: a
+/// text block's text, or a short placeholder for other content.
+fn prompt_block_text(block: &Value) -> String {
+    let kind = block.get("type").and_then(Value::as_str).unwrap_or("content");
+    let uri = |v: Option<&Value>| v.and_then(|v| v.get("uri")).and_then(Value::as_str).map(str::to_string);
+    match kind {
+        "text" => block.get("text").and_then(Value::as_str).unwrap_or_default().to_string(),
+        "resource_link" => format!("[resource: {}]", uri(Some(block)).unwrap_or_default()),
+        "resource" => format!("[resource: {}]", uri(block.get("resource")).unwrap_or_default()),
+        other => format!("[{other}]"),
+    }
+}
+
+/// The `user_message_chunk` updates, one per content block, that show the
+/// logged `session/prompt` request `rec` to other clients.
+pub(crate) fn prompt_chunk_notifications(rec: &EventRecord, session_id: &str, replayed: bool) -> Vec<Value> {
+    let blocks = rec.msg.get("params").and_then(|p| p.get("prompt")).and_then(Value::as_array);
+    blocks
+        .into_iter()
+        .flatten()
+        .map(|block| {
+            json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": session_id,
+                    "update": {
+                        "sessionUpdate": "user_message_chunk",
+                        "content": {"type": "text", "text": prompt_block_text(block)}
+                    },
+                    "_meta": {"backmux": {"seq": rec.seq, "ts_ms": rec.ts_ms, "replayed": replayed}}
+                }
+            })
+        })
+        .collect()
+}
+
+/// True for the broker events that describe the current turn. They are
+/// logged but not replayed: a joining client is sent the current state
+/// after the replay instead.
+fn is_turn_event(msg: &Value) -> bool {
+    matches!(msg.get("type").and_then(Value::as_str), Some("turn_started" | "turn_ended"))
+}
+
+/// Converts a stored `EventRecord` into the notifications a replay sends.
+/// Responses and requests are not replayed, except that a `session/prompt`
+/// request is shown as `user_message_chunk` updates.
+pub(crate) fn replay_notifications_for(rec: &EventRecord, session_id: &str) -> Vec<Value> {
     match rec.dir {
         EventDir::A2c => {
             if rec.msg.get("id").is_some() {
-                return None;
+                return Vec::new();
             }
             if rec.msg.get("method").and_then(Value::as_str) != Some("session/update") {
-                return None;
+                return Vec::new();
             }
             let mut notif = rec.msg.clone();
             attach_backmux_meta(
@@ -148,9 +193,13 @@ pub(crate) fn replay_notification_for(rec: &EventRecord, session_id: &str) -> Op
                     "replayed": true
                 }),
             );
-            Some(notif)
+            vec![notif]
         }
-        EventDir::Broker => Some(broker_event_notification(rec, session_id, true)),
-        EventDir::C2a => None,
+        EventDir::Broker if is_turn_event(&rec.msg) => Vec::new(),
+        EventDir::Broker => vec![broker_event_notification(rec, session_id, true)],
+        EventDir::C2a if rec.msg.get("method").and_then(Value::as_str) == Some("session/prompt") => {
+            prompt_chunk_notifications(rec, session_id, true)
+        }
+        EventDir::C2a => Vec::new(),
     }
 }
