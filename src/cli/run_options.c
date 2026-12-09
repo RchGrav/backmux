@@ -12,6 +12,7 @@
 void cli_free_run_options(struct cli_run_options *run) {
     if (!run) return;
     backmux_free_argv_alloc(run->env, run->envc);
+    backmux_free_argv_alloc(run->secrets, run->secretc);
     memset(run, 0, sizeof(*run));
 }
 
@@ -32,6 +33,8 @@ struct backmux_start_options cli_start_options_from_run(const struct cli_run_opt
         .run_name = run->name,
         .envc = run->envc,
         .env = run->env,
+        .secretc = run->secretc,
+        .secrets = run->secrets,
         .restart_policy = run->restart_policy[0] ? run->restart_policy : NULL,
         .restart_delay_seconds = run->restart_delay_seen ? run->restart_delay_seconds : BACKMUX_RESTART_BACKOFF,
         .size_cols = run->size_cols,
@@ -77,7 +80,7 @@ static bool parse_docker_run_flag(const char *arg,
 
 /* ---- launch options: one table drives both spellings of every value flag ---- */
 
-enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY };
+enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY };
 
 /* Rows with eq_form accept both --flag value and --flag=value. */
 static const struct run_value_opt {
@@ -90,6 +93,7 @@ static const struct run_value_opt {
     {NULL, "--host", true, OPT_HOST},
     {"-e", "--env", true, OPT_ENV},
     {NULL, "--env-file", true, OPT_ENV_FILE},
+    {NULL, "--secret", true, OPT_SECRET},
     {NULL, "--detach-keys", true, OPT_DETACH_KEYS},
     {NULL, "--chat-key", true, OPT_CHAT_KEY},
     {NULL, "--restart", true, OPT_RESTART},
@@ -126,6 +130,14 @@ static int apply_run_value_opt(enum run_opt_id id, const char *value, struct cli
         return cli_append_env_assignment(value, &run->env, &run->envc);
     case OPT_ENV_FILE:
         return cli_append_env_file(value, &run->env, &run->envc);
+    case OPT_SECRET: {
+        const char *eq = value ? strchr(value, '=') : NULL;
+        if (!eq || eq == value || !eq[1]) {
+            fprintf(stderr, "backmux: error: --secret requires ENV=NAME\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        return cli_append_env_assignment(value, &run->secrets, &run->secretc);
+    }
     case OPT_DETACH_KEYS:
         return cli_configure_detach_keys_option(value);
     case OPT_CHAT_KEY:

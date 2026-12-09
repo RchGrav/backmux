@@ -1,0 +1,359 @@
+//! JSON-RPC 2.0 and Agent Client Protocol (ACP) message types.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub const JSONRPC_VERSION: &str = "2.0";
+pub const ACP_PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum JsonRpcId {
+    Null,
+    Number(i64),
+    String(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonRpcRequest {
+    pub jsonrpc: String,
+    pub id: JsonRpcId,
+    pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+}
+
+impl JsonRpcRequest {
+    pub fn new(id: JsonRpcId, method: impl Into<String>, params: Option<Value>) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id,
+            method: method.into(),
+            params,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonRpcNotification {
+    pub jsonrpc: String,
+    pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+}
+
+impl JsonRpcNotification {
+    pub fn new(method: impl Into<String>, params: Option<Value>) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            method: method.into(),
+            params,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonRpcError {
+    pub code: i64,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonRpcResponse {
+    pub jsonrpc: String,
+    pub id: JsonRpcId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<JsonRpcError>,
+}
+
+impl JsonRpcResponse {
+    pub fn ok(id: JsonRpcId, result: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id,
+            result: Some(result),
+            error: None,
+        }
+    }
+
+    pub fn err(id: JsonRpcId, code: i64, message: impl Into<String>) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code,
+                message: message.into(),
+                data: None,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCapabilities {
+    #[serde(default)]
+    pub fs: FsCapabilities,
+    #[serde(default)]
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsCapabilities {
+    #[serde(default)]
+    pub read_text_file: bool,
+    #[serde(default)]
+    pub write_text_file: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientInfo {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeParams {
+    pub protocol_version: u32,
+    pub client_capabilities: ClientCapabilities,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_info: Option<ClientInfo>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeResult {
+    #[serde(default)]
+    pub protocol_version: u32,
+    #[serde(default)]
+    pub agent_capabilities: Value,
+    #[serde(default)]
+    pub auth_methods: Vec<Value>,
+    #[serde(rename = "_meta", default)]
+    pub meta: Option<Value>,
+}
+
+impl InitializeResult {
+    fn meta_bool(&self, snake: &str, camel: &str) -> bool {
+        self.meta
+            .as_ref()
+            .and_then(|m| m.get(snake).or_else(|| m.get(camel)))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn steering_supported(&self) -> bool {
+        self.meta_bool("steering_supported", "steeringSupported")
+    }
+
+    pub fn auth_status_supported(&self) -> bool {
+        self.meta_bool("auth_status_supported", "authStatusSupported")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthenticateParams {
+    pub method_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvVar {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerConfig {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<EnvVar>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionNewParams {
+    pub cwd: String,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionNewResult {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPromptParams {
+    pub session_id: String,
+    pub prompt: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPromptResult {
+    #[serde(default)]
+    pub stop_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionResumeParams {
+    pub session_id: String,
+    pub cwd: String,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCloseParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSteeringParams {
+    pub session_id: String,
+    pub prompt: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCancelParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageInfo {
+    #[serde(default)]
+    pub used: Option<u64>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub cost: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParsedSessionUpdate {
+    CompactionUpdate { status: Option<String>, raw: Value },
+    CompactionSummaryChunk { text: String },
+    Usage(UsageInfo),
+    Other(Value),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionUpdateParams {
+    pub session_id: String,
+    pub update: Value,
+}
+
+impl SessionUpdateParams {
+    pub fn parse_update(&self) -> ParsedSessionUpdate {
+        let kind = self
+            .update
+            .get("sessionUpdate")
+            .or_else(|| self.update.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        match kind {
+            "compaction_update" => ParsedSessionUpdate::CompactionUpdate {
+                status: self
+                    .update
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                raw: self.update.clone(),
+            },
+            "compaction_summary_chunk" => {
+                let text = self
+                    .update
+                    .get("text")
+                    .or_else(|| self.update.get("content").and_then(|c| c.get("text")))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                ParsedSessionUpdate::CompactionSummaryChunk { text }
+            }
+            "usage" | "usage_update" => {
+                let info = serde_json::from_value::<UsageInfo>(self.update.clone())
+                    .unwrap_or(UsageInfo {
+                        used: None,
+                        size: None,
+                        cost: None,
+                    });
+                ParsedSessionUpdate::Usage(info)
+            }
+            _ => ParsedSessionUpdate::Other(self.update.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestPermissionParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub tool_call: Value,
+    #[serde(default)]
+    pub options: Vec<PermissionOption>,
+}
+
+/// Builds the ACP `mcpServers` entry that binds an agent session to Backmux's
+/// MCP server with explicit `--session <backmux_id>` identity.
+pub fn backmux_mcp_server_config(backmux_bin: &str, backmux_session_id: &str) -> McpServerConfig {
+    McpServerConfig {
+        name: "backmux".to_string(),
+        command: backmux_bin.to_string(),
+        args: vec![
+            "mcp".to_string(),
+            "--session".to_string(),
+            backmux_session_id.to_string(),
+        ],
+        env: Vec::new(),
+    }
+}
+
+/// Ensures `params["mcpServers"]` contains the Backmux MCP server entry.
+pub fn inject_backmux_mcp_server(params: &mut Value, cfg: &McpServerConfig) {
+    let Some(obj) = params.as_object_mut() else {
+        return;
+    };
+    let entry = obj
+        .entry("mcpServers".to_string())
+        .or_insert_with(|| json!([]));
+    let Some(arr) = entry.as_array_mut() else {
+        return;
+    };
+    let already_present = arr
+        .iter()
+        .any(|item| item.get("name").and_then(Value::as_str) == Some(cfg.name.as_str()));
+    if !already_present {
+        if let Ok(val) = serde_json::to_value(cfg) {
+            arr.push(val);
+        }
+    }
+}

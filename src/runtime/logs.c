@@ -170,6 +170,7 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
     const char *boot_id = backmux_boot_id_or_null(boot);
     enum run_state state = backmux_eval_state(&r, boot_id);
     bool running = state == STATE_RUNNING;
+    struct backmux_secret_masker *masker = backmux_secret_masker_open(user_store);
     struct indexed_follow indexed = {.store = &target.store, .record = &r, .boot = boot_id};
     if (view) {
         rc = backmux_log_archive_tty(r.log_path, r.name, follow, !r.recipe.compressed_output);
@@ -189,6 +190,7 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
             rc = 1;
         }
     } else if (backmux_indexed_log_open(&indexed.reader, r.log_path, 0) == 0) {
+        indexed.reader.masker = masker;
         indexed.reader.compressed = r.recipe.compressed_output;
         indexed.reader.compressed_from = r.log_start;
         indexed.reader.timestamps = timestamps;
@@ -210,21 +212,25 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
     } else if (timing) {
         fprintf(stderr, "backmux logs: %s: timestamps unavailable\n", token);
         rc = 1;
-    } else if (tail >= 0) {
+    } else if (tail >= 0 || (!follow && masker)) {
         int fd = open(r.log_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) backmux_die_errno("backmux: failed to open log");
-        off_t from = tail == 0 ? lseek(fd, 0, SEEK_END) : offset_of_last_lines(fd, tail);
+        off_t from = tail < 0 ? 0 : tail == 0 ? lseek(fd, 0, SEEK_END) : offset_of_last_lines(fd, tail);
         char buf[8192];
         ssize_t got;
         while ((got = pread(fd, buf, sizeof(buf), from)) > 0) {
-            if (backmux_write_all(STDOUT_FILENO, buf, (size_t)got) != 0) backmux_die_errno("backmux: failed writing log");
+            if (backmux_secret_mask_stream_write(masker, STDOUT_FILENO, buf, (size_t)got) != 0)
+                backmux_die_errno("backmux: failed writing log");
             from += got;
         }
+        if (backmux_secret_mask_stream_finish(masker, STDOUT_FILENO) != 0)
+            backmux_die_errno("backmux: failed writing log");
         close(fd);
         rc = follow ? backmux_tail_log_until_exit(&r, true, running) : 0;
     } else {
         rc = backmux_tail_log_until_exit(&r, false, follow && running);
     }
+    backmux_secret_masker_close(masker);
     backmux_free_run_record(&r);
     return rc;
 }

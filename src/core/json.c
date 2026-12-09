@@ -297,6 +297,10 @@ int backmux_json_get_env_alloc(const char *j, char ***env_out, int *envc_out) {
     return get_string_array_alloc(j, "env", env_out, envc_out);
 }
 
+int backmux_json_get_secrets_alloc(const char *j, char ***out, int *count_out) {
+    return get_string_array_alloc(j, "secrets", out, count_out);
+}
+
 int backmux_json_get_argv_display(const char *j, char *out, size_t n) {
     char **argv = NULL;
     int argc = 0;

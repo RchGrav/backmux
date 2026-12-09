@@ -14,6 +14,8 @@ struct backmux_recipe {
     bool has_executable;
     int envc;
     char **env;
+    int secretc;
+    char **secrets; /* ENV=SECRET_NAME references only, never values */
     bool mode_interactive;
     bool mode_tty;
     bool mode_detach;

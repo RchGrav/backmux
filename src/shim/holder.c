@@ -27,6 +27,7 @@ struct holder {
     int64_t exited_ms;
     int listen_fd, client;
     struct remote_link link;
+    struct shim_tunnel tunnel;
     uint64_t session; /* of the relay whose replay the recording's calls are for */
     uint64_t run;     /* this holder's: a relay's place in the log names it */
     bool greeted, lost;
@@ -72,6 +73,7 @@ static void output(struct holder *h, const char *buf, size_t n) {
 }
 
 static void drop_client(struct holder *h) {
+    shim_tunnel_close_all(&h->tunnel);
     if (h->client < 0) return;
     remote_link_free(&h->link);
     close(h->client);
@@ -182,6 +184,9 @@ static void frame(struct holder *h, const struct remote_frame *f) {
         if (f->len >= 4 && !h->exited && h->pid > 0) (void)kill(-h->pid, (int)remote_get_u32(p));
         break;
     case SHIM_PING: (void)remote_link_send(&h->link, SHIM_PONG, 0, NULL, 0, NULL, 0); break;
+    case SHIM_TCP_OPEN:
+    case SHIM_TCP_DATA:
+    case SHIM_TCP_CLOSE: shim_tunnel_frame(&h->tunnel, &h->link, f); break;
     default: break;
     }
 }
@@ -296,6 +301,7 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGCHLD, &sa, NULL);
     h->pty = h->listen_fd = h->client = -1;
+    shim_tunnel_init(&h->tunnel);
     spool_open(&h->log);
     snprintf(h->th5_path, sizeof(h->th5_path), "rec.th5");
     h->th5.path = h->th5_path;
@@ -353,12 +359,17 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
          * the poll at once, and every pass records a moment. */
         pump(h);
         if (h->client >= 0 && (remote_link_flush(&h->link) != 0 || h->link.closed)) drop_client(h);
-        struct pollfd p[3];
+        struct pollfd p[3 + SHIM_TUNNEL_MAX];
         int n = 0, pi = -1, li = -1, ci = -1;
+        int t_map[SHIM_TUNNEL_MAX];
         if (h->pty >= 0) pi = n, p[n++] = (struct pollfd){.fd = h->pty, .events = POLLIN | (h->inlen ? POLLOUT : 0)};
         li = n, p[n++] = (struct pollfd){.fd = h->listen_fd, .events = POLLIN};
         if (h->client >= 0)
             ci = n, p[n++] = (struct pollfd){.fd = h->client, .events = POLLIN | (remote_link_queued(&h->link) ? POLLOUT : 0)};
+        int t_start = n;
+        bool allow_tcp_read = h->client >= 0 && remote_link_queued(&h->link) < QUEUE_BYTES;
+        int t_n = shim_tunnel_poll_fill(&h->tunnel, p + n, t_map, SHIM_TUNNEL_MAX, allow_tcp_read);
+        n += t_n;
         if (poll(p, (nfds_t)n, (int)timeout) < 0 && errno != EINTR) _exit(1);
         if (pi >= 0 && (p[pi].revents & POLLOUT)) flush_input(h);
         if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) read_terminal(h);
@@ -370,7 +381,7 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
                 (void)fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
                 h->client = fd;
                 remote_link_init(&h->link, fd, fd);
-                ci = -1; /* the poll result was for the connection it replaced */
+                ci = -1;
             }
         }
         if (ci >= 0 && (p[ci].revents & (POLLIN | POLLHUP | POLLERR))) {
@@ -378,6 +389,7 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
             struct remote_frame f;
             while (h->client >= 0 && remote_link_next(&h->link, &f)) frame(h, &f);
         }
+        if (t_n > 0 && h->client >= 0) shim_tunnel_poll_handle(&h->tunnel, &h->link, p + t_start, t_map, t_n);
         if (h->client >= 0) {
             pump(h);
             if (remote_link_flush(&h->link) != 0 || h->link.closed) drop_client(h);

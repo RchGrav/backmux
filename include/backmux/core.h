@@ -100,6 +100,7 @@ int backmux_json_get_str(const char *j, const char *k, char *out, size_t n);
 int backmux_json_get_argv_display(const char *j, char *out, size_t n);
 int backmux_json_get_argv_alloc(const char *j, char ***argv_out, int *argc_out);
 int backmux_json_get_env_alloc(const char *j, char ***env_out, int *envc_out);
+int backmux_json_get_secrets_alloc(const char *j, char ***out, int *count_out);
 void backmux_free_argv_alloc(char **argv, int argc);
 
 #endif /* BACKMUX_CORE_H */

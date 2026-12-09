@@ -719,16 +719,12 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
 
     child_home = opts->inherited_home;
     backmux_child_identity_prepare(id, run_name, console_mode);
-    /* Only under the fallback (Unix sockets denied, or forced) does a process
-     * carry the cross-shell lock; asked once, before the fork (a TTY process's
-     * broker decides by its own listener). */
+    if (backmux_child_secrets_prepare(store->base, opts->secretc, opts->secrets) != 0) { launch_undo(&u); return 1; }
     bool fallback = !brokered && backmux_console_fallback_selected();
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
     pid_t pid = fork();
-    if (pid < 0) {
-        launch_die(&u, "backmux: fork failed");
-    }
+    if (pid < 0) { backmux_child_secrets_clear(); launch_die(&u, "backmux: fork failed"); }
     if (pid == 0) {
         close(io[HS_R]);
         if (io[TP_R] >= 0) close(io[TP_R]);
@@ -815,6 +811,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         child_fail_errno(io[HS_W]);
     }
 
+    backmux_child_secrets_clear();
     u.reap_pid = pid;
     u.group = pid;
     u.supervisor = pid;
@@ -865,7 +862,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             launch_die(&u, "backmux: failed to read target pid");
         }
         pid = target_pid;
-        u.reap_pid = pid;
+        backmux_child_secrets_clear();
+    u.reap_pid = pid;
         u.group = pid;
     }
 
@@ -951,10 +949,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
      * process (a backmux shell's chat) is verified against this. */
     r.has_broker = broker_pid > 1;
     r.broker_pid = broker_pid;
-    if (envc > 0 && backmux_copy_argv(&r.recipe.env, envc, env) != 0) {
-        launch_die(&u, "backmux: failed to copy env metadata");
-    }
+    if (envc > 0 && backmux_copy_argv(&r.recipe.env, envc, env) != 0) launch_die(&u, "backmux: failed to copy env metadata");
     r.recipe.envc = envc;
+    if (opts->secretc > 0 && backmux_copy_argv(&r.recipe.secrets, opts->secretc, opts->secrets) != 0) launch_die(&u, "backmux: failed to copy secret metadata");
+    r.recipe.secretc = opts->secretc;
     if (restart_enabled) {
         copy_field(&u, r.recipe.restart_policy, sizeof(r.recipe.restart_policy), restart_policy, "backmux: restart policy too long");
         r.recipe.has_restart_policy = true;
@@ -1150,13 +1148,13 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             /* 5: already gone (removed meanwhile) - what --rm wanted */
             if (tail_rc == 0 && prune_rc != 0 && prune_rc != 5) tail_rc = prune_rc;
         }
-        backmux_free_argv_alloc(r.recipe.env, r.recipe.envc);
+        backmux_free_argv_alloc(r.recipe.env, r.recipe.envc); backmux_free_argv_alloc(r.recipe.secrets, r.recipe.secretc);
         return tail_rc;
     }
     if (opts->auto_remove) {
         spawn_auto_remove_watcher(store, &r);
     }
-    backmux_free_argv_alloc(r.recipe.env, r.recipe.envc);
+    backmux_free_argv_alloc(r.recipe.env, r.recipe.envc); backmux_free_argv_alloc(r.recipe.secrets, r.recipe.secretc);
     free_launch_and_observed_argv(launch_argv, observed_argv, argc);
     return 0;
 }

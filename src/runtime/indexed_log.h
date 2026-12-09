@@ -3,9 +3,12 @@
 
 #include "backmux/output.h"
 
+struct backmux_secret_masker;
+
 struct backmux_indexed_log {
     int index, log;
     int merged_fd;
+    struct backmux_secret_masker *masker;
     off_t next, compressed_from;
     uint64_t since, until;
     bool timestamps, compressed, line_start[4];

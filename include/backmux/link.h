@@ -61,17 +61,18 @@ uint16_t remote_get_u16(const unsigned char *p);
  * recording in spool mode (A21). The relay applies the log here and
  * acknowledges how far it got; the holder deletes what was acknowledged and
  * keeps the rest through a lost connection. After a reconnection it sends
- * the log again from the acknowledged offset. All frames use channel 0.
+ * the log again from the acknowledged offset. Terminal and control frames
+ * use channel 0; SHIM_TCP_* frames use channel = conn_id > 0.
  *
  * The holder is the truth about the process: a connection never ends it.
  * A relay keeps its place in the log (the holder's run and the offset it
  * applied) on this machine, so a new relay, after this machine lost the old
  * one, goes on where that one stopped. */
 
-#define SHIM_PROTOCOL 2
+#define SHIM_PROTOCOL 3
 /* What the shim prints before its first frame, so the relay can tell it
  * from anything a login prints. */
-#define SHIM_BANNER "BACKMUX-SHIM 2\n"
+#define SHIM_BANNER "BACKMUX-SHIM 3\n"
 #define SHIM_HELLO_HEAD 25 /* protocol, session, run, applied */
 
 enum shim_frame {
@@ -99,8 +100,11 @@ enum shim_frame {
     SHIM_SIGNAL = 'K', /* here -> there: u32 signal, sent to the process group */
     SHIM_PING = 'P',   /* either way: answered with SHIM_PONG */
     SHIM_PONG = 'p',
-    SHIM_LOG = 'L',    /* there -> here: u64 offset, then spool log bytes from it */
-    SHIM_GONE = 'G',   /* there -> here: the process cannot be reached, and why, as text */
+    SHIM_LOG = 'L',       /* there -> here: u64 offset, then spool log bytes from it */
+    SHIM_GONE = 'G',      /* there -> here: the process cannot be reached, and why, as text */
+    SHIM_TCP_OPEN = 'O',  /* here -> there (ch > 0): u16 big-endian port on 127.0.0.1 */
+    SHIM_TCP_DATA = 'D',  /* either way (ch > 0): raw TCP stream bytes */
+    SHIM_TCP_CLOSE = 'C', /* either way (ch > 0): empty payload (EOF or connect error) */
 };
 enum shim_state_flags {
     SHIM_STATE_STARTED = 1, /* the process was started for this hello */

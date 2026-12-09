@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Exercise `backmux secret` CLI (set via stdin, ls, get, rm, argv rejection).
+set -euo pipefail
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"
+
+if [ ! -x "$BM" ]; then
+  echo "test_secret: $BM not found; run 'make backmux-test' first" >&2
+  exit 1
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-secret-test.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP"
+export XDG_STATE_HOME="$TMP/.local/state"
+export XDG_CONFIG_HOME="$TMP/.config"
+
+fail() {
+  echo "test_secret: FAIL: $*" >&2
+  exit 1
+}
+
+# 1. Help page renders cleanly.
+"$BM" secret --help >/dev/null || fail "secret --help failed"
+
+# 2. Reject secret value passed on argv.
+if "$BM" secret set mykey supersecret 2>/dev/null; then
+  fail "secret set accepted value on argv"
+fi
+
+# 3. Empty vault lists nothing.
+out="$("$BM" secret ls)"
+[ -z "$out" ] || fail "expected empty ls, got: $out"
+
+# 4. Set secrets via stdin (with and without trailing newline).
+printf 'sk-live-12345\n' | "$BM" secret set zebra-key || fail "secret set zebra-key failed"
+printf 'tok_abc=999&x=1' | "$BM" secret set alpha-token || fail "secret set alpha-token failed"
+
+# 5. Vault file exists with mode 0600.
+vault="$XDG_STATE_HOME/backmux/vault"
+[ -f "$vault" ] || fail "vault file missing at $vault"
+mode="$(stat -c '%a' "$vault" 2>/dev/null || stat -f '%Lp' "$vault")"
+[ "$mode" = "600" ] || fail "expected vault mode 600, got $mode"
+
+# 6. ls prints sorted names and never values.
+ls_out="$("$BM" secret ls)"
+expected_ls="$(printf 'alpha-token\nzebra-key')"
+[ "$ls_out" = "$expected_ls" ] || fail "unexpected ls output: $ls_out"
+case "$ls_out" in
+  *sk-live-12345*|*tok_abc*) fail "secret ls leaked a value" ;;
+esac
+
+# 7. get prints exact raw value with no trailing newline.
+val1="$("$BM" secret get zebra-key)"
+[ "$val1" = "sk-live-12345" ] || fail "unexpected zebra-key value: $val1"
+raw_len="$("$BM" secret get alpha-token | wc -c | tr -d ' ')"
+[ "$raw_len" = "15" ] || fail "expected 15 raw bytes for alpha-token, got $raw_len"
+val2="$("$BM" secret get alpha-token)"
+[ "$val2" = "tok_abc=999&x=1" ] || fail "unexpected alpha-token value: $val2"
+
+# 8. Updating an existing secret replaces its value.
+printf 'updated-secret-value\n' | "$BM" secret set zebra-key || fail "secret update failed"
+val1_new="$("$BM" secret get zebra-key)"
+[ "$val1_new" = "updated-secret-value" ] || fail "unexpected updated value: $val1_new"
+
+# 9. rm deletes a secret; subsequent get/rm fail.
+"$BM" secret rm zebra-key || fail "secret rm zebra-key failed"
+ls_after="$("$BM" secret ls)"
+[ "$ls_after" = "alpha-token" ] || fail "unexpected ls after rm: $ls_after"
+if "$BM" secret get zebra-key >/dev/null 2>&1; then
+  fail "secret get succeeded after rm"
+fi
+if "$BM" secret rm zebra-key >/dev/null 2>&1; then
+  fail "secret rm succeeded on missing key"
+fi
+
+# 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference.
+printf 'super-secret-launch-val-999' | "$BM" secret set demo || fail "secret set demo failed"
+launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c 'printf "%s" "$MY_API_KEY"')"
+[ "$launch_out" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $launch_out"
+rec_file="$(find "$XDG_STATE_HOME/backmux" -name '*.json' 2>/dev/null | head -n 1)"
+[ -f "$rec_file" ] || fail "missing process record json"
+grep -q 'MY_API_KEY=demo' "$rec_file" || fail "record missing secret reference MY_API_KEY=demo"
+if grep -q 'super-secret-launch-val-999' "$rec_file"; then
+  fail "record leaked raw secret value!"
+fi
+
+# 11. backmux logs and backmux peek mask active vault secrets as [secret:NAME].
+logs_out="$("$BM" logs secret-launch-test)"
+[ "$logs_out" = "[secret:demo]" ] || fail "expected masked logs '[secret:demo]', got: $logs_out"
+case "$logs_out" in
+  *super-secret-launch-val-999*) fail "backmux logs leaked raw secret!" ;;
+esac
+
+"$BM" detach --name secret-peek-test --secret MY_API_KEY=demo -- sh -c 'printf "TOKEN=%s\n" "$MY_API_KEY"; sleep 5' >/dev/null
+"$BM" wait secret-peek-test --match 'TOKEN=' --timeout 5000 >/dev/null || true
+peek_out="$("$BM" peek secret-peek-test)"
+"$BM" kill secret-peek-test >/dev/null 2>&1 || true
+case "$peek_out" in
+  *"TOKEN=[secret:demo]"*) ;;
+  *) fail "expected masked peek 'TOKEN=[secret:demo]', got: $peek_out" ;;
+esac
+case "$peek_out" in
+  *super-secret-launch-val-999*) fail "backmux peek leaked raw secret!" ;;
+esac
+
+echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch, logs/peek masking)"

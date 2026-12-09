@@ -4,7 +4,9 @@
 #include "backmux/store.h"
 #include "backmux/platform.h"
 #include "backmux/remote.h"
+#include "backmux/runtime.h"
 #include "remote_internal.h"
+#include "backmux_core.h"
 
 #include <sys/wait.h>
 
@@ -32,7 +34,9 @@
 #define PARSE_MAX (1024 * 1024)
 #define NO_CAPABILITIES "{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false}"
 
-static const char usage[] = "usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n";
+static const char usage[] =
+    "usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
+    "       backmux acp [--agent <harness>] [--session <id>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n";
 
 /* The editor's lines on their way to the harness. */
 struct lines {
@@ -164,21 +168,70 @@ static int no_machine(const struct backmux_store *store, const char *host) {
     return 6;
 }
 
+static int run_rust_acp_broker(const struct backmux_store *store, const char *host, const char *cwd,
+                               const char *agent, const char *session_id, bool use_vault, int argc, char **argv) {
+    char self[BACKMUX_PATH_MAX] = "backmux";
+    (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+    char vault_path[BACKMUX_PATH_MAX] = "";
+    if (store && store->base[0]) {
+        char vp[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(vp, sizeof(vp), "%s/vault", store->base) == 0 &&
+            (use_vault || backmux_path_exists(vp)))
+            snprintf(vault_path, sizeof(vault_path), "%s", vp);
+    }
+    bm_acp_broker_cfg_t cfg = {
+        .backmux_bin = self,
+        .backmux_session_id = session_id ? session_id : getenv("BACKMUX_ID"),
+        .host = host,
+        .cwd = cwd,
+        .harness = agent,
+        .vault_path = vault_path[0] ? vault_path : NULL,
+        .command = argc > 0 ? (const char *const *)argv : NULL,
+        .command_argc = argc > 0 ? (size_t)argc : 0,
+    };
+    char err[256] = {0};
+    int rc = bm_acp_run_broker(&cfg, err, sizeof(err));
+    if (rc != BM_OK) {
+        fprintf(stderr, "backmux: %s\n", err[0] ? err : "ACP broker failed");
+        return 1;
+    }
+    return 0;
+}
+
 int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {
     (void)inv;
-    const char *host = NULL, *cwd = NULL, *home = getenv("HOME");
+    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *home = getenv("HOME");
+    bool use_vault = false;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
+        if (!strcmp(argv[at], "-h") || !strcmp(argv[at], "--help")) return BACKMUX_RC_SHOW_HELP;
         if (!strcmp(argv[at], "--")) {
             at++;
             break;
         }
-        if ((strcmp(argv[at], "--host") && strcmp(argv[at], "--cwd")) || at + 1 >= argc) {
+        if (!strcmp(argv[at], "--vault")) {
+            use_vault = true;
+            continue;
+        }
+        if ((!strcmp(argv[at], "--host") || !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
+             !strcmp(argv[at], "--session")) &&
+            at + 1 < argc) {
+            const char *flag = argv[at++];
+            if (!strcmp(flag, "--host")) host = argv[at];
+            else if (!strcmp(flag, "--cwd")) cwd = argv[at];
+            else if (!strcmp(flag, "--agent")) agent = argv[at];
+            else session_id = argv[at];
+        } else {
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
-        if (!strcmp(argv[at], "--host")) host = argv[++at];
-        else cwd = argv[++at];
+    }
+    if (agent || session_id || use_vault || (!host && at < argc)) {
+        if (!agent && at >= argc) {
+            fputs(usage, stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        return run_rust_acp_broker(store, host, cwd, agent, session_id, use_vault, argc - at, argv + at);
     }
     if (!host || at >= argc || (cwd && cwd[0] != '/')) {
         if (cwd && cwd[0] != '/') fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");

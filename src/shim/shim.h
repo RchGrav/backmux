@@ -53,6 +53,29 @@ struct th5_spool {
 };
 void th5_spool_collect(struct th5_spool *t, struct spool *log, bool finished);
 
+/* Multiplexed loopback TCP tunnel (tunnel.c). */
+#define SHIM_TUNNEL_MAX 32
+
+struct shim_tcp_chan {
+    uint32_t id;
+    int fd;
+    bool connecting;
+    bool peer_closed; /* remote sent SHIM_TCP_CLOSE; flush obuf before closing */
+    unsigned char *obuf;
+    size_t olen, ocap, ooff;
+};
+
+struct shim_tunnel {
+    struct shim_tcp_chan chans[SHIM_TUNNEL_MAX];
+};
+
+void shim_tunnel_init(struct shim_tunnel *t);
+void shim_tunnel_close_all(struct shim_tunnel *t);
+void shim_tunnel_frame(struct shim_tunnel *t, struct remote_link *link, const struct remote_frame *f);
+int shim_tunnel_poll_fill(const struct shim_tunnel *t, struct pollfd *p, int *map, int max_fds, bool allow_read);
+void shim_tunnel_poll_handle(struct shim_tunnel *t, struct remote_link *link, const struct pollfd *p, const int *map,
+                             int nfds);
+
 /* The holder (holder.c): never returns. ready gets one byte once the
  * holder listens on "sock" in the current directory. */
 _Noreturn void shim_holder_run(const struct shim_start *start, int ready);

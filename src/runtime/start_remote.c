@@ -101,6 +101,12 @@ static int start_shim(const struct backmux_invocation *inv, const struct backmux
             used += (size_t)snprintf(names + used, sizeof(names) - used, "%s%.*s", used ? "," : "", (int)len, opts->env[i]);
         }
     }
+    for (int i = 0; i < opts->secretc; i++) {
+        size_t len = strcspn(opts->secrets[i], "=");
+        if (len && used + len + 2 < sizeof(names)) {
+            used += (size_t)snprintf(names + used, sizeof(names) - used, "%s%.*s", used ? "," : "", (int)len, opts->secrets[i]);
+        }
+    }
     char **argv = calloc((size_t)opts->argc + 8, sizeof(*argv));
     if (!argv) return 1;
     int n = 0;

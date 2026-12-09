@@ -1,28 +1,21 @@
 usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
+       backmux acp [--agent <harness>] [--session <id>] [--vault]
+                   [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
 
 Run an editor's agent remotely
 
-backmux acp is an agent for ACP (Agent Client Protocol) on standard input
-and output. An editor that supports ACP starts it as its agent, with
-these arguments. It runs <command>, an agent harness in its ACP mode, on
-the remote machine <name> (backmux help remote), in the home folder
-there, through the machine's command.
+backmux acp bridges an ACP (Agent Client Protocol) client on standard input
+and output to an agent harness.
 
-  --host <name>  the remote machine, as backmux remote add named it
-  --cwd <dir>    the session's folder there, an absolute path. Without
-                 it, the folder the editor names must exist there.
+  --host <name>      remote machine (from backmux remote add) or SSH host
+  --cwd <dir>        session working directory (absolute path on remote host)
+  --agent <harness>  registered harness (claude, codex, opencode, agy, gemini)
+  --session <id>     inject backmux mcp --session <id> into ACP sessions
+  --vault            load vault secrets and mask secret values in output
 
-The session's messages pass unchanged, one JSON-RPC message per line,
-except two. initialize offers none of the editor's file reads, file
-writes, or terminals, so the harness uses the files and shells of its own
-machine. With --cwd, session/new and session/load name <dir> in place of
-the editor's folder.
+With --host alone, backmux acp forwards JSON-RPC lines to <command> on the
+remote machine and clears clientCapabilities. With --agent, --session, or
+--vault, backmux acp runs the ACP broker with automatic MCP injection and
+streaming secret masking on stdout and stderr.
 
-The harness's standard error comes out on backmux acp's, and its exit
-status is backmux acp's. The session is not a process record: it ends when
-the editor ends it or the harness exits.
-
-A machine that links this one cannot run a harness unless it is added
-here with backmux remote add.
-
-See backmux help mcp to give an agent backmux's commands.
+See backmux help mcp and backmux help secret.

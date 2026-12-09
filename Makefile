@@ -104,6 +104,8 @@ TH_CARGOFLAGS ?=
 TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
 TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 TH_SRCS := $(wildcard crates/libth/src/*.rs crates/libth/src/rec/*.rs crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
+CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux_core.a
+CORE_SRCS := $(wildcard crates/backmux-core/src/*.rs crates/backmux-core/src/*/*.rs) crates/backmux-core/Cargo.toml Cargo.toml Cargo.lock
 # The linker drops what backmux never reaches. Why: the library carries all
 # of Rust's standard library; measured, a static backmux is 1.3 MB smaller
 # with this (10.1 MB, against 4.7 MB before the library). The static link
@@ -116,7 +118,7 @@ TH_SYSLIBS ?= -lpthread -ldl -lm -Wl,--gc-sections
 endif
 TH_LIBS := $(TH_LIB) $(TH_SYSLIBS) $(TH_EXTRA_LIBS)
 
-INCLUDES := -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include
+INCLUDES := -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include -Icrates/backmux-core/include
 ALL_CPPFLAGS := $(CPPFLAGS) $(EXTRA_CPPFLAGS) $(INCLUDES) $(VERSION_CPPFLAG)
 TEST_CPPFLAGS := -DBACKMUX_TESTING -DBACKMUX_BOOT_ID_PATH='"/tmp/backmux_test_boot_id"'
 # Each object records the headers it read (obj/x.d), so editing a header
@@ -136,6 +138,9 @@ crates/libth/Cargo.toml:
 # Cargo's C dependencies also link into Rust tools, so keep Backmux's CFLAGS separate.
 $(TH_LIB): $(TH_SRCS)
 	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+
+$(CORE_LIB): $(CORE_SRCS)
+	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-core $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
 
 obj/vterm/%.o: third_party/libvterm/src/%.c Makefile
@@ -190,11 +195,11 @@ obj/platform/paths-static.o: src/platform/paths.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) -DBACKMUX_STATIC_LINK $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
-backmux: $(STATIC_OBJS) $(TH_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(STATIC_OBJS) $(TH_LIBS)
+backmux: $(STATIC_OBJS) $(CORE_LIB) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(STATIC_OBJS) $(CORE_LIB) $(TH_LIBS)
 
-backmux-dynamic: $(OBJS) $(TH_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o backmux-dynamic $(OBJS) $(TH_LIBS)
+backmux-dynamic: $(OBJS) $(CORE_LIB) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o backmux-dynamic $(OBJS) $(CORE_LIB) $(TH_LIBS)
 
 install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
@@ -209,16 +214,18 @@ obj-test/%.o: src/%.c Makefile
 # injection) and is linked dynamically, so it must not be left where the
 # release binary goes - nor be taken for it by a later `make`, which would
 # call the test build up to date.
-backmux-test: $(TEST_OBJS) $(TH_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o backmux-test $(TEST_OBJS) $(TH_LIBS)
+backmux-test: $(TEST_OBJS) $(CORE_LIB) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o backmux-test $(TEST_OBJS) $(CORE_LIB) $(TH_LIBS)
 
 # The suite reads recordings back with this (tests/test_record.sh).
 THST_TEXT := target/release/examples/thst_text
 $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 	env -u CFLAGS $(CARGO) build --locked --release -p libth --example thst_text
 
-test: backmux-test viewer-demo $(THST_TEXT)
+test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
+	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@$(MAKE) screen-test
 	@$(MAKE) marks-test
 	@$(MAKE) lines-test
