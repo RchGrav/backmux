@@ -81,6 +81,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
     cmd("exit", "Leave the interface", "", false),
     cmd("quit", "Leave the interface (alias for /exit)", "", false),
+    cmd("wizard", "Set up Backmux: agents, chat name, start", "", false),
     // Watch and inspect
     cmd("list", "List processes", "[all] [name]", false),
     cmd("ps", "List managed processes", "[options]", false),
@@ -238,8 +239,9 @@ mod tests {
     }
 
     #[test]
-    fn registry_lists_no_wizard() {
-        assert!(find_backmux_command("wizard").is_none());
+    fn registry_lists_wizard_as_an_interface_command() {
+        let w = find_backmux_command("/wizard").expect("wizard in the registry");
+        assert!(!w.requires_args && !w.interactive);
     }
 
     const EXCLUDED_CLI_COMMANDS: &[&str] = &["interface"];
