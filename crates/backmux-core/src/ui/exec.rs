@@ -180,7 +180,7 @@ fn append_output_lines(entries: &mut Vec<TranscriptEntry>, bytes: &[u8]) {
     }
 }
 
-fn append_exit_status(entries: &mut Vec<TranscriptEntry>, status: ExitStatus) {
+pub(super) fn append_exit_status(entries: &mut Vec<TranscriptEntry>, status: ExitStatus) {
     if !status.success() {
         let msg = match status.code() {
             Some(code) => format!("exit status {code}"),

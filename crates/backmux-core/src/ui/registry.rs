@@ -19,6 +19,11 @@ pub struct SlashCommand {
     /// True when Enter on the menu item should complete `/<name> ` instead of
     /// running immediately with no arguments.
     pub requires_args: bool,
+    /// True when the CLI command needs the terminal: it reads keys or a
+    /// password from it, draws on it, or runs until Ctrl-C. The interface
+    /// suspends itself and runs such a command on the real terminal instead
+    /// of capturing its output into the transcript.
+    pub interactive: bool,
 }
 
 /// Dynamic slash command advertised by an attached ACP harness.
@@ -52,6 +57,20 @@ const fn cmd(
         description,
         usage,
         requires_args,
+        interactive: false,
+    }
+}
+
+/// Like `cmd`, for a command that runs on the real terminal.
+const fn tty(
+    name: &'static str,
+    description: &'static str,
+    usage: &'static str,
+    requires_args: bool,
+) -> SlashCommand {
+    SlashCommand {
+        interactive: true,
+        ..cmd(name, description, usage, requires_args)
     }
 }
 
@@ -62,7 +81,6 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
     cmd("exit", "Leave the interface", "", false),
     cmd("quit", "Leave the interface (alias for /exit)", "", false),
-    cmd("wizard", "Open the first-run setup wizard", "", false),
     // Watch and inspect
     cmd("list", "List processes", "[all] [name]", false),
     cmd("ps", "List managed processes", "[options]", false),
@@ -72,11 +90,11 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("top", "Show a managed process tree", "<target> [ps options]", true),
     cmd("stats", "Show process resource use", "[options] [target...]", false),
     cmd("ports", "Show listening ports", "<target>", true),
-    cmd("tail", "Follow new output", "<target>", true),
+    tty("tail", "Follow new output", "<target>", true),
     cmd("exec", "Execute in a managed shell", "<target> <program> [args...]", true),
     // Launch
-    cmd("shell", "Start your shell, panes, chat", "[options] [shell]", false),
-    cmd("call", "Start a program, attached", "[options] <program> [args...]", true),
+    tty("shell", "Start your shell, panes, chat", "[options] [shell]", false),
+    tty("call", "Start a program, attached", "[options] <program> [args...]", true),
     cmd("detach", "Start a program, detached", "[options] <program> [args...]", true),
     cmd("server", "Start a program, no terminal", "[options] <program> [args...]", true),
     cmd("run", "Run a managed host program", "[options] <program> [args...]", true),
@@ -84,8 +102,8 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("start", "Start a retained process", "[options] <target>...", true),
     cmd("restart", "Restart a managed process", "[options] <target>...", true),
     // Drive
-    cmd("attach", "Attach to a running process", "<target>", true),
-    cmd("console", "Attach to a running process (alias for /attach)", "<target>", true),
+    tty("attach", "Attach to a running process", "<target>", true),
+    tty("console", "Attach to a running process (alias for /attach)", "<target>", true),
     cmd("peek", "Read a process's screen", "<target> [options]", true),
     cmd("send", "Send text, keys, mouse input", "<target> [text/options]", true),
     cmd("wait", "Wait for text, quiet, or exit", "<target> [options]", true),
@@ -100,23 +118,23 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("delete", "Remove a record, even saved", "<target>", true),
     cmd("rm", "Docker-style removal", "[options] <target>...", true),
     // Retention and settings
-    cmd("recall", "Restart an ended process", "<target>", true),
+    tty("recall", "Restart an ended process", "<target>", true),
     cmd("save", "Save a process for reuse", "<target>", true),
     cmd("rename", "Rename a process", "<target> <name>", true),
     cmd("set", "Change a process setting", "<target> <setting>[=<value>]", true),
     cmd("unset", "Clear a process setting", "<target> <setting>", true),
     cmd("config", "Change your defaults", "get|set|unset <setting> [value]", false),
     cmd("remote", "Configure remote machines", "ls | add | rm | link | unlink", true),
-    cmd("connect", "Sign in to a new machine", "[user@]<address>", true),
-    cmd("secret", "Manage encrypted secrets", "set|ls|rm|get [name]", true),
+    tty("connect", "Sign in to a new machine", "[user@]<address>", true),
+    tty("secret", "Manage encrypted secrets", "set|ls|rm|get [name]", true),
     // Message
     cmd("msg", "Message a process or person", "<target> <text>...", true),
     cmd("inbox", "Read replies sent to you", "[name] [options]", false),
-    cmd("monitor", "Follow replies as they come", "[name] [--timeout ms]", false),
+    tty("monitor", "Follow replies as they come", "[name] [--timeout ms]", false),
     // Panes
     cmd("swap", "Exchange two panes' places", "<target>,<target>", true),
     cmd("layout", "Save and load pane layouts", "list | save | load | rm | rename", true),
-    cmd("manager", "Manage sessions and recordings", "[list | show <target> | ...]", false),
+    tty("manager", "Manage sessions and recordings", "[list | show <target> | ...]", false),
     // Agents and MCP
     cmd("mcp", "Serve commands to an agent", "ls | add | rm | [options]", false),
     cmd("acp", "Run an editor's agent remotely", "[options] [command...]", true),
@@ -128,11 +146,101 @@ pub fn find_backmux_command(name: &str) -> Option<&'static SlashCommand> {
     BACKMUX_COMMANDS.iter().find(|cmd| cmd.name == bare)
 }
 
+/// Returns true when `/<cmd> <args>` must run on the real terminal: the
+/// registry marks the command interactive, or its options attach it to the
+/// terminal (`run -i` or `-t` without `-d`, `start -a` or `-i`, `logs -f` or
+/// `--view`, `inbox --wait` or `--monitor`). A `-h` or `--help` request
+/// prints a help page, so it never needs the terminal.
+pub fn needs_terminal(cmd: &str, args: &[String]) -> bool {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        return false;
+    }
+    if find_backmux_command(cmd).is_some_and(|c| c.interactive) {
+        return true;
+    }
+    match cmd {
+        "run" => {
+            let opts = run_options(args);
+            let has = |short: char, long: &str| has_flag(&opts, short, long);
+            !has('d', "--detach") && (has('i', "--interactive") || has('t', "--tty"))
+        }
+        "start" => has_flag(args, 'a', "--attach") || has_flag(args, 'i', "--interactive"),
+        "logs" => has_flag(args, 'f', "--follow") || args.iter().any(|a| a == "--view"),
+        "inbox" => args.iter().any(|a| a == "--wait" || a == "--monitor"),
+        _ => false,
+    }
+}
+
+/// Options of `run` that take a value in the next word.
+const RUN_VALUE_OPTIONS: &[&str] = &[
+    "-w", "--workdir", "-e", "--env", "--env-file", "--secret", "--name", "--host",
+    "--restart", "--detach-keys",
+];
+
+/// Returns the option words of a `run` command line, which end at the
+/// program operand; the program's own arguments follow it.
+fn run_options(args: &[String]) -> Vec<String> {
+    let mut opts = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" || !word.starts_with('-') {
+            break;
+        }
+        opts.push(word.clone());
+        if RUN_VALUE_OPTIONS.contains(&word.as_str()) {
+            words.next();
+        }
+    }
+    opts
+}
+
+/// True when `words` hold `long` or a short-option cluster with `short`
+/// (`-it` holds both `i` and `t`).
+fn has_flag(words: &[String], short: char, long: &str) -> bool {
+    words.iter().any(|w| {
+        w == long
+            || (w.starts_with('-') && !w.starts_with("--") && w[1..].contains(short))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn needs_terminal_follows_registry_and_options() {
+        assert!(needs_terminal("attach", &words("ui3")));
+        assert!(needs_terminal("console", &words("ui3")));
+        assert!(needs_terminal("shell", &[]));
+        assert!(needs_terminal("manager", &[]));
+        assert!(!needs_terminal("attach", &words("--help")));
+        assert!(!needs_terminal("list", &[]));
+        assert!(!needs_terminal("top", &words("ui3")));
+        assert!(!needs_terminal("exec", &words("sh1 ls")));
+        assert!(needs_terminal("run", &words("-it bash")));
+        assert!(needs_terminal("run", &words("--name x -t bash")));
+        assert!(!needs_terminal("run", &words("-dt bash")));
+        assert!(!needs_terminal("run", &words("python -i")));
+        assert!(!needs_terminal("run", &words("--name -t echo")));
+        assert!(needs_terminal("start", &words("-a web")));
+        assert!(!needs_terminal("start", &words("web")));
+        assert!(needs_terminal("logs", &words("-f web")));
+        assert!(needs_terminal("logs", &words("--view web")));
+        assert!(!needs_terminal("logs", &words("-n 5 web")));
+        assert!(needs_terminal("inbox", &words("--monitor")));
+        assert!(!needs_terminal("inbox", &[]));
+    }
+
+    #[test]
+    fn registry_lists_no_wizard() {
+        assert!(find_backmux_command("wizard").is_none());
+    }
 
     const EXCLUDED_CLI_COMMANDS: &[&str] = &["interface"];
 

@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod complete;
 pub mod exec;
+pub mod handoff;
 pub mod input;
 pub mod menu;
 pub mod registry;
@@ -21,7 +22,7 @@ use crossterm::tty::IsTty;
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
-use self::commands::{handle_submission, CommandAction};
+use self::commands::{handle_submission, CommandAction, TranscriptEntry};
 use self::complete::FileComplete;
 use self::input::InputState;
 use self::menu::CommandMenu;
@@ -204,6 +205,13 @@ fn submit_input(
             CommandAction::Append(entries) => {
                 let lines = entries_to_lines(&entries);
                 insert_lines(terminal, lines)?;
+            }
+            CommandAction::RunInTerminal { input, cmd, args } => {
+                insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
+                let height = terminal.get_frame().area().height;
+                let entries = handoff::run_on_terminal(terminal, &cmd, &args, ctx.cwd)?;
+                *terminal = create_inline_terminal(height)?;
+                insert_lines(terminal, entries_to_lines(&entries))?;
             }
         }
     }

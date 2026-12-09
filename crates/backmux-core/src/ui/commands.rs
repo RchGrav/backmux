@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::exec::{run_backmux_cli, run_shell_command, split_command_args};
-use super::registry::find_backmux_command;
+use super::registry::{find_backmux_command, needs_terminal};
 use super::status::AgentStatus;
 
 /// One row in the `/help` key reference table.
@@ -70,16 +70,12 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Run any Backmux CLI command (type / for the menu)",
     },
     CommandHelpRow {
-        name: "/wizard",
-        description: "Open the first-run setup wizard",
-    },
-    CommandHelpRow {
         name: "/exit",
         description: "Leave the interface (alias: /quit)",
     },
     CommandHelpRow {
         name: "!<command>",
-        description: "Run a shell command in the working directory",
+        description: "Run a command with $SHELL in the working directory",
     },
 ];
 
@@ -97,6 +93,13 @@ pub enum TranscriptEntry {
 pub enum CommandAction {
     Exit,
     Append(Vec<TranscriptEntry>),
+    /// Runs `backmux <cmd> <args>` on the real terminal; `input` is the
+    /// submitted line, echoed into the transcript first.
+    RunInTerminal {
+        input: String,
+        cmd: String,
+        args: Vec<String>,
+    },
 }
 
 /// Handles one submitted input string in the current session context.
@@ -146,14 +149,6 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
     match cmd {
         "exit" | "quit" => return CommandAction::Exit,
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
-        "wizard" => {
-            return CommandAction::Append(vec![
-                TranscriptEntry::UserMessage(trimmed.to_string()),
-                TranscriptEntry::Notice(
-                    "The first-run setup wizard is not yet available in this build.".to_string(),
-                ),
-            ]);
-        }
         _ => {}
     }
 
@@ -166,11 +161,19 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
         ]);
     }
 
-    if let Some(guidance) = interactive_command_guidance(cmd, args) {
+    if let Some(guidance) = protocol_command_guidance(cmd, args) {
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(trimmed.to_string()),
             TranscriptEntry::Notice(guidance.to_string()),
         ]);
+    }
+
+    if needs_terminal(cmd, args) {
+        return CommandAction::RunInTerminal {
+            input: trimmed.to_string(),
+            cmd: cmd.to_string(),
+            args: args.to_vec(),
+        };
     }
 
     CommandAction::Append(run_backmux_cli(trimmed, cmd, args, cwd))
@@ -180,28 +183,13 @@ fn wants_help(args: &[String]) -> bool {
     args.iter().any(|a| a == "-h" || a == "--help")
 }
 
-/// Returns guidance for interactive or indefinitely streaming CLI commands that
-/// cannot run cleanly with captured stdio inside the transcript.
-fn interactive_command_guidance(cmd: &str, args: &[String]) -> Option<&'static str> {
+/// Returns guidance for a command that speaks JSON-RPC on stdin and stdout
+/// for an editor or agent, which neither the transcript nor a person can use.
+fn protocol_command_guidance(cmd: &str, args: &[String]) -> Option<&'static str> {
     if wants_help(args) {
         return None;
     }
     match cmd {
-        "shell" => Some(
-            "Interactive '/shell' requires a terminal. Run 'backmux shell' directly or press Ctrl-Space c to open a new pane.",
-        ),
-        "attach" | "console" => Some(
-            "Interactive '/attach' requires a terminal. Run 'backmux attach <target>' directly or press Ctrl-Space r in Backmux.",
-        ),
-        "call" => Some(
-            "Interactive '/call' attaches to a terminal. Use /detach <program> to run in the background, or run 'backmux call ...' directly.",
-        ),
-        "manager" if args.is_empty() => Some(
-            "Interactive '/manager' requires a terminal. Use '/manager list' (or another subcommand) here, or press Ctrl-Space r in Backmux.",
-        ),
-        "tail" => Some(
-            "Streaming '/tail' follows output indefinitely. Use '/logs <target>' here, or run 'backmux tail <target>' in a terminal.",
-        ),
         "acp" => Some(
             "Command '/acp' speaks JSON-RPC over stdin/stdout for editors. Run 'backmux acp ...' from an editor or terminal.",
         ),
@@ -279,9 +267,9 @@ mod tests {
     }
 
     #[test]
-    fn interactive_commands_print_guidance_without_hanging() {
+    fn protocol_commands_print_guidance_without_hanging() {
         let cwd = test_cwd();
-        for cmd in ["/shell", "/attach foo", "/manager", "/tail foo", "/acp"] {
+        for cmd in ["/acp", "/mcp"] {
             let CommandAction::Append(entries) = handle_submission(cmd, &cwd, None) else {
                 panic!("expected Append for {cmd}");
             };
@@ -290,6 +278,41 @@ mod tests {
                 "expected guidance notice for {cmd}, got {entries:?}"
             );
         }
+    }
+
+    #[test]
+    fn terminal_commands_run_on_the_terminal() {
+        let cwd = test_cwd();
+        for line in ["/shell", "/attach foo", "/console foo", "/manager", "/tail foo"] {
+            assert!(
+                matches!(
+                    handle_submission(line, &cwd, None),
+                    CommandAction::RunInTerminal { .. }
+                ),
+                "expected RunInTerminal for {line}"
+            );
+        }
+        assert_eq!(
+            handle_submission("/attach 'my pane'", &cwd, None),
+            CommandAction::RunInTerminal {
+                input: "/attach 'my pane'".to_string(),
+                cmd: "attach".to_string(),
+                args: vec!["my pane".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn wizard_is_an_unknown_command() {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("/wizard", &cwd, None) else {
+            panic!("expected Append for /wizard");
+        };
+        assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("Unknown command")));
+        let CommandAction::Append(help) = handle_submission("/help", &cwd, None) else {
+            panic!("expected Append for /help");
+        };
+        assert!(!help.iter().any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("wizard"))));
     }
 
     #[test]

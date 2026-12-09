@@ -21,6 +21,8 @@ export HOME="$TMP"
 export XDG_STATE_HOME="$TMP/.local/state"
 export XDG_CONFIG_HOME="$TMP/.config"
 export BACKMUX_TEST_HELP_READER=person
+# !CMD must run the user's $SHELL, not bash.
+export SHELL=/bin/sh
 
 cleanup() {
   "$BM" purge all >/dev/null 2>&1 || true
@@ -72,6 +74,10 @@ grep -q 'bang-ok' <<<"$screen" || fail "!echo stdout missing in peek: $screen"
 grep -q 'bang-err' <<<"$screen" || fail "!exit stderr missing in peek: $screen"
 grep -q 'exit status 7' <<<"$screen" || fail "exit status 7 missing in peek: $screen"
 
+# 4b2. !CMD runs with $SHELL (SHELL=/bin/sh above): $0 names the shell.
+"$BM" send ui-test '!echo "shell=$0"' --enter || fail "send !echo \$0 failed"
+"$BM" wait ui-test --match 'shell=/bin/sh' --timeout 5000 >/dev/null || fail "!CMD did not run \$SHELL: $("$BM" peek ui-test)"
+
 # 4c. /list runs the Backmux CLI command and shows the running ui-test process.
 "$BM" send ui-test '/list' --enter || fail "send /list failed"
 "$BM" wait ui-test --match 'ui-test' --timeout 5000 >/dev/null || fail "/list output missing ui-test"
@@ -92,6 +98,16 @@ if grep -q 'Backmux commands' <<<"$screen"; then
 fi
 "$BM" send ui-test -k Enter || fail "send Enter after Tab completion failed"
 "$BM" wait ui-test --idle 300 --timeout 2000 >/dev/null || true
+
+# 4d2. The menu lists only working commands: no /wizard.
+"$BM" send ui-test --text '/wi' || fail "send /wi failed"
+"$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
+screen="$("$BM" peek ui-test)"
+if grep -q 'wizard' <<<"$screen"; then
+  fail "/ menu lists /wizard: $screen"
+fi
+"$BM" send ui-test -k C-u || fail "send C-u failed"
+"$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
 
 # 4e. `@` opens file completion (skipping .git); Tab inserts the relative path.
 "$BM" send ui-test --text '!cat @alpha' || fail "send !cat @alpha failed"
@@ -136,6 +152,30 @@ grep -q 'hello from test' <<<"$screen" || fail "Up arrow did not recall history:
 sleep 0.1
 "$BM" send ui-test -k Escape || fail "send second Esc after Up failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
+
+# 7b. /attach takes the terminal: the attached pane's text shows, Ctrl-Space ]
+# detaches, and the interface draws its rules and status line again.
+"$BM" detach --name ui-cat -- cat >/dev/null || fail "detach ui-cat failed"
+"$BM" send ui-test '/attach ui-cat' --enter || fail "send /attach failed"
+"$BM" wait ui-test --idle 400 --timeout 5000 >/dev/null || true
+"$BM" send ui-test 'through-the-attach' --enter || fail "send text through attach failed"
+"$BM" wait ui-cat --match 'through-the-attach' --timeout 5000 >/dev/null || fail "text did not reach the attached cat"
+"$BM" send ui-test -k C-Space --text ']' || fail "send detach keys failed"
+"$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "interface did not return after detach: $("$BM" peek ui-test)"
+"$BM" wait ui-test --idle 300 --timeout 2000 >/dev/null || true
+screen="$("$BM" peek ui-test)"
+[ "$(grep -c '────────' <<<"$screen")" -ge 2 ] || fail "rules missing after /attach: $screen"
+grep -q 'idle · no agent' <<<"$screen" || fail "status line missing after /attach: $screen"
+grep -q '> /attach ui-cat' <<<"$screen" || fail "/attach echo missing: $screen"
+"$BM" info ui-test | grep -q 'running' || fail "interface ended during /attach"
+
+# 7c. Ctrl-C during /tail ends the tail, not the interface.
+"$BM" send ui-test '/tail ui-cat' --enter || fail "send /tail failed"
+"$BM" wait ui-test --idle 400 --timeout 5000 >/dev/null || true
+"$BM" send ui-test -k C-c || fail "send C-c to /tail failed"
+"$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "interface did not return after /tail: $("$BM" peek ui-test)"
+"$BM" info ui-test | grep -q 'running' || fail "Ctrl-C ended the interface"
+"$BM" end ui-cat >/dev/null 2>&1 || true
 
 # 8. /exit cleanly restores terminal and exits 0.
 "$BM" send ui-test '/exit' --enter || fail "send /exit failed"
