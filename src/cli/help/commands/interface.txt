@@ -24,7 +24,7 @@ Keys:
   / (at start)            Open command menu, filtered as you type
   @                       Complete a file name from the working folder
   Tab                     Accept a completion
-  Esc                     Interrupt the turn; close a menu or panel; previous wizard step
+  Esc                     Interrupt the turn, close a panel, or step back
   Esc Esc                 Clear non-empty input
   Shift-Tab               Next value of the agent's mode
   Ctrl-O                  Open or close the latest tool output or reasoning
