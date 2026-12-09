@@ -209,7 +209,6 @@ fn archive_install_script(
     version: &str,
     rel: &BinaryRelease,
     bin_pattern: &str,
-    symlink_name: &str,
 ) -> String {
     let extract = match rel.kind {
         ArchiveKind::Zip => {
@@ -238,9 +237,15 @@ fn archive_install_script(
         "set -eu; \
          base=\"$HOME/.cache/backmux/agents\"; \
          dir=\"$base/{harness}\"; \
+         lock=\"$dir.lock\"; \
          tmp=\"$dir.tmp.$$\"; \
-         trap \"rm -rf \\\"$tmp\\\"\" EXIT; \
-         mkdir -p \"$tmp\" \"$HOME/.local/bin\"; \
+         mkdir -p \"$base\"; \
+         w=0; while ! mkdir \"$lock\" 2>/dev/null; do \
+           w=$((w+1)); if [ \"$w\" -ge 120 ]; then echo \"backmux: timed out waiting for {harness} install lock\" >&2; exit 1; fi; \
+           sleep 0.5; \
+         done; \
+         trap \"rm -rf \\\"$tmp\\\" \\\"$lock\\\"\" EXIT; \
+         mkdir -p \"$tmp\"; \
          arc=\"$tmp/archive.pkg\"; \
          if command -v curl >/dev/null 2>&1; then \
            curl --proto =https --tlsv1.2 -fsSL \"{url}\" -o \"$arc\"; \
@@ -268,7 +273,6 @@ fn archive_install_script(
          if [ -e \"$dir\" ]; then mv \"$dir\" \"$dir.old\"; fi; \
          mv \"$tmp\" \"$dir\"; \
          rm -rf \"$dir.old\"; \
-         ln -sf \"$dir/acp-run\" \"$HOME/.local/bin/{symlink_name}\"; \
          printf \"BM_INSTALLED=%s\\n\" \"$dir/acp-run\"",
         url = rel.url,
         sha = rel.sha256,
@@ -287,6 +291,9 @@ fn npm_install_script(
     } else {
         format!(" {extra_args}")
     };
+    // Pass --ignore-scripts so npm never executes arbitrary package postinstall
+    // scripts on the remote host (pinned ACP adapters and gemini-cli ship JS
+    // entrypoints and optional platform binary packages without postinstall).
     format!(
         "set -eu; \
          PATH=\"$HOME/.local/bin:$PATH\"; \
@@ -295,10 +302,16 @@ fn npm_install_script(
          fi; \
          base=\"$HOME/.cache/backmux/agents\"; \
          dir=\"$base/{harness}\"; \
+         lock=\"$dir.lock\"; \
          tmp=\"$dir.tmp.$$\"; \
-         trap \"rm -rf \\\"$tmp\\\"\" EXIT; \
-         mkdir -p \"$tmp\" \"$HOME/.local/bin\"; \
-         npm install --no-audit --no-fund --prefix \"$tmp\" \"{pkg_spec}\" >/dev/null; \
+         mkdir -p \"$base\"; \
+         w=0; while ! mkdir \"$lock\" 2>/dev/null; do \
+           w=$((w+1)); if [ \"$w\" -ge 120 ]; then echo \"backmux: timed out waiting for {harness} install lock\" >&2; exit 1; fi; \
+           sleep 0.5; \
+         done; \
+         trap \"rm -rf \\\"$tmp\\\" \\\"$lock\\\"\" EXIT; \
+         mkdir -p \"$tmp\"; \
+         npm install --ignore-scripts --no-audit --no-fund --prefix \"$tmp\" \"{pkg_spec}\" >/dev/null; \
          if [ ! -x \"$tmp/node_modules/.bin/{bin_name}\" ]; then \
            echo \"backmux: {bin_name} not found after npm install\" >&2; exit 1; \
          fi; \
@@ -322,7 +335,6 @@ fn install_script(harness: &str, os: &str, arch: &str) -> Result<String, String>
                 AGY_VERSION,
                 rel,
                 "agy_acp_server*",
-                "agy-acp-server",
             ))
         }
         "opencode" => {
@@ -332,7 +344,6 @@ fn install_script(harness: &str, os: &str, arch: &str) -> Result<String, String>
                 OPENCODE_VERSION,
                 rel,
                 "opencode",
-                "opencode-acp",
             ))
         }
         "claude" => Ok(npm_install_script(
@@ -441,9 +452,14 @@ mod tests {
             assert!(!script.contains("| bash"), "{harness} must not pipe to bash");
             assert!(!script.contains("| sh ") && !script.contains("| sh;"), "{harness} must not pipe to sh");
             assert!(script.contains(".tmp.$$"), "{harness} must stage atomically");
+            assert!(script.contains("$dir.lock"), "{harness} must lock concurrent installs");
             assert!(script.contains(".version"), "{harness} must write .version");
             let wrapped = wrap_posix_sh(&script);
             assert!(wrapped.starts_with("sh -c '") && wrapped.ends_with('\''));
+        }
+        for harness in ["claude", "codex", "gemini"] {
+            let script = install_script(harness, "linux", "x86_64").unwrap();
+            assert!(script.contains("--ignore-scripts"), "{harness} must pass --ignore-scripts");
         }
         for harness in ["agy", "opencode"] {
             let script = install_script(harness, "linux", "x86_64").unwrap();

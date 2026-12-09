@@ -101,14 +101,24 @@ frames; `conn_id > 0` for `O`, `D`, and `C` frames), a length
 | `D` tcp data | either way (ch > 0) | raw TCP stream bytes |
 | `C` tcp close | either way (ch > 0) | empty payload (EOF or connect error) |
 
-For remote OAuth sign-in (`backmux remote agent-auth`), the auth client
-(`src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`) scans live remote
-terminal output (`SHIM_REC_OUTPUT`) for `https://` URLs with a loopback
-`redirect_uri` (`127.0.0.1`, `localhost`, or `[::1]`) and unprivileged port
-(`1024..=65535`). Ordinary `--host` sessions do not scan output for OAuth URLs.
-Valid URLs start a local loopback listener that tunnels callbacks over
-`O`/`D`/`C` frames without modifying the remote shell's environment. Invalid or
-unrelated URLs are ignored and never disrupt an active relay.
+For remote ACP agent deployment (`backmux remote agent-install NAME HARNESS`),
+Backmux probes the remote machine's OS and architecture over its configured
+transport command and installs the pinned harness (`claude`, `codex`, `agy`,
+`opencode`, or `gemini`) in user space under
+`~/.cache/backmux/agents/<harness>/` with a `acp-run` wrapper and `.version`
+marker. Binary archives are downloaded over TLS 1.2+ and verified against
+pinned SHA-256 digests; npm packages are installed with `--ignore-scripts` and
+staged atomically under a per-harness lock directory.
+
+For remote OAuth sign-in (`backmux remote agent-auth NAME HARNESS [-- CMD...]`),
+the auth client (`src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`)
+scans live remote terminal output (`SHIM_REC_OUTPUT`) for `https://` URLs with
+a loopback `redirect_uri` (`127.0.0.1`, `localhost`, or `[::1]`) and
+unprivileged port (`1024..=65535`). Ordinary `--host` sessions do not scan
+output for OAuth URLs. Valid URLs start a local loopback listener that tunnels
+callbacks over `O`/`D`/`C` frames without modifying the remote shell's
+environment. Invalid or unrelated URLs are ignored and never disrupt an active
+relay.
 
 The spool log holds records: a type byte, a length (u32, big-endian), and
 the payload. The types are output (`o`), the recorder's archive calls

@@ -266,6 +266,13 @@ void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, cons
     }
 }
 
+void shim_oauth_scan_flush(struct shim_oauth *o, struct remote_link *link) {
+    if (!o || !o->st) return;
+    scan_check_token(o, link);
+    o->st->scan_len = 0;
+    o->st->scan_esc = OAUTH_ESC_NONE;
+}
+
 void shim_oauth_on_tcp(struct shim_oauth *o, struct remote_link *link, const struct remote_frame *f) {
     if (!o || !o->st || !o->st->relay || f->channel == 0) return;
     char err[256] = {0};

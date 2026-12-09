@@ -77,16 +77,20 @@ pub(crate) fn build_ssh_command(
     remote_argv: &[String],
     cwd: Option<&str>,
 ) -> Result<Command, AcpError> {
-    build_ssh_env_command(host, remote_argv, cwd, 0)
+    build_ssh_env_command(host, remote_argv, cwd, 0, None)
 }
 
 /// Builds a remote POSIX shell script that optionally reads `env_count`
 /// `KEY=VAL` lines from stdin and exports them before `exec`ing `remote_argv`,
 /// so secret values are never placed on the remote command line or in `argv`.
+/// When `harness` is `Some(name)`, prefers the deployed user-space wrapper at
+/// `$HOME/.cache/backmux/agents/<name>/acp-run` if executable, falling back to
+/// `remote_argv`.
 pub(crate) fn build_remote_env_script(
     remote_argv: &[String],
     cwd: Option<&str>,
     env_count: usize,
+    harness: Option<&str>,
 ) -> String {
     let mut script = String::new();
     if env_count > 0 {
@@ -100,10 +104,20 @@ pub(crate) fn build_remote_env_script(
         script.push_str(&format!("cd {} && ", shell_quote(dir)));
     }
     let quoted: Vec<String> = remote_argv.iter().map(|a| shell_quote(a)).collect();
-    if env_count > 0 {
-        script.push_str("exec ");
+    let fallback = quoted.join(" ");
+    if let Some(name) = harness {
+        let safe_name = name.to_ascii_lowercase();
+        script.push_str(&format!(
+            "if [ -x \"$HOME/.cache/backmux/agents/{safe_name}/acp-run\" ]; then \
+             exec \"$HOME/.cache/backmux/agents/{safe_name}/acp-run\"; \
+             else exec {fallback}; fi"
+        ));
+    } else {
+        if env_count > 0 {
+            script.push_str("exec ");
+        }
+        script.push_str(&fallback);
     }
-    script.push_str(&quoted.join(" "));
     script
 }
 
@@ -113,6 +127,7 @@ pub(crate) fn build_ssh_env_command(
     remote_argv: &[String],
     cwd: Option<&str>,
     env_count: usize,
+    harness: Option<&str>,
 ) -> Result<Command, AcpError> {
     if host.is_empty() || host.starts_with('-') {
         return Err(AcpError::Protocol(format!(
@@ -121,7 +136,7 @@ pub(crate) fn build_ssh_env_command(
     }
     let mut cmd = Command::new("ssh");
     cmd.arg("-T").arg("--").arg(host);
-    cmd.arg(build_remote_env_script(remote_argv, cwd, env_count));
+    cmd.arg(build_remote_env_script(remote_argv, cwd, env_count, harness));
     Ok(cmd)
 }
 
