@@ -81,6 +81,18 @@ if "$BM" network create mynet --allow another.example.com 2>/dev/null; then
   fail "duplicate network create succeeded"
 fi
 
+# 5b. Multi-host --allow <host>... followed by --from default (and --allow with no host refused).
+"$BM" network create dev1 --allow a.example.com '*.b.example.org' --from default || fail "multi-host --allow create failed"
+insp_dev1="$("$BM" network inspect dev1)"
+printf '%s\n' "$insp_dev1" | grep -q '^\[harness:claude\][[:space:]]\+# networks/dev1\.txt' || fail "inspect dev1 missing copied default section"
+printf '%s\n' "$insp_dev1" | grep -q '^[[:space:]]\+a\.example\.com$' || fail "inspect dev1 missing a.example.com"
+printf '%s\n' "$insp_dev1" | grep -q '^[[:space:]]\+\*\.b\.example\.org$' || fail "inspect dev1 missing *.b.example.org"
+"$BM" network rm dev1 || fail "network rm dev1 failed"
+
+if "$BM" network create emptyallow --allow --from default 2>/dev/null; then
+  fail "network create accepted --allow with no host"
+fi
+
 # 6. Validation refusals: reserved names, invalid names, invalid hosts, --from host.
 for reserved in default none host; do
   if "$BM" network create "$reserved" --allow api.example.com 2>/dev/null; then

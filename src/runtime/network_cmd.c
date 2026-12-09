@@ -129,6 +129,18 @@ static int sb_appendf(struct strbuf *sb, const char *fmt, ...) {
     return 0;
 }
 
+static int push_allow(const char ***allows, size_t *count, size_t *cap, const char *host) {
+    if (*count == *cap) {
+        size_t ncap = *cap ? *cap * 2 : 8;
+        const char **na = realloc(*allows, ncap * sizeof(*na));
+        if (!na) return -1;
+        *allows = na;
+        *cap = ncap;
+    }
+    (*allows)[(*count)++] = host;
+    return 0;
+}
+
 static int cmd_create(const struct backmux_invocation *inv, const char *home, int argc, char **argv) {
     int sudo_rc = refuse_sudo_write(inv, "create");
     if (sudo_rc != 0) return sudo_rc;
@@ -141,35 +153,35 @@ static int cmd_create(const struct backmux_invocation *inv, const char *home, in
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--allow")) {
-            if (i + 1 >= argc) {
+            size_t added = 0;
+            while (i + 1 < argc && argv[i + 1][0] != '-') {
+                if (push_allow(&allows, &allow_count, &allow_cap, argv[++i]) != 0) {
+                    free(allows);
+                    return 1;
+                }
+                added++;
+            }
+            if (added == 0) {
                 fprintf(stderr, "backmux: error: --allow requires a host\n%s", network_usage);
                 free(allows);
                 return BACKMUX_EXIT_USAGE;
             }
-            a = argv[++i];
-            if (allow_count == allow_cap) {
-                size_t ncap = allow_cap ? allow_cap * 2 : 8;
-                const char **na = realloc(allows, ncap * sizeof(*na));
-                if (!na) {
-                    free(allows);
-                    return 1;
-                }
-                allows = na;
-                allow_cap = ncap;
-            }
-            allows[allow_count++] = a;
         } else if (!strncmp(a, "--allow=", 8)) {
-            if (allow_count == allow_cap) {
-                size_t ncap = allow_cap ? allow_cap * 2 : 8;
-                const char **na = realloc(allows, ncap * sizeof(*na));
-                if (!na) {
+            if (!a[8]) {
+                fprintf(stderr, "backmux: error: --allow requires a host\n%s", network_usage);
+                free(allows);
+                return BACKMUX_EXIT_USAGE;
+            }
+            if (push_allow(&allows, &allow_count, &allow_cap, a + 8) != 0) {
+                free(allows);
+                return 1;
+            }
+            while (i + 1 < argc && argv[i + 1][0] != '-') {
+                if (push_allow(&allows, &allow_count, &allow_cap, argv[++i]) != 0) {
                     free(allows);
                     return 1;
                 }
-                allows = na;
-                allow_cap = ncap;
             }
-            allows[allow_count++] = a + 8;
         } else if (!strcmp(a, "--from")) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "backmux: error: --from requires a network name\n%s", network_usage);
