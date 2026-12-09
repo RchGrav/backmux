@@ -27,10 +27,12 @@ PANES                                       save     Save a process for reuse
   swap     Exchange two panes' places       rename   Rename a process
   layout   Save and load pane layouts       set      Change a process setting
   manager  Manage sessions and recordings   unset    Clear a process setting
-HELP                                        config   Change your defaults
-  help     Show help on a topic             remote   Configure remote machines
-  mcp      Serve commands to an agent       connect  Sign in to a new machine
-  acp      Run an editor's agent remotely   secret   Manage encrypted secrets
+AGENTS                                      config   Change your defaults
+  mcp      Serve commands to an agent       remote   Configure remote machines
+  acp      Run an editor's agent remotely   connect  Sign in to a new machine
+HELP                                        secret   Manage encrypted secrets
+  help       Show help on a topic
+  interface  Open the Backmux interface
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux

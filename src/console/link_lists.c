@@ -82,6 +82,7 @@ static void each_list(const struct backmux_store *store, const char *home, bool 
         char machine[ALIAS_MAX_LEN + 1], id[32];
         bool remote;
     } lists[MAX_LISTS];
+    memset(lists, 0, sizeof(lists));
     int count = 0;
     struct backmux_remote r;
     DIR *d = opendir(dir);
@@ -103,7 +104,7 @@ static void each_list(const struct backmux_store *store, const char *home, bool 
         bool twice = false;
         for (int j = 0; j < count && !twice; j++)
             twice = j != i && lists[i].id[0] && !strcmp(lists[i].id, lists[j].id) &&
-                    (lists[j].remote > lists[i].remote || (lists[j].remote == lists[i].remote && j < i));
+                    (lists[j].remote > lists[i].remote || (j < i && lists[j].remote == lists[i].remote));
         if (twice || backmux_checked_snprintf(path, sizeof(path), "%s/%s.list", dir, lists[i].machine) != 0) continue;
         stop = fn(path, lists[i].machine, ctx);
     }

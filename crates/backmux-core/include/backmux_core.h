@@ -169,6 +169,19 @@ bm_oauth_relay_t *bm_oauth_relay_start(const char *url,
                                        char *err,
                                        size_t err_cap);
 
+/* Returns 1 if `url` is a syntactically safe https:// URL on a known harness
+ * OAuth sign-in host (even without an explicit redirect_uri= query param). */
+int bm_oauth_is_known_signin_url(const char *url);
+
+/* Binds loopback port `port` (>= 1024) directly and starts forwarding loopback
+ * connections through `callbacks`. Used when the remote shim reports a
+ * listening loopback port via SHIM_OAUTH_PORT. */
+bm_oauth_relay_t *bm_oauth_relay_start_port(uint16_t port,
+                                            const bm_oauth_callbacks_t *callbacks,
+                                            uint32_t timeout_secs,
+                                            char *err,
+                                            size_t err_cap);
+
 /* Returns the bound local loopback port, or 0 if `relay` is NULL. */
 uint16_t bm_oauth_relay_port(const bm_oauth_relay_t *relay);
 
@@ -295,6 +308,18 @@ int bm_mcp_registry_remove(const char *registry_path,
                            const char *name,
                            char *err,
                            size_t err_cap);
+
+/* --- Interactive interface --- */
+
+typedef struct {
+    const char *version; /* Backmux build version string (optional) */
+    const char *cwd;     /* Working directory displayed on startup (optional) */
+} bm_interface_cfg_t;
+
+/* Runs the Backmux primary-screen interactive interface until exit. */
+int bm_interface_run(const bm_interface_cfg_t *cfg,
+                     char *err,
+                     size_t err_cap);
 
 #ifdef __cplusplus
 }

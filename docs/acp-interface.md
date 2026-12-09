@@ -123,8 +123,10 @@ Each item names the code that implements it.
    protocol. **(agreed)** The socket is bound and connected by a relative
    path from its directory, as `src/console/socket.c` does, so a long store
    path stays within the 104-byte (macOS) or 108-byte (Linux) socket path
-   limit. A store that uses FIFOs (`BACKMUX_CONSOLE_TRANSPORT=fifo`) gets
-   the same FIFO fallback as a terminal's console. **(filled in)**
+   limit. Where Unix sockets are denied (`BACKMUX_CONSOLE_TRANSPORT=fifo`),
+   no broker starts: `backmux acp` runs the agent directly, as before the
+   broker, and says that sharing and replay need sockets. A FIFO transport
+   for the broker comes later. **(filled in, 2026-12-09)**
 6. A client that connects receives the event log from the start, then the
    live updates. A marker in `_meta` tells the client where the replay ends
    and live updates begin. **(agreed; marker filled in)** To a v2 client

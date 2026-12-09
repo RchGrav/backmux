@@ -75,6 +75,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] | add <name> ... -- <cmd>... | ls | rm <name>"},
     {"acp", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux acp --attach <id> | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
+    {"interface", NULL, 0, 0, SPEC_STRICT, "usage: backmux interface"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
      "usage: backmux ps [OPTIONS]"},
     {"end", NULL, 1, -1, SPEC_PRINT | SPEC_STRICT, usage_end},

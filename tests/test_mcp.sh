@@ -30,7 +30,7 @@ def text_of(i):
 names = [t['name'] for t in answers[2]['result']['tools']]
 print('answers', len(answers))
 print('server', answers[1]['result']['serverInfo']['name'])
-print('tools', all(n in names for n in ('ps', 'peek', 'help')), any(n in names for n in ('attach', 'shell', 'manager', 'top', 'mcp', 'acp', 'secret')))
+print('tools', all(n in names for n in ('ps', 'peek', 'help')), any(n in names for n in ('attach', 'shell', 'interface', 'manager', 'top', 'mcp', 'acp', 'secret')))
 print('ps', 'mcp1' in text_of(3), answers[3]['result']['isError'])
 print('send', answers[4]['result']['isError'])
 print('wait', answers[5]['result']['isError'])

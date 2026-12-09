@@ -77,7 +77,7 @@ struct broker {
     struct backmux_recorder *rec; /* the screen recording (record.c); NULL when there is none */
     struct backmux_shell_exec *shell_exec;
     uint64_t output_seq;
-    int64_t last_output_ms;
+    int64_t last_output_ms, last_send_ms, last_attach_ms;
     bool size_by_agent;
     bool have_mouse;
     uint16_t mouse_row, mouse_col;
@@ -418,6 +418,7 @@ static int process_framed(struct broker *b, struct attach_client *c) {
         }
         const unsigned char *payload = c->pending + CONSOLE_FRAME_HEADER_LEN;
         if (type == CONSOLE_FRAME_DATA) {
+            if (len > 0) b->last_attach_ms = now_ms();
             if (len > 0 && attach_input(b, payload, len) != 0) {
                 return -1;
             }
@@ -699,6 +700,7 @@ static void handle_peek(struct broker *b, struct control_client *c, const char *
 }
 
 static void handle_send(struct broker *b, struct control_client *c, char *ops) {
+    b->last_send_ms = now_ms();
     uint64_t seq = b->output_seq;
     bool mouse_off = false, mouse_clamped = false;
     if (b->target_done) {
@@ -1191,6 +1193,7 @@ static void dispatch_control(struct broker *b, struct control_client *c) {
     else if (!strcmp(req, "signal")) handle_signal(b, c, args);
     else if (!strcmp(req, "msg")) handle_msg(b, c, args, rest);
     else if (!strcmp(req, "nested")) handle_nested(b, c, args);
+    else if (!strcmp(req, "input_source")) control_replyf(c, "ok send_age=%lld attach_age=%lld\n", (long long)(b->last_send_ms ? now_ms() - b->last_send_ms : -1), (long long)(b->last_attach_ms ? now_ms() - b->last_attach_ms : -1));
     else if (!strcmp(req, "exec")) {
         const char *error = b->inq_len ? "shell input is pending" :
             backmux_shell_exec_submit(b->shell_exec, b->target, b->ep.in_fd, type_into_shell, b, !strcmp(args, "detach"), rest, c, c->gen);
