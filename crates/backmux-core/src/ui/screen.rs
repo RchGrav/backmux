@@ -8,8 +8,27 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use ratatui::Frame;
 
 use super::commands::TranscriptEntry;
+use super::complete::{render_file_complete, FileComplete};
 use super::input::InputState;
+use super::menu::{render_command_menu, CommandMenu};
 use super::status::{render_status_line, StatusState};
+
+/// Optional inline popup rendered above the top horizontal input rule.
+pub enum InlinePopup<'a> {
+    None,
+    CommandMenu(&'a CommandMenu),
+    FileComplete(&'a FileComplete),
+}
+
+impl InlinePopup<'_> {
+    pub fn desired_height(&self, max_rows: u16) -> u16 {
+        match self {
+            InlinePopup::None => 0,
+            InlinePopup::CommandMenu(menu) => menu.desired_height(max_rows),
+            InlinePopup::FileComplete(comp) => comp.desired_height(max_rows),
+        }
+    }
+}
 
 /// Welcome banner details printed on startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,25 +127,42 @@ pub fn render_lines_into_buffer(lines: Vec<Line<'static>>, buf: &mut Buffer) {
         .render(area, buf);
 }
 
-/// Computes the inline viewport height needed for the rules, input, and status line.
-pub fn desired_viewport_height(input: &InputState, term_height: u16) -> u16 {
+/// Computes the inline viewport height needed for any active popup, rules,
+/// input area, and status line.
+pub fn desired_viewport_height(
+    input: &InputState,
+    popup: &InlinePopup<'_>,
+    term_height: u16,
+) -> u16 {
     let max_input = term_height.saturating_sub(4).clamp(1, 8) as usize;
     let input_rows = input.line_count().clamp(1, max_input) as u16;
     // top rule (1) + input rows + bottom rule (1) + status line (1)
-    input_rows.saturating_add(3).min(term_height.max(1))
+    let base_rows = input_rows.saturating_add(3);
+    let max_popup = term_height.saturating_sub(base_rows).min(12);
+    let popup_rows = popup.desired_height(max_popup);
+    base_rows.saturating_add(popup_rows).min(term_height.max(1))
 }
 
-/// Renders the inline chrome: top rule, multi-line input, bottom rule, and status line.
-pub fn render_inline_chrome(frame: &mut Frame<'_>, input: &InputState, status: &StatusState) {
+/// Renders the inline chrome: optional popup, top rule, multi-line input,
+/// bottom rule, and status line.
+pub fn render_inline_chrome(
+    frame: &mut Frame<'_>,
+    input: &InputState,
+    status: &StatusState,
+    popup: &InlinePopup<'_>,
+) {
     let area = frame.area();
     if area.height == 0 || area.width == 0 {
         return;
     }
 
-    let input_rows = area.height.saturating_sub(3).max(1);
+    let popup_rows = popup.desired_height(area.height.saturating_sub(4));
+    let chrome_height = area.height.saturating_sub(popup_rows);
+    let input_rows = chrome_height.saturating_sub(3).max(1);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
+            Constraint::Length(popup_rows),
             Constraint::Length(1),
             Constraint::Length(input_rows),
             Constraint::Length(1),
@@ -134,15 +170,23 @@ pub fn render_inline_chrome(frame: &mut Frame<'_>, input: &InputState, status: &
         ])
         .split(area);
 
+    if popup_rows > 0 {
+        match popup {
+            InlinePopup::None => {}
+            InlinePopup::CommandMenu(menu) => render_command_menu(frame, chunks[0], menu),
+            InlinePopup::FileComplete(comp) => render_file_complete(frame, chunks[0], comp),
+        }
+    }
+
     let rule = "─".repeat(area.width as usize);
     let rule_style = Style::default().fg(Color::DarkGray);
-    frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[0]);
-    render_input_area(frame, chunks[1], input);
-    if area.height >= 3 {
-        frame.render_widget(Paragraph::new(rule).style(rule_style), chunks[2]);
+    frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[1]);
+    render_input_area(frame, chunks[2], input);
+    if chrome_height >= 3 {
+        frame.render_widget(Paragraph::new(rule).style(rule_style), chunks[3]);
     }
-    if area.height >= 4 {
-        render_status_line(frame, chunks[3], status);
+    if chrome_height >= 4 {
+        render_status_line(frame, chunks[4], status);
     }
 }
 
@@ -219,7 +263,7 @@ mod tests {
         let status = StatusState::default();
 
         terminal
-            .draw(|f| render_inline_chrome(f, &input, &status))
+            .draw(|f| render_inline_chrome(f, &input, &status, &InlinePopup::None))
             .unwrap();
 
         let buf = terminal.backend().buffer();

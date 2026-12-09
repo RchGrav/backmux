@@ -57,6 +57,39 @@ impl InputState {
         (self.row, self.col)
     }
 
+    /// Returns the text of the active line containing the cursor.
+    pub fn current_line(&self) -> &str {
+        &self.lines[self.row]
+    }
+
+    /// Replaces the entire input buffer with `text` and moves the cursor to the end.
+    pub fn set_text(&mut self, text: &str) {
+        self.reset_esc();
+        self.leave_history_mode();
+        self.load_text(text);
+    }
+
+    /// Replaces `start_byte..end_byte` on the active line with `replacement` and
+    /// moves the cursor to the end of the inserted text.
+    pub fn replace_range_on_current_line(
+        &mut self,
+        start_byte: usize,
+        end_byte: usize,
+        replacement: &str,
+    ) {
+        self.reset_esc();
+        self.leave_history_mode();
+        let line = &mut self.lines[self.row];
+        if start_byte <= end_byte
+            && end_byte <= line.len()
+            && line.is_char_boundary(start_byte)
+            && line.is_char_boundary(end_byte)
+        {
+            line.replace_range(start_byte..end_byte, replacement);
+            self.col = start_byte + replacement.len();
+        }
+    }
+
     /// Returns the cursor column in characters (Unicode scalar values) on the
     /// active line, used for terminal cursor placement.
     pub fn cursor_char_col(&self) -> usize {
