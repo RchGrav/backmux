@@ -1,13 +1,11 @@
-//! Turns the session updates that carry text (messages, reasoning, tool
-//! calls, the plan) into transcript lines.
+//! Turns the session updates that carry text (messages and reasoning) into
+//! transcript lines. Tool calls and the plan are in `turn.rs`.
 //!
 //! The transcript is the terminal's own scrollback, so a printed line cannot
 //! change. The agent's text is printed one whole line at a time; the line
 //! still arriving is shown in the live area above the input (`live`). The
 //! agent's reasoning is printed as one folded line when it ends; Ctrl-O shows
 //! the whole text of the latest reasoning in a panel (`last_thought`).
-
-use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -44,8 +42,6 @@ pub struct Stream {
     /// The open reasoning block's text.
     thought: String,
     last_thought: String,
-    /// Tool call ID to its title and status.
-    tools: HashMap<String, (String, String)>,
 }
 
 /// The text of a content block: its `text`, or a mark for other content.
@@ -104,50 +100,6 @@ impl Stream {
         self.switch(Block::None)
     }
 
-    /// A new tool call: one line with its status and title.
-    pub fn tool_call(&mut self, update: &Value) -> Vec<TranscriptEntry> {
-        let mut out = self.close();
-        let id = str_field(update, "toolCallId").unwrap_or_default();
-        let title = str_field(update, "title").unwrap_or_else(|| "tool call".to_string());
-        let status = str_field(update, "status").unwrap_or_else(|| "pending".to_string());
-        out.push(tool_line(&status, &title));
-        self.tools.insert(id, (title, status));
-        out
-    }
-
-    /// A tool call's update: a new line when its status changes.
-    pub fn tool_update(&mut self, update: &Value) -> Vec<TranscriptEntry> {
-        let id = str_field(update, "toolCallId").unwrap_or_default();
-        let entry = self
-            .tools
-            .entry(id)
-            .or_insert_with(|| ("tool call".to_string(), String::new()));
-        if let Some(title) = str_field(update, "title") {
-            entry.0 = title;
-        }
-        let Some(status) = str_field(update, "status").filter(|s| *s != entry.1) else {
-            return Vec::new();
-        };
-        entry.1 = status;
-        let line = tool_line(&entry.1, &entry.0);
-        let mut out = self.close();
-        out.push(line);
-        out
-    }
-
-    /// The agent's plan: one line with its progress and the entry in progress.
-    pub fn plan(&mut self, update: &Value) -> Vec<TranscriptEntry> {
-        let mut out = self.close();
-        let entries = update.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
-        let done = entries.iter().filter(|e| status_of(e) == "completed").count();
-        let mut line = format!("Plan: {done} of {} done", entries.len());
-        if let Some(current) = entries.iter().find(|e| status_of(e) == "in_progress") {
-            line.push_str(&format!("; in progress: {}", str_field(current, "content").unwrap_or_default()));
-        }
-        out.push(TranscriptEntry::Plain(line));
-        out
-    }
-
     /// The text still arriving, if any.
     pub fn live(&self) -> Option<Live> {
         match self.block {
@@ -190,18 +142,6 @@ impl Stream {
     }
 }
 
-fn tool_line(status: &str, title: &str) -> TranscriptEntry {
-    TranscriptEntry::Plain(format!("[{status}] {title}"))
-}
-
-fn str_field(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-fn status_of(entry: &Value) -> &str {
-    entry.get("status").and_then(Value::as_str).unwrap_or("")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,22 +180,6 @@ mod tests {
         s.user_chunk("tests");
         let out = s.agent_chunk("ok\n");
         assert_eq!(out[0], TranscriptEntry::UserMessage("fix the tests".into()));
-    }
-
-    #[test]
-    fn tool_calls_and_plan_print_one_line_each() {
-        let mut s = Stream::default();
-        let out = s.tool_call(&json!({"toolCallId": "t1", "title": "Read a.txt", "status": "pending"}));
-        assert_eq!(out, vec![TranscriptEntry::Plain("[pending] Read a.txt".into())]);
-        assert!(s.tool_update(&json!({"toolCallId": "t1", "status": "pending"})).is_empty());
-        let out = s.tool_update(&json!({"toolCallId": "t1", "status": "completed"}));
-        assert_eq!(out, vec![TranscriptEntry::Plain("[completed] Read a.txt".into())]);
-        let out = s.plan(&json!({"entries": [
-            {"content": "a", "status": "completed"},
-            {"content": "b", "status": "in_progress"},
-            {"content": "c", "status": "pending"}
-        ]}));
-        assert_eq!(out, vec![TranscriptEntry::Plain("Plan: 1 of 3 done; in progress: b".into())]);
     }
 
     #[test]

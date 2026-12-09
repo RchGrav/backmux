@@ -219,9 +219,19 @@ Each item names the code that implements it.
    setting is unset. A client that sends no name, such as an editor through
    `backmux acp --attach`, is named `editor <client ID>`. The events
    `controller_changed` (`controllerName`, `previousName`),
-   `client_overflow` and `client_closed` (`clientName`) carry the names, so
-   the interface says "Control moved to rich's interface" rather than a
-   client number. **(filled in, 2026-12-09)**
+   `client_overflow` and `client_closed` (`clientName`),
+   `permission_requested` (`controllerName`) and `permission_answered`
+   (`answeredByName`) carry the names, so the interface says "Control
+   moved to rich's interface" rather than a client number. **(filled in,
+   2026-12-09)**
+9. The broker sends an agent's `session/request_permission` to the
+   controller only. It also sends every joined client a `_backmux/event`
+   of type `permission_requested` (`toolCall`, `controller`,
+   `controllerName`), and one of type `permission_answered` (`toolCall`,
+   `outcome`, `answeredBy`, `answeredByName`) when the controller answers
+   or `session/cancel` answers it cancelled. The log keeps both, and the
+   replay sends both, so a watching pane counts the open requests and
+   shows "waiting for <controller name>". **(filled in, 2026-12-09)**
 
 ## 6. The Backmux interface
 

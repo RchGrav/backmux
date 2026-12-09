@@ -7,6 +7,13 @@ message per line. A prompt gets one reasoning chunk and two message chunks,
 then the response; when the prompt contains "slow", the message chunks
 come after a pause of SLOW_SECONDS. It reports config options (model "opus", thought_level
 "high", and a mode) and one command, "review". It starts no real agent.
+
+The prompt "tools" runs a turn with tool calls instead: a read tool call
+that completes with three lines of text, a plan with two entries, and an
+execute tool call for "rm -rf build" that asks permission with
+session/request_permission (options allow_once and reject_once). The turn
+ends when the permission is answered or the turn is cancelled. With
+--answers FILE, each answer's outcome is appended to FILE as one JSON line.
 """
 import json
 import sys
@@ -22,6 +29,9 @@ OPTIONS = [
 ]
 SESSION = "fake-session-1"
 SLOW_SECONDS = 3
+PERMISSION_ID = 900
+ANSWERS = sys.argv[sys.argv.index("--answers") + 1] if "--answers" in sys.argv else None
+waiting = {}  # the "tools" prompt waiting for its permission answer: {"id": ...}
 
 
 def send(msg):
@@ -29,14 +39,52 @@ def send(msg):
     sys.stdout.flush()
 
 
-def update(kind, **fields):
-    body = {"sessionUpdate": kind}
+def update(session_update, **fields):
+    body = {"sessionUpdate": session_update}
     body.update(fields)
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
 
 
 def text(t):
     return {"type": "text", "text": t}
+
+
+def plan(first, second):
+    update("plan", entries=[
+        {"content": "Read the README", "priority": "high", "status": first},
+        {"content": "Remove the build folder", "priority": "medium", "status": second}])
+
+
+def start_tools(rid):
+    update("tool_call", toolCallId="t1", title="README.md", kind="read", status="pending",
+           locations=[{"path": "README.md", "line": 1}])
+    update("tool_call_update", toolCallId="t1", status="completed",
+           content=[{"type": "content", "content": text("# Fake project\nline two\nline three")}])
+    plan("completed", "in_progress")
+    update("tool_call", toolCallId="t2", title="Remove the build folder", kind="execute", status="pending",
+           rawInput={"command": "rm -rf build"})
+    waiting["id"] = rid
+    send({"jsonrpc": "2.0", "id": PERMISSION_ID, "method": "session/request_permission", "params": {
+        "sessionId": SESSION,
+        "toolCall": {"toolCallId": "t2", "title": "Remove the build folder", "kind": "execute",
+                     "rawInput": {"command": "rm -rf build"}},
+        "options": [{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}]}})
+
+
+def finish_tools(outcome):
+    if ANSWERS:
+        with open(ANSWERS, "a") as f:
+            f.write(json.dumps(outcome) + "\n")
+    rid = waiting.pop("id", None)
+    if rid is None:
+        return
+    allowed = outcome.get("optionId") == "allow-once"
+    update("tool_call_update", toolCallId="t2", status="completed" if allowed else "failed",
+           content=[{"type": "content", "content": text("Removed." if allowed else "Not run: permission refused.")}])
+    plan("completed", "completed")
+    stop = "cancelled" if outcome.get("outcome") == "cancelled" else "end_turn"
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": stop}})
 
 
 for line in sys.stdin:
@@ -54,8 +102,16 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": SESSION, "configOptions": OPTIONS}})
         update("available_commands_update", availableCommands=[
             {"name": "review", "description": "Review the changes", "input": {"hint": "path"}}])
+    elif method is None and rid == PERMISSION_ID:
+        finish_tools((msg.get("result") or {}).get("outcome") or {})
+    elif method == "session/cancel":
+        if "id" in waiting:
+            finish_tools({"outcome": "cancelled"})
     elif method == "session/prompt":
         asked = " ".join(b.get("text", "") for b in params.get("prompt", []))
+        if asked == "tools":
+            start_tools(rid)
+            continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
         if "slow" in asked:
             time.sleep(SLOW_SECONDS)

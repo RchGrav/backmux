@@ -1,6 +1,8 @@
 //! The interface's attached agent: `/agent`, the connection, the session
 //! state machine, and what they show (transcript entries, the status line,
-//! the harness's commands in the menu, and the live area above the input).
+//! the harness's commands in the menu, and the live area above the input:
+//! the plan, running tool calls, the text still arriving, and the
+//! permission box).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,15 +14,17 @@ use super::agent_cmd::{first_installed_harness, inspect_broker, plan, running_br
 use super::agent_conn::{ConnEvent, Connection};
 use super::commands::TranscriptEntry;
 use super::menu::CommandMenu;
+use super::permission::PermKey;
 use super::session::{Effect, Session, SessionTarget};
 use super::session_stream::Live;
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
+use super::tool_view::turn_lines;
 use crate::acp::sock::broker_socket_path;
 
 /// How long the interface tries to reach a broker's socket.
 const CONNECT_WAIT: Duration = Duration::from_secs(15);
-/// Most rows the reasoning panel takes.
+/// Most rows the Ctrl-O panel takes.
 const PANEL_ROWS: usize = 12;
 
 /// The name this pane gives the broker: "<chat name>'s interface", or
@@ -170,21 +174,31 @@ impl AgentPane {
         running.then(|| self.with_session(Session::cancel))
     }
 
-    /// Ctrl-O: opens or closes the reasoning panel.
+    /// True while a permission box waits for this pane's answer.
+    pub fn permission_open(&self) -> bool {
+        self.attached.as_ref().is_some_and(|(s, _)| s.turn().permission_box().is_some())
+    }
+
+    /// A key for the permission box.
+    pub fn permission_key(&mut self, key: PermKey) -> Vec<TranscriptEntry> {
+        self.with_session(|s| s.permission_key(key))
+    }
+
+    /// Ctrl-O: opens or closes the panel with the newest of the latest tool
+    /// output and the latest reasoning.
     pub fn toggle_reasoning(&mut self) -> Vec<TranscriptEntry> {
         if self.reasoning_open {
             self.reasoning_open = false;
             return Vec::new();
         }
-        let has = self.attached.as_ref().is_some_and(|(s, _)| !s.last_thought().is_empty());
-        if !has {
-            return vec![TranscriptEntry::Notice("No reasoning to show.".into())];
+        if self.attached.as_ref().and_then(|(s, _)| fold(s)).is_none() {
+            return vec![TranscriptEntry::Notice("No tool output or reasoning to show.".into())];
         }
         self.reasoning_open = true;
         Vec::new()
     }
 
-    /// Esc: closes the reasoning panel; false when it was not open.
+    /// Esc: closes the Ctrl-O panel; false when it was not open.
     pub fn close_panel(&mut self) -> bool {
         std::mem::replace(&mut self.reasoning_open, false)
     }
@@ -209,33 +223,49 @@ impl AgentPane {
         }
     }
 
-    /// The rows above the input: the reasoning panel when open, else the
-    /// text still arriving. Each row fits `width`.
+    /// The rows above the input: the Ctrl-O panel when open; else the plan,
+    /// the running tool calls, the text still arriving, and the permission
+    /// box. Each row fits `width`.
     pub fn panel_lines(&self, width: u16) -> Vec<Line<'static>> {
         let Some((session, _)) = &self.attached else {
             return Vec::new();
         };
         let dim = Style::default().fg(Color::DarkGray);
-        let width = usize::from(width.max(10));
-        if self.reasoning_open {
+        let cols = usize::from(width.max(10));
+        if let Some((heading, text)) = fold(session).filter(|_| self.reasoning_open) {
             let mut rows = vec![Line::from(Span::styled(
-                "Reasoning · Ctrl-O or Esc to close",
+                format!("{heading} · Ctrl-O or Esc to close"),
                 dim.add_modifier(Modifier::BOLD),
             ))];
-            let body = wrap(session.last_thought(), width);
+            let body = wrap(&text, cols);
             let skip = body.len().saturating_sub(PANEL_ROWS - 1);
             rows.extend(body.into_iter().skip(skip).map(|r| Line::from(Span::styled(r, dim))));
             return rows;
         }
+        let mut rows = turn_lines(session.turn(), cols);
         match session.live() {
-            Some(Live::Agent(text)) => wrap(&text, width).into_iter().map(Line::from).collect(),
+            Some(Live::Agent(text)) => rows.extend(wrap(&text, cols).into_iter().map(Line::from)),
             Some(Live::Thought(folded)) => {
-                let row: String = folded.chars().take(width).collect();
-                vec![Line::from(Span::styled(row, dim))]
+                let row: String = folded.chars().take(cols).collect();
+                rows.push(Line::from(Span::styled(row, dim)));
             }
-            None => Vec::new(),
+            None => {}
         }
+        if let Some(b) = session.turn().permission_box() {
+            rows.extend(b.lines(width));
+        }
+        rows
     }
+}
+
+/// What Ctrl-O opens: the newest of the latest tool output and the latest
+/// reasoning, as a heading and the text.
+fn fold(session: &Session) -> Option<(String, String)> {
+    if let Some((title, text)) = session.turn().newest_output() {
+        return Some((format!("Output of {title}"), text.clone()));
+    }
+    let thought = session.last_thought();
+    (!thought.is_empty()).then(|| ("Reasoning".to_string(), thought.to_string()))
 }
 
 /// Wraps `text` at spaces into rows of at most `width` characters; a word
