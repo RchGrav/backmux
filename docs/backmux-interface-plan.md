@@ -91,6 +91,14 @@ and a test fails when the two disagree, as the Ctrl-Space ? panel and
 2. A harness's commands carry its name, `/claude:review`; the interface
    sends the harness `/review` as prompt text, which is how ACP runs
    commands (design, section 6.6).
+2a. A command that needs the terminal (`/attach`, `/shell`, `/call`,
+   `/manager`, `/connect`, `/top`, and the others the CLI runs
+   interactively) gets it: the interface leaves raw mode, clears its
+   input area, runs the command on the real terminal, waits for it, and
+   draws the input again below its output. Detaching (Ctrl-Space ])
+   returns to the interface. **(filled in, 2026-12-09)**
+2b. The menu and `/help` list only commands that work in this build.
+   **(filled in, 2026-12-09)**
 3. The command menu shows both groups, Backmux's first, each with its
    description and the hint for its input.
 4. In the no-agent setup only Backmux's commands exist, and plain text in
