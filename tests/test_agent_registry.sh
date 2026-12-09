@@ -60,12 +60,13 @@ EOF
 chmod +x "$TMP/pkg-src/bin/reg-demo-acp"
 tar -czf "$TMP/reg-demo.tar.gz" -C "$TMP/pkg-src" .
 
-# Build a slow-starting fake agent on PATH for the Esc-cancel startup test.
-cat >"$TMP/fakebin/slow-demo" <<'EOF'
+# Build a slow-starting fake agent in Backmux's agent cache for the Esc-cancel startup test.
+mkdir -p "$HOME/.cache/backmux/agents/slow-demo/1.0.0"
+cat >"$HOME/.cache/backmux/agents/slow-demo/1.0.0/slow-demo" <<'EOF'
 #!/bin/sh
 sleep 15
 EOF
-chmod +x "$TMP/fakebin/slow-demo"
+chmod +x "$HOME/.cache/backmux/agents/slow-demo/1.0.0/slow-demo"
 
 # Write local offline registry.json (no sha256 on reg-demo to test confirm prompt).
 REG_FILE="$TMP/registry.json"
@@ -154,9 +155,10 @@ grep -q 'reg-demo' <<<"$screen" || fail "picker missing reg-demo: $screen"
 
 # Move to reg-demo (2nd item), press Enter -> confirmation prompt (no sha256).
 "$BM" send ui-reg -k Down -k Enter || fail "select reg-demo failed"
-expect ui-reg 'No SHA-256 digest is listed'
+expect ui-reg 'no digest in the registry'
 screen="$("$BM" peek ui-reg)"
 grep -q 'local file' <<<"$screen" || fail "confirm prompt missing host/source: $screen"
+grep -q 'Command:' <<<"$screen" || fail "confirm prompt missing command: $screen"
 # Cancel once with 'n'.
 "$BM" send ui-reg --text 'n' || fail "cancel install failed"
 expect ui-reg 'Installation cancelled'
@@ -166,7 +168,7 @@ expect ui-reg 'Installation cancelled'
 "$BM" send ui-reg '/agent' --enter || fail "send /agent (2) failed"
 expect ui-reg 'Available to install'
 "$BM" send ui-reg -k Down -k Enter || fail "select reg-demo (2) failed"
-expect ui-reg 'No SHA-256 digest is listed'
+expect ui-reg 'no digest in the registry'
 "$BM" send ui-reg --text 'y' || fail "confirm install failed"
 expect ui-reg 'This pane controls it'
 [ -x "$HOME/.cache/backmux/agents/reg-demo/0.1.0/bin/reg-demo-acp" ] \

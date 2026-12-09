@@ -4,6 +4,7 @@ pub mod agent_cmd;
 pub mod agent_conn;
 pub mod agent_pane;
 pub mod agent_picker;
+mod agent_tasks;
 pub mod commands;
 pub mod complete;
 pub mod diff;

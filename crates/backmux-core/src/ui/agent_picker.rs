@@ -20,20 +20,22 @@ pub enum PickerAction {
     Notice(String),
     Start { harness: String, notice: Option<String> },
     Prompt(Box<InstallPrompt>),
+    InstallBackground(Box<InstallPrompt>),
 }
 
-/// Runs local installation for `agent` and converts the result into a `PickerAction`.
-pub fn run_install_action(
+/// Checks install confirmation requirements for `agent` (never downloads).
+pub fn prepare_install_action(
     agent: &RegistryAgent,
     method: &InstallMethod,
     home: &std::path::Path,
-    allow_unverified: bool,
+    allow_local_archive: bool,
 ) -> PickerAction {
-    match install_agent(agent, method, home, allow_unverified) {
+    match install_agent(agent, method, home, false, allow_local_archive) {
         Ok(InstallOutcome::NeedsConfirm(confirm)) => PickerAction::Prompt(Box::new(InstallPrompt {
             confirm,
             agent: agent.clone(),
             method: method.clone(),
+            allow_local_archive,
         })),
         Ok(InstallOutcome::Installed { install_dir, .. }) => PickerAction::Start {
             harness: agent.id.clone(),
@@ -52,12 +54,17 @@ pub fn run_install_action(
 pub struct AgentPicker {
     entries: Vec<AgentEntry>,
     default_agent: Option<String>,
+    allow_local_archive: bool,
     selected: usize,
 }
 
 impl AgentPicker {
     /// Creates a picker ordered: Installed, then Available to install, then Unsupported.
-    pub fn new(mut entries: Vec<AgentEntry>, default_agent: Option<String>) -> Self {
+    pub fn new(
+        mut entries: Vec<AgentEntry>,
+        default_agent: Option<String>,
+        allow_local_archive: bool,
+    ) -> Self {
         entries.sort_by_key(|e| match &e.availability {
             AgentAvailability::Installed { .. } => 0u8,
             AgentAvailability::Available(_) => 1u8,
@@ -66,6 +73,7 @@ impl AgentPicker {
         Self {
             entries,
             default_agent,
+            allow_local_archive,
             selected: 0,
         }
     }
@@ -113,7 +121,7 @@ impl AgentPicker {
                         notice: None,
                     },
                     AgentAvailability::Available(method) => {
-                        run_install_action(&entry.agent, &method, home, false)
+                        prepare_install_action(&entry.agent, &method, home, self.allow_local_archive)
                     }
                     AgentAvailability::Unsupported(why) => PickerAction::Notice(format!(
                         "{} cannot be installed here: {why}.",
@@ -251,12 +259,13 @@ pub fn render_agent_picker(frame: &mut Frame<'_>, area: Rect, picker: &AgentPick
     frame.render_widget(Paragraph::new(visible), area);
 }
 
-/// One-time confirmation prompt for an agent with no SHA-256 digest (or first-time npx/uvx).
+/// First-install confirmation prompt showing host, digest status, argv, and env.
 #[derive(Debug, Clone)]
 pub struct InstallPrompt {
     pub confirm: InstallConfirm,
     pub agent: RegistryAgent,
     pub method: InstallMethod,
+    pub allow_local_archive: bool,
 }
 
 impl InstallPrompt {
@@ -270,28 +279,42 @@ impl InstallPrompt {
             "Install {} ({} {})?",
             self.confirm.agent_name, self.confirm.agent_id, self.confirm.version
         );
-        vec![
+        let mut lines = vec![
             Line::from(Span::styled(title, bold_yellow)),
             Line::from(format!(
                 "  Source: {} from {}",
                 self.confirm.method_label, self.confirm.source_detail
             )),
-            Line::from(Span::styled(format!("  {}", self.confirm.reason), yellow)),
             Line::from(Span::styled(
-                "  Enter or y to install and start · Esc or n to cancel",
-                dim,
+                format!("  Digest: {}", self.confirm.digest_note),
+                yellow,
             )),
-        ]
+            Line::from(format!("  Command: {}", self.confirm.argv.join(" "))),
+        ];
+        if !self.confirm.env.is_empty() {
+            let env_str: Vec<String> = self
+                .confirm
+                .env
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            lines.push(Line::from(format!("  Env: {}", env_str.join(" "))));
+        }
+        lines.push(Line::from(Span::styled(
+            "  Enter or y to install and start · Esc or n to cancel",
+            dim,
+        )));
+        lines
     }
 
     pub fn desired_height(&self, max_rows: u16) -> u16 {
         (self.lines().len() as u16).min(max_rows)
     }
 
-    pub fn handle_key(&self, code: KeyCode, home: &std::path::Path) -> PickerAction {
+    pub fn handle_key(&self, code: KeyCode) -> PickerAction {
         match code {
             KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
-                run_install_action(&self.agent, &self.method, home, true)
+                PickerAction::InstallBackground(Box::new(self.clone()))
             }
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
                 PickerAction::Notice("Installation cancelled.".into())
@@ -344,7 +367,7 @@ mod tests {
                 },
             },
         ];
-        let mut picker = AgentPicker::new(entries, Some("alpha".into()));
+        let mut picker = AgentPicker::new(entries, Some("alpha".into()), false);
         let (lines, _) = picker.display_lines();
         let text: String = lines
             .iter()
