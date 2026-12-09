@@ -40,6 +40,7 @@
 
 static const char usage[] =
     "usage: backmux acp --attach <id>\n"
+    "       backmux acp --serve [--name <name>] [--agent <harness>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n"
     "       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
     "       backmux acp [--agent <harness>] [--session <id>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n";
 
@@ -300,14 +301,47 @@ static int run_rust_acp_connect(const struct backmux_store *store, const char *t
     return 0;
 }
 
+/* backmux acp --serve: starts the broker as a server record, `backmux server
+ * [--name NAME] -- backmux acp _serve ...`, so list, logs and end treat it as
+ * any server. backmux server prints the record's ID. */
+static int serve_as_record(const char *name, const char *host, const char *cwd, const char *agent, bool use_vault,
+                           int argc, char **argv) {
+    if (backmux_console_fallback_selected()) {
+        fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
+        return 1;
+    }
+    char self[BACKMUX_PATH_MAX];
+    const char **args = calloc((size_t)argc + 20, sizeof(*args));
+    if (!args || backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
+        fputs("backmux: error: cannot find the backmux executable\n", stderr);
+        free(args);
+        return 1;
+    }
+    int n = 0;
+    args[n++] = self, args[n++] = "server";
+    if (name) args[n++] = "--name", args[n++] = name;
+    args[n++] = "--", args[n++] = self, args[n++] = "acp", args[n++] = "_serve";
+    if (agent) args[n++] = "--agent", args[n++] = agent;
+    if (host) args[n++] = "--host", args[n++] = host;
+    if (cwd) args[n++] = "--cwd", args[n++] = cwd;
+    if (use_vault) args[n++] = "--vault";
+    if (argc > 0) args[n++] = "--";
+    for (int i = 0; i < argc; i++) args[n++] = argv[i];
+    args[n] = NULL;
+    execv(self, (char *const *)args);
+    fprintf(stderr, "backmux: error: cannot run %s: %s\n", self, strerror(errno));
+    free(args);
+    return 1;
+}
+
 int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {
     (void)inv;
     if (argc >= 1 && !strcmp(argv[0], "_serve")) {
         return run_rust_acp_serve(store, argc - 1, argv + 1);
     }
-    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL;
+    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL;
     const char *home = getenv("HOME");
-    bool use_vault = false;
+    bool use_vault = false, serve = false;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
         if (!strcmp(argv[at], "-h") || !strcmp(argv[at], "--help")) return BACKMUX_RC_SHOW_HELP;
@@ -315,15 +349,17 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             at++;
             break;
         }
-        if (!strcmp(argv[at], "--vault")) {
-            use_vault = true;
+        if (!strcmp(argv[at], "--vault") || !strcmp(argv[at], "--serve")) {
+            if (!strcmp(argv[at], "--vault")) use_vault = true;
+            else serve = true;
             continue;
         }
         if ((!strcmp(argv[at], "--host") || !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
-             !strcmp(argv[at], "--session") || !strcmp(argv[at], "--attach")) &&
+             !strcmp(argv[at], "--session") || !strcmp(argv[at], "--attach") || !strcmp(argv[at], "--name")) &&
             at + 1 < argc) {
             const char *flag = argv[at++];
             if (!strcmp(flag, "--host")) host = argv[at];
+            else if (!strcmp(flag, "--name")) name = argv[at];
             else if (!strcmp(flag, "--cwd")) cwd = argv[at];
             else if (!strcmp(flag, "--agent")) agent = argv[at];
             else if (!strcmp(flag, "--session")) session_id = argv[at];
@@ -332,6 +368,17 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
+    }
+    if (serve) {
+        if (attach_id || session_id || (!agent && at >= argc)) {
+            fputs(usage, stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        return serve_as_record(name, host, cwd, agent, use_vault, argc - at, argv + at);
+    }
+    if (name) {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
     }
     if (attach_id) {
         if (host || cwd || agent || session_id || use_vault || at < argc) {
