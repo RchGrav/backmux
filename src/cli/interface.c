@@ -1,4 +1,4 @@
-/* cli/interface.c - backmux interface: launch the primary-screen agent interface. */
+/* cli/interface.c - backmux interface: open the Backmux primary-screen interface. */
 #include "backmux/config.h"
 #include "backmux/cli.h"
 #include "backmux_core.h"
