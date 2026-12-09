@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Integration test for an agent session in `backmux interface`: /agent starts
+# an ACP broker for a fake agent (tests/fake_acp_agent.py) and attaches to it
+# as controller; a prompt shows the reply, the folded reasoning, and the
+# status line's model and thinking level; the agent's command is in the menu;
+# a second interface watches and takes control with Ctrl-T. No real agent
+# starts.
+set -euo pipefail
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"
+
+if [ ! -x "$BM" ]; then
+  echo "test_interface_session: $BM not found; run 'make backmux-test' first" >&2
+  exit 1
+fi
+BM="$(CDPATH= cd -- "$(dirname -- "$BM")" && pwd)/$(basename -- "$BM")"
+FAKE="$ROOT/tests/fake_acp_agent.py"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-session-test.XXXXXX")"
+export HOME="$TMP"
+export XDG_STATE_HOME="$TMP/.local/state"
+export XDG_CONFIG_HOME="$TMP/.config"
+unset BACKMUX_ID BACKMUX_NAME
+
+cleanup() {
+  # purge all leaves a server running; end the brokers first.
+  local id
+  for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
+    "$BM" end "$id" >/dev/null 2>&1 || true
+  done
+  "$BM" purge all >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "test_interface_session: FAIL: $*" >&2
+  exit 1
+}
+
+# expect PANE TEXT: waits for TEXT on PANE's screen.
+expect() {
+  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+}
+
+"$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
+
+# 1. backmux acp --serve needs a harness or a command.
+if "$BM" acp --serve 2>"$TMP/serve.err"; then fail "acp --serve ran with no harness"; fi
+grep -q 'acp --serve' "$TMP/serve.err" || fail "acp --serve usage missing: $(cat "$TMP/serve.err")"
+
+# 2. /agent starts the fake agent's broker and attaches as controller.
+"$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
+expect ui-a 'idle · no agent'
+"$BM" send ui-a "/agent fake -- python3 $FAKE" --enter || fail "send /agent failed"
+expect ui-a 'This pane controls it'
+expect ui-a 'fake · opus · thinking: high'
+"$BM" list | grep -q 'Service.*Running' || fail "the broker is not a running server record: $("$BM" list)"
+
+# 3. A prompt: the reply, the folded reasoning, and the status line.
+"$BM" send ui-a 'What is two plus two?' --enter || fail "send prompt failed"
+expect ui-a 'Fake reply to What is two plus two?.'
+screen="$("$BM" peek ui-a)"
+grep -q '> What is two plus two?' <<<"$screen" || fail "prompt echo missing: $screen"
+grep -q 'Thinking… Weighing the question' <<<"$screen" || fail "folded reasoning missing: $screen"
+grep -q 'idle · controller' <<<"$screen" || fail "status left missing: $screen"
+
+# 4. The agent's command is in the menu, and choosing it sends /review.
+"$BM" send ui-a --text '/fa' || fail "send /fa failed"
+expect ui-a '/fake:review'
+"$BM" peek ui-a | grep -q 'Review the changes' || fail "command description missing: $("$BM" peek ui-a)"
+"$BM" send ui-a -k C-u || fail "send C-u failed"
+"$BM" send ui-a '/fake:review src' --enter || fail "send /fake:review failed"
+expect ui-a 'Fake reply to /review src.'
+
+# 5. Ctrl-O opens the reasoning, Esc closes it; Shift-Tab sets the next mode.
+"$BM" send ui-a -k C-o || fail "send C-o failed"
+expect ui-a 'Reasoning · Ctrl-O or Esc to close'
+"$BM" send ui-a -k Escape || fail "send Esc failed"
+"$BM" send ui-a -k S-Tab || fail "send S-Tab failed"
+expect ui-a 'Mode: Plan'
+
+# 6. A second interface watches; its input sends nothing; Ctrl-T takes control.
+"$BM" detach --name ui-b --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-b failed"
+expect ui-b 'idle · no agent'
+"$BM" send ui-b '/agent' --enter || fail "send /agent to ui-b failed"
+expect ui-b 'This pane is watching'
+expect ui-b 'idle · watching'
+"$BM" peek ui-b | grep -q 'Fake reply to What is two plus two?.' || fail "replay missing: $("$BM" peek ui-b)"
+"$BM" send ui-b 'from the watcher' --enter || fail "send text to ui-b failed"
+expect ui-b 'the message was not sent. Ctrl-T to take control'
+"$BM" send ui-b -k C-t || fail "send C-t failed"
+expect ui-b 'This pane controls the session'
+expect ui-b 'idle · controller'
+expect ui-a 'Control moved to client'
+expect ui-a 'idle · watching'
+
+# 7. With agent features off, /agent gives a notice instead of starting.
+"$BM" config set agent-features off >/dev/null || fail "config set agent-features failed"
+"$BM" detach --name ui-c --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-c failed"
+expect ui-c 'idle · no agents'
+"$BM" send ui-c '/agent claude' --enter || fail "send /agent to ui-c failed"
+expect ui-c '/agent is an agent command, and agent features are off'
+
+echo "test_interface_session: PASS"

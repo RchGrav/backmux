@@ -46,7 +46,7 @@ grep -q 'requires a terminal' "$TMP/notty.err" || fail "missing terminal error: 
 
 # 3. Drive `backmux interface` inside a detached Backmux PTY. The first start
 # offers the first-run wizard; Esc skips it and saves wizard skipped.
-(cd "$WORK" && "$BM" detach --name ui-test -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
+(cd "$WORK" && "$BM" detach --name ui-test --size 80 40 -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
 "$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "welcome/status never appeared"
 "$BM" wait ui-test --match 'First run: set up Backmux' --timeout 5000 >/dev/null \
   || fail "first start did not offer the wizard: $("$BM" peek ui-test)"
@@ -62,7 +62,8 @@ grep -q '/ for commands' <<<"$screen" || fail "welcome missing tips: $screen"
 grep -q '────────' <<<"$screen" || fail "missing horizontal rules: $screen"
 grep -q 'idle · no agent' <<<"$screen" || fail "missing status line: $screen"
 
-# 4. /help prints key table and available commands above the rules.
+# 4. /help prints key table and available commands above the rules (the pane
+# is 40 rows, so the whole table stays on the screen).
 "$BM" send ui-test '/help' --enter || fail "send /help failed"
 "$BM" wait ui-test --match 'Leave the interface' --timeout 5000 >/dev/null || fail "/help output missing"
 screen="$("$BM" peek ui-test)"
@@ -240,6 +241,16 @@ if "$BM" peek ui-wz | grep -q '/mcp'; then
   fail "the menu lists /mcp with agent features off: $("$BM" peek ui-wz)"
 fi
 "$BM" send ui-wz -k C-u || fail "send C-u failed"
+# A hidden command typed whole runs as typed: the notice, never /wizard, whose
+# description mentions agents.
+"$BM" send ui-wz --text '/agent' || fail "send /agent failed"
+"$BM" wait ui-wz --idle 250 --timeout 2000 >/dev/null || true
+"$BM" send ui-wz -k Enter || fail "send Enter after /agent failed"
+"$BM" wait ui-wz --match '/agent is an agent command, and agent features are off' --timeout 3000 >/dev/null \
+  || fail "/agent then Enter did not give the agents-off notice: $("$BM" peek ui-wz)"
+if "$BM" peek ui-wz | grep -q 'Set up Backmux · 1/4'; then
+  fail "/agent then Enter opened the wizard: $("$BM" peek ui-wz)"
+fi
 "$BM" send ui-wz 'hello agents' --enter || fail "send plain text failed"
 "$BM" wait ui-wz --match 'Agent features are off' --timeout 3000 >/dev/null || fail "agents-off notice missing"
 "$BM" send ui-wz '/exit' --enter || fail "send /exit to ui-wz failed"

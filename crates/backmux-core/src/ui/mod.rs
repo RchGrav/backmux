@@ -1,13 +1,22 @@
 //! Primary-screen interactive interface for Backmux (`backmux interface`).
 
+pub mod agent_cmd;
+pub mod agent_conn;
+pub mod agent_pane;
 pub mod commands;
 pub mod complete;
 pub mod exec;
 pub mod handoff;
 pub mod input;
+mod keys;
 pub mod menu;
 pub mod registry;
 pub mod screen;
+pub mod session;
+pub mod session_config;
+pub mod session_stream;
+#[cfg(test)]
+mod session_tests;
 pub mod setup;
 pub mod status;
 pub mod wizard;
@@ -17,33 +26,41 @@ pub mod wizard_view;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crossterm::cursor::Show;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
 use crossterm::tty::IsTty;
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
+use self::agent_pane::AgentPane;
 use self::commands::{handle_submission, CommandAction, TranscriptEntry};
 use self::complete::FileComplete;
 use self::input::InputState;
 use self::menu::CommandMenu;
 use self::screen::{
     desired_viewport_height, entries_to_lines, render_inline_chrome, render_lines_into_buffer,
-    welcome_lines, wrapped_row_count, InlinePopup, WelcomeInfo,
+    session_lines, welcome_lines, wrapped_row_count, InlinePopup, WelcomeInfo,
 };
 use self::setup::UiSettings;
 use self::status::StatusState;
-use self::wizard_flow::{agents_off_reply, handle_setup_key, SetupState};
+use self::wizard_flow::{agents_off_reply, SetupState};
 
 /// Configuration passed from the CLI to `run`.
 #[derive(Debug, Clone)]
 pub struct InterfaceConfig {
     pub version: String,
     pub cwd: String,
+    /// The user's store, where ACP broker sockets are.
+    pub store_dir: Option<PathBuf>,
 }
+
+/// How long the loop waits for a key before it checks the agent's
+/// connection again.
+const TICK: Duration = Duration::from_millis(40);
 
 /// Errors returned by the interface runner.
 #[derive(Debug)]
@@ -92,6 +109,7 @@ struct UiContext<'a> {
     menu: &'a mut CommandMenu,
     complete: &'a mut FileComplete,
     setup: &'a mut SetupState,
+    agent: &'a mut AgentPane,
 }
 
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
@@ -119,24 +137,39 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut terminal = create_inline_terminal(viewport_height)?;
 
     let cwd_path = PathBuf::from(&cfg.cwd);
+    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path);
     let welcome = WelcomeInfo {
         version: cfg.version,
         cwd: cfg.cwd,
     };
     insert_lines(&mut terminal, welcome_lines(&welcome))?;
 
+    // Draw only after a change: a pane that redraws on every tick is never
+    // idle to `backmux wait --idle`.
+    let mut dirty = true;
     loop {
-        let (_, cur_h) = terminal::size()?;
-        let popup = active_popup(&menu, &complete, &setup);
-        let want_height = desired_viewport_height(&input, &popup, cur_h);
-        if want_height != viewport_height {
-            terminal.clear()?;
-            viewport_height = want_height;
-            terminal = create_inline_terminal(viewport_height)?;
+        if let Some(printed) = agent.pump() {
+            print_session(&mut terminal, &printed)?;
+            dirty = true;
+        }
+        if dirty {
+            agent.sync(&mut status, &mut menu);
+            let (cur_w, cur_h) = terminal::size()?;
+            let popup = active_popup(&menu, &complete, &setup, &agent, cur_w);
+            let want_height = desired_viewport_height(&input, &popup, cur_h);
+            if want_height != viewport_height {
+                terminal.clear()?;
+                viewport_height = want_height;
+                terminal = create_inline_terminal(viewport_height)?;
+            }
+            terminal.draw(|frame| render_inline_chrome(frame, &input, &status, &popup))?;
+            dirty = false;
         }
 
-        terminal.draw(|frame| render_inline_chrome(frame, &input, &status, &popup))?;
-
+        if !event::poll(TICK)? {
+            continue;
+        }
+        dirty = true;
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 let mut ctx = UiContext {
@@ -146,12 +179,12 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                     menu: &mut menu,
                     complete: &mut complete,
                     setup: &mut setup,
+                    agent: &mut agent,
                 };
-                if handle_key_event(key, &mut ctx, &mut terminal)? {
+                if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                     break;
                 }
             }
-            Event::Resize(_, _) => {}
             _ => {}
         }
     }
@@ -167,6 +200,8 @@ fn active_popup<'a>(
     menu: &'a CommandMenu,
     complete: &'a FileComplete,
     setup: &'a SetupState,
+    agent: &AgentPane,
+    width: u16,
 ) -> InlinePopup<'a> {
     if let Some(wizard) = &setup.wizard {
         InlinePopup::Wizard(wizard)
@@ -177,7 +212,12 @@ fn active_popup<'a>(
     } else if menu.is_open() {
         InlinePopup::CommandMenu(menu)
     } else {
-        InlinePopup::None
+        let lines = agent.panel_lines(width);
+        if lines.is_empty() {
+            InlinePopup::None
+        } else {
+            InlinePopup::Lines(lines)
+        }
     }
 }
 
@@ -198,6 +238,15 @@ fn create_inline_terminal(
             viewport: Viewport::Inline(height),
         },
     )
+}
+
+/// Prints the agent session's entries as they are, with no blank line
+/// added.
+fn print_session(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    entries: &[TranscriptEntry],
+) -> io::Result<()> {
+    insert_lines(terminal, session_lines(entries))
 }
 
 fn insert_lines(
@@ -226,7 +275,8 @@ fn submit_input(
             insert_lines(terminal, entries_to_lines(&entries))?;
             return Ok(false);
         }
-        match handle_submission(&submitted, ctx.cwd, ctx.status.agent.as_ref()) {
+        let attached = ctx.agent.is_attached().then_some(ctx.status.agent.as_ref()).flatten();
+        match handle_submission(&submitted, ctx.cwd, attached) {
             CommandAction::Exit => return Ok(true),
             CommandAction::Append(entries) => {
                 let lines = entries_to_lines(&entries);
@@ -238,6 +288,15 @@ fn submit_input(
             CommandAction::Wizard(input) => {
                 insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
                 ctx.setup.open_wizard(false);
+            }
+            CommandAction::Agent { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.command(&args));
+                insert_lines(terminal, entries_to_lines(&entries))?;
+            }
+            CommandAction::Prompt(text) => {
+                let entries = ctx.agent.prompt(&text);
+                print_session(terminal, &entries)?;
             }
         }
     }
@@ -258,185 +317,4 @@ fn run_in_terminal(
     let entries = handoff::run_on_terminal(terminal, cmd, args, ctx.cwd)?;
     *terminal = create_inline_terminal(height)?;
     insert_lines(terminal, entries_to_lines(&entries))
-}
-
-/// Processes a single key event. Returns `Ok(true)` when the interface should exit.
-fn handle_key_event(
-    key: KeyEvent,
-    ctx: &mut UiContext<'_>,
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-) -> io::Result<bool> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-
-    // Ctrl-Space belongs to Backmux's pane prefix; never intercept it here.
-    if (ctrl && key.code == KeyCode::Char(' ')) || key.code == KeyCode::Null {
-        return Ok(false);
-    }
-
-    // The first-run offer and the wizard take the keys while they are open.
-    if handle_setup_key(key, ctx, terminal)?.is_some() {
-        return Ok(false);
-    }
-
-    // Intercept popup navigation/acceptance/dismissal before normal input keys.
-    if ctx.complete.is_open() {
-        match key.code {
-            KeyCode::Up => {
-                ctx.complete.select_prev();
-                return Ok(false);
-            }
-            KeyCode::Down => {
-                ctx.complete.select_next();
-                return Ok(false);
-            }
-            KeyCode::Tab => {
-                if let Some((start, end, path)) = ctx.complete.accept_selection() {
-                    ctx.input.replace_range_on_current_line(start, end, &path);
-                    ctx.complete.close();
-                    sync_popups(ctx);
-                }
-                return Ok(false);
-            }
-            KeyCode::Enter if !alt && !ctrl && !shift => {
-                if let Some((start, end, path)) = ctx.complete.accept_selection() {
-                    ctx.input.replace_range_on_current_line(start, end, &path);
-                    ctx.complete.close();
-                    sync_popups(ctx);
-                    return Ok(false);
-                }
-            }
-            KeyCode::Esc if !alt => {
-                ctx.complete.dismiss(ctx.input.cursor().0);
-                ctx.input.reset_esc();
-                return Ok(false);
-            }
-            _ => {}
-        }
-    } else if ctx.menu.is_open() {
-        match key.code {
-            KeyCode::Up => {
-                ctx.menu.select_prev();
-                return Ok(false);
-            }
-            KeyCode::Down => {
-                ctx.menu.select_next();
-                return Ok(false);
-            }
-            KeyCode::Tab => {
-                if let Some(item) = ctx.menu.selected_item().cloned() {
-                    ctx.input.set_text(&item.completion_text());
-                    ctx.menu.dismiss();
-                    sync_popups(ctx);
-                }
-                return Ok(false);
-            }
-            KeyCode::Enter if !alt && !ctrl && !shift => {
-                if let Some(item) = ctx.menu.selected_item().cloned() {
-                    if item.requires_args {
-                        ctx.input.set_text(&item.completion_text());
-                        ctx.menu.close();
-                        sync_popups(ctx);
-                        return Ok(false);
-                    }
-                    ctx.input.set_text(&item.slash_name);
-                    return submit_input(ctx, terminal);
-                }
-            }
-            KeyCode::Esc if !alt => {
-                ctx.menu.dismiss();
-                ctx.input.reset_esc();
-                return Ok(false);
-            }
-            _ => {}
-        }
-    }
-
-    match key.code {
-        KeyCode::Char('d') if ctrl => {
-            if ctx.input.is_empty() {
-                return Ok(true);
-            }
-        }
-        KeyCode::Char('c') if ctrl => {
-            if ctx.input.is_empty() {
-                return Ok(true);
-            }
-            ctx.input.clear();
-            sync_popups(ctx);
-        }
-        KeyCode::Char('j') if ctrl => {
-            ctx.input.insert_newline();
-            sync_popups(ctx);
-        }
-        KeyCode::Enter if shift => {
-            ctx.input.insert_newline();
-            sync_popups(ctx);
-        }
-        KeyCode::Enter if !alt && !ctrl => {
-            return submit_input(ctx, terminal);
-        }
-        KeyCode::Esc => {
-            if alt {
-                // Back-to-back ESC bytes (`\x1b\x1b`) in one read are parsed by crossterm as Alt+Esc.
-                if !ctx.input.is_empty() {
-                    ctx.input.clear();
-                    sync_popups(ctx);
-                }
-            } else if ctx.input.press_esc() {
-                sync_popups(ctx);
-            }
-        }
-        KeyCode::Backspace => {
-            ctx.input.backspace();
-            sync_popups(ctx);
-        }
-        KeyCode::Delete => {
-            ctx.input.delete();
-            sync_popups(ctx);
-        }
-        KeyCode::Left => {
-            ctx.input.move_left();
-            sync_popups(ctx);
-        }
-        KeyCode::Right => {
-            ctx.input.move_right();
-            sync_popups(ctx);
-        }
-        KeyCode::Home => {
-            ctx.input.move_home();
-            sync_popups(ctx);
-        }
-        KeyCode::End => {
-            ctx.input.move_end();
-            sync_popups(ctx);
-        }
-        KeyCode::Char('a') if ctrl => {
-            ctx.input.move_home();
-            sync_popups(ctx);
-        }
-        KeyCode::Char('e') if ctrl => {
-            ctx.input.move_end();
-            sync_popups(ctx);
-        }
-        KeyCode::Char('u') if ctrl => {
-            ctx.input.clear();
-            sync_popups(ctx);
-        }
-        KeyCode::Up => {
-            ctx.input.move_up();
-            sync_popups(ctx);
-        }
-        KeyCode::Down => {
-            ctx.input.move_down();
-            sync_popups(ctx);
-        }
-        KeyCode::Char(c) if !ctrl && !alt => {
-            ctx.input.insert_char(c);
-            sync_popups(ctx);
-        }
-        _ => {}
-    }
-    Ok(false)
 }
