@@ -1,0 +1,33 @@
+[agent]
+interface is a person's interactive terminal interface; an agent needs none of
+it. Its tasks: backmux help.
+
+The whole page: backmux help --full interface
+[person]
+usage: backmux interface
+
+Open the Backmux interface
+
+Open the Backmux interactive interface on the primary terminal screen. The
+terminal's scrollback keeps the transcript; Backmux does not switch to the
+alternate screen.
+
+The screen shows a welcome header with the Backmux version, the current working
+directory, and usage tips. Below the transcript sits a multi-line input area
+between two full-width horizontal rules and a status line beneath the lower
+rule.
+
+Keys:
+  Enter                   Send the input
+  Ctrl-J / Shift-Enter    New line in the input
+  Up / Down               Previous or next input
+  Esc Esc                 Clear non-empty input
+  Ctrl-D (empty input)    Exit the interface
+
+Commands:
+  /help                   Show keys and available commands
+  /exit, /quit            Restore the terminal and exit
+  !<command>              Run a shell command in the working directory
+
+Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
+text prints a notice instead of sending input to an agent.

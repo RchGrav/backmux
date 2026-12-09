@@ -31,6 +31,7 @@ HELP                                        config   Change your defaults
   help     Show help on a topic             remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
   acp      Run an editor's agent remotely   secret   Manage encrypted secrets
+  interface  Open the Backmux interface
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux
