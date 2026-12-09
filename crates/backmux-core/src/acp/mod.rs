@@ -15,6 +15,7 @@ pub mod server_perms;
 pub mod server_replay;
 pub mod server_spawn;
 pub mod server_state;
+mod server_turns;
 pub mod sock;
 pub mod transport;
 
@@ -24,6 +25,8 @@ mod server_edge_tests;
 mod server_tests;
 #[cfg(test)]
 mod server_fix_tests;
+#[cfg(test)]
+mod server_turn_tests;
 
 #[cfg(test)]
 mod tests {

@@ -229,6 +229,8 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
     }));
     let (live_updates, prompt_resp) = c1.recv_until_id(3);
     assert_eq!(prompt_resp["result"]["stopReason"], "end_turn");
+    // The sender's own prompt is not echoed; the turn events arrive too.
+    let live_updates: Vec<&Value> = live_updates.iter().filter(|m| m["method"] == "session/update").collect();
     assert_eq!(live_updates.len(), 3);
     let first_text = live_updates[0]["params"]["update"]["text"].as_str().unwrap();
     assert!(first_text.contains("[secret:KEY]"));
@@ -258,7 +260,8 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
         .iter()
         .filter(|f| f["method"] == "session/update" && f["params"]["update"]["sessionUpdate"] != "replay_complete")
         .collect();
-    assert_eq!(session_updates.len(), 3);
+    assert_eq!(session_updates.len(), 4);
+    assert_eq!(session_updates[0]["params"]["update"]["sessionUpdate"], "user_message_chunk");
     assert!(replayed.iter().any(|f| f["method"] == "session/update" && f["params"]["update"]["sessionUpdate"] == "replay_complete"));
     assert_eq!(replayed.last().unwrap()["method"], "_backmux/event");
     assert_eq!(replayed.last().unwrap()["params"]["_meta"]["backmux"]["replay_complete"], true);
@@ -272,7 +275,7 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
         .iter()
         .filter(|f| f["method"] == "session/update" && f["params"]["update"]["sessionUpdate"] != "replay_complete")
         .collect();
-    assert_eq!(rem_updates.len(), 2);
+    assert_eq!(rem_updates.len(), 3);
 
     // Crash-truncated final line in event log is skipped cleanly.
     let mut f = OpenOptions::new().append(true).open(&seg1).unwrap();

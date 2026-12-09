@@ -13,6 +13,7 @@ fn target(want_control: bool) -> SessionTarget {
         machine: None,
         cwd: "/work".into(),
         want_control,
+        client_name: "rich's interface".into(),
     }
 }
 
@@ -177,7 +178,8 @@ fn shift_tab_sets_the_next_mode() {
 fn a_v2_observer_joins_with_resume_and_prompts_during_a_turn() {
     let mut s = Session::new(target(false));
     let init = sends(&s.start());
-    assert!(init[0]["params"]["_meta"].get("backmux").is_none());
+    assert!(init[0]["params"]["_meta"]["backmux"]["role"].is_null());
+    assert_eq!(init[0]["params"]["_meta"]["backmux"]["client"]["name"], "rich's interface");
     let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
         "_meta": {"backmux": {"role": "observer", "sessionId": "s2", "clientId": 5}}}}));
     assert_eq!(sends(&init_done)[0]["method"], "session/resume");
@@ -189,6 +191,15 @@ fn a_v2_observer_joins_with_resume_and_prompts_during_a_turn() {
     assert!(user.is_empty());
     let shown = printed(&feed(&mut s, update("agent_message_chunk", "ok\n")));
     assert_eq!(shown[0], TranscriptEntry::UserMessage("from the editor".into()));
+
+    // Another client's turn shows as running; a named controller is named.
+    let event = |ev: Value| json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {"sessionId": "s2", "event": ev}});
+    feed(&mut s, event(json!({"type": "turn_started"})));
+    assert_eq!(s.state(), SessionState::Running { controlling: false });
+    feed(&mut s, event(json!({"type": "turn_ended", "stopReason": "end_turn"})));
+    assert_eq!(s.state(), SessionState::Idle { controlling: false });
+    let moved = printed(&feed(&mut s, event(json!({"type": "controller_changed", "controller": 6, "controllerName": "alice's interface"}))));
+    assert!(moved.contains(&TranscriptEntry::Notice("Control moved to alice's interface.".into())), "{moved:?}");
 
     feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {"sessionId": "s2",
         "event": {"type": "controller_changed", "controller": 5, "previous": null}}}));
