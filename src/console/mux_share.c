@@ -215,8 +215,12 @@ static void from_client(struct mux *m, int peer, const char *line) {
     } else if (id[0] && !strncmp(line, "return ", 7)) {
         share_prim_return(m, id);
     } else if (!strncmp(line, "approval_open ", 14)) {
-        bus_send(m->bus, -1, line);
-        mux_approval_on_open(m, line + 14);
+        if (!mux_approval_on_open(m, line + 14)) {
+            bus_send(m->bus, peer, "tool_err too many pending sign-in requests");
+        } else {
+            bus_send(m->bus, -1, line);
+            bus_send(m->bus, peer, "tool_sent");
+        }
     } else if (!strncmp(line, "approval_done ", 14)) {
         bus_send(m->bus, -1, line);
         mux_approval_on_done(m, line + 14);

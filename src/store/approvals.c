@@ -35,15 +35,42 @@ int backmux_approval_dec_path(const struct backmux_store *store, const char *id,
 
 int backmux_approval_url_host(const char *url, char *out, size_t n) {
     if (!url || !out || n < 2) return -1;
-    const char *p = strstr(url, "://");
-    p = p ? p + 3 : url;
-    const char *end = p;
-    while (*end && *end != '/' && *end != '?' && *end != '#' && *end != ':') end++;
-    if (end == p) return -1;
-    size_t len = (size_t)(end - p);
-    if (len >= n) len = n - 1;
-    memcpy(out, p, len);
+    bool is_https = false;
+    const char *p = NULL;
+    if (!strncmp(url, "https://", 8)) {
+        is_https = true;
+        p = url + 8;
+    } else if (!strncmp(url, "http://", 7)) {
+        is_https = false;
+        p = url + 7;
+    } else {
+        return -1;
+    }
+    const char *auth_end = p + strcspn(p, "/?#");
+    /* Refuse empty authority or any `@` userinfo in the authority. */
+    if (auth_end == p || memchr(p, '@', (size_t)(auth_end - p)) != NULL) return -1;
+    const char *host_start = p;
+    const char *host_end = NULL;
+    if (*p == '[') {
+        const char *rb = memchr(p, ']', (size_t)(auth_end - p));
+        if (!rb || rb == p + 1) return -1;
+        if (rb + 1 < auth_end && rb[1] != ':') return -1;
+        host_end = rb + 1;
+    } else {
+        const char *colon = memchr(p, ':', (size_t)(auth_end - p));
+        host_end = colon ? colon : auth_end;
+        if (host_end == host_start) return -1;
+    }
+    size_t len = (size_t)(host_end - host_start);
+    if (len == 0 || len >= n) return -1;
+    memcpy(out, host_start, len);
     out[len] = '\0';
+    if (!is_https) {
+        if (strcasecmp(out, "localhost") != 0 && strcmp(out, "127.0.0.1") != 0 && strcmp(out, "[::1]") != 0) {
+            out[0] = '\0';
+            return -1;
+        }
+    }
     return 0;
 }
 

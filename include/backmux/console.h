@@ -177,7 +177,10 @@ void backmux_console_tell_attached(const struct backmux_store *store, const char
 void backmux_console_tell_return(const struct backmux_store *store, const char *id);
 /* One-shot tool message to the primary over <store>/bus/sock using the
  * `hello tool pid=<pid> v=<BUS_VERSION>` form so the tool never joins the
- * primary succession order. Returns true if connected and sent. */
+ * primary succession order. Waits up to 1000 ms for `tool_ok` ack.
+ * Returns 1 if accepted, 0 if no compatible bus is reachable, -1 if refused
+ * by the primary (with reason in err). */
+int backmux_bus_tool_send_ex(const struct backmux_store *store, const char *line, char *err, size_t err_n);
 bool backmux_bus_tool_send(const struct backmux_store *store, const char *line);
 /* The console of the process this process runs inside (BACKMUX_ID), when it
  * has one: an attach started from here is nested in that process's terminal,

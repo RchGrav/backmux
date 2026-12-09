@@ -21,6 +21,7 @@ struct bus_conn {
     int pid;
     int64_t start; /* when the copy started, ms since the epoch; 0 before its hello */
     bool is_tool;  /* one-shot tool (`hello tool ...`): never enters copies[] */
+    bool hello_ok; /* completed a valid BUS_VERSION hello */
     bool other_version; /* its hello gave another BUS_VERSION: refused */
 };
 
@@ -181,7 +182,9 @@ static void from_peer(struct bus *b, int peer, const char *line) {
         }
         c->pid = atoi(pid);
         c->is_tool = true;
+        c->hello_ok = true;
         /* One-shot tools never join copies[] or primary succession. */
+        if (conn_queue(c, "tool_ok") != 0) drop_peer(b, peer);
         return;
     }
     if (!strncmp(line, "hello ", 6)) {
@@ -198,10 +201,12 @@ static void from_peer(struct bus *b, int peer, const char *line) {
         c->pid = atoi(pid);
         c->start = strtoll(start, NULL, 10);
         if (c->start <= 0) c->start = 1;
+        c->hello_ok = true;
         send_copies(b);
         if (b->ev.peer) b->ev.peer(b->ev.ctx, peer, true);
         return;
     }
+    if ((!strncmp(line, "approval_open ", 14) || !strncmp(line, "approval_done ", 14)) && !c->hello_ok) return;
     if (b->ev.line) b->ev.line(b->ev.ctx, peer, line);
 }
 
@@ -363,34 +368,6 @@ void backmux_console_tell_return(const struct backmux_store *store, const char *
     char line[ID_STR_LEN + 16];
     snprintf(line, sizeof(line), "return id=%s", id);
     bus_tell(store, line);
-}
-
-bool backmux_bus_tool_send(const struct backmux_store *store, const char *line) {
-    char path[BACKMUX_PATH_MAX], buf[BUS_LINE_MAX];
-    if (!store || !line || !line[0] || strchr(line, '\n') || backmux_console_fallback_selected() ||
-        backmux_checked_snprintf(path, sizeof(path), "%s/bus/sock", store->base) != 0 || !backmux_path_exists(path))
-        return false;
-    int n = snprintf(buf, sizeof(buf), "hello tool pid=%d v=%d\n%s\n", (int)getpid(), BUS_VERSION, line);
-    if (n <= 0 || (size_t)n >= sizeof(buf)) return false;
-    int fd = backmux_connect_console_socket(path);
-    if (fd < 0) return false;
-    no_sigpipe(fd);
-    size_t sent = 0;
-    while (sent < (size_t)n) {
-#ifdef MSG_NOSIGNAL
-        ssize_t w = send(fd, buf + sent, (size_t)n - sent, MSG_NOSIGNAL);
-#else
-        ssize_t w = send(fd, buf + sent, (size_t)n - sent, 0);
-#endif
-        if (w < 0 && errno == EINTR) continue;
-        if (w <= 0) {
-            close(fd);
-            return false;
-        }
-        sent += (size_t)w;
-    }
-    close(fd);
-    return true;
 }
 
 int bus_peer_pid(const struct bus *b, int peer) {
