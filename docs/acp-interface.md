@@ -767,11 +767,15 @@ owner can change.
    GitHub Actions files comes later.
 7. The sandbox is Backmux's own, built like bubblewrap, with `bwrap` as
    the fallback where user namespaces are restricted (Ubuntu 24.04).
-8. agy's uncommitted sign-in changes: keep the browser wrapper, drop
-   `SHIM_OAUTH_PORT`, the port scan, and the unused
-   `bm_oauth_is_known_signin_url`, and pass the sign-in command's
-   arguments as a list (section 8.2), on a branch with tests. The boat
-   sandbox `bx_5qqxqhjd` is deleted once that branch is tested.
+8. agy's sign-in work is tested and working (owner, 2026-12-09), and is
+   kept whole: the browser wrapper, `SHIM_OAUTH_PORT` and the port scan,
+   and the tunnel. It is saved on branch `agent-auth-args` at `432d9a8`,
+   tagged `agent-auth-working-2026-12-09`. Nothing in it is removed unless
+   a test proves the part unused. The next change routes the sign-in to the
+   person's Backmux interface (section 9.7, items 7 and 8), not only to the
+   terminal where `agent-auth` runs. The launch-safety changes (section
+   8.2) are made only if the live sign-in test still passes after them.
+   The boat sandbox `bx_5qqxqhjd` stays until that work is tested.
 
 ## 13. Implementation and review
 
