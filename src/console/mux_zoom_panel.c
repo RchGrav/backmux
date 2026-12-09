@@ -26,19 +26,17 @@ void mux_zoom_set(struct mux *m, int level) {
     if (level > MUX_ZONE) level = MUX_ZONE;
     if (level != 2) m->zoom_to = level;
     bool zoom = level == 1 && m->active && mux_pane_here(m) > 1; /* one pane: nothing to zoom from */
-    if (zoom == m->zoom && !m->zoom_temp && (zoom || level == mux_view_wanted(m))) return;
+    if (zoom == m->zoom && (zoom || level == mux_view_wanted(m))) return;
     if (zoom != m->zoom) mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
     m->zoom = zoom;
-    m->zoom_temp = false;
     if (level >= 2) mux_view_size_set(m, level);
     mux_relayout(m);
 }
 
-/* The prefix then z, and Zoom on the bar. A temporary zoom is not a level
- * the person chose: z ends it and keeps the level z goes to. */
+/* The prefix then z, and Zoom on the bar. */
 void mux_zoom_toggle(struct mux *m) {
     int level = mux_zoom_level(m);
-    if (level != 2 && !m->zoom_temp) m->zoom_to = level;
+    if (level != 2) m->zoom_to = level;
     mux_zoom_set(m, level != 2 ? 2 : m->zoom_to ? m->zoom_to : 1);
 }
 

@@ -15,7 +15,7 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" detach --name zs1 -- sh -c 'echo ZS1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name zs2 -- sh -c 'echo ZS2-UP; exec cat' >/dev/null || return 1
   start_term term1 zs1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   for i in $(seq 1 50); do c=$(divider_col term1); [ "${c:--1}" -gt 0 ] && break; sleep 0.1; done
@@ -26,9 +26,9 @@ test_zone_swap_keeps_sizes_and_layout() {
   [ "$moved" -lt "$c" ] || { echo "the drag did not move the line" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save zl >/dev/null 2>&1 || return 1
   start_term term2 zs2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
-  for i in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:zs2 21B:"* ]] && break; sleep 0.1; done
+  for i in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:zs2 21D:"* ]] && break; sleep 0.1; done
   # the second workspace goes to zone 1: it takes it, and the first gets zone 2
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k 0 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Zone panel' --timeout 5000 >/dev/null || return 1

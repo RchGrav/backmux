@@ -32,21 +32,20 @@ int mux_window_key(int w) {
 /* The pane holding the place (qx, qy), as the view shows the map. */
 struct pane *mux_view_place(const struct mux *m, int qx, int qy) {
     if (qx < 0 || qy < 0 || qx >= MUX_MAP || qy >= MUX_MAP) return NULL;
-    return m->arr == ARR_PACK ? m->shown[qy * MUX_MAP + qx] : mux_place_owner(m, m->shown, qx, qy);
+    return mux_place_owner(m, m->base, qx, qy);
 }
 
 
 /* Whether a click on window w's H or V (zone * 9 + window) changes the
  * screen. It does when the setting decides how the window is divided: a
  * free quad of the window has a pane beside it and a pane above or below
- * it, which is two panes on a diagonal, or three. Never with Quadrants,
- * where each quad is its own. Why ask: the [|] or [-] shows only where a
- * click on it does something. */
+ * it, which is two panes on a diagonal, or three. Why ask: the [|] or [-]
+ * shows only where a click on it does something. */
 bool mux_window_hv_matters(const struct mux *m, int w) {
-    if (m->arr == ARR_PACK || w < 0 || w >= MUX_WINDOWS) return false;
+    if (w < 0 || w >= MUX_WINDOWS) return false;
     for (int q = 0; q < 4; q++) {
         int s = mux_rank_slot(w * 4 + q), x = s % MUX_MAP, y = s / MUX_MAP;
-        if (!m->shown[s] && m->shown[y * MUX_MAP + (x ^ 1)] && m->shown[(y ^ 1) * MUX_MAP + x]) return true;
+        if (!m->base[s] && m->base[y * MUX_MAP + (x ^ 1)] && m->base[(y ^ 1) * MUX_MAP + x]) return true;
     }
     return false;
 }
@@ -101,7 +100,7 @@ void mux_relayout(struct mux *m) {
      * which no pane holds: once a second pane splits the screen it is all
      * ours - on the alternate screen, so leaving gives theirs back. */
     if (m->assumed && mux_pane_here(m) > 1 && !m->dry) mux_go_alt(m);
-    mux_view_compute(m);
+    mux_base_refresh(m);
     m->arows = m->trows - (mux_bar_on(m) ? 1 : 0);
     if (m->chat && !m->dry) chat_terminal_resized(m->chat, m->arows, m->tcols); /* chat stays clear of the bar */
     if (!m->dry) mux_view_size_fit(m);
@@ -112,9 +111,8 @@ void mux_relayout(struct mux *m) {
     /* Zoom: the active pane has the whole screen, or, when it is not in
      * view, the first pane that is. Only Ctrl-Space z and the bar's Zoom
      * turn zoom off, so it follows the selection from pane to pane; with
-     * one pane left there is nothing to zoom from. A temporary zoom ends
-     * sooner: on moving (mux_zoom_end_temporary). */
-    if (m->zoom && mux_pane_total(m) <= 1) m->zoom = m->zoom_temp = false;
+     * one pane left there is nothing to zoom from. */
+    if (m->zoom && mux_pane_total(m) <= 1) m->zoom = false;
     if (m->zoom) {
         struct pane *zp = NULL;
         for (int c = 0; c < cells && !zp; c++)
@@ -173,20 +171,10 @@ static void focus_told(struct mux *m, struct pane *to) {
     }
 }
 
-/* A temporary zoom ends: the active pane changed, or the view moved. */
-void mux_zoom_end_temporary(struct mux *m) {
-    if (!m->zoom_temp) return;
-    m->zoom = m->zoom_temp = false;
-    m->dirty = true;
-}
-
 /* Put the view's top-left quad at (nx, ny), sliding there. */
 static void view_to(struct mux *m, int nx, int ny) {
     mux_view_clamp(m, &nx, &ny);
-    if (nx != m->vx || ny != m->vy) {
-        mux_zoom_end_temporary(m);
-        mux_slide_begin(m, nx, ny);
-    }
+    if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
     mux_relayout(m);
 }
@@ -195,16 +183,13 @@ static void view_to(struct mux *m, int nx, int ny) {
  * window its home is in. */
 void mux_set_focus(struct mux *m, struct pane *p) {
     if (!p || mux_base_slot(m, p) < 0) return;
-    if (m->active != p) {
-        focus_told(m, p);
-        if (m->active) mux_zoom_end_temporary(m);
-    }
+    if (m->active != p) focus_told(m, p);
     m->active = p;
-    mux_view_compute(m);
+    mux_base_refresh(m);
     struct pane *base[MUX_VIEW_CELLS];
     mux_base_cells(m, base);
     if (!mux_cells_have(m, base, p)) {
-        int s = mux_shown_slot(m, p);
+        int s = mux_base_slot(m, p);
         if (s >= 0) view_to(m, (s % MUX_MAP) & ~1, (s / MUX_MAP) & ~1);
     } else {
         mux_relayout(m);
@@ -256,7 +241,6 @@ void mux_go_zone(struct mux *m, int zone) {
         return;
     }
     int vx = m->vx, vy = m->vy, s = mux_rank_slot(zone * 36);
-    mux_zoom_end_temporary(m);
     m->vx = s % MUX_MAP, m->vy = s / MUX_MAP; /* where the new terminal goes */
     mux_new_terminal(m, -1);
     for (int r = zone * 36; r < zone * 36 + 36; r++)
@@ -275,7 +259,7 @@ void mux_settle(struct mux *m) {
     /* nothing in view: the first pane anywhere, and the view goes to it -
      * never into a zone that another workspace shows (mux_share.h) */
     for (int r = 0; r < MUX_SLOTS && !m->active; r++)
-        if (!mux_share_zone_taken(m, r / 36)) m->active = m->shown[mux_rank_slot(r)];
+        if (!mux_share_zone_taken(m, r / 36)) m->active = m->base[mux_rank_slot(r)];
     bool app_here = m->app && mux_base_slot(m, m->app) >= 0;
     if (!app_here) m->app = m->active && !m->active->agent[0] ? m->active : NULL;
     if (m->active) mux_set_focus(m, m->active);
@@ -309,7 +293,6 @@ int mux_add_pane_at(struct mux *m, struct pane *p, int slot) {
     mux_relayout(m);
     mux_view_show(m, slot); /* the fewest quads: what it landed beside stays in sight */
     focus_told(m, p);
-    mux_zoom_end_temporary(m);
     m->active = NULL;
     mux_set_focus(m, p);
     mux_relayout(m);
@@ -317,17 +300,11 @@ int mux_add_pane_at(struct mux *m, struct pane *p, int slot) {
 }
 
 /* A new pane where a new terminal goes in the zone in view (mux_new_place),
- * made the active pane, with the view on its window. Landing in a quad of a
- * window with other panes, it is zoomed until the person moves on (a
- * temporary zoom). Why: a new terminal is always seen full screen first. */
+ * made the active pane, with the view on its window. */
 int mux_add_pane(struct mux *m, struct pane *p) {
     int to = mux_new_place(m, mux_view_zone(m));
     if (mux_add_pane_at(m, p, to) != 0) return -1;
     view_to(m, to % MUX_MAP & ~1, to / MUX_MAP & ~1);
-    if (!m->zoom && mux_window_residents(m->base, mux_slot_window(to)) > 1) {
-        m->zoom = m->zoom_temp = true;
-        mux_relayout(m);
-    }
     return 0;
 }
 

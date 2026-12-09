@@ -34,9 +34,9 @@ four_panes() {
     "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1
   done
   start_term term va 120 30 || return 1
-  add_pane term mark-vb '|' || return 1
-  add_pane term mark-vc Enter || return 1
-  add_pane term mark-vd '|' || return 1
+  add_pane term mark-vb w1B || return 1
+  add_pane term mark-vc w2A || return 1
+  add_pane term mark-vd w2B || return 1
   wait_slots "11A:va 11B:vb 12A:vc 12B:vd " || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   wait_mouse term || return 1

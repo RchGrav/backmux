@@ -21,24 +21,24 @@ test_presets_arrange_the_window() {
   local i b d wide
   "$BACKMUX_TEST_BIN" detach --name pr -- sh -c 'echo PR-UP; exec cat' >/dev/null || return 1
   start_term term pr 160 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k '|' || return 1 # 1B, then from it 1D
-  for i in $(seq 1 50); do [ -n "$(slot_name 11B)" ] && break; sleep 0.1; done
-  b=$(slot_name 11B)
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k - || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # 1D, then 1B
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   d=$(slot_name 11D)
-  [ -n "$b" ] && [ -n "$d" ] || { echo "the splits did not open 1B and 1D: $(mux_slots)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
+  for i in $(seq 1 50); do [ -n "$(slot_name 11B)" ] && break; sleep 0.1; done
+  b=$(slot_name 11B)
+  [ -n "$b" ] && [ -n "$d" ] || { echo "the new panes did not open at 1D and 1B: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  # three panes: the even layouts refuse them; the active pane (1D) is main
+  # three panes: the even layouts refuse them; the active pane (1B) is main
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-1 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'even-horizontal fits 2 panes, not 3' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   preset_wait "11A:pr" "11B:$b" "11D:$d" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-4 || return 1 # main-vertical
-  preset_wait "11A:$d" "11B:pr" "11D:$b" || return 1
+  preset_wait "11A:$b" "11B:pr" "11D:$d" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-3 || return 1 # main-horizontal
-  preset_wait "11A:$d" "11C:pr" "11D:$b" || return 1
+  preset_wait "11A:$b" "11C:pr" "11D:$d" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-5 || return 1 # tiled
-  preset_wait "11A:$d" "11B:pr" "11C:$b" || return 1
+  preset_wait "11A:$b" "11B:pr" "11C:$d" || return 1
   # the free quad D goes to the pane beside it: 1C's name bar runs the
   # screen's width, its close mark past the middle of 160 columns
   wide=
@@ -50,13 +50,13 @@ sys.exit(0 if bars and bars[0].rfind("\u00d7") > 100 else 1)' && { wide=1; break
   done
   [ -n "$wide" ] || { echo "tiled did not give quad D to 1C" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # two panes: side by side, then stacked
-  "$BACKMUX_TEST_BIN" end "$b" >/dev/null 2>&1 || return 1
-  preset_wait "11A:$d" "11B:pr" || return 1
+  "$BACKMUX_TEST_BIN" end "$d" >/dev/null 2>&1 || return 1
+  preset_wait "11A:$b" "11B:pr" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-2 || return 1 # even-vertical
-  preset_wait "11A:$d" "11C:pr" || return 1
+  preset_wait "11A:$b" "11C:pr" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-1 || return 1 # even-horizontal
-  preset_wait "11A:$d" "11B:pr" || return 1
-  "$BACKMUX_TEST_BIN" end pr "$d" term >/dev/null 2>&1 || true
+  preset_wait "11A:$b" "11B:pr" || return 1
+  "$BACKMUX_TEST_BIN" end pr "$b" term >/dev/null 2>&1 || true
 }
 
 register_preset_tests() {

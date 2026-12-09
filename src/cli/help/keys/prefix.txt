@@ -1,7 +1,5 @@
 Open and leave
   Enter       New terminal (shell)
-  | -         Split beside, stacked
-  /           Split diagonally
   r           Open Record Manager
   [           Attach a pane
   ]           Detach, keeps running
@@ -13,6 +11,7 @@ Select
   g           Select a pane by name
   1-9         Show that window
   0           Select zone
+  w           Open the windows panel
 
 Arrange
   m           Move pane with arrows
@@ -22,9 +21,6 @@ Arrange
 
 View
   z Z         Zoom
-  a           Toggle sort by name
-  w           Toggle spread view
-  q           Toggle Quadrants
   =           Toggle even sizes
   f           Toggle the bar
   i           Toggle name bars

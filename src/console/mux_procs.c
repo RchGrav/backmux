@@ -288,7 +288,7 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n) {
     if (backmux_proc_cwd(at, cwd, n) != 0 && backmux_proc_cwd(m->active->pid, cwd, n) != 0) cwd[0] = '\0';
 }
 
-/* A new terminal (prefix Enter, or a split): the person's shell, started
+/* A new terminal (prefix Enter): the person's shell, started
  * in the background in the active pane's working directory, then attached
  * at the free place at, or with at -1 where a new terminal goes in the zone
  * in view (mux_new_place). Why the active pane's directory: the pane you

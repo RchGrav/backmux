@@ -12,8 +12,9 @@
  *     is detached from the workspace.
  *
  * Why: a shell with nothing running is the cheapest thing to replace, and
- * it is what a split leaves behind, so a split and then an attach puts the
- * process into the split. Work that is running is never lost.
+ * it is what prefix Enter leaves behind, so a new terminal and then an
+ * attach puts the process into the new terminal's quad. Work that is
+ * running is never lost.
  *
  * Several tagged rows opened at once: only the first takes the place
  * (m->add_new); the rest go where a new terminal goes, so one does not

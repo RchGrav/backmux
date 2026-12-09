@@ -44,20 +44,19 @@ sides; press it twice to even them out. A smaller view shows its columns
 in proportion to each other. Ctrl-Space = shows even sizes, and again the
 weights. A layout saves the view's size and the weights.
 
-NEW TERMINALS, SPLITS AND ATTACHING
-Ctrl-Space Enter opens a new terminal (your shell) at quad A of the zone's
-first empty window, where it fills the screen. With no empty window, it
-goes to D of the first window whose one pane is at A, zoomed until you
-move on: the bar's Zoom button is yellow for that zoom and green for the
-zoom Ctrl-Space z turns on. Ctrl-Space | splits beside the active pane,
-Ctrl-Space - above or below it, and Ctrl-Space / to the diagonal quad. An
-attach or launch from the Record Manager takes the active pane's place: a
-shell waiting at its prompt there is ended, a pane already on screen
-trades places with it, and any other pane is detached and keeps running.
-With no pane on screen (an empty window), it goes into that window.
+NEW TERMINALS AND ATTACHING
+Ctrl-Space Enter opens a new terminal (your shell) in the active pane's
+window, at its first free quad in the order A, D, B, C. A, then D, puts
+the second pane on the diagonal, so the window's [|] or [-] decides at
+once whether the two stand side by side or one above the other. With the
+window full, the terminal goes to the next window by number. An attach or
+launch from the Record Manager takes the active pane's place: a shell
+waiting at its prompt there is ended, a pane already on screen trades
+places with it, and any other pane is detached and keeps running. With no
+pane on screen (an empty window), it goes into that window.
 
 SELECTING AND MOVING PANES
-Alt-arrows select the adjacent pane, in every view and with zoom on.
+Alt-arrows select the adjacent pane, also with zoom on.
 Ctrl-Alt-arrows move the active pane one quad, into the next zone at a
 zone's edge; a pane in the way trades homes with it. With a layout saved or
 loaded, a pane that was only passed over goes back to its home. For
@@ -115,16 +114,11 @@ the window under the pointer as four quads, A and B over C and D, and
 follows the pointer while the button is held. Let go over it and it stays.
 Left-click a free quad to move the pane there, or right-click to move it
 and follow it; then the magnifier closes. A click on a taken quad does
-nothing, and moving off the magnifier closes it with nothing moved. With a
-view on, a move within the pane's own zone is refused.
+nothing, and moving off the magnifier closes it with nothing moved.
 
-THE BASE AND ITS VIEWS
+THE BASE LAYOUT
 Where panes really are is the base layout. Attach, swap, move and a pane
-leaving change it. The screen shows the base through a view: by name,
-spread one to a window, or packed four to a window. Each view arranges a
-zone's panes within that zone. A view never changes the base; turning it
-off shows the base as it was. Swapping works in any view; moving and
-splitting only in the base. Layout changes never stop a process.
+leaving change it. Layout changes never stop a process.
 
 SEVERAL WORKSPACES
 A workspace is a terminal that shows panes: backmux shell, or an attach

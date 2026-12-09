@@ -11,7 +11,8 @@ start_shell_workspace() {
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
   mux_slots | grep -q myshell || { echo "the workspace did not start" >&2; return 1; }
-  wait_screen term '┤ myshell ├'
+  wait_screen term '┤ myshell ├' || return 1
+  put_chat_away term # chat covers the panes on the right
 }
 
 # Types backmux WORDS into the shell myshell.

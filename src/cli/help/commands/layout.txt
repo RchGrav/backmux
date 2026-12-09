@@ -15,8 +15,7 @@ its record. Layouts are plain text files in
 
   list             list layouts: windows, panes, save time, and the zone
                    that loads it at start
-  save <name>      keep the zone in view as NAME (a view on - sort,
-                   spread, pack - is saved as it shows)
+  save <name>      keep the zone in view as NAME
   load <name>      load NAME into the zone in view; no other zone changes
   load <name>@<machine>
                    load a linked machine's layout: its running terminals

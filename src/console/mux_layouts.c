@@ -129,8 +129,7 @@ static void write_pane(FILE *file, const struct mux *m, const struct pane *p, in
     if (record) backmux_free_run_record(&r);
 }
 
-/* Save the zone in view as NAME. A view (sort, spread, pack) is saved as it
- * shows, and the zone then keeps it. */
+/* Save the zone in view as NAME. */
 bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
     if (!backmux_valid_alias(name)) {
@@ -143,8 +142,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
         return false;
     }
     int z = mux_view_zone(m), panes = 0;
-    bool view_on = m->sort || m->arr != ARR_BASE;
-    struct pane *const *g = view_on ? m->shown : m->base;
+    struct pane *const *g = m->base;
     char *text = NULL;
     size_t size = 0;
     FILE *file = open_memstream(&text, &size);
@@ -171,11 +169,6 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     if (!written) {
         *why = panes ? "could not write the layout" : "this zone has no panes to save";
         return false;
-    }
-    if (view_on) {
-        for (int r = 0; r < 36; r++) m->base[zone_place(z, r)] = m->shown[zone_place(z, r)];
-        m->sort = false;
-        m->arr = ARR_BASE;
     }
     for (int r = 0; r < 36; r++)
         if (m->base[zone_place(z, r)]) m->base[zone_place(z, r)]->saved = zone_place(z, r);
@@ -305,8 +298,6 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
     memcpy(m->colw[z], f.weight[0], sizeof(m->colw[z]));
     memcpy(m->roww[z], f.weight[1], sizeof(m->roww[z]));
     if (z == mux_view_zone(m)) {
-        m->sort = false;
-        m->arr = ARR_BASE;
         m->even = false;
         if (f.vn >= 2 && f.vn <= MUX_ZONE) m->vn_want = f.vn;
         mux_view_size_fit(m);

@@ -105,7 +105,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
             return;
         }
         if (p->mark_col >= 0 && col >= p->mark_col && col < p->mark_col + 3) { /* [|] or [-]: the view's or the window's H or V changes */
-            int w = mux_slot_window(mux_shown_slot(m, p));
+            int w = mux_slot_window(mux_base_slot(m, p));
             bool *wide = mux_view_hv_view(m) ? &m->view_wide[mux_view_zone(m)] : &m->wide[w];
             *wide = !*wide;
             mux_relayout(m);

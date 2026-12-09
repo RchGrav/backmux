@@ -4,7 +4,7 @@ The rules below are implemented in `src/console/mux_shape.c` (homes, labels,
 how a window is divided), `src/console/mux_layout.c` (the view, zoom, new
 panes), `src/console/mux_view.c` (the view's size and the screen's grid),
 `src/console/mux_adjust.c` (the weights), `src/console/mux_nav.c`
-(selecting, moving, splitting),
+(selecting, moving),
 `src/console/mux_take.c` (attaching into a pane),
 `src/console/mux_panels.c` (the panels as floating windows, with
 `src/console/floatwin.c`), `src/console/mux_map_panel.c` (the windows
@@ -99,8 +99,7 @@ window with no panes goes back to V. The name bar of a window's first pane
 on screen shows the setting on its left, in a box of its own before the
 label: `[|]` for V and `[-]` for H. A click on it switches the setting. The
 setting shows only when that click would change the screen: when the
-setting decides how the window is divided (rule 3). With Quadrants on it
-never shows. Why only then: elsewhere a click on it
+setting decides how the window is divided (rule 3). Why only then: elsewhere a click on it
 would change nothing. The setting is also not shown while Info (the name
 bars) is off, or for the 3 seconds a message shows on that name bar when
 the message would not fit beside it. Why one setting per window: the screen
@@ -149,8 +148,7 @@ can show parts of up to four windows, and each keeps its own shape.
    across the line into the empty window first, then the other way, then
    diagonally. So whenever a pane is in view, the panes fill the screen.
    Only a screen with no pane on it says "No panes here"; with no pane on
-   screen at all, the message also names Ctrl-Space r. With Quadrants on,
-   each quad is its own, and an empty quad says "No panes here". Why: an
+   screen at all, the message also names Ctrl-Space r. Why: an
    empty half of the screen holds nothing, and the pane beside it can use
    the room. The cost: one quad into an empty window, the screen can look
    the same as before; the maps on the bar show where the view is. No
@@ -176,13 +174,6 @@ can show parts of up to four windows, and each keeps its own shape.
    (`src/console/mux_view_fill.c`).
 5. A pane is drawn whole, fitted to the cells it has in view, and never
    cropped. Its program is told the new size.
-6. **Sort, Spread and Quadrants** arrange each zone's panes within that
-   zone, so a pane is never shown in another zone than its home's. Sort
-   puts the zone's panes in name order into the quads that are homes.
-   Quadrants puts them four to a window from window 1, one to a quad.
-   Spread puts them one to a window, at quad A; **(filled in)** with more
-   than nine panes in the zone, the tenth and later go round again at
-   quad B, then C, then D. Why within the zone: zones are separate (1.4).
 
 ## 6. Selecting panes and windows
 
@@ -208,19 +199,18 @@ can show parts of up to four windows, and each keeps its own shape.
    quad A. Why: the screen always shows a pane, and a person who picks an
    empty zone means to work there.
 
-## 7. New terminals and splits
+## 7. New terminals
 
 1. **Ctrl-Space Enter** opens a new terminal (the person's shell) in the
-   zone on screen:
-   1. at quad A of the lowest-numbered empty window;
-   2. else at quad D of the lowest-numbered window whose only pane is at A;
-   3. else **(filled in)** at the first free quad, in reading order.
-
-   A full zone is refused with "this zone is full".
-2. The new pane becomes active, and the view goes to its window. A pane
-   alone in its window fills the screen. A pane that joins another (case
-   2 or 3) is shown with a **temporary zoom**, so it also fills the
-   screen. Why: a new terminal is always seen full screen first.
+   selected window: the active pane's, else the one at the view's top
+   left. It takes the window's first free quad in the order A, D, B, C;
+   with the window full, the next window's, by number, round to window 1.
+   A full zone is refused with "this zone is full". Why A, then D: the
+   second pane goes on the diagonal, so the window's H or V decides at
+   once whether two panes stand side by side or one above the other; B
+   before C keeps A the window's full height under V, since screens are
+   wider than tall (the person's design, 2026-12-08).
+2. The new pane becomes active, and the view goes to its window.
 3. **Zoom.** The zoom level is one setting: 1 by 1, the active pane
    filling the screen, its name bar showing ZOOM; 2 by 2, the usual view;
    and 3 by 3 to 6 by 6, the view's size (section 5). Ctrl-Space z (or the
@@ -233,22 +223,12 @@ can show parts of up to four windows, and each keeps its own shape.
    (section 10). The Zoom button is always on the bar, green at every
    level but 2 by 2. Why always: a button that came and went moved the
    buttons beside it, and with it gone a zoom could not be undone from the
-   bar (the person's report, 2026-12-08). At 1
-   by 1, zoom stays on while other panes are selected. During a temporary
-   zoom the Zoom button is yellow. A temporary zoom ends when another pane
-   becomes active or the view moves, and Ctrl-Space z also ends it,
-   leaving the level z goes to as it was. Zoom at 1 by 1 of either kind
-   ends when one pane is left (`src/console/mux_zoom_panel.c`).
-4. **Splits.** Ctrl-Space `|` opens a new terminal at the active pane's row
-   neighbour, Ctrl-Space `-` at its column neighbour, and Ctrl-Space `/` at
-   its diagonal quad. From a pane at A, these give AB, AC and AD. The new
-   pane becomes active, without a temporary zoom: a split is made to see
-   both panes. A split is refused when the quad is taken ("1B is taken").
-   **(filled in)** It is also refused while Sort, Spread or Quadrants is
-   on, because those views do not show the base's quads.
-5. **The pane limit.** The map holds at most 96 panes, for all the
+   bar (the person's report, 2026-12-08). At 1 by 1, zoom stays on while
+   other panes are selected, and it ends when one pane is left
+   (`src/console/mux_zoom_panel.c`).
+4. **The pane limit.** The map holds at most 96 panes, for all the
    workspaces that share it ([linked-workspaces.md](linked-workspaces.md)).
-   A new pane past that (a terminal, a split, an attach that adds one) is
+   A new pane past that (a terminal, or an attach that adds one) is
    refused with "all 96 panes are open: detach one (Ctrl-Space ]) to open
    another". A layout with more is opened up to the limit, and the rest
    are reported. Why 96: the map has room for 324, more than a person
@@ -264,8 +244,8 @@ happens to the pane that was there depends on what it runs:
    record and launch recipe stay. Backmux reads this from the kernel: the
    process is a shell started without a command, its terminal's foreground
    process group is the shell's own, and it has no child processes. Why:
-   that shell holds no work, and it is what a split leaves; a split and
-   then an attach puts the process into the split.
+   that shell holds no work, and it is what a new terminal leaves; a new
+   terminal and then an attach puts the process where it was.
 2. Any other pane keeps running. When the incoming process is already a
    pane in this workspace, the two trade places. Otherwise the pane that
    was there is detached, and its process keeps running.
@@ -303,8 +283,6 @@ it goes to.
    needed to show it, inside S's zone; after S crosses a border, into its
    new zone. A move is shown: the screen slides
    when the view moves, and the pane glides when the view stays.
-7. Moving needs the base layout. While Sort, Spread or Quadrants is on, a
-   notice says to turn it off first.
 
 A move changes the current screen only. A saved layout changes when the
 person saves it.
@@ -384,13 +362,6 @@ junctions with gaps.
 - A drag into the zone panel, or onto the right map on the bar, carries
   the pane or window on to the zone panel's magnifier, with the button
   still held. The right map opens the zone panel when it is closed.
-- With Sort, Spread or Quadrants on, the panel shows the zone as that view
-  arranges it, with the `[|]` or `[-]` that apply there (none with
-  Quadrants, where each quad is its own). A click on a pane still shows
-  it. A drop on a quad is refused with the notice of section 9, rule 7.
-  The zone panel still sends a pane or a window's shown panes to another
-  zone. Why: moving within the zone needs the base, which the panel does
-  not show then; sending to another zone does not.
 - A right click on a pane opens its menu at the pointer, titled with the
   pane's name. Each item acts on that pane, active or not:
   - **Zoom**: the pane alone on the screen, as Ctrl-Space z. On the
@@ -462,10 +433,7 @@ what it moves.
 
 **(filled in)** A window goes only to an empty window. Its panes go to the
 same quads there, and its setting goes with them. A click on any quad of
-an empty window sends the window, and all 4 quads flash together. With
-Sort, Spread or Quadrants on, a move within the terminal's own zone is
-refused with the notice of section 9, rule 7. A move to another zone
-works. Why: the same as for the windows panel.
+an empty window sends the window, and all 4 quads flash together.
 
 The magnifier's lines join the panel's lines where they cross. A light
 line that reaches its edge shows as a light arm on the heavy edge (as `┷`),
@@ -479,25 +447,20 @@ pointer leaves it.
 
 Labels are in the zone on screen.
 
-**Scene 1. Terminals arriving.** From one shell at window 1, Ctrl-Space
-Enter eight times opens terminals at 2A, 3A, 4A, 5A, 6A, 7A, 8A and 9A,
-each filling the screen. The ninth goes to 1D, beside the first shell. It is
-shown with a temporary zoom until the person moves on.
+**Scene 1. Terminals arriving.** From one shell at 1A, Ctrl-Space Enter
+opens terminals at 1D, 1B and 1C; under V, 1D first stands beside 1A, and
+1A keeps the full height until 1C arrives. The fifth goes to 2A.
 
-**Scene 2. Splits.** One pane at 1A. Ctrl-Space `|` opens 1B: the window is
-two columns, 1A and 1B. Ctrl-Space `-` from 1A opens 1C: with V, 1B takes
-1D and stays full height; with H, 1C takes 1D and spans the bottom.
+**Scene 2. Attaching into a new terminal.** One pane at 1A runs a program.
+Ctrl-Space Enter opens a shell at 2A. Ctrl-Space r, then Enter on a
+running terminal puts it at 2A and ends the shell that was there.
 
-**Scene 3. Attaching into a split.** One pane at 1A runs a program. Ctrl-Space
-`|` opens a shell at 1B. Ctrl-Space r, then Enter on a running terminal
-puts it at 1B and ends the shell that was there.
-
-**Scene 4. The view across windows.** Panes at 1A and 2A (each alone in its
+**Scene 3. The view across windows.** Panes at 1A and 2A (each alone in its
 window). Alt-Right at the screen's right edge moves the view half a
 window: the right column of window 1 and the left column of window 2 share
 the screen. Each pane is fitted to its half.
 
-**Scene 5. Moving a pane along a row.** X is moved right twice in a row of
+**Scene 4. Moving a pane along a row.** X is moved right twice in a row of
 X, Y, Z.
 
 ```
