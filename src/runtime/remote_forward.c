@@ -34,7 +34,7 @@ static bool takes_value(const char *verb, const char *flag) {
         {"inspect", "-f"}, {"inspect", "--format"}, {"logs", "-n"},       {"logs", "--tail"},   {"logs", "--since"},
         {"exec", "-e"},    {"exec", "--env"},       {"exec", "-w"},       {"exec", "--workdir"}, {"exec", "-u"},
         {"exec", "--user"}, {"attach", "--detach-keys"}, {"send", "--text"}, {"send", "-k"},     {"send", "--key"},
-        {"wait", "--match"}, {"wait", "--timeout"}, {"msg", "--timeout"},
+        {"wait", "--match"}, {"wait", "--timeout"}, {"msg", "--timeout"}, {"msg", "--as"},
     };
     for (size_t i = 0; i < sizeof(with_value) / sizeof(with_value[0]); i++)
         if (!strcmp(verb, with_value[i].verb) && !strcmp(flag, with_value[i].flag)) return true;

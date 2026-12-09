@@ -6,7 +6,8 @@
 # the first of them - runs commands for all of them, and passes the first
 # pane's BACKMUX_ID to each. Here a small server outside every pane plays
 # it: the panes' programs connect to it, and it runs each command it is
-# given with the first pane's BACKMUX_ID.
+# given with the first pane's BACKMUX_ID. Only a command that claims a pane
+# (BACKMUX_ID) or names one (--as) is traced.
 
 # shared_server SOCK DIR: runs the command in DIR/req.N as DIR/res.N.
 shared_server() {
@@ -68,6 +69,12 @@ test_msg_sender_shared_program() {
     { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
   out=$(serve "$d" 3 "'$BACKMUX_TEST_BIN' msg --as rcv rcv four")
   case "$out" in rc=1*"is not a pane this command runs for"*) ;; *) echo "msg --as a pane it does not run for was sent: $out" >&2; return 1 ;; esac
+  # with no pane claimed (no BACKMUX_ID), nothing is traced: the sender is
+  # outside backmux, as for a shell under ssh or tmux outside every pane
+  out=$(serve "$d" 4 "env -u BACKMUX_ID -u BACKMUX_NAME '$BACKMUX_TEST_BIN' msg rcv five")
+  case "$out" in rc=0*) ;; *) echo "msg with no pane claimed failed: $out" >&2; return 1 ;; esac
+  "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from [a-z0-9_-]+ to rcv; .*\] five$' --timeout 5000 >/dev/null || return 1
+  if "$BACKMUX_TEST_BIN" peek rcv | grep -Eq 'msg from (pa|pb) to rcv; .*five'; then echo "traced with no pane claimed" >&2; return 1; fi
   touch "$d/stop"
   "$BACKMUX_TEST_BIN" end rcv pa pb >/dev/null 2>&1 || true
 }

@@ -66,7 +66,8 @@ int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long inode, vo
                             bool *denied);
 
 /* cb(inode, peer, ctx) for each connected Unix socket the kernel reports
- * (Linux sock_diag; none elsewhere); nonzero cb stops. rc -1: unreadable. */
+ * (Linux sock_diag). rc -1: the list is incomplete or cannot be read (not
+ * Linux: ENOSYS), or cb returned nonzero. */
 int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long long peer, void *ctx), void *ctx);
 
 /* cb(pid, ctx) for every process in /proc (Linux; none elsewhere, where
