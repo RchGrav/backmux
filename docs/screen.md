@@ -186,13 +186,19 @@ in as a bracketed paste when the program enabled mode 2004. Otherwise
 newlines and carriage returns become spaces, before delivery.
 Enter follows, unless `--no-enter` was given (`submit=0`).
 
-The sender names its process by `BACKMUX_ID`, else `BACKMUX_NAME`; only an id
-or a process name is taken (anything else could break the header or a `.msgs`
+The sender is the pane the command runs in: a pane's program or broker is one
+of its ancestors. Outside every pane, it is the one pane whose program is
+connected over a Unix socket to one of the command's ancestors, so a command
+that an agent's app server runs for one of its panes is sent from that pane
+even though the server passes on the first pane's `BACKMUX_ID`; with several,
+`msg` refuses and `--as PANE` picks one (`src/runtime/msg_sender.c`, Linux
+`sock_diag`). Otherwise `BACKMUX_ID`, else `BACKMUX_NAME`; only an id or a
+process name is taken (anything else could break the header or a `.msgs`
 line). The receiver looks that process up and shows its name as the record has it
 now, so a renamed process is shown, and answered, by its new name. When `agent` is enabled, the header precedes the text:
 
 ```text
-[msg from NAME; reply: backmux msg NAME "..."]
+[msg from NAME to RECEIVER; reply: backmux msg --as RECEIVER NAME "..."]
 ```
 
 A sender outside any process (`BACKMUX_ID` and `BACKMUX_NAME` unset) is given a

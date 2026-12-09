@@ -1095,7 +1095,7 @@ static void msg_done(struct pending_msg *m, const char *id) {
  * resolve_sender). FROM is the sender process's name, or NULL when the message
  * came from outside any process backmux knows. */
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
-    char id[7], header[400];
+    char id[7], header[600];
     make_msg_id(b, m, id);
     if (b->chat) {
         /* A backmux shell: the message goes to the chat inbox, filed under the
@@ -1110,10 +1110,7 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
      * the text. Why every one: whoever reads it - a person or an agent - needs
      * to know who wrote and how to answer, and a setting chosen up front to
      * get that was one more thing to know (typing raw text is backmux send). */
-    if (from)
-        snprintf(header, sizeof(header), "[msg from %.130s; reply: backmux msg %.130s \"...\"] ", from, from);
-    else
-        snprintf(header, sizeof(header), "[msg from outside backmux] ");
+    backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
     size_t hl = strlen(header);
     char *full = malloc(hl + m->len + 1);
     if (!full) {

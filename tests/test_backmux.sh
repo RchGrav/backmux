@@ -2239,7 +2239,7 @@ test_operator_inbox_round_trip() {
 #!/bin/sh
 echo responder-up
 while IFS= read -r line; do
-  who=\$(printf '%s' "\$line" | sed -n 's/^\[msg from \([a-z0-9_-]*\);.*/\1/p')
+  who=\$(printf '%s' "\$line" | sed -n 's/^\[msg from \([a-z0-9_-]*\) to .*/\1/p')
   [ -n "\$who" ] && "$BACKMUX_TEST_REAL_BIN" msg "\$who" "answer to: \${line#*] }" >/dev/null 2>&1
 done
 EOF
@@ -2445,7 +2445,7 @@ test_bare_launch_is_a_call_with_headed_messages() {
   if "$BACKMUX_TEST_BIN" inspect umode | grep -q '"chat": true'; then echo "a process carries chat" >&2; return 1; fi
   out_has '"tty": true' "$BACKMUX_TEST_BIN" inspect umode || return 1
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg umode 'for the program' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait umode --regex 'typed:\[msg from [a-z0-9_-]+; reply: backmux msg [a-z0-9_-]+ "\.\.\."\] for the program' --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait umode --regex 'typed:\[msg from [a-z0-9_-]+ to umode; reply: backmux msg --as umode [a-z0-9_-]+ "\.\.\."\] for the program' --timeout 5000 >/dev/null ||
     { echo "the message was not typed behind its header" >&2; "$BACKMUX_TEST_BIN" peek umode >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" set umode agent >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || { echo "set agent is gone, yet exited $rc" >&2; return 1; }
@@ -4500,7 +4500,7 @@ test_msg_between_calls() {
     "$BACKMUX_TEST_BIN" -dt --name worker -- /bin/sh -c "\"$BACKMUX_TEST_REAL_BIN\" msg lead 'task done'; sleep 30" >/dev/null || return 1
   fi
   "$BACKMUX_TEST_BIN" wait lead --match 'LEAD GOT' --timeout 10000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from worker; reply: backmux msg worker "\.\.\."\] task done$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] task done$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
   # --received is the process's history: by id, the sender and the full text.
   local mid
   mid=$("$BACKMUX_TEST_BIN" msg lead --received | awk '/task done$/ {print $1; exit}')
@@ -4512,13 +4512,13 @@ test_msg_between_calls() {
   # A sender named by its process's name is that process: the header is addressing.
   BACKMUX_ID= BACKMUX_NAME=worker "$BACKMUX_TEST_BIN" msg lead 'by name' || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'by name' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from worker; reply: backmux msg worker "\.\.\."\] by name$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] by name$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received | grep -Eq '^[0-9a-f]{6} .* worker +by name$' || { "$BACKMUX_TEST_BIN" msg lead --received >&2; return 1; }
   # msg prints the id it was delivered under
   mid=$(env -u BACKMUX_ID -u BACKMUX_NAME "$BACKMUX_TEST_BIN" msg lead "$(printf 'two\nlines')") || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'two lines' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
   # from outside any managed process: the sender's own name, which it can be answered by
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from [a-z0-9_-]+; reply: backmux msg [a-z0-9_-]+ "\.\.\."\] two lines$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from [a-z0-9_-]+ to lead; reply: backmux msg --as lead [a-z0-9_-]+ "\.\.\."\] two lines$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received "$mid" | grep -qx 'two' || { echo "msg printed no id --received knows" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end lead worker >/dev/null 2>&1 || true
 }
@@ -5235,7 +5235,7 @@ test_fifo_console_full_capability() {
   "$BACKMUX_TEST_BIN" peek ff | grep -qx 'GOT hello' || { "$BACKMUX_TEST_BIN" peek ff >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name fw -- /bin/sh -c "\"$BACKMUX_TEST_REAL_BIN\" msg ff 'from worker'; sleep 5" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait ff --match 'from worker' --timeout 10000 || { "$BACKMUX_TEST_BIN" peek ff >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek ff | grep -q '^GOT \[msg from fw; reply: backmux msg fw' || { "$BACKMUX_TEST_BIN" peek ff >&2; echo "sender not named over FIFO" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek ff | grep -q '^GOT \[msg from fw to ff; reply: backmux msg --as ff fw' || { "$BACKMUX_TEST_BIN" peek ff >&2; echo "sender not named over FIFO" >&2; return 1; }
   mid=$("$BACKMUX_TEST_BIN" msg ff --received | awk '/from worker$/ {print $1; exit}')
   "$BACKMUX_TEST_BIN" msg ff --received "$mid" | grep -qx 'from: fw' || { "$BACKMUX_TEST_BIN" msg ff --received >&2; return 1; }
   for n in 1 2; do
@@ -6326,7 +6326,7 @@ test_chat_is_the_persons() {
   "$BACKMUX_TEST_BIN" send term --text rcv -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'chat -> rcv · codex' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'with header' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait rcv --regex "^typed:\\[msg from $me; reply: backmux msg $me \"\\.\\.\\.\"\\] with header\$" --timeout 5000 >/dev/null ||
+  "$BACKMUX_TEST_BIN" wait rcv --regex "^typed:\\[msg from $me to rcv; reply: backmux msg --as rcv $me \"\\.\\.\\.\"\\] with header\$" --timeout 5000 >/dev/null ||
     { echo "the message did not arrive behind its header" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
   # a reply, as an agent would send it, lands in chat
   rid=$("$BACKMUX_TEST_BIN" inspect rcv | sed -n 's/^  "id": "\(.*\)",$/\1/p')
@@ -6416,10 +6416,10 @@ test_shell_is_a_call() {
   # the log, not the screen: the line is wider than the shell's screen, and
   # where it wraps depends on the sender's generated name
   for i in $(seq 1 50); do
-    "$BACKMUX_TEST_BIN" logs work 2>/dev/null | grep -Eq '^typed:\[msg from [a-z0-9_-]+; reply: backmux msg [a-z0-9_-]+ "\.\.\."\] echo at the prompt.?$' && break
+    "$BACKMUX_TEST_BIN" logs work 2>/dev/null | grep -Eq '^typed:\[msg from [a-z0-9_-]+ to work; reply: backmux msg --as work [a-z0-9_-]+ "\.\.\."\] echo at the prompt.?$' && break
     sleep 0.1
   done
-  "$BACKMUX_TEST_BIN" logs work | grep -Eq '^typed:\[msg from [a-z0-9_-]+; reply: backmux msg [a-z0-9_-]+ "\.\.\."\] echo at the prompt.?$' || { "$BACKMUX_TEST_BIN" logs work >&2; return 1; }
+  "$BACKMUX_TEST_BIN" logs work | grep -Eq '^typed:\[msg from [a-z0-9_-]+ to work; reply: backmux msg --as work [a-z0-9_-]+ "\.\.\."\] echo at the prompt.?$' || { "$BACKMUX_TEST_BIN" logs work >&2; return 1; }
   for args in "shell -d" "shell --restart always" "shell --no-such-option" "shell --chat-key ctrl-g"; do
     set +e
     # shellcheck disable=SC2086
@@ -6876,7 +6876,7 @@ test_send_mouse_off_is_reported() {
 # shellcheck source=tests/test_remote.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_remote.sh"
 # shellcheck source=tests/test_bus.sh
-. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_view_size.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_open.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_connect.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_shell_setting.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_editor_pages.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_presets.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_zone_swap.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_view_size.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_open.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_connect.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_shell_setting.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_editor_pages.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_presets.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_zone_swap.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_msg_sender.sh"
 
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
@@ -7133,7 +7133,7 @@ run_test "the manager protects wait-only services and inherits a selected home" 
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 register_manager_grid_tests
 register_remote_tests
-register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests; register_view_size_tests; register_pane_open_tests; register_connect_tests; register_shell_setting_tests; register_editor_pages_tests; register_preset_tests; register_zone_swap_tests
+register_bus_tests; register_mcp_tests; register_link_tests; register_link_manager_tests; register_link_chat_tests; register_remote_signin_tests; register_pane_menu_tests; register_view_size_tests; register_pane_open_tests; register_connect_tests; register_shell_setting_tests; register_editor_pages_tests; register_preset_tests; register_zone_swap_tests; register_msg_sender_tests
 run_test "pane playback opens in reverse and supports shuttle and fine speed steps and playhead dragging" test_playback_of_a_pane
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place

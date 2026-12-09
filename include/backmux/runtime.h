@@ -182,6 +182,13 @@ int backmux_person_chat_name(const struct backmux_store *store, const char *own,
 int backmux_person_chat_rename(const struct backmux_store *store, const char *to, char *from, size_t n);
 int backmux_operator_name_peek(const struct backmux_store *store, bool person, char *name, size_t n);
 bool backmux_inbox_target(const struct backmux_store *store, const char **word);
+
+/* The pane a backmux msg is sent from (runtime/msg_sender.c): the pane the
+ * command runs in, else the one pane whose program is connected to one of
+ * its ancestors, else AS among several. id is empty when none is found.
+ * Returns -1, having said why, when AS is not one of them or several are
+ * found without it. */
+int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]);
 /* Help for whoever runs it (runtime/help_reader.c): fills view for this
  * reader, or for the whole page when full. */
 struct backmux_help_view;

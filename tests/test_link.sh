@@ -337,18 +337,18 @@ link_msg_steps() {
   out=$(BACKMUX_ID=$nid "$BACKMUX_TEST_BIN" msg farsh@there HELLO-FAR) || return 1
   [ -n "$out" ] || { echo "no delivery ID" >&2; return 1; }
   link_there wait farsh --match HELLO-FAR --timeout 5000 >/dev/null || { link_there peek farsh >&2; return 1; }
-  link_there peek farsh | tr -d '\n' | grep -qF "[msg from nearsh@$host; reply: backmux msg nearsh@$host \"...\"] HELLO-FAR" ||
+  link_there peek farsh | tr -d '\n' | grep -qF "[msg from nearsh@$host to farsh; reply: backmux msg --as farsh nearsh@$host \"...\"] HELLO-FAR" ||
     { link_there peek farsh >&2; return 1; }
   # the reply, over the link, names the other machine as this machine calls it
   BACKMUX_ID=$fid link_there msg "nearsh@$host" REPLY-NEAR >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait nearsh --match REPLY-NEAR --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek nearsh >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek nearsh | tr -d '\n' | grep -qF '[msg from farsh@there; reply: backmux msg farsh@there "..."] REPLY-NEAR' ||
+  "$BACKMUX_TEST_BIN" peek nearsh | tr -d '\n' | grep -qF '[msg from farsh@there to nearsh; reply: backmux msg --as nearsh farsh@there "..."] REPLY-NEAR' ||
     { "$BACKMUX_TEST_BIN" peek nearsh >&2; return 1; }
   # from outside any process, --wait-reply waits here for the answer from there
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg farsh@there ASK-FAR --wait-reply --timeout 10000 >"$TEST_ROOT/ask.out" 2>"$TEST_ROOT/ask.err" &
   local asker=$!
   link_there wait farsh --match 'ASK-FAR' --timeout 5000 >/dev/null || { link_there peek farsh >&2; return 1; }
-  addr=$(link_there peek farsh | tr -d '\n' | grep -o 'reply: backmux msg [^ ]* "..."] ASK-FAR' | head -1 | awk '{print $4}')
+  addr=$(link_there peek farsh | tr -d '\n' | grep -o 'reply: backmux msg --as [^ ]* [^ ]* "..."] ASK-FAR' | head -1 | awk '{print $6}')
   case "$addr" in *@"$host") ;; *) echo "no reply address in: $(link_there peek farsh)" >&2; return 1 ;; esac
   BACKMUX_ID=$fid link_there msg "$addr" ANSWER-NEAR >/dev/null || return 1
   wait "$asker" || { cat "$TEST_ROOT/ask.err" >&2; return 1; }
@@ -381,7 +381,7 @@ link_msg_steps() {
   wait_screen lcws '[x] Assist' || return 1
   "$BACKMUX_TEST_BIN" send lcws --text 'hello from chat' -k Enter || return 1
   link_there wait agentfar --match 'hello from chat' --timeout 10000 >/dev/null || { link_there peek agentfar >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
-  addr=$(link_there peek agentfar | tr -d '\n' | grep -o 'reply: backmux msg [^ ]* "..."] hello from chat' | head -1 | awk '{print $4}')
+  addr=$(link_there peek agentfar | tr -d '\n' | grep -o 'reply: backmux msg --as [^ ]* [^ ]* "..."] hello from chat' | head -1 | awk '{print $6}')
   case "$addr" in *@"$host") ;; *) echo "no reply address: $(link_there peek agentfar)" >&2; return 1 ;; esac
   out_has "backmux peek lcsh@$host --image" link_there logs agentfar || { link_there logs agentfar >&2; return 1; }
   out_has "backmux msg $addr \"Your response\"" link_there logs agentfar || { link_there logs agentfar >&2; return 1; }

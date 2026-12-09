@@ -3,8 +3,9 @@ backmux help reply - message a person or a process{!name}
 
 [inside]
 Every message to this process arrives as input, after a header:
-  [msg from NAME; reply: backmux msg NAME "..."]
-Reply with that command. A reply needs no acknowledgement; sending one
+  [msg from NAME to YOU; reply: backmux msg --as YOU NAME "..."]
+Reply with that command: --as YOU says which pane you are, for a program
+that several panes share. A reply needs no acknowledgement; sending one
 starts a loop.
 [outside]
 Replies to your messages wait in your inbox: backmux help replies.
