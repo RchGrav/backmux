@@ -27,8 +27,8 @@ NEW TERMINALS AND ZONES
                     active pane as main: Alt-1 even-horizontal and Alt-2
                     even-vertical (2 panes), Alt-3 main-horizontal and
                     Alt-4 main-vertical (3), Alt-5 tiled (4)
-  Ctrl-Space =      Even sizes for the columns and rows; again for the
-                    sizes set by dragging dividers
+  Ctrl-Space =      The pure grid, every quad the same size; again for
+                    the divider positions set by dragging
   Ctrl-Space z      Zoom: the active pane alone, and back
   Ctrl-Space Z      Open or close the zoom bar: Left and Right change the
                     view's width, Up and Down its height, 1 to 6 quads;
@@ -124,8 +124,8 @@ TEXT FIELDS (filter, form, filename, layout, pane or chat name)
 MOUSE
   Click a pane            Select the pane
   Drag in a pane          Copy text; hold Alt or Shift if the app uses mouse
-  Drag a divider          Move weight between the columns (or rows) on
-                          each side; it stays, and a layout saves it
+  Drag a divider          Resize the panes on each side, in this view;
+                          it stays, and a layout saves it
   Press a divider twice   Even out its two sides
   Click a bar item        Act on the item; Records and the counters open
                           the Record Manager

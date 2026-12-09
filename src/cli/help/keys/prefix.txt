@@ -22,7 +22,7 @@ Arrange
 View
   z           Zoom
   Z           View size
-  =           Toggle even sizes
+  =           Toggle pure grid
   f           Toggle the bar
   i           Toggle name bars
 

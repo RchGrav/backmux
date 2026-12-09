@@ -10,8 +10,8 @@
 
 /* runtime/linked_layouts.c - this machine's layouts in the link's list
  * (docs/linked-workspaces.md, section 8, rule 11): "y NAME LINE" for each
- * view, wide and pane line of each layout (~/.config/backmux/layouts/NAME,
- * format 5), in name order. The other machine's Record Manager lists them,
+ * view, wide, split and pane line of each layout
+ * (~/.config/backmux/layouts/NAME, format 7), in name order. The other machine's Record Manager lists them,
  * and a load there takes the running processes the layout names
  * (console/mux_layouts.c). A "from" line names a third machine's process,
  * and a "record" line is for starting a process here, so neither is sent. */
@@ -31,10 +31,10 @@ static bool add_layout(const char *dir, const char *name, char *out, size_t cap,
     size_t start = *used;
     char *save = NULL, *line = strtok_r(text, "\n", &save);
     bool fits = true;
-    if (line && !strcmp(line, "# Backmux layout 6")) {
+    if (line && !strcmp(line, "# Backmux layout 7")) {
         while (fits && (line = strtok_r(NULL, "\n", &save))) {
             if (strncmp(line, "view ", 5) && strncmp(line, "wide ", 5) && strncmp(line, "pane ", 5) &&
-                strncmp(line, "columns ", 8) && strncmp(line, "rows ", 5))
+                strncmp(line, "split ", 6))
                 continue;
             int w = snprintf(out + *used, cap - *used, "y %s %s\n", name, line);
             fits = w > 0 && (size_t)w < cap - *used;

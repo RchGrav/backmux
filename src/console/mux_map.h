@@ -14,8 +14,8 @@
 #define MUX_ZONE 6                    /* places across a zone */
 #define MUX_SLOTS (MUX_MAP * MUX_MAP) /* places */
 #define MUX_VIEW_CELLS (MUX_ZONE * MUX_ZONE) /* quads in the largest view: a whole zone */
-#define MUX_QUAD_MIN_COLS 4 /* the least a column of quads in view is drawn with, whatever its weight */
-#define MUX_QUAD_MIN_ROWS 2
+#define MUX_QUAD_MIN_COLS 4 /* the least a pane is drawn with across, whatever the ratios */
+#define MUX_QUAD_MIN_ROWS 2 /* and down */
 #define MUX_MAX_WINDOWS 9             /* windows in a zone, numbered 1-9 in reading order */
 #define MUX_ZONES 9                   /* zones on the map, numbered 1-9 in reading order */
 #define MUX_WINDOWS (MUX_ZONES * MUX_MAX_WINDOWS) /* windows on the map: zone * 9 + window */
@@ -70,27 +70,44 @@ void mux_view_size_fit(struct mux *m);                  /* the size shown: the c
 void mux_view_size_set(struct mux *m, int w, int h);
 int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS of them */
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
-void mux_view_grid(struct mux *m, int rows, int cols);
-/* A view other than 2x2 filled by its panes (mux_view_fill.c): the columns and
- * rows of quads that hold a pane before any grows; the view's quads; and
- * whether window w's H or V changes the screen. */
-void mux_view_live(const struct mux *m, bool *col, bool *row);
+/* A view other than 2x2 filled by its panes (mux_view_fill.c): the view's
+ * quads, and whether window w's H or V changes the screen. */
 int mux_view_fill(const struct mux *m, struct pane **cell);
 bool mux_window_hv_matters(const struct mux *m, int w);
-/* Column (or row) k's segment in seg, each segment's weight in sw, from
- * the weights w; returns how many. Past 2x2 a segment runs between two
- * lines a pane ends on; else each column is its own. */
-int mux_view_segments(const struct mux *m, bool cols, const int *w, int *seg, long *sw);
-bool mux_cells_span(const struct mux *m, const struct pane *p, int *c0, int *c1, int *r0, int *r1);
-/* mux_adjust.c: each zone's weights for its columns and rows of quads */
-void mux_adjust_weights(const struct mux *m, int *cw, int *rw);
-bool mux_adjust_any(const struct mux *m, int z);
+/* The screen as laid out (mux_band.c): its parts, each a pane's or an
+ * empty one, a line between two; and the dividers between the parts of
+ * each cut, which a drag moves. Screen cells; each end one past. */
+struct mux_part { int r0, c0, r1, c1; struct pane *pane; };
+struct mux_divider {
+    bool across;            /* a column line, between parts side by side */
+    int at, from, to;       /* its column (or row), and the rows (columns) it runs */
+    int x0, y0, x1, y1;     /* the region cut, in quads in view */
+    int cut;                /* the quad boundary it is on */
+    int s0, s1;             /* the region's columns (or rows) on the screen */
+};
+void mux_band_lay_out(struct mux *m, int rows, int cols);
+void mux_band_drag(struct mux *m, int d, int to); /* to -1: its two sides even */
+int mux_band_divider_at(const struct mux *m, bool across, int row, int col);
+/* mux_split.c: the divider ratios kept for each view, in thousandths */
+struct mux_split { signed char x, y, w, h; short col[MUX_ZONE], row[MUX_ZONE]; };
+struct mux_splits { struct mux_split *v; int n, cap; }; /* a zone's adjusted views */
+const struct mux_split *mux_split_find(const struct mux_splits *s, int x, int y, int w, int h);
+void mux_split_ratios(const struct mux *m, int *cw, int *rw);
+bool mux_split_kept(const struct mux *m); /* the view in sight keeps ratios */
+bool mux_split_put(struct mux_splits *s, const struct mux_split *in);
+void mux_split_set(struct mux *m, bool cols, const long *v);
+void mux_split_even_window(struct mux *m, int w, bool cols, bool rows); /* window w's two columns, its two rows */
+void mux_split_clear(struct mux_splits *s);
+bool mux_split_copy(struct mux_splits *to, const struct mux_splits *from);
+bool mux_split_same(const struct mux_split *a, const struct mux_split *b);
+int mux_split_format(const struct mux_split *s, char *out, size_t size);
+bool mux_split_parse(const char *text, struct mux_split *s);
+void mux_split_write(const struct mux *m, int z, FILE *file);
+bool mux_split_read(const char *line, struct mux_splits *s);
+/* mux_adjust.c: the grid (the prefix then =) and dragging a divider */
 bool mux_adjust_on(const struct mux *m);
 void mux_adjust_toggle(struct mux *m);
 bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
-void mux_adjust_write(const struct mux *m, int z, FILE *file);
-bool mux_adjust_read(const char *line, short w[2][MUX_ZONE]);
-void mux_adjust_even_window(struct mux *m, int w, bool cols, bool rows); /* window w's two columns, its two rows */
 /* mux_zoom_panel.c: zoom, and the zoom bar that sets the view's size */
 void mux_zoom_toggle(struct mux *m); /* the prefix then z: the active pane fills the screen, and back */
 /* mux_preset.c: tmux's preset layouts for the active pane's window */

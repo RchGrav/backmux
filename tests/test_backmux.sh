@@ -7144,7 +7144,7 @@ run_test "a bash terminal's prompt hook stays out of the environment of the prog
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the workspace's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
-run_test "dragging a line moves weight between two columns of quads; Ctrl-Space = shows even sizes; a layout saves it" test_dragging_a_line_is_kept
+run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52
 run_test "zoom stays on across pane and window selection, including PuTTY keys" test_zoom_navigation_and_putty_keys

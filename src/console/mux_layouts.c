@@ -3,14 +3,16 @@
  * zone one autoloads into); and the requests from backmux layout and
  * backmux swap.
  *
- * The file, format 6:
- *   # Backmux layout 6
+ * The file, format 7:
+ *   # Backmux layout 7
  *   view X Y W H      the view's top-left place in the zone (0-5 each),
  *                     and its size: W by H quads (1-6 each)
  *   wide 1 5          the windows set to H (1-9 in the zone)
- *   columns W1 .. W6  the zone's weights for its columns and rows of quads
- *   rows W1 .. W6     (mux_adjust.c; 1000 the usual), when they are set
- *                     and shown
+ *   split X Y W H cols C.. rows R..
+ *                     a view whose dividers were moved: its top-left place,
+ *                     its size, and its ratios in thousandths, a column's
+ *                     each and a row's each (mux_split.c); a view with no
+ *                     line has even ratios
  *   pane 1A NAME ID   a pane: window, quad, its name, and its process's ID;
  *                     saving the layout saves each pane's launch record
  *                     (backmux save), so the store keeps it
@@ -152,7 +154,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     }
     int vw, vh;
     mux_view_wanted(m, &vw, &vh);
-    fprintf(file, "# Backmux layout 6\nview %d %d %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE, vw, vh);
+    fprintf(file, "# Backmux layout 7\nview %d %d %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE, vw, vh);
     const char *lead = "wide";
     for (int w = 0; w < MUX_MAX_WINDOWS; w++)
         if (m->wide[z * 9 + w] && mux_window_residents(g, z * 9 + w)) {
@@ -160,7 +162,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
             lead = "";
         }
     if (!*lead) fprintf(file, "\n");
-    mux_adjust_write(m, z, file);
+    mux_split_write(m, z, file);
     for (int r = 0; r < 36; r++) {
         const struct pane *p = g[zone_place(z, r)];
         if (p && backmux_valid_alias(p->name)) write_pane(file, m, p, zone_place(z, r)), panes++;
@@ -184,17 +186,17 @@ struct layout_file {
     struct mux_lay_pane pane[36];
     bool listed[36], wide[MUX_MAX_WINDOWS];
     int vx, vy, vw, vh, n;
-    short weight[2][MUX_ZONE]; /* columns, rows */
+    struct mux_splits splits; /* its views' divider ratios */
 };
 
 /* False when the file is not a layout this backmux reads. */
 static bool read_layout(char *text, struct layout_file *f) {
     memset(f, 0, sizeof(*f));
     char *line = strsep(&text, "\n");
-    if (!line || strcmp(line, "# Backmux layout 6") != 0) return false;
+    if (!line || strcmp(line, "# Backmux layout 7") != 0) return false;
     while ((line = strsep(&text, "\n")) != NULL) {
         char place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2] = "";
-        if (sscanf(line, "view %d %d %d %d", &f->vx, &f->vy, &f->vw, &f->vh) >= 2 || mux_adjust_read(line, f->weight)) continue;
+        if (sscanf(line, "view %d %d %d %d", &f->vx, &f->vy, &f->vw, &f->vh) >= 2 || mux_split_read(line, &f->splits)) continue;
         if (!strncmp(line, "wide ", 5)) {
             for (char *at = line + 5, *end; *at; at = end) {
                 long w = strtol(at, &end, 10);
@@ -251,6 +253,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
     bool readable = read_layout(text, &f);
     free(text);
     if (!readable || !f.n) {
+        mux_split_clear(&f.splits);
         snprintf(m->layout_result, sizeof(m->layout_result), readable ? "Layout %s has no panes." :
                  "%s is not a layout file: backmux layout rm deletes it.", label);
         *why = m->layout_result;
@@ -295,10 +298,10 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         keep_placed = keep_placed || (keep && placed[r] == keep);
     }
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) m->wide[z * 9 + w] = f.wide[w];
-    memcpy(m->colw[z], f.weight[0], sizeof(m->colw[z]));
-    memcpy(m->roww[z], f.weight[1], sizeof(m->roww[z]));
+    mux_split_clear(&m->splits[z]);
+    m->splits[z] = f.splits;
     if (z == mux_view_zone(m)) {
-        m->even = false;
+        m->grid = false;
         if (f.vw >= 1 && f.vw <= MUX_ZONE && f.vh >= 1 && f.vh <= MUX_ZONE) m->vw_want = f.vw, m->vh_want = f.vh;
         mux_view_size_fit(m);
         m->vx = (z % 3) * MUX_ZONE + f.vx, m->vy = (z / 3) * MUX_ZONE + f.vy;

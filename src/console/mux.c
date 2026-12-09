@@ -148,6 +148,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         backmux_term_signals_restore(&sig);
         chat_free(m->chat);
         comp_free(m->comp);
+        for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
         free(m);
         return 3;
     }
@@ -354,6 +355,7 @@ out:
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)
         unlink(mux_path);
+    for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
     free(m);
     if (rc > 128 && !*handed_back) {
         backmux_console_term_release();

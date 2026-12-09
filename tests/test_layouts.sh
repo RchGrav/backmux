@@ -45,13 +45,13 @@ test_layouts_one_zone_by_name() {
   uc=$("$BACKMUX_TEST_BIN" detach --name uc -- sh -c 'echo UC-UP; exec cat') || return 1
   # the panes, placed by a layout of names (the workspace's own shell detaches)
   f="$HOME/.config/backmux/layouts/work"
-  mkdir -p "${f%/*}" && printf '# Backmux layout 6\nview 0 0\npane 1A y1\npane 1B y2\npane 1C y3\npane 1D ush\npane 2A uc\n' >"$f" || return 1
+  mkdir -p "${f%/*}" && printf '# Backmux layout 7\nview 0 0\npane 1A y1\npane 1B y2\npane 1C y3\npane 1D ush\npane 2A uc\n' >"$f" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" layout load work >/dev/null 2>&1 || return 1
   wait_slots "11A:y1 11B:y2 11C:y3 11D:ush 12A:uc " || return 1
   "$BACKMUX_TEST_BIN" layout save work 2>/dev/null || return 1
-  [ "$(head -1 "$f")" = '# Backmux layout 6' ] || { echo "the layout is not format 6" >&2; cat "$f" >&2; return 1; }
+  [ "$(head -1 "$f")" = '# Backmux layout 7' ] || { echo "the layout is not format 7" >&2; cat "$f" >&2; return 1; }
   grep -Eq '^pane 1A y1 [0-9a-f]{12}$' "$f" && grep -q "^pane 1D ush $ush\$" "$f" && grep -q "^pane 2A uc $uc\$" "$f" || { echo "the layout does not hold each pane's ID" >&2; cat "$f" >&2; return 1; }
   # saving the layout saved every pane's launch record: no record lines
   ! grep -q '^record ' "$f" || { echo "the layout holds record lines" >&2; cat "$f" >&2; return 1; }
@@ -115,7 +115,7 @@ test_layouts_multi_copies() {
   m1=$("$BACKMUX_TEST_BIN" detach --name m1 -- sh -c 'echo M1-UP; exec cat' mark-m1) || return 1
   "$BACKMUX_TEST_BIN" save m1 >/dev/null && "$BACKMUX_TEST_BIN" set m1 multi=on >/dev/null || return 1
   f="$HOME/.config/backmux/layouts/two"
-  mkdir -p "${f%/*}" && printf '# Backmux layout 6\nview 0 0\npane 1A m1 %s\n' "$m1" >"$f" || return 1
+  mkdir -p "${f%/*}" && printf '# Backmux layout 7\nview 0 0\npane 1A m1 %s\n' "$m1" >"$f" || return 1
   "$BACKMUX_TEST_BIN" detach --name m0 -- sh -c 'echo M0-UP; exec cat' mark-m0 >/dev/null || return 1
   start_term term m1 120 30 || return 1
   add_pane term mark-m0 || return 1
@@ -146,8 +146,8 @@ test_layouts_autoload() {
   layouts="$HOME/.config/backmux/layouts"
   mkdir -p "$layouts" || return 1
   a1=$("$BACKMUX_TEST_BIN" detach --name a1 -- sh -c 'echo A1-UP; exec cat') && "$BACKMUX_TEST_BIN" save a1 >/dev/null || return 1
-  printf '# Backmux layout 6\nview 0 0\npane 1A a1 %s\npane 1B fresh2\n' "$a1" >"$layouts/auto1" || return 1
-  printf '# Backmux layout 6\nview 0 0\npane 1A z3a\n' >"$layouts/auto3" || return 1
+  printf '# Backmux layout 7\nview 0 0\npane 1A a1 %s\npane 1B fresh2\n' "$a1" >"$layouts/auto1" || return 1
+  printf '# Backmux layout 7\nview 0 0\npane 1A z3a\n' >"$layouts/auto3" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
   ! "$BACKMUX_TEST_BIN" layout list | grep -q 'zone ' || { echo "a layout loads at start before any was loaded" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
@@ -182,8 +182,8 @@ test_layouts_rm_everywhere() {
   a=$("$BACKMUX_TEST_BIN" detach --name ra -- sh -c 'exec cat') && "$BACKMUX_TEST_BIN" save ra >/dev/null 2>&1 || return 1
   b=$("$BACKMUX_TEST_BIN" detach --name rb -- sh -c 'exec cat') || return 1
   mkdir -p "$d" || return 1
-  printf '# Backmux layout 6\nview 0 0 2 2\npane 1A ra %s\npane 1B rb %s\nrecord %s {}\n' "$a" "$b" "$b" >"$d/one" || return 1
-  printf '# Backmux layout 6\nview 0 0 2 2\npane 2A ra %s\npane 2B keep\n' "$a" >"$d/two" || return 1
+  printf '# Backmux layout 7\nview 0 0 2 2\npane 1A ra %s\npane 1B rb %s\nrecord %s {}\n' "$a" "$b" "$b" >"$d/one" || return 1
+  printf '# Backmux layout 7\nview 0 0 2 2\npane 2A ra %s\npane 2B keep\n' "$a" >"$d/two" || return 1
   out=$("$BACKMUX_TEST_BIN" rm -f ra 2>&1 >/dev/null) || return 1
   [[ "$out" == *'ra left layouts one, two.'* ]] || { echo "rm did not say which layouts it left: $out" >&2; return 1; }
   ! grep -q "$a" "$d/one" "$d/two" || { echo "rm left ra in a layout" >&2; cat "$d/one" "$d/two" >&2; return 1; }

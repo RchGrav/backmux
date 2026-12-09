@@ -40,11 +40,11 @@ its window's [|] or [-] says; then each window in turn, from window 1, one
 row or column at a time. A screen with no pane on it says
 "No panes here".
 
-Each of a zone's 6 columns and 6 rows of quads has a weight, and those in
-view share the screen by it. Drag a divider to move weight between its two
-sides; press it twice to even them out. A smaller view shows its columns
-in proportion to each other. Ctrl-Space = shows even sizes, and again the
-weights. A layout saves the view's size and the weights.
+Each view keeps its own divider positions, and each band of panes has its
+own dividers. Drag a divider to change the sizes on its two sides, in this
+view only; press it twice to even them out. Ctrl-Space = shows the pure grid,
+every quad the same size, and again the divider positions. A layout saves
+the view's size and the divider positions of each view.
 
 NEW TERMINALS AND ATTACHING
 Ctrl-Space Enter opens a new terminal (your shell) in the active pane's

@@ -12,18 +12,48 @@
  *                                      showed it gets PID's zone (to the primary)
  *   kept z=ZONE                        no zone for the workspace that shows ZONE:
  *                                      it keeps it (from the primary, to the taker)
- *   sizes z=ZONE c=W,W,W,W,W,W r=...   the zone's column and row weights
+ *   splits z=ZONE                      the zone's divider ratios are even in
+ *                                      every view, before its split lines
+ *   split z=ZONE v=X,Y,W,H,cols,C..,rows,R..
+ *                                      a view's divider ratios (mux_split.c);
+ *                                      even ones take the view off the list
  *   zlayout z=ZONE print=N name=NAME   the layout last loaded or saved in ZONE */
 
-static bool sizes_same(const struct mux *m, const struct mux_share *sh, int z) {
-    return !memcmp(m->colw[z], sh->synced_colw[z], sizeof(m->colw[z])) &&
-           !memcmp(m->roww[z], sh->synced_roww[z], sizeof(m->roww[z]));
+static void say_split(struct mux *m, int peer, int z, const struct mux_split *s) {
+    char v[160];
+    if (mux_split_format(s, v, sizeof(v)) <= 0) return;
+    for (char *c = v; *c; c++)
+        if (*c == ' ') *c = ',';
+    share_say(m, peer, "split z=%d v=%s", z, v);
 }
 
-static void say_sizes(struct mux *m, int peer, int z) {
-    const short *c = m->colw[z], *r = m->roww[z];
-    share_say(m, peer, "sizes z=%d c=%d,%d,%d,%d,%d,%d r=%d,%d,%d,%d,%d,%d", z, c[0], c[1], c[2], c[3], c[4], c[5], r[0],
-              r[1], r[2], r[3], r[4], r[5]);
+/* A view off the list: its ratios, even. */
+static void say_even(struct mux *m, int peer, int z, const struct mux_split *s) {
+    struct mux_split even = {s->x, s->y, s->w, s->h, {0}, {0}};
+    for (int k = 0; k < s->w; k++) even.col[k] = 1;
+    for (int k = 0; k < s->h; k++) even.row[k] = 1;
+    say_split(m, peer, z, &even);
+}
+
+static void say_splits(struct mux *m, int peer, int z) {
+    share_say(m, peer, "splits z=%d", z);
+    for (int i = 0; i < m->splits[z].n; i++) say_split(m, peer, z, &m->splits[z].v[i]);
+}
+
+/* The views of zone z whose ratios changed since they were last agreed;
+ * true when any did. */
+static bool say_split_changes(struct mux *m, int z) {
+    const struct mux_splits *now = &m->splits[z], *was = &m->share->synced_splits[z];
+    bool any = false;
+    for (int i = 0; i < now->n; i++) {
+        const struct mux_split *s = &now->v[i], *o = mux_split_find(was, s->x, s->y, s->w, s->h);
+        if (!o || !mux_split_same(s, o)) say_split(m, -1, z, s), any = true;
+    }
+    for (int i = 0; i < was->n; i++) {
+        const struct mux_split *o = &was->v[i];
+        if (!mux_split_find(now, o->x, o->y, o->w, o->h)) say_even(m, -1, z, o), any = true;
+    }
+    return any;
 }
 
 static void say_layout(struct mux *m, int peer, int z) {
@@ -34,25 +64,20 @@ static void say_layout(struct mux *m, int peer, int z) {
  * takes over, it sends only what changes here later. */
 void share_zone_agreed(struct mux *m) {
     struct mux_share *sh = m->share;
-    memcpy(sh->synced_colw, m->colw, sizeof(sh->synced_colw));
-    memcpy(sh->synced_roww, m->roww, sizeof(sh->synced_roww));
+    for (int z = 0; z < MUX_ZONES; z++) (void)mux_split_copy(&sh->synced_splits[z], &m->splits[z]);
     memcpy(sh->synced_layout, m->zone_layout, sizeof(sh->synced_layout));
     memcpy(sh->synced_print, m->zone_print, sizeof(sh->synced_print));
 }
 
 void share_zone_send_all(struct mux *m, int peer) {
-    for (int z = 0; z < MUX_ZONES; z++) say_sizes(m, peer, z), say_layout(m, peer, z);
+    for (int z = 0; z < MUX_ZONES; z++) say_splits(m, peer, z), say_layout(m, peer, z);
 }
 
 /* The sizes and layouts changed here since they were last agreed. */
 void share_zone_send_changes(struct mux *m) {
     struct mux_share *sh = m->share;
     for (int z = 0; z < MUX_ZONES; z++) {
-        if (!sizes_same(m, sh, z)) {
-            memcpy(sh->synced_colw[z], m->colw[z], sizeof(m->colw[z]));
-            memcpy(sh->synced_roww[z], m->roww[z], sizeof(m->roww[z]));
-            say_sizes(m, -1, z);
-        }
+        if (say_split_changes(m, z)) (void)mux_split_copy(&sh->synced_splits[z], &m->splits[z]);
         if (strcmp(m->zone_layout[z], sh->synced_layout[z]) || m->zone_print[z] != sh->synced_print[z]) {
             memcpy(sh->synced_layout[z], m->zone_layout[z], sizeof(m->zone_layout[z]));
             sh->synced_print[z] = m->zone_print[z];
@@ -139,10 +164,16 @@ void share_zone_follow(struct mux *m) {
     sh->last_vx = m->vx, sh->last_vy = m->vy;
 }
 
-static void sizes_from(const char *v, short *w) {
-    int n[MUX_ZONE] = {0};
-    if (v && sscanf(v, "%d,%d,%d,%d,%d,%d", &n[0], &n[1], &n[2], &n[3], &n[4], &n[5]) == MUX_ZONE)
-        for (int i = 0; i < MUX_ZONE; i++) w[i] = (short)n[i];
+/* A split line's view into zone z's list, and into what was agreed. */
+static void split_from(struct mux *m, int z, const char *v) {
+    char text[160];
+    struct mux_split s;
+    snprintf(text, sizeof(text), "%.*s", v ? (int)strcspn(v, " ") : 0, v ? v : "");
+    for (char *c = text; *c; c++)
+        if (*c == ',') *c = ' ';
+    if (!mux_split_parse(text, &s)) return;
+    (void)mux_split_put(&m->splits[z], &s);
+    (void)mux_split_put(&m->share->synced_splits[z], &s);
 }
 
 /* A zone line: from the primary (peer -1) or, at the primary, from a
@@ -152,8 +183,8 @@ bool share_zone_line(struct mux *m, int peer, const char *line) {
     const char *zv = backmux_console_kv_get(line, "z");
     int z = zv ? atoi(zv) : -1;
     bool takes = !strncmp(line, "takes ", 6), kept = !strncmp(line, "kept ", 5);
-    bool sizes = !strncmp(line, "sizes ", 6), layout = !strncmp(line, "zlayout ", 8);
-    if (!takes && !kept && !sizes && !layout) return false;
+    bool clear = !strncmp(line, "splits ", 7), split = !strncmp(line, "split ", 6), layout = !strncmp(line, "zlayout ", 8);
+    if (!takes && !kept && !clear && !split && !layout) return false;
     if (z < 0 || z >= MUX_ZONES) return true;
     if (takes) {
         const char *pid = backmux_console_kv_get(line, "pid");
@@ -164,11 +195,11 @@ bool share_zone_line(struct mux *m, int peer, const char *line) {
         if (peer < 0) share_zone_kept(m, z);
         return true;
     }
-    if (sizes) {
-        sizes_from(backmux_console_kv_get(line, "c"), m->colw[z]);
-        sizes_from(backmux_console_kv_get(line, "r"), m->roww[z]);
-        memcpy(sh->synced_colw[z], m->colw[z], sizeof(m->colw[z]));
-        memcpy(sh->synced_roww[z], m->roww[z], sizeof(m->roww[z]));
+    if (clear) {
+        mux_split_clear(&m->splits[z]);
+        mux_split_clear(&sh->synced_splits[z]);
+    } else if (split) {
+        split_from(m, z, backmux_console_kv_get(line, "v"));
     } else {
         const char *pr = backmux_console_kv_get(line, "print"), *nm = backmux_console_kv_get(line, "name");
         m->zone_print[z] = sh->synced_print[z] = pr ? strtoull(pr, NULL, 10) : 0;

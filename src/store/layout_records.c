@@ -7,7 +7,7 @@
 #include <dirent.h>
 
 /* store/layout_records.c - the process records that layouts hold
- * (~/.config/backmux/layouts/NAME, format 5; console/mux_layouts.c).
+ * (~/.config/backmux/layouts/NAME, format 7; console/mux_layouts.c).
  *
  * Saving a layout saves every pane's launch record, so a pane is "pane
  * PLACE NAME ID" alone: purge never removes a saved record. A process that
@@ -19,7 +19,7 @@
  * unsave puts it back (put). backmux rm and delete take the process out of
  * every layout, its pane lines and its record line (forget). */
 
-#define LAYOUT_HEAD "# Backmux layout 6\n"
+#define LAYOUT_HEAD "# Backmux layout 7\n"
 
 char *backmux_record_json_line(const char *record_dir, const char *id) {
     char path[BACKMUX_PATH_MAX], *text = NULL;
@@ -43,7 +43,7 @@ static int emit_text(FILE *f, void *ctx) {
     return fwrite(t->at, 1, t->len, f) == t->len ? 0 : -1;
 }
 
-/* Each layout of format 5 through change(), which says whether it changed
+/* Each layout of format 7 through change(), which says whether it changed
  * the text (and may replace it); a changed layout is written again. */
 static void each_layout(const char *home, bool (*change)(char **text, const char *name, void *ctx), void *ctx) {
     char dir[BACKMUX_PATH_MAX];

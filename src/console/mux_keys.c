@@ -364,7 +364,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\\':
         if (f) mux_set_locked(f, !mux_pane_locked(f));
         return 0;
-    case '=': /* even sizes for the columns and rows of quads, and back (mux_adjust.c) */
+    case '=': /* the pure grid, and back to the divider positions (mux_adjust.c) */
         mux_adjust_toggle(m);
         return 0;
     case 'w': /* the windows panel */
