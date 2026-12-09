@@ -164,3 +164,32 @@ fn parses_gnu_and_bsd_tar_and_refuses_unparsable_sizes() {
     assert!(parse_zip_listing_line("-rwxr-xr-x  3.0 unx  NOTNUM tx defN 26-Jan-01 00:00 bin/agent").is_err());
     assert!(parse_zip_listing_line("lrwxrwxrwx  3.0 unx      11 tx stor 26-Jan-01 00:00 link").is_err());
 }
+
+#[test]
+fn zip_listing_counts_names_that_look_like_the_footer_and_refuses_unknown_lines() {
+    // A file name containing "files," or ending in "uncompressed" is still an entry.
+    let tricky = "-rw-r--r--  3.0 unx 2000000000 tx defN 26-Jan-01 00:00 big files,x";
+    assert_eq!(parse_zip_listing_line(tricky).unwrap(), Some(2_000_000_000));
+    let tricky2 = "-rw-r--r--  3.0 unx 99 tx defN 26-Jan-01 00:00 a uncompressed";
+    assert_eq!(parse_zip_listing_line(tricky2).unwrap(), Some(99));
+    // Header and footer lines are skipped.
+    assert_eq!(parse_zip_listing_line("Archive:  agent.zip").unwrap(), None);
+    assert_eq!(parse_zip_listing_line("Zip file size: 1234 bytes, number of entries: 2").unwrap(), None);
+    assert_eq!(
+        parse_zip_listing_line("2 files, 4321 bytes uncompressed, 1200 bytes compressed:  72.2%").unwrap(),
+        None
+    );
+    // Anything else is refused, never skipped.
+    // Real `unzip -Zl` output of a zip written without Unix type bits
+    // (Python's zipfile): "?" means a regular file and is counted.
+    assert_eq!(
+        parse_zip_listing_line("?rw-------  2.0 unx       10 b-       10 stor 26-Dec-09 17:47 bin/agent").unwrap(),
+        Some(10)
+    );
+    assert_eq!(
+        parse_zip_listing_line("2 files, 10 bytes uncompressed, 10 bytes compressed:  0.0%").unwrap(),
+        None
+    );
+    assert!(parse_zip_listing_line("Xrw-r--r--  3.0 unx 99 tx defN 26-Jan-01 00:00 x").is_err());
+    assert!(parse_zip_listing_line("garbage line").is_err());
+}
