@@ -69,15 +69,17 @@ test_layouts_one_zone_by_name() {
   add_pane term mark-extra || return 1
   "$BACKMUX_TEST_BIN" swap extra w1Az2 2>/dev/null || return 1
   # the view followed extra: the terminal panel (Ctrl-Space T), then 1, goes
-  # back and returns to the windows panel, and Esc closes that
+  # back and opens a temporary windows panel; Esc closes that, and
+  # Ctrl-Space T the terminal panel
   "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "0 0" ] || { echo "the view did not go back to zone 1: $(mux_viewport)" >&2; return 1; }
-  wait_gone term 'Terminal panel' || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Windows panel' || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  wait_gone term 'Terminal panel' || return 1
   "$BACKMUX_TEST_BIN" end y2 ush uc >/dev/null || { echo "end failed" >&2; return 1; }
   for i in $(seq 1 30); do mux_slots | grep -q 'y2\|ush\|uc' || break; sleep 0.1; done
   record_ended_soon "$ush" && record_ended_soon "$uc" || return 1
@@ -125,9 +127,10 @@ test_layouts_multi_copies() {
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
-  wait_gone term 'Terminal panel' || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Windows panel' || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  wait_gone term 'Terminal panel' || return 1
   out=$("$BACKMUX_TEST_BIN" layout load two 2>&1) || { echo "$out" >&2; return 1; }
   [[ "$out" == *'Taken 0, attached 0, started 1, new 0, detached 1, failed 0.'* ]] || { echo "$out" >&2; return 1; }
   wait_slots "11A:m1-2 21A:m1 " || return 1

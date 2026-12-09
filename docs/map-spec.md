@@ -204,9 +204,8 @@ can show parts of up to four windows, and each keeps its own shape.
    "window N is empty".
 4. **Ctrl-Space T.** The terminal panel opens (section 10). Arrows go to
    the zone beside, and 1–9 to that zone: to its lowest-numbered window
-   with a pane, or for an empty zone to window 1, with no new pane.
-   Why none: arrows pass through empty zones, and a cut pane can be pasted
-   into one from the windows panel.
+   with a pane, or for an empty zone to window 1, empty. Going to a zone
+   starts no pane: only a launch or a split does.
 
 ## 7. New panes
 
@@ -398,14 +397,22 @@ junctions with gaps.
   Shift+arrows change the view's size; / toggles the window's [|] or [-],
   | or \ sets [|], - sets [-]; ] cuts the pane under the cursor (halftone
   blocks on its quad, its process running) and [ pastes it at the cursor;
-  z opens the terminal panel; Esc cancels a cut, else closes the panel
+  z or t goes to the terminal panel; Esc cancels a cut, else closes the panel
   (`src/console/mux_map_keys.c`). The view's lower-right corner is a
   handle, drawn ◢: a drag on it moves that corner to the nearest quad
   boundary, the top-left corner staying.
 
 **The terminal panel** opens with a click on the right map, with
-Ctrl-Space T, with z on the windows panel, or from a drag (above). Each
-zone is owned by one terminal, so the panel is named for them. It draws the 9 zones, 3 by 3,
+Ctrl-Space T, with z or t on the windows panel, or from a drag (above).
+Each zone is owned by one terminal, so the panel is named for them.
+Ctrl-Space w and Ctrl-Space T toggle a panel as its map on the bar does.
+The keys between the panels (z or t on the windows panel; 1–9, Enter or w
+on the terminal panel) open a closed panel as a temporary one: its map
+stays dark, and it closes when the keys go back. An open panel only takes
+the keys. A click on a temporary panel or its map pins it. Why: a panel the
+person opened is a reference and a drop target, and stays; one a key
+opened for a quick pick goes away after it (`mux_panel_switch` in
+`src/console/mux_panels.c`). It draws the 9 zones, 3 by 3,
 between light lines, with no numbers. The zone on screen is drawn in heavy
 lines. A zone is 6 columns by 3 rows: a column for each quad across, a row
 for each window down. A cell's top half is a quad of its window's top row

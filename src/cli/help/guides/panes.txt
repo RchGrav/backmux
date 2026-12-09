@@ -66,7 +66,7 @@ loaded, a pane that was only passed over goes back to its home. For
 terminals that do not send those keys, Ctrl-Space then an arrow selects the
 adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
 Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
-window of the zone on screen, and Ctrl-Space T opens the terminal panel,
+window of the zone on screen, and Ctrl-Space T toggles the terminal panel,
 where arrows and 1-9 go to a zone. Zoom (Ctrl-Space z) shows the active
 pane alone and stays on until you turn it off: selecting another pane zooms
 that pane.
@@ -110,13 +110,18 @@ Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
 SIGKILL at once with no question. Up, Down and Enter, or an item's first
 letter, also choose; Esc or a press off the menu closes it.
 
-The terminal panel (also Ctrl-Space T, or z on the windows panel) shows
+The terminal panel (also Ctrl-Space T, or z or t on the windows panel) shows
 every zone's quads: a pane's home light gray, the active pane's green, and
 the zone on screen boxed in heavy lines. A click on a window shows it,
 empty or not, and a double click also opens the windows panel. Arrows go
 to the zone beside at once; 1-9 goes to that zone and returns the keys to
-the windows panel, as Enter and w do. An empty zone gets no terminal:
-Ctrl-Space Enter starts one, or [ on the windows panel pastes a pane.
+the windows panel, as Enter and w do. An empty zone shows empty:
+Ctrl-Space Enter starts a pane there, or [ on the windows panel pastes one.
+Ctrl-Space w and Ctrl-Space T turn a panel on and off, as its map does.
+A panel opened by a key on the other panel is temporary: its map on the
+bar stays dark, and it closes when the keys go back. A panel already open
+only takes the keys and stays. A click on a temporary panel, or on its map,
+keeps it open.
 
 THE MAGNIFIER
 Drag a pane, or a window by its top border, from the windows panel into

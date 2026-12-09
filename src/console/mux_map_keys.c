@@ -10,7 +10,7 @@
  * cursor, | or \ sets it to [|], and - to [-]. ] cuts the pane under the
  * cursor: its quad shows halftone blocks and its process keeps running;
  * [ pastes it at the cursor, into a zone another terminal shows too. z
- * opens the terminal panel. Esc cancels a cut, or else closes the panel
+ * or t goes to the terminal panel (mux_panel_switch). Esc cancels a cut, or else closes the panel
  * (mux_panels.c). Why keys on the panel: every move the mouse makes there
  * can be typed, and a sequence such as 1/5/ reads as what it does. */
 #include "mux.h"
@@ -130,7 +130,7 @@ bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     case '-': set_wide(m, cursor_window(m), true); return true;
     case ']': cut(m); return true;
     case '[': paste(m); return true;
-    case 'z': mux_panel_open(m, PANEL_ZONES); return true; /* the terminal panel */
+    case 'z': case 't': mux_panel_switch(m, PANEL_WINDOWS, PANEL_ZONES); return true; /* the terminal panel */
     default: return false;
     }
 }

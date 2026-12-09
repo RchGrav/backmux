@@ -87,6 +87,9 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
+  wait_gone term2 'Windows panel' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1 # the terminal panel off
+  wait_gone term2 'Terminal panel' || return 1
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
   wait_bus_holder "$p2" || { echo "the second terminal did not take the bus" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1

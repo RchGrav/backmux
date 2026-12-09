@@ -177,36 +177,22 @@ void mux_zone_panel_draw(struct mux *m) {
 
 /* ---- keys and the pointer ------------------------------------------------ */
 
-/* Zone z on screen: its first window with a pane, or, empty, its window
- * 1 with no new pane. Why none: the panel is for going between zones,
- * and a cut pane can be pasted into an empty one (mux_map_keys.c). */
-static void show_zone(struct mux *m, int z) {
-    for (int r = z * 36; r < z * 36 + 36; r++)
-        if (m->base[mux_rank_slot(r)]) {
-            mux_go_zone(m, z);
-            return;
-        }
-    mux_align_window(m, z * 9);
-    mux_focus_in_view(m);
-}
-
 /* Arrows go to the zone beside the one in view, at once; 1-9 goes to
- * that zone and returns to the windows panel, as Enter and w do: this
- * panel closes and the windows panel has the keys (docs/view-redesign.md,
- * section 6). */
+ * that zone and returns to the windows panel, as Enter and w do
+ * (mux_panel_switch: this panel closes only if a key on the windows panel
+ * opened it; docs/view-redesign.md, section 6). */
 bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     int mod, z = mux_view_zone(m);
     char arrow = mux_arrow_of(k, n, &mod, false);
     if (arrow && mod == 1) {
         int x = z % 3 + (arrow == 'C') - (arrow == 'D'), y = z / 3 + (arrow == 'B') - (arrow == 'A');
-        if (x >= 0 && x < 3 && y >= 0 && y < 3 && y * 3 + x != z) show_zone(m, y * 3 + x);
+        if (x >= 0 && x < 3 && y >= 0 && y < 3 && y * 3 + x != z) mux_go_zone(m, y * 3 + x);
         return true;
     }
     if (n != 1) return false;
-    if (k[0] >= '1' && k[0] <= '9') show_zone(m, k[0] - '1');
+    if (k[0] >= '1' && k[0] <= '9') mux_go_zone(m, k[0] - '1');
     else if (k[0] != '\r' && k[0] != '\n' && k[0] != 'w') return false;
-    mux_panel_close(m, PANEL_ZONES);
-    mux_panel_open(m, PANEL_WINDOWS);
+    mux_panel_switch(m, PANEL_ZONES, PANEL_WINDOWS);
     return true;
 }
 

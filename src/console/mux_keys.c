@@ -351,8 +351,8 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\n':
         mux_new_terminal(m, -1);
         return 0;
-    case 'T': /* the terminal panel, with the keyboard: arrows and 1-9 go to a zone */
-        mux_panel_open(m, PANEL_ZONES);
+    case 'T': /* the terminal panel on or off, as its map on the bar */
+        mux_panel_toggle(m, PANEL_ZONES);
         return 0;
     case 'n':
         mux_prompt_open(m, PROMPT_RENAME);
@@ -367,8 +367,8 @@ int mux_command(struct mux *m, unsigned char key) {
     case '=': /* the pure grid, and back to the divider positions (mux_adjust.c) */
         mux_adjust_toggle(m);
         return 0;
-    case 'w': /* the windows panel */
-        mux_panel_open(m, PANEL_WINDOWS);
+    case 'w': /* the windows panel on or off, as its map on the bar */
+        mux_panel_toggle(m, PANEL_WINDOWS);
         return 0;
     default:
         if (window_of_digit(key) >= 0) go_to_window(m, window_of_digit(key));

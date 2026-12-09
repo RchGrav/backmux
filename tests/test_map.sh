@@ -95,8 +95,10 @@ test_new_pane_fills_the_window_then_the_next() {
 # The prefix then T opens the terminal panel, the zone on screen in heavy
 # lines, with no numbers. A click on a window shows it, empty or not, and
 # the panel stays open. Right goes to zone 2 at once, empty, with no new
-# terminal. A digit goes to that zone and returns to the windows panel:
-# the terminal panel closes. Esc then closes the windows panel.
+# terminal. A digit goes to that zone and opens the windows panel as a
+# temporary one: the terminal panel, opened with the prefix, stays. t goes
+# back, and the temporary windows panel closes; w opens it again. The
+# prefix then T closes the terminal panel.
 test_zone_panel_and_an_empty_zone() {
   local i x y zc zr
   "$BACKMUX_TEST_BIN" detach --name zn -- sh -c 'echo ZN-UP; exec cat' >/dev/null || return 1
@@ -122,6 +124,12 @@ test_zone_panel_and_an_empty_zone() {
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "0 0" ] || { echo "1 in the terminal panel did not go back to zone 1: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'Windows panel' --timeout 5000 >/dev/null || { echo "1 did not open the windows panel" >&2; return 1; }
+  out_has 'Terminal panel' "$BACKMUX_TEST_BIN" peek term || { echo "1 closed the terminal panel the prefix opened" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term t || return 1
+  wait_gone term 'Windows panel' || { echo "t did not close the temporary windows panel" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term w || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Windows panel' --timeout 5000 >/dev/null || { echo "w did not open the windows panel" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
   wait_gone term 'Terminal panel' || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Windows panel' || return 1
@@ -437,7 +445,7 @@ test_keys_cross_zones() {
 
 register_map_tests() {
   run_test "a new pane: the selected window's first free quad in the order A, D, B, C, then the next window" test_new_pane_fills_the_window_then_the_next
-  run_test "the terminal panel (Ctrl-Space T): a click shows a window, empty or not; Right goes to the zone beside, a digit to that zone and the windows panel; Esc closes it" test_zone_panel_and_an_empty_zone
+  run_test "the terminal panel (Ctrl-Space T): a click shows a window, empty or not; Right goes to the zone beside, a digit to that zone and a temporary windows panel; t and w switch" test_zone_panel_and_an_empty_zone
   run_test "the terminal panel's magnifier, for a pane carried from the windows panel: a taken quad does nothing, leaving puts it away, a right click follows, a left click moves" test_zone_panel_magnifier
   run_test "the windows panel: a pane dragged onto a quad moves there; onto the zone map, the magnifier sends it to a quad; the panel stays open; the bar has no window buttons" test_windows_panel_drags_a_pane
   run_test "the windows panel: [|] or [-] only on a window it divides; the view is one heavy box" test_windows_panel_marks_only_dividing_windows

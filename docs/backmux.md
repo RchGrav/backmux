@@ -43,7 +43,7 @@ sending either byte to the program.
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |
 | Show a window | Ctrl-Space 1–9 | Show that window of the zone on screen, if it has panes. |
-| Select a zone | Ctrl-Space T | Open the terminal panel, or draw it on top with the keyboard; arrows go to the zone beside, and 1–9 to that zone. A click on a window shows it. |
+| Select a zone | Ctrl-Space T | Open or close the terminal panel; arrows go to the zone beside, and 1–9 to that zone. A click on a window shows it. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the windows panel move panes on the screen. |
 | Zoom | Ctrl-Space z | Toggle zoom: the active pane alone on the screen (its name bar shows ZOOM), and back to the view. Selecting another pane zooms that pane, and moving a pane keeps it on. Zoom turns off when one pane is left. |
@@ -226,8 +226,8 @@ Paste with your terminal's paste shortcut.
 | Ctrl-Space, then arrows | Select as Alt-arrows do, until Enter, Esc, or another key. |
 | Ctrl-Space m, then arrows | Move as Ctrl-Alt-arrows do, until Enter, Esc, or another key. 1–9 send the pane to that window of the zone on screen, if it has a free quad. |
 | Ctrl-Space 1–9 | Show that window of the zone on screen. An empty window is not shown. |
-| Ctrl-Space T | Open the terminal panel; arrows and 1–9 go to a zone, and Esc closes the panel. |
-| Ctrl-Space w | Open the windows panel. |
+| Ctrl-Space T | Open or close the terminal panel, as its map on the bar does; arrows and 1–9 go to a zone, and Esc closes the panel. |
+| Ctrl-Space w | Open or close the windows panel, as its map on the bar does. |
 
 Selecting also works with zoom on.
 Selecting never turns Ctrl-Space z's zoom off: the pane selected is the
@@ -401,7 +401,7 @@ The windows panel's keys move a cursor over the quads:
 | `-` | Set the window's control to `[-]`. |
 | `]` | Cut the pane under the cursor. Its quad shows halftone blocks; the process keeps running. |
 | `[` | Paste the cut pane at the cursor; a pane there trades places with it. |
-| `z` | Open the terminal panel. |
+| `z` or `t` | Go to the terminal panel. |
 | Esc | With a cut held, cancel the cut. Otherwise close the panel. |
 
 The control keys act on the window under the cursor: `1/5/` toggles
@@ -416,7 +416,8 @@ Ctrl-Space k ends the process more gently. Up, Down and Enter, or an
 item's first letter, also choose; Esc or a press off the menu closes it.
 
 **The terminal panel.** Ctrl-Space T, a click on the right braille map, or
-`z` on the windows panel opens it to the right of the windows panel. Each zone shows as 6 columns by
+`z` or `t` on the windows panel opens it to the right of the windows panel.
+Each zone shows as 6 columns by
 3 rows: a column per quad across, a row per window down, each cell's halves
 the two quads above each other. A pane's home is light gray, the active
 pane's green, and the quads on screen a shade lighter; the zone on screen
@@ -424,9 +425,17 @@ is boxed in heavy lines. A click on a window shows it, empty or not, and
 a double click also opens the windows panel. Each zone is owned by one
 terminal, so the panel is named for them. Arrows go to the zone beside the
 one on screen, at once. 1–9 goes to that zone and returns the keys to the
-windows panel, as Enter and `w` do. An empty zone shows with no new
-terminal: Ctrl-Space Enter starts one, and `[` on the windows panel pastes
-a cut pane there.
+windows panel, as Enter and `w` do. An empty zone shows empty: Ctrl-Space
+Enter starts a pane there, and `[` on the windows panel pastes a cut pane
+there.
+
+**Switching between the panels.** Ctrl-Space w and Ctrl-Space T turn a
+panel on and off, as its map on the bar does. The keys that go from one
+panel to the other (`z` or `t` on the windows panel; 1–9, Enter or `w` on
+the terminal panel) open the other panel as a temporary one if it is
+closed: its map on the bar stays dark, and it closes when the keys go back.
+A panel that is already open only takes the keys, and stays open. A click
+on a temporary panel, or on its map, keeps it open.
 
 **The magnifier.** Drag a pane, or a window by its top border, from the
 windows panel into the terminal panel, or onto the right map, which opens it.
