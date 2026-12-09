@@ -41,11 +41,13 @@ reached, the message is held on this machine and sent when the link is up
 again, for up to an hour; later messages to that machine wait behind it.
 
 SENDER AND DELIVERY
-Inside a pane, that pane is the sender, whatever BACKMUX_ID says. A command
-outside every pane, run by a program that the programs in several panes
-connect to (such as an agent's app server), is sent from the one connected
-pane; when more than one is connected, msg refuses, lists them, and --as
-<pane> names the sender. Otherwise BACKMUX_ID or BACKMUX_NAME names it.
+A command with BACKMUX_ID is sent from the pane it runs in, whatever pane
+BACKMUX_ID names. Outside every pane, a command with BACKMUX_ID, run by a
+program that the programs in several panes connect to (such as an agent's
+app server), is sent from the one connected pane; when more than one is
+connected, msg refuses, lists them, and --as <pane> names the sender. On
+Linux only; elsewhere, or when the connections cannot be read, --as names
+any running pane. Otherwise BACKMUX_ID or BACKMUX_NAME names the sender.
 Outside managed processes, the first send creates an inbox and prints its
 name on stderr. Replies use the command in the header.
 

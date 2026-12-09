@@ -75,10 +75,14 @@ bool backmux_linked_sender(const struct backmux_store *store, char *out, size_t 
 }
 
 /* The sender here, as BACKMUX_LINK_SENDER says it there; opname is the
- * inbox name of a sender outside any process (made when needed). */
-static int sender_here(const struct backmux_store *store, char *line, size_t n, char *opname, size_t on, bool *made) {
-    char label[ALIAS_MAX_LEN + 1] = "", host[ALIAS_MAX_LEN + 1], self[LINKED_TOKEN_LEN + 1];
-    const char *id = getenv("BACKMUX_ID"), *env_name = getenv("BACKMUX_NAME");
+ * inbox name of a sender outside any process (made when needed). The pane
+ * is found as for a local message (runtime/msg_sender.c); -2 when that
+ * refused, having said why. */
+static int sender_here(const struct backmux_store *store, const char *as, char *line, size_t n, char *opname,
+                       size_t on, bool *made) {
+    char label[ALIAS_MAX_LEN + 1] = "", host[ALIAS_MAX_LEN + 1], self[LINKED_TOKEN_LEN + 1], pane[ID_STR_LEN];
+    if (backmux_msg_sender(store, as, pane) != 0) return -2;
+    const char *id = pane[0] ? pane : getenv("BACKMUX_ID"), *env_name = pane[0] ? NULL : getenv("BACKMUX_NAME");
     if (id && backmux_valid_id(id)) {
         struct backmux_run_record r;
         char path[BACKMUX_PATH_MAX], display[ID_DISPLAY_HEX_LEN + 1];
@@ -280,6 +284,7 @@ int linked_flush(const struct backmux_store *store, const char *home, const char
 int linked_msg(const struct backmux_store *store, const char *home, const char *machine, const char *name, int argc,
                char **argv, int target) {
     bool submit = true, wait_reply = false, from_stdin = false, literal = false;
+    const char *as = NULL;
     long timeout_ms = 0;
     char *text = NULL;
     size_t len = 0;
@@ -292,7 +297,14 @@ int linked_msg(const struct backmux_store *store, const char *home, const char *
         else if (!strcmp(a, "--no-enter")) submit = false;
         else if (!strcmp(a, "--wait-reply")) wait_reply = true;
         else if (!strcmp(a, "--stdin")) from_stdin = true;
-        else if (!strcmp(a, "--timeout") || !strncmp(a, "--timeout=", 10)) {
+        else if (!strcmp(a, "--as") || !strncmp(a, "--as=", 5)) {
+            as = a[4] == '=' ? a + 5 : i + 1 < argc ? argv[++i] : NULL;
+            if (!as || !*as) {
+                fprintf(stderr, "backmux: error: --as takes the name of the pane the message is sent from\n");
+                free(text);
+                return BACKMUX_EXIT_USAGE;
+            }
+        } else if (!strcmp(a, "--timeout") || !strncmp(a, "--timeout=", 10)) {
             const char *value = a[9] == '=' ? a + 10 : i + 1 < argc ? argv[++i] : NULL;
             if (backmux_parse_inbox_timeout_ms(value, &timeout_ms) != 0) {
                 fprintf(stderr, "backmux: error: --timeout takes milliseconds (0 = never)\n");
@@ -334,8 +346,9 @@ int linked_msg(const struct backmux_store *store, const char *home, const char *
     }
     char sender[LINKED_SENDER_MAX], opname[ALIAS_MAX_LEN + 1] = "";
     bool made = false;
-    if (sender_here(store, sender, sizeof(sender), opname, sizeof(opname), &made) != 0) {
-        fprintf(stderr, "backmux: error: cannot name the sender: %s\n", strerror(errno));
+    int named = sender_here(store, as, sender, sizeof(sender), opname, sizeof(opname), &made);
+    if (named != 0) {
+        if (named == -1) fprintf(stderr, "backmux: error: cannot name the sender: %s\n", strerror(errno));
         free(text);
         return 1;
     }

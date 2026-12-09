@@ -3,10 +3,11 @@
  * A command run inside a pane is that pane's: the pane's process is one of
  * its ancestors. BACKMUX_ID is not proof of that: a program that several
  * panes share (an agent's app server started from the first of them) passes
- * the first pane's BACKMUX_ID to the commands it runs for all of them. For a
- * command outside every pane, the panes whose programs are connected over a
- * Unix socket to one of its ancestors are the ones it may run for: one is
- * the sender; several, and the command names its pane with --as. */
+ * the first pane's BACKMUX_ID to the commands it runs for all of them. So
+ * BACKMUX_ID (or --as) is a claim that is checked, not taken: the pane the
+ * command runs in wins; outside every pane, the panes whose programs are connected over a Unix socket to one
+ * of its ancestors are the ones it may run for: one is the sender; several,
+ * and the command names its pane with --as. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
@@ -61,8 +62,9 @@ static int ino_add(struct ino_set *s, unsigned long long v) {
 static int add_pane(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
     struct sender_scan *s = ctx;
     (void)id; (void)path;
-    if (!r || !r->has_state || strcmp(r->state, "running") != 0) return 0;
-    if (s->has_boot && r->has_boot && strcmp(r->boot_id, s->boot) != 0) return 0;
+    /* running as checked now: alive, this boot, and started when the record
+     * says - not a pid used again since */
+    if (!r || backmux_eval_state(r, s->has_boot ? s->boot : NULL) != STATE_RUNNING) return 0;
     if (r->pid <= 1 && r->broker_pid <= 1) return 0;
     if (s->npanes == s->cap) {
         size_t cap = s->cap ? s->cap * 2 : 32;
@@ -104,9 +106,9 @@ static int mark_peer_pane(pid_t pid, void *ctx) {
     struct sender_scan *s = ctx;
     for (int i = 0; i < s->nancestors; i++)
         if (s->ancestors[i] == pid) return 0;
-    if (backmux_proc_socket_inodes(pid, is_peer, &s->peers, NULL) == 0) return 0; /* none is a peer */
-    int at = pane_of(s->panes, s->npanes, pid);
-    if (at >= 0) s->found[at] = true;
+    int at = pane_of(s->panes, s->npanes, pid); /* first: most processes are in no pane */
+    if (at < 0 || s->found[at]) return 0;
+    if (backmux_proc_socket_inodes(pid, is_peer, &s->peers, NULL) != 0) s->found[at] = true; /* is_peer stopped it */
     return 0;
 }
 
@@ -134,8 +136,26 @@ static bool names_pane(const struct pane_rec *p, const char *as) {
     return !strcmp(p->name, as) || (strlen(as) >= 4 && !strncmp(p->id, as, strlen(as)));
 }
 
+/* The one pane AS names among those found (all, with any false); -1 none,
+ * -2 more than one (an ID prefix two IDs share). */
+static int named(const struct sender_scan *s, const char *as, bool any) {
+    int at = -1;
+    for (size_t i = 0; i < s->npanes; i++)
+        if ((any || s->found[i]) && names_pane(&s->panes[i], as)) {
+            if (at >= 0) return -2;
+            at = (int)i;
+        }
+    return at;
+}
+
 int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]) {
     id[0] = '\0';
+    /* Only a command that claims a pane (BACKMUX_ID) or names one (--as) is
+     * a pane's. Without either it is a person's or an outside sender's: a
+     * terminal sends its person's chat that way, and a shell under ssh or
+     * tmux outside every pane has none. */
+    const char *claim = getenv("BACKMUX_ID");
+    if (!as && !(claim && *claim)) return 0;
     struct sender_scan head = {0};
     head.has_boot = backmux_current_boot_id(head.boot, sizeof(head.boot));
     if (backmux_for_each_record(store->record_dir, add_pane, &head) != 0 && head.npanes == 0) {
@@ -151,7 +171,7 @@ int backmux_msg_sender(const struct backmux_store *store, const char *as, char i
     int rc = 0;
     int here = pane_of(s->panes, s->npanes, getpid());
     if (here >= 0) {
-        if (as && !names_pane(&s->panes[here], as)) {
+        if (as && !names_pane(&s->panes[here], as)) { /* --as must name this pane */
             fprintf(stderr, "backmux: message not sent: this command runs in %s, not %s\n", s->panes[here].name, as);
             rc = -1;
         } else {
@@ -159,25 +179,32 @@ int backmux_msg_sender(const struct backmux_store *store, const char *as, char i
         }
         goto out;
     }
+    /* outside every pane: BACKMUX_ID was passed on by a program started in
+     * one, which may run commands for others */
+    bool traced = true;
     list_ancestors(s);
     for (int i = 0; i < s->nancestors; i++)
-        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, NULL) != 0) break;
-    if (s->mine.n) (void)backmux_unix_socket_peers(add_peer, s);
-    if (s->peers.n) (void)backmux_for_each_pid(mark_peer_pane, s);
-    int count = 0, last = -1, named = -1;
+        if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, NULL) != 0) traced = false;
+    if (traced && s->mine.n && backmux_unix_socket_peers(add_peer, s) != 0) traced = false;
+    if (traced && s->peers.n && backmux_for_each_pid(mark_peer_pane, s) < 0) traced = false;
+    if (!traced) memset(s->found, 0, s->npanes * sizeof(bool)); /* a partial list would mislead */
+    int count = 0, last = -1;
     for (size_t i = 0; i < s->npanes; i++)
-        if (s->found[i]) {
-            count++, last = (int)i;
-            if (as && names_pane(&s->panes[i], as)) named = (int)i;
-        }
+        if (s->found[i]) count++, last = (int)i;
     char names[512];
     list_names(s, names, sizeof(names));
-    if (as && named < 0) {
+    /* Not traced (not Linux, or the list could not be read): --as names
+     * any running pane, and without it BACKMUX_ID stands. */
+    int pick = as ? named(s, as, !traced) : -1;
+    if (as && pick == -2) {
+        fprintf(stderr, "backmux: message not sent: --as %s names more than one pane\n", as);
+        rc = -1;
+    } else if (as && pick < 0) {
         fprintf(stderr, "backmux: message not sent: --as %s is not a pane this command runs for (%s)\n", as,
-                count ? names : "it runs for none");
+                !traced ? "no running pane has that name" : count ? names : "it runs for none");
         rc = -1;
     } else if (as) {
-        memcpy(id, s->panes[named].id, ID_STR_LEN);
+        memcpy(id, s->panes[pick].id, ID_STR_LEN);
     } else if (count == 1) {
         memcpy(id, s->panes[last].id, ID_STR_LEN);
     } else if (count > 1) {

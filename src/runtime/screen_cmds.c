@@ -1089,7 +1089,9 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         goto out;
     }
     const char *self_id = linked ? NULL : sender[0] ? sender : getenv("BACKMUX_ID");
-    const char *self_name = linked ? linked_from : getenv("BACKMUX_NAME");
+    /* a pane found by its connection is named by its record, not by the
+     * BACKMUX_NAME a shared program passed on from another pane */
+    const char *self_name = linked ? linked_from : sender[0] ? NULL : getenv("BACKMUX_NAME");
     bool outside = !(self_id && *self_id) && !(self_name && *self_name);
     char opname[ALIAS_MAX_LEN + 1] = "";
     bool made = false;
