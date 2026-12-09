@@ -1,8 +1,9 @@
-//! Built-in slash commands, `!` shell commands, key reference, and submission handling.
+//! Built-in slash commands, submission routing, and key reference.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 
+use super::exec::{run_backmux_cli, run_shell_command, split_command_args};
+use super::registry::{find_backmux_command, needs_terminal};
 use super::status::AgentStatus;
 
 /// One row in the `/help` key reference table.
@@ -16,7 +17,7 @@ pub struct KeyHelpRow {
 pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     KeyHelpRow {
         key: "Enter",
-        action: "Send the input",
+        action: "Send the input (or run/complete menu item)",
     },
     KeyHelpRow {
         key: "Ctrl-J / Shift-Enter",
@@ -24,7 +25,23 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Up / Down",
-        action: "Previous or next input",
+        action: "Previous/next input or menu item",
+    },
+    KeyHelpRow {
+        key: "/ (at start)",
+        action: "Open command menu, filtered as you type",
+    },
+    KeyHelpRow {
+        key: "@",
+        action: "Complete a file name from the working folder",
+    },
+    KeyHelpRow {
+        key: "Tab",
+        action: "Accept a completion",
+    },
+    KeyHelpRow {
+        key: "Esc",
+        action: "Close an open menu or completion popup",
     },
     KeyHelpRow {
         key: "Esc Esc",
@@ -36,7 +53,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
 ];
 
-/// Built-in commands available in the interface shell.
+/// Built-in command overview shown by `/help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandHelpRow {
     pub name: &'static str,
@@ -45,8 +62,12 @@ pub struct CommandHelpRow {
 
 pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     CommandHelpRow {
-        name: "/help",
-        description: "Show keys and available commands",
+        name: "/help [topic]",
+        description: "Show interface keys or a Backmux help topic",
+    },
+    CommandHelpRow {
+        name: "/<command> [args]",
+        description: "Run any Backmux CLI command (type / for the menu)",
     },
     CommandHelpRow {
         name: "/exit",
@@ -54,7 +75,7 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     },
     CommandHelpRow {
         name: "!<command>",
-        description: "Run a shell command in the working directory",
+        description: "Run a command with $SHELL in the working directory",
     },
 ];
 
@@ -72,6 +93,13 @@ pub enum TranscriptEntry {
 pub enum CommandAction {
     Exit,
     Append(Vec<TranscriptEntry>),
+    /// Runs `backmux <cmd> <args>` on the real terminal; `input` is the
+    /// submitted line, echoed into the transcript first.
+    RunInTerminal {
+        input: String,
+        cmd: String,
+        args: Vec<String>,
+    },
 }
 
 /// Handles one submitted input string in the current session context.
@@ -86,24 +114,14 @@ pub fn handle_submission(
     }
 
     if trimmed.starts_with('/') {
-        let cmd = trimmed.split_whitespace().next().unwrap_or("");
-        return match cmd {
-            "/exit" | "/quit" => CommandAction::Exit,
-            "/help" => CommandAction::Append(build_help_entries()),
-            other => CommandAction::Append(vec![
-                TranscriptEntry::UserMessage(trimmed.to_string()),
-                TranscriptEntry::Notice(format!(
-                    "Unknown command '{other}'. Run /help to list available commands."
-                )),
-            ]),
-        };
+        return handle_slash_command(trimmed, cwd);
     }
 
     if attached_agent.is_none() {
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(input.to_string()),
             TranscriptEntry::Notice(
-                "No agent is attached. Run /help for available commands, !<command> for a shell command, or /exit to quit."
+                "No agent is attached. Type / for commands, !<command> for a shell command, or /exit to quit."
                     .to_string(),
             ),
         ]);
@@ -112,58 +130,73 @@ pub fn handle_submission(
     CommandAction::Append(vec![TranscriptEntry::UserMessage(input.to_string())])
 }
 
-/// Runs a `!CMD` shell command via `$SHELL -c` (or `/bin/sh -c`) in `cwd`
-/// and returns transcript entries with its output and any nonzero exit status.
-pub fn run_shell_command(raw_input: &str, cmd: &str, cwd: &Path) -> Vec<TranscriptEntry> {
-    let mut entries = vec![TranscriptEntry::UserMessage(raw_input.to_string())];
-    if cmd.is_empty() {
-        entries.push(TranscriptEntry::Notice(
-            "Usage: !<command> to run a shell command.".to_string(),
-        ));
-        return entries;
-    }
-
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "/bin/sh".to_string());
-
-    let output = match Command::new(&shell)
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) => {
-            entries.push(TranscriptEntry::Notice(format!(
-                "Failed to run shell '{shell}': {e}"
-            )));
-            return entries;
+fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
+    let tokens = match split_command_args(trimmed) {
+        Ok(t) => t,
+        Err(msg) => {
+            return CommandAction::Append(vec![
+                TranscriptEntry::UserMessage(trimmed.to_string()),
+                TranscriptEntry::Notice(format!("Invalid command syntax: {msg}")),
+            ]);
         }
     };
+    let Some(first) = tokens.first() else {
+        return CommandAction::Append(Vec::new());
+    };
+    let cmd = first.strip_prefix('/').unwrap_or(first.as_str());
+    let args = &tokens[1..];
 
-    append_output_lines(&mut entries, &output.stdout);
-    append_output_lines(&mut entries, &output.stderr);
-
-    if !output.status.success() {
-        let msg = match output.status.code() {
-            Some(code) => format!("exit status {code}"),
-            None => format!("command terminated ({})", output.status),
-        };
-        entries.push(TranscriptEntry::Notice(msg));
+    match cmd {
+        "exit" | "quit" => return CommandAction::Exit,
+        "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
+        _ => {}
     }
-    entries
+
+    if find_backmux_command(cmd).is_none() {
+        return CommandAction::Append(vec![
+            TranscriptEntry::UserMessage(trimmed.to_string()),
+            TranscriptEntry::Notice(format!(
+                "Unknown command '/{cmd}'. Type / to browse commands or run /help."
+            )),
+        ]);
+    }
+
+    if let Some(guidance) = protocol_command_guidance(cmd, args) {
+        return CommandAction::Append(vec![
+            TranscriptEntry::UserMessage(trimmed.to_string()),
+            TranscriptEntry::Notice(guidance.to_string()),
+        ]);
+    }
+
+    if needs_terminal(cmd, args) {
+        return CommandAction::RunInTerminal {
+            input: trimmed.to_string(),
+            cmd: cmd.to_string(),
+            args: args.to_vec(),
+        };
+    }
+
+    CommandAction::Append(run_backmux_cli(trimmed, cmd, args, cwd))
 }
 
-fn append_output_lines(entries: &mut Vec<TranscriptEntry>, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
+fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-h" || a == "--help")
+}
+
+/// Returns guidance for a command that speaks JSON-RPC on stdin and stdout
+/// for an editor or agent, which neither the transcript nor a person can use.
+fn protocol_command_guidance(cmd: &str, args: &[String]) -> Option<&'static str> {
+    if wants_help(args) {
+        return None;
     }
-    let text = String::from_utf8_lossy(bytes);
-    for line in text.lines() {
-        entries.push(TranscriptEntry::Plain(line.to_string()));
+    match cmd {
+        "acp" => Some(
+            "Command '/acp' speaks JSON-RPC over stdin/stdout for editors. Run 'backmux acp ...' from an editor or terminal.",
+        ),
+        "mcp" if args.is_empty() || args[0].starts_with('-') => Some(
+            "Command '/mcp' without a subcommand serves JSON-RPC over stdin/stdout. Use '/mcp ls', '/mcp add ...', or '/mcp rm <name>' here.",
+        ),
+        _ => None,
     }
 }
 
@@ -226,9 +259,60 @@ mod tests {
         assert!(joined.contains("Enter"));
         assert!(joined.contains("Ctrl-J"));
         assert!(joined.contains("Esc Esc"));
+        assert!(joined.contains("/ (at start)"));
+        assert!(joined.contains("Tab"));
         assert!(joined.contains("/help"));
         assert!(joined.contains("/exit"));
         assert!(joined.contains("!<command>"));
+    }
+
+    #[test]
+    fn protocol_commands_print_guidance_without_hanging() {
+        let cwd = test_cwd();
+        for cmd in ["/acp", "/mcp"] {
+            let CommandAction::Append(entries) = handle_submission(cmd, &cwd, None) else {
+                panic!("expected Append for {cmd}");
+            };
+            assert!(
+                matches!(entries.get(1), Some(TranscriptEntry::Notice(_))),
+                "expected guidance notice for {cmd}, got {entries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_commands_run_on_the_terminal() {
+        let cwd = test_cwd();
+        for line in ["/shell", "/attach foo", "/console foo", "/manager", "/tail foo"] {
+            assert!(
+                matches!(
+                    handle_submission(line, &cwd, None),
+                    CommandAction::RunInTerminal { .. }
+                ),
+                "expected RunInTerminal for {line}"
+            );
+        }
+        assert_eq!(
+            handle_submission("/attach 'my pane'", &cwd, None),
+            CommandAction::RunInTerminal {
+                input: "/attach 'my pane'".to_string(),
+                cmd: "attach".to_string(),
+                args: vec!["my pane".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn wizard_is_an_unknown_command() {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("/wizard", &cwd, None) else {
+            panic!("expected Append for /wizard");
+        };
+        assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("Unknown command")));
+        let CommandAction::Append(help) = handle_submission("/help", &cwd, None) else {
+            panic!("expected Append for /help");
+        };
+        assert!(!help.iter().any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("wizard"))));
     }
 
     #[test]
@@ -241,13 +325,10 @@ mod tests {
             entries[0],
             TranscriptEntry::UserMessage("hello world".to_string())
         );
-        match &entries[1] {
-            TranscriptEntry::Notice(msg) => {
-                assert!(msg.contains("No agent is attached"));
-                assert!(msg.contains("/help"));
-            }
-            other => panic!("expected Notice, got {other:?}"),
-        }
+        assert!(matches!(
+            &entries[1],
+            TranscriptEntry::Notice(m) if m.contains("No agent is attached")
+        ));
     }
 
     #[test]
@@ -257,45 +338,5 @@ mod tests {
             panic!("expected Append");
         };
         assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("/bogus")));
-    }
-
-    #[test]
-    fn bang_runs_shell_command_and_captures_stdout() {
-        let cwd = test_cwd();
-        let CommandAction::Append(entries) = handle_submission("!echo hi-from-bang", &cwd, None)
-        else {
-            panic!("expected Append");
-        };
-        assert_eq!(
-            entries[0],
-            TranscriptEntry::UserMessage("!echo hi-from-bang".to_string())
-        );
-        assert!(entries.contains(&TranscriptEntry::Plain("hi-from-bang".to_string())));
-        assert!(!entries
-            .iter()
-            .any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("exit status"))));
-    }
-
-    #[test]
-    fn bang_reports_stderr_and_nonzero_exit_status() {
-        let cwd = test_cwd();
-        let CommandAction::Append(entries) =
-            handle_submission("!echo boom >&2; exit 7", &cwd, None)
-        else {
-            panic!("expected Append");
-        };
-        assert!(entries.contains(&TranscriptEntry::Plain("boom".to_string())));
-        assert!(entries
-            .iter()
-            .any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("exit status 7"))));
-    }
-
-    #[test]
-    fn bare_bang_prints_usage_notice() {
-        let cwd = test_cwd();
-        let CommandAction::Append(entries) = handle_submission("!   ", &cwd, None) else {
-            panic!("expected Append");
-        };
-        assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("Usage: !<command>")));
     }
 }
