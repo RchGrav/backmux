@@ -115,7 +115,10 @@ Each item names the code that implements it.
 4. The event log is a file in the store beside the process's other files,
    such as `logs/<id>.acp`, written as one JSON line per message
    **(filled in)**. It is owner-only (0600), and secret values are masked
-   before they are written.
+   before they are written. Each harness session has its own segment,
+   `logs/<id>.acp.<N>`: N starts at 1 and increases by one when the broker
+   starts a new harness session (item 10). Sequence numbers continue from
+   one segment to the next. **(filled in, 2026-12-09)**
 5. Clients connect to the broker through a socket in the store, as clients
    connect to a terminal's broker (`console/<id>.sock`). The socket speaks
    ACP. Backmux's additions are carried only in ACP's `_meta` fields, so an
@@ -126,9 +129,12 @@ Each item names the code that implements it.
    limit. Where Unix sockets are denied (`BACKMUX_CONSOLE_TRANSPORT=fifo`),
    no broker starts: `backmux acp` runs the agent directly, as before the
    broker, and says that sharing and replay need sockets. A FIFO transport
-   for the broker comes later. **(filled in, 2026-12-09)**
+   for the broker comes later. **(filled in, 2026-12-09)** A running broker
+   holds an exclusive lock on `console/<id>.acp.lock`, so a second broker
+   for the same ID refuses to start. **(filled in, 2026-12-09)**
 6. A client that connects receives the event log from the start, then the
-   live updates. A marker in `_meta` tells the client where the replay ends
+   live updates. The replay covers the current segment only, which is the
+   live harness session. A marker in `_meta` tells the client where the replay ends
    and live updates begin. **(agreed; marker filled in)** To a v2 client
    the broker also sends v2's `replay_complete` update (in Preview). The
    broker passes v2's optional `idempotencyKey` on `session/prompt`, so a
@@ -151,7 +157,11 @@ Each item names the code that implements it.
     `loadSession`) or `session/resume`; in v2 with `session/resume`, which
     replaced `session/load`. Otherwise the broker starts a new harness
     session and says so in the event log. **(filled in; checked against
-    the v2 migration guide)**
+    the v2 migration guide)** After a successful `session/load` or
+    `session/resume`, the broker keeps writing the same segment and does not
+    log the history that the harness replays in answer, because the
+    segment already holds it. A new harness session starts a new segment.
+    **(filled in, 2026-12-09)**
 11. With no client connected, the broker keeps running. A permission
     request then waits for a controller; it is not answered by a default.
     **(filled in)**

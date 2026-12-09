@@ -1,10 +1,13 @@
 //! C ABI entry points for the ACP stdio broker and harness registry (`bm_acp_*`).
 
 use std::os::raw::{c_char, c_int};
+use std::path::PathBuf;
 
 use crate::acp::broker::{run_stdio_broker, AcpBrokerConfig};
 use crate::acp::deploy::{remote_install, DeployState};
 use crate::acp::harnesses::find_harness;
+use crate::acp::server::{run_acp_server, AcpServerConfig};
+use crate::acp::sock::{broker_socket_path, run_stdio_to_socket};
 use crate::ffi_util::{
     clear_error, cstr_to_str, ffi_catch_status, ffi_catch_val, opt_cstr, status_of, write_error,
     BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
@@ -145,6 +148,189 @@ pub unsafe extern "C" fn bm_acp_run_broker(
                 }
                 BM_OK
             }
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                BM_ERR_IO
+            }
+        }
+    })
+}
+
+/// C configuration struct for `bm_acp_serve`.
+#[repr(C)]
+pub struct bm_acp_serve_cfg_t {
+    pub id: *const c_char,
+    pub store_dir: *const c_char,
+    pub backmux_bin: *const c_char,
+    pub host: *const c_char,
+    pub cwd: *const c_char,
+    pub harness: *const c_char,
+    pub vault_path: *const c_char,
+    pub command: *const *const c_char,
+    pub command_argc: usize,
+}
+
+/// Runs the durable headless ACP broker server on
+/// `<store_dir>/console/<id>.acp.sock` with event log `<store_dir>/logs/<id>.acp`.
+///
+/// # Safety
+/// `cfg`, its non-null string/argv fields, and `err` (if non-null) must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bm_acp_serve(
+    cfg: *const bm_acp_serve_cfg_t,
+    exit_code_out: *mut c_int,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if !exit_code_out.is_null() {
+            *exit_code_out = 0;
+        }
+        if cfg.is_null() {
+            write_error(err, err_cap, "invalid argument: cfg is null");
+            return BM_ERR_INVALID_ARG;
+        }
+        let cfg_ref = &*cfg;
+
+        let id = match cstr_to_str(cfg_ref.id, "id") {
+            Ok(s) => s.to_string(),
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        let store_dir = match cstr_to_str(cfg_ref.store_dir, "store_dir") {
+            Ok(s) => PathBuf::from(s),
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        let backmux_bin = match opt_cstr(cfg_ref.backmux_bin, "backmux_bin") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+        let host = match opt_cstr(cfg_ref.host, "host") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+        let cwd = match opt_cstr(cfg_ref.cwd, "cwd") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+        let harness = match opt_cstr(cfg_ref.harness, "harness") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+        let vault_path = match opt_cstr(cfg_ref.vault_path, "vault_path") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+
+        if cfg_ref.command_argc > 0 && cfg_ref.command.is_null() {
+            write_error(err, err_cap, "invalid argument: command is null");
+            return BM_ERR_INVALID_ARG;
+        }
+        let mut command = Vec::with_capacity(cfg_ref.command_argc);
+        for i in 0..cfg_ref.command_argc {
+            match cstr_to_str(*cfg_ref.command.add(i), "command[i]") {
+                Ok(s) => command.push(s.to_string()),
+                Err(e) => {
+                    write_error(err, err_cap, &e.to_string());
+                    return status_of(&e);
+                }
+            }
+        }
+
+        let vault = match vault_path {
+            Some(path) => match Vault::open(path) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    write_error(err, err_cap, &e.to_string());
+                    return status_of(&e);
+                }
+            },
+            None => None,
+        };
+
+        let server_cfg = AcpServerConfig {
+            id,
+            store_dir,
+            backmux_bin,
+            host,
+            cwd,
+            harness,
+            command,
+        };
+
+        match run_acp_server(&server_cfg, vault.as_ref()) {
+            Ok(code) => {
+                if !exit_code_out.is_null() {
+                    *exit_code_out = code as c_int;
+                }
+                BM_OK
+            }
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                BM_ERR_IO
+            }
+        }
+    })
+}
+
+/// Connects stdin/stdout to an existing ACP broker Unix-domain socket at
+/// `<store_dir>/console/<id>.acp.sock`.
+///
+/// # Safety
+/// `store_dir`, `id`, and `err` (if non-null) must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bm_acp_connect(
+    store_dir: *const c_char,
+    id: *const c_char,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        let store_str = match cstr_to_str(store_dir, "store_dir") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        let id_str = match cstr_to_str(id, "id") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        let sock_path = match broker_socket_path(std::path::Path::new(store_str), id_str) {
+            Ok(p) => p,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return BM_ERR_INVALID_ARG;
+            }
+        };
+        match run_stdio_to_socket(&sock_path) {
+            Ok(()) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 BM_ERR_IO
