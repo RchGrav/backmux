@@ -7140,6 +7140,7 @@ run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields
 register_chat_name_tests
 run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
 run_test "exec works in sh, leaves no hook in the shell's environment, and refuses a line that holds text" test_exec_leaves_no_hook
+run_test "exec passes input larger than a pipe, and keys a foreground program reads do not mark the shell's line" test_exec_big_input_and_foreground_keys
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons

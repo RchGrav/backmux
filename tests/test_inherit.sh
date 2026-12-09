@@ -19,6 +19,26 @@ test_exec_leaves_no_hook() {
   "$BACKMUX_TEST_BIN" end hookless >/dev/null 2>&1 || true
 }
 
+# Input larger than a pipe holds reaches a program that writes as it reads
+# (the helper writes its input as the pipe takes it). Keys a program in the
+# foreground reads are its own: after it ends, the shell's line is empty.
+test_exec_big_input_and_foreground_keys() {
+  local n
+  env -u PROMPT_COMMAND "$BACKMUX_TEST_BIN" -dt --name bigin -- sh >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" send bigin 'echo READY' --enter || return 1
+  "$BACKMUX_TEST_BIN" wait bigin --regex '^READY$' --timeout 5000 >/dev/null || return 1
+  n=$(head -c 120000 /dev/zero | tr '\0' a | timeout 20 "$BACKMUX_TEST_BIN" exec -i bigin cat | wc -c) || true
+  [ "$n" = 120000 ] || { echo "exec -i cat returned $n bytes of 120000" >&2; "$BACKMUX_TEST_BIN" peek bigin >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send bigin 'cat' --enter || return 1
+  for n in $(seq 1 50); do "$BACKMUX_TEST_BIN" exec bigin /bin/true 2>/dev/null || break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" send bigin 'typed to cat' --enter -k C-d || return 1
+  "$BACKMUX_TEST_BIN" wait bigin --regex '^typed to cat' --timeout 5000 >/dev/null || return 1
+  for n in $(seq 1 50); do "$BACKMUX_TEST_BIN" exec bigin /bin/true 2>"$TEST_ROOT/bigin.err" && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" exec bigin /bin/true 2>"$TEST_ROOT/bigin.err" ||
+    { echo "keys read by cat left the shell's line marked as holding text" >&2; cat "$TEST_ROOT/bigin.err" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end bigin >/dev/null 2>&1 || true
+}
+
 # Ctrl-Space Enter runs backmux -dt from the terminal and reads the new
 # terminal's ID from a temporary file. The new shell gets none of the
 # terminal's temporary files. Before, it inherited them by descriptor
