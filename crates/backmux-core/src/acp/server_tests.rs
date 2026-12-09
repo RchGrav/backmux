@@ -13,7 +13,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde_json::{json, Value};
 
-use crate::acp::event_log::EventLog;
+use crate::acp::event_log::{segment_path, EventLog};
 use crate::acp::protocol::{
     ERR_READ_ONLY_OBSERVER, ERR_SESSION_ALREADY_ACTIVE, ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
@@ -234,10 +234,11 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
     assert!(first_text.contains("[secret:KEY]"));
     assert!(!first_text.contains("sk-top-secret-999"));
 
-    // Verify event log file mode is 0600 and contains no plaintext secret.
-    let mode = fs::metadata(&broker.event_log_path).unwrap().permissions().mode() & 0o777;
+    // Verify event log segment 1 has mode 0600 and contains no plaintext secret.
+    let seg1 = segment_path(&broker.event_log_path, 1);
+    let mode = fs::metadata(&seg1).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
-    let raw_log = fs::read_to_string(&broker.event_log_path).unwrap();
+    let raw_log = fs::read_to_string(&seg1).unwrap();
     assert!(!raw_log.contains("sk-top-secret-999"));
     assert!(raw_log.contains("[secret:KEY]"));
 
@@ -274,10 +275,10 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
     assert_eq!(rem_updates.len(), 2);
 
     // Crash-truncated final line in event log is skipped cleanly.
-    let mut f = OpenOptions::new().append(true).open(&broker.event_log_path).unwrap();
+    let mut f = OpenOptions::new().append(true).open(&seg1).unwrap();
     f.write_all(b"{\"seq\":999,\"ts_ms\":1,\"dir\":\"a2c\",\"msg\":").unwrap();
     drop(f);
-    let recs = EventLog::read_from(&broker.event_log_path, 0).unwrap();
+    let recs = EventLog::read_from(&seg1, 0).unwrap();
     assert!(recs.iter().all(|r| r.seq != 999));
 
     broker.shutdown_and_join().unwrap();
@@ -318,9 +319,12 @@ fn controller_observer_allowlist_take_control_id_remap_and_errors() {
     c2.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 2}}));
     assert_eq!(c2.recv()["result"]["_meta"]["backmux"]["role"], "observer");
 
-    // Second client attempting session/new is refused with -31002 + sessionId.
+    // An observer's session/new is refused as read-only (-31001); the
+    // controller's, after a join, with -31002 + sessionId.
     c2.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp"}}));
-    let new_err = c2.recv();
+    assert_eq!(c2.recv()["error"]["code"], ERR_READ_ONLY_OBSERVER);
+    c1.send(&json!({"jsonrpc": "2.0", "id": 4, "method": "session/new", "params": {"cwd": "/tmp"}}));
+    let (_, new_err) = c1.recv_until_id(4);
     assert_eq!(new_err["error"]["code"], ERR_SESSION_ALREADY_ACTIVE);
     assert_eq!(new_err["error"]["data"]["sessionId"], "sess-mock-1");
 
@@ -399,6 +403,11 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
         if reader.read_line(&mut line).unwrap() > 0 {
             *perm_clone.lock().unwrap() = serde_json::from_str(line.trim()).unwrap();
         }
+        // Stay up until the broker ends, so the observer below still finds it.
+        line.clear();
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            line.clear();
+        }
     });
 
     let broker = spawn_broker_on_streams(
@@ -434,7 +443,10 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
         "result": {"outcome": {"outcome": "selected", "optionId": "allow-once"}}
     }));
 
-    agent.join().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while captured_perm_resp.lock().unwrap().is_null() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
     let got = captured_perm_resp.lock().unwrap().clone();
     assert_eq!(got["id"], 777);
     assert_eq!(got["result"]["outcome"]["optionId"], "allow-once");
@@ -450,5 +462,6 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
     }));
 
     broker.shutdown_and_join().unwrap();
+    agent.join().unwrap();
     let _ = fs::remove_dir_all(&store);
 }

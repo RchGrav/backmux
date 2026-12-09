@@ -20,4 +20,8 @@ remote machine and clears clientCapabilities. With --agent, --session, or
 --vault, backmux acp runs the ACP broker with automatic MCP injection and
 streaming secret masking on stdout and stderr.
 
+Where Unix sockets are unavailable (BACKMUX_CONSOLE_TRANSPORT=fifo), no ACP
+broker starts: backmux acp runs the agent directly, without sharing or
+replay, and says so on standard error. --attach then fails.
+
 See backmux help mcp and backmux help secret.

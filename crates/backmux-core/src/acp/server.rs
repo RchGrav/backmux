@@ -2,9 +2,11 @@
 //!
 //! Owns one harness child process (local or `--host`), runs `initialize` and
 //! session start/recovery once with `backmux mcp --session <id>` injected via
-//! `resolve_backmux_bin`, persists a masked `0600` event log at
-//! `<store>/logs/<id>.acp`, and serves 1 controller + N read-only observers
-//! over `<store>/console/<id>.acp.sock`.
+//! `resolve_backmux_bin`, persists a masked `0600` event log in segments
+//! `<store>/logs/<id>.acp.<N>` (one per agent session), and serves
+//! 1 controller + N read-only observers over `<store>/console/<id>.acp.sock`.
+//! While it runs, the broker holds an exclusive lock on
+//! `<store>/console/<id>.acp.lock`.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -24,7 +26,7 @@ use crate::acp::server_client::{ClientWriter, MAX_CLIENT_QUEUE_BYTES};
 use crate::acp::server_handshake::run_initial_handshake;
 pub use crate::acp::server_spawn::{run_acp_server, AcpServerConfig};
 use crate::acp::server_state::{BrokerState, ClientId};
-use crate::acp::sock::{bind_unix_socket, connect_unix_socket};
+use crate::acp::sock::{bind_unix_socket, connect_unix_socket, lock_broker};
 use crate::vault::mask::SecretMasker;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
@@ -45,6 +47,7 @@ pub enum BrokerEvent {
 }
 
 /// Handle for a background broker started by `spawn_broker_on_streams`.
+/// `event_log_path` is the log's base path; segments are `<base>.<N>`.
 pub struct BrokerHandle {
     pub shutdown_tx: Sender<BrokerEvent>,
     pub socket_path: PathBuf,
@@ -239,7 +242,6 @@ where
         hs.protocol_version,
         hs.session_id,
         hs.session_result,
-        hs.replay_epoch_floor,
         hs.next_agent_req_id,
     );
 
@@ -310,8 +312,15 @@ where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
+    let lock = lock_broker(&socket_path, &broker_id)?;
     let listener = bind_unix_socket(&socket_path)?;
-    let event_log = EventLog::open(&event_log_path, Arc::clone(&masker))?;
+    let event_log = match EventLog::open_latest_segment(&event_log_path, Arc::clone(&masker)) {
+        Ok(log) => log,
+        Err(e) => {
+            let _ = fs::remove_file(&socket_path);
+            return Err(e);
+        }
+    };
     let (ready_tx, ready_rx) = mpsc::channel();
     let sp = socket_path.clone();
     let opts = BrokerStreamOptions {
@@ -324,6 +333,7 @@ where
         on_agent_eof: None,
     };
     let join_handle = thread::spawn(move || {
+        let _lock = lock;
         run_broker_on_streams(agent_in, agent_out, listener, sp, event_log, masker, opts)
     });
     let shutdown_tx = ready_rx.recv().map_err(|_| {

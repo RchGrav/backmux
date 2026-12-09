@@ -1,10 +1,13 @@
 //! Initial agent `initialize` + session start/recovery handshake for the
 //! durable ACP broker server.
 //!
-//! On restart, inspects the existing event log for the previous `sessionId`
-//! and tries `session/resume` (v2) or `session/load` (v1 when `loadSession` is
-//! advertised). Falls back to `session/new` and logs `session_replaced` when
-//! recovery is unavailable or fails, establishing a clean replay epoch floor.
+//! On restart, reads the previous `sessionId` from the live log segment and
+//! tries `session/resume` (v2) or `session/load` (v1 when `loadSession` is
+//! advertised). On success the broker keeps appending to that segment, and
+//! the agent's history-replay `session/update` lines are not logged again,
+//! because the segment already holds them. When recovery is unavailable or
+//! fails, the broker starts the next segment, calls `session/new` there, and
+//! logs `session_replaced`.
 
 use std::io::{BufRead, Write};
 
@@ -27,7 +30,6 @@ pub(crate) struct HandshakeResult {
     pub protocol_version: u32,
     pub session_id: String,
     pub session_result: Value,
-    pub replay_epoch_floor: u64,
     pub next_agent_req_id: i64,
 }
 
@@ -40,11 +42,15 @@ fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
         .map_err(|e| AcpError::Io(format!("failed writing to ACP agent: {e}")))
 }
 
+/// Waits for the response to `expected_id`. With `log_agent_messages` false,
+/// agent notifications and requests are read but not logged (the history
+/// that `session/load` and `session/resume` replay).
 fn wait_for_agent_response<R: BufRead>(
     reader: &mut R,
     expected_id: i64,
     event_log: &mut EventLog,
     masker: &SecretMasker,
+    log_agent_messages: bool,
 ) -> Result<Value, AcpError> {
     loop {
         let line = match read_bounded_line_recovering(reader, MAX_LINE_BYTES)
@@ -62,11 +68,13 @@ fn wait_for_agent_response<R: BufRead>(
         let Ok(val) = serde_json::from_str::<Value>(&masked) else {
             continue;
         };
-        let rec = event_log.append(EventDir::A2c, val)?;
-        let msg = rec.msg;
-        if msg.get("method").is_some() {
+        if val.get("method").is_some() {
+            if log_agent_messages {
+                event_log.append(EventDir::A2c, val)?;
+            }
             continue;
         }
+        let msg = event_log.append(EventDir::A2c, val)?.msg;
         if msg.get("id").and_then(Value::as_i64) != Some(expected_id) {
             continue;
         }
@@ -110,13 +118,14 @@ fn send_rpc<R: BufRead, W: Write>(
     method: &str,
     params: Value,
 ) -> Result<Value, AcpError> {
+    let log_agent_messages = !matches!(method, "session/resume" | "session/load");
     let id = *req_id;
     *req_id += 1;
     let req = JsonRpcRequest::new(JsonRpcId::Number(id), method, Some(params));
     let val = serde_json::to_value(&req).map_err(|e| AcpError::Json(e.to_string()))?;
     event_log.append(EventDir::C2a, val.clone())?;
     write_line(agent_out, &val)?;
-    wait_for_agent_response(agent_in, id, event_log, masker)
+    wait_for_agent_response(agent_in, id, event_log, masker, log_agent_messages)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -163,7 +172,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     let mcp_servers = build_mcp_servers(configured_bin, host, broker_id);
 
     // Attempt restart recovery if a previous sessionId was recorded.
-    if let Some((old_sid, prev_epoch_floor)) = prev_session {
+    if let Some(old_sid) = prev_session {
         let recovery_method = if protocol_version >= 2 {
             Some("session/resume")
         } else if load_session_cap {
@@ -195,7 +204,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                         protocol_version,
                         session_id: old_sid,
                         session_result: res,
-                        replay_epoch_floor: prev_epoch_floor,
                         next_agent_req_id: next_id,
                     });
                 }
@@ -206,7 +214,8 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             }
         }
 
-        // Fallback: start a fresh session and mark the epoch boundary.
+        // Fallback: a new agent session gets a new log segment.
+        event_log.start_next_segment()?;
         let new_params = SessionNewParams {
             cwd: cwd.to_string(),
             mcp_servers,
@@ -227,7 +236,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                 AcpError::Protocol("agent session/new response missing sessionId".into())
             })?
             .to_string();
-        let rec = event_log.append(
+        event_log.append(
             EventDir::Broker,
             json!({"type": "session_replaced", "old": old_sid, "new": new_sid}),
         )?;
@@ -236,7 +245,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             protocol_version,
             session_id: new_sid,
             session_result,
-            replay_epoch_floor: rec.seq.saturating_sub(1),
             next_agent_req_id: next_id,
         });
     }
@@ -270,7 +278,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         protocol_version,
         session_id,
         session_result,
-        replay_epoch_floor: 0,
         next_agent_req_id: next_id,
     })
 }

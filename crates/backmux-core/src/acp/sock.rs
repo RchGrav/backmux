@@ -2,8 +2,9 @@
 //!
 //! Keeps socket bind and connect under the OS `sun_path` limit (104 bytes on
 //! macOS, 108 bytes on Linux) using `/proc/self/fd/<dirfd>/<name>` on Linux and
-//! a mutex-guarded relative `chdir` on other Unix targets. Enforces liveness
-//! checks before unlinking stale sockets and binds under `umask(0077)` so there
+//! a mutex-guarded relative `chdir` on other Unix targets. A broker first takes
+//! an exclusive `flock` on `<id>.acp.lock` (`lock_broker`); holding it, the
+//! broker removes any stale socket file and binds under `umask(0077)`, so there
 //! is no world/group-accessible permission window.
 
 use std::fs;
@@ -45,7 +46,8 @@ pub fn broker_socket_path(store_dir: &Path, id: &str) -> Result<PathBuf, AcpErro
     Ok(store_dir.join("console").join(format!("{id}.acp.sock")))
 }
 
-/// Returns `<store_dir>/logs/<id>.acp`.
+/// Returns `<store_dir>/logs/<id>.acp`, the base path of the event log;
+/// its segments are `<id>.acp.<N>`.
 pub fn broker_event_log_path(store_dir: &Path, id: &str) -> Result<PathBuf, AcpError> {
     validate_broker_id(id)?;
     Ok(store_dir.join("logs").join(format!("{id}.acp")))
@@ -95,9 +97,7 @@ where
     }
 }
 
-/// Binds a Unix-domain stream listener at `path` with owner-only `0600` mode.
-/// Refuses to start if an existing broker is already listening on `path`.
-pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
+fn ensure_parent_dir(path: &Path) -> Result<(), AcpError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
             fs::create_dir_all(parent).map_err(|e| {
@@ -109,17 +109,60 @@ pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
+    Ok(())
+}
 
+/// How long `lock_broker` retries a held lock before it reports that the
+/// broker is already running.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// An exclusive lock on a broker's `<id>.acp.lock`, held for the broker's
+/// lifetime. Dropping it releases the lock.
+pub struct BrokerLock {
+    _file: fs::File,
+}
+
+/// Takes the exclusive lock for the broker whose socket is `sock_path`
+/// (`<id>.acp.sock` locks `<id>.acp.lock`). Fails with
+/// `AcpError::AlreadyRunning` when another broker holds it.
+pub fn lock_broker(sock_path: &Path, id: &str) -> Result<BrokerLock, AcpError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    let lock_path = sock_path.with_extension("lock");
+    ensure_parent_dir(&lock_path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(|e| AcpError::Io(format!("failed to open {}: {e}", lock_path.display())))?;
+    // A broker that has just ended, or a child forked by this process that has
+    // not yet reached exec, can hold the lock for a moment: retry briefly.
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(BrokerLock { _file: file });
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::WouldBlock {
+            return Err(AcpError::Io(format!("failed to lock {}: {err}", lock_path.display())));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(AcpError::AlreadyRunning(id.to_string()));
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Binds a Unix-domain stream listener at `path` with owner-only `0600` mode.
+/// The caller must hold the broker's lock (`lock_broker`): any file already
+/// at `path` is then a stale socket and is removed.
+pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
+    ensure_parent_dir(path)?;
     let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if path.exists() {
-        if connect_unix_socket_unlocked(path).is_ok() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".acp.sock"))
-                .unwrap_or("unknown");
-            return Err(AcpError::Io(format!("broker {name} is already running")));
-        }
         let _ = fs::remove_file(path);
     }
 
@@ -215,7 +258,7 @@ mod tests {
     use rand::RngCore;
 
     #[test]
-    fn binds_and_connects_over_108_byte_path_and_rejects_live_socket() {
+    fn binds_and_connects_over_108_byte_path_and_locks_one_broker_per_id() {
         let mut r = [0u8; 8];
         OsRng.fill_bytes(&mut r);
         let root = std::env::temp_dir().join(format!(
@@ -230,15 +273,14 @@ mod tests {
         let sock_path = deep.join("session123.acp.sock");
         assert!(sock_path.as_os_str().len() > 110);
 
+        let lock = lock_broker(&sock_path, "session123").unwrap();
         let listener = bind_unix_socket(&sock_path).unwrap();
         let mode = fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
 
-        // Second bind against a live listener must refuse to start.
-        let dup_err = bind_unix_socket(&sock_path).unwrap_err();
-        assert!(dup_err.to_string().contains("already running"), "{dup_err}");
-        // Drain the liveness-probe connection from the listen backlog.
-        let _ = listener.accept().unwrap();
+        // A second broker on the same id is refused while the lock is held.
+        let dup_err = lock_broker(&sock_path, "session123").err().unwrap();
+        assert_eq!(dup_err.to_string(), "error: broker session123 is already running");
 
         let sp = sock_path.clone();
         let client_t = thread::spawn(move || {
@@ -251,6 +293,8 @@ mod tests {
         assert_eq!(&buf, b"ping");
         client_t.join().unwrap();
 
+        drop(lock);
+        assert!(lock_broker(&sock_path, "session123").is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 }

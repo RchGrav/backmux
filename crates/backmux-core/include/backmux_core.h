@@ -241,7 +241,8 @@ typedef struct {
 } bm_acp_serve_cfg_t;
 
 /* Runs the durable headless ACP broker server on `<store_dir>/console/<id>.acp.sock`
- * with append-only masked event log `<store_dir>/logs/<id>.acp`. */
+ * with append-only masked event log segments `<store_dir>/logs/<id>.acp.<N>`,
+ * one per harness session, holding the lock `<store_dir>/console/<id>.acp.lock`. */
 int bm_acp_serve(const bm_acp_serve_cfg_t *cfg,
                  int *exit_code_out,
                  char *err,

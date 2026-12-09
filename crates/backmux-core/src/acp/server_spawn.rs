@@ -17,7 +17,7 @@ use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
 use crate::acp::server::{run_broker_on_streams, BrokerStreamOptions};
 use crate::acp::server_client::MAX_CLIENT_QUEUE_BYTES;
-use crate::acp::sock::{bind_unix_socket, broker_event_log_path, broker_socket_path};
+use crate::acp::sock::{bind_unix_socket, broker_event_log_path, broker_socket_path, lock_broker};
 use crate::acp::transport::build_ssh_env_command;
 use crate::vault::mask::{MaskStream, SecretMasker};
 use crate::vault::Vault;
@@ -66,9 +66,10 @@ fn wait_child_status(child: &mut Child, timeout: Duration) -> (Option<i32>, Opti
     }
 }
 
-/// Spawns a harness child (local or `--host`), opens the masked `0600` event
-/// log, binds `<store_dir>/console/<id>.acp.sock`, and serves clients until
-/// the harness exits.
+/// Takes the broker lock, binds `<store_dir>/console/<id>.acp.sock`, opens
+/// the masked `0600` event log, spawns a harness child (local or `--host`),
+/// and serves clients until the harness exits. If opening the log or
+/// spawning fails, the socket file is removed and the lock released.
 pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result<i32, AcpError> {
     let sock_path = broker_socket_path(&config.store_dir, &config.id)?;
     let log_path = broker_event_log_path(&config.store_dir, &config.id)?;
@@ -116,22 +117,28 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         local
     };
 
+    let _lock = lock_broker(&sock_path, &config.id)?;
     let listener = bind_unix_socket(&sock_path)?;
-    let event_log = EventLog::open(&log_path, Arc::clone(&masker))?;
+    let remove_sock = |e: AcpError| {
+        let _ = std::fs::remove_file(&sock_path);
+        e
+    };
+    let event_log =
+        EventLog::open_latest_segment(&log_path, Arc::clone(&masker)).map_err(remove_sock)?;
 
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| AcpError::Io(format!("failed to spawn ACP target: {e}")))?;
+        .map_err(|e| remove_sock(AcpError::Io(format!("failed to spawn ACP target: {e}"))))?;
 
     let mut agent_stdin = child
         .stdin
         .take()
         .ok_or_else(|| AcpError::Io("agent stdin unavailable".to_string()))?;
     if config.host.is_some() && !env_pairs.is_empty() {
-        write_remote_env_preamble(&mut agent_stdin, &env_pairs)?;
+        write_remote_env_preamble(&mut agent_stdin, &env_pairs).map_err(remove_sock)?;
     }
     let agent_stdout = child
         .stdout

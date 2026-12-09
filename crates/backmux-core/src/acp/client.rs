@@ -1,7 +1,6 @@
 //! ACP JSON-RPC 2.0 client over newline-delimited stdio (local child process
 //! or remote SSH command).
 
-use std::fmt;
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,31 +15,9 @@ use crate::acp::protocol::{
     SessionPromptResult, SessionResumeParams, SessionSteeringParams, SessionUpdateParams,
     ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION,
 };
+pub use crate::acp::error::AcpError;
 use crate::vault::Vault;
 use crate::{read_bounded_line, MAX_LINE_BYTES};
-
-#[derive(Debug)]
-pub enum AcpError {
-    Io(String),
-    Json(String),
-    Rpc { code: i64, message: String },
-    Protocol(String),
-    Closed,
-}
-
-impl fmt::Display for AcpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AcpError::Io(msg) => write!(f, "ACP I/O error: {msg}"),
-            AcpError::Json(msg) => write!(f, "ACP JSON error: {msg}"),
-            AcpError::Rpc { code, message } => write!(f, "ACP RPC error ({code}): {message}"),
-            AcpError::Protocol(msg) => write!(f, "ACP protocol error: {msg}"),
-            AcpError::Closed => write!(f, "ACP transport closed"),
-        }
-    }
-}
-
-impl std::error::Error for AcpError {}
 
 /// Policy controlling how `session/request_permission` requests from the agent
 /// are answered.
