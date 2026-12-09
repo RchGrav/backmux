@@ -143,4 +143,33 @@ grep -q 'MY_API_KEY=demo' "$create_rec" || fail "created record missing MY_API_K
 "$BM" wait secret-create-test --exit --timeout 5000 >/dev/null || true
 [ "$(cat "$create_file")" = "super-secret-launch-val-999" ] || fail "started created process did not receive secret"
 
-echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/peek/wrap masking)"
+# 15. Bare `backmux mcp` hides `secret` and refuses `secret` calls and `--secret` arguments.
+python3 - "$BM" <<'PY' || fail "bare backmux mcp exposed secret or allowed --secret"
+import json, subprocess, sys
+
+calls = [
+    {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                 "clientInfo": {"name": "test_secret", "version": "1"}}},
+    {"method": "notifications/initialized"},
+    {"id": 2, "method": "tools/list"},
+    {"id": 3, "method": "tools/call", "params": {"name": "secret", "arguments": {"argv": ["get", "demo"]}}},
+    {"id": 4, "method": "tools/call", "params": {"name": "run", "arguments": {"argv": ["--secret", "K=demo", "--", "sh", "-c", "printf %s \"$K\""]}}},
+    {"id": 5, "method": "tools/call", "params": {"name": "run", "arguments": {"argv": ["--secret=K=demo", "--", "sh", "-c", "printf %s \"$K\""]}}},
+]
+payload = "".join(json.dumps(dict(jsonrpc="2.0", **c)) + "\n" for c in calls)
+proc = subprocess.run([sys.argv[1], "mcp"], input=payload.encode(), capture_output=True, timeout=30)
+assert proc.returncode == 0, f"mcp exited {proc.returncode}: {proc.stderr.decode(errors='replace')}"
+raw_out = proc.stdout.decode()
+raw_err = proc.stderr.decode(errors="replace")
+assert "super-secret-launch-val-999" not in raw_out, "secret value leaked to mcp stdout"
+assert "super-secret-launch-val-999" not in raw_err, "secret value leaked to mcp stderr"
+answers = {m["id"]: m for m in map(json.loads, raw_out.splitlines())}
+assert answers[1]["result"]["serverInfo"]["name"] == "backmux"
+names = [t["name"] for t in answers[2]["result"]["tools"]]
+assert "secret" not in names, f"secret tool listed in tools/list: {names}"
+assert answers[3]["error"]["code"] == -32602, f"secret tool call not refused: {answers[3]}"
+assert answers[4]["error"]["code"] == -32602, f"--secret arg not refused: {answers[4]}"
+assert answers[5]["error"]["code"] == -32602, f"--secret= arg not refused: {answers[5]}"
+PY
+
+echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/peek/wrap masking, mcp secret refusal)"
