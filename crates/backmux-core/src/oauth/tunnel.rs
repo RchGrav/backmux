@@ -239,10 +239,16 @@ impl Drop for TunnelListener {
     }
 }
 
-/// On Linux, verifies that a loopback TCP peer belongs to the current effective
-/// UID by matching the peer's source port in `/proc/net/tcp` or `/proc/net/tcp6`.
+/// On native Linux, verifies that a loopback TCP peer belongs to the current
+/// effective UID by matching the peer's source port in `/proc/net/tcp` or
+/// `/proc/net/tcp6`. On WSL, the browser runs on the Windows host (relayed as
+/// UID 0 in NAT mode, or absent from Linux `/proc/net/tcp` in mirrored mode),
+/// so the UID check is skipped just as on macOS.
 #[cfg(target_os = "linux")]
 fn verify_loopback_peer_uid(peer: SocketAddr) -> bool {
+    if crate::vault::machine_id::is_wsl() {
+        return true;
+    }
     let my_uid = unsafe { libc::geteuid() } as u32;
     let (path, want_addr) = match peer {
         SocketAddr::V4(v4) => ("/proc/net/tcp", format!("0100007F:{:04X}", v4.port())),
