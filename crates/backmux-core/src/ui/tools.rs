@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
+use super::diff::diff_text;
 
 /// Longest first line of a folded output, in characters.
 const FOLD_CHARS: usize = 60;
@@ -207,16 +208,10 @@ fn content_body(c: &Value) -> String {
     }
 }
 
-/// "+N −M path": the lines added and removed between the common first and
-/// last lines of the old and new text.
+/// "+N −M path": the lines added and removed by the diff.
 pub fn diff_summary(c: &Value) -> String {
-    let old: Vec<&str> = c["oldText"].as_str().unwrap_or_default().lines().collect();
-    let new: Vec<&str> = c["newText"].as_str().unwrap_or_default().lines().collect();
-    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-    let removed = old.len() - head - tail;
-    let added = new.len() - head - tail;
-    format!("+{added} −{removed} {}", c["path"].as_str().unwrap_or_default())
+    let d = diff_text(c["oldText"].as_str(), c["newText"].as_str().unwrap_or_default());
+    format!("+{} −{} {}", d.added, d.removed, c["path"].as_str().unwrap_or_default())
 }
 
 fn cut(text: &str, max: usize) -> String {

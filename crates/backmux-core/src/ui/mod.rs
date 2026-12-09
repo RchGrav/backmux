@@ -5,6 +5,10 @@ pub mod agent_conn;
 pub mod agent_pane;
 pub mod commands;
 pub mod complete;
+pub mod diff;
+pub mod diff_files;
+pub mod diff_panel;
+pub mod diff_view;
 pub mod exec;
 pub mod handoff;
 pub mod input;
@@ -44,6 +48,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use self::agent_pane::AgentPane;
 use self::commands::{handle_submission, CommandAction, TranscriptEntry};
 use self::complete::FileComplete;
+use self::diff_panel::DiffPanel;
 use self::input::InputState;
 use self::menu::CommandMenu;
 use self::screen::{
@@ -115,6 +120,7 @@ struct UiContext<'a> {
     complete: &'a mut FileComplete,
     setup: &'a mut SetupState,
     agent: &'a mut AgentPane,
+    diff: &'a mut DiffPanel,
 }
 
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
@@ -130,6 +136,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut status = StatusState::default();
     let mut menu = CommandMenu::new();
     let mut complete = FileComplete::new();
+    let mut diff = DiffPanel::default();
     let settings = std::env::var_os("HOME")
         .map(|h| UiSettings::load(Path::new(&h)))
         .unwrap_or_default();
@@ -160,7 +167,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         if dirty {
             agent.sync(&mut status, &mut menu);
             let (cur_w, cur_h) = terminal::size()?;
-            let popup = active_popup(&menu, &complete, &setup, &agent, cur_w);
+            let popup = active_popup(&menu, &complete, &setup, &agent, &diff, cur_w);
             let want_height = desired_viewport_height(&input, &popup, cur_h);
             if want_height != viewport_height {
                 terminal.clear()?;
@@ -185,6 +192,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                     complete: &mut complete,
                     setup: &mut setup,
                     agent: &mut agent,
+                    diff: &mut diff,
                 };
                 if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                     break;
@@ -205,13 +213,17 @@ fn active_popup<'a>(
     menu: &'a CommandMenu,
     complete: &'a FileComplete,
     setup: &'a SetupState,
-    agent: &AgentPane,
+    agent: &'a AgentPane,
+    diff: &'a DiffPanel,
     width: u16,
 ) -> InlinePopup<'a> {
+    let diffs = agent.diffs().filter(|d| diff.is_open() && !d.is_empty() && !agent.permission_open());
     if let Some(wizard) = &setup.wizard {
         InlinePopup::Wizard(wizard)
     } else if setup.offer {
         InlinePopup::Offer
+    } else if let Some(diffs) = diffs {
+        InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
     } else if complete.is_open() {
         InlinePopup::FileComplete(complete)
     } else if menu.is_open() {
@@ -303,9 +315,33 @@ fn submit_input(
                 let entries = ctx.agent.prompt(&text);
                 print_session(terminal, &entries)?;
             }
+            CommandAction::Diff(input) => {
+                let entries = toggle_diff(ctx);
+                if !entries.is_empty() {
+                    let mut all = vec![TranscriptEntry::UserMessage(input)];
+                    all.extend(entries);
+                    insert_lines(terminal, entries_to_lines(&all))?;
+                }
+            }
         }
     }
     Ok(false)
+}
+
+/// Ctrl-G or `/diff`: opens or closes the diff panel. Returns the notice to
+/// print when the session changed no file.
+fn toggle_diff(ctx: &mut UiContext<'_>) -> Vec<TranscriptEntry> {
+    if ctx.diff.is_open() {
+        ctx.diff.close();
+        return Vec::new();
+    }
+    let opened = ctx.agent.diffs().is_some_and(|d| ctx.diff.open(d));
+    if opened {
+        ctx.menu.close();
+        ctx.complete.close();
+        return Vec::new();
+    }
+    vec![TranscriptEntry::Notice("No changes in this session yet.".into())]
 }
 
 /// Echoes `input`, runs `backmux <cmd> <args>` on the real terminal, and

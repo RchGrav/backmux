@@ -9,6 +9,9 @@ use ratatui::Frame;
 
 use super::commands::TranscriptEntry;
 use super::complete::{render_file_complete, FileComplete};
+use super::diff_files::SessionDiffs;
+use super::diff_panel::DiffPanel;
+use super::diff_view::render_diff_panel;
 use super::input::InputState;
 use super::menu::{render_command_menu, CommandMenu};
 use super::status::{render_status_line, StatusState};
@@ -26,6 +29,8 @@ pub enum InlinePopup<'a> {
     /// Rows that each fit the width: the agent's text still arriving, or
     /// the reasoning panel.
     Lines(Vec<Line<'static>>),
+    /// The diff panel and the rows it needs.
+    Diff(&'a DiffPanel, &'a SessionDiffs, usize),
 }
 
 impl InlinePopup<'_> {
@@ -37,6 +42,7 @@ impl InlinePopup<'_> {
             InlinePopup::Offer => max_rows.min(1),
             InlinePopup::Wizard(w) => wizard_height(w, max_rows),
             InlinePopup::Lines(lines) => (lines.len() as u16).min(max_rows),
+            InlinePopup::Diff(_, _, rows) => (*rows).min(max_rows as usize) as u16,
         }
     }
 }
@@ -164,7 +170,12 @@ pub fn desired_viewport_height(
     let input_rows = input.line_count().clamp(1, max_input) as u16;
     // top rule (1) + input rows + bottom rule (1) + status line (1)
     let base_rows = input_rows.saturating_add(3);
-    let max_popup = term_height.saturating_sub(base_rows).min(12);
+    // The diff panel may take the pane above the input but 2 rows; other
+    // popups take at most 12 rows.
+    let max_popup = match popup {
+        InlinePopup::Diff(..) => term_height.saturating_sub(base_rows + 2),
+        _ => term_height.saturating_sub(base_rows).min(12),
+    };
     let popup_rows = popup.desired_height(max_popup);
     base_rows.saturating_add(popup_rows).min(term_height.max(1))
 }
@@ -204,6 +215,7 @@ pub fn render_inline_chrome(
             InlinePopup::FileComplete(comp) => render_file_complete(frame, chunks[0], comp),
             InlinePopup::Offer => render_offer(frame, chunks[0]),
             InlinePopup::Wizard(w) => popup_cursor = render_wizard(frame, chunks[0], w),
+            InlinePopup::Diff(panel, diffs, _) => render_diff_panel(frame, chunks[0], panel, diffs),
             InlinePopup::Lines(lines) => {
                 let skip = lines.len().saturating_sub(chunks[0].height as usize);
                 let shown: Vec<Line<'static>> = lines.iter().skip(skip).cloned().collect();
