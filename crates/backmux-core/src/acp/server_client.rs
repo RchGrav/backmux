@@ -18,7 +18,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::acp::event_log::EventLog;
-use crate::acp::server_replay::replay_notification_for;
+use crate::acp::server_replay::replay_notifications_for;
 
 /// Maximum queued outgoing bytes per client before disconnecting it.
 pub const MAX_CLIENT_QUEUE_BYTES: usize = 4 * 1024 * 1024;
@@ -52,6 +52,8 @@ pub struct ClientHandle {
     /// `_backmux/ping`. A connection that is never registered (a liveness
     /// probe) cannot take the controller slot and causes no events.
     pub registered: bool,
+    /// The name the client gave in `initialize` (`_meta.backmux.client.name`).
+    pub name: Option<String>,
 }
 
 /// Why a push to a client failed.
@@ -214,15 +216,14 @@ fn stream_replay(stream: &UnixStream, job: &ReplayJob, queue: &ClientQueue) -> b
         if rec.seq > job.upto_seq {
             return false;
         }
-        let Some(notif) = replay_notification_for(&rec, &job.session_id) else {
-            return true;
-        };
-        let Ok(line) = serde_json::to_string(&notif) else {
-            return true;
-        };
-        if queue.is_aborted() || write_line(&mut out, &line).is_err() {
-            ok = false;
-            return false;
+        for notif in replay_notifications_for(&rec, &job.session_id) {
+            let Ok(line) = serde_json::to_string(&notif) else {
+                continue;
+            };
+            if queue.is_aborted() || write_line(&mut out, &line).is_err() {
+                ok = false;
+                return false;
+            }
         }
         true
     });

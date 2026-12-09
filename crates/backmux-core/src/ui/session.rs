@@ -58,6 +58,8 @@ pub struct SessionTarget {
     pub cwd: String,
     /// Ask for control when joining (`_meta.backmux.role`).
     pub want_control: bool,
+    /// The name other clients' notices use (`_meta.backmux.client.name`).
+    pub client_name: String,
 }
 
 /// One attached ACP broker session.
@@ -72,6 +74,7 @@ pub struct Session {
     next_id: u64,
     pending: HashMap<u64, Pending>,
     prompts_running: usize,
+    agent_turn: bool,
     queued: VecDeque<String>,
     turn: Turn,
     config: ConfigOptions,
@@ -100,6 +103,7 @@ impl Session {
             next_id: 1,
             pending: HashMap::new(),
             prompts_running: 0,
+            agent_turn: false,
             queued: VecDeque::new(),
             turn: Turn::default(),
             config: ConfigOptions::default(),
@@ -134,7 +138,7 @@ impl Session {
             SessionState::WaitingForUser { controlling }
         } else if let Some(who) = self.turn.waiting_for().filter(|_| !controlling) {
             SessionState::WaitingForController { who }
-        } else if self.prompts_running > 0 {
+        } else if self.prompts_running > 0 || self.agent_turn {
             SessionState::Running { controlling }
         } else {
             SessionState::Idle { controlling }
@@ -181,12 +185,11 @@ impl Session {
         Effect::Send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
     }
 
+    /// `_meta.backmux`: the role asked for (none means the broker's choice)
+    /// and the client's name.
     fn role_meta(&self) -> Value {
-        if self.target.want_control {
-            json!({"backmux": {"role": "controller"}})
-        } else {
-            json!({})
-        }
+        let role = self.target.want_control.then_some("controller");
+        json!({"backmux": {"role": role, "client": {"name": self.target.client_name}}})
     }
 
     /// The first message: `initialize`.
@@ -447,8 +450,14 @@ impl Session {
         let mut entries = Vec::new();
         match event["type"].as_str().unwrap_or("") {
             "replay_complete" => entries = self.stream.close(),
+            "turn_started" => self.agent_turn = true,
+            "turn_ended" => {
+                self.agent_turn = false;
+                entries = [self.stream.close(), self.turn.end()].concat();
+            }
             "controller_changed" if !replayed => {
                 let now = event["controller"].as_u64();
+                let name = event["controllerName"].as_str().map_or_else(|| format!("client {}", now.unwrap_or(0)), str::to_string);
                 let was = self.controlling;
                 self.controlling = now.is_some() && now == self.client_id;
                 if was && !self.controlling {
@@ -457,8 +466,8 @@ impl Session {
                 let text = match now {
                     _ if self.controlling && !was => "This pane controls the session.".to_string(),
                     _ if self.controlling => String::new(),
-                    Some(other) if was => format!("Control moved to client {other}. This pane is watching. Ctrl-T to take control."),
-                    Some(other) => format!("Control moved to client {other}."),
+                    Some(_) if was => format!("Control moved to {name}. This pane is watching. Ctrl-T to take control."),
+                    Some(_) => format!("Control moved to {name}."),
                     None => "No client controls the session.".to_string(),
                 };
                 if !text.is_empty() {
@@ -471,19 +480,7 @@ impl Session {
                 let code = event["code"].as_i64().map_or_else(|| "unknown".to_string(), |c| c.to_string());
                 entries.push(TranscriptEntry::Notice(format!("The agent exited (exit status {code}).")));
             }
-            "permission_requested" => self.turn.broker_event(event),
-            "permission_answered" => {
-                self.turn.broker_event(event);
-                let by = event["answeredBy"].as_u64();
-                if !replayed && by.is_some() && by != self.client_id {
-                    let outcome = event["outcome"]["optionId"].as_str().or(event["outcome"]["outcome"].as_str());
-                    entries.push(TranscriptEntry::Notice(format!(
-                        "Client {} answered a permission request: {}.",
-                        by.unwrap_or_default(),
-                        outcome.unwrap_or("answered")
-                    )));
-                }
-            }
+            "permission_requested" | "permission_answered" => entries = self.turn.broker_event(event, replayed, self.client_id),
             "session_replaced" => entries.push(TranscriptEntry::Notice(
                 "The broker could not resume the agent's earlier session and started a new one.".to_string(),
             )),

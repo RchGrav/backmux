@@ -17,6 +17,7 @@ use super::menu::CommandMenu;
 use super::permission::PermKey;
 use super::session::{Effect, Session, SessionTarget};
 use super::session_stream::Live;
+use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
 use super::tool_view::turn_lines;
 use crate::acp::sock::broker_socket_path;
@@ -25,6 +26,15 @@ use crate::acp::sock::broker_socket_path;
 const CONNECT_WAIT: Duration = Duration::from_secs(15);
 /// Most rows the Ctrl-O panel takes.
 const PANEL_ROWS: usize = 12;
+
+/// The name this pane gives the broker: "<chat name>'s interface", or
+/// "interface" when the `chat-name` setting is unset.
+fn client_name(chat_name: Option<&str>) -> String {
+    match chat_name.filter(|n| !n.is_empty()) {
+        Some(name) => format!("{name}'s interface"),
+        None => "interface".to_string(),
+    }
+}
 
 /// The agent this pane is attached to, if any.
 pub struct AgentPane {
@@ -52,10 +62,13 @@ impl AgentPane {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let running = if args.is_empty() { running_brokers(&store) } else { Vec::new() };
         let installed = if args.is_empty() && running.is_empty() { first_installed_harness(&home) } else { None };
+        let client_name = client_name(UiSettings::load(&home).chat_name.as_deref());
         let result = match plan(args, &running, installed) {
             Err(msg) => Err(msg),
-            Ok(AgentPlan::Start { harness, command }) => start_broker(&harness, &command, &self.cwd)
-                .map(|id| (SessionTarget { broker_id: id, harness, machine: None, cwd: self.cwd_text(), want_control: true }, true)),
+            Ok(AgentPlan::Start { harness, command }) => start_broker(&harness, &command, &self.cwd).map(|id| {
+                let (machine, cwd) = (None, self.cwd_text());
+                (SessionTarget { broker_id: id, harness, machine, cwd, want_control: true, client_name }, true)
+            }),
             Ok(AgentPlan::Attach { target }) => inspect_broker(&target, &self.cwd).map(|rec| {
                 let target = SessionTarget {
                     broker_id: rec.id,
@@ -63,6 +76,7 @@ impl AgentPane {
                     machine: rec.host,
                     cwd: self.cwd_text(),
                     want_control: false,
+                    client_name,
                 };
                 (target, false)
             }),
