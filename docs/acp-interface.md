@@ -608,6 +608,16 @@ The rest of this section is **(filled in)** unless marked.
    - Policies are files in `~/.config/backmux/policies/`. A launch names
      one with `--policy NAME`; a workflow names one per role. The first-run
      wizard writes a default.
+   - The default policy's network allows, by default, the hosts each
+     supported harness needs (its API, sign-in, and updates) and the
+     standard sites of development: source hosting, package registries,
+     toolchain downloads, and common documentation. **(decided, the owner,
+     2026-12-09)** The list is a plain text file in Backmux's source, one
+     host per line in named sections (`[harness:claude]`, `[dev:npm]`),
+     each with the vendor page it came from, compiled into Backmux like
+     the help pages. A person extends it with files of the same form in
+     `~/.config/backmux/policies/allow.d/`, and a policy can leave out a
+     section by name. **(format filled in)**
 6. Inside a workflow, an action outside the policy is denied, not asked:
    the denial goes to the agent as the result of its action, into the
    event log, and onto the run's board, where the person can widen the
