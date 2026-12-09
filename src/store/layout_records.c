@@ -48,19 +48,22 @@ static int emit_text(FILE *f, void *ctx) {
 static void each_layout(const char *home, bool (*change)(char **text, const char *name, void *ctx), void *ctx) {
     char dir[BACKMUX_PATH_MAX];
     if (!home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) return;
-    DIR *d = opendir(dir);
-    for (struct dirent *e; d && (e = readdir(d));) {
+    struct dirent **ents = NULL;
+    int n = scandir(dir, &ents, NULL, alphasort);
+    for (int i = 0; i < n; i++) {
         char path[BACKMUX_PATH_MAX], *text = NULL;
-        if (!backmux_valid_alias(e->d_name) || backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0 ||
-            backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &text, NULL) != 0)
-            continue;
-        if (!strncmp(text, LAYOUT_HEAD, strlen(LAYOUT_HEAD)) && change(&text, e->d_name, ctx)) {
-            struct text t = {text, strlen(text)};
-            (void)backmux_atomic_write_json(dir, e->d_name, 0600, false, emit_text, &t, NULL, 0);
+        const char *name = ents[i]->d_name;
+        if (backmux_valid_alias(name) && backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) == 0 &&
+            backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &text, NULL) == 0) {
+            if (!strncmp(text, LAYOUT_HEAD, strlen(LAYOUT_HEAD)) && change(&text, name, ctx)) {
+                struct text t = {text, strlen(text)};
+                (void)backmux_atomic_write_json(dir, name, 0600, false, emit_text, &t, NULL, 0);
+            }
+            free(text);
         }
-        free(text);
+        free(ents[i]);
     }
-    if (d) closedir(d);
+    free(ents);
 }
 
 /* The lines of text, each without its newline, to fn; stops when fn says. */
