@@ -74,10 +74,10 @@ test_manager_tabs() {
   wait_mouse tabterm || return 1
   for _ in 1 2 3; do "$BACKMUX_TEST_BIN" send tabterm --mouse 'scroll-up,60,15' || return 1; done
   "$BACKMUX_TEST_BIN" wait tabterm --idle 200 --timeout 3000 >/dev/null 2>&1 || true
-  first=$("$BACKMUX_TEST_BIN" peek tabterm | grep '  in ')
+  first=$("$BACKMUX_TEST_BIN" peek tabterm | awk '/recorded run/{print prev; exit} {prev=$0}')
   for _ in 1 2 3; do "$BACKMUX_TEST_BIN" send tabterm --mouse 'scroll-down,60,15' || return 1; done
   "$BACKMUX_TEST_BIN" wait tabterm --idle 200 --timeout 3000 >/dev/null 2>&1 || true
-  [ "$first" != "$("$BACKMUX_TEST_BIN" peek tabterm | grep '  in ')" ] || { echo "the wheel did not step through the rows" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
+  [ -n "$first" ] && [ "$first" != "$("$BACKMUX_TEST_BIN" peek tabterm | awk '/recorded run/{print prev; exit} {prev=$0}')" ] || { echo "the wheel did not step through the rows" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send tabterm -k Tab || return 1
   "$BACKMUX_TEST_BIN" wait tabterm --match '□ tabgone ' --timeout 5000 >/dev/null || { echo "Tab did not open Ended" >&2; "$BACKMUX_TEST_BIN" peek tabterm >&2; return 1; }
   ! out_has '□ tabrun ' "$BACKMUX_TEST_BIN" peek tabterm || { echo "Ended shows the running tabrun" >&2; return 1; }

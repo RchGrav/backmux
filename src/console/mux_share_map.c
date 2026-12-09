@@ -186,7 +186,11 @@ static void pend(struct mux_share *sh, long long req, const char *line) {
         sh->npending--;
     }
     char *copy = strdup(line);
-    if (copy) sh->pending[sh->npending++] = (struct pending){req, copy};
+    if (copy) {
+        sh->pending[sh->npending].req = req;
+        sh->pending[sh->npending].line = copy;
+        sh->npending++;
+    }
 }
 
 void share_answered(struct mux_share *sh, long long req) {
