@@ -56,6 +56,22 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
         action: "Open or close the latest tool output or reasoning",
     },
     KeyHelpRow {
+        key: "Ctrl-G",
+        action: "Open or close the diff panel",
+    },
+    KeyHelpRow {
+        key: "Up / Down, j / k",
+        action: "Diff panel: select a file, or scroll the diff",
+    },
+    KeyHelpRow {
+        key: "Tab (diff panel)",
+        action: "Diff panel: move between the file list and the diff",
+    },
+    KeyHelpRow {
+        key: "PgUp / PgDn, n / p",
+        action: "Diff panel: scroll a page; next or previous hunk",
+    },
+    KeyHelpRow {
         key: "1-9, Up / Down, Enter",
         action: "Permission request: choose an option",
     },
@@ -88,6 +104,10 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     CommandHelpRow {
         name: "/agent [harness | id]",
         description: "Start an agent, or attach to a running one",
+    },
+    CommandHelpRow {
+        name: "/diff",
+        description: "Show the files the agent changed in this session",
     },
     CommandHelpRow {
         name: "/<harness>:<command>",
@@ -144,6 +164,8 @@ pub enum CommandAction {
     Agent { input: String, args: Vec<String> },
     /// Sends this text to the attached agent as a prompt.
     Prompt(String),
+    /// `/diff`: opens or closes the diff panel; holds the submitted line.
+    Diff(String),
 }
 
 /// Handles one submitted input string in the current session context.
@@ -200,6 +222,7 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
         "exit" | "quit" => return CommandAction::Exit,
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "wizard" if args.is_empty() => return CommandAction::Wizard(trimmed.to_string()),
+        "diff" => return CommandAction::Diff(trimmed.to_string()),
         "agent" => {
             return CommandAction::Agent {
                 input: trimmed.to_string(),

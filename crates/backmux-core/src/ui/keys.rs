@@ -1,6 +1,6 @@
-//! Key handling for the interface: the permission box first, then popups,
-//! then the agent's keys (Esc, Shift-Tab, Ctrl-O, Ctrl-T), then editing the
-//! input.
+//! Key handling for the interface: the permission box first, then the diff
+//! panel, then popups, then the agent's keys (Esc, Shift-Tab, Ctrl-G,
+//! Ctrl-O, Ctrl-T), then editing the input.
 
 use std::io;
 
@@ -40,6 +40,15 @@ pub(super) fn handle_key_event(
             _ => Vec::new(),
         };
         print_session(terminal, &entries)?;
+        return Ok(false);
+    }
+
+    // The diff panel takes every key while it is open.
+    if ctx.diff.is_open() {
+        match ctx.agent.diffs() {
+            Some(files) => ctx.diff.key(key, files),
+            None => ctx.diff.close(),
+        }
         return Ok(false);
     }
 
@@ -226,6 +235,7 @@ fn agent_key(key: KeyEvent, ctx: &mut UiContext<'_>) -> Option<Vec<super::comman
             }
             ctx.agent.cancel()
         }
+        KeyCode::Char('g') if ctrl => Some(super::toggle_diff(ctx)),
         KeyCode::Char('o') if ctrl && ctx.agent.is_attached() => Some(ctx.agent.toggle_reasoning()),
         KeyCode::Char('t') if ctrl && ctx.agent.is_attached() => Some(ctx.agent.take_control()),
         KeyCode::BackTab if ctx.agent.is_attached() => Some(ctx.agent.cycle_mode()),
