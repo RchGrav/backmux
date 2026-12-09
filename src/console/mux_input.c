@@ -118,6 +118,17 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     if (changed_focus) mux_set_focus(m, p);
     if (!p || p != m->active) return;
     if (row < p->row || row >= p->row + p->rows) return; /* its name bar is not the program's */
+    /* Ctrl-click on a web address opens it, whatever the program asked of
+     * the mouse; its release goes with it */
+    if (release && m->link_click) {
+        m->link_click = false;
+        return;
+    }
+    if (press && !wheel && !motion && button == 0 && (b & 16) && !mux_scroll_on(m, p) &&
+        mux_open_link(m, p, row - p->row, col - p->col)) {
+        m->link_click = true;
+        return;
+    }
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);
     /* The wheel scrolls back through the pane's text when its program has

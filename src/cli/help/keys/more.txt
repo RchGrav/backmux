@@ -125,6 +125,7 @@ TEXT FIELDS (filter, form, filename, layout, pane or chat name)
 MOUSE
   Click a pane            Select the pane
   Drag in a pane          Copy text; hold Alt or Shift if the app uses mouse
+  Ctrl-click an address   Open the web address in the browser
   Drag a divider          Resize the panes on each side, in this view;
                           it stays, and a layout saves it
   Press a divider twice   Even out its two sides
