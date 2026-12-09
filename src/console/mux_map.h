@@ -68,6 +68,7 @@ void mux_view_fit(const struct mux *m, int *w, int *h); /* the most the terminal
 void mux_view_wanted(const struct mux *m, int *w, int *h); /* the size chosen */
 void mux_view_size_fit(struct mux *m);                  /* the size shown: the chosen one where it fits */
 void mux_view_size_set(struct mux *m, int w, int h);
+void mux_view_to(struct mux *m, int x, int y); /* mux_layout.c: the view's top-left place, clamped */
 int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS of them */
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
 /* A view other than 2x2 filled by its panes (mux_view_fill.c): the view's

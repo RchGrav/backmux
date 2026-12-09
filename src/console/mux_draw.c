@@ -343,7 +343,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     want->bracketed_paste = modes.bracketed_paste;
     /* clicks and drags come here (click to move between panes, chat's
      * window dragged); plain movement only when the focused program asked
-     * for it, which it then gets, or while the zone panel's magnifier is
+     * for it, which it then gets, or while the terminal panel's magnifier is
      * out, which goes away when the pointer leaves it */
     want->mouse = modes.mouse == BACKMUX_MOUSE_MOVE || mux_panels_want_motion(m) ? BACKMUX_MOUSE_MOVE : BACKMUX_MOUSE_DRAG;
     want->cursor_visible = false;

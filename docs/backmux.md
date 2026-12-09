@@ -43,7 +43,7 @@ sending either byte to the program.
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |
 | Show a window | Ctrl-Space 1–9 | Show that window of the zone on screen, if it has panes. |
-| Select a zone | Ctrl-Space 0 | Open the zone panel, or draw it on top with the keyboard; 1–9 goes to that zone. An empty zone gets a new terminal. A click on a window shows it. |
+| Select a zone | Ctrl-Space T | Open the terminal panel, or draw it on top with the keyboard; arrows go to the zone beside, and 1–9 to that zone. A click on a window shows it. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the windows panel move panes on the screen. |
 | Zoom | Ctrl-Space z | Toggle zoom: the active pane alone on the screen (its name bar shows ZOOM), and back to the view. Selecting another pane zooms that pane, and moving a pane keeps it on. Zoom turns off when one pane is left. |
@@ -226,7 +226,7 @@ Paste with your terminal's paste shortcut.
 | Ctrl-Space, then arrows | Select as Alt-arrows do, until Enter, Esc, or another key. |
 | Ctrl-Space m, then arrows | Move as Ctrl-Alt-arrows do, until Enter, Esc, or another key. 1–9 send the pane to that window of the zone on screen, if it has a free quad. |
 | Ctrl-Space 1–9 | Show that window of the zone on screen. An empty window is not shown. |
-| Ctrl-Space 0 | Open the zone panel; 1–9 goes to that zone, and Esc closes the panel. |
+| Ctrl-Space T | Open the terminal panel; arrows and 1–9 go to a zone, and Esc closes the panel. |
 | Ctrl-Space w | Open the windows panel. |
 
 Selecting also works with zoom on.
@@ -362,7 +362,7 @@ quad makes it its home. `backmux swap` takes labels, names or ids (see
 below).
 
 **The map panels.** The two braille maps on the bar open the windows panel
-(left) and the zone panel (right); a second click closes a panel. Both are
+(left) and the terminal panel (right); a second click closes a panel. Both are
 floating windows with a title bar, as chat is, and both can be open at
 once beside chat. Drag a title bar to move a panel, and click its × to
 close it. A moved panel opens where it was put until the workspace ends.
@@ -384,8 +384,28 @@ where it shows on the name bar: where a click on it changes how the panes
 are divided. A click on a pane shows its window and makes the pane active;
 a click on an empty window shows that window. A pane dragged onto a quad
 moves there, and a window dragged by its top border trades places with
-another window. 1–9 shows a window, and 0 opens the zone panel. While
-zoomed, the heavy box goes around the zoomed pane.
+another window. A drag on the view's lower-right corner (◢) changes the
+view's width and height. While zoomed, the heavy box goes around the
+zoomed pane.
+
+The windows panel's keys move a cursor over the quads:
+
+| Keys | Effect |
+|---|---|
+| Arrows | Move the cursor over the quads. |
+| `1`–`9`, then `a`–`d` | Move the cursor to that window, then to that quad; a pane's label (`3D`) is typed as it is shown. |
+| Enter | Move the view's top-left corner as close to the cursor as the zone allows. |
+| Shift+arrows | Change the view's size. Against the zone's edge, the view grows the other way. |
+| `/` | Toggle the window's `[\|]` or `[-]`. |
+| `\|` or `\` | Set the window's control to `[\|]`. |
+| `-` | Set the window's control to `[-]`. |
+| `]` | Cut the pane under the cursor. Its quad shows halftone blocks; the process keeps running. |
+| `[` | Paste the cut pane at the cursor; a pane there trades places with it. |
+| `z` | Open the terminal panel. |
+| Esc | With a cut held, cancel the cut. Otherwise close the panel. |
+
+The control keys act on the window under the cursor: `1/5/` toggles
+windows 1 and 5, and `1|5-` sets window 1 to `[|]` and window 5 to `[-]`.
 
 A right click on a pane in the windows panel opens its menu, for that
 pane whether it is active or not: **Zoom** (or **Zoom off** on the zoomed
@@ -395,17 +415,21 @@ Ctrl-Space ]), and **Kill**, which sends SIGKILL at once with no question;
 Ctrl-Space k ends the process more gently. Up, Down and Enter, or an
 item's first letter, also choose; Esc or a press off the menu closes it.
 
-**The zone panel.** Ctrl-Space 0, or a click on the right braille map,
-opens it to the right of the windows panel. Each zone shows as 6 columns by
+**The terminal panel.** Ctrl-Space T, a click on the right braille map, or
+`z` on the windows panel opens it to the right of the windows panel. Each zone shows as 6 columns by
 3 rows: a column per quad across, a row per window down, each cell's halves
 the two quads above each other. A pane's home is light gray, the active
 pane's green, and the quads on screen a shade lighter; the zone on screen
 is boxed in heavy lines. A click on a window shows it, empty or not, and
-a double click also opens the windows panel. Pressing 1–9 goes to a zone,
-and an empty zone gets a new terminal.
+a double click also opens the windows panel. Each zone is owned by one
+terminal, so the panel is named for them. Arrows go to the zone beside the
+one on screen, at once. 1–9 goes to that zone and returns the keys to the
+windows panel, as Enter and `w` do. An empty zone shows with no new
+terminal: Ctrl-Space Enter starts one, and `[` on the windows panel pastes
+a cut pane there.
 
 **The magnifier.** Drag a pane, or a window by its top border, from the
-windows panel into the zone panel, or onto the right map, which opens it.
+windows panel into the terminal panel, or onto the right map, which opens it.
 The magnifier shows the window under the pointer as four quads, A and B
 over C and D, and follows the pointer while the button is held. Let go over
 it and it stays; let go elsewhere and nothing moves. A left click on a free

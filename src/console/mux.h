@@ -293,6 +293,7 @@ static const struct comp_style ST_LETTER = {BACKMUX_ATTR_BOLD, 16, 220};
 static const struct comp_style ST_MAP_LINE = {0, 250, 236};
 static const struct comp_style ST_MAP_VIEW = {BACKMUX_ATTR_BOLD, 231, 236};
 static const struct comp_style ST_MAP_DROP = {BACKMUX_ATTR_BOLD, 16, 220};
+static const struct comp_style ST_MAP_CURSOR = {BACKMUX_ATTR_BOLD, 220, 236}; /* the windows panel's cursor */
 /* name bars: the line, the boxed name (green when focused), flags, stats */
 static const struct comp_style ST_NB_LINE = {0, 240, -1};
 static const struct comp_style ST_NB_NAME = {BACKMUX_ATTR_BOLD, 252, 237};

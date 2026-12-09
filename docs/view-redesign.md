@@ -2,7 +2,7 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [The map](map-spec.md)
 
-Status: being built in the order of section 11; steps 1 to 5 are built
+Status: being built in the order of section 11; steps 1 to 7 are built
 (2026-12-09), and the map spec ([map-spec.md](map-spec.md)) and the
 glossary describe them. The owner chose this design.
 
@@ -102,7 +102,7 @@ the terminal to zone 1.
 
 Today's zone panel is renamed the **terminal panel**, because each zone it
 shows is owned by a terminal. `prefix T` opens it, and `z` opens it from
-the windows panel. Proposed: `prefix 0` is removed.
+the windows panel. `prefix 0` is removed.
 
 1. Arrows move the selection from zone to zone, and `1`–`9` select a zone
    directly. The terminal switches to the selected zone at once.
