@@ -1,5 +1,5 @@
 #pragma once
-/* console/mux_field.h - one line of text being typed in the workspace: the
+/* console/mux_field.h - one line of text being typed in the terminal: the
  * Record Manager's filter, edit form, layout name and export filename, and a
  * pane's name. Every field takes the same keys (mux_field.c) and is drawn
  * the same way, with the terminal's cursor where typing goes. */

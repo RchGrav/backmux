@@ -98,8 +98,8 @@ static char *read_list_file(const char *path) {
     return text;
 }
 
-/* The workspace that holds the machine's bus (docs/linked-workspaces.md):
- * its pid, from the bus lock file, or 0. Every workspace's list holds the
+/* The terminal that holds the machine's bus (docs/linked-workspaces.md):
+ * its pid, from the bus lock file, or 0. Every terminal's list holds the
  * machine's whole map, so the primary can answer for any of them. */
 /* Whether a pane list shows pane id in its own terminal: its line ends in
  * "here". */

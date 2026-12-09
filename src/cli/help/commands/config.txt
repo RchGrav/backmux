@@ -16,9 +16,9 @@ Read or change user defaults in ~/.config/backmux/config.
 
   chat-name <name>
     Your chat name, shared by your terminals. Setting it renames your chat
-    name at once in every open workspace (so does a right-click on it on
+    name at once in every open terminal (so does a right-click on it on
     the bar); messages sent to the old name still arrive until the
-    workspace ends. A name that a process or another chat name has is
+    terminal ends. A name that a process or another chat name has is
     refused (exit 11). With no chat name yet, this is the name the first
     one gets; if it is unset or taken then, Backmux generates a name.
     Linked machines share one chat name: backmux remote link takes the

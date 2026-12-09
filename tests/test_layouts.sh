@@ -1,6 +1,6 @@
 # tests/test_layouts.sh - layouts: one zone's panes by name, saved and
 # loaded into the zone in view; each zone's layout loaded again when the
-# machine's first workspace starts; the layout rows of the Record Manager. Sourced by
+# machine's first terminal starts; the layout rows of the Record Manager. Sourced by
 # test_backmux.sh, which calls register_layout_tests; its helpers
 # (start_term, add_pane, arrange_panes, mux_slots, wait_gone) are used here.
 # Why a file of its own: the 500-line rule (AGENTS.md).
@@ -43,7 +43,7 @@ test_layouts_one_zone_by_name() {
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "y$i" -- sh -c "echo Y$i-UP; exec cat" "mark-y$i" >/dev/null && "$BACKMUX_TEST_BIN" save "y$i" >/dev/null || return 1; done
   ush=$("$BACKMUX_TEST_BIN" detach --name ush -- /bin/sh -i) || return 1
   uc=$("$BACKMUX_TEST_BIN" detach --name uc -- sh -c 'echo UC-UP; exec cat') || return 1
-  # the panes, placed by a layout of names (the workspace's own shell detaches)
+  # the panes, placed by a layout of names (the terminal's own shell detaches)
   f="$HOME/.config/backmux/layouts/work"
   mkdir -p "${f%/*}" && printf '# Backmux layout 7\nview 0 0\npane 1A y1\npane 1B y2\npane 1C y3\npane 1D ush\npane 2A uc\n' >"$f" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
@@ -140,8 +140,8 @@ test_layouts_multi_copies() {
 }
 
 # The zone a layout was last loaded in loads it again when the machine's
-# first workspace starts; a zone holds one layout, and loading another
-# there moves it. A workspace that starts later loads nothing, and a
+# first terminal starts; a zone holds one layout, and loading another
+# there moves it. A terminal that starts later loads nothing, and a
 # deleted layout leaves its zone.
 test_layouts_autoload() {
   local a1 layouts count i
@@ -159,18 +159,18 @@ test_layouts_autoload() {
   "$BACKMUX_TEST_BIN" layout load auto1 >/dev/null 2>&1 || return 1
   out_has 'zone 1 *auto1$' "$BACKMUX_TEST_BIN" layout list && out_has ' - *auto3$' "$BACKMUX_TEST_BIN" layout list || { echo "zone 1 did not move from auto3 to auto1" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   layout_row_shows sterm 'Saved layout, loaded in zone 1' auto1 || return 1
-  # the next first workspace loads it into zone 1
+  # the next first terminal loads it into zone 1
   "$BACKMUX_TEST_BIN" end sterm >/dev/null 2>&1 || return 1
   for i in $(seq 1 80); do mux_slots | grep -q . || break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm2 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell2 /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q 'fresh2' && mux_slots | grep -q myshell2 && break; sleep 0.1; done
-  mux_slots | grep -Eq '^11A:a1 11B:fresh2 ' || { echo "the first workspace did not load zone 1's layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm2 >&2; return 1; }
-  # a later workspace starts its own shell and loads nothing
+  mux_slots | grep -Eq '^11A:a1 11B:fresh2 ' || { echo "the first terminal did not load zone 1's layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm2 >&2; return 1; }
+  # a later terminal starts its own shell and loads nothing
   count=$("$BACKMUX_TEST_BIN" ps -q | wc -l)
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm3 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell3 /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q myshell3 && break; sleep 0.1; done
   sleep 1
-  [ "$("$BACKMUX_TEST_BIN" ps -q | wc -l)" = $((count + 2)) ] || { echo "a later workspace started more than its own shell" >&2; "$BACKMUX_TEST_BIN" ps >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" ps -q | wc -l)" = $((count + 2)) ] || { echo "a later terminal started more than its own shell" >&2; "$BACKMUX_TEST_BIN" ps >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout rm auto1 2>/dev/null || return 1
   ! "$BACKMUX_TEST_BIN" layout list | grep -q 'zone ' || { echo "a zone kept a deleted layout" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
@@ -231,5 +231,5 @@ register_layout_tests() {
   run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
   run_test "layouts: rm and delete take a process out of every layout, its panes and its record copy" test_layouts_rm_everywhere
   run_test "layouts: d or Delete twice on the Layouts tab deletes a layout; Esc between keeps it" test_layouts_delete_key
-  run_test "layouts: a zone loads the layout last loaded there when the machine's first workspace starts" test_layouts_autoload
+  run_test "layouts: a zone loads the layout last loaded there when the machine's first terminal starts" test_layouts_autoload
 }

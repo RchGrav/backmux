@@ -9,7 +9,7 @@
 #include "viewer.h"
 
 /* The timecode and the rate as text: backmux/timecode.h, shared with the
- * workspace's playback of a recording. */
+ * terminal's playback of a recording. */
 void viewer_timecode(uint64_t us, char out[16]) { backmux_timecode(us, out); }
 
 void viewer_rate_text(double v, char out[8]) { backmux_rate_text(v, out); }

@@ -7,9 +7,9 @@
 
 /* store/chat_log.c - the person's conversation log, <store>/chat/NAME.log:
  * one line per message in or out, "UNIXTIME DIR PEER HEXTEXT", DIR > sent,
- * < received. A workspace writes the lines it sends and receives
+ * < received. A terminal writes the lines it sends and receives
  * (console/mux_chat.c), and the link writes the person's inbox when no
- * workspace runs (runtime/linked_person.c). Each received message is
+ * terminal runs (runtime/linked_person.c). Each received message is
  * written once, by whoever reads it first: <store>/chat/INBOX.logged holds
  * how far into the inbox the log has reached, under a lock. */
 

@@ -1,4 +1,4 @@
-# Linked workspaces: the primary, shared zones, and other machines
+# Linked terminals: the primary, shared zones, and other machines
 
 **Status: design agreed with the owner on 2026-12-07; the four steps of
 section 14 are built (see "Built so far").** The owner's decisions are
@@ -16,7 +16,7 @@ is partly built:
   CLI's commands except `attach`, `shell`, `manager`, and `top`, which need
   a terminal. A call runs the command in a child process and returns its
   output and exit code. `backmux mcp` does not join the bus yet
-  (section 13, rule 4): its commands reach the workspaces as the CLI's do.
+  (section 13, rule 4): its commands reach the terminals as the CLI's do.
 
 Step 1:
 
@@ -28,26 +28,26 @@ Step 1:
   `set` line, applied as one change.
 - The checks of changes (section 4, rules 8 and 9; section 6, rule 3):
   `src/console/mux_share_map.c`. Each change carries a request number and
-  the number of the last change its workspace had seen. The primary
-  refuses a change to a place or a pane that another workspace changed
+  the number of the last change its terminal had seen. The primary
+  refuses a change to a place or a pane that another terminal changed
   after that, and sends the sender the places as they are. After a
-  handover, each workspace sends again the requests that were not
+  handover, each terminal sends again the requests that were not
   answered; the new primary acknowledges those it had applied.
-- The view of each workspace (section 6, rule 4): a change from another
-  workspace never moves it to another zone. After a handover, each
-  workspace keeps its zone; the new primary frees the zone of a workspace
+- The view of each terminal (section 6, rule 4): a change from another
+  terminal never moves it to another zone. After a handover, each
+  terminal keeps its zone; the new primary frees the zone of a terminal
   that no longer runs.
 - The bus version (section 4): the hello carries `v=2`. The primary
   answers another version, or none, with `version 2` and ignores that
-  connection. The workspace then keeps a map of its own and says that the
-  backmux versions differ. Why: a workspace of a newer build once waited
+  connection. The terminal then keeps a map of its own and says that the
+  backmux versions differ. Why: a terminal of a newer build once waited
   for a map that an older primary never sent, and then acted as the
-  machine's first workspace.
+  machine's first terminal.
 - Layouts (section 5, rule 11): a layout holds one zone, by pane name,
   with the ID of a saved process, and loads into the zone in view. A load
   takes running processes and never starts a second copy
   (`src/console/mux_layouts.c`, `src/console/mux_layout_member.c`).
-- Panes that no workspace holds (section 5, rule 7): once a second, the
+- Panes that no terminal holds (section 5, rule 7): once a second, the
   primary removes the pane of a process that has ended, by its record, as
   the Record Manager tells them apart. `backmux attach` tells the primary
   (`attached id=ID`, one line on the bus with no hello), which removes the
@@ -55,22 +55,22 @@ Step 1:
 
 Where the build differs from the rules, to be settled:
 
-- A workspace keeps its connections to the panes it holds until another
-  workspace shows their zone. Section 5, rules 4 and 5, say that it closes
-  them when it leaves the zone. Why: one workspace then works exactly as
+- A terminal keeps its connections to the panes it holds until another
+  terminal shows their zone. Section 5, rules 4 and 5, say that it closes
+  them when it leaves the zone. Why: one terminal then works exactly as
   before, with no reconnecting at each change of zone.
-- When every zone is in use, a new workspace keeps a map of its own instead
+- When every zone is in use, a new terminal keeps a map of its own instead
   of being refused (section 5, rule 8).
-- A plain attach becomes a workspace at its first Ctrl-Space key, not at
+- A plain attach becomes a terminal at its first Ctrl-Space key, not at
   its second pane (section 5, rule 9). It takes an empty zone that no
-  workspace shows after it detaches from its process, not before.
-- A new `backmux shell` takes an empty zone that no workspace shows. When
+  terminal shows after it detaches from its process, not before.
+- A new `backmux shell` takes an empty zone that no terminal shows. When
   there is none, it does not take a zone that holds panes (section 5,
   rule 8).
 - The H or V of a window (`wide` lines) is not checked: the last change
   applies.
 - `backmux swap`, labels, and layouts still travel in the request files of
-  section 3, rule 3. From outside every workspace, they go to the primary's
+  section 3, rule 3. From outside every terminal, they go to the primary's
   files, and a label without a zone is not resolved there (section 6,
   rule 5). A pane list marks the panes connected in its own terminal with
   `here`.
@@ -91,7 +91,7 @@ Step 3 (linking machines) is partly built:
   machine that linked it (section 11, rule 3). Two lists with one ID are
   one machine linked from both sides, and the Record Manager reads the one
   under a remote machine's name, so each process is listed once. The link
-  connects again 5 seconds after the connection ends. A workspace starts
+  connects again 5 seconds after the connection ends. A terminal starts
   it when it is not running, and a lock in `<store>/links/NAME.lock` keeps
   one per machine. Each list line names the agent harness that runs in the
   process, if one does. Each side also sends `you NAME`, the other
@@ -146,7 +146,7 @@ Step 3 (linking machines) is partly built:
   no pane until the stream is up)**. When the stream's first bytes come,
   the pane takes the place that was active at Enter, which ends an idle
   shell there (`src/console/mux_link_wait.c`). A refusal, a stream that
-  ends, or 20 seconds without an answer leave the workspace as it was,
+  ends, or 20 seconds without an answer leave the terminal as it was,
   with a notice saying why.
 - Generations and the grace period (section 9, rules 1, 3, 5, and 6):
   each attach chooses a generation, 16 random hex digits, and the pane's
@@ -164,7 +164,7 @@ Step 3 (linking machines) is partly built:
   later attach anywhere ends the hold, and the resume is refused. When
   the grace period ends, the pane closes, the console is let go, and the
   process's primary is told `return id=ID`: the process returns to the
-  place it left (`<store>/links/ID.place`, written when a workspace there
+  place it left (`<store>/links/ID.place`, written when a terminal there
   lost it to another machine) if that place is free, and otherwise runs
   on unshown. A pane that detaches sends the console's detach, which ends
   the hold at once.
@@ -191,14 +191,14 @@ Step 3 (linking machines) is partly built:
   and chat merges them with its own log by time
   (`src/console/mux_chat.c`). A process there is `name@machine` in them,
   and a process here named there with this machine's name is plain.
-  Opening chat in another workspace moves the unsent draft with it: the
-  workspace that loses chat writes the draft and its conversation to
-  `<store>/chat/<name>.draft`, and the workspace that has chat puts it
+  Opening chat in another terminal moves the unsent draft with it: the
+  terminal that loses chat writes the draft and its conversation to
+  `<store>/chat/<name>.draft`, and the terminal that has chat puts it
   before any text typed there (`src/console/mux_chat.c`). A draft is lost
-  when its workspace ends.
+  when its terminal ends.
 - One person (section 12, rule 8): outside a list, each side of a link
   sends `person NAME` (its chat name) when the link starts and when the
-  name changes, `chat taken` when a workspace there opens chat, and
+  name changes, `chat taken` when a terminal there opens chat, and
   `draft WHERE NAME HEX` with the unsent text of a chat that moved
   (`src/runtime/linked_person.c`, remote protocol 6). The machine that ran
   `backmux remote link` takes the other's chat name when the link first
@@ -206,14 +206,14 @@ Step 3 (linking machines) is partly built:
   rename on either machine is followed on the other when the two had the
   same name, so the machines it links already take the name as well; a
   name taken by a process or another chat name is not followed. `chat taken`
-  writes `link MACHINE` to `<store>/chat/<name>.active`, so every workspace
+  writes `link MACHINE` to `<store>/chat/<name>.active`, so every terminal
   here puts chat away and writes its draft, which the link sends to that
   machine, with its conversation when it is with a process on either of
   the two machines; that machine tells its other links. The link makes the
   chat name when the machine has none, keeps it in use, and writes the
   person's inbox into the conversation log once
   (`src/store/chat_log.c`), so a message to the person reaches chat on the
-  other machine when no workspace runs there. A workspace shows a received
+  other machine when no terminal runs there. A terminal shows a received
   message from another machine's log as new; the history a link sends when
   it connects is marked `h` in place of `c`, and
   `<store>/links/chat-ID.past` holds where it ends, so it is not new.
@@ -224,7 +224,7 @@ Step 3 (linking machines) is partly built:
   it, `c` checks it (`backmux remote check`), `o` sets its next color, and
   `d`, pressed twice, removes it. On a machine that links this one, `r`
   renames it. Linking and checking run apart from the
-  workspace, and the details line shows what they printed
+  terminal, and the details line shows what they printed
   (`<store>/links/NAME.said`). A color is one of eight
   (`backmux remote color NAME [COLOR]`), kept as `color.NAME` in the
   settings; until one is set, the machine's place in the list picks it.
@@ -243,7 +243,7 @@ Step 3 (linking machines) is partly built:
   or starts processes here only.
 - Recordings (section 10): `backmux remote serve --files ID` answers
   `s FILE` with the file's size and inode, and `r FILE OFFSET LEN` with up
-  to 1 MiB of its bytes (`src/runtime/linked_files.c`). The workspace
+  to 1 MiB of its bytes (`src/runtime/linked_files.c`). The terminal
   reads through `backmux remote _files NAME ID`, which runs it over the
   machine's command; on the machine that was linked, it asks for a stream
   back with `files TOKEN ID`, and the other machine runs
@@ -252,7 +252,7 @@ Step 3 (linking machines) is partly built:
   A23). The scrollback, Ctrl-Space , and `p` on the Record Manager's rows
   of that machine read only what they show, and a small read asks for up
   to 256 KiB from its offset (`src/console/link_files.c`). The stream
-  connects without blocking the workspace; until it is up, the pane shows
+  connects without blocking the terminal; until it is up, the pane shows
   its live screen, and the Record Manager says "Reading the recording from
   MACHINE." A process with no recording there, such as a service, gets "No
   recording of it on MACHINE." The copy is in
@@ -267,12 +267,12 @@ Step 3 (linking machines) is partly built:
   it.
 - `backmux NAME` typed in a pane of a linked machine's process
   (`src/runtime/linked_open.c`): NAME starts on that machine as it does in
-  a pane shown there (`src/runtime/pane_open.c`), and the workspace that
+  a pane shown there (`src/runtime/pane_open.c`), and the terminal that
   holds the pane (`<store>/links/ID.held`) opens it as a new pane:
-  `backmux remote _open MACHINE ID FROM NAME` runs on the workspace's
+  `backmux remote _open MACHINE ID FROM NAME` runs on the terminal's
   machine, over the link when that machine links this one (its
   `backmux remote _run` puts in its own name for this machine), or over
-  its command when it is a machine added here. The workspace's request is
+  its command when it is a machine added here. The terminal's request is
   `open ID FROM MACHINE NAME` (`src/console/mux_open.c`); a linked pane
   opens in a new place once its stream is up. A layout of that machine
   loads there as `layout load NAME@MACHINE`.
@@ -298,7 +298,7 @@ Where step 3 differs from the rules, to be settled:
 
 - The link does not run between primaries (section 8, rule 1), and claims
   do not go to the primary (section 9, rules 1 and 3). The generation is
-  chosen by the workspace that attaches, not numbered by the primary, and
+  chosen by the terminal that attaches, not numbered by the primary, and
   the held file keeps the current one. An attach is decided as a local
   one is: the broker serves the newest attach. `serve --console` holds no
   bus connection.
@@ -343,8 +343,8 @@ Where step 4 differs from the rules, to be settled:
 
 ## 1. Purpose
 
-1. The workspaces on one machine work as one. They share one map, each
-   workspace shows a zone of its own, and any of them can arrange all of
+1. The terminals on one machine work as one. They share one map, each
+   terminal shows a zone of its own, and any of them can arrange all of
    it.
 2. Linked machines see each other's processes, play their recordings, and
    attach them. Attaching moves a process; nothing is shown in two places.
@@ -353,16 +353,16 @@ Where step 4 differs from the rules, to be settled:
 
 ## 2. Terms
 
-Workspace, primary, and bus are built and are in the
+Terminal, primary, and bus are built and are in the
 [glossary](glossary.md). The other terms are planned. They join the glossary
 when they are built.
 
 | Term | Meaning |
 | --- | --- |
-| workspace | A terminal where backmux shows panes: `backmux shell`, or `backmux` alone in a terminal that is not inside a backmux process. A plain attach becomes a workspace when it opens a second pane (section 5). |
+| terminal | A terminal where backmux shows panes: `backmux shell`, or `backmux` alone in a terminal that is not inside a backmux process. A plain attach becomes a terminal when it opens a second pane (section 5). |
 | primary | The backmux copy that holds the machine's bus socket. It shows a screen when it runs interactively, and none otherwise: an MCP or ACP adapter, or a copy started in the background on a remote machine. |
-| bus | The primary's unix socket and backmux's own protocol on it. The workspaces, commands, and adapters on the machine are its clients. |
-| secondary workspace | A workspace that is not the primary. |
+| bus | The primary's unix socket and backmux's own protocol on it. The terminals, commands, and adapters on the machine are its clients. |
+| secondary terminal | A terminal that is not the primary. |
 | linked machines | Machines whose primaries are connected over the command that reaches each machine, such as `ssh user@host`. |
 | claim | A request to the primary for a zone, or for a process shown on another machine. The primary grants claims one at a time. |
 | generation | The number that a process's own machine gives each claim on the process. The highest number is the current claim. |
@@ -370,16 +370,16 @@ when they are built.
 
 ## 3. Today
 
-1. Each workspace runs its own compositor in its attach client
+1. Each terminal runs its own compositor in its attach client
    (`backmux_mux_run`, called from `src/console/attach.c`). Each has a map
    of its own.
-2. A workspace holds one attach connection for each pane on its map, also
-   in zones it does not show. When a connection closes, the workspace
+2. A terminal holds one attach connection for each pane on its map, also
+   in zones it does not show. When a connection closes, the terminal
    removes the pane (`src/console/mux.c`).
-3. Workspaces share only files. Each writes its pane list to
+3. Terminals share only files. Each writes its pane list to
    `chat/mux.<pid>`. A command leaves a request in `chat/mux.<pid>.ask`
    and reads the answer from `chat/mux.<pid>.result`
-   (`src/runtime/mux_cmd.c`). With several workspaces open, `backmux swap`
+   (`src/runtime/mux_cmd.c`). With several terminals open, `backmux swap`
    must run inside one of them.
 4. A process's broker serves one attach client at a time. A newer attach
    replaces the current client without stopping the program
@@ -393,10 +393,10 @@ when they are built.
    prefix key such as Ctrl-Space |, and returns to a plain attach when one
    pane remains (`src/console/attach.c`, `src/console/mux.c`).
 7. Ctrl-Space x exits: every pane detaches and its process keeps running.
-   A workspace starts with its own shell and loads no layout. A layout
+   A terminal starts with its own shell and loads no layout. A layout
    holds one zone and loads into the zone in view; each zone loads the
    layout last loaded or saved in it when `backmux shell` starts as the
-   machine's first workspace (`src/console/mux_layouts.c`).
+   machine's first terminal (`src/console/mux_layouts.c`).
 8. Opening chat in another terminal moves the chat window there, with its
    unsent draft ([Interactive controls](backmux.md)). The chat window writes both sides
    of the conversation to `chat/<name>.log` (`src/console/mux_chat.c`).
@@ -410,14 +410,14 @@ when they are built.
 
 1. The first backmux copy on a machine creates the bus socket and becomes
    the primary. Later copies connect to it.
-2. Any copy can be the primary: a workspace, an MCP or ACP adapter, or a
+2. Any copy can be the primary: a terminal, an MCP or ACP adapter, or a
    copy started in the background. A primary that runs interactively shows
-   a screen like any workspace.
+   a screen like any terminal.
 3. When the primary exits, the copy that has been running longest becomes
    the primary and takes over the socket.
 4. The bus is backmux's own protocol, not MCP. It carries requests and
    notices, never terminal bytes.
-5. **(filled in)** Only workspaces and adapters become the primary. A
+5. **(filled in)** Only terminals and adapters become the primary. A
    command such as `backmux ps` or `backmux swap` uses the bus when a
    primary runs, and otherwise works as it does today.
 6. **(filled in)** The primary holds a lock for as long as it runs. A
@@ -431,7 +431,7 @@ when they are built.
    socket, and the others connect to it. A copy that exits with the
    primary therefore delays the handover only by its wait.
 8. **(filled in)** Every client holds the whole state, because the primary
-   sends each change to every client: the map, which workspace shows each
+   sends each change to every client: the map, which terminal shows each
    zone, the state of each link (section 9), a sequence number for each
    change, and the last request applied for each client.
 9. **(filled in)** A new primary first sends its state with its sequence
@@ -449,88 +449,88 @@ when they are built.
     store's primary.
 12. **(filled in)** Where unix sockets cannot be used and backmux uses its
     FIFO transport (`BACKMUX_CONSOLE_TRANSPORT=fifo`), there is no bus.
-    Each workspace then works alone, as it does today.
+    Each terminal then works alone, as it does today.
 
-## 5. Workspaces and zones on one machine
+## 5. Terminals and zones on one machine
 
-1. All workspaces on a machine share one map.
-2. Every secondary workspace shows a zone of its own. One machine can show
-   up to nine workspaces.
-3. Any workspace can attach any running process.
-4. **(filled in)** A workspace shows one zone at a time, and connects only
+1. All terminals on a machine share one map.
+2. Every secondary terminal shows a zone of its own. One machine can show
+   up to nine terminals.
+3. Any terminal can attach any running process.
+4. **(filled in)** A terminal shows one zone at a time, and connects only
    to the panes of the zone it shows. A primary with no screen connects to
    no pane.
-5. A workspace claims the zone it moves to through the primary, which
-   grants it. A move into a zone that another workspace shows takes it:
-   the primary gives that workspace the zone the taker showed, else a zone
-   that no workspace shows, and the two swap (the person's design,
+5. A terminal claims the zone it moves to through the primary, which
+   grants it. A move into a zone that another terminal shows takes it:
+   the primary gives that terminal the zone the taker showed, else a zone
+   that no terminal shows, and the two swap (the person's design,
    2026-12-08). When no zone is left for it, the move is refused, with a
-   notice. When a workspace leaves a zone, it closes its connections to
+   notice. When a terminal leaves a zone, it closes its connections to
    the zone's panes and keeps the panes on the map. A zone's divider
    ratios (each adjusted view's) and the layout last loaded or saved there
-   are the same in every workspace
+   are the same in every terminal
    (`src/console/mux_share_zone.c`).
-6. **(filled in)** A pane moved between zones that two workspaces show
-   moves in order: the primary tells the workspace that shows the pane to
-   let it go, and the other workspace connects after that one has closed
+6. **(filled in)** A pane moved between zones that two terminals show
+   moves in order: the primary tells the terminal that shows the pane to
+   let it go, and the other terminal connects after that one has closed
    its connection. A connection that closes in any other way means the
    process has left: another terminal attached it, or it ended. The
-   workspace removes the pane, as it does today.
-7. **(filled in)** A zone that no workspace shows keeps its panes, with no
+   terminal removes the pane, as it does today.
+7. **(filled in)** A zone that no terminal shows keeps its panes, with no
    connections. The primary checks whether their processes still run, as
    the Record Manager does, and removes the pane of a process that has
    ended. A plain attach of a process on the map tells the primary, which
    removes the pane from the map.
-8. **(filled in)** A new workspace claims its zone before anything starts.
+8. **(filled in)** A new terminal claims its zone before anything starts.
    `backmux shell` claims an empty zone and starts its shell there. When no
-   zone is empty, it takes a zone that no workspace shows, as it is, and
+   zone is empty, it takes a zone that no terminal shows, as it is, and
    starts no shell. When every zone is shown, it is refused before
    anything starts.
 9. **(filled in)** A plain attach that opens a second pane becomes a
-   workspace. It needs an empty zone that no workspace shows, and it checks
+   terminal. It needs an empty zone that no terminal shows, and it checks
    for one before it detaches from its process. It returns to a plain
    attach when its own zone holds one pane and no floating window is open;
    that pane then leaves the map, and the zone is free.
-10. **(filled in)** Ctrl-Space x keeps its meaning for the workspace that
+10. **(filled in)** Ctrl-Space x keeps its meaning for the terminal that
     exits: its panes detach, their processes keep running, and the panes
-    stay on the map in a zone that no workspace shows. When the last
-    workspace with a screen exits, the map is cleared, and the processes
+    stay on the map in a zone that no terminal shows. When the last
+    terminal with a screen exits, the map is cleared, and the processes
     keep running.
 11. **(filled in)** Only a `backmux shell` that starts as the machine's
-    first workspace loads layouts: into each zone, the layout last loaded
-    or saved there. A workspace that starts later loads none. Why: on 2026-12-07 a second workspace opened the saved screen
+    first terminal loads layouts: into each zone, the layout last loaded
+    or saved there. A terminal that starts later loads none. Why: on 2026-12-07 a second terminal opened the saved screen
     and started 37 copies of processes that were running.
-12. **(filled in)** When the last pane in a workspace's zone leaves, the
-    workspace moves to a zone that holds panes and that no workspace shows,
-    as one workspace does today. When there is no such zone and the Record
-    Manager is not open, the workspace exits. This move never takes a zone
-    that another workspace shows: only a move the person makes does.
-13. A machine's map holds 96 panes, for all its workspaces (section 15,
+12. **(filled in)** When the last pane in a terminal's zone leaves, the
+    terminal moves to a zone that holds panes and that no terminal shows,
+    as one terminal does today. When there is no such zone and the Record
+    Manager is not open, the terminal exits. This move never takes a zone
+    that another terminal shows: only a move the person makes does.
+13. A machine's map holds 96 panes, for all its terminals (section 15,
     question 2).
 
-## 6. Arranging from any workspace
+## 6. Arranging from any terminal
 
-1. Any workspace can change the whole local layout. It can move a pane to
+1. Any terminal can change the whole local layout. It can move a pane to
    another zone, swap panes, attach a process into any zone, and load a
    named layout.
 2. **(filled in)** Each change goes to the primary as a request. The
    primary applies requests in the order they arrive and sends each result,
-   with its sequence number, to every client. Each workspace redraws its
+   with its sequence number, to every client. Each terminal redraws its
    own zone.
 3. **(filled in)** Each request carries an identifier and the sequence
    number it was based on. The primary refuses a move when the pane has
    moved since, or when another pane has taken the destination since.
 4. **(filled in)** The layout is shared: where every pane is, and each
-   window's H or V. The view stays with each workspace: the active pane,
-   zoom, scrolling, and the zone it shows. A change made from one workspace
-   never takes another workspace's keyboard or changes the zone it shows.
+   window's H or V. The view stays with each terminal: the active pane,
+   zoom, scrolling, and the zone it shows. A change made from one terminal
+   never takes another terminal's keyboard or changes the zone it shows.
 5. **(filled in)** `backmux swap` and the other commands that ask a
-   workspace ask the primary instead. A label with a zone, such as
+   terminal ask the primary instead. A label with a zone, such as
    `w2Cz3`, works from any terminal. A label without a zone, such as
-   `w2C`, means the zone of the workspace the command runs in. Outside a
-   workspace, it needs a zone unless only one workspace is open.
+   `w2C`, means the zone of the terminal the command runs in. Outside a
+   terminal, it needs a zone unless only one terminal is open.
 6. **(filled in)** Saving a layout saves where every pane on the map is,
-   and the view of the workspace that saves it.
+   and the view of the terminal that saves it.
 
 ## 7. One process, one terminal
 
@@ -552,7 +552,7 @@ when they are built.
 3. **(filled in)** `backmux remote link NAME` and the Remotes tab link a
    machine added with `backmux remote add`. `backmux remote unlink NAME`
    ends the link.
-4. Each machine's zones belong to its own workspaces: each terminal on a
+4. Each machine's zones belong to its own terminals: each terminal on a
    machine gets a zone of that machine's map. Linking brings no zones from
    the other machine. A machine never arranges another machine's layout; a
    machine's layout is changed on that machine. Why: the owner wanted to
@@ -601,7 +601,7 @@ when they are built.
    processes go to its primary, which grants them in order, gives each a
    generation, and announces the result to both machines. Both machines
    act only on that announcement.
-2. A workspace that shows another machine's process opens a console stream
+2. A terminal that shows another machine's process opens a console stream
    of its own: `backmux remote serve --console ID` runs on that machine
    through the machine's command, connects to the process's broker socket,
    and copies bytes both ways. The console protocol runs over it
@@ -611,7 +611,7 @@ when they are built.
    `serve --console` holds a bus connection to the owning primary. It
    connects again after a handover, and exits when the primary refuses it
    or the link ends.
-4. The attach opens without blocking the workspace. The pane says that it
+4. The attach opens without blocking the terminal. The pane says that it
    is connecting, and the place is taken only when the stream is up. An
    idle shell in that place is ended only then.
 5. The link belongs to the machine, not to the copy that is its primary.
@@ -687,12 +687,12 @@ when they are built.
 5. **(filled in)** The chat window writes the conversation log on the
    machine where it runs, as it does today. Chat shows the logs of all
    linked machines, merged in order of time.
-6. **(filled in)** Moving chat to another workspace carries the unsent
-   draft with it. As today, a draft is lost if the workspace fails.
+6. **(filled in)** Moving chat to another terminal carries the unsent
+   draft with it. As today, a draft is lost if the terminal fails.
 7. **(filled in)** `peek` and Assist reach a process on another machine as
    `name@machine`.
 8. Linked machines are one person (section 15, question 3): one chat name,
-   and one chat window, which moves to the workspace that opens it, on any
+   and one chat window, which moves to the terminal that opens it, on any
    of them, with its unsent text. **(filled in)** The machine that links
    takes the other machine's chat name when the link first starts; after
    that, a rename on either machine is followed on the other, so a machine
@@ -726,7 +726,7 @@ when they are built.
 **(filled in)**
 
 1. The local bus: the primary and its succession, one map, a zone per
-   workspace, claims, and arranging from any workspace.
+   terminal, claims, and arranging from any terminal.
 2. `backmux mcp`.
 3. Linking machines: the link between primaries, claims and console
    streams, recordings across machines (with libth's read callbacks),
@@ -742,13 +742,13 @@ Decided by the owner:
    (section 8, rule 4), so machines link two at a time, as many as are
    added. Nothing limits a group.
 2. **The pane limit.** 96 panes on each machine's map, for all its
-   workspaces; a process from another machine counts on the map where it
+   terminals; a process from another machine counts on the map where it
    is shown. At 96 panes, a new pane is refused with "all 96 panes are
    open: detach one (Ctrl-Space ]) to open another" (`MUX_PANES_FULL`).
 3. **One person on two machines** (decided 2026-12-07). The default chat
    name comes from the user ID, which differs between machines (for
    example 1000 on Linux and 501 on macOS). Linked machines are one
-   person, with one chat window that moves to the workspace that opens
+   person, with one chat window that moves to the terminal that opens
    it, and the machine that joins takes the group's chat name (section 12,
    rule 8). The recipient picker lists the agents of linked machines; with
    one person, there is no other person on them to list.

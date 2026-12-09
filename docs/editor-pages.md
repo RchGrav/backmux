@@ -82,7 +82,7 @@ process on a remote machine shows Shell as a field that cannot change.
 
 A layout of another machine (`name@machine`) opens with every field shown
 and none changed. `backmux layout rename` moves the file and its autoload
-mark; a workspace that shows the layout keeps its panes.
+mark; a terminal that shows the layout keeps its panes.
 
 ### Remote machine (Remotes: `e`, and `n` for a new one)
 
@@ -93,7 +93,7 @@ mark; a workspace that shows the layout keeps its panes.
 | Color | a choice of eight | `remote color NAME COLOR` |
 
 Saving a new machine, or a changed command, runs `remote check` apart from
-the workspace after the save. The page closes; the Remotes tab's details
+the terminal after the save. The page closes; the Remotes tab's details
 line shows the check's answer. The machine is saved either way, so a
 machine that is off can be added. A machine that links this one, with no
 entry here, shows its Command as the words `Links this machine`, which no

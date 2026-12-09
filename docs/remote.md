@@ -5,7 +5,7 @@
 `backmux remote add NAME -- COMMAND` saves a remote machine, and
 `--host NAME` starts a terminal process on it. The process record, the
 output log, and the recording stay on this machine, so `ps`, `peek`, `send`,
-`wait`, `end`, and the workspace treat the process as any other terminal.
+`wait`, `end`, and the panes treat the process as any other terminal process.
 This page describes how that works and where to verify it.
 
 ## How a machine runs the process
@@ -301,7 +301,7 @@ opened on one machine moves from the other, with its unsent text.
 or one that links this one; the old name still reaches it. Linking
 needs backmux on both machines. The design, what is
 built, and where it differs are in
-[Linked workspaces](linked-workspaces.md), sections 8 to 12 and
+[Linked terminals](linked-workspaces.md), sections 8 to 12 and
 "Built so far". That link is not the shim's link described above.
 
 ## Agents for an editor
@@ -314,7 +314,7 @@ the session's messages between them. See `backmux help acp`.
 
 - A machine with backmux installed runs the process under the shim. A peer
   that owns the process on that machine is not built; the design is in
-  [Linked workspaces](linked-workspaces.md).
+  [Linked terminals](linked-workspaces.md).
 - A machine that is gone for good leaves the record showing the process as
   running until another `end` or `kill` after the pending-signal report,
   which leaves it Lost.

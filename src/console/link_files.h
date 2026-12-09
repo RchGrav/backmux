@@ -1,6 +1,6 @@
 /* console/link_files.h - the recording of a linked machine's process, read
  * from that machine (docs/linked-workspaces.md, section 10). backmux remote
- * _files MACHINE ID (runtime/linked_files.c) runs apart from the workspace,
+ * _files MACHINE ID (runtime/linked_files.c) runs apart from the terminal,
  * and this side asks it for a file's size and for ranges of its bytes: only
  * what the player shows. A copy of the bytes that never change
  * (link_files_stable) is stored in <store>/links/cache/MACHINE/ID.KIND, so a

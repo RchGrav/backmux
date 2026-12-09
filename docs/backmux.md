@@ -31,9 +31,9 @@ sending either byte to the program.
 | --- | --- | --- |
 | Detach pane | Ctrl-Space ] | Detach the active pane and leave its process running. Detaching the last pane returns to the invoking terminal. |
 | End process | Ctrl-Space k | End the active pane's process (`backmux end`) and close its pane; the process record stays. A shell waiting at its prompt ends at once. Any other program asks "End NAME? y/n" in the name box first. The × at the right end of a pane's name bar does the same for that pane. |
-| Exit the workspace | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running; Backmux lists the ones it detached. |
+| Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running; Backmux lists the ones it detached. |
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
-| New terminal | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window, else in the next zone no other workspace shows (see Placement). |
+| New pane | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window, else in the next zone no other terminal shows (see Placement). |
 | Attach a pane | Ctrl-Space [ | Open the Record Manager's Running tab at the first running terminal; Enter attaches the selected one in the active pane's place (see Placement). Ctrl-Space ] detaches a pane. |
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
@@ -57,7 +57,7 @@ sending either byte to the program.
 | Pane lock | Ctrl-Space \\ | With lock on, pass Alt-arrows, Ctrl-Alt-arrows, and Shift-PgUp to the pane's program. Prefix commands remain available. |
 
 When space allows, `REC` on the bar shows the disk space allocated to
-terminal recordings in the workspace's process store.
+terminal recordings in the process store.
 
 `--detach-keys` changes the detach sequence. A two-key sequence also supplies
 the compositor's prefix and detach key. Other compositor command keys retain
@@ -66,7 +66,7 @@ their listed meanings.
 ## Playback and scrollback
 
 Open the **Record Manager** with Ctrl-Space r, Records or a counter on the
-bar, or `backmux manager`. In the workspace, Records on the bar closes it
+bar, or `backmux manager`. In the terminal, Records on the bar closes it
 again. A press outside it also closes it, except while an editor page is
 open or a layout name is being typed. It shows a grid with a row for each process record, and
 for each log or recording with no process record, on five tabs:
@@ -199,7 +199,7 @@ switches phase every half-second of recording time. Its blink follows the
 playback speed and freezes when playback pauses.
 
 Press Ctrl-Space followed by PgUp to scroll back one page. Shift-PgUp also
-works when pane lock is off. In the workspace, Shift-wheel scrolls back
+works when pane lock is off. In the terminal, Shift-wheel scrolls back
 even if the program has enabled mouse reporting. Scrollback reflows logical
 lines at the current pane width. Drag the right edge while the scroll thumb
 is visible to move through the history. Drag across text to copy it on
@@ -271,7 +271,7 @@ attached; Up/Down and Enter select one, and Esc cancels.
 
 ## Placement: the map, homes and the base
 
-**The base layout is where panes really are.** Every attach, new terminal,
+**The base layout is where panes really are.** Every attach, new pane,
 swap and move changes it, and nothing else does.
 
 **The map.** Panes live on one map, specified in
@@ -322,16 +322,16 @@ column at a time (see the [map spec](map-spec.md), section 5). A window's
 to the quads it has in view. While no
 pane is on screen, typed keys reach no program.
 
-**Where a new pane goes.** Ctrl-Space Enter puts a new terminal in the
+**Where a new pane goes.** Ctrl-Space Enter puts a new pane in the
 selected window: the active pane's, else the one at the view's top left.
 It takes the window's first free quad in the order A, D, B, C, and with
 the window full, the next window's, by number, round to window 1. With
-the zone full, it goes to the next zone by number that no other workspace
+the zone full, it goes to the next zone by number that no other terminal
 shows, and the view goes with it. Why A,
 then D: the second pane goes on the diagonal, so the window's `[|]` or
 `[-]` decides at once whether the two stand side by side or one above the
 other; B before C keeps A the window's full height under `[|]`. The map holds at
-most 96 panes, for all the workspaces that share it; past that, a new pane
+most 96 panes, for all the terminals that share it; past that, a new pane
 is refused with "all 96 panes are open: detach one (Ctrl-Space ]) to open
 another".
 
@@ -342,10 +342,10 @@ the shell has no command, its terminal's foreground process group is its
 own, and it has no child processes. A pane already on the screen trades
 places with the active pane. Any other pane there is detached and keeps
 running. With several tagged rows, the first takes the place and the rest
-go where a new terminal goes. With no pane on screen, for example an
+go where a new pane goes. With no pane on screen, for example an
 empty window shown from the windows panel, the pane goes into the window
 on screen instead, and the active pane stays where it is. Why: a new
-terminal and then an attach puts the process where the new terminal was,
+terminal and then an attach puts the process where the new pane was,
 and running work is never lost.
 
 **Moving a pane.** Ctrl-Alt-arrows (or the arrows after Ctrl-Space m)
@@ -365,7 +365,7 @@ below).
 (left) and the terminal panel (right); a second click closes a panel. Both are
 floating windows with a title bar, as chat is, and both can be open at
 once beside chat. Drag a title bar to move a panel, and click its × to
-close it. A moved panel opens where it was put until the workspace ends.
+close it. A moved panel opens where it was put until the terminal ends.
 Clicks inside a panel leave it open, so you can click through windows and
 zones and watch the screen follow. A press on a panel draws it on top and
 gives it the keyboard: 1–9 and Esc are then the panel's, and any other key
@@ -483,7 +483,7 @@ layout it holds. Saving a view makes its pane positions the base layout.
 A load replaces the zone in view and changes no other zone. It finds each
 pane's process by its ID, else by its name, and never starts a second
 copy of a process, except for a record with `multi=on`. A running process
-is taken from where it is shown, also from the zone of another workspace.
+is taken from where it is shown, also from the zone of another terminal.
 A saved process that ended starts again with its retained terminal state.
 An unsaved process that ended starts again under its ID; a shell starts
 with nothing typed into it. When purge has removed its record, the record
@@ -494,10 +494,10 @@ with no process becomes a new shell with that name. Panes in the zone that
 are not in the layout detach and keep running.
 
 Each zone remembers the layout last loaded or saved in it. When `backmux
-shell` starts as the machine's first workspace, it loads each zone's
+shell` starts as the machine's first terminal, it loads each zone's
 layout into that zone, and that shell joins the layout of its zone. A
-workspace that starts later loads no layout. Why: a second workspace that
-loaded a layout would take the first workspace's processes or start
+terminal that starts later loads no layout. Why: a second terminal that
+loaded a layout would take the first terminal's processes or start
 copies of them. Why the zone and not a setting: the person loads a layout
 by going to a zone and loading it there, so the zone says where it goes
 (2026-12-08).
@@ -520,7 +520,7 @@ the compositor's requests resolve the same way. An exact name or id wins; anythi
 two things is refused, naming both. Ids start with a letter, so a word
 starting with a digit is never an id. A window's number alone names a pane
 only while it is alone in its window; for a split window the error names
-the labels to use. Outside every workspace, with several running, a label
+the labels to use. Outside every terminal, with several running, a label
 must name its zone (`w2Cz3`); see `backmux help swap`.
 
 **backmux NAME.** A lone word is, in this order, a command, a process by
@@ -530,14 +530,14 @@ shell), a saved layout (loaded into the zone in view), then the unique
 start of a command, process, linked process or machine name
 (`backmux help targets`). A program wins over a machine of its name, since
 a machine can be renamed and a program cannot. Typed in a pane that a
-workspace shows, `backmux NAME`, or a program with its arguments, opens in
+terminal shows, `backmux NAME`, or a program with its arguments, opens in
 a new pane, in that pane's current folder, and becomes the active pane;
 the pane it was typed in stays. When it ends, the focus goes back to that
 pane. Why: typing `backmux` before a command asks for a pane of its own; to
 run it in the same pane, run it without `backmux`. A process already shown
 becomes the active pane where it is. In a pane of a linked machine's
 process, `backmux NAME` starts on that machine and opens in a new pane of
-the workspace that shows the pane, over the link; a layout of that machine
+the terminal that shows the pane, over the link; a layout of that machine
 loads there as `NAME@MACHINE` loads.
 
 **backmux connect ADDRESS.** `backmux connect [USER@]ADDRESS [-u USER] [-k]
@@ -556,22 +556,22 @@ accepts a new host key without asking. Why a command of its own:
 `backmux NAME` never tries a word as an address, so a mistyped name is not
 sent to ssh.
 
-**Several workspaces.** A workspace is a terminal that shows panes:
+**Several terminals.** A terminal that shows panes is
 `backmux shell`, or an attach after a Ctrl-Space key, until it is a plain
-attach again. The workspaces on a machine share one map. A workspace that
+attach again. The terminals on a machine share one map. A terminal that
 starts while another runs moves its panes to an empty zone and shows that
-zone. Two workspaces never show the same zone: a move into a zone that
-another workspace shows takes it, and that workspace moves to the zone this
+zone. Two terminals never show the same zone: a move into a zone that
+another terminal shows takes it, and that terminal moves to the zone this
 one left, with a notice. A zone's panes, sizes and layout are the same in
-every workspace. Processes in a zone that
-no workspace shows keep running. When a workspace exits, another workspace
+every terminal. Processes in a zone that
+no terminal shows keep running. When a terminal exits, another terminal
 can show its zone and connects to the panes there. If every zone is in use,
-a new workspace keeps a map of its own.
+a new terminal keeps a map of its own.
 
-The workspace that has run longest is the primary. Its map is the machine's
-map. `backmux swap` and `backmux layout`, run outside every workspace while
+The terminal that has run longest is the primary. Its map is the machine's
+map. `backmux swap` and `backmux layout`, run outside every terminal while
 several run, act on the primary. A `backmux shell` that starts while another
-workspace runs joins the shared map and loads no layout. The design, and
+terminal runs joins the shared map and loads no layout. The design, and
 what is not built yet, is in
 [linked-workspaces.md](linked-workspaces.md).
 
@@ -641,7 +641,7 @@ the keys do. From the left:
 | `[N]` blue | Running processes without a terminal (`-i`, servers) | The Record Manager's Running tab, at the first of them |
 | `[N]` red | Ended processes | The Record Manager's Ended tab, at the first ended process |
 | Size box | The view's size, such as ` 2x2 `, at the far left; green while the active pane is zoomed | Open or close the zoom bar |
-| Your chat name | Chat: highlighted while open, red with a count while messages wait | Open or put away chat. Right-click: type a new chat name (a text field); Enter renames you at once, and messages to the old name still arrive until the workspace ends. |
+| Your chat name | Chat: highlighted while open, red with a count while messages wait | Open or put away chat. Right-click: type a new chat name (a text field); Enter renames you at once, and messages to the old name still arrive until the terminal ends. |
 | Info | Highlighted while name bars are on | Name bars on or off |
 | Maps | Two maps of 3 by 3 dots next to Info: the windows in view of that zone, then the zones in view | |
 | Active pane | Shown when Info is off: the active pane's address and name | |
@@ -689,4 +689,4 @@ returns to the ordinary attach path - except in `backmux shell`, which keeps
 its bar. Adding a pane from an inline
 terminal display switches to the alternate screen; leaving restores the
 invoking terminal's screen. Pane arrangements are held in the attach client;
-there is no command to save and restore a complete multiwindow workspace.
+there is no command to save and restore a complete multiwindow terminal.

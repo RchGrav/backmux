@@ -158,7 +158,7 @@ bool linked_queue_waiting(const struct backmux_store *store, const char *machine
  * Its exit status, or -1 when the link is down and nothing ran. */
 int linked_words_back(const struct backmux_store *store, const char *machine, char **words, int n, const char *sender,
                       bool quiet);
-/* backmux remote _run NAME TOKEN: runs the command that the workspace or
+/* backmux remote _run NAME TOKEN: runs the command that the terminal or
  * command on NAME waiting with TOKEN sends. */
 int linked_run_back(const char *home, const char *name, const char *token);
 /* A stream from machine NAME, which links this one: asks its link, through
@@ -186,10 +186,10 @@ void linked_files_forget(const struct backmux_store *store, const char *name);
 #define LINKED_NAME_KEY "linked-name."
 #define LINKED_RENAMED "renamed\n"
 int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
-/* backmux NAME typed in a pane a linked machine's workspace holds
- * (linked_open.c). held_by: whether a workspace on another machine holds
+/* backmux NAME typed in a pane a linked machine's terminal holds
+ * (linked_open.c). held_by: whether a terminal on another machine holds
  * process id now, and its name for that machine in by. open_there: asks
- * that workspace to open what (a process ID, or @LAYOUT) as a new pane
+ * that terminal to open what (a process ID, or @LAYOUT) as a new pane
  * beside from, name its name; the exit status. open_pane: backmux remote
  * _open MACHINE WHAT FROM NAME, there. */
 bool linked_held_by(const struct backmux_store *store, const char *id, char *by, size_t n);
@@ -209,17 +209,17 @@ void remote_link_stop(const struct backmux_store *store, const char *name);
  * process's console on standard input and output (linked_hold). ARGS
  * start at ID. */
 int linked_serve_console(const struct backmux_store *store, int argc, char **argv);
-/* backmux remote _console NAME ID GEN, for a workspace's pane: the stream
+/* backmux remote _console NAME ID GEN, for a terminal's pane: the stream
  * to process ID on machine NAME, for generation GEN, kept through a drop
  * for the grace period (linked_relay.c). */
 int linked_console_exec(const struct backmux_store *store, const char *home, const char *name, const char *id,
                         const char *gen);
 /* backmux remote _reverse NAME TOKEN ID GEN [--resume]: process ID's
- * console here, held for the workspace on NAME that waits with TOKEN
+ * console here, held for the terminal on NAME that waits with TOKEN
  * (serve --accept there). ARGS start at NAME. */
 int linked_reverse(const struct backmux_store *store, const char *home, int argc, char **argv);
 /* backmux remote serve --accept TOKEN: standard input and output to the
- * workspace here that waits with TOKEN. */
+ * terminal here that waits with TOKEN. */
 int linked_serve_accept(const struct backmux_store *store, const char *token);
 
 /* The process's own machine's side of a stream (linked_held.c). */

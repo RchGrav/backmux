@@ -1,5 +1,5 @@
 # tests/test_screen.sh - the compositor's screen: the grid of windows and the
-# view over it, new terminals and splits, backmux shell's own screen, chat
+# view over it, new panes and splits, backmux shell's own screen, chat
 # for agents, and the bar's counters. Sourced by test_backmux.sh,
 # which registers these with run_test; its helpers (start_term, pick_pane,
 # mux_slots, wait_gone, screen_pos, put_chat_away) are used here. Why a file
@@ -60,11 +60,11 @@ test_grid_new_terminals() {
   read -r c r < <(screen_pos term ' ? ') || { echo "no ? on the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'click closes' || { echo "? on the bar did not close help" >&2; return 1; }
-  # Enter: a new terminal (your shell); g4's window is full, so window 2's
+  # Enter: a new pane (your shell); g4's window is full, so window 2's
   # first free quad in the order A, D, B, C: 2D, with the view on window 2
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
   for i in $(seq 1 50); do mux_slots | grep -q ' 12D:' && break; sleep 0.1; done
-  mux_slots | grep -q ' 12D:' || { echo "no new terminal at 12D: $(mux_slots)" >&2; return 1; }
+  mux_slots | grep -q ' 12D:' || { echo "no new pane at 12D: $(mux_slots)" >&2; return 1; }
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "2 0" ] || { echo "the view is not on window 2: $(mux_viewport)" >&2; return 1; }
   names=$(mux_slots | tr ' ' '\n' | sed -n 's/^12D://p')
@@ -353,20 +353,20 @@ test_map_moves_and_zones() {
   "$BACKMUX_TEST_BIN" end m1 m2 m3 term >/dev/null 2>&1 || true
 }
 
-# Bare backmux on a terminal opens the workspace, as backmux shell does:
-# typing a mux's name puts you in it. Inside the workspace, and wherever
+# Bare backmux on a terminal shows panes there, as backmux shell does:
+# typing a mux's name puts you in it. Inside the terminal, and wherever
 # there is no terminal, it prints help, so nothing nests and a script or an
 # agent still gets help.
 test_bare_backmux_opens_the_workspace() {
   local out names
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name bterm -- env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_PARENT SHELL=/bin/sh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait bterm --match 'chat ->' --timeout 5000 >/dev/null || { echo "bare backmux did not open the workspace" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait bterm --match 'chat ->' --timeout 5000 >/dev/null || { echo "bare backmux did not open the terminal" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
   out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
   put_chat_away bterm || return 1
-  # inside it: help, not a workspace in a workspace
+  # inside it: help, not panes inside a pane
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait bterm --match 'HELP AND REFERENCE' --timeout 5000 >/dev/null || { echo "inside the workspace, bare backmux did not print help" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait bterm --match 'HELP AND REFERENCE' --timeout 5000 >/dev/null || { echo "inside the terminal, bare backmux did not print help" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
   # no terminal: help
   out=$(env -u BACKMUX_ID -u BACKMUX_NAME BACKMUX_TEST_HELP_READER=person "$BACKMUX_TEST_BIN" </dev/null) || return 1
   [[ $out == *"LAUNCH PROGRAMS"* ]] || { echo "with no terminal, bare backmux did not print help" >&2; return 1; }
@@ -375,7 +375,7 @@ test_bare_backmux_opens_the_workspace() {
   "$BACKMUX_TEST_BIN" end $names >/dev/null 2>&1 || true
 }
 
-# A running workspace can start a terminal after its executable is replaced.
+# A running terminal can start a new pane after its executable is replaced.
 # The notice fits the executable path when the terminal is wide enough.
 test_new_terminal_after_reinstall() {
   local i names bin
@@ -396,7 +396,7 @@ test_new_terminal_after_reinstall() {
   install -m 755 "$BACKMUX_TEST_REAL_BIN" "$bin" || return 1
   "$BACKMUX_TEST_BIN" send rterm -k C-Space -k Enter || return 1
   for i in $(seq 1 50); do out_has ' 11D:' mux_slots && break; sleep 0.1; done
-  out_has '^11A:rs1 11D:[a-z0-9_-]' mux_slots || { echo "no new terminal once the binary was replaced: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
+  out_has '^11A:rs1 11D:[a-z0-9_-]' mux_slots || { echo "no new pane once the binary was replaced: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
   names=$(mux_slots | tr ' ' '\n' | sed -n 's/^11D://p')
   "$BACKMUX_TEST_BIN" end "$names" rs1 rterm >/dev/null 2>&1 || true
 }
@@ -491,7 +491,7 @@ test_name_bar_shows_the_foreground_program() {
   "$BACKMUX_TEST_BIN" detach --name fgsh -- bash --norc >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait fgsh --match '$' --timeout 5000 >/dev/null || return 1
   start_term fgterm fgsh 100 24 || return 1
-  # a second pane opens the workspace, which draws name bars
+  # a second pane opens the terminal, which draws name bars
   "$BACKMUX_TEST_BIN" send fgterm -k C-Space -k Enter && fgsh_bar_shows bash || return 1
   "$BACKMUX_TEST_BIN" send fgsh 'sleep 30' --enter && fgsh_bar_shows sleep || return 1
   "$BACKMUX_TEST_BIN" send fgsh -k C-c && fgsh_bar_shows bash || return 1

@@ -11,7 +11,7 @@
 /* runtime/linked_held.c - the process's own machine's side of a console
  * stream to another machine (docs/linked-workspaces.md, section 9).
  *
- * A workspace on machine BY holds the process for a generation GEN that it
+ * A terminal on machine BY holds the process for a generation GEN that it
  * chose. <store>/links/ID.held says so: "BY ADDR PID GEN", and "waiting"
  * after them while the stream is down. Only the process that wrote the
  * file removes it. A newer attach of any kind takes the console from the
@@ -167,7 +167,7 @@ int linked_hold(const struct backmux_store *store, const char *id, const char *b
         (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
         return 3;
     }
-    /* Marked before the broker lets go of the last client: a workspace
+    /* Marked before the broker lets go of the last client: a terminal
      * here that loses the console sees who took it and keeps its place. */
     write_held(store, id, by, addr, gen, false);
     int w = -1, fd = open_console(store, id, &w);

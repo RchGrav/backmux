@@ -268,7 +268,7 @@ static int prepare_child(void *ctx) {
     return 0;
 }
 
-/* The process on a new terminal. "$SHELL" alone is the person's login
+/* The process on a new pane. "$SHELL" alone is the person's login
  * shell there, as ssh starts it. */
 static int spawn(struct holder *h, const struct shim_start *s) {
     char login[BACKMUX_PATH_MAX + 2];

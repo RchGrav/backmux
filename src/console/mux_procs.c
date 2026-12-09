@@ -195,7 +195,7 @@ bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, 
 }
 
 /* A process as a pane, made the active pane: at the free place at, or
- * with at -1 where a new terminal goes. */
+ * with at -1 where a new pane goes. */
 static bool open_pane_id(struct mux *m, const char *id, const char *fallback_name, int at) {
     struct pane *np = mux_open_id(m, id, fallback_name);
     if (!np) return false;
@@ -221,7 +221,7 @@ static bool take_id(struct mux *m, const char *id, const char *fallback_name) {
     return true;
 }
 
-/* Attach or launch in the workspace: the process's pane takes the active
+/* Attach or launch in the terminal: the process's pane takes the active
  * pane's place, or with no pane on screen goes into the window on screen
  * (mux_take.c). A terminal is attached as a pane. A process
  * without a terminal is opened in a pane of its own: a terminal process
@@ -288,9 +288,9 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n) {
     if (backmux_proc_cwd(at, cwd, n) != 0 && backmux_proc_cwd(m->active->pid, cwd, n) != 0) cwd[0] = '\0';
 }
 
-/* A new terminal (prefix Enter): the person's shell, started
+/* A new pane (prefix Enter): the person's shell, started
  * in the background in the active pane's working directory, then attached
- * at the free place at, or with at -1 where a new terminal goes in the zone
+ * at the free place at, or with at -1 where a new pane goes in the zone
  * in view (mux_new_place). Why the active pane's directory: the pane you
  * are in is almost always where the next one is wanted (Zellij does the
  * same; tmux uses the session's). */

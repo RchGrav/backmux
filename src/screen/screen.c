@@ -8,7 +8,7 @@
 
 /* The emulator's reply that it does not know synchronized output, and the
  * reply sent in its place: known, and off. Why: the terminal a person sees
- * honors it (their own, or the workspace's compositor), and a program told
+ * honors it (their own, or the terminal's compositor), and a program told
  * otherwise sends frames that are drawn part by part. */
 static const char sync_unknown[] = "\033[?2026;0$y", sync_known[] = "\033[?2026;2$y";
 

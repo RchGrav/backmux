@@ -13,10 +13,10 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 1. The Record Manager is the one place to see every record, launch from a
    record, edit a record, and choose what housekeeping keeps.
-2. It opens as it does now: Ctrl-Space r in the workspace, or
+2. It opens as it does now: Ctrl-Space r in the terminal, or
    `backmux manager` in a terminal.
 3. While it is open it has the whole keyboard. No key it uses is taken from
-   the workspace.
+   the terminal.
 
 ## 2. The grid
 
@@ -66,7 +66,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    The selected row's full launch command stays on the line under the grid.
    Command is display only: Left and Right do not stop on it.
    **(filled in)**
-3. **State** is one of: `Pane w1A` (shown in this workspace, by its label;
+3. **State** is one of: `Pane w1A` (shown in this terminal, by its label;
    `Pane w1Az3` for a pane in zone 3), `Running`,
    `Ended`, `Lost`, `No record` (only a log or recording is left), or
    `Layout`.
@@ -163,7 +163,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    - `Layout`: loads the layout.
 2. Enter with rows tagged opens or launches every tagged row, as rule 1
    does for one. **(filled in)** Only the first pane takes the active
-   pane's place; the rest go where a new terminal goes, so none detaches
+   pane's place; the rest go where a new pane goes, so none detaches
    another.
 3. **Working folder.** A launch starts in the active pane's current folder,
    read at the moment of launch from the pane process's `/proc/<pid>/cwd`.
@@ -207,7 +207,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 1. `p` plays the latest run. `[` and `]` choose another run. **(filled in)**
 2. `x` exports, as the current export flow does.
-3. `n` saves the current workspace as a named layout, as now, and opens
+3. `n` saves the current terminal as a named layout, as now, and opens
    the Layouts tab.
 
 ## 9. Screen rules
@@ -226,7 +226,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 ## 10. Not in this spec
 
-- Ctrl-Space x returning to the same workspace on the next `backmux`.
+- Ctrl-Space x returning to the same terminal on the next `backmux`.
 - `purge all` run inside a pane ending its own shell before it finishes.
 - Command-line verbs to match the boxes (today `backmux manager
   protect|unprotect <target> session|log|recording`). **(open)**

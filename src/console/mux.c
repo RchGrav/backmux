@@ -44,7 +44,7 @@ static void drop_ended(struct mux *m) {
             /* A missing endpoint confirms console closure, not process exit.
              * An existing endpoint may belong to a replacement attach. A
              * linked machine's process says only that its connection ended:
-             * it ended, or a workspace there or on another machine took it. */
+             * it ended, or a terminal there or on another machine took it. */
             else if (!detached && p->machine[0]) mux_notice(m, "%s: the connection to %s ended", p->name, p->machine);
             else if (!detached && !backmux_path_exists(p->sock)) mux_notice(m, "%s: console closed", p->name);
             if (!detached && !p->machine[0]) mux_links_note_place(m, p->id, i, p->name); /* another machine took it */
@@ -61,7 +61,7 @@ static void drop_ended(struct mux *m) {
 }
 
 /* The one pane left is a linked machine's process: plain attach cannot
- * reach it, so the workspace stays. */
+ * reach it, so the terminal stays. */
 static bool last_is_linked(const struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i] && m->base[i]->rfd >= 0) return m->base[i]->machine[0] != '\0';
@@ -141,7 +141,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     const char *why = NULL;
     struct backmux_term_signals sig;
     backmux_term_signals_install(&sig, true);
-    mux_share_open(m); /* joins the machine's map first: the first pane opens in this workspace's zone */
+    mux_share_open(m); /* joins the machine's map first: the first pane opens in this terminal's zone */
     struct pane *first = mux_pane_open(ff.id[0] ? ff.id : "", ff.name[0] ? ff.name : "process", first_sock, m->trows, m->tcols, &why);
     if (!first) {
         mux_share_close(m);
@@ -171,11 +171,11 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     }
     if (cmd == BACKMUX_MUX_CMD_SCROLLBACK) mux_scroll_enter(m, -1); /* handed over by Shift-PgUp or the prefix then PgUp */
     else if (mux_command(m, cmd) == 1) goto detach;
-    /* A workspace starts with its own shell. Only the machine's first
-     * workspace loads into each zone the layout last loaded or saved there;
+    /* A terminal starts with its own shell. Only the machine's first
+     * terminal loads into each zone the layout last loaded or saved there;
      * its shell joins the one in its zone. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
-    mux_links_start(m); /* the links to linked machines run while any workspace does (one each) */
+    mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
     /* backmux shell starts with chat up but the keyboard on the shell: it is
      * the person's shell they came to type in */
     if (m->resident && m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
@@ -335,7 +335,7 @@ detach:
      * is said once the terminal is the person's again. */
     backmux_console_note_detached(NULL);
     for (int i = 0; i < MUX_SLOTS; i++)
-        if (m->base[i] && m->base[i]->rfd >= 0) { /* a pane of another workspace's zone was not shown here */
+        if (m->base[i] && m->base[i]->rfd >= 0) { /* a pane of another terminal's zone was not shown here */
             (void)mux_pane_frame(m->base[i], CONSOLE_FRAME_DETACH, NULL, 0);
             backmux_console_note_detached(m->base[i]->name);
         }

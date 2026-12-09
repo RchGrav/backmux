@@ -1,4 +1,4 @@
-# tests/test_fields.sh - text fields in the workspace: the keys every field
+# tests/test_fields.sh - text fields in the terminal: the keys every field
 # takes (src/console/mux_field.c), in a pane's name, the Record Manager's
 # edit form and filter, and a new layout's name. Sourced by test_backmux.sh,
 # which registers these with run_test; its helpers (start_term, pick_pane,

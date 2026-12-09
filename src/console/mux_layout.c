@@ -214,7 +214,7 @@ void mux_align_window(struct mux *m, int w) {
 
 /* Zone z (0-8): the view goes to its lowest-numbered window with a pane,
  * and that window's first pane becomes the active one. An empty zone gets a
- * new terminal in window 1. Why: the screen always shows a pane, and a
+ * new pane in window 1. Why: the screen always shows a pane, and a
  * person who picks an empty zone means to work there. */
 void mux_go_zone(struct mux *m, int zone) {
     if (zone < 0 || zone >= MUX_ZONES) return;
@@ -226,7 +226,7 @@ void mux_go_zone(struct mux *m, int zone) {
         return;
     }
     int vx = m->vx, vy = m->vy, s = mux_rank_slot(zone * 36);
-    m->vx = s % MUX_MAP, m->vy = s / MUX_MAP; /* where the new terminal goes */
+    m->vx = s % MUX_MAP, m->vy = s / MUX_MAP; /* where the new pane goes */
     mux_new_terminal(m, -1);
     for (int r = zone * 36; r < zone * 36 + 36; r++)
         if (m->base[mux_rank_slot(r)]) return;
@@ -242,7 +242,7 @@ void mux_settle(struct mux *m) {
     if (!m->active)
         for (int c = 0; c < mux_view_w(m) * mux_view_h(m) && !m->active; c++) m->active = m->cell[c];
     /* nothing in view: the first pane anywhere, and the view goes to it -
-     * never into a zone that another workspace shows (mux_share.h) */
+     * never into a zone that another terminal shows (mux_share.h) */
     for (int r = 0; r < MUX_SLOTS && !m->active; r++)
         if (!mux_share_zone_taken(m, r / 36)) m->active = m->base[mux_rank_slot(r)];
     bool app_here = m->app && mux_base_slot(m, m->app) >= 0;
@@ -284,9 +284,9 @@ int mux_add_pane_at(struct mux *m, struct pane *p, int slot) {
     return 0;
 }
 
-/* A new pane where a new terminal goes (mux_new_place), made the active
+/* A new pane where a new pane goes (mux_new_place), made the active
  * pane, with the view on its window. With the zone in view full, the next
- * zone by number that no other workspace holds and that has a free quad:
+ * zone by number that no other terminal holds and that has a free quad:
  * the view goes there. Why: opening is better than refusing, and the
  * person asked for a terminal, so they go to it (the person's design,
  * 2026-12-09). */

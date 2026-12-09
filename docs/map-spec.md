@@ -32,7 +32,7 @@ not confirmed: check them first.
    in practice, and positions that cross zones were hard to follow. The
    keys still cross from zone to zone (sections 6 and 9). Why: someone who
    uses only the keyboard must be able to reach and arrange every zone.
-5. A `backmux` or `backmux shell` workspace starts in zone 1, window 1.
+5. A `backmux` or `backmux shell` terminal starts in zone 1, window 1.
 
 ## 2. Labels
 
@@ -113,9 +113,9 @@ can show parts of up to four windows, and each keeps its own shape.
    It moves one quad at a time, which is half a window. A terminal too
    small for the size chosen shows the largest view whose quads are each
    at least 20 columns by 6 rows, and the size chosen comes back when the
-   terminal grows. Each workspace has its own size; a layout saves it, and
+   terminal grows. Each terminal has its own size; a layout saves it, and
    loading the layout chooses it again. Why: a large terminal has room for
-   more panes at once, and each workspace shows its own zone.
+   more panes at once, and each terminal shows its own zone.
 2. The view stays inside one zone: vx is at most 6 − W quads past the
    zone's first column, and vy at most 6 − H past its first row.
 3. **Dividers.** Divider positions belong to the view (its top-left quad,
@@ -204,17 +204,17 @@ can show parts of up to four windows, and each keeps its own shape.
    "window N is empty".
 4. **Ctrl-Space T.** The terminal panel opens (section 10). Arrows go to
    the zone beside, and 1–9 to that zone: to its lowest-numbered window
-   with a pane, or for an empty zone to window 1, with no new terminal.
+   with a pane, or for an empty zone to window 1, with no new pane.
    Why none: arrows pass through empty zones, and a cut pane can be pasted
    into one from the windows panel.
 
-## 7. New terminals
+## 7. New panes
 
-1. **Ctrl-Space Enter** opens a new terminal (the person's shell) in the
+1. **Ctrl-Space Enter** opens a new pane (the person's shell) in the
    selected window: the active pane's, else the one at the view's top
    left. It takes the window's first free quad in the order A, D, B, C;
    with the window full, the next window's, by number, round to window 1.
-   With the zone full, the next zone by number that no other workspace
+   With the zone full, the next zone by number that no other terminal
    shows, at its window 1 in the same order, and the view goes there. When
    no zone has room, the notice says so. Why: opening the terminal
    somewhere is better than refusing it; the person asked for a new
@@ -238,7 +238,7 @@ can show parts of up to four windows, and each keeps its own shape.
    box shows where a zoom can be undone (the person's report, 2026-12-08;
    docs/view-redesign.md, section 4) (`src/console/mux_zoom_panel.c`).
 4. **The pane limit.** The map holds at most 96 panes, for all the
-   workspaces that share it ([linked-workspaces.md](linked-workspaces.md)).
+   terminals that share it ([linked-workspaces.md](linked-workspaces.md)).
    A new pane past that (a terminal, or an attach that adds one) is
    refused with "all 96 panes are open: detach one (Ctrl-Space ]) to open
    another". A layout with more is opened up to the limit, and the rest
@@ -255,17 +255,17 @@ happens to the pane that was there depends on what it runs:
    record and launch recipe stay. Backmux reads this from the kernel: the
    process is a shell started without a command, its terminal's foreground
    process group is the shell's own, and it has no child processes. Why:
-   that shell holds no work, and it is what a new terminal leaves; a new
+   that shell holds no work, and it is what a new pane leaves; a new
    terminal and then an attach puts the process where it was.
 2. Any other pane keeps running. When the incoming process is already a
-   pane in this workspace, the two trade places. Otherwise the pane that
+   pane in this terminal, the two trade places. Otherwise the pane that
    was there is detached, and its process keeps running.
-3. With no active pane, the incoming pane goes where a new terminal goes
+3. With no active pane, the incoming pane goes where a new pane goes
    (section 7).
 4. With no pane on screen (an empty window shown from a map panel, or the
    view moved onto empty quads), the incoming pane goes into the first
    free quad on screen, and the active pane, out of sight, stays where it
-   is. A process already a pane in this workspace moves there. Why: the
+   is. A process already a pane in this terminal moves there. Why: the
    person is looking at that empty window, so it is the place they chose.
 
 When a pane leaves, its home becomes free and its window is divided again
@@ -327,7 +327,7 @@ a pane from one panel into the other.
   terminal panel beside it. The terminal panel opens to the right of the windows
   panel.
 - **(filled in)** A panel the person moved opens where it was put, until
-  the workspace ends. A panel stays whole on the screen, above the bar.
+  the terminal ends. A panel stays whole on the screen, above the bar.
 - The pane list and the Record Manager close the panels when they open,
   and opening a panel or chat closes them. The panels and chat can be up
   together, but never with the pane list or the Record Manager.
@@ -466,7 +466,7 @@ Labels are in the zone on screen.
 opens terminals at 1D, 1B and 1C; under V, 1D first stands beside 1A, and
 1A keeps the full height until 1C arrives. The fifth goes to 2A.
 
-**Scene 2. Attaching into a new terminal.** One pane at 1A runs a program.
+**Scene 2. Attaching into a new pane.** One pane at 1A runs a program.
 Ctrl-Space Enter opens a shell at 2A. Ctrl-Space r, then Enter on a
 running terminal puts it at 2A and ends the shell that was there.
 
@@ -506,6 +506,6 @@ and only Z has traded with X.
    otherwise end running work, such as an agent's session.
 4. Ending is `backmux end`: a hang-up, then SIGKILL after five seconds.
    The pane closes at once, and the next pane on screen becomes active.
-   The process record stays. The workspace does not wait for the process
+   The process record stays. The terminal does not wait for the process
    to go.
-5. Ending the last pane closes the workspace, as detaching it does.
+5. Ending the last pane closes the terminal, as detaching it does.

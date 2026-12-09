@@ -31,7 +31,7 @@ static const char shell_usage[] =
     "                  [-e KEY=VALUE]... [--rm] [shell [args...]]\n";
 
 int backmux_cli_main(int argc, char **argv) {
-    /* Bare backmux on a terminal opens the workspace, as backmux shell does;
+    /* Bare backmux on a terminal shows panes there, as backmux shell does;
      * with no terminal, or inside a backmux process, it prints help (docs/shell.md). */
     static char *bare_shell[] = {NULL, "shell", NULL};
     if (argc < 2) {
@@ -419,7 +419,7 @@ int backmux_cli_main(int argc, char **argv) {
             if (rc >= 0) return cli_free_run_options(&run), rc;
         }
         /* A bare launch (no -d, -i, -t, -w, restart) typed in a pane that a
-         * workspace shows opens in a new pane there (runtime/pane_open.c).
+         * terminal shows opens in a new pane there (runtime/pane_open.c).
          * Otherwise a lone token naming a retained process (ID, then name)
          * relaunches it or reconnects to it; --, --name, and several words
          * launch a program. */

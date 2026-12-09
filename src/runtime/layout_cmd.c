@@ -1,7 +1,7 @@
 /* runtime/layout_cmd.c - backmux layout: the saved layouts
  * (~/.config/backmux/layouts/NAME), each one zone's panes by name. list,
  * rm and rename work on the files and the config; save and load ask the
- * workspace (backmux_ask_terminal), which holds the map. */
+ * terminal (backmux_ask_terminal), which holds the map. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
@@ -98,7 +98,7 @@ static int restore_record(const struct backmux_store *store, const char *dir, co
     return rc;
 }
 
-/* backmux layout _start ID [LAYOUT] (from a workspace loading a layout): an
+/* backmux layout _start ID [LAYOUT] (from a terminal loading a layout): an
  * unsaved process of the layout starts again under its ID. A shell starts
  * again as its shell, with nothing typed into it. With no record of it
  * (purge removed it), the record comes back first from LAYOUT's copy. */
@@ -126,7 +126,7 @@ static int start_again(const struct backmux_invocation *inv, const struct backmu
 }
 
 /* backmux layout rename OLD NEW: the file and the zone that loads it move to
- * the new name. A workspace that shows the layout keeps showing its panes. */
+ * the new name. A terminal that shows the layout keeps showing its panes. */
 static int rename_layout(const struct backmux_invocation *inv, const char *home, const char *dir, const char *old,
                          const char *name) {
     char from[BACKMUX_PATH_MAX], to[BACKMUX_PATH_MAX];

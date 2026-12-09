@@ -1,12 +1,12 @@
 # The machine's bus (docs/linked-workspaces.md, section 4): the first
-# workspace takes the bus lock and makes the socket; a later workspace
+# terminal takes the bus lock and makes the socket; a later terminal
 # connects to it; when the first exits, the later one takes the lock.
 # Sourced by tests/test_backmux.sh, which calls register_bus_tests.
 
 bus_dir() { printf '%s/.local/state/backmux/bus' "$HOME"; }
 # The pid of the copy that holds the bus, as its lock file says.
 bus_holder() { awk '{print $1; exit}' "$(bus_dir)/lock" 2>/dev/null; }
-# The workspaces' pids, from their pane lists (chat/mux.PID).
+# The terminals' pids, from their pane lists (chat/mux.PID).
 mux_pids() {
   local f
   for f in "$HOME"/.local/state/backmux/chat/mux.*; do
@@ -19,7 +19,7 @@ wait_bus_holder() {
   for i in $(seq 1 50); do [ "$(bus_holder)" = "$1" ] && return 0; sleep 0.1; done
   return 1
 }
-# The pid of a workspace other than $1, once its pane list is there.
+# The pid of a terminal other than $1, once its pane list is there.
 wait_new_mux() {
   local i p
   for i in $(seq 1 50); do
@@ -37,30 +37,30 @@ test_bus_primary_and_succession() {
   "$BACKMUX_TEST_BIN" detach --name bp2 -- sh -c 'echo BP2-UP; exec cat' >/dev/null || return 1
   start_term term1 bp1 100 24 || return 1
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
-  p1=$(wait_new_mux) || { echo "the first workspace wrote no pane list" >&2; return 1; }
-  wait_bus_holder "$p1" || { echo "the first workspace does not hold the bus: $(bus_holder), not $p1" >&2; return 1; }
+  p1=$(wait_new_mux) || { echo "the first terminal wrote no pane list" >&2; return 1; }
+  wait_bus_holder "$p1" || { echo "the first terminal does not hold the bus: $(bus_holder), not $p1" >&2; return 1; }
   [ -S "$(bus_dir)/sock" ] || { echo "the primary made no bus socket" >&2; return 1; }
   start_term term2 bp2 100 24 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
-  p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; return 1; }
+  p2=$(wait_new_mux "$p1") || { echo "the second terminal wrote no pane list" >&2; return 1; }
   sleep 0.3
-  [ "$(bus_holder)" = "$p1" ] || { echo "the second workspace took the bus from the first: $(bus_holder)" >&2; return 1; }
+  [ "$(bus_holder)" = "$p1" ] || { echo "the second terminal took the bus from the first: $(bus_holder)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
-  wait_bus_holder "$p2" || { echo "the second workspace did not take the bus when the first exited: $(bus_holder), not $p2" >&2; return 1; }
+  wait_bus_holder "$p2" || { echo "the second terminal did not take the bus when the first exited: $(bus_holder), not $p2" >&2; return 1; }
   [ -S "$(bus_dir)/sock" ] || { echo "the new primary made no bus socket" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# A workspace's map as its pane list gives it: PLACE:NAME, in place order.
+# A terminal's map as its pane list gives it: PLACE:NAME, in place order.
 mux_map_of() { grep -v '^view\|^viewport\|^shown' "$HOME/.local/state/backmux/chat/mux.$1" 2>/dev/null | awk '{print $1":"$3}' | sort | tr '\n' ' '; }
 wait_map_of() {
   local i
   for i in $(seq 1 50); do [ "$(mux_map_of "$1")" = "$2" ] && return 0; sleep 0.1; done
-  echo "the map of workspace $1 is not \"$2\": \"$(mux_map_of "$1")\"" >&2
+  echo "the map of terminal $1 is not \"$2\": \"$(mux_map_of "$1")\"" >&2
   return 1
 }
 
-# Two workspaces have one map. The second one's panes go to a zone of its
+# Two terminals have one map. The second one's panes go to a zone of its
 # own; it cannot show the zone the first one shows. When the first exits,
 # the second takes the bus, keeps the whole map, and can show that zone,
 # connecting to its panes.
@@ -71,34 +71,34 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" detach --name om2 -- sh -c 'echo OM2-UP; exec cat' >/dev/null || return 1
   start_term term1 om1 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
-  p1=$(wait_new_mux) || { echo "the first workspace wrote no pane list" >&2; return 1; }
+  p1=$(wait_new_mux) || { echo "the first terminal wrote no pane list" >&2; return 1; }
   wait_bus_holder "$p1" || return 1
   start_term term2 om2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
-  p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; return 1; }
+  p2=$(wait_new_mux "$p1") || { echo "the second terminal wrote no pane list" >&2; return 1; }
   for _ in $(seq 1 50); do map=$(mux_map_of "$p1"); [ "$(wc -w <<<"$map")" = 4 ] && break; sleep 0.1; done
-  [[ "$map" == "11A:om1 11D:"*" 21A:om2 21D:"* ]] || { echo "the second workspace's panes are not in zone 2 of one map: $map" >&2; return 1; }
+  [[ "$map" == "11A:om1 11D:"*" 21A:om2 21D:"* ]] || { echo "the second terminal's panes are not in zone 2 of one map: $map" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
-  out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first workspace does not show om1" >&2; return 1; }
-  out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second workspace does not show om2" >&2; return 1; }
+  out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first terminal does not show om1" >&2; return 1; }
+  out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second terminal does not show om2" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second workspace did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first workspace did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
-  wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
+  wait_bus_holder "$p2" || { echo "the second terminal did not take the bus" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 2 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the second workspace did not connect to om2 in zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not connect to om2 in zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# backmux swap from outside both workspaces asks the primary; the swap
-# changes the one map, and each process moves to the workspace that shows
+# backmux swap from outside both terminals asks the primary; the swap
+# changes the one map, and each process moves to the terminal that shows
 # its new zone.
 test_bus_swap_across_workspaces() {
   socket_console_only || return $? # the bus is a Unix socket
@@ -115,17 +115,17 @@ test_bus_swap_across_workspaces() {
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:sw1 "*" 21A:sw2 "* ]] && break; sleep 0.1; done
   env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap sw1 sw2 >/dev/null || { echo "backmux swap from outside did not reach the primary" >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] && break; sleep 0.1; done
-  [[ "$(mux_map_of "$p1")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the first workspace's map: $(mux_map_of "$p1")" >&2; return 1; }
-  [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the second workspace's map: $(mux_map_of "$p2")" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'SW2-UP' --timeout 5000 >/dev/null || { echo "the first workspace does not show sw2 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'SW1-UP' --timeout 5000 >/dev/null || { echo "the second workspace does not show sw1 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  [[ "$(mux_map_of "$p1")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the first terminal's map: $(mux_map_of "$p1")" >&2; return 1; }
+  [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the second terminal's map: $(mux_map_of "$p2")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'SW2-UP' --timeout 5000 >/dev/null || { echo "the first terminal does not show sw2 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'SW1-UP' --timeout 5000 >/dev/null || { echo "the second terminal does not show sw1 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# With a pane in every zone, a new workspace finds no zone of its own: it
-# keeps a map of its own, says so, and the first workspace's map is
+# With a pane in every zone, a new terminal finds no zone of its own: it
+# keeps a map of its own, says so, and the first terminal's map is
 # unchanged. (The bus closed inside its own callback once, and the new
-# workspace crashed.)
+# terminal crashed.)
 test_bus_every_zone_in_use() {
   socket_console_only || return $? # the bus is a Unix socket
   local p1 p2 layouts full z
@@ -147,12 +147,12 @@ test_bus_every_zone_in_use() {
   wait_map_of "$p1" "$full" || return 1
   start_term term2 fz2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
-  p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match "every zone is in use: this workspace's map is its own" --timeout 5000 >/dev/null || { echo "the second workspace did not say, whole, that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  p2=$(wait_new_mux "$p1") || { echo "the second terminal wrote no pane list" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match "every zone is in use: this terminal's map is its own" --timeout 5000 >/dev/null || { echo "the second terminal did not say, whole, that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] && break; sleep 0.1; done
-  [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] || { echo "the second workspace's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
-  [ "$(mux_map_of "$p1")" = "$full" ] || { echo "the first workspace's map changed: $(mux_map_of "$p1")" >&2; return 1; }
-  out_has 'FZ2-UP' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second workspace does not show fz2" >&2; return 1; }
+  [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] || { echo "the second terminal's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
+  [ "$(mux_map_of "$p1")" = "$full" ] || { echo "the first terminal's map changed: $(mux_map_of "$p1")" >&2; return 1; }
+  out_has 'FZ2-UP' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second terminal does not show fz2" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -160,7 +160,7 @@ test_bus_every_zone_in_use() {
 # section 6, rule 3). A client of its own connects to the bus and sends a
 # change made on the map from before a swap: the primary refuses it and the
 # map stays. A change made on the current map is applied and sent to every
-# workspace; the same request sent again is acknowledged, not applied.
+# terminal; the same request sent again is acknowledged, not applied.
 test_bus_refuses_stale_changes() {
   socket_console_only || return $? # the bus is a Unix socket
   local p1 out
@@ -223,7 +223,7 @@ PY
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# Three workspaces; the primary exits. The second becomes the primary, the
+# Three terminals; the primary exits. The second becomes the primary, the
 # third joins its map and keeps its zone, and a swap from outside reaches
 # both.
 test_bus_handover_with_three() {
@@ -232,32 +232,32 @@ test_bus_handover_with_three() {
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || { echo "th$i did not start" >&2; return 1; }; done
   start_term term1 th1 120 30 || { echo "term1 did not attach" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
-  p1=$(wait_new_mux) || { echo "the first workspace wrote no pane list" >&2; return 1; }
-  wait_bus_holder "$p1" || { echo "the first workspace did not hold the bus: $(bus_holder)" >&2; return 1; }
+  p1=$(wait_new_mux) || { echo "the first terminal wrote no pane list" >&2; return 1; }
+  wait_bus_holder "$p1" || { echo "the first terminal did not hold the bus: $(bus_holder)" >&2; return 1; }
   start_term term2 th2 120 30 || { echo "term2 did not attach" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
-  p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; return 1; }
+  p2=$(wait_new_mux "$p1") || { echo "the second terminal wrote no pane list" >&2; return 1; }
   start_term term3 th3 120 30 || { echo "term3 did not attach" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term3 -k C-Space -k Enter || return 1
   for _ in $(seq 1 50); do p3=$(mux_pids | grep -vx -e "$p1" -e "$p2" | head -1 || true); [ -n "$p3" ] && break; sleep 0.1; done
-  [ -n "$p3" ] || { echo "the third workspace wrote no pane list" >&2; return 1; }
+  [ -n "$p3" ] || { echo "the third terminal wrote no pane list" >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == "11A:th1 "*" 21A:th2 "*" 31A:th3 "* ]] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || { echo "kill term1 failed" >&2; return 1; }
-  wait_bus_holder "$p2" || { echo "the second workspace did not take the bus" >&2; return 1; }
+  wait_bus_holder "$p2" || { echo "the second terminal did not take the bus" >&2; return 1; }
   sleep 0.5
-  grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p3" || { echo "the third workspace left zone 3 at the handover: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p3")" >&2; return 1; }
+  grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p3" || { echo "the third terminal left zone 3 at the handover: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p3")" >&2; return 1; }
   env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap th2 th3 >/dev/null || { echo "the swap after the handover failed" >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p2")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the new primary's map: $(mux_map_of "$p2")" >&2; return 1; }
-  [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the third workspace's map: $(mux_map_of "$p3")" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'TH3-UP' --timeout 5000 >/dev/null || { echo "the second workspace does not show th3" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term3 --match 'TH2-UP' --timeout 5000 >/dev/null || { echo "the third workspace does not show th2" >&2; "$BACKMUX_TEST_BIN" peek term3 >&2; return 1; }
+  [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the third terminal's map: $(mux_map_of "$p3")" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'TH3-UP' --timeout 5000 >/dev/null || { echo "the second terminal does not show th3" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term3 --match 'TH2-UP' --timeout 5000 >/dev/null || { echo "the third terminal does not show th2" >&2; "$BACKMUX_TEST_BIN" peek term3 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# A change from another workspace never moves this workspace's view to
-# another zone (spec section 6, rule 4): the second workspace's active pane
-# is sent to zone 3, and the second workspace stays in zone 2.
+# A change from another terminal never moves this terminal's view to
+# another zone (spec section 6, rule 4): the second terminal's active pane
+# is sent to zone 3, and the second terminal stays in zone 2.
 test_bus_view_stays_in_its_zone() {
   socket_console_only || return $? # the bus is a Unix socket
   local p1 p2
@@ -277,12 +277,12 @@ test_bus_view_stays_in_its_zone() {
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 31A:vs2"* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p2")" == *" 31A:vs2"* ]] || { echo "vs2 did not go to zone 3: $(mux_map_of "$p2")" >&2; return 1; }
   sleep 0.3
-  grep -qx 'viewport 6 0' "$HOME/.local/state/backmux/chat/mux.$p2" || { echo "the second workspace left zone 2: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p2")" >&2; return 1; }
+  grep -qx 'viewport 6 0' "$HOME/.local/state/backmux/chat/mux.$p2" || { echo "the second terminal left zone 2: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p2")" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# Panes that no workspace holds (spec section 5, rule 7): the second
-# workspace exits and its panes stay on the map. When one's process ends,
+# Panes that no terminal holds (spec section 5, rule 7): the second
+# terminal exits and its panes stay on the map. When one's process ends,
 # the primary removes its pane; when a plain attach takes another, the
 # primary removes that one too.
 test_bus_unheld_panes() {
@@ -298,10 +298,10 @@ test_bus_unheld_panes() {
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21D:"* ]] && break; sleep 0.1; done
   shell2=$(awk '$1 == "21D" {print $3}' "$HOME/.local/state/backmux/chat/mux.$p1")
-  [ -n "$shell2" ] || { echo "the second workspace's shell is not on the map: $(mux_map_of "$p1")" >&2; return 1; }
+  [ -n "$shell2" ] || { echo "the second terminal's shell is not on the map: $(mux_map_of "$p1")" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill term2 >/dev/null || return 1
   sleep 0.5
-  [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21D:$shell2 "* ]] || { echo "the second workspace's panes left the map when it exited: $(mux_map_of "$p1")" >&2; return 1; }
+  [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21D:$shell2 "* ]] || { echo "the second terminal's panes left the map when it exited: $(mux_map_of "$p1")" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill uh2 >/dev/null || return 1
   for _ in $(seq 1 40); do [[ "$(mux_map_of "$p1")" != *":uh2 "* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p1")" != *":uh2 "* ]] || { echo "the pane of an ended process stayed on the map: $(mux_map_of "$p1")" >&2; return 1; }
@@ -311,9 +311,9 @@ test_bus_unheld_panes() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# With its zone full, a new terminal goes to the next zone that no other
-# workspace shows, and the view goes there (spec section 7, rule 1): zone
-# 1 full and zone 2 shown by the second workspace, it opens at zone 3's 1A.
+# With its zone full, a new pane goes to the next zone that no other
+# terminal shows, and the view goes there (spec section 7, rule 1): zone
+# 1 full and zone 2 shown by the second terminal, it opens at zone 3's 1A.
 test_bus_new_terminal_rolls_over() {
   socket_console_only || return $? # the bus is a Unix socket
   local p1 keys=() i names
@@ -332,7 +332,7 @@ test_bus_new_terminal_rolls_over() {
   [ "$(mux_map_of "$p1" | tr ' ' '\n' | grep -c '^1')" -eq 36 ] || { echo "zone 1 did not fill: $(mux_map_of "$p1")" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 31A:"* ]] && break; sleep 0.1; done
-  [[ "$(mux_map_of "$p1")" == *" 31A:"* ]] || { echo "the new terminal did not go to zone 3: $(mux_map_of "$p1")" >&2; return 1; }
+  [[ "$(mux_map_of "$p1")" == *" 31A:"* ]] || { echo "the new pane did not go to zone 3: $(mux_map_of "$p1")" >&2; return 1; }
   for _ in $(seq 1 30); do grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p1" && break; sleep 0.1; done
   grep -qx 'viewport 12 0' "$HOME/.local/state/backmux/chat/mux.$p1" || { echo "the view did not go to zone 3: $(grep viewport "$HOME/.local/state/backmux/chat/mux.$p1")" >&2; return 1; }
   # kill, not end: a shell ignores SIGTERM, and end waits on each
@@ -341,7 +341,7 @@ test_bus_new_terminal_rolls_over() {
   "$BACKMUX_TEST_BIN" kill $names >/dev/null 2>&1 || true
 }
 
-# A workspace whose primary speaks another version of the bus lines (a
+# A terminal whose primary speaks another version of the bus lines (a
 # copy of another build) says so and keeps a map of its own. A fake
 # primary holds the lock and answers the hello with "version 1".
 test_bus_other_version() {
@@ -375,10 +375,10 @@ PY
   for _ in $(seq 1 50); do grep -q ready "$TEST_ROOT/fake-primary.txt" && break; sleep 0.1; done
   start_term term1 ov1 200 30 || { kill "$fake"; return 1; } # room for the whole notice
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || { kill "$fake"; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the workspace did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; kill "$fake"; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the terminal did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; kill "$fake"; return 1; }
   grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=4$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
   for _ in $(seq 1 50); do [ "$(mux_slots | wc -w)" = 2 ] && break; sleep 0.1; done
-  [[ "$(mux_slots)" == "11A:ov1 11D:"* ]] || { echo "the workspace has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
+  [[ "$(mux_slots)" == "11A:ov1 11D:"* ]] || { echo "the terminal has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
   kill "$fake" 2>/dev/null || true
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
@@ -386,7 +386,7 @@ PY
 # CPU time (clock ticks) a process has used, user and system.
 cpu_ticks() { awk '{print $14 + $15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 
-# Two workspaces made from plain attaches, as when two workspaces once
+# Two terminals made from plain attaches, as when two terminals once
 # passed one pane's connection back and forth without end: idle, they use
 # little CPU, and so do their processes' brokers. Ctrl-Space x then leaves
 # one, naming only the panes it showed.
@@ -401,26 +401,26 @@ test_bus_two_workspaces_stay_idle() {
   start_term term2 om2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   for _ in $(seq 1 50); do [ "$(mux_pids | wc -l)" = 2 ] && break; sleep 0.1; done
-  [ "$(mux_pids | wc -l)" = 2 ] || { echo "two workspaces did not start" >&2; return 1; }
+  [ "$(mux_pids | wc -l)" = 2 ] || { echo "two terminals did not start" >&2; return 1; }
   sleep 1
-  # the workspaces, and every process's broker (broker_pid in its record)
+  # the terminals, and every process's broker (broker_pid in its record)
   pids="$(mux_pids | tr '\n' ' ')$(grep -rhoE '"broker_pid": [0-9]+' "$HOME/.local/state/backmux" 2>/dev/null | awk '{printf "%s ", $2}')"
   before=0; for p in $pids; do before=$((before + $(cpu_ticks "$p"))); done
   sleep 2
   after=0; for p in $pids; do after=$((after + $(cpu_ticks "$p"))); done
   hz=$(getconf CLK_TCK); used=$(( (after - before) * 100 / (2 * hz) ))
-  [ "$used" -lt 20 ] || { echo "idle workspaces and brokers used ${used}% of a CPU: $pids" >&2; return 1; }
-  # Ctrl-Space x leaves, and names the panes this workspace showed, not the other's
+  [ "$used" -lt 20 ] || { echo "idle terminals and brokers used ${used}% of a CPU: $pids" >&2; return 1; }
+  # Ctrl-Space x leaves, and names the panes this terminal showed, not the other's
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k x || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --regex '^backmux: detached om2' --timeout 5000 >/dev/null || { echo "Ctrl-Space x did not leave the second workspace" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term2 | grep -q '^backmux: detached.*om1'; then echo "leaving named a pane of the other workspace" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait term2 --regex '^backmux: detached om2' --timeout 5000 >/dev/null || { echo "Ctrl-Space x did not leave the second terminal" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek term2 | grep -q '^backmux: detached.*om1'; then echo "leaving named a pane of the other terminal" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; fi
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# The lines of the loop that once kept two workspaces at 55% CPU each: a
-# workspace said it showed the primary's zone and wanted its panes, was
+# The lines of the loop that once kept two terminals at 55% CPU each: a
+# terminal said it showed the primary's zone and wanted its panes, was
 # given them, and the primary wanted them back, without end. A fake
-# workspace sends those lines: the primary gives it nothing, keeps its own
+# terminal sends those lines: the primary gives it nothing, keeps its own
 # pane's connection, and stays idle.
 test_bus_want_of_another_zone() {
   socket_console_only || return $? # the bus is a Unix socket
@@ -460,10 +460,10 @@ while time.time() < until:
 print('take:', sum(1 for l in lines if l == f'take id={ident}'))
 print('shown to me:', sum(1 for l in lines if l == f'shown z=0 pid={os.getpid()}'))
 PY
-) || { echo "the fake workspace failed: $out" >&2; return 1; }
+) || { echo "the fake terminal failed: $out" >&2; return 1; }
   after=$(cpu_ticks "$p1")
-  grep -qx 'take: 0' <<<"$out" || { echo "the primary gave its pane to a workspace that does not show its zone: $out" >&2; return 1; }
-  grep -qx 'shown to me: 0' <<<"$out" || { echo "the primary gave its zone to another workspace: $out" >&2; return 1; }
+  grep -qx 'take: 0' <<<"$out" || { echo "the primary gave its pane to a terminal that does not show its zone: $out" >&2; return 1; }
+  grep -qx 'shown to me: 0' <<<"$out" || { echo "the primary gave its zone to another terminal: $out" >&2; return 1; }
   hz=$(getconf CLK_TCK); used=$(( (after - before) * 100 / (2 * hz) ))
   [ "$used" -lt 20 ] || { echo "the primary used ${used}% of a CPU" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send wz1 'still here' -k Enter >/dev/null || return 1
@@ -472,16 +472,16 @@ PY
 }
 
 register_bus_tests() {
-  run_test "the bus: the first workspace holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
-  run_test "one map: a second workspace's panes go to a zone of its own; showing the first one's zone takes it, and the two swap; after a handover it connects" test_bus_one_map
-  run_test "one map: backmux swap from outside asks the primary; each process moves to the workspace that shows its new zone" test_bus_swap_across_workspaces
-  run_test "one map: with a pane in every zone, a new workspace keeps a map of its own" test_bus_every_zone_in_use
-  run_test "one map: after the primary exits, the third of three workspaces joins the new primary, and a swap reaches both" test_bus_handover_with_three
-  run_test "one map: a change from another workspace never moves this workspace's view to another zone" test_bus_view_stays_in_its_zone
-  run_test "one map: the primary removes the pane of an ended process and of one attached plainly elsewhere, in a zone no workspace holds" test_bus_unheld_panes
-  run_test "one map: with its zone full, a new terminal goes to the next zone no other workspace shows, and the view follows" test_bus_new_terminal_rolls_over
+  run_test "the bus: the first terminal holds it, a later one connects, and takes it when the first exits" test_bus_primary_and_succession
+  run_test "one map: a second terminal's panes go to a zone of its own; showing the first one's zone takes it, and the two swap; after a handover it connects" test_bus_one_map
+  run_test "one map: backmux swap from outside asks the primary; each process moves to the terminal that shows its new zone" test_bus_swap_across_workspaces
+  run_test "one map: with a pane in every zone, a new terminal keeps a map of its own" test_bus_every_zone_in_use
+  run_test "one map: after the primary exits, the third of three terminals joins the new primary, and a swap reaches both" test_bus_handover_with_three
+  run_test "one map: a change from another terminal never moves this terminal's view to another zone" test_bus_view_stays_in_its_zone
+  run_test "one map: the primary removes the pane of an ended process and of one attached plainly elsewhere, in a zone no terminal holds" test_bus_unheld_panes
+  run_test "one map: with its zone full, a new pane goes to the next zone no other terminal shows, and the view follows" test_bus_new_terminal_rolls_over
   run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
-  run_test "the bus: a workspace whose primary speaks another version says so and keeps its own map" test_bus_other_version
-  run_test "the bus: two workspaces made from plain attaches stay idle, and Ctrl-Space x leaves one naming only its panes" test_bus_two_workspaces_stay_idle
-  run_test "the bus: a workspace that claims another's zone gets none of its panes, and the primary stays idle" test_bus_want_of_another_zone
+  run_test "the bus: a terminal whose primary speaks another version says so and keeps its own map" test_bus_other_version
+  run_test "the bus: two terminals made from plain attaches stay idle, and Ctrl-Space x leaves one naming only its panes" test_bus_two_workspaces_stay_idle
+  run_test "the bus: a terminal that claims another's zone gets none of its panes, and the primary stays idle" test_bus_want_of_another_zone
 }

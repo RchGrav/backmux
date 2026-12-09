@@ -2,7 +2,7 @@
  * machine, n for a new one; mux_page.h): its name, the command that reaches
  * it, and its color. A save runs backmux remote add for a new machine or a
  * changed command, remote color, and remote rename last; then remote check
- * runs apart from the workspace, and the Remotes tab shows its answer. The
+ * runs apart from the terminal, and the Remotes tab shows its answer. The
  * machine is saved either way, so one that is off can be added. A machine
  * that links this one has no command here: its page changes its name and
  * color. */

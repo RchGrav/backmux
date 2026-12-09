@@ -13,7 +13,7 @@
 /* runtime/start_remote.c - a launch with --host NAME: the process runs on
  * that configured machine, and everything Backmux keeps for it is here. It
  * is a terminal here, with a broker, a record, a log and a recording, so
- * attach, peek, send, wait, end and the workspace reach it as any other.
+ * attach, peek, send, wait, end and the terminal reach it as any other.
  * What the broker runs depends on the machine (remote_probe.c): the relay
  * to a shim there, or a plain ssh session. */
 

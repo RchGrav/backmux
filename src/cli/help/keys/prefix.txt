@@ -1,5 +1,5 @@
 Open and leave
-  Enter       New terminal (shell)
+  Enter       New pane (shell)
   r           Open Record Manager
   [           Attach a pane
   ]           Detach, keeps running

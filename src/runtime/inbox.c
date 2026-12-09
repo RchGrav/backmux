@@ -91,7 +91,7 @@ int backmux_person_chat_name(const struct backmux_store *store, const char *own,
 /* The person's chat name changed to TO at once (backmux config set
  * chat-name, or a right-click on it on the bar). The conversation log and
  * which terminal shows chat (chat/<name>.log, .active) go with it. A
- * workspace that answered to the old name moves to the new one and keeps
+ * terminal that answered to the old name moves to the new one and keeps
  * the old one until it restarts (console/mux_chat.c). 0: renamed, from the
  * old name (to itself when nothing changed); 1: no chat name yet; -1: errno
  * says why (EEXIST: a process or another inbox has the name). */

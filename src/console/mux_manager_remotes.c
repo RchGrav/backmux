@@ -3,7 +3,7 @@
  * machines kept here (backmux remote add), then the machines that link
  * this one without an entry here (<store>/links/NAME.from). Each action is
  * the backmux remote command for it. Link, unlink, and check reach the
- * machine, so they run apart from the workspace, and the details line
+ * machine, so they run apart from the terminal, and the details line
  * shows what they printed (mux_links_said). */
 #include "mux_page.h"
 #include "mux_links.h"

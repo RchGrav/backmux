@@ -1,4 +1,4 @@
-/* console/mux_th.c - a pane's recording, as the workspace reads it
+/* console/mux_th.c - a pane's recording, as the terminal reads it
  * (mux_th.h): the archive the pane's broker writes (record.c), opened
  * read-only, here or on the pane's machine. */
 #include "mux_th.h"

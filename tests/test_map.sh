@@ -1,4 +1,4 @@
-# tests/test_map.sh - the map (docs/map-spec.md): where new terminals go,
+# tests/test_map.sh - the map (docs/map-spec.md): where new panes go,
 # splits, zones, the windows panel and the terminal panel, and each window's H
 # or V on screen and in a saved layout. Sourced by test_backmux.sh, which
 # registers these with run_test; its helpers (start_term, pick_pane,
@@ -278,7 +278,7 @@ test_layout_keeps_each_window_setting() {
   "$BACKMUX_TEST_BIN" end hva hvb term >/dev/null 2>&1 || true
 }
 
-# A new terminal takes the active pane's window's first free quad in the
+# A new pane takes the active pane's window's first free quad in the
 # order A, D, B, C, and with the window full the next window's, so nine
 # terminals opened from 1A fill window 1, then window 2, then 3A and 3D.
 # Ctrl-Space z's zoom stays on from pane to pane.
@@ -293,7 +293,7 @@ test_map_zone_fills_before_the_next() {
   s=$(mux_slots)
   w=$(printf '%s' "$s" | tr ' ' '\n' | cut -d: -f1 | tr '\n' ' ')
   [ "$w" = "11A 11B 11C 11D 12A 12B 12C 12D 13A 13D " ] || { echo "ten terminals did not fill each window before the next: $w" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term | grep -q ' ZOOM '; then echo "a new terminal was zoomed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" peek term | grep -q ' ZOOM '; then echo "a new pane was zoomed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^─ .*3D ─ ZOOM ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Left || return 1
@@ -444,7 +444,7 @@ register_map_tests() {
   run_test "the map panels: both open at once, a title bar drags a panel, its close control closes it, and it opens where it was put" test_map_panels_float
   run_test "the keys cross zone borders: Ctrl-Alt-arrows move a pane into the next zone, Alt-arrows go there; the map's edge stops them" test_keys_cross_zones
   run_test "a layout keeps each window's H or V" test_layout_keeps_each_window_setting
-  run_test "the map: a new terminal fills the active pane's window, A, D, B, C, then the next window; z zoom stays" test_map_zone_fills_before_the_next
+  run_test "the map: a new pane fills the active pane's window, A, D, B, C, then the next window; z zoom stays" test_map_zone_fills_before_the_next
   run_test "a window's [|] or [-] switches its panes between columns and rows; recording size" test_bar_direction_button
   run_test "opening a map panel or chat closes the Record Manager, as opening it closes them" test_panels_close_record_manager
 }

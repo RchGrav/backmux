@@ -9,13 +9,13 @@
  * section 6, rule 3).
  *
  *   set req=R base=N PLACE=ID/NAME PLACE=- ...
- *       a workspace's request R, made on the map as of change N (to the primary)
+ *       a terminal's request R, made on the map as of change N (to the primary)
  *   set seq=S by=PID req=R PLACE=...
- *       change S of the map: request R of the workspace PID (from the primary, to all)
+ *       change S of the map: request R of the terminal PID (from the primary, to all)
  *   set seq=S PLACE=...
- *       the whole map as of change S (from the primary, to a new workspace)
+ *       the whole map as of change S (from the primary, to a new terminal)
  *   refused req=R seq=S PLACE=...
- *       request R named a place or a pane that another workspace changed after
+ *       request R named a place or a pane that another terminal changed after
  *       change N; nothing of it is applied, and the places it named follow as
  *       they are now (from the primary, to the sender)
  *   ack req=R
@@ -23,8 +23,8 @@
  *
  * The places of one set change together: every pane named leaves its place
  * first, then each goes to its new one, and a pane left without a place
- * leaves the map. Every workspace keeps the numbers (seq, the change of
- * each place, the last request applied from each workspace), so the one
+ * leaves the map. Every terminal keeps the numbers (seq, the change of
+ * each place, the last request applied from each terminal), so the one
  * that becomes the primary after a handover checks requests the same way. */
 
 struct entry {
@@ -98,7 +98,7 @@ static size_t put_place(char *line, size_t k, size_t n, int at, const struct pan
 }
 
 /* Before the primary's map is here, a pane already here is this
- * workspace's own: it is kept aside, not dropped. */
+ * terminal's own: it is kept aside, not dropped. */
 static void lift(struct mux *m, struct pane *p, int at, struct pane **loose, int *nloose) {
     struct mux_share *sh = m->share;
     m->base[at] = NULL;
@@ -114,7 +114,7 @@ static void apply_set(struct mux *m, const char *line) {
     static struct entry e[MUX_SLOTS];
     struct pane *loose[2 * MUX_SLOTS];
     int got = parse_set(line, e, MUX_SLOTS), n = 0, nloose = 0;
-    /* What this map has already (a workspace's own change, sent back) stays. */
+    /* What this map has already (a terminal's own change, sent back) stays. */
     for (int i = 0; i < got; i++) {
         const struct pane *now = m->base[e[i].at];
         snprintf(sh->synced[e[i].at], ID_STR_LEN, "%s", e[i].id);
@@ -161,11 +161,11 @@ static void set_applied(struct mux_share *sh, int pid, long long req) {
         if (sh->applied[i].pid == pid) slot = i;
     for (int i = 0; i < APPLIED_MAX && slot < 0; i++)
         if (!sh->applied[i].pid) slot = i;
-    if (slot < 0) slot = (int)(req % APPLIED_MAX); /* every one in use: workspaces long gone among them */
+    if (slot < 0) slot = (int)(req % APPLIED_MAX); /* every one in use: terminals long gone among them */
     if (sh->applied[slot].pid != pid || sh->applied[slot].req < req) sh->applied[slot] = (struct applied){pid, req};
 }
 
-/* Change seq, request req of workspace by, changed the places of line. */
+/* Change seq, request req of terminal by, changed the places of line. */
 static void record(struct mux_share *sh, const char *line, long long seq, int by, long long req) {
     static struct entry e[MUX_SLOTS];
     int n = parse_set(line, e, MUX_SLOTS);
@@ -174,7 +174,7 @@ static void record(struct mux_share *sh, const char *line, long long seq, int by
     set_applied(sh, by, req);
 }
 
-/* Whether a workspace other than pid changed place at after change base. */
+/* Whether a terminal other than pid changed place at after change base. */
 static bool changed_since(const struct mux_share *sh, int at, long long base, int pid) {
     return sh->place_seq[at] > base && sh->place_by[at] != pid;
 }
@@ -283,7 +283,7 @@ void share_prim_set(struct mux *m, int peer, const char *line) {
     apply_set(m, line);
     snprintf(out, sizeof(out), "set seq=%lld by=%d req=%lld%s", sh->seq + 1, pid, req, entries_of(line));
     record(sh, out, sh->seq + 1, pid, req);
-    bus_send(m->bus, -1, out); /* to every workspace, the sender too */
+    bus_send(m->bus, -1, out); /* to every terminal, the sender too */
     share_settle(m);
 }
 
@@ -303,6 +303,6 @@ void share_on_refused(struct mux *m, const char *line) {
     share_answered(sh, num(line, "req"));
     apply_set(m, line);
     if (num(line, "seq") > sh->seq) sh->seq = num(line, "seq");
-    mux_notice(m, "another workspace changed these places first: the change is undone");
+    mux_notice(m, "another terminal changed these places first: the change is undone");
     share_settle(m);
 }

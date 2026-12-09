@@ -1,5 +1,5 @@
 /* console/mux_field.c - the keys and drawing of a line of text being typed
- * (mux_field.h). Why one editor: every field in the workspace moves and
+ * (mux_field.h). Why one editor: every field in the terminal moves and
  * deletes the same way, as a text field does in other programs. */
 #include "mux_field.h"
 

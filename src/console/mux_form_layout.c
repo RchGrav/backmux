@@ -45,7 +45,7 @@ static bool check(struct mux *m, int f, char *why, size_t n) {
 
 static const char *hint(struct mux *m, int f, char *buf, size_t n) {
     (void)m, (void)buf, (void)n;
-    return f == L_ZONE ? "The zone this layout was last loaded or saved in loads it when the first workspace starts." : NULL;
+    return f == L_ZONE ? "The zone this layout was last loaded or saved in loads it when the first terminal starts." : NULL;
 }
 
 static bool save(struct mux *m) {

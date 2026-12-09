@@ -161,7 +161,7 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
-    bool add_new;   /* opening tagged rows: after the first, each pane goes where a new terminal goes (mux_take.c) */
+    bool add_new;   /* opening tagged rows: after the first, each pane goes where a new pane goes (mux_take.c) */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
@@ -379,7 +379,7 @@ void mux_pane_identify(struct mux *m, struct pane *p);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);
 int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on);
-FILE *mux_tmpfile(void); /* tmpfile(), closed on exec: processes the workspace starts do not inherit it */
+FILE *mux_tmpfile(void); /* tmpfile(), closed on exec: processes the terminal starts do not inherit it */
 /* mux_layout.c: the screen's decorations (the map functions: mux_map.h) */
 void mux_go_alt(struct mux *m);
 bool mux_decorated(const struct mux *m);
@@ -390,8 +390,8 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
 /* mux_slide.c */
 /* mux_layouts.c: a layout is one zone's panes. save keeps the zone in
  * view; load replaces zone z (-1: the zone in view), and keep, the
- * workspace's own shell, joins it. autoload loads each zone's marked layout
- * (backmux layout autoload) when the machine's first workspace starts. */
+ * terminal's own shell, joins it. autoload loads each zone's marked layout
+ * (backmux layout autoload) when the machine's first terminal starts. */
 bool mux_layout_save(struct mux *m, const char *name, const char **why);
 bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why);
 void mux_layout_autoload(struct mux *m, struct pane *first);
@@ -436,7 +436,7 @@ int mux_record_look(const struct mux *m, const char *id, char *command, size_t n
  * opened. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
-void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new terminal goes */
+void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
 /* mux_layout_member.c: one pane of a layout - its process by its saved

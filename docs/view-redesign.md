@@ -2,7 +2,7 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [The map](map-spec.md)
 
-Status: being built in the order of section 11; steps 1 to 7 are built
+Status: being built in the order of section 11; steps 1 to 8 are built
 (2026-12-09), and the map spec ([map-spec.md](map-spec.md)) and the
 glossary describe them. The owner chose this design.
 
@@ -16,8 +16,8 @@ removed.
 
 - **Terminal**: the window or tab of a terminal program (Windows
   Terminal, Terminal.app) in which `backmux shell` runs. A terminal shows
-  one zone at a time and owns that zone. Today's glossary calls it a
-  **workspace**; section 10 renames it.
+  one zone at a time and owns that zone. The glossary called it a
+  **workspace** until section 10 renamed it.
 - **View**: the rectangle of quads that a terminal shows, given by its
   top-left quad, its width and its height. Width and height are each 1 to
   6 quads, so a view can be 4 by 2 or 3 by 6.

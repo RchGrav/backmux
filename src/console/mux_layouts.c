@@ -74,7 +74,7 @@ bool mux_layout_changed(const struct mux *m, int z) {
 }
 
 /* Zone z holds layout NAME now, loaded or saved there; the zone loads it
- * again when the machine's first workspace starts (mux_layout_autoload).
+ * again when the machine's first terminal starts (mux_layout_autoload).
  * A linked machine's layout (NAME@MACHINE) is not loaded at start. Why:
  * the person goes to a zone and loads a layout there, so the zone, not a
  * setting of the layout, says where it goes. */
@@ -307,7 +307,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         m->vx = (z % 3) * MUX_ZONE + f.vx, m->vy = (z / 3) * MUX_ZONE + f.vy;
         mux_view_clamp(m, &m->vx, &m->vy);
     }
-    if (keep && !keep_placed && keep_at >= 0) (void)mux_base_add(m, keep); /* the workspace's shell joins the layout */
+    if (keep && !keep_placed && keep_at >= 0) (void)mux_base_add(m, keep); /* the terminal's shell joins the layout */
     mux_settle(m);
     m->dirty = true;
     mark_zone(m, z, label);
@@ -320,7 +320,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
 }
 
 /* Each zone's layout, the one last loaded or saved there (mark_zone), when
- * the machine's first workspace starts. */
+ * the machine's first terminal starts. */
 void mux_layout_autoload(struct mux *m, struct pane *first) {
     const char *home = backmux_console_home();
     int here = mux_view_zone(m);
@@ -372,7 +372,7 @@ void mux_serve_requests(struct mux *m) {
         !mux_read_small(req_path, req, sizeof(req)))
         return;
     unlink(req_path);
-    char verb[16] = "", a[96] = "", b[160] = "", why2[4096] = "Invalid workspace request";
+    char verb[16] = "", a[96] = "", b[160] = "", why2[4096] = "Invalid terminal request";
     const char *why = NULL;
     int ok = -1;
     if (sscanf(req, "%15s %95s %159s", verb, a, b) >= 2) {

@@ -5955,7 +5955,7 @@ wait_gone() {
 # detach. (backmux shell is the exception: it starts on a cleared screen.)
 test_inline_launch_keeps_the_screen() {
   "$BACKMUX_TEST_BIN" detach --size 80 16 --name term -- /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term 'echo line-one; echo line-two' -k Enter || { echo "could not type into the new terminal" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term 'echo line-one; echo line-two' -k Enter || { echo "could not type into the new pane" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex '^line-two$' --timeout 5000 >/dev/null || { echo "the shell did not print its two lines in 5 s" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term "\"$BACKMUX_TEST_REAL_BIN\" call --name inl -- /bin/sh" -k Enter || { echo "could not type the launch" >&2; return 1; }
   wait_launched term inl || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -6167,7 +6167,7 @@ test_panes_windows_and_swap() {
   done
   start_term term q1 120 30 || return 1
   for i in 2 3 4 5; do add_pane term "mark-q$i" "w${i}A" || return 1; done
-  # each new terminal took quad A of the first empty window, and the attach its place
+  # each new pane took quad A of the first empty window, and the attach its place
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:q1 12A:q2 13A:q3 14A:q4 15A:q5 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:q1 12A:q2 13A:q3 14A:q4 15A:q5 " ] || { echo "attaches not one to a window: $(mux_slots)" >&2; return 1; }
   arrange_panes term q2 w1B q3 w1C q4 w1D q5 w2A || return 1
@@ -7089,19 +7089,19 @@ run_test "a launch on a terminal is inline: the screen stays, chat is no eraser"
 run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
 run_test "footers, f, lock and Alt-arrows, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
-run_test "the grid: half-window slides, o and O, a new terminal in the next window when the active one is full" test_grid_new_terminals
+run_test "the grid: half-window slides, o and O, a new pane in the next window when the active one is full" test_grid_new_terminals
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 register_layout_tests
 run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
 run_test "an attach takes the active pane's place: a waiting shell ends, a running pane detaches, a pane here trades" test_attach_takes_the_active_pane_place
-run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new terminal goes" test_tagged_rows_open_beside_each_other
+run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new pane goes" test_tagged_rows_open_beside_each_other
 run_test "with no pane on screen (an empty window from the windows panel), an attach goes into the window on screen" test_attach_into_the_window_on_screen
 run_test "ending a pane (Ctrl-Space k, its x): an idle shell ends at once; a busy pane asks, n keeps it, a second click ends it" test_end_a_pane
 register_map_tests
-run_test "a new terminal still starts after an install replaced the running binary" test_new_terminal_after_reinstall
+run_test "a new pane still starts after an install replaced the running binary" test_new_terminal_after_reinstall
 run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
 run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, Ctrl-Space m, labels; the Record Manager moves a pane here" test_map_moves_and_zones
-run_test "bare backmux opens the workspace on a terminal; help inside it and with no terminal" test_bare_backmux_opens_the_workspace
+run_test "bare backmux shows panes in a terminal; help inside a pane and with no terminal" test_bare_backmux_opens_the_workspace
 run_test "the map: a pane moved on purpose is not pulled back when another passes its saved home" test_map_move_leaves_a_pane_moved_on_purpose
 run_test "the log viewer: type to filter, Space excludes lines like the selected one, Ctrl-R resets" test_viewer_filters_and_excludes
 run_test "the log viewer: help for its mode; numbers and times come from the index, none shown without one" test_viewer_help_and_index
@@ -7141,7 +7141,7 @@ register_chat_name_tests
 run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
 run_test "a bash terminal started from a Backmux bash terminal drops the inherited prompt hook" test_shell_drops_an_inherited_prompt_hook
 run_test "a bash terminal's prompt hook stays out of the environment of the programs it starts" test_prompt_hook_is_not_inherited
-run_test "a terminal opened with Ctrl-Space Enter inherits none of the workspace's temporary files" test_new_terminal_inherits_no_workspace_file
+run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept

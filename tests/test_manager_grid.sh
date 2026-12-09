@@ -100,7 +100,7 @@ test_manager_tabs() {
   "$BACKMUX_TEST_BIN" kill tabrun tabterm >/dev/null 2>&1 || true
 }
 
-# Over the Record Manager, Ctrl-Space x leaves the workspace, as it does
+# Over the Record Manager, Ctrl-Space x leaves the terminal, as it does
 # anywhere. It once reached the Record Manager as x, which opened an export
 # of the selected recording on a paused playback bar.
 test_manager_prefix_leaves() {
@@ -119,5 +119,5 @@ test_manager_prefix_leaves() {
 register_manager_grid_tests() {
   run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
   run_test "the Record Manager's tabs: Running, Ended, Saved, Layouts and Remotes; Tab, Shift-Tab and a click switch them" test_manager_tabs
-  run_test "the Record Manager: Ctrl-Space x leaves the workspace and opens no playback" test_manager_prefix_leaves
+  run_test "the Record Manager: Ctrl-Space x leaves the terminal and opens no playback" test_manager_prefix_leaves
 }

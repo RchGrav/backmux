@@ -5,7 +5,7 @@ Sign in to a new machine
 Signs in with ssh to the machine at <address> (a host name, a fully
 qualified domain name, or an IP address), adds this machine's public key
 there, saves it as a remote machine under the host name it reports, and
-opens its login shell: in a workspace, in a new pane; elsewhere, in this
+opens its login shell: in a terminal, in a new pane; elsewhere, in this
 terminal. After that, backmux <name> opens its shell, unless a program
 has that name.
 

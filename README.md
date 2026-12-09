@@ -10,7 +10,7 @@ Backmux runs terminal apps, agent harnesses, and background programs on your
 machine. A terminal keeps running after you detach. You can reattach, inspect
 its screen and logs, or return to an earlier point in its recording.
 
-Use the terminal workspace to arrange panes, save layouts, and message agents.
+Use Backmux in a terminal to arrange panes, save layouts, and message agents.
 The command line exposes the same managed processes to scripts and agents.
 
 ## Install
@@ -64,9 +64,9 @@ Use `backmux peek demo --image demo.png` to save a color screen snapshot
 while the terminal is running. Use `--json` to read screen text and cursor
 information from a script.
 
-## Use the workspace
+## Use the terminal
 
-Run `backmux` in a terminal to open the workspace. Press **Ctrl-Space**, then
+Run `backmux` in a terminal to show panes there. Press **Ctrl-Space**, then
 **Enter** to open a second shell in a pane. Press **Ctrl-Space**, then **?** to
 see the available controls.
 

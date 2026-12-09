@@ -818,7 +818,7 @@ int backmux_cmd_purge_action(const struct backmux_invocation *inv, const struct 
     /* A plain purge keeps the lost ones, and says so. Why kept: a lost
      * process is one the person did not end - a restart took it - and its
      * record is what starts it again (recall, the launcher, a layout), so
-     * sweeping it with the ended ones would throw away the workspace just
+     * sweeping it with the ended ones would throw away the terminal just
      * when it is wanted back. Why said: the sweep was silent, while the
      * launcher listed them, so a purge after a restart looked as if it had
      * not worked (seen: 6 removed, 24 still listed). */

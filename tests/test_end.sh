@@ -1,4 +1,4 @@
-# tests/test_end.sh - ending a pane's process from the workspace (the
+# tests/test_end.sh - ending a pane's process from the terminal (the
 # prefix then k, or the x at the right end of its name bar): a shell waiting
 # at its prompt ends at once; anything else asks "End NAME? y/n" first.
 # Sourced by test_backmux.sh, which registers these with run_test; it uses
@@ -20,7 +20,7 @@ test_end_a_pane() {
   shell=$(slot_name 11D)
   [ -n "$shell" ] || { echo "Ctrl-Space Enter opened no terminal: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  # the new terminal's shell, waiting at its prompt: ended at once
+  # the new pane's shell, waiting at its prompt: ended at once
   "$BACKMUX_TEST_BIN" send term -k C-Space -k k || return 1
   wait_slots "11A:ena " || { echo "Ctrl-Space k did not end the idle shell's pane" >&2; return 1; }
   for i in $(seq 1 50); do out_has "Running .* $shell\$" "$BACKMUX_TEST_BIN" list || break; sleep 0.1; done

@@ -26,14 +26,14 @@ its record. Layouts are plain text files in
                    give the layout another name; the zone that loads it
                    at start keeps it
 
-save and load act on one workspace: from inside a pane, the workspace that
-pane is in; otherwise the only workspace or, with several, the primary (the
-workspace that has run longest).
+save and load act on one terminal: from inside a pane, the terminal that
+pane is in; otherwise the only terminal or, with several, the primary (the
+terminal that has run longest).
 
 A load finds each pane's process by its ID, else by its name. It never
 starts a second copy of a process, except for a record with multi=on:
   - A running process is taken from where it is shown, also from the zone
-    of another workspace.
+    of another terminal.
   - A saved process that ended starts again.
   - An unsaved process that ended starts again under its ID; a shell
     starts with nothing typed into it. When purge has removed its record,
@@ -46,9 +46,9 @@ starts a second copy of a process, except for a record with multi=on:
 Panes in the zone that are not in the layout detach and keep running.
 
 Each zone remembers the layout last loaded or saved in it. When backmux
-shell starts as the machine's first workspace, it loads each zone's
+shell starts as the machine's first terminal, it loads each zone's
 layout into that zone, and its own shell joins the layout of its zone. A
-workspace that starts later loads no layout. A zone holds one layout, and
+terminal that starts later loads no layout. A zone holds one layout, and
 loading another there replaces it.
 
 In the terminal, Ctrl-Space s saves the zone in view over its layout. In a

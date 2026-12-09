@@ -112,7 +112,7 @@ test_connect_key_terminal() {
   "$BACKMUX_TEST_BIN" end conn >/dev/null 2>&1 || true
 }
 
-# In a workspace: connect signs in where it was typed, and the machine's
+# In a terminal: connect signs in where it was typed, and the machine's
 # shell opens in a new pane (start_shell_workspace and the other helpers:
 # test_pane_open.sh).
 test_connect_in_workspace() {
@@ -134,5 +134,5 @@ test_connect_in_workspace() {
 register_connect_tests() {
   run_test "connect: a password signs in once, the machine is saved by its host name (-2 for a second address); the key is added unless autokey is off, and -k adds it then" test_connect_password
   run_test "connect: by default the key is added and the shell runs on the machine, in that terminal" test_connect_key_terminal
-  run_test "connect: typed in a workspace, it signs in there and the machine's shell opens in a new pane" test_connect_in_workspace
+  run_test "connect: typed in a terminal, it signs in there and the machine's shell opens in a new pane" test_connect_in_workspace
 }

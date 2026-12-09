@@ -14,7 +14,7 @@
  * section 8): the link, and what backmux serves to a machine linked to it.
  *
  * The link is a process of its own (backmux remote _link NAME), not part of
- * a workspace, because it belongs to the machine (section 9, rule 5). It
+ * a terminal, because it belongs to the machine (section 9, rule 5). It
  * runs the machine's command with backmux remote serve --link HOST there,
  * which sends that machine's process records whenever they change:
  *   list
@@ -27,9 +27,9 @@
  * list's lines), which the Record Manager reads (console/mux_links.c); NAME
  * is the remote machine's name here, or the host name the linking machine
  * gave. The served side also listens on <store>/links/NAME.sock, where its
- * workspaces ask for a stream back from the linking machine
+ * terminals ask for a stream back from the linking machine
  * (linked_streams.c): their "open TOKEN ID" goes up the link. <store>/links/NAME.status says how the link
- * stands. A workspace attaches one of those processes through backmux
+ * stands. A terminal attaches one of those processes through backmux
  * remote _console NAME ID, which runs backmux remote serve --console ID
  * there: its standard input and output are then that process's console.
  * The console protocol runs over it unchanged. */
@@ -158,7 +158,7 @@ struct side {
     const char *keep_as;   /* the other machine's lists are kept as <keep_as>.list */
     const char *opens_for; /* the link: the machine's name, for its "open" lines; NULL: none taken */
     int in, out, err;
-    int listener; /* serve --link: <keep_as>.sock, where a workspace here asks for a stream; -1: none */
+    int listener; /* serve --link: <keep_as>.sock, where a terminal here asks for a stream; -1: none */
     bool (*go_on)(void *);
     void *ctx;
     bool *ever; /* the link: whether a list came */
@@ -264,7 +264,7 @@ static bool read_lines(struct reader *rd, const struct side *s, bool *got) {
         } else if (!rd->in_list && !strcmp(rd->buf, "unlinked")) {
             drop_file(s->store, s->keep_as, ".from"); /* messages to it are no longer held */
         } else if (!rd->in_list && s->opens_for && open_line(rd->buf, &a)) {
-            start_reverse(s->opens_for, &a); /* a workspace there attaches a process here, or runs a command */
+            start_reverse(s->opens_for, &a); /* a terminal there attaches a process here, or runs a command */
         }
         memmove(rd->buf, rd->buf + used, rd->len - used);
         rd->len -= used;
@@ -281,7 +281,7 @@ static void set_status(const struct backmux_store *store, const char *name, cons
         remote_write_whole(path, line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
 }
 
-/* A workspace or command here asks for a stream: its line goes up the link. */
+/* A terminal or command here asks for a stream: its line goes up the link. */
 static bool pass_request(const struct side *s) {
     int c = accept(s->listener, NULL, NULL);
     if (c < 0) return true;

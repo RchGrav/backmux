@@ -329,9 +329,9 @@ pid_t mux_spawn_self(const char *cwd, int input, char *const args[], FILE *error
 }
 
 /* tmpfile(), closed on exec. Why: otherwise a process that the run starts,
- * such as a new terminal's shell, keeps the file open by number after the
+ * such as a new pane's shell, keeps the file open by number after the
  * run ends. A shell that wrote to that number put text into a later run's
- * output, and the workspace read "p" as a new terminal's ID. */
+ * output, and the terminal read "p" as a new pane's ID. */
 FILE *mux_tmpfile(void) {
     FILE *f = tmpfile();
     if (f && fcntl(fileno(f), F_SETFD, FD_CLOEXEC) != 0) {

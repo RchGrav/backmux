@@ -15,7 +15,7 @@ recorded as one change and shown at once.
 3. Use the playback keys listed by `backmux help keys`. `[` and `]` change
    runs, and Enter or Esc closes playback.
 
-In the workspace, press **Ctrl-Space**, then **,** to open paused playback for
+In the terminal, press **Ctrl-Space**, then **,** to open paused playback for
 the active pane. Drag on the progress bar to seek to a point in the recording.
 
 ## Export

@@ -3,12 +3,12 @@ Agents reach you as {chat}: your chat name (Ctrl-Space c opens chat).
 [all]
 
 LAUNCH PROGRAMS
-  backmux                                 Open your workspace (on a terminal)
+  backmux                                 Show panes in this terminal
   backmux shell [<shell>]                 The same, naming the shell to run
   backmux call <program> [<args>]         Start a terminal program, attached
   backmux detach <program> [<args>]       Start a terminal program, detached
   backmux server <program> [<args>]       Start a program with no terminal
-  backmux <name>                          Open it, in a new pane in a workspace
+  backmux <name>                          Open it, in a new pane in a terminal
   backmux connect [<user>@]<address>      Sign in to a new machine and save it
   Put --name <name> before <program> to name it; otherwise one is made.
 
