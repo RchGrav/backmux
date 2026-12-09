@@ -132,10 +132,13 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);
     /* The wheel scrolls back through the pane's text when its program has
-     * not asked for the mouse, or with Shift held (mux_scroll.c). While the
-     * past is shown the pointer is not the program's. */
+     * not asked for the mouse, or with Shift held (mux_scroll.c). A locked
+     * pane suppresses plain wheel scrollback unless Shift is held or
+     * scrollback is already open. While the past is shown the pointer is
+     * not the program's. */
     bool scrolled = mux_scroll_on(m, p);
-    if (wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled) && mux_scroll_wheel(m, p, button == 0)) return;
+    bool lock_wheel = mux_pane_locked(p) && !(b & 4) && !scrolled;
+    if (wheel && !lock_wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled) && mux_scroll_wheel(m, p, button == 0)) return;
     if (!scrolled && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 12)) && mux_copy_mouse(m, p, b, row, col, release)) return;
     if (changed_focus) return;
     if (scrolled || modes.mouse == BACKMUX_MOUSE_NONE) return;
