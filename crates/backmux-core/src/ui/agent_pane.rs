@@ -13,6 +13,7 @@ use ratatui::text::{Line, Span};
 use super::agent_cmd::{first_installed_harness, inspect_broker, plan, running_brokers, start_broker, AgentPlan};
 use super::agent_conn::{ConnEvent, Connection};
 use super::commands::TranscriptEntry;
+use super::diff_files::SessionDiffs;
 use super::menu::CommandMenu;
 use super::permission::PermKey;
 use super::session::{Effect, Session, SessionTarget};
@@ -172,6 +173,11 @@ impl AgentPane {
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         let running = self.attached.as_ref().is_some_and(|(s, _)| s.is_running() && s.controlling());
         running.then(|| self.with_session(Session::cancel))
+    }
+
+    /// The files that the session changed, when an agent is attached.
+    pub fn diffs(&self) -> Option<&SessionDiffs> {
+        self.attached.as_ref().map(|(s, _)| s.turn().diffs())
     }
 
     /// True while a permission box waits for this pane's answer.

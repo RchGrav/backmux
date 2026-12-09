@@ -14,6 +14,11 @@ execute tool call for "rm -rf build" that asks permission with
 session/request_permission (options allow_once and reject_once). The turn
 ends when the permission is answered or the turn is cancelled. With
 --answers FILE, each answer's outcome is appended to FILE as one JSON line.
+
+The prompt "edit" runs a turn with two completed edit tool calls that carry
+ACP diff content: the first changes src/app.py; the second changes
+src/app.py again and creates notes.md. The session's net change is +3 -2 for
+src/app.py and +3 -0 for notes.md.
 """
 import json
 import sys
@@ -72,6 +77,29 @@ def start_tools(rid):
                     {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}]}})
 
 
+APP = ["import sys", "", "def main():", '    name = "world"', '    print("hello", name)', "    return 0",
+       "", "", "def helper():", "    return 1", "", 'if __name__ == "__main__":', "    sys.exit(main())"]
+
+
+def lines(rows):
+    return "\n".join(rows) + "\n"
+
+
+def run_edits(rid):
+    first = APP[:3] + ['    name = "Backmux"'] + APP[4:]
+    second = first[:5] + ['    print("bye")'] + first[5:9] + ["    return 2"] + first[10:]
+    update("tool_call", toolCallId="e1", title="Edit src/app.py", kind="edit", status="completed",
+           locations=[{"path": "src/app.py"}],
+           content=[{"type": "diff", "path": "src/app.py", "oldText": lines(APP), "newText": lines(first)}])
+    update("tool_call", toolCallId="e2", title="Edit src/app.py and notes.md", kind="edit", status="completed",
+           locations=[{"path": "src/app.py"}],
+           content=[{"type": "diff", "path": "src/app.py", "oldText": lines(first), "newText": lines(second)},
+                    {"type": "diff", "path": "notes.md", "oldText": None,
+                     "newText": lines(["# Notes", "", "Renamed the greeting."])}])
+    update("agent_message_chunk", content=text("Edited two files.\n"))
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+
+
 def finish_tools(outcome):
     if ANSWERS:
         with open(ANSWERS, "a") as f:
@@ -111,6 +139,9 @@ for line in sys.stdin:
         asked = " ".join(b.get("text", "") for b in params.get("prompt", []))
         if asked == "tools":
             start_tools(rid)
+            continue
+        if asked == "edit":
+            run_edits(rid)
             continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
         if "slow" in asked:
