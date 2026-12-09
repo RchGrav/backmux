@@ -175,6 +175,10 @@ void backmux_console_tell_attached(const struct backmux_store *store, const char
  * at the end of the grace period: it returns to the place it left, if
  * that place is free (docs/linked-workspaces.md, section 9, rule 6). */
 void backmux_console_tell_return(const struct backmux_store *store, const char *id);
+/* One-shot tool message to the primary over <store>/bus/sock using the
+ * `hello tool pid=<pid> v=<BUS_VERSION>` form so the tool never joins the
+ * primary succession order. Returns true if connected and sent. */
+bool backmux_bus_tool_send(const struct backmux_store *store, const char *line);
 /* The console of the process this process runs inside (BACKMUX_ID), when it
  * has one: an attach started from here is nested in that process's terminal,
  * and says so to that process's broker for as long as it is attached. The

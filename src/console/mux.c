@@ -5,6 +5,7 @@
 #include "mux_export.h"
 #include "bus.h"
 #include "mux_share.h"
+#include "mux_approval.h"
 #include "mux_links.h"
 
 bool g_bar = true;  /* prefix f: the bar along the bottom */
@@ -142,6 +143,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     struct backmux_term_signals sig;
     backmux_term_signals_install(&sig, true);
     mux_share_open(m); /* joins the machine's map first: the first pane opens in this terminal's zone */
+    mux_approval_scan(m); /* startup scan only; live updates arrive over the bus */
     struct pane *first = mux_pane_open(ff.id[0] ? ff.id : "", ff.name[0] ? ff.name : "process", first_sock, m->trows, m->tcols, &why);
     if (!first) {
         mux_share_close(m);
@@ -202,7 +204,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
          * here for good (backmux shell). */
         if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
             m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !mux_panels_shown(m) &&
-            !(m->chat && chat_on_screen(m->chat, m->now))) {
+            !mux_approval_active(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
              * be in the first */
             struct pane *p = NULL;
@@ -277,6 +279,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         if (hold && hold < timeout) timeout = hold;
         int64_t bus_due = bus_due_in(m->bus, m->now);
         if (bus_due >= 0 && bus_due < timeout) timeout = (int)bus_due + 1;
+        int64_t appr_due = mux_approval_due(m);
+        if (appr_due >= 0 && appr_due < timeout) timeout = (int)appr_due + 1;
         int pr = poll(pfds, nf, timeout);
         if (pr < 0 && errno != EINTR) {
             rc = 1;
@@ -350,6 +354,7 @@ out:
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
     mux_chat_release(m);
     chat_free(m->chat);
+    mux_approval_free(m);
     mux_share_close(m);
     comp_free(m->comp);
     char mux_path[BACKMUX_PATH_MAX];
