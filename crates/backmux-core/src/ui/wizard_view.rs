@@ -1,0 +1,232 @@
+//! Draws the first-run offer and the wizard in the area above the input
+//! rules, as the command menu is drawn.
+
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::Frame;
+
+use super::setup::{Found, Harness};
+use super::wizard::{Step, Wizard, QUESTION_COUNT};
+
+/// The one-line first-run offer.
+pub const OFFER_TEXT: &str = "First run: set up Backmux? Enter to start, Esc to skip";
+
+const LABEL_WIDTH: usize = 17;
+
+fn dim() -> Style {
+    Style::default().fg(Color::DarkGray)
+}
+
+fn plain(text: impl Into<String>) -> Line<'static> {
+    Line::from(text.into())
+}
+
+fn note(text: impl Into<String>) -> Line<'static> {
+    Line::from(Span::styled(text.into(), dim()))
+}
+
+fn row(label: &str, value: impl Into<String>) -> Line<'static> {
+    Line::from(format!("  {label:<LABEL_WIDTH$}{}", value.into()))
+}
+
+/// Width of a harness-name list after its label, so a row fits 80 columns.
+const NAMES_WIDTH: usize = 58;
+
+/// Adds `label` and the harness names, comma-separated and wrapped under the
+/// first row; `none` when there are none.
+fn name_rows(lines: &mut Vec<Line<'static>>, label: &str, hs: &[&Harness]) {
+    let mut rows: Vec<String> = Vec::new();
+    for (i, h) in hs.iter().enumerate() {
+        let item = if i + 1 < hs.len() { format!("{}, ", h.name) } else { h.name.to_string() };
+        match rows.last_mut() {
+            Some(r) if r.len() + item.trim_end().len() <= NAMES_WIDTH => r.push_str(&item),
+            _ => rows.push(item),
+        }
+    }
+    if rows.is_empty() {
+        rows.push("none".to_string());
+    }
+    for (i, r) in rows.into_iter().enumerate() {
+        lines.push(row(if i == 0 { label } else { "" }, r.trim_end().to_string()));
+    }
+}
+
+/// The wizard's lines for its current step, and the row and column of the
+/// text cursor on a text step.
+pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
+    let progress = match w.progress() {
+        Some(n) => format!("{n}/{QUESTION_COUNT}"),
+        None => "Summary".to_string(),
+    };
+    let mut lines = vec![Line::from(vec![
+        Span::styled("Set up Backmux", Style::default().add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" · {progress}"), dim()),
+    ])];
+    let mut cursor = None;
+    let mut text_field = |lines: &mut Vec<Line<'static>>, label: &str| {
+        let prefix = format!("  {label:<LABEL_WIDTH$}");
+        cursor = Some((lines.len(), prefix.chars().count() + w.text().chars().count()));
+        lines.push(Line::from(vec![
+            Span::raw(prefix),
+            Span::styled(w.text().to_string(), Style::default().fg(Color::Cyan)),
+        ]));
+    };
+
+    match w.step() {
+        Step::Harnesses => {
+            lines.push(plain("Agent harnesses on PATH or in ~/.cache/backmux/agents:"));
+            let (found, missing): (Vec<_>, Vec<_>) =
+                w.harnesses().iter().partition(|h| h.found.is_some());
+            name_rows(&mut lines, "Installed", &found);
+            name_rows(&mut lines, "Not found", &missing);
+            if found.iter().any(|h| matches!(h.found, Some(Found::Cache(_)))) {
+                lines.push(note("  Some are installed by Backmux in ~/.cache/backmux/agents."));
+            }
+            lines.push(note("  Installed only: this step starts no harness and checks no sign-in."));
+        }
+        Step::Usage => {
+            lines.push(plain("How will you use Backmux?"));
+            lines.push(note("  No agents: the interface hides agent commands. /wizard changes it."));
+        }
+        Step::ChatName => {
+            lines.push(plain("Your chat name: the sender name of your messages."));
+            text_field(&mut lines, "Chat name");
+        }
+        Step::Remote => {
+            lines.push(plain("Remote machines: sign in to one now?"));
+            lines.push(note("  Later: backmux connect [<user>@]<address>, or /connect here."));
+        }
+        Step::Address => {
+            lines.push(plain("Machine to sign in to, as [<user>@]<address>:"));
+            text_field(&mut lines, "Address");
+            lines.push(note("  backmux connect runs on this terminal after you save."));
+        }
+        Step::Summary => {
+            let a = w.answers();
+            lines.push(row("Agent features", if a.agents { "on" } else { "off (no agents)" }));
+            lines.push(row("Chat name", a.chat_name.clone()));
+            lines.push(row(
+                "Remote machine",
+                match &a.connect {
+                    Some(addr) => format!("sign in to {addr} after saving"),
+                    None => "later".to_string(),
+                },
+            ));
+            lines.push(note("  Saves with backmux config set to ~/.config/backmux/config."));
+        }
+    }
+
+    for (idx, choice) in w.choices().iter().enumerate() {
+        lines.push(if idx == w.selected() {
+            Line::from(Span::styled(
+                format!("▸ {choice}"),
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ))
+        } else {
+            plain(format!("  {choice}"))
+        });
+    }
+    if let Some(err) = w.error() {
+        lines.push(Line::from(Span::styled(
+            format!("  {err}"),
+            Style::default().fg(Color::Red),
+        )));
+    }
+    let leave = if w.step() == Step::Harnesses { "leave" } else { "back" };
+    lines.push(note(match w.step() {
+        Step::Summary => "Enter save · Esc back".to_string(),
+        _ if w.is_text_step() => "Enter next · Esc back".to_string(),
+        _ if w.choices().len() == 1 => format!("Enter continue · Esc {leave}"),
+        _ => format!("Up/Down select · Enter choose · Esc {leave}"),
+    }));
+    (lines, cursor)
+}
+
+/// Rows the wizard needs, at most `max_rows`.
+pub fn wizard_height(w: &Wizard, max_rows: u16) -> u16 {
+    (wizard_lines(w).0.len() as u16).min(max_rows)
+}
+
+/// Draws the wizard into `area`; returns where the text cursor goes on a
+/// text step.
+pub fn render_wizard(frame: &mut Frame<'_>, area: Rect, w: &Wizard) -> Option<Position> {
+    let (lines, cursor) = wizard_lines(w);
+    frame.render_widget(Paragraph::new(lines), area);
+    let (row, col) = cursor?;
+    let y = area.y.checked_add(row as u16).filter(|y| *y < area.y + area.height)?;
+    let x = area.x.saturating_add(col as u16).min(area.x + area.width.saturating_sub(1));
+    Some(Position::new(x, y))
+}
+
+/// Draws the one-line first-run offer.
+pub fn render_offer(frame: &mut Frame<'_>, area: Rect) {
+    let line = Line::from(Span::styled(OFFER_TEXT, Style::default().fg(Color::Yellow)));
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::wizard::WizardKey;
+
+    fn text(lines: &[Line<'_>]) -> String {
+        lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn harness_step_lists_installed_and_missing() {
+        let hs = vec![
+            Harness { name: "claude", found: Some(Found::Path("/bin/claude".into())) },
+            Harness { name: "codex", found: None },
+        ];
+        let w = Wizard::new(hs, "alice".into());
+        let (lines, cursor) = wizard_lines(&w);
+        let t = text(&lines);
+        assert!(t.contains("Set up Backmux · 1/4"));
+        assert!(t.contains("Installed        claude"));
+        assert!(t.contains("Not found        codex"));
+        assert!(t.contains("▸ Continue"));
+        assert!(t.contains("Enter continue · Esc leave"));
+        assert!(cursor.is_none());
+    }
+
+    #[test]
+    fn long_name_lists_wrap_within_80_columns() {
+        let hs: Vec<_> = crate::ui::setup::HARNESS_PROGRAMS
+            .iter()
+            .map(|&name| Harness { name, found: None })
+            .collect();
+        let (lines, _) = wizard_lines(&Wizard::new(hs, String::new()));
+        assert!(lines.iter().all(|l| l.width() <= 80), "{lines:?}");
+        let t = text(&lines);
+        assert!(t.contains("Installed        none"));
+        assert!(t.contains("aider"));
+    }
+
+    #[test]
+    fn chat_name_step_places_the_cursor_after_the_text() {
+        let mut w = Wizard::new(Vec::new(), "al".into());
+        w.handle_key(WizardKey::Enter);
+        w.handle_key(WizardKey::Enter);
+        let (lines, cursor) = wizard_lines(&w);
+        let (row, col) = cursor.unwrap();
+        assert_eq!(lines[row].to_string(), "  Chat name        al");
+        assert_eq!(col, 2 + LABEL_WIDTH + 2);
+    }
+
+    #[test]
+    fn summary_lists_answers() {
+        let mut w = Wizard::new(Vec::new(), "al".into());
+        for k in [WizardKey::Enter, WizardKey::Down, WizardKey::Enter, WizardKey::Enter,
+                  WizardKey::Enter] {
+            w.handle_key(k);
+        }
+        let t = text(&wizard_lines(&w).0);
+        assert!(t.contains("Summary"));
+        assert!(t.contains("off (no agents)"));
+        assert!(t.contains("Chat name        al"));
+        assert!(t.contains("Enter save · Esc back"));
+    }
+}

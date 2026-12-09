@@ -7,6 +7,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::registry::{CommandGroup, HarnessCommand, BACKMUX_COMMANDS};
+use super::setup::is_agent_command;
 
 const MAX_VISIBLE_ITEMS: usize = 8;
 
@@ -41,6 +42,7 @@ pub struct CommandMenu {
     items: Vec<MenuItem>,
     selected: usize,
     harness_commands: Vec<HarnessCommand>,
+    hide_agent_commands: bool,
 }
 
 impl CommandMenu {
@@ -52,6 +54,14 @@ impl CommandMenu {
     /// Replaces the dynamic harness command list shown in the second group.
     pub fn set_harness_commands(&mut self, commands: Vec<HarnessCommand>) {
         self.harness_commands = commands;
+        if self.open {
+            self.rebuild_items();
+        }
+    }
+
+    /// Hides the agent-only commands (`agent-features off`).
+    pub fn set_hide_agent_commands(&mut self, hide: bool) {
+        self.hide_agent_commands = hide;
         if self.open {
             self.rebuild_items();
         }
@@ -159,6 +169,9 @@ impl CommandMenu {
         let q = self.query.to_ascii_lowercase();
         let mut backmux_matches: Vec<(u8, usize, MenuItem)> = Vec::new();
         for (idx, cmd) in BACKMUX_COMMANDS.iter().enumerate() {
+            if self.hide_agent_commands && is_agent_command(cmd.name) {
+                continue;
+            }
             if let Some(rank) = match_rank(cmd.name, cmd.description, &q) {
                 backmux_matches.push((
                     rank,
@@ -361,6 +374,18 @@ mod tests {
         // Adding a space closes the command-name menu so user can type arguments.
         menu.sync_from_input(&["/list ".to_string()]);
         assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn agent_commands_hide_while_agent_features_are_off() {
+        let mut menu = CommandMenu::new();
+        menu.set_hide_agent_commands(true);
+        menu.sync_from_input(&["/".to_string()]);
+        let names: Vec<_> = menu.items().iter().map(|i| i.slash_name.as_str()).collect();
+        assert!(!names.contains(&"/mcp") && !names.contains(&"/acp"));
+        assert!(names.contains(&"/wizard") && names.contains(&"/list"));
+        menu.set_hide_agent_commands(false);
+        assert!(menu.items().iter().any(|i| i.slash_name == "/mcp"));
     }
 
     #[test]
