@@ -1,0 +1,9 @@
+Terminal panel
+  Arrows        Go to the zone beside
+  1-9           Go to that zone; back to the windows panel
+  Enter w       Back to the windows panel
+  Click         Show that window
+  Double-click  Show that window; open the windows panel there
+  Esc           Close the panel
+  ?             Show these keys
+1-9, Enter or w open a temporary panel.

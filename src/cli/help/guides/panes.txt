@@ -97,11 +97,11 @@ another window to trade them. Drag the view's lower-right corner to change
 its size. The panel's keys move a cursor over the quads: arrows, or a
 window number and then a quad letter, as a label reads (3d). Enter moves
 the view to the cursor, Shift-arrows change its size, / | \ and - set the
-window's control, ] cuts the pane under the cursor and [ pastes it, z opens
-the terminal panel, and Esc cancels a cut or closes the panel. While zoomed,
-the heavy box goes around the zoomed pane. With
-a view on, the panel shows the panes as the view arranges them, and a drop
-on a quad is refused.
+window's control, ] cuts the pane under the cursor and [ pastes it, t or z
+goes to the terminal panel, Esc cancels a cut or closes the panel, and ?,
+or a click on (?) on the title bar, shows the panel's keys. While zoomed,
+the heavy box goes around the zoomed pane. With a view on, the panel shows
+the panes as the view arranges them, and a drop on a quad is refused.
 
 A right click on a pane in the windows panel opens its menu, for that pane
 whether it is active or not: Zoom (Zoom off on the zoomed pane), Info (the

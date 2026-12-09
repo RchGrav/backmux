@@ -35,18 +35,6 @@ NEW PANES AND ZONES
                     view's width, Up and Down its height, 1 to 6 quads;
                     Esc closes it; drag its title bar to move it
 
-THE WINDOWS PANEL (Ctrl-Space w)
-  Arrows          Move the cursor over the quads
-  1-9, then a-d   Move the cursor to that window, then that quad (3d)
-  Enter           Move the view's top-left corner to the cursor
-  Shift-arrows    Change the view's size
-  /               Toggle the window's [|] or [-]
-  | or \  -        Set the window's control to [|], or to [-]
-  ]  [            Cut the pane under the cursor; paste it at the cursor
-  z or t          Go to the terminal panel; opened here, it closes
-                  when 1-9, Enter or w comes back
-  Esc             Cancel a cut; else close the panel
-
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
   Tab Shift-Tab   Next or previous tab: Running, Ended, Saved, Layouts,

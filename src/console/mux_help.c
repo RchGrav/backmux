@@ -91,14 +91,21 @@ void mux_draw_help(struct mux *m) {
     char pk[16], dk[16];
     mux_key_label(m->prefix, pk);
     mux_key_label(m->detach_key, dk);
-    bool pane_keys = mux_play_on(m, m->active) || mux_scroll_on(m, m->active);
-    const char *page = mux_play_on(m, m->active) ? "keys/playback" : mux_scroll_on(m, m->active) ? "keys/scrollback" : "keys/prefix";
+    /* the keys of what has the keyboard: a map panel, playback or the
+     * scrollback, else the prefix keys */
+    int panel = mux_panel_is_open(m, m->pn.keys) ? m->pn.keys : PANEL_NONE;
+    const char *page = panel == PANEL_WINDOWS            ? "keys/windows"
+                       : panel == PANEL_ZONES            ? "keys/terminal"
+                       : mux_play_on(m, m->active)       ? "keys/playback"
+                       : mux_scroll_on(m, m->active)     ? "keys/scrollback"
+                                                         : "keys/prefix";
+    bool pane_keys = strcmp(page, "keys/prefix") != 0;
     int n = load_keys(page, pk, dk);
     const struct help_line *l = g_keys;
     if (n == 0) return;
     char title[64];
     if (!pane_keys) snprintf(title, sizeof(title), "Keys after %s", pk);
-    else if (!l[0].key) { /* playback or the scrollback: its name is the title, not a heading too */
+    else if (!l[0].key) { /* a mode or panel page: its name is the title, not a heading too */
         snprintf(title, sizeof(title), "%s", l[0].what);
         l++, n--;
     } else snprintf(title, sizeof(title), "Keys");

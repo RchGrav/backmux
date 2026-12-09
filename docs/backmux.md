@@ -403,6 +403,7 @@ The windows panel's keys move a cursor over the quads:
 | `[` | Paste the cut pane at the cursor; a pane there trades places with it. |
 | `z` or `t` | Go to the terminal panel. |
 | Esc | With a cut held, cancel the cut. Otherwise close the panel. |
+| `?` | Show the panel's keys. On the terminal panel, `?` shows its keys too. A click on **(?) Help** on the windows panel's title bar, or **(?)** on the terminal panel's, does the same. |
 
 The control keys act on the window under the cursor: `1/5/` toggles
 windows 1 and 5, and `1|5-` sets window 1 to `[|]` and window 5 to `[-]`.

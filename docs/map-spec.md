@@ -397,8 +397,11 @@ junctions with gaps.
   Shift+arrows change the view's size; / toggles the window's [|] or [-],
   | or \ sets [|], - sets [-]; ] cuts the pane under the cursor (halftone
   blocks on its quad, its process running) and [ pastes it at the cursor;
-  z or t goes to the terminal panel; Esc cancels a cut, else closes the panel
-  (`src/console/mux_map_keys.c`). The view's lower-right corner is a
+  z or t goes to the terminal panel; Esc cancels a cut, else closes the panel;
+  ? shows the panel's keys, as on the terminal panel (`keys/windows`,
+  `keys/terminal`; `src/console/mux_map_keys.c`). The title bar holds
+  "(?) Help" left of the close control, "(?)" on the narrower terminal
+  panel, where the zoom slider was; a click on it shows the same keys. The view's lower-right corner is a
   handle, drawn ◢: a drag on it moves that corner to the nearest quad
   boundary, the top-left corner staying.
 
