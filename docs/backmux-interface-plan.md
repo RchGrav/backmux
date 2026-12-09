@@ -47,7 +47,9 @@ The interface runs in an ordinary Backmux pane. From top to bottom:
    with line numbers, added lines green and removed lines red. It shows
    ACP diff content (v1 tool-call `diff` content; v2 diff file states). It
    opens with a key or by clicking a diff in the transcript, and closes
-   with Esc.
+   with Esc. **(filled in, 2026-12-09: no click yet; the interface does not
+   capture the mouse, because capture would take the wheel and text
+   selection from the terminal's scrollback. Ctrl-G and `/diff` open it.)**
 
 The interface draws on the primary screen, not the alternate screen, as
 typical harnesses do. The terminal's own scrollback then keeps the

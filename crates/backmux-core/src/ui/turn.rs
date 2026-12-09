@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
+use super::diff_files::SessionDiffs;
 use super::permission::{Answer, PermKey, PermissionBox};
 use super::plan_view::Plan;
 use super::session::Effect;
@@ -36,6 +37,8 @@ pub struct Turn {
     /// The controller's name when the last request was made.
     controller: Option<String>,
     newest: Newest,
+    /// Every file that the session's diffs changed, for the diff panel.
+    diffs: SessionDiffs,
 }
 
 impl Turn {
@@ -45,6 +48,10 @@ impl Turn {
 
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    pub fn diffs(&self) -> &SessionDiffs {
+        &self.diffs
     }
 
     pub fn tool_call(&mut self, update: &Value) -> Vec<TranscriptEntry> {
@@ -69,6 +76,7 @@ impl Turn {
     }
 
     fn note_content(&mut self, update: &Value) {
+        self.diffs.note(update);
         if update["content"].as_array().is_some_and(|c| !c.is_empty()) {
             self.newest = Newest::ToolOutput;
         }

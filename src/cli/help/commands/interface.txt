@@ -28,6 +28,7 @@ Keys:
   Esc Esc                 Clear non-empty input
   Shift-Tab               Next value of the agent's mode
   Ctrl-O                  Open or close the latest tool output or reasoning
+  Ctrl-G                  Open or close the diff panel
   Ctrl-T                  Take control of the agent (when watching)
   Ctrl-D (empty input)    Exit the interface
 
@@ -36,9 +37,17 @@ Permission request keys (while the permission box is open):
   Up / Down, Enter        Select an option and choose it
   Esc                     Reject once: the reject_once option, else cancelled
 
+Diff panel keys (while the diff panel is open):
+  Up / Down, j / k        Select a file; in the diff, scroll one line
+  Tab                     Move between the file list and the diff
+  PgUp / PgDn             Scroll the diff one page
+  n / p                   Go to the next or previous hunk
+  Esc, Ctrl-G, Ctrl-C     Close the panel
+
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
   /agent [harness | id]   Start an agent, or attach to a running one
+  /diff                   Show the files the agent changed in this session
   /<harness>:<command>    Run the attached agent's own command
   /<command> [args]       Run any Backmux CLI command (type / for the menu)
   /wizard                 Set up Backmux: agents, chat name, remote machine
@@ -103,6 +112,18 @@ the whole output of the latest tool call, or the latest reasoning when that
 is newer. A tool call that has not ended stays above the input and moves to
 the transcript when it completes or fails, or when the turn ends.
 
+Diff panel: Ctrl-G or /diff opens a panel above the input with every file
+that the session's ACP diff content changed, live or replayed. Each file
+shows its net change: from the first old text to the latest new text that
+the agent sent for that path. The list gives each file's path and its added
+(+) and removed (−) line counts. The diff shows the selected file in hunks
+with 3 lines of context, the old and new line numbers, added lines in green
+with "+", and removed lines in red with "−". Line ends (LF or CRLF) are not
+compared. On a pane at least 100 columns wide the list is beside the diff;
+on a narrower pane the list is above it. While the panel is open it takes
+every key. A permission request hides the panel until it is answered. With
+no changes, /diff and Ctrl-G print "No changes in this session yet."
+
 Plan: the agent's plan shows above the input as a checklist (☐ pending,
 ◐ in progress, ☑ completed). Each plan update replaces it. The checklist is
 printed to the transcript when the turn ends.
@@ -120,7 +141,7 @@ The agent's own commands are in the menu after Backmux's, as
 /<harness>:<command>; the interface sends /<command> to the agent as a
 prompt.
 
-With agent-features off, the menu leaves out /agent, /mcp, and /acp, the
+With agent-features off, the menu leaves out /agent, /diff, /mcp, and /acp, the
 status line says "no agents", and plain text or an agent command prints a
 notice.
 
