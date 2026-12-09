@@ -191,6 +191,37 @@ Each item names the code that implements it.
    **(agreed)**
 5. Messages between machines go over the link between linked machines.
    There is no second protocol between machines. **(agreed)**
+6. The broker shows each prompt to the other clients. When the controller
+   sends `session/prompt`, the broker logs it and sends it to every other
+   joined client as `session/update` notifications with `sessionUpdate`
+   `user_message_chunk`, one per content block. A text block keeps its
+   text. Another block becomes a placeholder such as `[image]` or
+   `[resource: <uri>]`. The sender does not receive its own prompt back. A
+   client that joins later receives the prompt in the replay, before the
+   agent's reply. Secret values are masked, as in the rest of the log.
+   **(filled in, 2026-12-09)**
+7. The broker reports turn state as `_backmux/event` notifications. A turn
+   is the time while at least one forwarded prompt has no response from
+   the agent. The broker sends `{"type": "turn_started"}` when it forwards
+   the first prompt. It sends `{"type": "turn_ended", "stopReason": ...}`
+   when the last response arrives. After an error response, `stopReason` is
+   null and `error` holds the message; when the agent exits during a turn,
+   `error` is `"agent exited"`. The log keeps both events, but the replay
+   leaves them out. Instead, a client that joins during a turn receives
+   `turn_started` at the end of the replay, before the `replay_complete`
+   marker. The interface shows "running" on the left of its status line
+   during a turn, in the controlling pane and in watching panes.
+   **(filled in, 2026-12-09)**
+8. A client can name itself in `initialize` with
+   `_meta.backmux.client.name`. The broker removes control characters and
+   keeps at most 64 characters. The interface sends "<chat name>'s
+   interface", from the `chat-name` setting, or "interface" when the
+   setting is unset. A client that sends no name, such as an editor through
+   `backmux acp --attach`, is named `editor <client ID>`. The events
+   `controller_changed` (`controllerName`, `previousName`),
+   `client_overflow` and `client_closed` (`clientName`) carry the names, so
+   the interface says "Control moved to rich's interface" rather than a
+   client number. **(filled in, 2026-12-09)**
 
 ## 6. The Backmux interface
 

@@ -4,11 +4,13 @@
 It answers initialize, session/new, session/prompt, and
 session/set_config_option on standard input and output, one JSON-RPC
 message per line. A prompt gets one reasoning chunk and two message chunks,
-then the response. It reports config options (model "opus", thought_level
+then the response; when the prompt contains "slow", the message chunks
+come after a pause of SLOW_SECONDS. It reports config options (model "opus", thought_level
 "high", and a mode) and one command, "review". It starts no real agent.
 """
 import json
 import sys
+import time
 
 OPTIONS = [
     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "opus",
@@ -19,6 +21,7 @@ OPTIONS = [
      "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]},
 ]
 SESSION = "fake-session-1"
+SLOW_SECONDS = 3
 
 
 def send(msg):
@@ -54,6 +57,8 @@ for line in sys.stdin:
     elif method == "session/prompt":
         asked = " ".join(b.get("text", "") for b in params.get("prompt", []))
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
+        if "slow" in asked:
+            time.sleep(SLOW_SECONDS)
         update("agent_message_chunk", content=text("Fake reply to "))
         update("agent_message_chunk", content=text(asked + ".\n"))
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})

@@ -3,8 +3,8 @@
 # an ACP broker for a fake agent (tests/fake_acp_agent.py) and attaches to it
 # as controller; a prompt shows the reply, the folded reasoning, and the
 # status line's model and thinking level; the agent's command is in the menu;
-# a second interface watches and takes control with Ctrl-T. No real agent
-# starts.
+# a second interface replays the prompts, shows the other pane's turn as
+# running, and takes control with Ctrl-T. No real agent starts.
 set -euo pipefail
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -45,6 +45,7 @@ expect() {
 }
 
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
+"$BM" config set chat-name tester >/dev/null || fail "config set chat-name failed"
 
 # 1. backmux acp --serve needs a harness or a command.
 if "$BM" acp --serve 2>"$TMP/serve.err"; then fail "acp --serve ran with no harness"; fi
@@ -87,13 +88,23 @@ expect ui-b 'idle · no agent'
 "$BM" send ui-b '/agent' --enter || fail "send /agent to ui-b failed"
 expect ui-b 'This pane is watching'
 expect ui-b 'idle · watching'
-"$BM" peek ui-b | grep -q 'Fake reply to What is two plus two?.' || fail "replay missing: $("$BM" peek ui-b)"
+screen="$("$BM" peek ui-b)"
+asked="$(grep -n '> What is two plus two?' <<<"$screen" | head -1 | cut -d: -f1)"
+replied="$(grep -n 'Fake reply to What is two plus two?.' <<<"$screen" | head -1 | cut -d: -f1)"
+[ -n "$asked" ] && [ -n "$replied" ] && [ "$asked" -lt "$replied" ] ||
+  fail "replay lacks the prompt above the reply: $screen"
+# The controller's slow turn shows as running in the watching pane.
+"$BM" send ui-a 'slow question' --enter || fail "send slow prompt failed"
+expect ui-b 'running · watching'
+expect ui-b '> slow question'
+expect ui-b 'Fake reply to slow question.'
+expect ui-b 'idle · watching'
 "$BM" send ui-b 'from the watcher' --enter || fail "send text to ui-b failed"
 expect ui-b 'the message was not sent. Ctrl-T to take control'
 "$BM" send ui-b -k C-t || fail "send C-t failed"
 expect ui-b 'This pane controls the session'
 expect ui-b 'idle · controller'
-expect ui-a 'Control moved to client'
+expect ui-a "Control moved to tester's interface"
 expect ui-a 'idle · watching'
 
 # 7. With agent features off, /agent gives a notice instead of starting.
