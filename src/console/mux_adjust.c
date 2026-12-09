@@ -23,11 +23,9 @@ static int weight(short w) {
 
 /* The weights of the columns and rows in view, from the left and the top. */
 void mux_adjust_weights(const struct mux *m, int *cw, int *rw) {
-    int n = mux_view_n(m), z = mux_view_zone(m), ox = m->vx % MUX_ZONE, oy = m->vy % MUX_ZONE;
-    for (int k = 0; k < n; k++) {
-        cw[k] = m->even ? WEIGHT : weight(m->colw[z][ox + k]);
-        rw[k] = m->even ? WEIGHT : weight(m->roww[z][oy + k]);
-    }
+    int z = mux_view_zone(m), ox = m->vx % MUX_ZONE, oy = m->vy % MUX_ZONE;
+    for (int k = 0; k < mux_view_w(m); k++) cw[k] = m->even ? WEIGHT : weight(m->colw[z][ox + k]);
+    for (int k = 0; k < mux_view_h(m); k++) rw[k] = m->even ? WEIGHT : weight(m->roww[z][oy + k]);
 }
 
 /* Whether zone z has a column or row of other than the usual weight. */
@@ -62,7 +60,7 @@ static int quad_of(const int *starts, int n, int at) {
     return k;
 }
 
-/* The line (1 to vn - 1) at a screen column or row, 0 for none. */
+/* The line (1 to n - 1) at a screen column or row, 0 for none. */
 static int line_of(const int *starts, int n, int at) {
     for (int k = 1; k < n; k++)
         if (starts[k] - 1 == at) return k;
@@ -73,11 +71,11 @@ static int line_of(const int *starts, int n, int at) {
  * line in the next, 0 for none. A line is there only where two panes meet. */
 static int lines_at(const struct mux *m, int row, int col) {
     if (m->zoom || m->arows < 3 || m->tcols < 3) return 0;
-    int n = mux_view_n(m), k = line_of(m->gcs, n, col), j = line_of(m->grs, n, row);
-    int qr = quad_of(m->grs, n, row), qc = quad_of(m->gcs, n, col);
+    int w = mux_view_w(m), h = mux_view_h(m), k = line_of(m->gcs, w, col), j = line_of(m->grs, h, row);
+    int qr = quad_of(m->grs, h, row), qc = quad_of(m->gcs, w, col);
     struct pane *const *c = m->cell;
-    bool across = k && (c[qr * n + k - 1] != c[qr * n + k] || (j && c[j * n + k - 1] != c[j * n + k]));
-    bool down = j && (c[(j - 1) * n + qc] != c[j * n + qc] || (k && c[(j - 1) * n + k] != c[j * n + k]));
+    bool across = k && (c[qr * w + k - 1] != c[qr * w + k] || (j && c[j * w + k - 1] != c[j * w + k]));
+    bool down = j && (c[(j - 1) * w + qc] != c[j * w + qc] || (k && c[(j - 1) * w + k] != c[j * w + k]));
     return (across ? k : 0) | (down ? j << 8 : 0);
 }
 
@@ -89,7 +87,7 @@ static short stored(long w) {
  * weights a and b: each column of a segment that holds a pane scaled to
  * it, so no other line moves. */
 static void set_pair(struct mux *m, bool cols, int k, const int *seg, const long *sw, long a, long b) {
-    int n = mux_view_n(m), z = mux_view_zone(m), cw[MUX_ZONE], rw[MUX_ZONE];
+    int n = cols ? mux_view_w(m) : mux_view_h(m), z = mux_view_zone(m), cw[MUX_ZONE], rw[MUX_ZONE];
     bool col[MUX_ZONE], row[MUX_ZONE];
     short *keep = cols ? &m->colw[z][m->vx % MUX_ZONE] : &m->roww[z][m->vy % MUX_ZONE];
     mux_adjust_weights(m, cw, rw);
@@ -107,7 +105,7 @@ static void set_pair(struct mux *m, bool cols, int k, const int *seg, const long
  * that the weights before the line put it there (mux_view.c) and no other
  * line moves. */
 static void drag_line(struct mux *m, bool cols, int k, int at) {
-    int n = mux_view_n(m), min = cols ? MUX_QUAD_MIN_COLS : MUX_QUAD_MIN_ROWS, cw[MUX_ZONE], rw[MUX_ZONE], seg[MUX_ZONE];
+    int n = cols ? mux_view_w(m) : mux_view_h(m), min = cols ? MUX_QUAD_MIN_COLS : MUX_QUAD_MIN_ROWS, cw[MUX_ZONE], rw[MUX_ZONE], seg[MUX_ZONE];
     long sw[MUX_ZONE];
     if (k < 1 || k >= n) return;
     mux_adjust_weights(m, cw, rw);

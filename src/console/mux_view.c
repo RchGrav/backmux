@@ -1,11 +1,13 @@
 /* console/mux_view.c - the view's size, the quads it shows, and where each
- * column and row of them falls on the screen (docs/map-spec.md, section 5).
+ * column and row of them falls on the screen (docs/view-redesign.md,
+ * section 4).
  *
- * The view shows vn by vn quads: 2 (one window's worth) up to 6, a whole
- * zone. The windows panel's slider and its + and - keys choose the size. A
- * terminal too small for the size chosen shows fewer, each quad at least
- * VIEW_MIN_COLS by VIEW_MIN_ROWS cells, and the size chosen comes back when
- * the terminal grows. Why a limit: past it a pane is too small to use.
+ * The view shows vw by vh quads, each 1 to 6: 2 by 2 (one window's worth)
+ * is the usual view, and the zoom bar (mux_zoom_panel.c) sets each axis. A
+ * terminal too small for the size chosen shows fewer on that axis, each
+ * quad at least VIEW_MIN_COLS by VIEW_MIN_ROWS cells, and the size chosen
+ * comes back when the terminal grows. Why a limit: past it a pane is too
+ * small to use.
  *
  * Each column of quads in view gets a share of the screen's width by its
  * weight, and each row a share of its height (mux_adjust.c). */
@@ -14,54 +16,67 @@
 #define VIEW_MIN_COLS 20
 #define VIEW_MIN_ROWS 6
 
-int mux_view_n(const struct mux *m) {
-    return m->vn >= 2 && m->vn <= MUX_ZONE ? m->vn : 2;
+static int axis(int n) {
+    return n >= 1 && n <= MUX_ZONE ? n : 2;
 }
 
-/* The largest view the terminal has room for, 2 at least. */
-int mux_view_fit(const struct mux *m) {
-    int rows = m->trows - (mux_bar_on(m) ? 1 : 0), n = MUX_ZONE;
-    while (n > 2 && (n * (VIEW_MIN_COLS + 1) - 1 > m->tcols || n * (VIEW_MIN_ROWS + 1) - 1 > rows)) n--;
-    return n;
+int mux_view_w(const struct mux *m) {
+    return axis(m->vw);
+}
+
+int mux_view_h(const struct mux *m) {
+    return axis(m->vh);
+}
+
+/* The largest view the terminal has room for, 1 by 1 at least. */
+void mux_view_fit(const struct mux *m, int *w, int *h) {
+    int rows = m->trows - (mux_bar_on(m) ? 1 : 0);
+    for (*w = MUX_ZONE; *w > 1 && *w * (VIEW_MIN_COLS + 1) - 1 > m->tcols;) --*w;
+    for (*h = MUX_ZONE; *h > 1 && *h * (VIEW_MIN_ROWS + 1) - 1 > rows;) --*h;
 }
 
 /* The size chosen, and the size shown: the chosen one where it fits. */
-int mux_view_wanted(const struct mux *m) {
-    return m->vn_want >= 2 && m->vn_want <= MUX_ZONE ? m->vn_want : 2;
+void mux_view_wanted(const struct mux *m, int *w, int *h) {
+    *w = axis(m->vw_want), *h = axis(m->vh_want);
 }
 
 void mux_view_size_fit(struct mux *m) {
-    int fit = mux_view_fit(m), want = mux_view_wanted(m);
-    m->vn = want < fit ? want : fit;
+    int fw, fh, ww, wh;
+    mux_view_fit(m, &fw, &fh);
+    mux_view_wanted(m, &ww, &wh);
+    m->vw = ww < fw ? ww : fw, m->vh = wh < fh ? wh : fh;
     mux_view_clamp(m, &m->vx, &m->vy);
 }
 
 /* Choose the view's size: the screen keeps its top-left place where the
  * size allows, and the active pane stays in view. */
-void mux_view_size_set(struct mux *m, int n) {
-    if (n < 2) n = 2;
-    if (n > MUX_ZONE) n = MUX_ZONE;
-    if (n == mux_view_wanted(m) && n == mux_view_n(m)) return;
-    m->vn_want = n;
+void mux_view_size_set(struct mux *m, int w, int h) {
+    w = w < 1 ? 1 : w > MUX_ZONE ? MUX_ZONE : w;
+    h = h < 1 ? 1 : h > MUX_ZONE ? MUX_ZONE : h;
+    int ww, wh;
+    mux_view_wanted(m, &ww, &wh);
+    if (w == ww && h == wh && w == mux_view_w(m) && h == mux_view_h(m)) return;
+    m->vw_want = w, m->vh_want = h;
     mux_view_size_fit(m);
     if (m->active) mux_set_focus(m, m->active);
     else mux_relayout(m);
-    if (n > mux_view_n(m)) mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_n(m), mux_view_n(m)); /* short: a narrow name bar shows it */
+    if (w > mux_view_w(m) || h > mux_view_h(m))
+        mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_w(m), mux_view_h(m)); /* short: a narrow name bar shows it */
 }
 
 /* A view's top-left quad, kept on the map and inside the zone that quad is
  * in: the view's size short of the zone's right and bottom edges. */
 void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
-    int *v[2] = {vx, vy}, far = MUX_ZONE - mux_view_n(m);
+    int *v[2] = {vx, vy}, far[2] = {MUX_ZONE - mux_view_w(m), MUX_ZONE - mux_view_h(m)};
     for (int k = 0; k < 2; k++) {
         if (*v[k] < 0) *v[k] = 0;
         if (*v[k] > MUX_MAP - 1) *v[k] = MUX_MAP - 1;
         int edge = *v[k] / MUX_ZONE * MUX_ZONE;
-        if (*v[k] > edge + far) *v[k] = edge + far;
+        if (*v[k] > edge + far[k]) *v[k] = edge + far[k];
     }
 }
 
-/* The pane drawn on each quad of the view (row * vn + column). In a 2 by 2
+/* The pane drawn on each quad of the view (row * vw + column). In a 2 by 2
  * view half way into an empty window, a quad over it goes to the pane
  * beside it on screen, as a free quad goes to its neighbour within a
  * window: across the line into the empty window first (above or below it
@@ -70,9 +85,9 @@ void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
  * the fill rule (mux_view_fill.c). Returns how many quads went to a pane
  * beside them. */
 int mux_base_cells(const struct mux *m, struct pane **cell) {
-    int n = mux_view_n(m), given = 0;
-    for (int c = 0; c < n * n; c++) cell[c] = mux_view_place(m, m->vx + c % n, m->vy + c / n);
-    if (n != 2) return mux_view_fill(m, cell);
+    int w = mux_view_w(m), given = 0;
+    for (int c = 0; c < w * mux_view_h(m); c++) cell[c] = mux_view_place(m, m->vx + c % w, m->vy + c / w);
+    if (w != 2 || mux_view_h(m) != 2) return mux_view_fill(m, cell);
     struct pane *own[4];
     memcpy(own, cell, sizeof(own));
     bool across = (m->vx & 1) && !(m->vy & 1); /* the line into the empty window is upright */
@@ -87,8 +102,7 @@ int mux_base_cells(const struct mux *m, struct pane **cell) {
 }
 
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p) {
-    int n = mux_view_n(m);
-    for (int c = 0; p && c < n * n; c++)
+    for (int c = 0; p && c < mux_view_w(m) * mux_view_h(m); c++)
         if (cell[c] == p) return true;
     return false;
 }
@@ -115,9 +129,9 @@ static void share(int total, const int *w, int k, int min, int *out) {
 /* Where each column (or row) of quads in view starts, from the screen's
  * TOTAL cells: each segment (mux_view_segments) its share and a line
  * before each but the first; within a segment the first column that holds
- * a pane has it all, the others none. starts[vn] is one past the edge. */
+ * a pane has it all, the others none. starts[n] is one past the edge. */
 static void lay_out(const struct mux *m, bool cols, int total, const int *w, int min, int *starts) {
-    int n = mux_view_n(m), seg[MUX_ZONE], wide[MUX_ZONE], ws[MUX_ZONE];
+    int n = cols ? mux_view_w(m) : mux_view_h(m), seg[MUX_ZONE], wide[MUX_ZONE], ws[MUX_ZONE];
     long sw[MUX_ZONE];
     bool col[MUX_ZONE], row[MUX_ZONE];
     int parts = mux_view_segments(m, cols, w, seg, sw);
@@ -135,7 +149,7 @@ static void lay_out(const struct mux *m, bool cols, int total, const int *w, int
 }
 
 /* Where each column and row of quads in view starts on a screen of ROWS by
- * COLS: a line before each segment but the first, and gcs[vn], grs[vn]
+ * COLS: a line before each segment but the first, and gcs[vw], grs[vh]
  * one past the screen's edge. */
 void mux_view_grid(struct mux *m, int rows, int cols) {
     int cw[MUX_ZONE], rw[MUX_ZONE];
@@ -147,11 +161,11 @@ void mux_view_grid(struct mux *m, int rows, int cols) {
 /* The quads a pane covers in view, as a rectangle: columns c0 to c1 and
  * rows r0 to r1. False when it is not in view. */
 bool mux_cells_span(const struct mux *m, const struct pane *p, int *c0, int *c1, int *r0, int *r1) {
-    int n = mux_view_n(m);
-    *c0 = *r0 = n, *c1 = *r1 = -1;
-    for (int c = 0; c < n * n; c++) {
+    int w = mux_view_w(m), h = mux_view_h(m);
+    *c0 = w, *r0 = h, *c1 = *r1 = -1;
+    for (int c = 0; c < w * h; c++) {
         if (m->cell[c] != p) continue;
-        int x = c % n, y = c / n;
+        int x = c % w, y = c / w;
         if (x < *c0) *c0 = x;
         if (x > *c1) *c1 = x;
         if (y < *r0) *r0 = y;

@@ -59,7 +59,7 @@ void share_settle(struct mux *m) {
     if (at < 0 || zone_of(at) != z) {
         m->active = NULL;
         mux_relayout(m);
-        for (int c = 0; c < mux_view_n(m) * mux_view_n(m) && !m->active; c++) m->active = m->cell[c];
+        for (int c = 0; c < mux_view_w(m) * mux_view_h(m) && !m->active; c++) m->active = m->cell[c];
         for (int r = z * 36; r < z * 36 + 36 && !m->active; r++) m->active = m->base[mux_rank_slot(r)];
     }
     mux_settle(m);

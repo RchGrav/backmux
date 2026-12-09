@@ -117,7 +117,7 @@ struct pick {
 };
 
 /* A clickable stretch of the bar, as last drawn. */
-enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_ZOOM, BA_LOCK, BA_HELP,
+enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_SIZE, BA_LOCK, BA_HELP,
                BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
@@ -161,19 +161,18 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
-    int zoom_to;           /* the zoom level z goes to from 2 by 2 (mux_zoom_panel.c); 0 is 1, zoom */
     bool add_new;   /* opening tagged rows: after the first, each pane goes where a new terminal goes (mux_take.c) */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
     bool wide[MUX_WINDOWS]; /* each window's H ([-]) or V ([|]) */
-    /* the view (mux_view.c): vn by vn quads (vn_want as chosen; fewer where
-     * the terminal has no room), its top-left place (vx, vy) always in one
-     * zone: even = on a window, odd = between two */
-    int vn, vn_want, vx, vy;
-    /* the screen as laid out last: the pane on each quad in view (row * vn
+    /* the view (mux_view.c): vw by vh quads (vw_want, vh_want as chosen;
+     * fewer where the terminal has no room), its top-left place (vx, vy)
+     * always in one zone: even = on a window, odd = between two */
+    int vw, vh, vw_want, vh_want, vx, vy;
+    /* the screen as laid out last: the pane on each quad in view (row * vw
      * + column), and where each column and row of quads starts, a line
-     * before each but the first (gcs[vn], grs[vn]: one past the edge) */
+     * before each but the first (gcs[vw], grs[vh]: one past the edge) */
     struct pane *cell[MUX_VIEW_CELLS];
     int gcs[MUX_ZONE + 1], grs[MUX_ZONE + 1];
     /* each zone's weights for its columns and rows of quads, 0 the usual;

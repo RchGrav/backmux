@@ -64,7 +64,7 @@ void mux_slide_begin(struct mux *m, int nx, int ny) {
     int dx = nx - m->vx, dy = ny - m->vy;
     if (mux_sliding(m)) mux_slide_stop(m); /* a move mid-slide: from where the last one lands */
     if (!g_slide || (!dx && !dy) || m->tcols < 20 || m->arows < 6) return; /* on a screen worth it */
-    if (mux_view_n(m) != 2 || mux_adjust_on(m)) return; /* the slide draws each window at even size, the screen's whole */
+    if (mux_view_w(m) != 2 || mux_view_h(m) != 2 || mux_adjust_on(m)) return; /* the slide draws each window at even size, the screen's whole */
     if (!m->zoom) { /* the view travels over the map: nothing to take now */
         m->cam = true;
         m->cam_fx = m->vx, m->cam_fy = m->vy, m->cam_tx = nx, m->cam_ty = ny;

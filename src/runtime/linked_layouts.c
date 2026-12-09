@@ -31,7 +31,7 @@ static bool add_layout(const char *dir, const char *name, char *out, size_t cap,
     size_t start = *used;
     char *save = NULL, *line = strtok_r(text, "\n", &save);
     bool fits = true;
-    if (line && !strcmp(line, "# Backmux layout 5")) {
+    if (line && !strcmp(line, "# Backmux layout 6")) {
         while (fits && (line = strtok_r(NULL, "\n", &save))) {
             if (strncmp(line, "view ", 5) && strncmp(line, "wide ", 5) && strncmp(line, "pane ", 5) &&
                 strncmp(line, "columns ", 8) && strncmp(line, "rows ", 5))

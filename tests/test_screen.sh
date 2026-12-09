@@ -88,7 +88,7 @@ test_shell_is_the_persons_screen() {
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
   out_has '^─ 1A ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  out_has '^ \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   # the keyboard is the shell's
   "$BACKMUX_TEST_BIN" send sterm 'echo TYPED-IN-SHELL' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match 'TYPED-IN-SHELL' --timeout 5000 >/dev/null || { echo "keys did not reach the shell" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
@@ -118,7 +118,7 @@ test_shell_is_the_persons_screen() {
 
 # The person's chat name, as the bar shows it (its first button after the counters).
 chat_name_on_bar() {
-  "$BACKMUX_TEST_BIN" peek "$1" | tail -1 | sed -n 's/^ \[[0-9]*\] \[[0-9]*\] \[[0-9]*\]  \([a-z0-9_-]*\) .*/\1/p'
+  "$BACKMUX_TEST_BIN" peek "$1" | tail -1 | sed -n 's/^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\]  \([a-z0-9_-]*\) .*/\1/p'
 }
 
 # Chat lists only agent harnesses: one backmux knows by name, and one the
@@ -362,7 +362,7 @@ test_bare_backmux_opens_the_workspace() {
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name bterm -- env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_PARENT SHELL=/bin/sh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait bterm --match 'chat ->' --timeout 5000 >/dev/null || { echo "bare backmux did not open the workspace" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
-  out_has '^ \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
+  out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
   put_chat_away bterm || return 1
   # inside it: help, not a workspace in a workspace
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1

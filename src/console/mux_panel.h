@@ -3,12 +3,12 @@
 #define BACKMUX_CONSOLE_MUX_PANEL_H
 /* console/mux_panel.h - the panels (docs/map-spec.md, section 10): the
  * windows panel and the zone panel, opened and closed from the two braille
- * maps on the bar, and the zoom panel (the prefix then Z), floating windows
+ * maps on the bar, and the zoom bar (the prefix then Z), floating windows
  * (floatwin.h) over the panes. All can be open at once, beside chat.
  * Included by mux.h; the functions are in mux_panels.c (opening, keys, the
  * pointer, drawing order), mux_map_panel.c (the windows panel),
  * mux_pane_menu.c (its menu for a pane), mux_zone_panel.c (the zone panel
- * and its magnifier) and mux_zoom_panel.c (the zoom panel and the slider). */
+ * and its magnifier) and mux_zoom_panel.c (the zoom bar). */
 #include "floatwin.h"
 
 struct mux;
@@ -28,8 +28,7 @@ enum { PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
 #define WINDOWS_PANEL_H (3 * 2 * (2 + 1) + 1)
 #define ZONE_PANEL_W (3 * (6 + 1) + 1)
 #define ZONE_PANEL_H (3 * (3 + 1) + 1)
-#define ZOOM_SLIDER_W (3 + 1 + 3 * (6 - 1) + 1) /* "3x3", a space, the track: levels 1 to 6 */
-#define ZOOM_PANEL_W (ZOOM_SLIDER_W + 2)
+#define ZOOM_PANEL_W 30 /* the size box and the hint for the arrows */
 #define ZOOM_PANEL_H 1
 
 struct mux_panels {
@@ -58,7 +57,6 @@ struct mux_panels {
     /* the windows panel's menu for a pane (mux_pane_menu.c): open or not,
      * the pane, the pointer cell it opened at, and the item selected */
     struct { bool on; struct pane *pane; int row, col, sel; } menu;
-    bool slider; /* a slider is held: the windows panel's or the zoom panel's (mux_zoom_panel.c) */
 };
 
 /* mux_panels.c */
@@ -78,13 +76,10 @@ bool mux_panels_want_motion(const struct mux *m);
 void mux_windows_panel_draw(struct mux *m);
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release);
-bool mux_windows_slider(struct mux *m, int b, int row, int col, bool release);
-/* mux_zoom_panel.c: the zoom panel, and the slider it shares with the windows panel */
-void mux_zoom_slider_draw(struct mux *m, int row, int col, const struct comp_style *st);
-bool mux_zoom_slider_mouse(struct mux *m, int b, int row, int col, bool release, int srow, int scol);
+/* mux_zoom_panel.c: the zoom bar, and the size box on the bar */
+void mux_zoom_size_label(const struct mux *m, char *out, size_t size);
 void mux_zoom_panel_draw(struct mux *m);
 bool mux_zoom_panel_key(struct mux *m, const unsigned char *k, size_t n);
-bool mux_zoom_panel_mouse(struct mux *m, int b, int row, int col, bool release);
 /* mux_pane_menu.c: the windows panel's menu for a pane, over everything */
 void mux_pane_menu_open(struct mux *m, struct pane *p, int row, int col);
 void mux_pane_menu_close(struct mux *m);

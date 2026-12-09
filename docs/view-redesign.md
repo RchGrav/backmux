@@ -2,7 +2,7 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [The map](map-spec.md)
 
-Status: being built in the order of section 11; steps 1 to 3 are built
+Status: being built in the order of section 11; steps 1 to 4 are built
 (2026-12-09), and the map spec ([map-spec.md](map-spec.md)) and the
 glossary describe them. The owner chose this design.
 

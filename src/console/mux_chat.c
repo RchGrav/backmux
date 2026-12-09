@@ -412,8 +412,8 @@ void mux_advertise(struct mux *m) {
     size_t size = (size_t)mux_pane_total(m) * 2 * (ID_STR_LEN + 2 * ALIAS_MAX_LEN + 24) + 64;
     char *buf = malloc(size);
     if (!buf) return;
-    size_t k = (size_t)snprintf(buf, size, "view %d\nviewport %d %d\nviewsize %d\n", mux_view_window(m), m->vx, m->vy,
-                                mux_view_n(m));
+    size_t k = (size_t)snprintf(buf, size, "view %d\nviewport %d %d\nviewsize %d %d\n", mux_view_window(m), m->vx, m->vy,
+                                mux_view_w(m), mux_view_h(m));
     for (int r = 0; r < MUX_SLOTS; r++) { /* in the reading order of addresses */
         int i = mux_rank_slot(r);
         if (m->base[i] && k < size) {

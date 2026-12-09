@@ -53,22 +53,22 @@ void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title
  * pane that spans both. Each line cell's glyph comes from which of its
  * neighbors are lines, so every junction draws itself. */
 static void draw_separators(struct mux *m) {
-    int R = m->arows, C = m->tcols, n = mux_view_n(m);
+    int R = m->arows, C = m->tcols, w = mux_view_w(m), h = mux_view_h(m);
     if (C < 3 || R < 3) return;
     struct pane *const *cell = m->cell;
     unsigned char *line = calloc((size_t)R * (size_t)C, 1);
     if (!line) return;
 #define LN(r, c) line[(size_t)(r) * (size_t)C + (size_t)(c)]
-    for (int i = 0; i < n; i++) /* within quad row or column i: the line before k */
-        for (int k = 1; k < n; k++) {
-            int X = m->gcs[k] - 1, Y = m->grs[k] - 1;
-            if (cell[i * n + k - 1] != cell[i * n + k])
-                for (int r = m->grs[i]; r < m->grs[i + 1] - 1 && r < R; r++) LN(r, X) = 1;
-            if (cell[(k - 1) * n + i] != cell[k * n + i])
-                for (int c = m->gcs[i]; c < m->gcs[i + 1] - 1 && c < C; c++) LN(Y, c) = 1;
-        }
-    for (int j = 1; j < n; j++) /* where lines cross: a line where one meets it */
-        for (int k = 1; k < n; k++) {
+    for (int y = 0; y < h; y++) /* within quad row y: the line before column x */
+        for (int x = 1; x < w; x++)
+            if (cell[y * w + x - 1] != cell[y * w + x])
+                for (int r = m->grs[y]; r < m->grs[y + 1] - 1 && r < R; r++) LN(r, m->gcs[x] - 1) = 1;
+    for (int x = 0; x < w; x++) /* within quad column x: the line before row y */
+        for (int y = 1; y < h; y++)
+            if (cell[(y - 1) * w + x] != cell[y * w + x])
+                for (int c = m->gcs[x]; c < m->gcs[x + 1] - 1 && c < C; c++) LN(m->grs[y] - 1, c) = 1;
+    for (int j = 1; j < h; j++) /* where lines cross: a line where one meets it */
+        for (int k = 1; k < w; k++) {
             int r = m->grs[j] - 1, X = m->gcs[k] - 1;
             if ((r > 0 && LN(r - 1, X)) || (r + 1 < R && LN(r + 1, X)) || LN(r, X - 1) || LN(r, X + 1)) LN(r, X) = 1;
         }
@@ -136,7 +136,7 @@ void mux_human_bytes(uint64_t b, char *out, size_t n) {
  * is highest, then leftmost. */
 static bool marks_window(const struct mux *m, const struct pane *p) {
     int w = mux_slot_window(mux_base_slot(m, p));
-    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
+    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++) {
         const struct pane *q = m->cell[c];
         if (!q || q == p || !q->visible || mux_slot_window(mux_base_slot(m, q)) != w) continue;
         if (q->brow < p->brow || (q->brow == p->brow && q->col < p->col)) return false;
@@ -300,12 +300,12 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
  * one another, then beside them, make one part. */
 static void draw_empty(struct mux *m) {
     static const char text[] = "No panes here";
-    int tl = mux_text_cols(text), n = mux_view_n(m);
+    int tl = mux_text_cols(text), n = mux_view_w(m), rows = mux_view_h(m);
     bool done[MUX_VIEW_CELLS] = {false};
-    for (int c = 0; c < n * n; c++) {
+    for (int c = 0; c < n * rows; c++) {
         if (m->cell[c] || done[c]) continue;
         int x0 = c % n, y0 = c / n, y1 = y0, x1 = x0;
-        while (y1 + 1 < n && !m->cell[(y1 + 1) * n + x0] && !done[(y1 + 1) * n + x0]) y1++;
+        while (y1 + 1 < rows && !m->cell[(y1 + 1) * n + x0] && !done[(y1 + 1) * n + x0]) y1++;
         for (bool clear = true; clear && x1 + 1 < n;) {
             for (int y = y0; y <= y1 && clear; y++) clear = !m->cell[y * n + x1 + 1] && !done[y * n + x1 + 1];
             if (clear) x1++;
@@ -330,7 +330,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     /* the panes in view, each once */
     struct pane *vis[MUX_VIEW_CELLS];
     int n = 0;
-    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
+    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++) {
         bool seen = false;
         for (int k = 0; k < n; k++) seen = seen || vis[k] == m->cell[c];
         if (m->cell[c] && !seen) vis[n++] = m->cell[c];

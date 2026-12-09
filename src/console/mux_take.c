@@ -25,12 +25,12 @@
  * home; -1 when a pane is on screen or every place is a home. */
 static int place_on_screen(const struct mux *m) {
     struct pane *cell[MUX_VIEW_CELLS];
-    int n = mux_view_n(m);
+    int w = mux_view_w(m), cells = w * mux_view_h(m);
     mux_base_cells(m, cell);
-    for (int c = 0; c < n * n; c++)
+    for (int c = 0; c < cells; c++)
         if (cell[c]) return -1;
-    for (int c = 0; c < n * n; c++) {
-        int slot = (m->vy + c / n) * MUX_MAP + m->vx + c % n;
+    for (int c = 0; c < cells; c++) {
+        int slot = (m->vy + c / w) * MUX_MAP + m->vx + c % w;
         if (slot >= 0 && slot < MUX_SLOTS && !m->base[slot]) return slot;
     }
     return -1;

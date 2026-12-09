@@ -62,15 +62,16 @@ int mux_view_zone(const struct mux *m);
 int mux_window_key(int w);
 struct pane *mux_view_place(const struct mux *m, int qx, int qy);
 /* mux_view.c: the view's size, its quads, and the screen's grid */
-int mux_view_n(const struct mux *m);       /* quads across the view, and down: 2 to 6 */
-int mux_view_fit(const struct mux *m);     /* the most the terminal has room for */
-int mux_view_wanted(const struct mux *m);  /* the size chosen */
-void mux_view_size_fit(struct mux *m);     /* the size shown: the chosen one where it fits */
-void mux_view_size_set(struct mux *m, int n);
+int mux_view_w(const struct mux *m);                   /* quads across the view: 1 to 6 */
+int mux_view_h(const struct mux *m);                   /* quads down the view: 1 to 6 */
+void mux_view_fit(const struct mux *m, int *w, int *h); /* the most the terminal has room for */
+void mux_view_wanted(const struct mux *m, int *w, int *h); /* the size chosen */
+void mux_view_size_fit(struct mux *m);                  /* the size shown: the chosen one where it fits */
+void mux_view_size_set(struct mux *m, int w, int h);
 int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS of them */
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
 void mux_view_grid(struct mux *m, int rows, int cols);
-/* A view past 2x2 filled by its panes (mux_view_fill.c): the columns and
+/* A view other than 2x2 filled by its panes (mux_view_fill.c): the columns and
  * rows of quads that hold a pane before any grows; the view's quads; and
  * whether window w's H or V changes the screen. */
 void mux_view_live(const struct mux *m, bool *col, bool *row);
@@ -90,10 +91,8 @@ bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_adjust_write(const struct mux *m, int z, FILE *file);
 bool mux_adjust_read(const char *line, short w[2][MUX_ZONE]);
 void mux_adjust_even_window(struct mux *m, int w, bool cols, bool rows); /* window w's two columns, its two rows */
-/* mux_zoom_panel.c: the zoom level, 1 (the active pane alone) to 6 (the view's size) */
-int mux_zoom_level(const struct mux *m);
-void mux_zoom_set(struct mux *m, int level);
-void mux_zoom_toggle(struct mux *m); /* the prefix then z: 2 by 2 and the level set last, and back */
+/* mux_zoom_panel.c: zoom, and the zoom bar that sets the view's size */
+void mux_zoom_toggle(struct mux *m); /* the prefix then z: the active pane fills the screen, and back */
 /* mux_preset.c: tmux's preset layouts for the active pane's window */
 #define MUX_PRESETS 5 /* even-horizontal, even-vertical, main-horizontal, main-vertical, tiled */
 int mux_preset_key(const unsigned char *s, size_t n); /* Alt-1 to Alt-5: 0 to 4; else -1 */

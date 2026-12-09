@@ -19,7 +19,7 @@
  * unsave puts it back (put). backmux rm and delete take the process out of
  * every layout, its pane lines and its record line (forget). */
 
-#define LAYOUT_HEAD "# Backmux layout 5\n"
+#define LAYOUT_HEAD "# Backmux layout 6\n"
 
 char *backmux_record_json_line(const char *record_dir, const char *id) {
     char path[BACKMUX_PATH_MAX], *text = NULL;

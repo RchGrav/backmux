@@ -20,7 +20,8 @@ Arrange
   Alt-1 to 5  Apply tmux layout
 
 View
-  z Z         Zoom
+  z           Zoom
+  Z           View size
   =           Toggle even sizes
   f           Toggle the bar
   i           Toggle name bars

@@ -34,6 +34,11 @@ void mux_draw_bar(struct mux *m) {
 #define ITEM(g, r, s, a) (memset(&it[n], 0, sizeof(it[n])), it[n].group = (g), it[n].rank = (r), it[n].st = (s), \
                           it[n].act = (a), &it[n++])
     struct bar_item *b;
+    /* far left: the view's size, " 2x2 " (a click opens the zoom bar);
+     * green while the active pane is zoomed. Why always there: the bar
+     * never shifts, and a zoom shows where it can be undone. */
+    b = ITEM(0, 11, m->zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_SIZE);
+    mux_zoom_size_label(m, b->full, sizeof(b->full));
     /* left: the counters of running terminals, running processes without a
      * terminal, and ended processes (each opens the Record Manager at the
      * first of its kind), the person's chat, Info */
@@ -71,8 +76,8 @@ void mux_draw_bar(struct mux *m) {
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
     z_view[zone] = true;
-    int vn = mux_view_n(m);
-    for (int q = 0; q < vn * vn; q++) in_view[mux_slot_window((m->vy + q / vn) * MUX_MAP + m->vx + q % vn) % 9] = true;
+    int vw = mux_view_w(m);
+    for (int q = 0; q < vw * mux_view_h(m); q++) in_view[mux_slot_window((m->vy + q / vw) * MUX_MAP + m->vx + q % vw) % 9] = true;
     static const unsigned bit[2][3] = {{0x01, 0x02, 0x04}, {0x08, 0x10, 0x20}};
     for (int map = 0; map < 2; map++) {
         const bool *lit = map == 0 ? in_view : z_view;
@@ -100,11 +105,6 @@ void mux_draw_bar(struct mux *m) {
     snprintf(b->full, sizeof(b->full), " Records ");
     snprintf(b->brief, sizeof(b->brief), " R ");
     /* right: the toggles that act on the focused pane, help, the machine */
-    /* Zoom, always there, so the bar never shifts and a zoom can always be
-     * undone: green at a zoom level but 2 by 2 */
-    b = ITEM(2, 4, mux_zoom_level(m) != 2 ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
-    snprintf(b->full, sizeof(b->full), " Zoom ");
-    snprintf(b->brief, sizeof(b->brief), " Z ");
     /* Move (Ctrl-Space m): lit while the arrows move the active pane. Why a
      * button and not only the lit ?: the arrows then do not reach the
      * program, and a person who forgot would move a pane when they meant
@@ -206,7 +206,7 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     case BA_WINMAP: case BA_ZONEMAP: /* a map panel, or closes it when it is open */
         mux_panel_toggle(m, act == BA_WINMAP ? PANEL_WINDOWS : PANEL_ZONES);
         return;
-    case BA_ZOOM: (void)mux_command(m, 'z'); return;
+    case BA_SIZE: mux_panel_toggle(m, PANEL_ZOOM); return;
     case BA_LOCK: (void)mux_command(m, '\\'); return;
     case BA_RECORDS: /* the Record Manager, as Ctrl-Space r opens it, or closes it when it is open */
         if (m->fl == FL_MANAGER) m->fl = FL_NONE;
