@@ -126,7 +126,7 @@ test_view_weights_in_proportion() {
   for i in $(seq 1 50); do [ "$(pane_cols vc)" = 10 ] && break; sleep 0.1; done
   [ "$(pane_cols vc)" = 10 ] && [ "$(pane_cols vb)" = 49 ] || { echo "the drag did not move the line: vb $(pane_cols vb), vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save wv >/dev/null 2>&1 || return 1
-  grep -qx 'view 0 0 4 0' "$f" && grep -qx 'columns 1000 1772 228 1000 1000 1000' "$f" || { echo "the layout did not keep the size and weights" >&2; cat "$f" >&2; return 1; }
+  grep -qx 'view 0 0 4' "$f" && grep -qx 'columns 1000 1772 228 1000 1000 1000' "$f" || { echo "the layout did not keep the size and weights" >&2; cat "$f" >&2; return 1; }
   slider_click 2 || return 1
   wait_viewsize 2 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
@@ -148,11 +148,15 @@ pane_rows() {
   "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["rows"])'
 }
 
-# The person's case: in a 3 by 3 view, ga and gb in window 1 and gc at 5A.
-# The view's [|] (V) puts the three side by side, each the full height;
-# [-] (H) puts ga and gb on top, half the width each, and gc across the
-# bottom third. A layout keeps the view's H. Two panes alone in window 1
-# fill the screen: the empty columns and rows of quads drop out.
+# The person's case: in a 3 by 3 view, ga and gb in window 1 and gc at 5A,
+# windows 2 and 4 empty. gc has not grown, so it claims the free quads it
+# lines up with, as window 5's [|] or [-] says, and its name bar shows that
+# control: [|] (V) takes window 2 above it, and the three stand side by
+# side, each the full height; [-] (H) takes window 4 beside it, so gc lies
+# across the bottom third and window 1 grows into window 2, with ga and gb
+# half the width each. A layout keeps window 5's H. Two panes alone in
+# window 1 grow over the free quads and fill the screen. With gc at 5B it
+# has grown already, so window 1 takes window 4 instead.
 test_view_fill() {
   local f="$HOME/.config/backmux/layouts/gap" c r i
   mkdir -p "${f%/*}" || return 1
@@ -162,22 +166,32 @@ test_view_fill() {
   "$BACKMUX_TEST_BIN" layout load gap >/dev/null 2>&1 || return 1
   for i in $(seq 1 50); do [ "$(pane_cols gc 2>/dev/null)" = 39 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 39/40/39 ] && [ "$(pane_rows gc)" = 34 ] || { echo "V: not three side by side: ga $(pane_cols ga), gb $(pane_cols gb), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  read -r c r < <(screen_pos term '[|]') || { echo "no [|] for the view" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '\[[|-]\]')" = 1 ] && out_has '\[|\] ─ 5A ─' "$BACKMUX_TEST_BIN" peek term || { echo "the control is not on gc's name bar alone" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r c r < <(screen_pos term '[|]') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   for i in $(seq 1 50); do [ "$(pane_cols gc)" = 120 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 59/60/120 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 21/12 ] || { echo "H: not two on top and one across: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" layout save gap >/dev/null 2>&1 && grep -qx 'view 0 0 3 1' "$f" || { echo "the layout did not keep the view's H" >&2; cat "$f" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" layout save gap >/dev/null 2>&1 && grep -qx 'wide 5' "$f" || { echo "the layout did not keep window 5's H" >&2; cat "$f" >&2; return 1; }
   printf '# Backmux layout 5\nview 0 0 3\npane 1A ga\npane 1B gb\n' >"${f}2" || return 1
   "$BACKMUX_TEST_BIN" layout load gap2 >/dev/null 2>&1 || return 1
   for i in $(seq 1 50); do [ "$(pane_cols gb)" = 60 ] && break; sleep 0.1; done
-  [ "$(pane_cols ga)/$(pane_cols gb)" = 59/60 ] && [ "$(pane_rows ga)" = 34 ] || { echo "the empty columns and rows did not drop out: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(pane_cols ga)/$(pane_cols gb)" = 59/60 ] && [ "$(pane_rows ga)" = 34 ] || { echo "window 1 did not fill the screen: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   ! out_has 'No panes here' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # gc at 5B, window 5 H: gc grew into 5A in step 1, so window 1 (V) takes
+  # window 4 on its turn and gc grows up into window 2. Window 5's H
+  # changes nothing there, so only window 1 shows a control: its H would
+  # take window 2 first.
+  printf '# Backmux layout 5\nview 0 0 3\nwide 5\npane 1A ga\npane 1B gb\npane 5B gc\n' >"${f}3" || return 1
+  "$BACKMUX_TEST_BIN" layout load gap3 >/dev/null 2>&1 || return 1
+  for i in $(seq 1 50); do [ "$(pane_rows ga)/$(pane_cols gc)" = 34/39 ] && break; sleep 0.1; done
+  [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 39/40/39 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 34/34 ] || { echo "at 5B: window 1 did not take window 4: ga $(pane_cols ga)x$(pane_rows ga), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '\[[|-]\]')" = 1 ] && out_has '\[|\] ─ 1A ─' "$BACKMUX_TEST_BIN" peek term || { echo "at 5B: the control is not on window 1 alone" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
 }
 
 register_view_size_tests() {
   run_test "the view's size: the windows panel's slider, + and -, capped by the terminal" test_view_size_slider
   run_test "the zoom panel's slider, 1 by 1 to 6 by 6; z goes to the level set last and back to 2 by 2; the windows panel's slider is the same setting" test_zoom_panel_and_z
-  run_test "a view past 2 by 2 is filled by its panes: empty columns and rows drop out; the view's [|] or [-] decides the rest; a layout keeps it" test_view_fill
+  run_test "a view past 2 by 2 is filled by its panes: a pane that has not grown claims free quads by its window's [|] or [-], shown where it matters; windows grow by turns; a layout keeps it" test_view_fill
   run_test "column weights: narrow in a 4 by 4 view, in proportion in a 2 by 2 view; = evens them; a layout keeps them" test_view_weights_in_proportion
 }

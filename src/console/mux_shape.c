@@ -57,12 +57,12 @@ int mux_window_residents(struct pane *const *g, int w) {
 
 /* The pane that holds the place (x, y) of grid g, NULL when its window has
  * no panes (the rule is at the top of this file). */
-struct pane *mux_place_owner(const struct mux *m, struct pane *const *g, int x, int y) {
+struct pane *mux_place_owner(const bool *wide, struct pane *const *g, int x, int y) {
     if (!on_map(x, y)) return NULL;
     struct pane *p = home_at(g, x, y);
     if (p) return p;
     struct pane *beside = home_at(g, x ^ 1, y), *stacked = home_at(g, x, y ^ 1);
-    if (beside && stacked) return m->wide[mux_slot_window(y * MUX_MAP + x)] ? beside : stacked;
+    if (beside && stacked) return wide[mux_slot_window(y * MUX_MAP + x)] ? beside : stacked;
     if (beside) return beside;
     if (stacked) return stacked;
     return home_at(g, x ^ 1, y ^ 1);

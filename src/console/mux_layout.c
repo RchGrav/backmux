@@ -32,22 +32,7 @@ int mux_window_key(int w) {
 /* The pane holding the place (qx, qy), as the view shows the map. */
 struct pane *mux_view_place(const struct mux *m, int qx, int qy) {
     if (qx < 0 || qy < 0 || qx >= MUX_MAP || qy >= MUX_MAP) return NULL;
-    return mux_place_owner(m, m->base, qx, qy);
-}
-
-
-/* Whether a click on window w's H or V (zone * 9 + window) changes the
- * screen. It does when the setting decides how the window is divided: a
- * free quad of the window has a pane beside it and a pane above or below
- * it, which is two panes on a diagonal, or three. Why ask: the [|] or [-]
- * shows only where a click on it does something. */
-bool mux_window_hv_matters(const struct mux *m, int w) {
-    if (w < 0 || w >= MUX_WINDOWS) return false;
-    for (int q = 0; q < 4; q++) {
-        int s = mux_rank_slot(w * 4 + q), x = s % MUX_MAP, y = s / MUX_MAP;
-        if (!m->base[s] && m->base[y * MUX_MAP + (x ^ 1)] && m->base[(y ^ 1) * MUX_MAP + x]) return true;
-    }
-    return false;
+    return mux_place_owner(m->wide, m->base, qx, qy);
 }
 
 /* Inline, leaving the person's screen for the alternate one: first one

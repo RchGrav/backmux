@@ -2,9 +2,9 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [The map](map-spec.md)
 
-Status: design, not built (2026-12-08). The owner chose this design; the
-choices marked "proposed" are not yet confirmed. When it is built, the
-map spec ([map-spec.md](map-spec.md)) and the glossary change to match.
+Status: being built in the order of section 11; steps 1 to 3 are built
+(2026-12-09), and the map spec ([map-spec.md](map-spec.md)) and the
+glossary describe them. The owner chose this design.
 
 This page describes a simpler way to arrange panes: one key for a new
 pane, a keyboard-driven windows panel, a view of any width and height,
@@ -49,9 +49,11 @@ the selected window, in the first free quad of the order A, D, B, C:
    the window. Reason: screens are wide, so columns are plentiful.
 
 When the selected window is full, the pane goes into the next window by
-number, in the same order. Proposed: the search wraps from window 9 to
-window 1, and when the zone has no free quad, it continues in the next
-zone.
+number, in the same order, wrapping from window 9 to window 1. When the
+zone has no free quad, the pane goes to the next zone by number that no
+other terminal shows, and the view goes with it. Reason: opening the
+terminal is better than refusing it, and the person asked for it, so
+they go to it.
 
 ## 4. The view's size and zoom
 

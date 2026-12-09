@@ -26,16 +26,18 @@ above or below it; when there are both, the window's setting decides, and
 when there is neither, the pane diagonal from it takes it. Each window has
 its own setting: [|] (V, the default) makes full-height columns, [-] (H)
 full-width rows. It shows on the name bar of the window's first pane on
-screen when a click on it changes how the panes are divided: for most
-windows, when the window has two panes on a diagonal, or three. A click
+screen when a click on it changes the screen: when the window has two
+panes on a diagonal, or three, or when it decides how its panes grow in a
+larger view. A click
 switches it. The screen shows 2 by 2 quads at a time, or more as set with
 the zoom level's slider, and moves one quad, half a window: Alt-arrows
 past the screen's edge slide it, smoothly unless backmux config set slide
 off; at a zone's edge they go on to the window across the border. In a 2
 by 2 view half way into an empty window, the panes beside it fill the
-screen. In a larger view, columns and rows of quads with no pane drop out
-and the panes grow into the free quads; the view's own [|] or [-], on the
-first pane on screen, decides which way. A screen with no pane on it says
+screen. In a larger view, the panes grow over the quads of empty windows:
+first each pane that covers only its home quad, in label order, the way
+its window's [|] or [-] says; then each window in turn, from window 1, one
+row or column at a time. A screen with no pane on it says
 "No panes here".
 
 Each of a zone's 6 columns and 6 rows of quads has a weight, and those in

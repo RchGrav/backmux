@@ -32,7 +32,7 @@ struct mux;
 struct pane;
 
 /* mux_shape.c */
-struct pane *mux_place_owner(const struct mux *m, struct pane *const *g, int x, int y);
+struct pane *mux_place_owner(const bool *wide, struct pane *const *g, int x, int y);
 int mux_slot_rank(int s);
 int mux_rank_slot(int r);
 int mux_slot_window(int s);                 /* the window (zone * 9 + window) a place is in */
@@ -61,7 +61,6 @@ int mux_view_window(const struct mux *m);
 int mux_view_zone(const struct mux *m);
 int mux_window_key(int w);
 struct pane *mux_view_place(const struct mux *m, int qx, int qy);
-bool mux_window_hv_matters(const struct mux *m, int w);
 /* mux_view.c: the view's size, its quads, and the screen's grid */
 int mux_view_n(const struct mux *m);       /* quads across the view, and down: 2 to 6 */
 int mux_view_fit(const struct mux *m);     /* the most the terminal has room for */
@@ -72,13 +71,11 @@ int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS o
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
 void mux_view_grid(struct mux *m, int rows, int cols);
 /* A view past 2x2 filled by its panes (mux_view_fill.c): the columns and
- * rows of quads that hold a pane; free quads given to panes, H or V by
- * view_wide; and whether H or V changes the screen. */
+ * rows of quads that hold a pane before any grows; the view's quads; and
+ * whether window w's H or V changes the screen. */
 void mux_view_live(const struct mux *m, bool *col, bool *row);
 int mux_view_fill(const struct mux *m, struct pane **cell);
-bool mux_view_hv_matters(const struct mux *m);
-/* Whether a name bar's [|] or [-] is the view's, not its window's: past 2x2. */
-bool mux_view_hv_view(const struct mux *m);
+bool mux_window_hv_matters(const struct mux *m, int w);
 /* Column (or row) k's segment in seg, each segment's weight in sw, from
  * the weights w; returns how many. Past 2x2 a segment runs between two
  * lines a pane ends on; else each column is its own. */

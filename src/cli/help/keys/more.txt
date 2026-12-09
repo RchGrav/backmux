@@ -132,7 +132,7 @@ MOUSE
   Click a bar item        Act on the item; Records and the counters open
                           the Record Manager
   Click [|] or [-]        Switch the window between columns (V) and rows
-                          (H); in a view past 2 by 2, the whole view
+                          (H)
   Click the × of a pane   End its process; a busy pane asks first (y/n)
   Click the left map      Open or close the windows panel: click a window
                           to show it; drag a pane onto a quad, or a window

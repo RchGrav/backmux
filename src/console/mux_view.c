@@ -67,7 +67,7 @@ void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
  * window: across the line into the empty window first (above or below it
  * when the screen is half a window down or up, beside it when half a window
  * across), then the other way, then diagonally. A larger view is filled by
- * its own H or V (mux_view_fill.c). Returns how many quads went to a pane
+ * the fill rule (mux_view_fill.c). Returns how many quads went to a pane
  * beside them. */
 int mux_base_cells(const struct mux *m, struct pane **cell) {
     int n = mux_view_n(m), given = 0;
