@@ -81,28 +81,23 @@ static const char *default_login_script(const char *harness) {
     if (!strcasecmp(harness, "claude"))
         return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/claude/node_modules/.bin:$PATH\"; "
                "if command -v claude >/dev/null 2>&1; then exec claude auth login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/claude/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/claude/acp-run\"; "
-               "else echo 'backmux: claude is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+               "else echo 'backmux: claude CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "codex"))
         return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/codex/node_modules/.bin:$PATH\"; "
                "if command -v codex >/dev/null 2>&1; then exec codex login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/codex/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/codex/acp-run\"; "
-               "else echo 'backmux: codex is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+               "else echo 'backmux: codex CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "agy"))
         return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/agy:$PATH\"; "
                "if command -v agy >/dev/null 2>&1; then exec agy login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/agy/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/agy/acp-run\"; "
-               "else echo 'backmux: agy is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+               "else echo 'backmux: agy CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "opencode"))
         return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/opencode:$HOME/.opencode/bin:$PATH\"; "
                "if command -v opencode >/dev/null 2>&1; then exec opencode auth login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/opencode/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/opencode/acp-run\"; "
-               "else echo 'backmux: opencode is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+               "else echo 'backmux: opencode CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     if (!strcasecmp(harness, "gemini"))
         return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/gemini/node_modules/.bin:$PATH\"; "
                "if command -v gemini >/dev/null 2>&1; then exec gemini; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/gemini/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/gemini/acp-run\"; "
-               "else echo 'backmux: gemini is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+               "else echo 'backmux: gemini CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
     return NULL;
 }
 
@@ -171,6 +166,7 @@ static int auth_apply_log(struct auth_log_state *s, struct shim_oauth *oauth, st
             if (s->live_run) shim_oauth_scan_output(oauth, link, rp, rlen);
             (void)backmux_write_all(STDOUT_FILENO, rp, rlen);
         } else if (rtype == SHIM_REC_EXIT && rlen >= 4) {
+            if (s->live_run) shim_oauth_scan_flush(oauth, link);
             s->exited = true;
             s->status = (int)remote_get_u32(rp);
         }
@@ -265,6 +261,7 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
     memset(&log, 0, sizeof(log));
 
     if (send_hello(&link, session, proc_id, cmd_argc, cmd_argv) != 0) {
+        fprintf(stderr, "backmux: error: %s: failed to send shim hello\n", host);
         shim_oauth_destroy(&oauth);
         remote_link_free(&link);
         transport_stop(&t);
@@ -376,6 +373,7 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
             if (remote_link_send(&link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0) log.acked = log.applied;
         }
         if (remote_link_flush(&link) != 0 || link.closed) {
+            if (log.live_run) shim_oauth_scan_flush(&oauth, NULL);
             if (!log.exited && !lost_why[0])
                 snprintf(lost_why, sizeof(lost_why), "connection lost before remote login exited");
             break;
@@ -386,7 +384,7 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
     if (log.exited) flush_final_ack(&link, &t, log.applied);
     if (tty_raw) (void)tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
     if (!log.exited) {
-        fprintf(stderr, "backmux: error: %s: %s\n", host,
+        fprintf(stderr, "backmux: error: %s: %s (exit status unknown)\n", host,
                 lost_why[0] ? lost_why : "connection lost before remote login exited");
     }
     if (g_auth_sig[0] >= 0) close(g_auth_sig[0]), g_auth_sig[0] = -1;

@@ -169,7 +169,18 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
 
     let mut cmd = if let Some(host) = &config.host {
         validate_remote_env(&env_pairs)?;
-        build_ssh_env_command(host, &argv, config.cwd.as_deref(), env_pairs.len())?
+        let remote_harness = if config.command.is_empty() {
+            config.harness.as_deref()
+        } else {
+            None
+        };
+        build_ssh_env_command(
+            host,
+            &argv,
+            config.cwd.as_deref(),
+            env_pairs.len(),
+            remote_harness,
+        )?
     } else {
         let mut local = Command::new(&argv[0]);
         local.args(&argv[1..]);
@@ -348,8 +359,8 @@ mod tests {
         assert_eq!(rewrite_client_line("hello\r\n", "backmux", None), "hello");
 
         // SSH host starting with '-' is rejected to prevent option injection.
-        assert!(build_ssh_env_command("-oProxyCommand=id", &["claude".to_string()], None, 0).is_err());
-        assert!(build_ssh_env_command("devbox.example", &["claude".to_string()], Some("/tmp"), 0).is_ok());
+        assert!(build_ssh_env_command("-oProxyCommand=id", &["claude".to_string()], None, 0, None).is_err());
+        assert!(build_ssh_env_command("devbox.example", &["claude".to_string()], Some("/tmp"), 0, Some("claude")).is_ok());
     }
 
     #[test]
@@ -361,7 +372,7 @@ mod tests {
             "-c".to_string(),
             "printf '%s|' \"$MY_SECRET\"; cat".to_string(),
         ];
-        let cmd = build_ssh_env_command("devbox", &argv, None, env_pairs.len()).unwrap();
+        let cmd = build_ssh_env_command("devbox", &argv, None, env_pairs.len(), None).unwrap();
         let args_joined = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -372,7 +383,10 @@ mod tests {
             "secret must never appear in ssh argv: {args_joined}"
         );
 
-        let script = build_remote_env_script(&argv, None, env_pairs.len());
+        let harness_script = build_remote_env_script(&argv, None, 0, Some("codex"));
+        assert!(harness_script.contains("$HOME/.cache/backmux/agents/codex/acp-run"));
+
+        let script = build_remote_env_script(&argv, None, env_pairs.len(), None);
         let mut child = Command::new("sh")
             .arg("-c")
             .arg(&script)

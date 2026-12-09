@@ -60,7 +60,7 @@ const HARNESSES: &[HarnessSpec] = &[
     HarnessSpec {
         name: "gemini",
         command: "gemini",
-        acp_args: &["--experimental-acp"],
+        acp_args: &["--acp"],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
     },
