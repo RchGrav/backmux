@@ -30,6 +30,7 @@ pub mod status;
 pub mod tool_view;
 pub mod tools;
 pub mod turn;
+mod viewport;
 pub mod wizard;
 pub mod wizard_flow;
 pub mod wizard_view;
@@ -44,8 +45,6 @@ use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
 use crossterm::tty::IsTty;
-use ratatui::backend::CrosstermBackend;
-use ratatui::{Terminal, TerminalOptions, Viewport};
 
 use self::agent_pane::AgentPane;
 use self::commands::{handle_submission, CommandAction, TranscriptEntry};
@@ -59,6 +58,7 @@ use self::screen::{
 };
 use self::setup::UiSettings;
 use self::status::StatusState;
+use self::viewport::InlineTerminal;
 use self::wizard_flow::{agents_off_reply, SetupState};
 
 /// Configuration passed from the CLI to `run`.
@@ -146,9 +146,9 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     status.agents_off = settings.agents_off;
     menu.set_hide_agent_commands(settings.agents_off);
     let (_, term_h) = terminal::size()?;
-    let mut viewport_height = desired_viewport_height(&input, &InlinePopup::None, term_h);
+    let initial_height = desired_viewport_height(&input, &InlinePopup::None, term_h);
 
-    let mut terminal = create_inline_terminal(viewport_height)?;
+    let mut terminal = InlineTerminal::new_stdout(initial_height, term_h)?;
 
     let cwd_path = PathBuf::from(&cfg.cwd);
     let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path);
@@ -180,11 +180,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             let (cur_w, cur_h) = terminal::size()?;
             let popup = active_popup(&menu, &complete, &setup, &agent, &diff, cur_w);
             let want_height = desired_viewport_height(&input, &popup, cur_h);
-            if want_height != viewport_height {
-                terminal.clear()?;
-                viewport_height = want_height;
-                terminal = create_inline_terminal(viewport_height)?;
-            }
+            terminal.resize_stdout(want_height, cur_h)?;
             terminal.draw(|frame| render_inline_chrome(frame, &input, &status, &popup))?;
             dirty = false;
         }
@@ -260,29 +256,14 @@ fn sync_popups(ctx: &mut UiContext<'_>) {
         .sync_from_input(row, ctx.input.current_line(), col, ctx.cwd);
 }
 
-fn create_inline_terminal(
-    height: u16,
-) -> io::Result<Terminal<CrosstermBackend<io::Stdout>>> {
-    let backend = CrosstermBackend::new(io::stdout());
-    Terminal::with_options(
-        backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(height),
-        },
-    )
-}
-
 /// Prints the agent session's entries as they are, with no blank line
 /// added.
-fn print_session(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    entries: &[TranscriptEntry],
-) -> io::Result<()> {
+fn print_session(terminal: &mut InlineTerminal, entries: &[TranscriptEntry]) -> io::Result<()> {
     insert_lines(terminal, session_lines(entries))
 }
 
 fn insert_lines(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut InlineTerminal,
     lines: Vec<ratatui::text::Line<'static>>,
 ) -> io::Result<()> {
     if lines.is_empty() {
@@ -296,10 +277,7 @@ fn insert_lines(
     Ok(())
 }
 
-fn submit_input(
-    ctx: &mut UiContext<'_>,
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-) -> io::Result<bool> {
+fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::Result<bool> {
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
@@ -363,14 +341,15 @@ fn toggle_diff(ctx: &mut UiContext<'_>) -> Vec<TranscriptEntry> {
 /// draws a new inline viewport below its output.
 fn run_in_terminal(
     ctx: &mut UiContext<'_>,
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut InlineTerminal,
     input: String,
     cmd: &str,
     args: &[String],
 ) -> io::Result<()> {
     insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
     let height = terminal.get_frame().area().height;
-    let entries = handoff::run_on_terminal(terminal, cmd, args, ctx.cwd)?;
-    *terminal = create_inline_terminal(height)?;
+    let entries = handoff::run_on_terminal(terminal.inner_mut(), cmd, args, ctx.cwd)?;
+    let (_, term_h) = terminal::size()?;
+    terminal.replace_stdout(height, term_h)?;
     insert_lines(terminal, entries_to_lines(&entries))
 }
