@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/console.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
@@ -32,6 +33,9 @@
  * writes while the editor writes to it never waits on this process. */
 
 #define PARSE_MAX (1024 * 1024)
+/* Where Unix sockets are denied (BACKMUX_CONSOLE_TRANSPORT=fifo), no broker
+ * starts: backmux acp runs the agent directly, as before the broker. */
+#define NO_SOCKETS_NOTE "backmux: sockets are unavailable; this agent runs without sharing or replay\n"
 #define NO_CAPABILITIES "{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false}"
 
 static const char usage[] =
@@ -171,6 +175,7 @@ static int no_machine(const struct backmux_store *store, const char *host) {
 
 static int run_rust_acp_broker(const struct backmux_store *store, const char *host, const char *cwd,
                                const char *agent, const char *session_id, bool use_vault, int argc, char **argv) {
+    if (backmux_console_fallback_selected()) fputs(NO_SOCKETS_NOTE, stderr);
     char self[BACKMUX_PATH_MAX] = "";
     const char *bin = NULL;
     if (!host && backmux_resolve_self_executable_path("backmux", self, sizeof(self)) == 0 && self[0] == '/')
@@ -237,6 +242,9 @@ static int run_rust_acp_serve(const struct backmux_store *store, int argc, char 
         fprintf(stderr, "backmux: error: acp _serve requires --agent <harness> or a command\n");
         return BACKMUX_EXIT_USAGE;
     }
+    if (backmux_console_fallback_selected()) /* no socket: the agent runs on this process's standard streams */
+        return run_rust_acp_broker(store, host, cwd, agent, id, use_vault, argc - at, argv + at);
+    (void)signal(SIGPIPE, SIG_IGN); /* a client that goes away is a failed write, not the broker's end */
     char self[BACKMUX_PATH_MAX] = "backmux";
     (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
     char vault_path[BACKMUX_PATH_MAX] = "";
@@ -282,6 +290,7 @@ static int run_rust_acp_connect(const struct backmux_store *store, const char *t
             return 1;
         }
     }
+    (void)signal(SIGPIPE, SIG_IGN);
     char err[256] = {0};
     int rc = bm_acp_connect(store->base, broker_id, err, sizeof(err));
     if (rc != BM_OK) {
@@ -329,6 +338,10 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
+        if (backmux_console_fallback_selected()) {
+            fputs("backmux: error: sockets are unavailable, so no ACP broker runs to attach to\n", stderr);
+            return 1;
+        }
         return run_rust_acp_connect(store, attach_id);
     }
     if (agent || session_id || use_vault || (!host && at < argc)) {
@@ -365,6 +378,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         return 1;
     }
     (void)signal(SIGPIPE, SIG_IGN);
+    if (backmux_console_fallback_selected()) fputs(NO_SOCKETS_NOTE, stderr);
     struct transport t;
     int started = transport_start(&t, words, script, false);
     backmux_free_argv_alloc(words, nw);

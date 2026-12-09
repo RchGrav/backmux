@@ -3,12 +3,14 @@
 pub mod broker;
 pub mod client;
 pub mod deploy;
+pub mod error;
 pub mod event_log;
 pub mod harnesses;
 pub mod protocol;
 pub mod server;
 pub mod server_client;
 pub mod server_handshake;
+mod server_join;
 pub mod server_perms;
 pub mod server_replay;
 pub mod server_spawn;
@@ -20,6 +22,8 @@ pub mod transport;
 mod server_edge_tests;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod server_fix_tests;
 
 #[cfg(test)]
 mod tests {

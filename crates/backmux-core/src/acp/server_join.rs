@@ -1,0 +1,166 @@
+//! Client handshake and control for the ACP broker: `initialize`,
+//! `session/resume` / `session/load` (join with replay), `session/new`, and
+//! `_backmux/take_control`.
+
+use serde_json::{json, Value};
+
+use crate::acp::client::AcpError;
+use crate::acp::protocol::{
+    JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER, ERR_SESSION_ALREADY_ACTIVE,
+    ERR_UNSUPPORTED_PROTOCOL_VERSION,
+};
+use crate::acp::server_client::{ClientId, ClientRole, ReplayJob};
+use crate::acp::server_replay::{
+    extract_backmux_role, extract_replay_from, replay_complete_notifications,
+    set_result_backmux_meta,
+};
+use crate::acp::server_state::BrokerState;
+
+impl BrokerState {
+    pub(crate) fn handle_initialize(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
+        let req_id = id.unwrap_or(JsonRpcId::Null);
+        if let Some(req_ver) = params.as_ref().and_then(|p| p.get("protocolVersion")).and_then(Value::as_u64) {
+            if req_ver as u32 != self.protocol_version {
+                let resp = JsonRpcResponse::err_with_data(
+                    req_id, ERR_UNSUPPORTED_PROTOCOL_VERSION, "unsupported protocolVersion",
+                    json!({"requested": req_ver, "supported": self.protocol_version}),
+                );
+                self.send_json_to(client_id, &resp);
+                return Ok(());
+            }
+        }
+        if let Some(role_req) = extract_backmux_role(params.as_ref()) {
+            self.apply_requested_role(client_id, role_req);
+        }
+        let mut result = self.cached_init_result.clone();
+        set_result_backmux_meta(
+            &mut result,
+            json!({"role": self.client_role(client_id).as_str(), "sessionId": self.session_id, "clientId": client_id}),
+        );
+        self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
+        Ok(())
+    }
+
+    pub(crate) fn handle_take_control(&mut self, client_id: ClientId, id: Option<JsonRpcId>) -> Result<(), AcpError> {
+        let prev = self.promote_to_controller(client_id);
+        if let Some(req_id) = id {
+            let resp = JsonRpcResponse::ok(
+                req_id, json!({"role": "controller", "previousController": prev, "sessionId": self.session_id}),
+            );
+            self.send_json_to(client_id, &resp);
+        }
+        if self.clients.get(&client_id).is_some_and(|c| c.joined) {
+            self.deliver_pending_a2c(client_id);
+        }
+        Ok(())
+    }
+
+    /// Joins a client to the session. The replay of the live log segment is
+    /// queued first; the client's writer thread streams it from the file.
+    /// Messages broadcast after this point have a higher `seq` than the
+    /// replay's last record and are written after the replay.
+    pub(crate) fn handle_session_join(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
+        let req_id = id.unwrap_or(JsonRpcId::Null);
+        if let Some(req_sid) = params.as_ref().and_then(|p| p.get("sessionId")).and_then(Value::as_str) {
+            if req_sid != self.session_id {
+                let resp = JsonRpcResponse::err_with_data(
+                    req_id, -32602, "sessionId does not match live broker session", json!({"sessionId": self.session_id}),
+                );
+                self.send_json_to(client_id, &resp);
+                return Ok(());
+            }
+        }
+        if let Some(role_req) = extract_backmux_role(params.as_ref()) {
+            self.apply_requested_role(client_id, role_req);
+        }
+        let upto_seq = self.event_log.last_seq();
+        let job = ReplayJob {
+            path: self.event_log.path().to_path_buf(),
+            after_seq: extract_replay_from(params.as_ref()),
+            upto_seq,
+            session_id: self.session_id.clone(),
+        };
+        let Some(pushed) = self.clients.get(&client_id).map(|c| c.writer.push_replay(job)) else {
+            return Ok(());
+        };
+        if let Err(e) = pushed {
+            self.drop_client(client_id, e);
+            return Ok(());
+        }
+        if let Some(client) = self.clients.get_mut(&client_id) {
+            client.joined = true;
+        }
+        self.ever_joined = true;
+        for notif in replay_complete_notifications(&self.session_id, upto_seq, self.protocol_version) {
+            if !self.send_json_to(client_id, &notif) {
+                return Ok(());
+            }
+        }
+        let mut result = self.session_result.clone();
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert("sessionId".to_string(), json!(self.session_id));
+        } else {
+            result = json!({"sessionId": self.session_id});
+        }
+        set_result_backmux_meta(
+            &mut result, json!({"role": self.client_role(client_id).as_str(), "sessionId": self.session_id}),
+        );
+        self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
+        if self.is_controller(client_id) {
+            self.deliver_pending_a2c(client_id);
+        }
+        Ok(())
+    }
+
+    /// The broker holds one session. An observer gets `-31001` (read-only);
+    /// the controller gets `-31002` once any client has joined, and otherwise
+    /// joins the broker's session.
+    pub(crate) fn handle_session_new(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
+        let req_id = id.unwrap_or(JsonRpcId::Null);
+        if !self.is_controller(client_id) {
+            let resp = JsonRpcResponse::err(req_id, ERR_READ_ONLY_OBSERVER, "read-only observer");
+            self.send_json_to(client_id, &resp);
+            return Ok(());
+        }
+        if self.ever_joined {
+            let resp = JsonRpcResponse::err_with_data(
+                req_id, ERR_SESSION_ALREADY_ACTIVE, "session already active", json!({"sessionId": self.session_id}),
+            );
+            self.send_json_to(client_id, &resp);
+            return Ok(());
+        }
+        self.handle_session_join(client_id, Some(req_id), params)
+    }
+
+    fn apply_requested_role(&mut self, client_id: ClientId, role_req: &str) {
+        if role_req == "controller" {
+            self.promote_to_controller(client_id);
+        } else if role_req == "observer" && self.controller_id == Some(client_id) {
+            self.controller_id = None;
+            if let Some(c) = self.clients.get_mut(&client_id) {
+                c.role = ClientRole::Observer;
+            }
+        }
+    }
+
+    fn promote_to_controller(&mut self, client_id: ClientId) -> Option<ClientId> {
+        let prev = self.controller_id;
+        if prev == Some(client_id) {
+            return prev;
+        }
+        if let Some(old_id) = prev {
+            if let Some(c) = self.clients.get_mut(&old_id) {
+                c.role = ClientRole::Observer;
+            }
+            self.pending_a2c.clear_client(old_id);
+        }
+        self.controller_id = Some(client_id);
+        if let Some(c) = self.clients.get_mut(&client_id) {
+            c.role = ClientRole::Controller;
+        }
+        self.record_and_broadcast_broker_event(json!({
+            "type": "controller_changed", "controller": client_id, "previous": prev
+        }));
+        prev
+    }
+}

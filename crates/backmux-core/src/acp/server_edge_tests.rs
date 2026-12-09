@@ -2,7 +2,8 @@
 //! - Controller disconnect & `_backmux/take_control` mid `fs/read_text_file` and permission
 //! - `session/cancel` cancelling pending permissions
 //! - Agent exit with open `session/prompt` (`-32603` + `agent_exited`)
-//! - Broker restart: `session/resume` succeeding AND fallback to `session/new` (`session_replaced`)
+//! - Broker restart: `session/resume` succeeding without logging the agent's
+//!   history replay again, AND fallback to `session/new` in log segment 2
 //! - Slow observer overflowing 4 MiB queue while controller continues unaffected
 //! - Oversized client line returning `-32700` directly
 
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::acp::event_log::{segment_path, EventLog};
 use crate::acp::server::spawn_broker_on_streams;
 use crate::acp::server_tests::{pipe_pair, temp_store, TestClient};
 use crate::vault::mask::SecretMasker;
@@ -271,7 +273,9 @@ fn broker_restart_session_resume_and_fallback_session_replaced() {
         let _ = agent.join();
     }
 
-    // 2. Restart where agent succeeds on session/resume -> keeps sess-1 and replays "u1".
+    // 2. Restart where agent succeeds on session/resume and, as ACP agents do,
+    // replays its history ("u1") before answering. The broker keeps segment 1
+    // and does not log that history again, so "u1" is replayed once.
     {
         let (b2a_r, b2a_w) = pipe_pair();
         let (a2b_r, mut a2b_w) = pipe_pair();
@@ -287,6 +291,7 @@ fn broker_restart_session_resume_and_fallback_session_replaced() {
                     "initialize" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 2, "agentCapabilities": {}}})).unwrap(),
                     "session/resume" => {
                         *r_clone.lock().unwrap() = m["params"]["sessionId"].as_str().unwrap().to_string();
+                        writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "sess-1", "update": {"sessionUpdate": "agent_message_chunk", "text": "u1"}}})).unwrap();
                         writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "sess-1"}})).unwrap();
                     }
                     _ => {}
@@ -299,7 +304,9 @@ fn broker_restart_session_resume_and_fallback_session_replaced() {
         c.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "sess-1"}}));
         let (replayed, resp) = c.recv_until_id(1);
         assert_eq!(resp["result"]["sessionId"], "sess-1");
-        assert!(replayed.iter().any(|m| m["params"]["update"]["text"] == "u1"));
+        assert_eq!(replayed.iter().filter(|m| m["params"]["update"]["text"] == "u1").count(), 1);
+        assert_eq!(fs::read_to_string(segment_path(&log, 1)).unwrap().matches("\"u1\"").count(), 1);
+        assert!(!segment_path(&log, 2).exists());
         broker.shutdown_and_join().unwrap();
         let _ = agent.join();
     }
@@ -335,6 +342,11 @@ fn broker_restart_session_resume_and_fallback_session_replaced() {
         assert_eq!(resp["result"]["sessionId"], "sess-2");
         assert!(replayed.iter().any(|m| m["method"] == "_backmux/event" && m["params"]["event"]["type"] == "session_replaced" && m["params"]["event"]["old"] == "sess-1" && m["params"]["event"]["new"] == "sess-2"));
         assert!(replayed.iter().all(|m| m["params"]["update"]["text"] != "u1"), "must not mix old session updates into new session replay");
+        // The new session has segment 2; sequence numbers continue from segment 1.
+        let seg1_last = EventLog::read_from(segment_path(&log, 1), 0).unwrap().last().unwrap().seq;
+        let seg2 = EventLog::read_from(segment_path(&log, 2), 0).unwrap();
+        assert!(seg2.first().unwrap().seq > seg1_last);
+        assert!(replayed.iter().filter_map(|m| m["params"]["seq"].as_u64()).all(|s| s > seg1_last));
         broker.shutdown_and_join().unwrap();
         let _ = agent.join();
     }

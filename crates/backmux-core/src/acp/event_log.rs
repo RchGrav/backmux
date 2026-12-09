@@ -1,6 +1,8 @@
 //! Append-only masked JSONL event log for durable ACP broker sessions.
 //!
-//! Stored at `<store>/logs/<id>.acp` with mode `0600`. Each line is a JSON
+//! Each agent session has its own segment, `<store>/logs/<id>.acp.<N>`, with
+//! mode `0600`. N starts at 1 and grows by one when the broker has to start a
+//! new agent session; sequence numbers continue across segments. Each line is a JSON
 //! object: `{"seq":<u64>,"ts_ms":<u64>,"dir":"c2a"|"a2c"|"broker","msg":<Value>}`.
 //! All string values and keys in `msg` are masked with `SecretMasker` before
 //! hitting disk. On read, a truncated or corrupt final line (from a crash
@@ -38,12 +40,66 @@ pub struct EventRecord {
     pub msg: Value,
 }
 
-/// Append-only masked event log writer.
+/// Append-only masked event log writer for one segment.
 pub struct EventLog {
     path: PathBuf,
+    base: PathBuf,
+    segment: u32,
     file: File,
     masker: Arc<SecretMasker>,
     last_seq: u64,
+}
+
+/// Returns the path of segment `n` of the log at `base`: `<base>.<n>`.
+pub fn segment_path(base: &Path, n: u32) -> PathBuf {
+    let mut s = base.as_os_str().to_os_string();
+    s.push(format!(".{n}"));
+    PathBuf::from(s)
+}
+
+fn ends_without_newline(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut last = [0u8; 1];
+    f.seek(SeekFrom::End(-1)).is_ok() && f.read_exact(&mut last).is_ok() && last[0] != b'\n'
+}
+
+/// Returns the highest existing segment number of the log at `base`.
+pub fn latest_segment(base: &Path) -> Result<Option<u32>, AcpError> {
+    let Some(name) = base.file_name().and_then(|n| n.to_str()) else {
+        return Ok(None);
+    };
+    let dir = match base.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(AcpError::Io(format!(
+                "failed to list event log directory {}: {e}",
+                dir.display()
+            )))
+        }
+    };
+    let prefix = format!("{name}.");
+    let mut best = None;
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(n) = file_name
+            .to_str()
+            .and_then(|f| f.strip_prefix(&prefix))
+            .and_then(|rest| rest.parse::<u32>().ok())
+            .filter(|&n| n > 0)
+        else {
+            continue;
+        };
+        best = best.max(Some(n));
+    }
+    Ok(best)
 }
 
 fn now_ms() -> u64 {
@@ -58,6 +114,42 @@ impl EventLog {
     /// number if the log already contains entries.
     pub fn open(path: impl AsRef<Path>, masker: Arc<SecretMasker>) -> Result<Self, AcpError> {
         let path = path.as_ref().to_path_buf();
+        Self::open_at(path.clone(), path, 0, masker, 0)
+    }
+
+    /// Opens the highest existing segment of the log at `base`, or creates
+    /// segment 1.
+    pub fn open_latest_segment(
+        base: impl AsRef<Path>,
+        masker: Arc<SecretMasker>,
+    ) -> Result<Self, AcpError> {
+        let base = base.as_ref().to_path_buf();
+        let n = latest_segment(&base)?.unwrap_or(1);
+        Self::open_at(segment_path(&base, n), base, n, masker, 0)
+    }
+
+    /// Closes this segment and continues in the next one, for a new agent
+    /// session. Sequence numbers continue from this segment's last one.
+    pub fn start_next_segment(&mut self) -> Result<(), AcpError> {
+        let n = self.segment.saturating_add(1);
+        let next = Self::open_at(
+            segment_path(&self.base, n),
+            self.base.clone(),
+            n,
+            Arc::clone(&self.masker),
+            self.last_seq,
+        )?;
+        *self = next;
+        Ok(())
+    }
+
+    fn open_at(
+        path: PathBuf,
+        base: PathBuf,
+        segment: u32,
+        masker: Arc<SecretMasker>,
+        seq_floor: u64,
+    ) -> Result<Self, AcpError> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent).map_err(|e| {
@@ -69,14 +161,14 @@ impl EventLog {
             }
         }
 
-        let last_seq = if path.exists() {
-            Self::read_from(&path, 0)?
-                .last()
-                .map(|r| r.seq)
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let mut last_seq = seq_floor;
+        Self::stream_from(&path, 0, |r| {
+            last_seq = last_seq.max(r.seq);
+            true
+        })?;
+        // A crash mid-write can leave a last line without its newline; end it
+        // so the next record starts on a line of its own.
+        let unterminated = ends_without_newline(&path);
 
         let mut opts = OpenOptions::new();
         opts.create(true).append(true);
@@ -85,9 +177,14 @@ impl EventLog {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let file = opts.open(&path).map_err(|e| {
+        let mut file = opts.open(&path).map_err(|e| {
             AcpError::Io(format!("failed to open event log {}: {e}", path.display()))
         })?;
+        if unterminated {
+            file.write_all(b"\n").map_err(|e| {
+                AcpError::Io(format!("failed to write event log {}: {e}", path.display()))
+            })?;
+        }
 
         #[cfg(unix)]
         {
@@ -103,6 +200,8 @@ impl EventLog {
 
         Ok(Self {
             path,
+            base,
+            segment,
             file,
             masker,
             last_seq,
@@ -111,6 +210,10 @@ impl EventLog {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn segment(&self) -> u32 {
+        self.segment
     }
 
     pub fn last_seq(&self) -> u64 {
@@ -214,28 +317,25 @@ impl EventLog {
         Ok(records)
     }
 
-    /// Scans the event log for the most recent active session ID and its replay
-    /// epoch floor (records with `seq <= epoch_floor` belong to replaced sessions).
-    pub fn last_session_info(path: impl AsRef<Path>) -> Result<Option<(String, u64)>, AcpError> {
+    /// Returns the most recent agent session ID recorded in the segment at
+    /// `path` (`session_started` or `session_replaced`).
+    pub fn last_session_info(path: impl AsRef<Path>) -> Result<Option<String>, AcpError> {
         let mut last_sid: Option<String> = None;
-        let mut epoch_floor: u64 = 0;
         Self::stream_from(path, 0, |rec| {
             if rec.dir == EventDir::Broker {
                 let kind = rec.msg.get("type").and_then(Value::as_str).unwrap_or("");
-                if kind == "session_started" {
-                    if let Some(sid) = rec.msg.get("sessionId").and_then(Value::as_str) {
-                        last_sid = Some(sid.to_string());
-                    }
-                } else if kind == "session_replaced" {
-                    if let Some(sid) = rec.msg.get("new").and_then(Value::as_str) {
-                        last_sid = Some(sid.to_string());
-                        epoch_floor = rec.seq.saturating_sub(1);
-                    }
+                let key = match kind {
+                    "session_started" => "sessionId",
+                    "session_replaced" => "new",
+                    _ => return true,
+                };
+                if let Some(sid) = rec.msg.get(key).and_then(Value::as_str) {
+                    last_sid = Some(sid.to_string());
                 }
             }
             true
         })?;
-        Ok(last_sid.map(|sid| (sid, epoch_floor)))
+        Ok(last_sid)
     }
 }
 
