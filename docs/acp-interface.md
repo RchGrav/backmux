@@ -537,90 +537,114 @@ or ACP, for example debugging full-screen terminal programs.
    `backmux_bin` is `backmux` (`crates/backmux-core/src/acp/broker.rs`), a
    bare name, which a v2 agent rejects.
 
-### 9.5 Sandboxes and approvals
+### 9.5 Sandboxes and permissions
 
-The owner proposed a sandbox for safety, built like bubblewrap or using
-bubblewrap itself, with approvals that pass back through ACP.
-**(decided as a direction; the shape below is filled in)**
+**Owner's decisions (2026-12-09):**
 
-1. Nothing in Backmux sandboxes a process today. On this machine
-   (WSL2), `bwrap` is installed and user namespaces are enabled
-   (`/proc/sys/user/max_user_namespaces` is 256982).
-2. Any managed process can be started in a sandbox, not only an agent; a
-   broker starts its harness in one by default once this exists.
-3. A sandbox's rules: the whole file system read-only, except the
-   process's working folder (a role's worktree) and its own temporary
-   folder; the store, `~/.config/backmux`, and the vault file hidden; no
-   network, or network only to approved hosts; only the secrets mapped to
-   that process.
-4. The MCP bridge stays outside the sandbox. `backmux mcp` needs the store
-   and the vault, which are hidden inside it, so the broker runs it
-   outside and passes in a single socket (or an inherited pipe), as it
-   does for the network proxy. **(agreed, from agy's review)**
-5. Mechanism (decided in section 12: Backmux's own, with `bwrap` as the
-   fallback):
-   - **Bubblewrap itself**: Backmux runs `bwrap` with the rules above.
-     Little code; but `bwrap` must be installed on each machine, which a
-     static Backmux and the remote shim cannot assume.
-   - **Backmux's own, built like bubblewrap** (recommended): user, mount,
-     PID and network namespaces, Landlock rules for files where the kernel
-     has Landlock, and seccomp, written in C in a layer that the shim also
-     links, so a process on a remote machine (`--host`) gets the same
-     sandbox. No outside program, as the vault needs none.
-   - Ubuntu 24.04 and later set
-     `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks user
-     namespaces for a program without an AppArmor profile; the
-     distribution's `bwrap` has one. There, Backmux's own sandbox needs a
-     profile or falls back to `bwrap` for namespaces. Landlock and seccomp
-     work without user namespaces. **(agreed, from agy's review; not yet
-     checked on an Ubuntu 24.04 machine)**
-   - macOS has no namespaces. Its sandbox is `sandbox-exec` with a
-     generated profile, which Codex and Claude Code also use. Apple marks
-     it deprecated.
-6. When a sandbox cannot be made (for example user namespaces turned off),
-   a process asked to run sandboxed is refused with the reason. It never
-   runs unsandboxed without saying so.
-7. Approvals pass back through ACP:
-   - A blocked action becomes a question instead of a plain failure. Network
-     goes through a local proxy that asks for each new host. A file write
-     outside the allowed folders is held by seccomp's user notification
-     while the question is asked. To be safe, Backmux opens the approved
-     path itself and passes the file descriptor in with
-     `SECCOMP_IOCTL_NOTIF_ADDFD` (Linux 5.9 and later). Letting the call
-     continue after reading its path would let another thread change the
-     path in between. **(agreed, from agy's review)** Build order: fixed
-     file rules (Landlock and the mount namespace) and the network proxy
-     first, then questions for file writes.
-   - A question that nobody answers, or that times out, is a denial.
-     **(agreed, from agy's review)**
-   - The broker sends the question as an ACP `session/request_permission`
-     to the session's controller, with the options: allow once, allow for
-     this run, or deny. That request goes from agent to client, so the
-     broker sends it in the agent's role toward its controller. In v2 it
-     has a required `title`, an optional `description`, and a `subject`:
-     `tool_call`, or `command` for a command the agent runs (checked on the
-     v2 migration guide).
-   - When the controller is itself an agent (an orchestrator), the question
-     goes on up to that agent's controller, until it reaches a person or a
-     rule that answers it. `_meta` carries the path of agents it passed
-     through, so the person sees which agent asked and why. Passing
-     requests through a chain of ACP components is what ACP's Agent
-     Extensions via Proxies RFD (Draft) addresses; the broker follows it if
-     it is completed.
-   - The harness's own permission requests follow the same path.
-   - A question can go back only through ACP (section 9.4, item 0). When a
-     sandboxed action was started by an MCP-only client, such as an
-     editor's agent calling `send`, the question goes to the person through
-     the Backmux bar notice, or a rule answers it. MCP's elicitation
-     request, which lets a server ask its client a question, may carry it
-     where the client supports it. **(filled in)**
-   - Every question and answer is written to the event log, and a waiting
-     question is one of the watchdog's triggers (section 9, item 6).
-8. A harness that makes its own sandbox inside Backmux's (Claude Code uses
-   bubblewrap on Linux) needs nested user namespaces. That is tested on
-   each supported system before a broker sandboxes by default.
-9. The sandbox prevents accidents and limits what a misled agent can
-   reach. It is not a defense against a kernel exploit.
+- Agents work in workflows without a stream of questions to the person.
+  Backmux keeps its own security standard with its own sandbox, not
+  bubblewrap. Backmux never runs `bwrap`, not even as a fallback.
+- Every agent is launched with its own permission checks off ("yolo").
+  The sandbox is the boundary.
+- Permissions are set upfront, in one way that is the same for every
+  agent.
+- Isolation is set with options like Docker's, on the command line, and
+  the same options are reachable through MCP, ACP, and the Backmux
+  interface.
+- Agents can be launched directly, as well as from workflows.
+
+The rest of this section is **(filled in)** unless marked.
+
+1. Nothing in Backmux sandboxes a process today. Docker's isolation
+   options are refused at launch with "Backmux is not containerized":
+   `-p`/`--publish`, `-v`/`--volume`, `--cap-add`/`--cap-drop`, and
+   `--privileged` (`src/cli/run_options.c`,
+   `docs/docker-familiarity-contract.md`).
+2. `--sandbox` on any launch (`run`, `detach`, `call`, `server`,
+   `create`) starts the program in a sandbox. A broker starts its agent in
+   one by default. A saved record keeps its sandbox options, as it keeps
+   its other launch settings, and so does a workflow role.
+3. With `--sandbox`, Docker's options take effect instead of being
+   refused, with Docker's meaning where Backmux can give it:
+
+   | Option | Effect |
+   | --- | --- |
+   | `-v HOST:PATH[:ro]` | Make `HOST` visible at `PATH`, read-only with `:ro`. |
+   | `--read-only` | Make everything read-only except `-v` paths and `--tmpfs`. |
+   | `--tmpfs PATH` | An empty, private, writable folder at `PATH`. |
+   | `--network none` | No network (the default in a sandbox). |
+   | `--network host` | The machine's network, unrestricted. |
+   | `--network allow:HOST,...` | Only these hosts, through Backmux's proxy. Backmux's own form; Docker has none. |
+   | `-p HOSTPORT:PORT` | Forward a port on this machine into the sandbox. |
+   | `-w`, `-e`, `--env-file`, `--secret` | As today. |
+   | `--privileged` | Still refused. |
+
+   Without `--sandbox`, these options keep today's errors, and each error
+   says that `--sandbox` makes the option work. The Docker familiarity
+   contract and the `run` help page change with this.
+4. A sandbox always: hides the store, `~/.config/backmux`, and the vault;
+   gives the program only the secrets mapped to it; keeps the working
+   folder writable (for a role, its worktree); gives a private temporary
+   folder and a private process list. The MCP bridge runs outside the
+   sandbox, because it needs the store and the vault; the broker passes in
+   one socket. **(MCP bridge: agreed, from agy's review)**
+5. Permissions upfront. A **permission policy** is a named set of
+   sandbox options plus the answers to agents' permission requests. It
+   applies to any agent, from any harness:
+   - Sandbox options, as in item 3.
+   - Answers to ACP `session/request_permission` by the kind of tool call
+     (ACP's kinds: read, edit, delete, move, search, execute, think,
+     fetch, other): `allow`, `ask`, or `deny`. The default policy for a
+     sandboxed agent answers `allow` to every kind, so the agent runs
+     without questions; the sandbox sets the limits.
+   - The broker answers each request from the policy and writes the
+     answer to the event log. A harness's own permission checks are
+     therefore handled the same way for every agent, through ACP, with
+     nothing per harness.
+   - An agent run as a terminal program (not over ACP) is started with its
+     harness's own option for skipping permission checks, listed in the
+     harness's registry entry in Backmux (for example Claude Code's
+     `--dangerously-skip-permissions`).
+   - Policies are files in `~/.config/backmux/policies/`. A launch names
+     one with `--policy NAME`; a workflow names one per role. The first-run
+     wizard writes a default.
+6. Inside a workflow, an action outside the policy is denied, not asked:
+   the denial goes to the agent as the result of its action, into the
+   event log, and onto the run's board, where the person can widen the
+   policy. A question reaches the person only where a policy says `ask`,
+   which suits a person's own interactive session. Such a question
+   follows section 9.7, item 8 (the popup), and a question nobody answers
+   is a denial. **(denial on no answer: agreed, from agy's review)**
+7. Mechanism: Backmux's own, in C, in a layer the shim also links, so a
+   process on a remote machine (`--host`) gets the same sandbox. **(decided:
+   no bubblewrap)**
+   - Linux: user, mount, PID and network namespaces; Landlock rules for
+     files where the kernel has Landlock; seccomp. The network allow list
+     works through a proxy reached by one socket passed into the network
+     namespace.
+   - Ubuntu 24.04 and later restrict user namespaces to programs with an
+     AppArmor profile (`kernel.apparmor_restrict_unprivileged_userns=1`).
+     There, Backmux's installer adds a profile for `backmux` when it runs
+     with root rights; without one, Backmux uses Landlock and seccomp
+     only, which can limit files and turn the network fully off but cannot
+     forward ports or allow single hosts, and says so at launch.
+     **(Ubuntu behavior: from agy's review, not yet checked on an Ubuntu
+     24.04 machine)**
+   - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
+     deprecated.
+8. When a sandbox with the requested options cannot be made, the launch
+   is refused with the reason. A program never runs unsandboxed, or less
+   sandboxed than asked, without saying so.
+9. Because agents run with their own checks off, a harness does not build
+   its own sandbox inside Backmux's (for example Claude Code's), so nested
+   namespaces are not needed.
+10. Through MCP and ACP: the launch tools take the same options as fields
+    (`sandbox`, `volumes`, `network`, `ports`, `read_only`, `policy`), and
+    the Backmux interface sets them in `/agent` and in the wizard. A
+    client that speaks only MCP gets the policy's answers and no
+    questions (section 9.4, item 0).
+11. The sandbox prevents accidents and limits what a misled agent can
+    reach. It is not a defense against a kernel exploit.
 
 ### 9.6 CI
 
@@ -717,6 +741,10 @@ Each step ends with tests and a release build.
    slash commands, the wizards, and the no-agent setup.
 5. `msg` delivery to brokers, the board, MCP tools for orchestration,
    workflows in JSON or a script, and the watchdog.
+6. The sandbox and permission policies (section 9.5): `--sandbox` with the
+   Docker options, policies, the broker answering permission requests
+   from the policy, and agents launched with their checks off. Workflows
+   (step 5) run agents unattended only once this step is in.
 
 The wizard and the no-agent setup in step 4 do not need an agent. They
 can be built in parallel with steps 1-3. **(filled in)**
@@ -765,8 +793,9 @@ owner can change.
    A wrong digest is always refused.
 6. CI files use Backmux's own workflow format (JSON or Lua) first. Reading
    GitHub Actions files comes later.
-7. The sandbox is Backmux's own, built like bubblewrap, with `bwrap` as
-   the fallback where user namespaces are restricted (Ubuntu 24.04).
+7. The sandbox is Backmux's own; Backmux never uses `bwrap` (the owner,
+   2026-12-09). Agents run with their own permission checks off inside it,
+   under a permission policy set upfront (section 9.5).
 8. agy's sign-in work is tested and working (owner, 2026-12-09), and is
    kept whole: the browser wrapper, `SHIM_OAUTH_PORT` and the port scan,
    and the tunnel. It is saved on branch `agent-auth-args` at `432d9a8`,
