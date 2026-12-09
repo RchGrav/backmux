@@ -43,6 +43,10 @@ pub struct CommandMenu {
     selected: usize,
     harness_commands: Vec<HarnessCommand>,
     hide_agent_commands: bool,
+    /// Per item: true when it matched by name, not only by description.
+    by_name: Vec<bool>,
+    /// The query is a whole command name, hidden ones included.
+    exact: bool,
 }
 
 impl CommandMenu {
@@ -99,6 +103,7 @@ impl CommandMenu {
         self.dismissed = false;
         self.query.clear();
         self.items.clear();
+        self.by_name.clear();
         self.selected = 0;
     }
 
@@ -165,14 +170,25 @@ impl CommandMenu {
         (rows as u16).min(max_rows)
     }
 
+    /// True when Enter should run the selected item: the typed name is
+    /// incomplete and the item matched it by name. Otherwise Enter runs
+    /// exactly what was typed.
+    pub fn enter_takes_selection(&self) -> bool {
+        !self.exact && self.by_name.get(self.selected).copied().unwrap_or(false)
+    }
+
     fn rebuild_items(&mut self) {
         let q = self.query.to_ascii_lowercase();
+        // Descriptions match only while the name is incomplete.
+        self.exact = BACKMUX_COMMANDS.iter().any(|c| c.name == q)
+            || self.harness_commands.iter().any(|c| format!("{}:{}", c.harness, c.name) == q);
+        let max_rank = if self.exact { 1 } else { 2 };
         let mut backmux_matches: Vec<(u8, usize, MenuItem)> = Vec::new();
         for (idx, cmd) in BACKMUX_COMMANDS.iter().enumerate() {
             if self.hide_agent_commands && is_agent_command(cmd.name) {
                 continue;
             }
-            if let Some(rank) = match_rank(cmd.name, cmd.description, &q) {
+            if let Some(rank) = match_rank(cmd.name, cmd.description, &q).filter(|r| *r <= max_rank) {
                 backmux_matches.push((
                     rank,
                     idx,
@@ -193,7 +209,7 @@ impl CommandMenu {
             let qualified_bare = format!("{}:{}", cmd.harness, cmd.name);
             let rank = match_rank(&qualified_bare, &cmd.description, &q)
                 .or_else(|| match_rank(&cmd.name, &cmd.description, &q));
-            if let Some(rank) = rank {
+            if let Some(rank) = rank.filter(|r| *r <= max_rank) {
                 harness_matches.push((
                     rank,
                     idx,
@@ -210,10 +226,11 @@ impl CommandMenu {
         harness_matches.sort_by_key(|(rank, idx, _)| (*rank, *idx));
 
         self.items.clear();
-        self.items
-            .extend(backmux_matches.into_iter().map(|(_, _, item)| item));
-        self.items
-            .extend(harness_matches.into_iter().map(|(_, _, item)| item));
+        self.by_name.clear();
+        for (rank, _, item) in backmux_matches.into_iter().chain(harness_matches) {
+            self.by_name.push(rank < 2);
+            self.items.push(item);
+        }
         self.selected = 0;
     }
 
@@ -374,6 +391,27 @@ mod tests {
         // Adding a space closes the command-name menu so user can type arguments.
         menu.sync_from_input(&["/list ".to_string()]);
         assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn a_whole_or_hidden_name_is_not_taken_by_a_description_match() {
+        let mut menu = CommandMenu::new();
+        menu.set_hide_agent_commands(true);
+        menu.sync_from_input(&["/agent".to_string()]);
+        assert!(
+            menu.items().iter().all(|i| i.slash_name != "/wizard"),
+            "a whole name matches no description: {:?}",
+            menu.items()
+        );
+        assert!(!menu.enter_takes_selection());
+        menu.sync_from_input(&["/agen".to_string()]);
+        assert!(!menu.enter_takes_selection(), "only a description matches /agen");
+        menu.sync_from_input(&["/li".to_string()]);
+        assert!(menu.enter_takes_selection());
+        menu.sync_from_input(&["/list".to_string()]);
+        assert!(!menu.enter_takes_selection(), "a whole name runs as typed");
+        menu.sync_from_input(&["/bogus".to_string()]);
+        assert!(!menu.enter_takes_selection());
     }
 
     #[test]
