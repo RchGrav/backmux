@@ -168,6 +168,9 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     // idle to `backmux wait --idle`.
     let mut dirty = true;
     loop {
+        if setup.pump() {
+            dirty = true;
+        }
         if let Some(printed) = agent.pump() {
             print_session(&mut terminal, &printed)?;
             dirty = true;

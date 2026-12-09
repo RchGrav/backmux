@@ -175,7 +175,19 @@ impl AgentPane {
                                     "{harness} cannot be installed here: {why}."
                                 ))];
                             }
-                            AgentAvailability::Installed { .. } => {}
+                            AgentAvailability::Installed {
+                                registry_changed, ..
+                            } => {
+                                let mut out = if registry_changed {
+                                    vec![TranscriptEntry::Notice(
+                                        "registry changed; /agent to review".into(),
+                                    )]
+                                } else {
+                                    Vec::new()
+                                };
+                                out.extend(self.launch_broker(&harness, &command));
+                                return out;
+                            }
                         }
                     }
                 }
@@ -302,12 +314,17 @@ impl AgentPane {
             match task.poll() {
                 TaskFinished::Pending(t) => self.pending = Some(t),
                 TaskFinished::Disconnected(msg) => return Some(vec![TranscriptEntry::Notice(msg.into())]),
-                TaskFinished::Start(Ok((target, started))) => {
-                    let entries = self
-                        .store
-                        .clone()
-                        .map(|store| self.connect_target(&store, target, started))
-                        .unwrap_or_default();
+                TaskFinished::Start(Ok((target, started, registry_changed))) => {
+                    let mut entries = if registry_changed {
+                        vec![TranscriptEntry::Notice(
+                            "registry changed; /agent to review".into(),
+                        )]
+                    } else {
+                        Vec::new()
+                    };
+                    if let Some(store) = self.store.clone() {
+                        entries.extend(self.connect_target(&store, target, started));
+                    }
                     return Some(entries);
                 }
                 TaskFinished::Start(Err(msg)) => return Some(vec![TranscriptEntry::Notice(msg)]),
@@ -397,7 +414,7 @@ impl AgentPane {
     /// Esc: cancels pending background startup/registry/install or interrupts a running turn.
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {
-            return Some(vec![TranscriptEntry::Notice(task.cancel_notice().into())]);
+            return Some(vec![TranscriptEntry::Notice(task.cancel_and_notice().into())]);
         }
         if self.attached.as_ref().is_some_and(|(s, _)| s.state() == SessionState::Connecting) {
             self.attached = None;

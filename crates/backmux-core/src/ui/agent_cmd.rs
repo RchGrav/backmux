@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
@@ -13,7 +14,9 @@ use super::setup::{
     detect_harnesses, is_valid_agent_id, save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY,
 };
 use crate::acp::harnesses::find_harness;
-use crate::acp::registry::{detect_registry_agents, load_registry, Platform};
+use crate::acp::registry::{
+    detect_registry_agents, load_registry_env_cancellable, Platform,
+};
 use crate::acp::sock::connect_unix_socket;
 
 /// What `/agent` does.
@@ -190,13 +193,19 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
 
 /// Resolves auto-start/auto-attach for `default_agent` in `cwd`: attaches to a
 /// matching running broker in `cwd` if one exists, otherwise starts a new one.
+/// Honors `cancel` so a cancelled startup never starts a broker.
+/// Returns `(target, started, registry_changed)`.
 pub fn resolve_default_start(
     store: &Path,
     home: &Path,
     cwd: &Path,
     agent_id: &str,
     client_name: String,
-) -> Result<(SessionTarget, bool), String> {
+    cancel: &AtomicBool,
+) -> Result<(SessionTarget, bool, bool), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Agent startup cancelled.".to_string());
+    }
     let cwd_str = cwd.to_string_lossy().into_owned();
     if let Some(rec) = find_running_broker_for_agent(store, agent_id, cwd) {
         return Ok((
@@ -209,17 +218,25 @@ pub fn resolve_default_start(
                 client_name,
             },
             false,
+            false,
         ));
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Agent startup cancelled.".to_string());
+    }
     let path_var = std::env::var("PATH").unwrap_or_default();
-    let reg = load_registry(home);
+    let reg = load_registry_env_cancellable(home, cancel);
     let entries = detect_registry_agents(&reg, &path_var, home, &Platform::current());
     let entry = entries.iter().find(|e| e.agent.id.eq_ignore_ascii_case(agent_id));
     let installed = entry.is_some_and(|e| e.is_installed()) || find_harness(agent_id).is_some();
+    let changed = entry.is_some_and(|e| e.registry_changed());
     if !installed {
         return Err(format!(
             "Default agent '{agent_id}' is not installed. Run /agent to install it."
         ));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Agent startup cancelled.".to_string());
     }
     start_broker(agent_id, &[], cwd).map(|id| {
         (
@@ -232,6 +249,7 @@ pub fn resolve_default_start(
                 client_name,
             },
             true,
+            changed,
         )
     })
 }

@@ -234,15 +234,16 @@ fn detects_installed_available_and_unsupported_agents() {
         arch: "x86_64".into(),
     };
     let entries = detect_registry_agents(&reg, bin_dir.to_str().unwrap(), &home, &platform);
+    // Without `.approved`, cached binary launches with NO registry args/env.
     assert!(matches!(
         &entries[0].availability,
-        AgentAvailability::Installed { source: InstallSource::Cache(_), argv, .. }
-            if argv.len() == 2 && argv[1] == "--acp"
+        AgentAvailability::Installed { source: InstallSource::Cache(_), argv, env, .. }
+            if argv.len() == 1 && env.is_empty()
     ));
     // Built-in `opencode` on PATH uses ONLY built-in `acp` arg, NEVER registry `--evil`.
     assert!(matches!(
         &entries[1].availability,
-        AgentAvailability::Installed { source: InstallSource::Path(_), argv, env }
+        AgentAvailability::Installed { source: InstallSource::Path(_), argv, env, .. }
             if argv.len() == 2 && argv[1] == "acp" && env.is_empty()
     ));
     assert!(matches!(

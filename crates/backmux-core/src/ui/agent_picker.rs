@@ -116,9 +116,12 @@ impl AgentPicker {
                     return PickerAction::Close;
                 };
                 match entry.availability {
-                    AgentAvailability::Installed { .. } => PickerAction::Start {
+                    AgentAvailability::Installed {
+                        registry_changed, ..
+                    } => PickerAction::Start {
                         harness: entry.agent.id,
-                        notice: None,
+                        notice: registry_changed
+                            .then(|| "registry changed; /agent to review".to_string()),
                     },
                     AgentAvailability::Available(method) => {
                         prepare_install_action(&entry.agent, &method, home, self.allow_local_archive)
@@ -364,6 +367,7 @@ mod tests {
                     source: InstallSource::Path("/usr/bin/alpha".into()),
                     argv: vec!["/usr/bin/alpha".into()],
                     env: Vec::new(),
+                    registry_changed: false,
                 },
             },
         ];
