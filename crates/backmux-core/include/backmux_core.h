@@ -142,11 +142,6 @@ void bm_mask_stream_free(bm_mask_stream_t *stream);
 
 typedef struct bm_oauth_relay bm_oauth_relay_t;
 
-typedef enum {
-    BM_BROWSER_LAUNCHED = 0,
-    BM_BROWSER_FALLBACK = 1
-} bm_browser_status_t;
-
 /* Callback table bridging local loopback connections to the remote tunnel
  * (SHIM_TCP_OPEN / SHIM_TCP_DATA / SHIM_TCP_CLOSE). Callbacks are invoked from
  * background relay threads and must remain valid until `bm_oauth_relay_stop`
@@ -165,23 +160,12 @@ int bm_oauth_validate_url(const char *url,
                           char *err,
                           size_t err_cap);
 
-/* Validates `url` and attempts to launch the local browser. Sets `*out_status`
- * to BM_BROWSER_LAUNCHED or BM_BROWSER_FALLBACK (with reason written to `err`
- * on fallback while still returning BM_OK). */
-int bm_oauth_open_browser(const char *url,
-                          int *out_status,
-                          char *err,
-                          size_t err_cap);
-
-/* Validates `url`, binds `127.0.0.1:P`, optionally launches the local browser
- * (`launch_browser != 0`), and starts forwarding loopback connections through
- * `callbacks`. `timeout_secs == 0` uses the default 300s timeout. Returns NULL
- * on failure. */
+/* Validates `url`, binds the loopback port (`127.0.0.1:P` or `[::1]:P`), and
+ * starts forwarding loopback connections through `callbacks`.
+ * `timeout_secs == 0` uses the default 300s timeout. Returns NULL on failure. */
 bm_oauth_relay_t *bm_oauth_relay_start(const char *url,
                                        const bm_oauth_callbacks_t *callbacks,
                                        uint32_t timeout_secs,
-                                       int launch_browser,
-                                       int *out_browser_status,
                                        char *err,
                                        size_t err_cap);
 
@@ -222,8 +206,10 @@ typedef struct {
 /* Returns 1 if `name` is a built-in ACP harness, 0 otherwise. */
 int bm_acp_has_harness(const char *name);
 
-/* Runs the ACP stdio broker until EOF on stdin/stdout. */
+/* Runs the ACP stdio broker until EOF on stdin/stdout. When `exit_code_out`
+ * is non-null, writes the target process exit status (or `128 + sig`). */
 int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
+                      int *exit_code_out,
                       char *err,
                       size_t err_cap);
 

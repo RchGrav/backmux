@@ -39,6 +39,8 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         .exec_path = r->has_executable ? r->executable : r->argv[0],
         .envc = r->envc,
         .env = r->env,
+        .secretc = r->secretc,
+        .secrets = r->secrets,
         .restart_policy = r->has_restart_policy ? r->restart_policy : NULL,
         .restart_delay_seconds = r->has_restart_delay ? r->restart_delay_seconds : BACKMUX_RESTART_BACKOFF,
         .size_cols = r->has_size ? r->size_cols : 0,

@@ -1,10 +1,11 @@
-//! Local loopback TCP listener (`127.0.0.1:P`) and channel multiplexer for
-//! forwarding OAuth callback traffic over a pluggable tunnel sink.
+//! Local loopback TCP listener (`127.0.0.1:P` / `[::1]:P`) and channel
+//! multiplexer for forwarding OAuth callback traffic over a pluggable sink.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use crate::oauth::OAuthError;
 pub const MAX_CHUNK_SIZE: usize = 64 * 1024;
 /// Maximum concurrent loopback connections (matches `SHIM_TUNNEL_MAX`).
 pub const MAX_CONNS: usize = 32;
+/// Bounded per-connection write queue capacity (64 frames * 64 KiB <= 4 MiB).
+const WRITE_QUEUE_CAP: usize = 64;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const READ_TIMEOUT: Duration = Duration::from_millis(50);
@@ -28,18 +31,26 @@ pub trait TunnelSink: Send + Sync {
     fn on_close(&self, conn_id: u32);
 }
 
+struct ConnHandle {
+    stream: TcpStream,
+    tx: SyncSender<Vec<u8>>,
+}
+
 struct TunnelState {
     port: u16,
     next_conn_id: AtomicU32,
     shutdown: AtomicBool,
+    completed: AtomicBool,
     deadline: Instant,
-    conns: Mutex<HashMap<u32, TcpStream>>,
+    conns: Mutex<HashMap<u32, ConnHandle>>,
     sink: Arc<dyn TunnelSink>,
 }
 
 impl TunnelState {
     fn is_stopped(&self) -> bool {
-        self.shutdown.load(Ordering::Acquire) || Instant::now() >= self.deadline
+        self.shutdown.load(Ordering::Acquire)
+            || self.completed.load(Ordering::Acquire)
+            || Instant::now() >= self.deadline
     }
 
     fn alloc_conn_id(&self) -> u32 {
@@ -56,8 +67,9 @@ impl TunnelState {
             let mut map = self.conns.lock().unwrap_or_else(|e| e.into_inner());
             map.remove(&conn_id)
         };
-        if let Some(stream) = removed {
-            let _ = stream.shutdown(Shutdown::Both);
+        if let Some(handle) = removed {
+            let _ = handle.stream.shutdown(Shutdown::Both);
+            drop(handle.tx);
             true
         } else {
             false
@@ -65,19 +77,20 @@ impl TunnelState {
     }
 
     fn close_all(&self) {
-        let drained: Vec<(u32, TcpStream)> = {
+        let drained: Vec<(u32, ConnHandle)> = {
             let mut map = self.conns.lock().unwrap_or_else(|e| e.into_inner());
             map.drain().collect()
         };
-        for (conn_id, stream) in drained {
-            let _ = stream.shutdown(Shutdown::Both);
+        for (conn_id, handle) in drained {
+            let _ = handle.stream.shutdown(Shutdown::Both);
+            drop(handle.tx);
             self.sink.on_close(conn_id);
         }
     }
 }
 
 /// Active loopback TCP listener that multiplexes local connections onto a
-/// `TunnelSink` until explicitly stopped or the session timeout expires.
+/// `TunnelSink` until the first callback completes, stopped, or timed out.
 pub struct TunnelListener {
     state: Arc<TunnelState>,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
@@ -125,6 +138,7 @@ impl TunnelListener {
             port: actual_port,
             next_conn_id: AtomicU32::new(1),
             shutdown: AtomicBool::new(false),
+            completed: AtomicBool::new(false),
             deadline: Instant::now() + timeout,
             conns: Mutex::new(HashMap::new()),
             sink,
@@ -147,39 +161,51 @@ impl TunnelListener {
     }
 
     pub fn is_expired(&self) -> bool {
-        Instant::now() >= self.state.deadline
+        self.state.completed.load(Ordering::Acquire) || Instant::now() >= self.state.deadline
     }
 
-    /// Writes remote response bytes (`SHIM_TCP_DATA`) to the local loopback
-    /// connection identified by `conn_id`.
+    /// Enqueues remote response bytes (`SHIM_TCP_DATA`) onto the connection's
+    /// bounded non-blocking writer channel so a stalled local client never
+    /// blocks the caller's poll loop.
     pub fn send_data(&self, conn_id: u32, data: &[u8]) -> Result<(), OAuthError> {
         if self.state.shutdown.load(Ordering::Acquire) {
             return Err(OAuthError::Closed);
         }
-        let mut stream = {
+        let tx = {
             let map = self.state.conns.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(s) = map.get(&conn_id) else {
+            let Some(h) = map.get(&conn_id) else {
                 return Err(OAuthError::Closed);
             };
-            s.try_clone()
-                .map_err(|e| OAuthError::Io(format!("failed to clone connection socket: {e}")))?
+            h.tx.clone()
         };
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-
         for chunk in data.chunks(MAX_CHUNK_SIZE) {
-            stream
-                .write_all(chunk)
-                .map_err(|e| OAuthError::Io(format!("failed to write to conn {conn_id}: {e}")))?;
+            match tx.try_send(chunk.to_vec()) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    return Err(OAuthError::Io(format!(
+                        "write queue full for conn {conn_id}"
+                    )));
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err(OAuthError::Closed);
+                }
+            }
         }
-        stream
-            .flush()
-            .map_err(|e| OAuthError::Io(format!("failed to flush conn {conn_id}: {e}")))?;
         Ok(())
     }
 
     /// Closes a local loopback connection in response to remote `SHIM_TCP_CLOSE`.
+    /// Drops the writer channel so `write_loop` flushes any queued response
+    /// bytes before shutting down the socket.
     pub fn close_conn(&self, conn_id: u32) {
-        self.state.remove_and_shutdown(conn_id);
+        let removed = {
+            let mut map = self.state.conns.lock().unwrap_or_else(|e| e.into_inner());
+            map.remove(&conn_id)
+        };
+        if let Some(handle) = removed {
+            drop(handle.tx);
+            self.state.completed.store(true, Ordering::Release);
+        }
     }
 
     /// Stops accepting new connections, closes all active channels, and joins
@@ -204,6 +230,41 @@ impl Drop for TunnelListener {
     }
 }
 
+/// On Linux, verifies that a loopback TCP peer belongs to the current effective
+/// UID by matching the peer's source port in `/proc/net/tcp` or `/proc/net/tcp6`.
+#[cfg(target_os = "linux")]
+fn verify_loopback_peer_uid(peer: SocketAddr) -> bool {
+    let my_uid = unsafe { libc::geteuid() } as u32;
+    let (path, want_port) = match peer {
+        SocketAddr::V4(v4) => ("/proc/net/tcp", v4.port()),
+        SocketAddr::V6(v6) => ("/proc/net/tcp6", v6.port()),
+    };
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let want_hex = format!(":{want_port:04X}");
+    for line in contents.lines().skip(1) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 8 {
+            continue;
+        }
+        // Field 1 is local_address (client's ephemeral loopback port), field 7 is uid.
+        if fields[1].ends_with(&want_hex) {
+            if let Ok(uid) = fields[7].parse::<u32>() {
+                if uid == my_uid {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn verify_loopback_peer_uid(_peer: SocketAddr) -> bool {
+    true
+}
+
 fn reap_finished(workers: &mut Vec<JoinHandle<()>>) {
     let mut i = 0;
     while i < workers.len() {
@@ -223,12 +284,16 @@ fn accept_loop(listeners: Vec<TcpListener>, state: Arc<TunnelState>) {
         let mut accepted_any = false;
         for listener in &listeners {
             match listener.accept() {
-                Ok((stream, _peer)) => {
+                Ok((stream, peer)) => {
                     accepted_any = true;
+                    if !verify_loopback_peer_uid(peer) {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        continue;
+                    }
                     reap_finished(&mut workers);
                     let conn_id = state.alloc_conn_id();
-                    if let Some(handle) = spawn_connection(conn_id, stream, Arc::clone(&state)) {
-                        workers.push(handle);
+                    if let Some(handles) = spawn_connection(conn_id, stream, Arc::clone(&state)) {
+                        workers.extend(handles);
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
@@ -255,32 +320,70 @@ fn spawn_connection(
     conn_id: u32,
     stream: TcpStream,
     state: Arc<TunnelState>,
-) -> Option<JoinHandle<()>> {
+) -> Option<[JoinHandle<()>; 2]> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let _ = stream.set_nodelay(true);
 
-    let writer = stream.try_clone().ok()?;
+    let writer_stream = stream.try_clone().ok()?;
+    let shutdown_stream = stream.try_clone().ok()?;
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(WRITE_QUEUE_CAP);
     {
         let mut map = state.conns.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= MAX_CONNS {
             return None;
         }
-        map.insert(conn_id, writer);
+        map.insert(
+            conn_id,
+            ConnHandle {
+                stream: shutdown_stream,
+                tx,
+            },
+        );
     }
 
-    let thread_state = Arc::clone(&state);
-    match thread::Builder::new()
-        .name(format!("bm-oauth-conn-{conn_id}"))
-        .spawn(move || read_loop(conn_id, stream, thread_state))
+    let w_state = Arc::clone(&state);
+    let write_handle = match thread::Builder::new()
+        .name(format!("bm-oauth-wr-{conn_id}"))
+        .spawn(move || write_loop(conn_id, writer_stream, rx, w_state))
     {
-        Ok(handle) => Some(handle),
+        Ok(h) => h,
         Err(_) => {
             state.remove_and_shutdown(conn_id);
+            return None;
+        }
+    };
+
+    let r_state = Arc::clone(&state);
+    match thread::Builder::new()
+        .name(format!("bm-oauth-rd-{conn_id}"))
+        .spawn(move || read_loop(conn_id, stream, r_state))
+    {
+        Ok(read_handle) => Some([read_handle, write_handle]),
+        Err(_) => {
+            state.remove_and_shutdown(conn_id);
+            let _ = write_handle.join();
             None
         }
     }
+}
+
+fn write_loop(
+    conn_id: u32,
+    mut stream: TcpStream,
+    rx: mpsc::Receiver<Vec<u8>>,
+    state: Arc<TunnelState>,
+) {
+    while let Ok(chunk) = rx.recv() {
+        if stream.write_all(&chunk).is_err() || stream.flush().is_err() {
+            if state.remove_and_shutdown(conn_id) {
+                state.sink.on_close(conn_id);
+            }
+            return;
+        }
+    }
+    let _ = stream.shutdown(Shutdown::Both);
 }
 
 fn read_loop(conn_id: u32, mut stream: TcpStream, state: Arc<TunnelState>) {
@@ -301,4 +404,5 @@ fn read_loop(conn_id: u32, mut stream: TcpStream, state: Arc<TunnelState>) {
     if state.remove_and_shutdown(conn_id) {
         state.sink.on_close(conn_id);
     }
+    state.completed.store(true, Ordering::Release);
 }

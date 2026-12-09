@@ -11,24 +11,44 @@
 struct backmux_secret_masker {
     bm_masker_t *masker;
     bm_mask_stream_t *stream;
+    int stream_fd;
 };
 
-struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store) {
+struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store, bool *out_error) {
+    if (out_error) *out_error = false;
     if (!user_store || !user_store->base[0]) return NULL;
     char vpath[BACKMUX_PATH_MAX], err[256] = {0};
     if (backmux_checked_snprintf(vpath, sizeof(vpath), "%s/vault", user_store->base) != 0) return NULL;
-    if (!backmux_path_exists(vpath)) return NULL;
+    struct stat st;
+    if (stat(vpath, &st) != 0) {
+        if (errno == ENOENT) return NULL;
+        fprintf(stderr, "backmux: warning: cannot stat vault %s: %s\n", vpath, strerror(errno));
+        if (out_error) *out_error = true;
+        return NULL;
+    }
     bm_vault_t *v = bm_vault_open(vpath, err, sizeof(err));
-    if (!v) return NULL;
+    if (!v) {
+        fprintf(stderr, "backmux: warning: failed to open vault for output masking: %s\n",
+                err[0] ? err : "unknown error");
+        if (out_error) *out_error = true;
+        return NULL;
+    }
     bm_masker_t *masker = bm_masker_new(v, err, sizeof(err));
     bm_vault_close(v);
-    if (!masker) return NULL;
+    if (!masker) {
+        fprintf(stderr, "backmux: warning: failed to build secret masker: %s\n",
+                err[0] ? err : "unknown error");
+        if (out_error) *out_error = true;
+        return NULL;
+    }
     struct backmux_secret_masker *m = calloc(1, sizeof(*m));
     if (!m) {
         bm_masker_free(masker);
+        if (out_error) *out_error = true;
         return NULL;
     }
     m->masker = masker;
+    m->stream_fd = -1;
     return m;
 }
 
@@ -45,31 +65,90 @@ int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const voi
     return rc;
 }
 
+/* Masks `peek` text output, joining soft-wrapped full-width rows (length >= cols)
+ * before matching so a secret that wraps across a narrow pane width is still
+ * replaced with [secret:NAME]. If no secret spans a wrap boundary, the original
+ * row breaks are preserved verbatim. */
+int backmux_secret_mask_write_wrapped(struct backmux_secret_masker *m, int fd, const void *buf, size_t len, int cols) {
+    if (len == 0) return 0;
+    if (!m || !m->masker || cols <= 0) return backmux_secret_mask_write(m, fd, buf, len);
+
+    const char *src = buf;
+    char *joined = malloc(len + 1);
+    if (!joined) return backmux_secret_mask_write(m, fd, buf, len);
+    size_t jlen = 0, row_len = 0;
+    bool had_wrap = false;
+    for (size_t i = 0; i < len; i++) {
+        char c = src[i];
+        if (c == '\n') {
+            if (row_len >= (size_t)cols && i + 1 < len) {
+                had_wrap = true;
+                row_len = 0;
+                continue;
+            }
+            joined[jlen++] = c;
+            row_len = 0;
+        } else {
+            joined[jlen++] = c;
+            if (((unsigned char)c & 0xc0u) != 0x80u) row_len++;
+        }
+    }
+    if (!had_wrap) {
+        free(joined);
+        return backmux_secret_mask_write(m, fd, buf, len);
+    }
+
+    uint8_t *jout = NULL;
+    size_t jout_len = 0;
+    char err[128] = {0};
+    if (bm_masker_apply(m->masker, (const uint8_t *)joined, jlen, &jout, &jout_len, err, sizeof(err)) != BM_OK) {
+        free(joined);
+        return backmux_secret_mask_write(m, fd, buf, len);
+    }
+    bool joined_changed = (jout_len != jlen || memcmp(jout, joined, jlen) != 0);
+    free(joined);
+    if (!joined_changed) {
+        bm_bytes_free(jout, jout_len);
+        return backmux_secret_mask_write(m, fd, buf, len);
+    }
+    int rc = jout_len ? backmux_write_all(fd, jout, jout_len) : 0;
+    bm_bytes_free(jout, jout_len);
+    return rc;
+}
+
+int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd) {
+    if (!m || !m->stream) return 0;
+    int target_fd = fd >= 0 ? fd : m->stream_fd;
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    char err[128] = {0};
+    int rc = 0;
+    if (bm_mask_stream_finish(m->stream, &out, &out_len, err, sizeof(err)) == BM_OK && out_len && target_fd >= 0)
+        rc = backmux_write_all(target_fd, out, out_len);
+    bm_bytes_free(out, out_len);
+    bm_mask_stream_free(m->stream);
+    m->stream = NULL;
+    m->stream_fd = -1;
+    return rc;
+}
+
 int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len) {
     if (len == 0) return 0;
     if (!m || !m->masker) return backmux_write_all(fd, buf, len);
+    if (m->stream && m->stream_fd != fd) {
+        if (backmux_secret_mask_stream_finish(m, m->stream_fd) != 0) return -1;
+    }
     char err[128] = {0};
     if (!m->stream) {
         m->stream = bm_mask_stream_new(m->masker, err, sizeof(err));
         if (!m->stream) return backmux_secret_mask_write(m, fd, buf, len);
+        m->stream_fd = fd;
     }
     uint8_t *out = NULL;
     size_t out_len = 0;
     if (bm_mask_stream_push(m->stream, buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
         return backmux_write_all(fd, buf, len);
     int rc = out_len ? backmux_write_all(fd, out, out_len) : 0;
-    bm_bytes_free(out, out_len);
-    return rc;
-}
-
-int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd) {
-    if (!m || !m->stream) return 0;
-    uint8_t *out = NULL;
-    size_t out_len = 0;
-    char err[128] = {0};
-    int rc = 0;
-    if (bm_mask_stream_finish(m->stream, &out, &out_len, err, sizeof(err)) == BM_OK && out_len)
-        rc = backmux_write_all(fd, out, out_len);
     bm_bytes_free(out, out_len);
     return rc;
 }

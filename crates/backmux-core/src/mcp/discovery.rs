@@ -174,6 +174,32 @@ pub fn handle_describe(
     Ok(text_result(help))
 }
 
+const ALLOWED_BACKMUX_SUBCOMMANDS: &[&str] = &[
+    "list", "ps", "info", "inspect", "peek", "logs", "wait", "send", "msg", "inbox", "help",
+    "ports", "stats", "end", "stop", "resize",
+];
+
+fn validate_backmux_call_args(args: &[String]) -> Result<(), McpError> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err(McpError::InvalidArg(
+            "backmux_call requires a subcommand in args".to_string(),
+        ));
+    };
+    if !ALLOWED_BACKMUX_SUBCOMMANDS.contains(&sub) {
+        return Err(McpError::InvalidArg(format!(
+            "backmux subcommand '{sub}' is not allowed via backmux_call"
+        )));
+    }
+    for arg in args {
+        if arg == "--secret" || arg.starts_with("--secret=") {
+            return Err(McpError::InvalidArg(
+                "--secret is not allowed via backmux_call".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Handles `backmux_call(target, args, arguments)`.
 #[allow(clippy::too_many_arguments)]
 pub fn handle_call(
@@ -191,6 +217,7 @@ pub fn handle_call(
     }
 
     if target == "backmux" {
+        validate_backmux_call_args(args)?;
         return run_backmux_cli(backmux_bin, args, session_id, masker, DEFAULT_CALL_TIMEOUT);
     }
 
@@ -215,17 +242,17 @@ pub fn handle_delegate(
     }
     if let Some(h) = harness {
         if !h.trim().is_empty() {
-            if h.starts_with('-') {
-                return Err(McpError::InvalidArg(
-                    "harness must not start with '-'".to_string(),
-                ));
-            }
+            let spec = crate::acp::harnesses::find_harness(h).ok_or_else(|| {
+                McpError::InvalidArg(format!(
+                    "unknown harness '{h}' (supported: claude, codex, opencode, agy, gemini)"
+                ))
+            })?;
             let launch_args = vec![
                 "detach".to_string(),
                 "--name".to_string(),
                 agent.to_string(),
                 "--".to_string(),
-                h.to_string(),
+                spec.name.to_string(),
             ];
             let _ = run_backmux_cli(
                 backmux_bin,
@@ -368,5 +395,41 @@ fn describe_backmux_task(task: &str) -> Option<&'static str> {
         "check" | "logs" => Some("Usage: backmux logs <name> [--tail N]\nRead recent process output."),
         "cleanup" | "stop" => Some("Usage: backmux stop <name>\nStop a running process."),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::registry::McpRegistry;
+
+    #[test]
+    fn backmux_call_blocks_disallowed_subcommands_and_secret_flag() {
+        let mut pool = UpstreamPool::new(McpRegistry::default());
+        let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
+        let blocked = [
+            vec!["secret", "rm", "demo"],
+            vec!["secret", "get", "demo"],
+            vec!["call", "--secret", "K=demo", "env"],
+            vec!["run", "sh", "-c", "id"],
+            vec!["detach", "sh"],
+            vec!["peek", "--secret=K=demo", "foo"],
+        ];
+        for case in blocked {
+            let args: Vec<String> = case.iter().map(|s| (*s).to_string()).collect();
+            let err = handle_call("backmux", &args, json!({}), "backmux", "s1", &mut pool, None, &masker)
+                .unwrap_err();
+            assert!(matches!(err, McpError::InvalidArg(_)), "expected InvalidArg for {case:?}, got {err:?}");
+        }
+        assert!(validate_backmux_call_args(&["peek".to_string(), "pane1".to_string()]).is_ok());
+    }
+
+    #[test]
+    fn backmux_delegate_rejects_unknown_harness() {
+        let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
+        let err = handle_delegate("worker1", "hi", Some("sh"), "backmux", "s1", &masker).unwrap_err();
+        assert!(matches!(err, McpError::InvalidArg(_)));
+        let err2 = handle_delegate("worker1", "hi", Some("-o"), "backmux", "s1", &masker).unwrap_err();
+        assert!(matches!(err2, McpError::InvalidArg(_)));
     }
 }

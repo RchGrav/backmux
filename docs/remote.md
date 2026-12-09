@@ -108,7 +108,8 @@ transport command and installs the pinned harness (`claude`, `codex`, `agy`,
 `~/.cache/backmux/agents/<harness>/` with a `acp-run` wrapper and `.version`
 marker. Binary archives are downloaded over TLS 1.2+ and verified against
 pinned SHA-256 digests; npm packages are installed with `--ignore-scripts` and
-staged atomically under a per-harness lock directory.
+staged atomically under a per-harness lock directory (note that npm resolves
+transitive dependencies from the registry without a bundled lockfile).
 
 For remote OAuth sign-in (`backmux remote agent-auth NAME HARNESS [-- CMD...]`),
 the auth client (`src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`)

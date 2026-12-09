@@ -45,11 +45,15 @@ pub unsafe extern "C" fn bm_acp_has_harness(name: *const c_char) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn bm_acp_run_broker(
     cfg: *const bm_acp_broker_cfg_t,
+    exit_code_out: *mut c_int,
     err: *mut c_char,
     err_cap: usize,
 ) -> c_int {
     ffi_catch_status(err, err_cap, || {
         clear_error(err, err_cap);
+        if !exit_code_out.is_null() {
+            *exit_code_out = 0;
+        }
         if cfg.is_null() {
             write_error(err, err_cap, "invalid argument: cfg is null");
             return BM_ERR_INVALID_ARG;
@@ -136,7 +140,12 @@ pub unsafe extern "C" fn bm_acp_run_broker(
         };
 
         match run_stdio_broker(&broker_cfg, vault.as_ref()) {
-            Ok(()) => BM_OK,
+            Ok(code) => {
+                if !exit_code_out.is_null() {
+                    *exit_code_out = code as c_int;
+                }
+                BM_OK
+            }
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 BM_ERR_IO

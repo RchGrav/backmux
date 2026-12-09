@@ -1,5 +1,5 @@
-//! C ABI exports for OAuth URL validation, local browser launch, and
-//! loopback OAuth relay sessions (`bm_oauth_*`).
+//! C ABI exports for OAuth URL validation and loopback OAuth relay sessions
+//! (`bm_oauth_*`).
 
 use std::os::raw::{c_char, c_int, c_void};
 use std::ptr;
@@ -11,12 +11,8 @@ use crate::ffi_util::{
     clear_error, cstr_to_str, ffi_catch_ptr, ffi_catch_status, ffi_catch_val, ffi_catch_void,
     status_of, write_error, BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
 };
-use crate::oauth::browser::{open_browser, BrowserStatus};
 use crate::oauth::tunnel::TunnelSink;
 use crate::oauth::{validate_oauth_url, OAuthError, RelaySession, DEFAULT_RELAY_TIMEOUT};
-
-pub const BM_BROWSER_LAUNCHED: c_int = 0;
-pub const BM_BROWSER_FALLBACK: c_int = 1;
 
 /// C callback table bridging local OAuth connections to the remote tunnel
 /// (`SHIM_TCP_OPEN` / `SHIM_TCP_DATA` / `SHIM_TCP_CLOSE`).
@@ -110,65 +106,17 @@ pub unsafe extern "C" fn bm_oauth_validate_url(
 }
 
 /// # Safety
-/// `url` must be a valid C string; `out_status` and `err` (if non-null) must be writable.
-#[no_mangle]
-pub unsafe extern "C" fn bm_oauth_open_browser(
-    url: *const c_char,
-    out_status: *mut c_int,
-    err: *mut c_char,
-    err_cap: usize,
-) -> c_int {
-    ffi_catch_status(err, err_cap, || {
-        clear_error(err, err_cap);
-        if !out_status.is_null() {
-            *out_status = BM_BROWSER_FALLBACK;
-        }
-        let url_str = match cstr_to_str(url, "url") {
-            Ok(s) => s,
-            Err(e) => {
-                write_error(err, err_cap, &e.to_string());
-                return status_of(&e);
-            }
-        };
-        if let Err(e) = validate_oauth_url(url_str) {
-            write_error(err, err_cap, &e.to_string());
-            return oauth_status(&e);
-        }
-        match open_browser(url_str) {
-            BrowserStatus::Launched => {
-                if !out_status.is_null() {
-                    *out_status = BM_BROWSER_LAUNCHED;
-                }
-                BM_OK
-            }
-            BrowserStatus::Fallback { reason } => {
-                if !out_status.is_null() {
-                    *out_status = BM_BROWSER_FALLBACK;
-                }
-                write_error(err, err_cap, &reason);
-                BM_OK
-            }
-        }
-    })
-}
-
-/// # Safety
 /// `url`, `callbacks`, and optional output pointers must satisfy `backmux_core.h` lifetime rules.
 #[no_mangle]
 pub unsafe extern "C" fn bm_oauth_relay_start(
     url: *const c_char,
     callbacks: *const bm_oauth_callbacks_t,
     timeout_secs: u32,
-    launch_browser: c_int,
-    out_browser_status: *mut c_int,
     err: *mut c_char,
     err_cap: usize,
 ) -> *mut bm_oauth_relay_t {
     ffi_catch_ptr(err, err_cap, || {
         clear_error(err, err_cap);
-        if !out_browser_status.is_null() {
-            *out_browser_status = BM_BROWSER_FALLBACK;
-        }
         if callbacks.is_null() {
             write_error(err, err_cap, "invalid argument: callbacks is null");
             return ptr::null_mut();
@@ -188,23 +136,8 @@ pub unsafe extern "C" fn bm_oauth_relay_start(
         };
         let sink: Arc<dyn TunnelSink> = Arc::new(CAbiTunnelSink { cb: *callbacks });
 
-        match RelaySession::start(url_str, sink, timeout, launch_browser != 0) {
-            Ok((inner, status)) => {
-                match status {
-                    BrowserStatus::Launched => {
-                        if !out_browser_status.is_null() {
-                            *out_browser_status = BM_BROWSER_LAUNCHED;
-                        }
-                    }
-                    BrowserStatus::Fallback { reason } => {
-                        if !out_browser_status.is_null() {
-                            *out_browser_status = BM_BROWSER_FALLBACK;
-                        }
-                        write_error(err, err_cap, &reason);
-                    }
-                }
-                Box::into_raw(Box::new(bm_oauth_relay_t { inner }))
-            }
+        match RelaySession::start(url_str, sink, timeout) {
+            Ok(inner) => Box::into_raw(Box::new(bm_oauth_relay_t { inner })),
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 ptr::null_mut()
@@ -347,20 +280,16 @@ mod tests {
             );
             assert_eq!(port, free_port);
 
-            let mut bstatus: c_int = -1;
             let relay = bm_oauth_relay_start(
                 good.as_ptr(),
                 &cb,
                 5,
-                0,
-                &mut bstatus,
                 err.as_mut_ptr(),
                 err.len(),
             );
             assert!(!relay.is_null());
             assert_eq!(bm_oauth_relay_port(relay), free_port);
             assert_eq!(bm_oauth_relay_is_expired(relay), 0);
-            assert_eq!(bstatus, BM_BROWSER_FALLBACK);
             bm_oauth_relay_stop(relay);
         }
     }

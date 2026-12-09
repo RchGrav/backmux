@@ -4,14 +4,12 @@
 //! request a loopback listener on `127.0.0.1`, `localhost`, or `[::1]` with
 //! an unprivileged port (`1024..=65535`).
 
-pub mod browser;
 pub mod tunnel;
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::oauth::browser::BrowserStatus;
 use crate::oauth::tunnel::{TunnelListener, TunnelSink};
 
 /// Default timeout for an OAuth relay session (5 minutes).
@@ -235,22 +233,18 @@ fn validate_loopback_redirect(redirect_uri: &str) -> Result<(String, u16), OAuth
 }
 
 /// Active OAuth relay session: validates the URL, binds the loopback listener,
-/// optionally launches the local browser, and bridges loopback connections
-/// through a `TunnelSink`.
+/// and bridges loopback connections through a `TunnelSink`.
 pub struct RelaySession {
     listener: TunnelListener,
 }
 
 impl RelaySession {
     /// Starts a new relay session for `url`.
-    /// When `launch_browser` is `true`, attempts to open `url` locally and
-    /// returns the `BrowserStatus` alongside the active session.
     pub fn start(
         url: &str,
         sink: Arc<dyn TunnelSink>,
         timeout: Duration,
-        launch_browser: bool,
-    ) -> Result<(Self, BrowserStatus), OAuthError> {
+    ) -> Result<Self, OAuthError> {
         let validated = validate_oauth_url(url)?;
         let listener = TunnelListener::bind(
             &validated.redirect_host,
@@ -258,14 +252,7 @@ impl RelaySession {
             sink,
             timeout,
         )?;
-        let browser_status = if launch_browser {
-            browser::open_browser(&validated.url)
-        } else {
-            BrowserStatus::Fallback {
-                reason: "browser launch disabled".to_string(),
-            }
-        };
-        Ok((Self { listener }, browser_status))
+        Ok(Self { listener })
     }
 
     pub fn local_port(&self) -> u16 {
@@ -423,9 +410,12 @@ mod tests {
         let url = format!(
             "https://auth.example.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{local_port}%2Fcallback"
         );
-        let (session, _status) =
-            RelaySession::start(&url, Arc::clone(&bridge) as Arc<dyn TunnelSink>, Duration::from_secs(10), false)
-                .unwrap();
+        let session = RelaySession::start(
+            &url,
+            Arc::clone(&bridge) as Arc<dyn TunnelSink>,
+            Duration::from_secs(10),
+        )
+        .unwrap();
         let session = Arc::new(session);
         *bridge.session.lock().unwrap() = Some(Arc::clone(&session));
 

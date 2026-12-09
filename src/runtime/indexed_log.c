@@ -23,6 +23,7 @@ int backmux_indexed_log_open(struct backmux_indexed_log *reader, const char *pat
 }
 
 void backmux_indexed_log_close(struct backmux_indexed_log *reader) {
+    if (reader->masker) (void)backmux_secret_mask_stream_finish(reader->masker, -1);
     if (reader->log >= 0) close(reader->log);
     if (reader->index >= 0) close(reader->index);
     reader->log = reader->index = -1;
@@ -48,14 +49,17 @@ static int print_data(struct backmux_indexed_log *reader, const char *buf, size_
     int fd = reader->merged_fd > 0 ? reader->merged_fd : stream == BACKMUX_OUTPUT_STDERR ? STDERR_FILENO : STDOUT_FILENO;
     if (!reader->timestamps || !time) {
         reader->line_start[stream] = buf[n - 1] == '\n';
-        return backmux_secret_mask_write(reader->masker, fd, buf, n);
+        return backmux_secret_mask_stream_write(reader->masker, fd, buf, n);
     }
     const char *last = buf + n;
     for (const char *p = buf; p < last;) {
         const char *nl = memchr(p, '\n', (size_t)(last - p));
         const char *next = nl ? nl + 1 : last;
-        if (reader->line_start[stream] && print_time(time, fd) != 0) return -1;
-        if (backmux_secret_mask_write(reader->masker, fd, p, (size_t)(next - p)) != 0) return -1;
+        if (reader->line_start[stream]) {
+            if (reader->masker && backmux_secret_mask_stream_finish(reader->masker, -1) != 0) return -1;
+            if (print_time(time, fd) != 0) return -1;
+        }
+        if (backmux_secret_mask_stream_write(reader->masker, fd, p, (size_t)(next - p)) != 0) return -1;
         reader->line_start[stream] = nl != NULL;
         p = next;
     }

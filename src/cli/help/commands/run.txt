@@ -13,6 +13,7 @@ run prints the full Backmux ID and retains the program's exit status.
   -e, --env KEY[=VALUE]
                      Set an environment override.
   --env-file FILE    Read environment overrides from FILE.
+  --secret ENV=NAME  Inject vault secret NAME as ENV (value never stored).
   --name NAME        Set the process name.
   --rm               Remove the process record after exit.
   --host NAME        Start a terminal process on a remote machine (-dt or

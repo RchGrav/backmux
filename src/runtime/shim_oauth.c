@@ -1,5 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/link.h"
+#include "backmux/platform.h"
 #include "shim_relay.h"
 #include "backmux_core.h"
 #include <pthread.h>
@@ -43,6 +44,7 @@ struct shim_oauth_state {
     size_t scan_len;
     enum oauth_esc_state scan_esc;
     char active_url[OAUTH_SCAN_CAP];
+    bool opened_once;
 };
 
 static void drain_wake(struct shim_oauth_state *st) {
@@ -197,20 +199,24 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
     uint16_t port = 0;
     char err[256] = {0};
     if (bm_oauth_validate_url(cand, &port, err, sizeof(err)) != BM_OK) return;
-    if (st->relay && !bm_oauth_relay_is_expired(st->relay) && !strcmp(st->active_url, cand)) return;
+    /* Open at most one browser/relay URL per login run. */
+    if (st->opened_once) return;
 
     shim_oauth_stop(o, link);
     const char *no_browser = getenv("BACKMUX_OAUTH_NO_BROWSER");
-    int launch = (no_browser && *no_browser && strcmp(no_browser, "0") != 0) ? 0 : 1;
+    bool launch = !(no_browser && *no_browser && strcmp(no_browser, "0") != 0);
     bm_oauth_callbacks_t cbs = {
         .ctx = st,
         .on_open = cb_on_open,
         .on_data = cb_on_data,
         .on_close = cb_on_close,
     };
-    int bstatus = BM_BROWSER_FALLBACK;
-    st->relay = bm_oauth_relay_start(cand, &cbs, 0, launch, &bstatus, err, sizeof(err));
-    if (st->relay) memcpy(st->active_url, cand, len + 1);
+    st->relay = bm_oauth_relay_start(cand, &cbs, 0, err, sizeof(err));
+    if (st->relay) {
+        st->opened_once = true;
+        memcpy(st->active_url, cand, len + 1);
+        if (launch) (void)backmux_open_url(cand);
+    }
 }
 
 static void scan_check_token(struct shim_oauth *o, struct remote_link *link) {
@@ -291,17 +297,23 @@ void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link) {
     struct shim_oauth_state *st = o->st;
     drain_wake(st);
 
-    pthread_mutex_lock(&st->mu);
-    struct oauth_frame_node *cur = st->head;
-    st->head = st->tail = NULL;
-    st->queued_bytes = 0;
-    pthread_mutex_unlock(&st->mu);
-
-    while (cur) {
-        struct oauth_frame_node *next = cur->next;
+    for (;;) {
+        if (link && remote_link_queued(link) >= OAUTH_QUEUE_MAX) {
+            unsigned char b = 1;
+            (void)!write(st->wake[1], &b, 1);
+            return;
+        }
+        pthread_mutex_lock(&st->mu);
+        struct oauth_frame_node *cur = st->head;
+        if (cur) {
+            st->head = cur->next;
+            if (!st->head) st->tail = NULL;
+            st->queued_bytes = st->queued_bytes >= cur->len ? st->queued_bytes - cur->len : 0;
+        }
+        pthread_mutex_unlock(&st->mu);
+        if (!cur) break;
         if (link) (void)remote_link_send(link, cur->type, cur->channel, cur->data, cur->len, NULL, 0);
         free(cur);
-        cur = next;
     }
 }
 

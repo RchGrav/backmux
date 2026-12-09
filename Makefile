@@ -245,8 +245,8 @@ lines-test: tests/lines_test.c src/screen/lines.c include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o lines-test tests/lines_test.c src/screen/lines.c
 	@./lines-test
 
-shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c $(CORE_LIB)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c $(CORE_LIB) $(TH_SYSLIBS)
+shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB) $(TH_SYSLIBS)
 	@./shim-oauth-test
 
 marks-test: tests/marks_test.c $(SCREEN_TEST_SRCS) $(wildcard include/backmux/*.h) $(VTERM_OBJS)

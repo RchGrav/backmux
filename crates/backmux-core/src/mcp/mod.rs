@@ -23,7 +23,7 @@ use crate::mcp::registry::{McpError, McpRegistry};
 use crate::mcp::upstream::UpstreamPool;
 use crate::vault::mask::SecretMasker;
 use crate::vault::Vault;
-use crate::{read_bounded_line, MAX_LINE_BYTES};
+use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
 pub(crate) const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
@@ -92,9 +92,31 @@ impl McpServer {
         mut reader: R,
         mut writer: W,
     ) -> Result<(), McpError> {
-        while let Some(line) = read_bounded_line(&mut reader, MAX_LINE_BYTES)
-            .map_err(|e| McpError::Io(e.to_string()))?
-        {
+        loop {
+            let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
+                .map_err(|e| McpError::Io(e.to_string()))?
+            {
+                BoundedLine::Eof => break,
+                BoundedLine::Oversized => {
+                    let resp = JsonRpcResponse::err(
+                        crate::acp::protocol::JsonRpcId::Null,
+                        -32700,
+                        format!("parse error: JSON-RPC line exceeds {MAX_LINE_BYTES} bytes"),
+                    );
+                    write_response(&mut writer, &resp)?;
+                    continue;
+                }
+                BoundedLine::InvalidUtf8 => {
+                    let resp = JsonRpcResponse::err(
+                        crate::acp::protocol::JsonRpcId::Null,
+                        -32700,
+                        "parse error: invalid UTF-8 line",
+                    );
+                    write_response(&mut writer, &resp)?;
+                    continue;
+                }
+                BoundedLine::Line(s) => s,
+            };
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;

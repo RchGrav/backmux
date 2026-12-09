@@ -3,6 +3,8 @@
 
 use std::fmt;
 use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -46,52 +48,85 @@ impl std::error::Error for AcpError {}
 pub enum PermissionPolicy {
     /// Delegate to a caller-provided callback (cancels if none provided).
     Ask,
-    /// Automatically approve using the first allow option (or first option).
+    /// Automatically approve strictly using an `allow_once` option; never
+    /// auto-selects `allow_always` or any `reject*` option.
     Auto,
     /// Deny all permission requests (`cancelled`).
     Deny,
 }
 
+/// Thread-safe handle allowing concurrent `session/cancel` notifications while
+/// `session_prompt` is blocked reading updates.
+pub struct CancelHandle<W: Write> {
+    writer: Arc<Mutex<W>>,
+}
+
+impl<W: Write> Clone for CancelHandle<W> {
+    fn clone(&self) -> Self {
+        Self {
+            writer: Arc::clone(&self.writer),
+        }
+    }
+}
+
+impl<W: Write> CancelHandle<W> {
+    pub fn cancel(&self, session_id: &str) -> Result<(), AcpError> {
+        let params = SessionCancelParams {
+            session_id: session_id.to_string(),
+        };
+        let notif = JsonRpcNotification::new(
+            "session/cancel",
+            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+        );
+        let line = serde_json::to_string(&notif).map_err(|e| AcpError::Json(e.to_string()))?;
+        let mut guard = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .write_all(line.as_bytes())
+            .and_then(|_| guard.write_all(b"\n"))
+            .and_then(|_| guard.flush())
+            .map_err(|e| AcpError::Io(e.to_string()))
+    }
+}
+
 /// Newline-delimited JSON-RPC 2.0 ACP client.
 pub struct AcpClient<R: BufRead, W: Write> {
     reader: R,
-    writer: W,
+    writer: Arc<Mutex<W>>,
     next_id: i64,
     backmux_bin: String,
     permission_policy: PermissionPolicy,
     steering_supported: bool,
     auth_status_supported: bool,
+    auth_method_ids: Vec<String>,
+    read_timeout: Option<Duration>,
 }
 
 impl<R: BufRead, W: Write> AcpClient<R, W> {
     pub fn new(reader: R, writer: W) -> Self {
         Self {
             reader,
-            writer,
+            writer: Arc::new(Mutex::new(writer)),
             next_id: 1,
             backmux_bin: "backmux".to_string(),
             permission_policy: PermissionPolicy::Ask,
             steering_supported: false,
             auth_status_supported: false,
+            auth_method_ids: Vec::new(),
+            read_timeout: None,
         }
     }
 
-    pub fn steering_supported(&self) -> bool {
-        self.steering_supported
+    pub fn cancel_handle(&self) -> CancelHandle<W> {
+        CancelHandle { writer: Arc::clone(&self.writer) }
     }
-
-    pub fn auth_status_supported(&self) -> bool {
-        self.auth_status_supported
-    }
-
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) { self.read_timeout = timeout; }
+    pub fn steering_supported(&self) -> bool { self.steering_supported }
+    pub fn auth_status_supported(&self) -> bool { self.auth_status_supported }
     pub fn with_backmux_bin(mut self, bin: impl Into<String>) -> Self {
         self.backmux_bin = bin.into();
         self
     }
-
-    pub fn set_permission_policy(&mut self, policy: PermissionPolicy) {
-        self.permission_policy = policy;
-    }
+    pub fn set_permission_policy(&mut self, policy: PermissionPolicy) { self.permission_policy = policy; }
 
     fn alloc_id(&mut self) -> JsonRpcId {
         let id = self.next_id;
@@ -101,10 +136,11 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
 
     fn write_json<T: serde::Serialize>(&mut self, msg: &T) -> Result<(), AcpError> {
         let line = serde_json::to_string(msg).map_err(|e| AcpError::Json(e.to_string()))?;
-        self.writer
+        let mut guard = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        guard
             .write_all(line.as_bytes())
-            .and_then(|_| self.writer.write_all(b"\n"))
-            .and_then(|_| self.writer.flush())
+            .and_then(|_| guard.write_all(b"\n"))
+            .and_then(|_| guard.flush())
             .map_err(|e| AcpError::Io(e.to_string()))
     }
 
@@ -129,6 +165,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         &mut self,
         method: &str,
         params: Option<Value>,
+        expected_session_id: Option<&str>,
         mut on_update: F,
         mut on_permission: P,
     ) -> Result<Value, AcpError>
@@ -139,8 +176,14 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let id = self.alloc_id();
         let req = JsonRpcRequest::new(id.clone(), method, params);
         self.write_json(&req)?;
+        let deadline = self.read_timeout.map(|d| Instant::now() + d);
 
         loop {
+            if let Some(dl) = deadline {
+                if Instant::now() >= dl {
+                    return Err(AcpError::Io(format!("ACP request '{method}' timed out")));
+                }
+            }
             let val = self.read_value()?;
 
             // Server-to-client request (has both `method` and `id`).
@@ -148,10 +191,33 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                 let incoming: JsonRpcRequest =
                     serde_json::from_value(val).map_err(|e| AcpError::Json(e.to_string()))?;
                 if incoming.method == "session/request_permission" {
-                    let perm_params: RequestPermissionParams = serde_json::from_value(
-                        incoming.params.unwrap_or(Value::Null),
-                    )
-                    .map_err(|e| AcpError::Json(e.to_string()))?;
+                    let perm_params: RequestPermissionParams =
+                        match serde_json::from_value(incoming.params.unwrap_or(Value::Null)) {
+                            Ok(p) => p,
+                            Err(e) => {
+                                let resp = JsonRpcResponse::err(
+                                    incoming.id,
+                                    -32602,
+                                    format!("invalid permission params: {e}"),
+                                );
+                                self.write_json(&resp)?;
+                                continue;
+                            }
+                        };
+                    if let Some(expected) = expected_session_id {
+                        if perm_params.session_id != expected {
+                            let resp = JsonRpcResponse::err(
+                                incoming.id,
+                                -32602,
+                                format!(
+                                    "permission sessionId '{}' does not match active session '{expected}'",
+                                    perm_params.session_id
+                                ),
+                            );
+                            self.write_json(&resp)?;
+                            continue;
+                        }
+                    }
                     let outcome = self.resolve_permission(&perm_params, &mut on_permission);
                     let resp = JsonRpcResponse::ok(incoming.id, json!({ "outcome": outcome }));
                     self.write_json(&resp)?;
@@ -171,9 +237,9 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                 let notif: JsonRpcNotification =
                     serde_json::from_value(val).map_err(|e| AcpError::Json(e.to_string()))?;
                 if notif.method == "session/update" {
-                    if let Ok(update) =
-                        serde_json::from_value::<SessionUpdateParams>(notif.params.unwrap_or(Value::Null))
-                    {
+                    if let Ok(update) = serde_json::from_value::<SessionUpdateParams>(
+                        notif.params.unwrap_or(Value::Null),
+                    ) {
                         on_update(&update);
                     }
                 }
@@ -207,11 +273,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         match self.permission_policy {
             PermissionPolicy::Deny => json!({ "outcome": "cancelled" }),
             PermissionPolicy::Auto => {
-                let chosen = params
-                    .options
-                    .iter()
-                    .find(|o| o.kind.starts_with("allow"))
-                    .or_else(|| params.options.first());
+                let chosen = params.options.iter().find(|o| o.kind == "allow_once");
                 match chosen {
                     Some(opt) => json!({ "outcome": "selected", "optionId": opt.option_id }),
                     None => json!({ "outcome": "cancelled" }),
@@ -241,39 +303,63 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let raw = self.call_with_handlers(
             "initialize",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            None,
             |_| {},
             |_| None,
         )?;
         let res: InitializeResult =
             serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))?;
+        if res.protocol_version < 1 {
+            return Err(AcpError::Protocol(format!(
+                "agent returned unsupported protocolVersion {}",
+                res.protocol_version
+            )));
+        }
         self.steering_supported = res.steering_supported();
         self.auth_status_supported = res.auth_status_supported();
+        self.auth_method_ids = res
+            .auth_methods
+            .iter()
+            .filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from))
+            .collect();
         Ok(res)
     }
 
-    /// Sends ACP `authenticate`. If `vault` and `secret_name` are provided and
-    /// the secret exists in the vault, returns immediately without forcing
-    /// interactive sign-in; otherwise sends the `authenticate` RPC.
+    /// Sends ACP `authenticate`. Validates `method_id` against the agent's
+    /// advertised `authMethods` (when any are advertised). Only reports
+    /// `authenticatedFromVault: true` when no auth methods are required or
+    /// after the agent's `authenticate` RPC succeeds.
     pub fn authenticate(
         &mut self,
         method_id: &str,
         vault: Option<&Vault>,
         secret_name: Option<&str>,
     ) -> Result<Value, AcpError> {
-        if let (Some(v), Some(name)) = (vault, secret_name) {
-            if v.get(name).is_some() {
-                return Ok(json!({ "authenticatedFromVault": true }));
-            }
+        let has_vault_secret = matches!((vault, secret_name), (Some(v), Some(n)) if v.get(n).is_some());
+        if self.auth_method_ids.is_empty() && has_vault_secret {
+            return Ok(json!({ "authenticatedFromVault": true }));
+        }
+        if !self.auth_method_ids.is_empty() && !self.auth_method_ids.iter().any(|m| m == method_id)
+        {
+            return Err(AcpError::Protocol(format!(
+                "auth method '{method_id}' is not advertised by agent"
+            )));
         }
         let params = AuthenticateParams {
             method_id: method_id.to_string(),
         };
-        self.call_with_handlers(
+        let res = self.call_with_handlers(
             "authenticate",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            None,
             |_| {},
             |_| None,
-        )
+        )?;
+        if has_vault_secret {
+            Ok(json!({ "authenticatedFromVault": true, "result": res }))
+        } else {
+            Ok(res)
+        }
     }
 
     /// Creates a new ACP session and automatically injects
@@ -295,6 +381,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let raw = self.call_with_handlers(
             "session/new",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            None,
             |_| {},
             |_| None,
         )?;
@@ -335,6 +422,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let raw = self.call_with_handlers(
             "session/prompt",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            Some(session_id),
             on_update,
             on_permission,
         )?;
@@ -343,14 +431,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
 
     /// Sends a `session/cancel` notification for an active session.
     pub fn session_cancel(&mut self, session_id: &str) -> Result<(), AcpError> {
-        let params = SessionCancelParams {
-            session_id: session_id.to_string(),
-        };
-        let notif = JsonRpcNotification::new(
-            "session/cancel",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-        );
-        self.write_json(&notif)
+        self.cancel_handle().cancel(session_id)
     }
 
     /// Resumes an existing ACP v2 session without replaying history.
@@ -373,6 +454,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         self.call_with_handlers(
             "session/resume",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            Some(session_id),
             |_| {},
             |_| None,
         )
@@ -386,6 +468,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         self.call_with_handlers(
             "session/close",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            Some(session_id),
             |_| {},
             |_| None,
         )
@@ -406,6 +489,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         self.call_with_handlers(
             "_session/steering",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            Some(session_id),
             |_| {},
             |_| None,
         )

@@ -170,7 +170,13 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
     const char *boot_id = backmux_boot_id_or_null(boot);
     enum run_state state = backmux_eval_state(&r, boot_id);
     bool running = state == STATE_RUNNING;
-    struct backmux_secret_masker *masker = backmux_secret_masker_open(user_store);
+    bool mask_err = false;
+    struct backmux_secret_masker *masker = backmux_secret_masker_open(user_store, &mask_err);
+    if (mask_err && r.recipe.secretc > 0) {
+        fprintf(stderr, "backmux: error: refusing to print unmasked logs for process with secrets\n");
+        backmux_free_run_record(&r);
+        return 1;
+    }
     struct indexed_follow indexed = {.store = &target.store, .record = &r, .boot = boot_id};
     if (view) {
         rc = backmux_log_archive_tty(r.log_path, r.name, follow, !r.recipe.compressed_output);

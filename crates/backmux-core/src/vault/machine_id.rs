@@ -98,8 +98,11 @@ fn read_platform_machine_id() -> Result<String, VaultError> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn is_wsl() -> bool {
-    if std::env::var_os("WSL_INTEROP").is_some() {
-        return true;
+    let has_interop = std::env::var_os("WSL_INTEROP").is_some()
+        || std::path::Path::new("/proc/sys/fs/binfmt_misc/WSLInterop").exists()
+        || std::path::Path::new("/proc/sys/fs/binfmt_misc/WSLInterop-late").exists();
+    if !has_interop {
+        return false;
     }
     if let Ok(version) = fs::read_to_string("/proc/version") {
         let lower = version.to_ascii_lowercase();
@@ -209,24 +212,18 @@ pub(crate) fn parse_ioreg_platform_uuid(stdout: &str) -> Option<String> {
     None
 }
 
-/// Reads the current numeric UID and username without invoking NSS `getpwuid`,
-/// keeping static Linux builds free of dynamic NSS dependencies.
+/// Reads the current numeric UID and username. Checks `/etc/passwd` first so
+/// static Linux builds avoid NSS when possible, falling back to `getpwuid_r`
+/// (never `$USER`, so `cron`, `env -i`, and `su` derive the same vault key).
 pub fn current_account() -> Result<AccountIdentity, VaultError> {
     #[cfg(unix)]
     {
         // SAFETY: geteuid has no preconditions and cannot fail.
         let uid = unsafe { libc::geteuid() } as u32;
-        if let Some(username) = lookup_username_from_passwd(uid) {
+        if let Some(username) =
+            lookup_username_from_passwd(uid).or_else(|| lookup_username_getpwuid(uid))
+        {
             return Ok(AccountIdentity { uid, username });
-        }
-        if let Ok(user) = std::env::var("USER") {
-            let trimmed = user.trim();
-            if !trimmed.is_empty() {
-                return Ok(AccountIdentity {
-                    uid,
-                    username: trimmed.to_string(),
-                });
-            }
         }
         Err(VaultError::MachineId(format!(
             "could not determine username for uid {uid}"
@@ -237,6 +234,47 @@ pub fn current_account() -> Result<AccountIdentity, VaultError> {
         Err(VaultError::MachineId(
             "account identity lookup is only supported on Unix".to_string(),
         ))
+    }
+}
+
+#[cfg(unix)]
+fn lookup_username_getpwuid(uid: u32) -> Option<String> {
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::zeroed();
+    let mut buf = vec![0u8; 4096];
+    let mut res: *mut libc::passwd = std::ptr::null_mut();
+    loop {
+        // SAFETY: `pwd`, `buf`, and `res` are valid pointers for `getpwuid_r`.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid as libc::uid_t,
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr() as *mut libc::c_char,
+                buf.len(),
+                &mut res,
+            )
+        };
+        if rc == libc::ERANGE && buf.len() < 65536 {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || res.is_null() {
+            return None;
+        }
+        // SAFETY: `getpwuid_r` returned 0 with non-null `res` pointing into `pwd`.
+        let name_ptr = unsafe { (*res).pw_name };
+        if name_ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `pw_name` is a NUL-terminated string inside `buf`.
+        let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) }
+            .to_str()
+            .ok()?
+            .trim();
+        return if name.is_empty() {
+            None
+        } else {
+            Some(name.to_string())
+        };
     }
 }
 

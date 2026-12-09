@@ -241,9 +241,12 @@ fn archive_install_script(
          tmp=\"$dir.tmp.$$\"; \
          mkdir -p \"$base\"; \
          w=0; while ! mkdir \"$lock\" 2>/dev/null; do \
+           lpid=$(cat \"$lock/pid\" 2>/dev/null || true); \
+           if [ -n \"$lpid\" ] && ! kill -0 \"$lpid\" 2>/dev/null; then rm -rf \"$lock\"; continue; fi; \
            w=$((w+1)); if [ \"$w\" -ge 120 ]; then echo \"backmux: timed out waiting for {harness} install lock\" >&2; exit 1; fi; \
            sleep 0.5; \
          done; \
+         printf \"%s\\n\" \"$$\" > \"$lock/pid\"; \
          trap \"rm -rf \\\"$tmp\\\" \\\"$lock\\\"\" EXIT; \
          mkdir -p \"$tmp\"; \
          arc=\"$tmp/archive.pkg\"; \
@@ -306,9 +309,12 @@ fn npm_install_script(
          tmp=\"$dir.tmp.$$\"; \
          mkdir -p \"$base\"; \
          w=0; while ! mkdir \"$lock\" 2>/dev/null; do \
+           lpid=$(cat \"$lock/pid\" 2>/dev/null || true); \
+           if [ -n \"$lpid\" ] && ! kill -0 \"$lpid\" 2>/dev/null; then rm -rf \"$lock\"; continue; fi; \
            w=$((w+1)); if [ \"$w\" -ge 120 ]; then echo \"backmux: timed out waiting for {harness} install lock\" >&2; exit 1; fi; \
            sleep 0.5; \
          done; \
+         printf \"%s\\n\" \"$$\" > \"$lock/pid\"; \
          trap \"rm -rf \\\"$tmp\\\" \\\"$lock\\\"\" EXIT; \
          mkdir -p \"$tmp\"; \
          npm install --ignore-scripts --no-audit --no-fund --prefix \"$tmp\" \"{pkg_spec}\" >/dev/null; \
