@@ -7,6 +7,11 @@ pub const JSONRPC_VERSION: &str = "2.0";
 pub const ACP_PROTOCOL_VERSION: u32 = 1;
 pub const ACP_MAX_PROTOCOL_VERSION: u32 = 2;
 
+/// Backmux ACP broker error codes.
+pub const ERR_READ_ONLY_OBSERVER: i64 = -31001;
+pub const ERR_SESSION_ALREADY_ACTIVE: i64 = -31002;
+pub const ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum JsonRpcId {
@@ -90,6 +95,24 @@ impl JsonRpcResponse {
                 code,
                 message: message.into(),
                 data: None,
+            }),
+        }
+    }
+
+    pub fn err_with_data(
+        id: JsonRpcId,
+        code: i64,
+        message: impl Into<String>,
+        data: Value,
+    ) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code,
+                message: message.into(),
+                data: Some(data),
             }),
         }
     }

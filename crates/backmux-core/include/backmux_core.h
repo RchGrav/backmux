@@ -226,6 +226,35 @@ int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
                       char *err,
                       size_t err_cap);
 
+/* --- Durable headless ACP broker server --- */
+
+typedef struct {
+    const char *id;                 /* Backmux process/session ID (required) */
+    const char *store_dir;          /* Backmux store base directory (required) */
+    const char *backmux_bin;        /* Absolute path to backmux binary (NULL defaults to current exe) */
+    const char *host;               /* Optional --host <name> SSH target */
+    const char *cwd;                /* Optional --cwd <dir> */
+    const char *harness;            /* Optional built-in harness name */
+    const char *vault_path;         /* Optional vault path for secrets & masking */
+    const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
+    size_t command_argc;
+} bm_acp_serve_cfg_t;
+
+/* Runs the durable headless ACP broker server on `<store_dir>/console/<id>.acp.sock`
+ * with append-only masked event log segments `<store_dir>/logs/<id>.acp.<N>`,
+ * one per harness session, holding the lock `<store_dir>/console/<id>.acp.lock`. */
+int bm_acp_serve(const bm_acp_serve_cfg_t *cfg,
+                 int *exit_code_out,
+                 char *err,
+                 size_t err_cap);
+
+/* Connects stdin/stdout to an existing ACP broker socket at
+ * `<store_dir>/console/<id>.acp.sock`. */
+int bm_acp_connect(const char *store_dir,
+                   const char *id,
+                   char *err,
+                   size_t err_cap);
+
 typedef enum {
     BM_DEPLOY_ALREADY_INSTALLED = 0,
     BM_DEPLOY_INSTALLED         = 1

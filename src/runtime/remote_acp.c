@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/console.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
@@ -32,10 +33,14 @@
  * writes while the editor writes to it never waits on this process. */
 
 #define PARSE_MAX (1024 * 1024)
+/* Where Unix sockets are denied (BACKMUX_CONSOLE_TRANSPORT=fifo), no broker
+ * starts: backmux acp runs the agent directly, as before the broker. */
+#define NO_SOCKETS_NOTE "backmux: sockets are unavailable; this agent runs without sharing or replay\n"
 #define NO_CAPABILITIES "{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false}"
 
 static const char usage[] =
-    "usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
+    "usage: backmux acp --attach <id>\n"
+    "       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
     "       backmux acp [--agent <harness>] [--session <id>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n";
 
 /* The editor's lines on their way to the harness. */
@@ -170,6 +175,7 @@ static int no_machine(const struct backmux_store *store, const char *host) {
 
 static int run_rust_acp_broker(const struct backmux_store *store, const char *host, const char *cwd,
                                const char *agent, const char *session_id, bool use_vault, int argc, char **argv) {
+    if (backmux_console_fallback_selected()) fputs(NO_SOCKETS_NOTE, stderr);
     char self[BACKMUX_PATH_MAX] = "";
     const char *bin = NULL;
     if (!host && backmux_resolve_self_executable_path("backmux", self, sizeof(self)) == 0 && self[0] == '/')
@@ -201,9 +207,106 @@ static int run_rust_acp_broker(const struct backmux_store *store, const char *ho
     return exit_code;
 }
 
+static int run_rust_acp_serve(const struct backmux_store *store, int argc, char **argv) {
+    const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL;
+    bool use_vault = false;
+    int at = 0;
+    for (; at < argc && argv[at][0] == '-'; at++) {
+        if (!strcmp(argv[at], "--")) {
+            at++;
+            break;
+        }
+        if (!strcmp(argv[at], "--vault")) {
+            use_vault = true;
+            continue;
+        }
+        if ((!strcmp(argv[at], "--id") || !strcmp(argv[at], "--host") ||
+             !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent")) &&
+            at + 1 < argc) {
+            const char *flag = argv[at++];
+            if (!strcmp(flag, "--id")) id = argv[at];
+            else if (!strcmp(flag, "--host")) host = argv[at];
+            else if (!strcmp(flag, "--cwd")) cwd = argv[at];
+            else agent = argv[at];
+        } else {
+            fprintf(stderr, "backmux: error: unknown flag '%s' for acp _serve\n", argv[at]);
+            return BACKMUX_EXIT_USAGE;
+        }
+    }
+    if (!id || !*id) id = getenv("BACKMUX_ID");
+    if (!id || !*id || !store || !store->base[0]) {
+        fprintf(stderr, "backmux: error: acp _serve requires --id (or BACKMUX_ID) and a valid store\n");
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (!agent && at >= argc) {
+        fprintf(stderr, "backmux: error: acp _serve requires --agent <harness> or a command\n");
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (backmux_console_fallback_selected()) /* no socket: the agent runs on this process's standard streams */
+        return run_rust_acp_broker(store, host, cwd, agent, id, use_vault, argc - at, argv + at);
+    (void)signal(SIGPIPE, SIG_IGN); /* a client that goes away is a failed write, not the broker's end */
+    char self[BACKMUX_PATH_MAX] = "backmux";
+    (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+    char vault_path[BACKMUX_PATH_MAX] = "";
+    char vp[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(vp, sizeof(vp), "%s/vault", store->base) == 0 &&
+        (use_vault || backmux_path_exists(vp)))
+        snprintf(vault_path, sizeof(vault_path), "%s", vp);
+
+    bm_acp_serve_cfg_t cfg = {
+        .id = id,
+        .store_dir = store->base,
+        .backmux_bin = self,
+        .host = host,
+        .cwd = cwd,
+        .harness = agent,
+        .vault_path = vault_path[0] ? vault_path : NULL,
+        .command = (argc - at) > 0 ? (const char *const *)(argv + at) : NULL,
+        .command_argc = (argc - at) > 0 ? (size_t)(argc - at) : 0,
+    };
+    char err[256] = {0};
+    int exit_code = 0;
+    int rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
+    if (rc != BM_OK) {
+        fprintf(stderr, "backmux: %s\n", err[0] ? err : "ACP broker server failed");
+        return exit_code ? exit_code : 1;
+    }
+    return exit_code;
+}
+
+static int run_rust_acp_connect(const struct backmux_store *store, const char *target) {
+    if (!store || !store->base[0] || !target || !*target) {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
+    char resolved[ID_STR_LEN] = "";
+    const char *broker_id = target;
+    if (store->record_dir[0]) {
+        int r = backmux_resolve_record_id(store->record_dir, target, resolved, sizeof(resolved));
+        if (r == 0) {
+            broker_id = resolved;
+        } else if (r == -2) {
+            fprintf(stderr, "backmux: error: ambiguous ACP broker target '%s'\n", target);
+            return 1;
+        }
+    }
+    (void)signal(SIGPIPE, SIG_IGN);
+    char err[256] = {0};
+    int rc = bm_acp_connect(store->base, broker_id, err, sizeof(err));
+    if (rc != BM_OK) {
+        fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to connect to ACP broker");
+        return 1;
+    }
+    return 0;
+}
+
 int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {
     (void)inv;
-    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *home = getenv("HOME");
+    if (argc >= 1 && !strcmp(argv[0], "_serve")) {
+        return run_rust_acp_serve(store, argc - 1, argv + 1);
+    }
+    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL;
+    const char *home = getenv("HOME");
     bool use_vault = false;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
@@ -217,17 +320,29 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             continue;
         }
         if ((!strcmp(argv[at], "--host") || !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
-             !strcmp(argv[at], "--session")) &&
+             !strcmp(argv[at], "--session") || !strcmp(argv[at], "--attach")) &&
             at + 1 < argc) {
             const char *flag = argv[at++];
             if (!strcmp(flag, "--host")) host = argv[at];
             else if (!strcmp(flag, "--cwd")) cwd = argv[at];
             else if (!strcmp(flag, "--agent")) agent = argv[at];
-            else session_id = argv[at];
+            else if (!strcmp(flag, "--session")) session_id = argv[at];
+            else attach_id = argv[at];
         } else {
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
+    }
+    if (attach_id) {
+        if (host || cwd || agent || session_id || use_vault || at < argc) {
+            fputs(usage, stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (backmux_console_fallback_selected()) {
+            fputs("backmux: error: sockets are unavailable, so no ACP broker runs to attach to\n", stderr);
+            return 1;
+        }
+        return run_rust_acp_connect(store, attach_id);
     }
     if (agent || session_id || use_vault || (!host && at < argc)) {
         if (!agent && at >= argc) {
@@ -263,6 +378,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         return 1;
     }
     (void)signal(SIGPIPE, SIG_IGN);
+    if (backmux_console_fallback_selected()) fputs(NO_SOCKETS_NOTE, stderr);
     struct transport t;
     int started = transport_start(&t, words, script, false);
     backmux_free_argv_alloc(words, nw);

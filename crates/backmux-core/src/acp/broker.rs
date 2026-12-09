@@ -301,7 +301,7 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
     exit_code
 }
 
-fn validate_remote_env(env_pairs: &[(String, String)]) -> Result<(), AcpError> {
+pub(crate) fn validate_remote_env(env_pairs: &[(String, String)]) -> Result<(), AcpError> {
     for (k, v) in env_pairs {
         let mut bytes = k.bytes();
         let valid_key = bytes
@@ -322,7 +322,7 @@ fn validate_remote_env(env_pairs: &[(String, String)]) -> Result<(), AcpError> {
     Ok(())
 }
 
-fn write_remote_env_preamble<W: Write>(
+pub(crate) fn write_remote_env_preamble<W: Write>(
     writer: &mut W,
     env_pairs: &[(String, String)],
 ) -> Result<(), AcpError> {
@@ -350,7 +350,7 @@ fn exit_status_code(status: std::process::ExitStatus) -> i32 {
     1
 }
 
-fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> Result<i32, AcpError> {
+pub(crate) fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> Result<i32, AcpError> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -372,7 +372,7 @@ fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> Result<i32, AcpEr
 
 type ResolvedTarget = (Vec<String>, Vec<(String, String)>);
 
-fn resolve_target(
+pub(crate) fn resolve_target(
     config: &AcpBrokerConfig,
     vault: Option<&Vault>,
 ) -> Result<ResolvedTarget, AcpError> {

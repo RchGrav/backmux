@@ -1,12 +1,14 @@
-usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
+usage: backmux acp --attach <id>
+       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
        backmux acp [--agent <harness>] [--session <id>] [--vault]
                    [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
 
-Run an editor's agent remotely
+Run or attach to an ACP agent
 
 backmux acp bridges an ACP (Agent Client Protocol) client on standard input
-and output to an agent harness.
+and output to an agent harness or to a running ACP broker.
 
+  --attach <id>      connect standard input and output to an ACP broker socket
   --host <name>      remote machine (from backmux remote add) or SSH host
   --cwd <dir>        session working directory (absolute path on remote host)
   --agent <harness>  registered harness (claude, codex, opencode, agy, gemini)
@@ -17,5 +19,9 @@ With --host alone, backmux acp forwards JSON-RPC lines to <command> on the
 remote machine and clears clientCapabilities. With --agent, --session, or
 --vault, backmux acp runs the ACP broker with automatic MCP injection and
 streaming secret masking on stdout and stderr.
+
+Where Unix sockets are unavailable (BACKMUX_CONSOLE_TRANSPORT=fifo), no ACP
+broker starts: backmux acp runs the agent directly, without sharing or
+replay, and says so on standard error. --attach then fails.
 
 See backmux help mcp and backmux help secret.
