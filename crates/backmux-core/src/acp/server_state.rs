@@ -209,9 +209,19 @@ impl BrokerState {
             let Ok(agent_id) = serde_json::from_value::<JsonRpcId>(msg["id"].clone()) else {
                 return Ok(());
             };
-            self.pending_a2c.push(agent_id, method, msg.get("params").cloned().unwrap_or(Value::Null));
+            let tool_call = msg["params"]["toolCall"].clone();
+            self.pending_a2c.push(agent_id, method.clone(), msg.get("params").cloned().unwrap_or(Value::Null));
             if let Some(cid) = self.joined_controller_id() {
                 self.deliver_pending_a2c(cid);
+            }
+            // Observers never get the request; this event tells them the
+            // session waits for the controller.
+            if method == "session/request_permission" {
+                self.record_and_broadcast_broker_event(json!({
+                    "type": "permission_requested", "sessionId": self.session_id,
+                    "toolCall": tool_call, "controller": self.controller_id,
+                    "controllerName": self.client_name_value(self.controller_id)
+                }));
             }
             return Ok(());
         }
@@ -259,7 +269,8 @@ impl BrokerState {
                     "sessionId": self.session_id,
                     "toolCall": perm.params.get("toolCall").cloned().unwrap_or(Value::Null),
                     "outcome": outcome,
-                    "answeredBy": client_id
+                    "answeredBy": client_id,
+                    "answeredByName": self.client_name(client_id)
                 }));
             }
         }
@@ -296,7 +307,8 @@ impl BrokerState {
                     "sessionId": self.session_id,
                     "toolCall": req.params.get("toolCall").cloned().unwrap_or(Value::Null),
                     "outcome": outcome,
-                    "answeredBy": client_id
+                    "answeredBy": client_id,
+                    "answeredByName": self.client_name(client_id)
                 }));
             }
         }

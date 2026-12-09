@@ -117,6 +117,7 @@ pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
             TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
                 lines.push(Line::from(text.clone()));
             }
+            TranscriptEntry::Tool(tool) => lines.push(super::tool_view::tool_line(tool)),
             TranscriptEntry::Dim(text) => {
                 lines.push(Line::from(Span::styled(
                     text.clone(),

@@ -1,5 +1,6 @@
-//! Key handling for the interface: popups first, then the agent's keys
-//! (Esc, Shift-Tab, Ctrl-O, Ctrl-T), then editing the input.
+//! Key handling for the interface: the permission box first, then popups,
+//! then the agent's keys (Esc, Shift-Tab, Ctrl-O, Ctrl-T), then editing the
+//! input.
 
 use std::io;
 
@@ -7,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
+use super::permission::PermKey;
 use super::wizard_flow::handle_setup_key;
 use super::{print_session, submit_input, sync_popups, UiContext};
 
@@ -22,6 +24,22 @@ pub(super) fn handle_key_event(
 
     // Ctrl-Space belongs to Backmux's pane prefix; never intercept it here.
     if (ctrl && key.code == KeyCode::Char(' ')) || key.code == KeyCode::Null {
+        return Ok(false);
+    }
+
+    // An open permission box takes every key; the input keeps its text.
+    if ctx.agent.permission_open() {
+        let entries = match key.code {
+            KeyCode::Up => ctx.agent.permission_key(PermKey::Up),
+            KeyCode::Down => ctx.agent.permission_key(PermKey::Down),
+            KeyCode::Enter => ctx.agent.permission_key(PermKey::Enter),
+            KeyCode::Esc => ctx.agent.permission_key(PermKey::Esc),
+            KeyCode::Char(c @ '1'..='9') if !ctrl && !alt => {
+                ctx.agent.permission_key(PermKey::Number(c as usize - '0' as usize))
+            }
+            _ => Vec::new(),
+        };
+        print_session(terminal, &entries)?;
         return Ok(false);
     }
 
