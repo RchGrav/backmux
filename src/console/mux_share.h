@@ -26,6 +26,10 @@ void mux_share_sync(struct mux *m);
  * the name bars, exiting with no pane, and handing back to a plain attach
  * with one pane count these; the 96-pane limit counts the whole map. */
 int mux_pane_here(const struct mux *m);
+/* Whether a terminal with no pane here stays open: it shows a zone of a
+ * shared map that still holds panes (an empty zone it went to, or one whose
+ * last pane another terminal took). Why: going to a zone starts no pane. */
+bool mux_share_keeps_open(const struct mux *m);
 /* A plain attach takes its last pane back: the pane leaves the map, and
  * the other terminals hear of it before this one exits. */
 void mux_share_hand_back(struct mux *m, struct pane *p);

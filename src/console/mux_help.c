@@ -21,6 +21,7 @@ static char g_text[KEYS_MAX][2][48];
 
 static int load_keys(const char *page, const char *pk, const char *dk) {
     static const char default_prefix[] = "Ctrl-Space";
+    bool prefix_page = !strcmp(page, "keys/prefix");
     const char *const *l = backmux_help_lines(page);
     int n = 0;
     for (; l && *l && n < KEYS_MAX; l++) {
@@ -37,8 +38,10 @@ static int load_keys(const char *page, const char *pk, const char *dk) {
         const char *w = gap + strspn(gap, " ");
         snprintf(g_text[n][0], sizeof(g_text[n][0]), "%.*s", (int)(gap - k), k);
         snprintf(g_text[n][1], sizeof(g_text[n][1]), "%.*s", (int)(*l + len - w), w);
-        if (!strcmp(g_text[n][0], "]")) snprintf(g_text[n][0], sizeof(g_text[n][0]), "%s", dk);
-        else if (!strcmp(g_text[n][0], default_prefix)) {
+        /* the prefix page names the detach key and the prefix as set; on a
+         * panel's page ] is the panel's own key */
+        if (prefix_page && !strcmp(g_text[n][0], "]")) snprintf(g_text[n][0], sizeof(g_text[n][0]), "%s", dk);
+        else if (prefix_page && !strcmp(g_text[n][0], default_prefix)) {
             snprintf(g_text[n][0], sizeof(g_text[n][0]), "%s", pk);
             const char *repeat = strstr(w, default_prefix);
             if (repeat) {

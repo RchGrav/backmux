@@ -155,7 +155,7 @@ void share_zone_follow(struct mux *m) {
         mux_notice(m, "another terminal took zone %d: this one shows zone %d", z + 1, to + 1);
         sh->sent_zone = to, sh->nwanting = 0;
         mux_go_zone(m, to);
-        mux_settle(m);
+        mux_relayout(m); /* not settle: in an empty zone it would follow a pane into another */
     } else {
         mux_notice(m, "zone %d is shown in another terminal", z + 1);
         m->vx = sh->last_vx, m->vy = sh->last_vy;

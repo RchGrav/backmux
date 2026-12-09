@@ -304,7 +304,9 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         m->grid = false;
         if (f.vw >= 1 && f.vw <= MUX_ZONE && f.vh >= 1 && f.vh <= MUX_ZONE) m->vw_want = f.vw, m->vh_want = f.vh;
         mux_view_size_fit(m);
-        m->vx = (z % 3) * MUX_ZONE + f.vx, m->vy = (z / 3) * MUX_ZONE + f.vy;
+        int x = f.vx < 0 ? 0 : f.vx >= MUX_ZONE ? MUX_ZONE - 1 : f.vx; /* within the zone, whatever the file says */
+        int y = f.vy < 0 ? 0 : f.vy >= MUX_ZONE ? MUX_ZONE - 1 : f.vy;
+        m->vx = (z % 3) * MUX_ZONE + x, m->vy = (z / 3) * MUX_ZONE + y;
         mux_view_clamp(m, &m->vx, &m->vy);
     }
     if (keep && !keep_placed && keep_at >= 0) (void)mux_base_add(m, keep); /* the terminal's shell joins the layout */

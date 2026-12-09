@@ -196,12 +196,12 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
         drop_ended(m);
         mux_export_tick(m);
-        if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER) break;
+        if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m)) break;
         /* One pane left and nothing floating: back to plain attach, the
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
         if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
-            m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll &&
+            m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !mux_panels_shown(m) &&
             !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
              * be in the first */

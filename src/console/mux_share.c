@@ -151,7 +151,7 @@ static void joined(struct mux *m) {
         share_settle(m);
     } else if (placed) {
         mux_go_zone(m, to);
-        mux_settle(m);
+        mux_relayout(m); /* not settle: in an empty zone it would follow a pane into another */
     } else {
         mux_relayout(m); /* settling would follow another terminal's pane out of this zone */
     }
@@ -324,6 +324,10 @@ int mux_pane_here(const struct mux *m) {
     for (int s = 0; s < MUX_SLOTS; s++)
         if (m->base[s] && (connected(m->base[s]) || zone_of(s) == z)) n++;
     return n;
+}
+
+bool mux_share_keeps_open(const struct mux *m) {
+    return m->share && m->bus && m->share->joined && mux_pane_total(m) > 0;
 }
 
 void mux_share_hand_back(struct mux *m, struct pane *p) {

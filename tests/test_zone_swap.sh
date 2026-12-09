@@ -51,6 +51,36 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# A terminal that shows an empty zone stays open when another terminal
+# takes the zone its panes are in: going to a zone starts no pane, so it
+# can answer for none, and a terminal on a shared map that still holds
+# panes stays (mux_share_keeps_open).
+test_terminal_on_an_empty_zone_stays() {
+  socket_console_only || return $? # the bus is a Unix socket
+  local p1 p2 i
+  "$BACKMUX_TEST_BIN" detach --name ez1 -- sh -c 'echo EZ1-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name ez2 -- sh -c 'echo EZ2-UP; exec cat' >/dev/null || return 1
+  start_term term1 ez1 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term1 3 || return 1
+  "$BACKMUX_TEST_BIN" wait term1 --match 'Windows panel · zone 3' --timeout 5000 >/dev/null || { echo "the first terminal did not show empty zone 3" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  start_term term2 ez2 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
+  p2=$(wait_new_mux "$p1") || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term2 1 || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'EZ1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not show zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  sleep 1
+  kill -0 "$p1" 2>/dev/null || { echo "the first terminal exited when its last pane went to the second" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
+}
+
 register_zone_swap_tests() {
   run_test "zones: showing a zone another terminal shows takes it, and the two swap; its sizes and layout come with it" test_zone_swap_keeps_sizes_and_layout
+  run_test "zones: a terminal showing an empty zone stays open when another takes its panes' zone" test_terminal_on_an_empty_zone_stays
 }
