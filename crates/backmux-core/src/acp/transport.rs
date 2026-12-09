@@ -159,10 +159,7 @@ pub(crate) fn shell_quote(s: &str) -> String {
     out
 }
 
-/// Fallback absolute path for `backmux` on a remote `--host` when `backmux_bin`
-/// is not an absolute path and remote `command -v` probing does not succeed.
-pub const DEFAULT_REMOTE_BACKMUX_BIN: &str = "/usr/local/bin/backmux";
-
+/// Checks whether `p` is an absolute path (POSIX `/` or platform-native).
 fn is_abs_path(p: &str) -> bool {
     p.starts_with('/') || Path::new(p).is_absolute()
 }
@@ -210,74 +207,119 @@ fn current_exe_abs() -> Option<String> {
 /// `mcpServers` stdio entries:
 /// - Explicit absolute paths are preserved as-is.
 /// - `None`, empty string, or bare `"backmux"` resolves to the canonicalized
-///   current executable path (falling back to `PATH` lookup, then
-///   `DEFAULT_REMOTE_BACKMUX_BIN`).
+///   current executable path, falling back to `PATH` lookup for `"backmux"`.
 /// - Any other bare name is resolved via `PATH` (or the current directory if
-///   it contains a separator), falling back to the current executable path.
-pub fn resolve_local_backmux_bin(configured: Option<&str>) -> String {
+///   it contains a separator).
+/// - Returns `None` if no absolute path can be resolved (never guesses a path).
+pub fn resolve_local_backmux_bin(configured: Option<&str>) -> Option<String> {
     let trimmed = configured.map(str::trim).filter(|s| !s.is_empty());
     if let Some(p) = trimmed {
         if is_abs_path(p) {
-            return p.to_string();
+            return Some(p.to_string());
         }
         if p != "backmux" {
             if p.contains('/') || p.contains(std::path::MAIN_SEPARATOR) {
-                if let Ok(cwd) = std::env::current_dir() {
-                    let joined = cwd.join(p);
-                    let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
-                    if resolved.is_absolute() {
-                        return resolved.to_string_lossy().into_owned();
-                    }
-                }
-            } else if let Some(found) = find_in_path(p) {
-                return found.to_string_lossy().into_owned();
+                let cwd = std::env::current_dir().ok()?;
+                let joined = cwd.join(p);
+                let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
+                return resolved
+                    .is_absolute()
+                    .then(|| resolved.to_string_lossy().into_owned());
             }
+            return find_in_path(p).map(|found| found.to_string_lossy().into_owned());
         }
     }
-    current_exe_abs()
-        .or_else(|| find_in_path("backmux").map(|p| p.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| DEFAULT_REMOTE_BACKMUX_BIN.to_string())
+    current_exe_abs().or_else(|| find_in_path("backmux").map(|p| p.to_string_lossy().into_owned()))
+}
+
+fn is_plain_cmd_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+}
+
+/// Builds a login-safe POSIX command for probing a remote host's `PATH`
+/// (including `$HOME/.local/bin` and `/usr/local/bin`) even when the remote
+/// login shell is non-POSIX such as `fish` or `csh`.
+pub fn build_remote_probe_command(name: &str) -> String {
+    let arg = if is_plain_cmd_token(name) {
+        name.to_string()
+    } else {
+        shell_quote(name)
+    };
+    let inner = format!("PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v -- {arg}");
+    format!("sh -lc {}", shell_quote(&inner))
 }
 
 /// Resolves `backmux_bin` to an absolute path on a remote SSH `--host`:
 /// - Explicit absolute paths (starting with `/`) are preserved as-is.
-/// - Otherwise probes the remote host with
-///   `ssh -T -o BatchMode=yes -- <host> "command -v <name>"` and uses the
-///   returned absolute path when available.
-/// - Falls back to `DEFAULT_REMOTE_BACKMUX_BIN` (`/usr/local/bin/backmux`) if
-///   the probe fails or does not return an absolute path.
-pub fn resolve_remote_backmux_bin(configured: Option<&str>, host: &str) -> String {
+/// - Otherwise probes the remote host with `build_remote_probe_command` over
+///   `ssh -T -o BatchMode=yes -- <host>` and returns the discovered absolute
+///   path, or `None` if not found (never guesses a path).
+pub fn resolve_remote_backmux_bin(configured: Option<&str>, host: &str) -> Option<String> {
     let trimmed = configured.map(str::trim).filter(|s| !s.is_empty());
     if let Some(p) = trimmed {
         if p.starts_with('/') {
-            return p.to_string();
+            return Some(p.to_string());
         }
     }
     let name = trimmed.unwrap_or("backmux");
-    if !host.is_empty() && !host.starts_with('-') && !name.contains(['\0', '\n', '\r']) {
-        let probe_cmd = format!("command -v {}", shell_quote(name));
-        if let Ok(out) = Command::new("ssh")
-            .args(["-T", "-o", "BatchMode=yes", "--", host, &probe_cmd])
-            .stdin(Stdio::null())
-            .output()
-        {
-            if out.status.success() {
-                if let Ok(stdout) = String::from_utf8(out.stdout) {
-                    if let Some(line) = stdout.lines().map(str::trim).find(|l| l.starts_with('/')) {
-                        return line.to_string();
-                    }
-                }
-            }
-        }
+    if host.is_empty() || host.starts_with('-') || name.contains(['\0', '\n', '\r']) {
+        return None;
     }
-    DEFAULT_REMOTE_BACKMUX_BIN.to_string()
+    let probe_cmd = build_remote_probe_command(name);
+    let out = Command::new("ssh")
+        .args(["-T", "-o", "BatchMode=yes", "--", host, &probe_cmd])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(out.stdout).ok()?;
+    stdout
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with('/'))
+        .map(str::to_string)
 }
 
 /// Resolves `backmux_bin` to an absolute path for either local execution
 /// (`host == None`) or a remote SSH host (`host == Some(h)`).
-pub fn resolve_backmux_bin(configured: Option<&str>, host: Option<&str>) -> String {
+pub fn resolve_backmux_bin(configured: Option<&str>, host: Option<&str>) -> Option<String> {
     match host {
         Some(h) => resolve_remote_backmux_bin(configured, h),
         None => resolve_local_backmux_bin(configured),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_local_and_remote_backmux_bin_without_guessing() {
+        let from_none = resolve_local_backmux_bin(None).unwrap();
+        let from_bare = resolve_local_backmux_bin(Some("backmux")).unwrap();
+        assert!(Path::new(&from_none).is_absolute());
+        assert_eq!(from_none, from_bare);
+
+        let explicit = "/opt/custom/bin/backmux";
+        assert_eq!(resolve_local_backmux_bin(Some(explicit)).as_deref(), Some(explicit));
+        assert_eq!(
+            resolve_backmux_bin(Some(explicit), Some("devbox")).as_deref(),
+            Some(explicit)
+        );
+
+        assert_eq!(resolve_local_backmux_bin(Some("nonexistent_backmux_bin_xyz_999")), None);
+        assert_eq!(resolve_backmux_bin(None, Some("-invalid-host")), None);
+
+        let sh_path = resolve_local_backmux_bin(Some("sh")).unwrap();
+        assert!(Path::new(&sh_path).is_absolute());
+
+        assert_eq!(
+            build_remote_probe_command("backmux"),
+            "sh -lc 'PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v -- backmux'"
+        );
     }
 }
