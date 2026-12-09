@@ -11,34 +11,13 @@
 #include "backmux/store.h"
 #include "backmux/platform.h"
 #include "backmux/core.h"
+#include "launch_dispatch.h"
 #include "launch_values.h"
 #include "run_options.h"
 
-/* backmux shell with no shell named: $SHELL, else the account's login shell,
- * else /bin/sh. */
-static const char *default_shell(char *buf, size_t n) {
-    const char *sh = getenv("SHELL");
-    if (sh && sh[0] == '/' && access(sh, X_OK) == 0) return sh;
-    struct backmux_passwd_entry pw;
-    if (backmux_lookup_passwd_by_uid(getuid(), &pw) == 0 && pw.shell[0] == '/' && access(pw.shell, X_OK) == 0 &&
-        backmux_checked_snprintf(buf, n, "%s", pw.shell) == 0)
-        return buf;
-    return "/bin/sh";
-}
-
-static const char shell_usage[] =
-    "usage: backmux shell [--name NAME] [--size COLS ROWS]\n"
-    "                  [-e KEY=VALUE]... [--rm] [shell [args...]]\n";
-
 int backmux_cli_main(int argc, char **argv) {
-    /* Bare backmux on a terminal shows panes there, as backmux shell does;
-     * with no terminal, or inside a backmux process, it prints help (docs/shell.md). */
-    static char *bare_shell[] = {NULL, "shell", NULL};
-    if (argc < 2) {
-        const char *in = getenv("BACKMUX_ID");
-        if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || (in && *in)) return backmux_usage(), 0;
-        bare_shell[0] = argv[0], argv = bare_shell, argc = 2;
-    }
+    int bare_rc = 0;
+    if (cli_bare_argv(&argc, &argv, &bare_rc)) return bare_rc;
     if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
     const char *workdir = NULL;
     bool create = !strcmp(argv[1], "create"), docker = create || !strcmp(argv[1], "run");
@@ -103,134 +82,15 @@ int backmux_cli_main(int argc, char **argv) {
         if (sr == 1) argv[argi] = (char *)verb;
         if (sr == 2) argv[argi] = short_name;
     }
-    /* Launch commands select the I/O mode: call uses an attached PTY;
-     * detach uses a detached PTY; server writes to a log, and accepts -w for
-     * exit-code tracking.
-     * The first non-option argument is a program, not a retained process. */
-    const char *launch_verb = NULL;
-    if (argi < argc && !force_raw && !tail &&
-        (!strcmp(argv[argi], "call") || !strcmp(argv[argi], "server") ||
-         !strcmp(argv[argi], "detach"))) {
-        launch_verb = argv[argi++];
-        if (run.detach || run.interactive || run.tty || run.wait || console_mode) {
-            fprintf(stderr, "backmux: error: -d/-i/-t/-w and --console cannot precede backmux %s; the command selects the launch mode\n",
-                    launch_verb);
-            cli_free_run_options(&run);
-            return BACKMUX_EXIT_USAGE;
-        }
-        while (argi < argc) {
-            if (!strcmp(argv[argi], "-h") || !strcmp(argv[argi], "--help")) {
-                cli_free_run_options(&run);
-                return backmux_show_help(launch_verb);
-            }
-            bool d = run.detach, i = run.interactive, t = run.tty, w = run.wait;
-            bool parsed_run_option = false;
-            int option_rc = cli_parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
-            if (option_rc != 0) {
-                cli_free_run_options(&run);
-                return option_rc;
-            }
-            if (parsed_run_option) {
-                bool session = run.detach != d || run.interactive != i || run.tty != t || tail || console_mode;
-                bool wait_ok = run.wait != w && !strcmp(launch_verb, "server");
-                if (session || (run.wait != w && !wait_ok)) {
-                    fprintf(stderr, "backmux: error: %s does not apply to backmux %s; the command selects the launch mode%s\n",
-                            argv[argi - 1], launch_verb,
-                            run.wait != w ? " (backmux server -w records the exit code)" : "");
-                    cli_free_run_options(&run);
-                    return BACKMUX_EXIT_USAGE;
-                }
-                continue;
-            }
-            if (!strcmp(argv[argi], "--system")) {
-                oo.requested_system = true;
-                argi++;
-                continue;
-            }
-            if (!strcmp(argv[argi], "--quiet")) {
-                oo.quiet = true;
-                argi++;
-                continue;
-            }
-            if (!strcmp(argv[argi], "--")) {
-                argi++;
-                break;
-            }
-            if (argv[argi][0] == '-') {
-                fprintf(stderr, "backmux: error: unknown flag '%s' before the program\n%s\n", argv[argi],
-                        backmux_cli_command_usage(launch_verb));
-                cli_free_run_options(&run);
-                return BACKMUX_EXIT_USAGE;
-            }
-            break;
-        }
-        if (argi >= argc) {
-            fprintf(stderr, "%s\n", backmux_cli_command_usage(launch_verb));
-            cli_free_run_options(&run);
-            return BACKMUX_EXIT_USAGE;
-        }
-        if (!strcmp(launch_verb, "server")) {
-            run.detach = true;
-        } else if (!strcmp(launch_verb, "detach")) {
-            run.detach = run.tty = true;
-            console_mode = true;
-        } else {
-            run.interactive = run.tty = true;
-            console_mode = true;
-        }
-        force_raw = true;
-    }
+    int verb_rc = 0;
+    if (cli_parse_launch_verb(argc, argv, &argi, &run, &tail, &console_mode, &force_raw, &oo, &verb_rc))
+        return verb_rc;
 
-    /* Shell arguments begin after the shell executable. The optional --
-     * separator ends Backmux option parsing. */
     bool shell_mode = false;
     char shell_buf[BACKMUX_PATH_MAX];
     char *shell_argv[2] = {NULL, NULL};
-    if (argi < argc && !force_raw && !tail && !strcmp(argv[argi], "shell")) {
-        shell_mode = true;
-        argi++;
-        while (argi < argc) {
-            bool parsed_run_option = false;
-            if (!strcmp(argv[argi], "-h") || !strcmp(argv[argi], "--help")) {
-                cli_free_run_options(&run);
-                return backmux_show_help("shell");
-            }
-            int option_rc = cli_parse_run_options(argc, argv, &argi, &run, &tail, &console_mode, &parsed_run_option);
-            if (option_rc != 0) {
-                cli_free_run_options(&run);
-                return option_rc;
-            }
-            if (parsed_run_option) continue;
-            if (!strcmp(argv[argi], "--system")) {
-                oo.requested_system = true;
-                argi++;
-                continue;
-            }
-            if (!strcmp(argv[argi], "--quiet")) {
-                oo.quiet = true;
-                argi++;
-                continue;
-            }
-            if (!strcmp(argv[argi], "--")) {
-                argi++;
-                break;
-            }
-            if (argv[argi][0] == '-') {
-                fprintf(stderr, "backmux: error: unknown flag '%s' before the shell's name\n%s", argv[argi], shell_usage);
-                cli_free_run_options(&run);
-                return BACKMUX_EXIT_USAGE;
-            }
-            break;
-        }
-        if (run.detach || run.wait || tail || run.restart_policy[0]) {
-            fprintf(stderr, "backmux: error: backmux shell requires an attached terminal; -d, -w, --tail and --restart do not apply "
-                            "(use backmux detach <program> for a detached terminal process)\n");
-            cli_free_run_options(&run);
-            return BACKMUX_EXIT_USAGE;
-        }
-        run.tty = true;
-        console_mode = true;
-    }
+    if (cli_parse_shell_verb(argc, argv, &argi, &run, &tail, &console_mode, force_raw, &oo, &shell_mode, &verb_rc))
+        return verb_rc;
 
     /* --host with no program: the machine's login shell, $SHELL there. */
     static char *remote_shell[] = {"$SHELL", NULL};
@@ -277,7 +137,7 @@ int backmux_cli_main(int argc, char **argv) {
         cmd_argc = argc - argi;
         cmd_argv = argv + argi;
         if (shell_mode && cmd_argc == 0) {
-            shell_argv[0] = (char *)default_shell(shell_buf, sizeof(shell_buf));
+            shell_argv[0] = (char *)cli_default_shell(shell_buf, sizeof(shell_buf));
             cmd_argc = 1;
             cmd_argv = shell_argv;
         }
@@ -404,66 +264,27 @@ int backmux_cli_main(int argc, char **argv) {
     }
 
     if (!owned) {
-        struct backmux_store start_store;
-        if (backmux_ensure_start_store_for_command(&inv, oo.requested_system, false, NULL, cmd_argc, cmd_argv, &start_store) != 0) {
-            if ((inv.euid_root || oo.requested_system) &&
-                backmux_start_target_is_within_invoking_home(&inv, false, NULL, cmd_argc, cmd_argv)) {
-                backmux_die_errno("backmux: failed to init invoking-user storage");
-            }
-            backmux_die_errno("backmux: failed to init start storage");
-        }
-        /* --tail <process>: follow that process's log, as `backmux tail` does - no
-         * PTY, no redial (Ctrl-C stops following; the process keeps running).
-         * A word that names no process is still a command to launch. */
-        if (run.tail_flag && !force_raw && !shell_mode && !run.name && cmd_argc == 1) {
-            int rc = backmux_cmd_tail_if_call(&inv, &user_store, &system_store, cmd_argv[0]);
-            if (rc >= 0) return cli_free_run_options(&run), rc;
-        }
-        /* A bare launch (no -d, -i, -t, -w, restart) typed in a pane that a
-         * terminal shows opens in a new pane there (runtime/pane_open.c).
-         * Otherwise a lone token naming a retained process (ID, then name)
-         * relaunches it or reconnects to it; --, --name, and several words
-         * launch a program. */
-        bool restart_asked = run.restart_policy[0] && strcmp(run.restart_policy, "no") != 0;
-        bool bare = !run.detach && !run.interactive && !run.tty && !console_mode && !run.tail_flag && !run.wait &&
-                    !restart_asked;
-        bool lone = !force_raw && !shell_mode && !run.name && !run.host && cmd_argc == 1;
-        int open_rc = !shell_mode && bare && !docker && backmux_shown_in_terminal(&user_store)
-                          ? backmux_open_as_pane(&inv, &user_store, &system_store, argc - 1, argv + 1, cmd_argc, cmd_argv,
-                                                 !force_raw && !run.host, run.name != NULL) : -1;
-        if (open_rc >= 0) return cli_free_run_options(&run), open_rc;
-        if (lone) {
-            bool redialed = false;
-            int rc = backmux_cmd_redial(&inv, &user_store, &system_store, tail, console_mode,
-                                     run.auto_remove, run.wait, interactive_stdin, explicit_session_mode,
-                                     run.restart_policy[0] ? run.restart_policy : NULL,
-                                     run.restart_delay_seen ? run.restart_delay_seconds : BACKMUX_RESTART_BACKOFF,
-                                     run.size_cols, run.size_rows,
-                                     cmd_argv[0], &redialed);
-            if (redialed) return cli_free_run_options(&run), rc;
-        }
-        if (lone && (run.host = backmux_lone_machine(cmd_argv[0])) != NULL) cmd_argv[0] = (char *)"$SHELL"; /* its login shell */
-        if (lone && !run.host && backmux_lone_layout(cmd_argv[0])) /* a saved layout, into the zone in view */
-            return cli_free_run_options(&run), backmux_cmd_layout_action(&inv, &user_store, 2, (char *[]){"load", cmd_argv[0], NULL});
-        /* No process of that name: a PATH command, exec'd directly (a missing one
-         * leaves no record); shell snippets use `backmux -- sh -c`. A bare launch
-         * attaches a PTY, like backmux call; chat and pane controls stay the
-         * attach client's, not the program's message-delivery mode. */
-        if (!shell_mode && bare) {
-            run.interactive = run.tty = true;
-            console_mode = true;
-            tail = true;
-            interactive_stdin = false;
-        }
-        struct backmux_start_options opts = cli_start_options_from_run(&run, tail, console_mode,
-                                                                interactive_stdin, cmd_argc, cmd_argv);
-        opts.shell = shell_mode;
-        opts.split_output = docker;
-        opts.working = workdir;
-        if (run.agent) backmux_remember_agent(&inv, cmd_argc, cmd_argv);
-        int rc = create ? backmux_create_process(&inv, &start_store, &opts) : backmux_perform_start_options(&inv, &start_store, &opts);
-        cli_free_run_options(&run);
-        return rc;
+        struct cli_launch_ctx lctx = {
+            .inv = &inv,
+            .user_store = &user_store,
+            .system_store = &system_store,
+            .oo = &oo,
+            .run = &run,
+            .create = create,
+            .docker = docker,
+            .shell_mode = shell_mode,
+            .force_raw = force_raw,
+            .tail = tail,
+            .console_mode = console_mode,
+            .interactive_stdin = interactive_stdin,
+            .explicit_session_mode = explicit_session_mode,
+            .workdir = workdir,
+            .argc = argc,
+            .argv = argv,
+            .cmd_argc = cmd_argc,
+            .cmd_argv = cmd_argv,
+        };
+        return cli_dispatch_launch(&lctx);
     }
     int rc = 0;
     if (backmux_remote_forward(&user_store, canon, cmd_argc, cmd_argv, &rc)) { /* a target NAME@MACHINE: the command runs there */
