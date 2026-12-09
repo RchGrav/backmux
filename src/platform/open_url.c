@@ -15,11 +15,15 @@
 #define WSL_OPENER "/mnt/c/Windows/System32/rundll32.exe"
 
 static bool on_wsl(void) {
-    if (access("/proc/sys/fs/binfmt_misc/WSLInterop", F_OK) == 0) return true;
+    bool has_interop = getenv("WSL_INTEROP") != NULL ||
+                       access("/proc/sys/fs/binfmt_misc/WSLInterop", F_OK) == 0 ||
+                       access("/proc/sys/fs/binfmt_misc/WSLInterop-late", F_OK) == 0;
+    if (!has_interop) return false;
     char buf[256] = "";
-    FILE *f = fopen("/proc/sys/kernel/osrelease", "re");
+    FILE *f = fopen("/proc/version", "re");
+    if (!f) f = fopen("/proc/sys/kernel/osrelease", "re");
     if (!f) return false;
-    bool wsl = fgets(buf, sizeof(buf), f) && (strstr(buf, "microsoft") || strstr(buf, "Microsoft"));
+    bool wsl = fgets(buf, sizeof(buf), f) && (strstr(buf, "microsoft") || strstr(buf, "Microsoft") || strstr(buf, "WSL"));
     fclose(f);
     return wsl;
 }

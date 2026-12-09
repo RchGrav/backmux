@@ -84,19 +84,22 @@ impl LockedKey {
                 page_len,
                 locked,
             };
-            // SAFETY: `ptr` points to a fresh writable page of at least `KEY_LEN` bytes.
-            let slice = unsafe { &mut *key.ptr };
-            hk.expand(DOMAIN_SEPARATOR, slice)
+            let mut okm = Zeroizing::new([0u8; KEY_LEN]);
+            hk.expand(DOMAIN_SEPARATOR, &mut *okm)
                 .map_err(|_| VaultError::Internal("HKDF-SHA256 expansion failed".to_string()))?;
+            // SAFETY: `ptr` points to a fresh writable page of at least `KEY_LEN` bytes.
+            unsafe {
+                (*key.ptr).copy_from_slice(&*okm);
+            }
             Ok(key)
         }
 
         #[cfg(not(unix))]
         {
-            let mut bytes = Box::new([0u8; KEY_LEN]);
-            hk.expand(DOMAIN_SEPARATOR, bytes.as_mut())
+            let mut okm = Zeroizing::new([0u8; KEY_LEN]);
+            hk.expand(DOMAIN_SEPARATOR, &mut *okm)
                 .map_err(|_| VaultError::Internal("HKDF-SHA256 expansion failed".to_string()))?;
-            Ok(Self { bytes })
+            Ok(Self { bytes: Box::new(*okm) })
         }
     }
 

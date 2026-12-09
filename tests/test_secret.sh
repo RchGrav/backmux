@@ -133,4 +133,14 @@ case "$wrap_out" in
   *super-secret-la*|*launch-val-999*) fail "narrow-pane peek leaked wrapped secret!" ;;
 esac
 
-echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall, logs/peek/wrap masking)"
+# 14. backmux create --secret ... + backmux start retains secret reference and injects decrypted value.
+create_file="$TMP/created.out"
+"$BM" create --name secret-create-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$create_file\"" >/dev/null || fail "create --secret failed"
+create_rec="$(grep -rl 'secret-create-test' "$XDG_STATE_HOME/backmux" 2>/dev/null | grep '\.json$' | head -n 1)"
+[ -f "$create_rec" ] || fail "missing created process record"
+grep -q 'MY_API_KEY=demo' "$create_rec" || fail "created record missing MY_API_KEY=demo"
+"$BM" start secret-create-test >/dev/null || fail "start secret-create-test failed"
+"$BM" wait secret-create-test --exit --timeout 5000 >/dev/null || true
+[ "$(cat "$create_file")" = "super-secret-launch-val-999" ] || fail "started created process did not receive secret"
+
+echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/peek/wrap masking)"

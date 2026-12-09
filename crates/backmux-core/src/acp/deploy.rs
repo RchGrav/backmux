@@ -242,7 +242,7 @@ fn archive_install_script(
          mkdir -p \"$base\"; \
          w=0; while ! mkdir \"$lock\" 2>/dev/null; do \
            lpid=$(cat \"$lock/pid\" 2>/dev/null || true); \
-           if [ -n \"$lpid\" ] && ! kill -0 \"$lpid\" 2>/dev/null; then rm -rf \"$lock\"; continue; fi; \
+           if [ -n \"$lpid\" ] && ! kill -0 \"$lpid\" 2>/dev/null; then mv \"$lock\" \"$lock.stale.$$\" 2>/dev/null && rm -rf \"$lock.stale.$$\"; continue; fi; \
            w=$((w+1)); if [ \"$w\" -ge 120 ]; then echo \"backmux: timed out waiting for {harness} install lock\" >&2; exit 1; fi; \
            sleep 0.5; \
          done; \
@@ -310,7 +310,7 @@ fn npm_install_script(
          mkdir -p \"$base\"; \
          w=0; while ! mkdir \"$lock\" 2>/dev/null; do \
            lpid=$(cat \"$lock/pid\" 2>/dev/null || true); \
-           if [ -n \"$lpid\" ] && ! kill -0 \"$lpid\" 2>/dev/null; then rm -rf \"$lock\"; continue; fi; \
+           if [ -n \"$lpid\" ] && ! kill -0 \"$lpid\" 2>/dev/null; then mv \"$lock\" \"$lock.stale.$$\" 2>/dev/null && rm -rf \"$lock.stale.$$\"; continue; fi; \
            w=$((w+1)); if [ \"$w\" -ge 120 ]; then echo \"backmux: timed out waiting for {harness} install lock\" >&2; exit 1; fi; \
            sleep 0.5; \
          done; \

@@ -39,19 +39,17 @@ tokens, and gives them to the programs that use them.
    shown in the process list.
 2. `backmux secret ls` lists the names. It never shows a value.
 3. `backmux secret rm NAME` deletes a secret.
-4. `backmux secret get NAME` writes the raw secret value to standard output.
-5. `backmux run|call|detach|server --secret ENV=NAME` resolves `NAME` from the
-   user vault right before child `exec` and injects `ENV=VALUE` into the child
-   environment only. Process records store only `ENV=NAME`, never the value.
 4. `backmux secret get NAME` writes the value, and nothing else, to
    standard output. It is for tools that ask a helper program for a key
    when they need one, such as Claude Code's `apiKeyHelper`, so that the
    key is never in an environment. A program that runs this command itself
    receives the value; that is a deliberate act, not an accident.
-5. A launch names the secrets it needs by reference: for example, the
-   environment variable `CLAUDE_CODE_OAUTH_TOKEN` takes the value of the
-   secret `claude-token`. The process record, its layouts, and the Record
-   Manager hold the reference, never the value.
+5. `backmux run|call|detach|server|create --secret ENV=NAME` names the
+   secrets a launch needs by reference (for example,
+   `CLAUDE_CODE_OAUTH_TOKEN=claude-token`). Backmux resolves `NAME` from the
+   user vault right before child `exec` and injects `ENV=VALUE` into the child
+   environment only. The process record, its layouts, and the Record Manager
+   hold the reference, never the value.
 
 ## 4. The vault key
 
@@ -132,8 +130,9 @@ tokens, and gives them to the programs that use them.
    - ACP broker agent stdout and stderr,
    - MCP broker tool output, `tools/list`, and upstream error messages.
    If a vault file exists on disk but cannot be opened or decrypted, Backmux
-   emits a warning on stderr and refuses (fails closed) to print unmasked
-   `peek` or `logs` output for any process whose recipe references secrets.
+   emits a warning on stderr: a process launched with `--secret` fails closed
+   (refusing to print unmasked `peek` or `logs` output), while a process
+   launched without `--secret` warns on stderr and prints output unmasked.
 2. Masking limits: matching is exact-byte only. Secrets shorter than 8 bytes
    are not masked (to avoid garbling normal output). Base64-encoded,
    URL-encoded, or ANSI-escape-split copies of a secret are not covered.

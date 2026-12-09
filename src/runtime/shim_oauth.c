@@ -298,11 +298,7 @@ void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link) {
     drain_wake(st);
 
     for (;;) {
-        if (link && remote_link_queued(link) >= OAUTH_QUEUE_MAX) {
-            unsigned char b = 1;
-            (void)!write(st->wake[1], &b, 1);
-            return;
-        }
+        if (link && remote_link_queued(link) >= OAUTH_QUEUE_MAX) return;
         pthread_mutex_lock(&st->mu);
         struct oauth_frame_node *cur = st->head;
         if (cur) {

@@ -14,7 +14,7 @@ use crate::acp::protocol::{
     JsonRpcResponse, McpServerConfig, RequestPermissionParams, SessionCancelParams,
     SessionCloseParams, SessionNewParams, SessionNewResult, SessionPromptParams,
     SessionPromptResult, SessionResumeParams, SessionSteeringParams, SessionUpdateParams,
-    ACP_PROTOCOL_VERSION,
+    ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION,
 };
 use crate::vault::Vault;
 use crate::{read_bounded_line, MAX_LINE_BYTES};
@@ -99,6 +99,7 @@ pub struct AcpClient<R: BufRead, W: Write> {
     auth_status_supported: bool,
     auth_method_ids: Vec<String>,
     read_timeout: Option<Duration>,
+    read_fd: Option<i32>,
 }
 
 impl<R: BufRead, W: Write> AcpClient<R, W> {
@@ -113,6 +114,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             auth_status_supported: false,
             auth_method_ids: Vec::new(),
             read_timeout: None,
+            read_fd: None,
         }
     }
 
@@ -120,6 +122,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         CancelHandle { writer: Arc::clone(&self.writer) }
     }
     pub fn set_read_timeout(&mut self, timeout: Option<Duration>) { self.read_timeout = timeout; }
+    pub fn set_read_fd(&mut self, fd: i32) { self.read_fd = Some(fd); }
     pub fn steering_supported(&self) -> bool { self.steering_supported }
     pub fn auth_status_supported(&self) -> bool { self.auth_status_supported }
     pub fn with_backmux_bin(mut self, bin: impl Into<String>) -> Self {
@@ -144,8 +147,32 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             .map_err(|e| AcpError::Io(e.to_string()))
     }
 
-    fn read_value(&mut self) -> Result<Value, AcpError> {
+    fn wait_read_fd(&self, deadline: Option<Instant>, method: &str) -> Result<(), AcpError> {
+        #[cfg(unix)]
+        if let (Some(fd), Some(dl)) = (self.read_fd, deadline) {
+            loop {
+                let now = Instant::now();
+                if now >= dl {
+                    return Err(AcpError::Io(format!("ACP request '{method}' timed out")));
+                }
+                let rem_ms = (dl - now).as_millis().min(i32::MAX as u128) as i32;
+                let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+                let rc = unsafe { libc::poll(&mut pfd, 1, rem_ms) };
+                if rc > 0 { return Ok(()); }
+                if rc == 0 { return Err(AcpError::Io(format!("ACP request '{method}' timed out"))); }
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    return Err(AcpError::Io("poll failed on ACP stdout".to_string()));
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (deadline, method);
+        Ok(())
+    }
+
+    fn read_value(&mut self, deadline: Option<Instant>, method: &str) -> Result<Value, AcpError> {
         loop {
+            self.wait_read_fd(deadline, method)?;
             let Some(line) = read_bounded_line(&mut self.reader, MAX_LINE_BYTES)
                 .map_err(|e| AcpError::Io(e.to_string()))?
             else {
@@ -184,7 +211,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                     return Err(AcpError::Io(format!("ACP request '{method}' timed out")));
                 }
             }
-            let val = self.read_value()?;
+            let val = self.read_value(deadline, method)?;
 
             // Server-to-client request (has both `method` and `id`).
             if val.get("method").is_some() && val.get("id").is_some() {
@@ -309,7 +336,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         )?;
         let res: InitializeResult =
             serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))?;
-        if res.protocol_version < 1 {
+        if res.protocol_version < 1 || res.protocol_version > ACP_MAX_PROTOCOL_VERSION {
             return Err(AcpError::Protocol(format!(
                 "agent returned unsupported protocolVersion {}",
                 res.protocol_version
@@ -326,19 +353,17 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
     }
 
     /// Sends ACP `authenticate`. Validates `method_id` against the agent's
-    /// advertised `authMethods` (when any are advertised). Only reports
-    /// `authenticatedFromVault: true` when no auth methods are required or
-    /// after the agent's `authenticate` RPC succeeds.
+    /// advertised `authMethods` (when any are advertised), and only reports
+    /// `authenticatedFromVault: true` after a vault-backed `authenticate` RPC
+    /// actually runs and succeeds.
     pub fn authenticate(
         &mut self,
         method_id: &str,
         vault: Option<&Vault>,
         secret_name: Option<&str>,
     ) -> Result<Value, AcpError> {
-        let has_vault_secret = matches!((vault, secret_name), (Some(v), Some(n)) if v.get(n).is_some());
-        if self.auth_method_ids.is_empty() && has_vault_secret {
-            return Ok(json!({ "authenticatedFromVault": true }));
-        }
+        let has_vault_secret =
+            matches!((vault, secret_name), (Some(v), Some(n)) if v.get(n).is_some());
         if !self.auth_method_ids.is_empty() && !self.auth_method_ids.iter().any(|m| m == method_id)
         {
             return Err(AcpError::Protocol(format!(
@@ -362,6 +387,16 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         }
     }
 
+    fn call_simple<T: serde::Serialize>(
+        &mut self,
+        method: &str,
+        params: &T,
+        session_id: Option<&str>,
+    ) -> Result<Value, AcpError> {
+        let v = serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?;
+        self.call_with_handlers(method, Some(v), session_id, |_| {}, |_| None)
+    }
+
     /// Creates a new ACP session and automatically injects
     /// `backmux mcp --session <backmux_session_id>` into `mcpServers`.
     pub fn session_new(
@@ -374,17 +409,8 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
             extra_mcp_servers.push(bm_cfg);
         }
-        let params = SessionNewParams {
-            cwd: cwd.to_string(),
-            mcp_servers: extra_mcp_servers,
-        };
-        let raw = self.call_with_handlers(
-            "session/new",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-            None,
-            |_| {},
-            |_| None,
-        )?;
+        let params = SessionNewParams { cwd: cwd.to_string(), mcp_servers: extra_mcp_servers };
+        let raw = self.call_simple("session/new", &params, None)?;
         serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))
     }
 
@@ -419,13 +445,8 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             session_id: session_id.to_string(),
             prompt: vec![json!({ "type": "text", "text": text })],
         };
-        let raw = self.call_with_handlers(
-            "session/prompt",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-            Some(session_id),
-            on_update,
-            on_permission,
-        )?;
+        let v = serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?;
+        let raw = self.call_with_handlers("session/prompt", Some(v), Some(session_id), on_update, on_permission)?;
         serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))
     }
 
@@ -451,27 +472,13 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             cwd: cwd.to_string(),
             mcp_servers: extra_mcp_servers,
         };
-        self.call_with_handlers(
-            "session/resume",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-            Some(session_id),
-            |_| {},
-            |_| None,
-        )
+        self.call_simple("session/resume", &params, Some(session_id))
     }
 
     /// Cleanly closes an active ACP session (`session/close`).
     pub fn session_close(&mut self, session_id: &str) -> Result<Value, AcpError> {
-        let params = SessionCloseParams {
-            session_id: session_id.to_string(),
-        };
-        self.call_with_handlers(
-            "session/close",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-            Some(session_id),
-            |_| {},
-            |_| None,
-        )
+        let params = SessionCloseParams { session_id: session_id.to_string() };
+        self.call_simple("session/close", &params, Some(session_id))
     }
 
     /// Sends a mid-turn steering prompt (`_session/steering`) when advertised
@@ -486,13 +493,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             session_id: session_id.to_string(),
             prompt: vec![json!({ "type": "text", "text": text })],
         };
-        self.call_with_handlers(
-            "_session/steering",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-            Some(session_id),
-            |_| {},
-            |_| None,
-        )
+        self.call_simple("_session/steering", &params, Some(session_id))
     }
 }
 

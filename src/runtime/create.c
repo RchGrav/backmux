@@ -33,7 +33,8 @@ int backmux_create_process(const struct backmux_invocation *inv, const struct ba
                                     .mode_detach = true, .mode_wait = true, .has_working = true,
                                     .split_output = opts->split_output,
                                     .explicit_working = opts->working != NULL,
-                                    .envc = opts->envc, .env = opts->env};
+                                    .envc = opts->envc, .env = opts->env,
+                                    .secretc = opts->secretc, .secrets = opts->secrets};
     snprintf(r.recipe.working, sizeof(r.recipe.working), "%s", cwd);
     r.recipe.has_executable = backmux_find_binary_path(opts->argv[0], r.recipe.executable, sizeof(r.recipe.executable)) == 0;
     if (opts->restart_policy) {
