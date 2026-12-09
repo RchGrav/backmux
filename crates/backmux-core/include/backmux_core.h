@@ -169,6 +169,19 @@ bm_oauth_relay_t *bm_oauth_relay_start(const char *url,
                                        char *err,
                                        size_t err_cap);
 
+/* Returns 1 if `url` is a syntactically safe https:// URL on a known harness
+ * OAuth sign-in host (even without an explicit redirect_uri= query param). */
+int bm_oauth_is_known_signin_url(const char *url);
+
+/* Binds loopback port `port` (>= 1024) directly and starts forwarding loopback
+ * connections through `callbacks`. Used when the remote shim reports a
+ * listening loopback port via SHIM_OAUTH_PORT. */
+bm_oauth_relay_t *bm_oauth_relay_start_port(uint16_t port,
+                                            const bm_oauth_callbacks_t *callbacks,
+                                            uint32_t timeout_secs,
+                                            char *err,
+                                            size_t err_cap);
+
 /* Returns the bound local loopback port, or 0 if `relay` is NULL. */
 uint16_t bm_oauth_relay_port(const bm_oauth_relay_t *relay);
 

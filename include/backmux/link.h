@@ -105,6 +105,7 @@ enum shim_frame {
     SHIM_TCP_OPEN = 'O',  /* here -> there (ch > 0): u16 big-endian port on 127.0.0.1 */
     SHIM_TCP_DATA = 'D',  /* either way (ch > 0): raw TCP stream bytes */
     SHIM_TCP_CLOSE = 'C', /* either way (ch > 0): empty payload (EOF or connect error) */
+    SHIM_OAUTH_PORT = 'B', /* there -> here (ch 0): u16 big-endian loopback listen port >= 1024 */
 };
 enum shim_state_flags {
     SHIM_STATE_STARTED = 1, /* the process was started for this hello */

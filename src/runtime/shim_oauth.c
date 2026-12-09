@@ -197,13 +197,13 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
     /* Validate candidate BEFORE touching any active relay. */
     uint16_t port = 0;
     char err[256] = {0};
+    const char *no_browser = getenv("BACKMUX_OAUTH_NO_BROWSER");
+    bool launch = !(no_browser && *no_browser && strcmp(no_browser, "0") != 0);
     if (bm_oauth_validate_url(cand, &port, err, sizeof(err)) != BM_OK) return;
     /* Open at most one browser/relay URL per login run. */
     if (st->opened_once) return;
 
     shim_oauth_stop(o, link);
-    const char *no_browser = getenv("BACKMUX_OAUTH_NO_BROWSER");
-    bool launch = !(no_browser && *no_browser && strcmp(no_browser, "0") != 0);
     bm_oauth_callbacks_t cbs = {
         .ctx = st,
         .on_open = cb_on_open,
@@ -216,6 +216,25 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
         memcpy(st->active_url, cand, len + 1);
         if (launch) (void)backmux_open_url(cand);
     }
+}
+
+void shim_oauth_on_port(struct shim_oauth *o, struct remote_link *link, uint16_t port) {
+    if (!o || !o->st || port < 1024) return;
+    struct shim_oauth_state *st = o->st;
+    if (st->relay && bm_oauth_relay_port(st->relay) == port) return;
+    if (st->relay) {
+        bm_oauth_relay_stop(st->relay);
+        st->relay = NULL;
+        clear_queue(st, link);
+    }
+    char err[256] = {0};
+    bm_oauth_callbacks_t cbs = {
+        .ctx = st,
+        .on_open = cb_on_open,
+        .on_data = cb_on_data,
+        .on_close = cb_on_close,
+    };
+    st->relay = bm_oauth_relay_start_port(port, &cbs, 0, err, sizeof(err));
 }
 
 static void scan_check_token(struct shim_oauth *o, struct remote_link *link) {
