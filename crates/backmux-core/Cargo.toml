@@ -13,9 +13,11 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 aho-corasick = "1"
 chacha20poly1305 = "0.10"
+crossterm = "0.28"
 hkdf = "0.12"
 libc = "0.2"
 rand = "0.8"
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -6,10 +6,12 @@ pub mod ffi_acp;
 pub mod ffi_mask;
 pub mod ffi_mcp;
 pub mod ffi_oauth;
+pub mod ffi_ui;
 pub mod ffi_util;
 pub mod ffi_vault;
 pub mod mcp;
 pub mod oauth;
+pub mod ui;
 pub mod vault;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).
