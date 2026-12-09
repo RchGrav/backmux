@@ -213,15 +213,16 @@ static int flush_program_input(struct broker *b) {
     return 0;
 }
 
-/* Bound queued input while keeping console control responsive. */
-static int program_write(struct broker *b, const void *buf, size_t n) {
+/* Bound queued input while keeping console control responsive. KEYS: typed
+ * by someone, not the terminal's own replies (shell_exec.c counts keys). */
+static int program_input(struct broker *b, const void *buf, size_t n, bool keys) {
     if (b->ep.in_fd < 0 || n == 0) return 0;
     if (b->chat) return backmux_write_all(b->ep.in_fd, buf, n);
     if (n > 4u * BACKMUX_CONSOLE_MAX_REQUEST - b->inq_len) {
         errno = ENOBUFS;
         return -1;
     }
-    backmux_shell_exec_key(b->shell_exec, buf, n);
+    if (keys) backmux_shell_exec_key(b->shell_exec, b->ep.in_fd, b->target, buf, n);
     if (b->inq_len + n > b->inq_cap) {
         size_t cap = b->inq_cap ? b->inq_cap : 16384;
         while (cap < b->inq_len + n) cap *= 2;
@@ -234,6 +235,10 @@ static int program_write(struct broker *b, const void *buf, size_t n) {
     b->inq_len += n;
     return flush_program_input(b);
 }
+
+static int program_write(struct broker *b, const void *buf, size_t n) { return program_input(b, buf, n, true); }
+
+static int type_into_shell(void *b, const char *line, size_t n) { return program_input(b, line, n, false); }
 
 /* End of input for a program on a PTY: the terminal's own end-of-input
  * character, so a program reading stdin finishes as it would on /dev/null.
@@ -301,7 +306,7 @@ static void flush_screen_output(struct broker *b) {
         if (!b->ep.pty)
             for (size_t i = 0; i < n; i++)
                 if (buf[i] == '\r') buf[i] = '\n';
-        (void)program_write(b, buf, n);
+        (void)program_write(b, buf, n); /* keys, and the terminal's reports (shell_exec.c tells them apart) */
     }
 }
 
@@ -947,7 +952,6 @@ static int resolve_sender(const struct broker *b, const char *claim, char *label
     return 1;
 }
 
-
 static void handle_msg(struct broker *b, struct control_client *c, const char *args, char *body) {
     if (b->target_done) {
         control_replyf(c, "error the process has ended\n");
@@ -1192,13 +1196,14 @@ static void dispatch_control(struct broker *b, struct control_client *c) {
     else if (!strcmp(req, "nested")) handle_nested(b, c, args);
     else if (!strcmp(req, "exec")) {
         const char *error = b->inq_len ? "shell input is pending" :
-            backmux_shell_exec_submit(b->shell_exec, b->target, b->ep.in_fd, !strcmp(args, "detach"), rest, c, c->gen);
+            backmux_shell_exec_submit(b->shell_exec, b->target, b->ep.in_fd, type_into_shell, b, !strcmp(args, "detach"), rest, c, c->gen);
         if (error) control_replyf(c, "error %s\n", error);
         else c->phase = CTL_EXEC;
     } else if (!strcmp(req, "run")) { /* the helper backmux exec typed into the shell */
         char *reply = backmux_shell_exec_control(b->shell_exec, args, rest);
         if (reply) control_reply(c, reply, NULL, 0);
         free(reply);
+        pump_shell_exec(b); /* a status ends the execution: reply to exec now */
     }
     else if (!strcmp(req, "wait")) {
         handle_wait(c, args);

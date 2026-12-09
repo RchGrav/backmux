@@ -56,7 +56,17 @@ static char *ask(const struct run *r, const char *extra, const char *body, size_
     }
     unsigned char *reply = NULL;
     size_t reply_len = 0;
-    int rc = backmux_console_request(r->sock, req, len, &reply, &reply_len);
+    int rc;
+    /* a broker with every control slot taken answers busy, having done
+     * nothing: ask again, for up to about 10 s */
+    for (int tries = 0;; tries++) {
+        rc = backmux_console_request(r->sock, req, len, &reply, &reply_len);
+        if (rc != 0 || !reply || strcmp((char *)reply, "error busy\n") != 0 || tries == 200) break;
+        free(reply);
+        reply = NULL;
+        struct timespec pause = {0, 50 * 1000 * 1000};
+        nanosleep(&pause, NULL);
+    }
     free(req);
     if (rc != 0 || !reply) {
         free(reply);
@@ -111,16 +121,22 @@ static int status_of(int wstatus) {
     return 1;
 }
 
-static void put(char **buf, size_t *len, size_t *cap, const char *data, size_t n) {
+static bool put(char **buf, size_t *len, size_t *cap, const char *data, size_t n) {
     if (*len + n > *cap) {
         size_t c = *cap ? *cap * 2 : 65536;
         while (c < *len + n) c *= 2;
         char *next = realloc(*buf, c);
-        if (!next) return;
+        if (!next) return false;
         *buf = next, *cap = c;
     }
     memcpy(*buf + *len, data, n);
     *len += n;
+    return true;
+}
+
+static void close_pipe(int p[2]) {
+    for (int i = 0; i < 2; i++)
+        if (p[i] >= 0) close(p[i]), p[i] = -1;
 }
 
 /* Runs argv with input on its stdin; captures stdout and stderr unless
@@ -128,20 +144,34 @@ static void put(char **buf, size_t *len, size_t *cap, const char *data, size_t n
 static int run_program(char **argv, const unsigned char *input, size_t input_len, bool want_input, bool detached,
                        struct run *r) {
     int in[2] = {-1, -1}, out[2] = {-1, -1}, err[2] = {-1, -1};
-    if ((want_input && pipe(in) != 0) || (!detached && (pipe(out) != 0 || pipe(err) != 0))) return -1;
+    /* close-on-exec: the program gets only the ends dup2 puts on 0, 1, 2 */
+    if ((want_input && pipe2(in, O_CLOEXEC) != 0) ||
+        (!detached && (pipe2(out, O_CLOEXEC) != 0 || pipe2(err, O_CLOEXEC) != 0))) {
+        close_pipe(in), close_pipe(out), close_pipe(err);
+        return -1;
+    }
     pid_t pid = fork();
-    if (pid < 0) return -1;
+    if (pid < 0) {
+        close_pipe(in), close_pipe(out), close_pipe(err);
+        return -1;
+    }
     if (pid == 0) {
         signal(SIGINT, SIG_DFL), signal(SIGQUIT, SIG_DFL), signal(SIGPIPE, SIG_DFL);
-        int null = open("/dev/null", O_RDONLY);
-        dup2(want_input ? in[0] : null, STDIN_FILENO);
-        if (!detached) dup2(out[1], STDOUT_FILENO), dup2(err[1], STDERR_FILENO);
-        for (int fd = 3; fd < 256; fd++) close(fd);
+        int input_fd = want_input ? in[0] : open("/dev/null", O_RDONLY);
+        if (input_fd < 0 || dup2(input_fd, STDIN_FILENO) < 0 ||
+            (!detached && (dup2(out[1], STDOUT_FILENO) < 0 || dup2(err[1], STDERR_FILENO) < 0))) {
+            fprintf(stderr, "backmux exec: cannot set up the program's input and output: %s\n", strerror(errno));
+            _exit(127);
+        }
         execvp(argv[0], argv);
         fprintf(stderr, "backmux exec: %s: %s\n", argv[0], strerror(errno));
         _exit(127);
     }
     close(in[0]), close(out[1]), close(err[1]);
+    /* written as the pipe takes it: a blocking write of a large input would
+     * wait on a program that waits for its output to be read */
+    if (in[1] >= 0 && (input_len == 0 || fcntl(in[1], F_SETFL, fcntl(in[1], F_GETFL) | O_NONBLOCK) != 0))
+        close(in[1]), in[1] = -1;
     char *bufs[2] = {NULL, NULL};
     size_t lens[2] = {0, 0}, caps[2] = {0, 0}, written = 0;
     struct pollfd p[3];
@@ -165,7 +195,12 @@ static int run_program(char **argv, const unsigned char *input, size_t input_len
             char buf[65536];
             ssize_t got = read(fds[i], buf, sizeof(buf));
             if (got > 0) {
-                put(&bufs[i], &lens[i], &caps[i], buf, (size_t)got);
+                if (!put(&bufs[i], &lens[i], &caps[i], buf, (size_t)got)) { /* no memory: send what is held first */
+                    (void)send_output(r, i ? 'e' : 'o', bufs[i], lens[i]);
+                    lens[i] = 0;
+                    if (!put(&bufs[i], &lens[i], &caps[i], buf, (size_t)got))
+                        (void)send_output(r, i ? 'e' : 'o', buf, (size_t)got);
+                }
                 if (lens[i] >= RUN_CHUNK) { /* keep memory bounded: send what is here */
                     (void)send_output(r, i ? 'e' : 'o', bufs[i], lens[i]);
                     lens[i] = 0;
@@ -189,7 +224,9 @@ int backmux_shell_run(const char *arg) {
     struct run r = {0};
     const char *dot = arg ? strchr(arg, '.') : NULL;
     char id[ID_STR_LEN];
-    if (!dot || (size_t)(dot - arg) >= sizeof(id) || strlen(dot + 1) >= sizeof(r.token) || !dot[1]) {
+    size_t idlen = dot ? (size_t)(dot - arg) : 0, toklen = dot ? strlen(dot + 1) : 0;
+    if (!dot || idlen == 0 || idlen >= sizeof(id) || strspn(arg, "0123456789abcdef") != idlen || toklen == 0 ||
+        toklen >= sizeof(r.token) || strspn(dot + 1, "0123456789abcdef") != toklen) {
         fprintf(stderr, "backmux _run: backmux exec types this command; it is not run by hand\n");
         return 2;
     }
@@ -214,7 +251,10 @@ int backmux_shell_run(const char *arg) {
         backmux_json_get_str(json, "cwd", cwd, sizeof(cwd)) != 0) {
         fprintf(stderr, "backmux _run: invalid request\n");
     } else if (cwd[0] && chdir(cwd) != 0) {
-        fprintf(stderr, "backmux exec: %s: %s\n", cwd, strerror(errno));
+        char why[BACKMUX_PATH_MAX + 128];
+        int n = snprintf(why, sizeof(why), "backmux exec: %s: %s\n", cwd, strerror(errno));
+        if (detached) fputs(why, stderr); /* on the terminal, as its output would be */
+        else (void)send_output(&r, 'e', why, n < (int)sizeof(why) ? (size_t)n : sizeof(why) - 1);
         status = 1;
     } else {
         for (int i = 0; i < envc; i++) {

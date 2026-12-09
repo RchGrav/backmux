@@ -74,10 +74,17 @@ void backmux_shell_exec_free(struct backmux_shell_exec *shell) {
 }
 
 /* Keys sent to the shell: the line it reads is empty again after Enter,
- * Ctrl-C or Ctrl-U, and holds text after anything else. */
-void backmux_shell_exec_key(struct backmux_shell_exec *shell, const void *buf, size_t n) {
-    if (!shell || n == 0) return;
-    unsigned char last = ((const unsigned char *)buf)[n - 1];
+ * Ctrl-C or Ctrl-U, and holds text after anything else. A continuation
+ * prompt (Enter inside an open quote) is not seen: a command typed there
+ * joins the open line, and the execution ends at its fetch deadline. */
+void backmux_shell_exec_key(struct backmux_shell_exec *shell, int master, pid_t pid, const void *buf, size_t n) {
+    if (!shell || n == 0 || shell->active || pid <= 1 || tcgetpgrp(master) != pid) return;
+    const unsigned char *b = buf;
+    unsigned char last = b[n - 1];
+    /* the terminal's answer to a prompt's query - a cursor position, device
+     * attributes or status, an OSC or DCS string - leaves the line as it was */
+    if (n > 2 && b[0] == 0x1b && (b[1] == ']' || b[1] == 'P' || (b[1] == '[' && (last == 'R' || last == 'c' || last == 'n'))))
+        return;
     shell->dirty = !(last == '\r' || last == '\n' || last == 0x03 || last == 0x15);
 }
 
@@ -93,6 +100,7 @@ static void finish(struct backmux_shell_exec *shell, const char *error, int stat
 }
 
 int64_t backmux_shell_exec_timeout(const struct backmux_shell_exec *shell, int64_t timeout) {
+    if (shell && shell->report) return 0; /* a result to send */
     if (!shell || !shell->active) return timeout;
     uint64_t now = steady_ms(), due = shell->fetched ? shell->next_check : shell->deadline;
     int64_t in = due > now ? (int64_t)(due - now) : 0;
@@ -152,17 +160,22 @@ static bool new_token(char *out, size_t n) {
 }
 
 /* The command typed into the shell. The path is quoted only when it needs
- * to be; single quotes mean the same in every shell Backmux hosts. */
+ * to be. Inside single quotes a path holds no quote, backslash (fish reads
+ * escapes there), ! (csh history) or control character: those single
+ * quotes then mean the same in every shell Backmux hosts. */
 static char *typed_command(const struct backmux_shell_exec *shell) {
     char self[BACKMUX_PATH_MAX], *line = NULL;
-    if (backmux_resolve_self_executable_path(NULL, self, sizeof(self)) != 0 || strchr(self, '\'')) return NULL;
+    if (backmux_resolve_self_executable_path(NULL, self, sizeof(self)) != 0) return NULL;
+    for (const unsigned char *c = (const unsigned char *)self; *c; c++)
+        if (*c < 0x20 || *c == 0x7f || *c == '\'' || *c == '\\' || *c == '!') return NULL;
     bool plain = strspn(self, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+") == strlen(self);
     if (asprintf(&line, plain ? " %s _run %s.%s\r" : " '%s' _run %s.%s\r", self, shell->id, shell->token) < 0)
         return NULL;
     return line;
 }
 
-const char *backmux_shell_exec_submit(struct backmux_shell_exec *shell, pid_t pid, int master, bool detached,
+const char *backmux_shell_exec_submit(struct backmux_shell_exec *shell, pid_t pid, int master,
+                                      backmux_shell_type_fn type, void *type_ctx, bool detached,
                                       const char *request, void *client, uint64_t generation) {
     if (!shell || pid <= 1) return "no supported hosting shell";
     if (shell->active || shell->report) return "a shell execution is already pending";
@@ -181,7 +194,7 @@ const char *backmux_shell_exec_submit(struct backmux_shell_exec *shell, pid_t pi
     char *line = typed_command(shell);
     free(shell->request);
     shell->request = strdup(request);
-    if (!line || !shell->request || backmux_write_all(master, line, strlen(line)) != 0) {
+    if (!line || !shell->request || type(type_ctx, line, strlen(line)) != 0) {
         free(line);
         free(shell->request);
         shell->request = NULL;
