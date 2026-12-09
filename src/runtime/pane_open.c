@@ -33,12 +33,12 @@
 #include "backmux/remote.h"
 #include "remote_internal.h"
 
-/* backmux WORDS (words[0] is replaced by this program's path); what it
+/* backmux WORDS (executed with this program's path as argv[0]); what it
  * prints on stdout, its first line, in out. Its stderr is this command's,
  * so its errors are seen. Stdout goes to a temporary file, not a pipe: a
  * detached launch leaves a broker running that holds it open. The exit
  * status, or 1 when it did not run. */
-static int run_self(char **words, char *out, size_t on) {
+static int run_self(char *const *words, char *out, size_t on) {
     char self[BACKMUX_PATH_MAX];
     out[0] = '\0';
     FILE *tmp = tmpfile();
@@ -51,8 +51,14 @@ static int run_self(char **words, char *out, size_t on) {
         int null = open("/dev/null", O_RDONLY | O_CLOEXEC);
         if (null >= 0) dup2(null, STDIN_FILENO);
         dup2(fileno(tmp), STDOUT_FILENO);
-        words[0] = self;
-        execv(self, words);
+        size_t n = 0;
+        while (words[n]) n++;
+        char **argv = malloc((n + 1) * sizeof(*argv));
+        if (!argv) _exit(127);
+        argv[0] = self;
+        for (size_t i = 1; i <= n; i++) argv[i] = words[i];
+        execv(self, argv);
+        free(argv);
         _exit(127);
     }
     int st = 0;

@@ -144,6 +144,7 @@ void backmux_console_term_release(void);
 void backmux_console_leave_inline(void);
 bool backmux_console_is_resident(void);
 void backmux_console_set_attached_name(const char *name);
+const char *backmux_console_enclosing_sock(void);
 
 /* The compositor (mux.c): panes of TTY processes and one floating window over
  * them, drawn into the person's terminal. Starts on first_sock's process, as if

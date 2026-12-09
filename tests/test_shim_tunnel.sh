@@ -266,6 +266,7 @@ if [ -x "$BM" ]; then
   trap 'rm -rf "$TMP" "$OAUTH_TMP"' EXIT
   python3 - "$BM" "$OAUTH_TMP" <<'PY2'
 import os
+import pty
 import socket
 import subprocess
 import sys
@@ -339,14 +340,17 @@ def port_is_listening(p):
         s.close()
 
 auth_proc = None
+pty_master, pty_slave = pty.openpty()
 try:
     auth_proc = subprocess.Popen(
         [bm, "remote", "agent-auth", "here", "claude", "--", "sh", "-c", remote_cmd],
         env=env,
-        stdin=subprocess.PIPE,
+        stdin=pty_slave,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    os.close(pty_slave)
+    pty_slave = -1
 
     # 1. Wait until invalid URLs have been printed and confirm port is NOT bound.
     for _ in range(100):
@@ -374,6 +378,9 @@ try:
     time.sleep(0.4)
     assert port_is_listening(port), "unrelated URL tore down active OAuth relay!"
 finally:
+    if pty_slave >= 0:
+        os.close(pty_slave)
+    os.close(pty_master)
     with open(done_file, "w") as f:
         f.write("done\n")
     if auth_proc is not None:

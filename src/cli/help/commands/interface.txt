@@ -1,0 +1,48 @@
+[agent]
+interface is a person's interactive terminal interface; an agent needs none of
+it. Its tasks: backmux help.
+
+The whole page: backmux help --full interface
+[person]
+usage: backmux interface
+
+Open the Backmux interface
+
+Open the Backmux interactive interface on the primary terminal screen. The
+terminal's scrollback keeps the transcript; Backmux does not switch to the
+alternate screen.
+
+The screen shows a welcome header with the Backmux version, the current working
+directory, and usage tips. Below the transcript sits a multi-line input area
+between two full-width horizontal rules and a status line beneath the lower
+rule.
+
+Keys:
+  Enter                   Send the input (or run/complete menu item)
+  Ctrl-J / Shift-Enter    New line in the input
+  Up / Down               Previous/next input or menu item
+  / (at start)            Open command menu, filtered as you type
+  @                       Complete a file name from the working folder
+  Tab                     Accept a completion
+  Esc                     Close an open menu or completion popup
+  Esc Esc                 Clear non-empty input
+  Ctrl-D (empty input)    Exit the interface
+
+Commands:
+  /help [topic]           Show interface keys or a Backmux help topic
+  /<command> [args]       Run any Backmux CLI command (type / for the menu)
+  /exit, /quit            Restore the terminal and exit
+  !<command>              Run a command with $SHELL in the working directory
+
+A command that needs the terminal, such as /attach, /shell, /call, /manager,
+/connect, or /tail, runs on the terminal itself. The interface clears its input
+area, waits for the command to end, and draws the input area again below the
+command's output. Ctrl-C goes to the command. Detaching with Ctrl-Space ] ends
+/attach. Other commands print their output in the transcript. A nonzero exit
+status appears as a notice.
+
+!<command> runs with $SHELL -c, or /bin/sh -c when SHELL is unset. Its
+standard input is /dev/null, and its output appears in the transcript.
+
+Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
+text prints a notice instead of sending input to an agent.

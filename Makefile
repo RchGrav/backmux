@@ -16,6 +16,10 @@ TEST_LDFLAGS ?=
 VERSION_BASE ?= $(shell bash .github/scripts/resolve_version.sh --base 2>/dev/null || printf dev)
 VERSION ?= $(shell if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git describe --tags --exact-match --dirty 2>/dev/null || printf '%s-%s%s\n' "$(VERSION_BASE)" "$$(git rev-parse --short HEAD)" "$$(git diff --quiet 2>/dev/null || echo -dirty)"; else printf '%s\n' "$(VERSION_BASE)"; fi)
 VERSION_CPPFLAG := -DBACKMUX_BUILD_VERSION=\"$(VERSION)\"
+# The objects that print the version are rebuilt when it changes (a new
+# commit or a dirty tree); the stamp is rewritten only when it differs.
+VERSION_STAMP := obj/version.stamp
+$(shell mkdir -p obj; [ "$$(cat $(VERSION_STAMP) 2>/dev/null)" = '$(VERSION)' ] || printf '%s\n' '$(VERSION)' > $(VERSION_STAMP))
 
 TH_TARGET_DIR := target
 ifeq ($(RELEASE_SIZE),1)
@@ -225,7 +229,9 @@ $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
+	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
 	@$(MAKE) shim-oauth-test
 	@$(MAKE) screen-test
 	@$(MAKE) marks-test
@@ -293,3 +299,5 @@ clean:
 	rm -rf obj obj-test gen
 
 .PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test viewer-test shim-oauth-test print-version
+
+obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)
