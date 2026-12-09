@@ -103,6 +103,10 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
             text_field(&mut lines, "Address");
             lines.push(note("  backmux connect runs on this terminal after you save."));
         }
+        Step::Start => {
+            lines.push(plain("What should bare backmux open on a terminal?"));
+            lines.push(note("  backmux shell and backmux interface open either one at any time."));
+        }
         Step::Summary => {
             let a = w.answers();
             lines.push(row("Agent features", if a.agents { "on" } else { "off (no agents)" }));
@@ -112,6 +116,14 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
                 match &a.connect {
                     Some(addr) => format!("sign in to {addr} after saving"),
                     None => "later".to_string(),
+                },
+            ));
+            lines.push(row(
+                "Start with",
+                if a.start.value() == "shell" {
+                    "the shell (panes)"
+                } else {
+                    "the interface"
                 },
             ));
             lines.push(note("  Saves with backmux config set to ~/.config/backmux/config."));
@@ -184,7 +196,7 @@ mod tests {
         let w = Wizard::new(hs, "alice".into());
         let (lines, cursor) = wizard_lines(&w);
         let t = text(&lines);
-        assert!(t.contains("Set up Backmux · 1/4"));
+        assert!(t.contains("Set up Backmux · 1/5"));
         assert!(t.contains("Installed        claude"));
         assert!(t.contains("Not found        codex"));
         assert!(t.contains("▸ Continue"));
@@ -219,14 +231,34 @@ mod tests {
     #[test]
     fn summary_lists_answers() {
         let mut w = Wizard::new(Vec::new(), "al".into());
-        for k in [WizardKey::Enter, WizardKey::Down, WizardKey::Enter, WizardKey::Enter,
-                  WizardKey::Enter] {
+        for k in [
+            WizardKey::Enter,
+            WizardKey::Down,
+            WizardKey::Enter,
+            WizardKey::Enter,
+            WizardKey::Enter,
+            WizardKey::Down,
+            WizardKey::Enter,
+        ] {
             w.handle_key(k);
         }
         let t = text(&wizard_lines(&w).0);
         assert!(t.contains("Summary"));
         assert!(t.contains("off (no agents)"));
         assert!(t.contains("Chat name        al"));
+        assert!(t.contains("Start with       the interface"));
         assert!(t.contains("Enter save · Esc back"));
+    }
+
+    #[test]
+    fn start_step_shows_choices_and_progress() {
+        let mut w = Wizard::new(Vec::new(), "al".into());
+        for _ in 0..4 {
+            w.handle_key(WizardKey::Enter);
+        }
+        let t = text(&wizard_lines(&w).0);
+        assert!(t.contains("Set up Backmux · 5/5"));
+        assert!(t.contains("▸ The shell (panes)"));
+        assert!(t.contains("  The interface"));
     }
 }

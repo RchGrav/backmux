@@ -3,7 +3,7 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          wizard done|skipped
+          start shell|interface, wizard done|skipped
 
 Change your defaults
 
@@ -46,6 +46,12 @@ Read or change user defaults in ~/.config/backmux/config.
     off). Off: the interface menu leaves out /agent, /mcp, and /acp, the
     status line says no agents, and plain text in the input gets a
     notice. The rest of Backmux is unchanged in this build.
+
+  start shell|interface
+    What bare backmux opens on a terminal (shell unless set to interface).
+    shell starts your login shell in the first pane; interface starts
+    backmux interface there. Inside a Backmux pane or without a terminal,
+    bare backmux prints help either way.
 
   wizard done|skipped
     Whether the first-run wizard was saved or declined. While it is

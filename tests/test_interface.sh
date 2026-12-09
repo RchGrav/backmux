@@ -208,31 +208,34 @@ if "$BM" peek ui-wz | grep -q 'First run'; then
   fail "the offer returned after a skip: $("$BM" peek ui-wz)"
 fi
 "$BM" send ui-wz '/wizard' --enter || fail "send /wizard failed"
-"$BM" wait ui-wz --match 'Set up Backmux · 1/4' --timeout 5000 >/dev/null || fail "/wizard did not open: $("$BM" peek ui-wz)"
+"$BM" wait ui-wz --match 'Set up Backmux · 1/5' --timeout 5000 >/dev/null || fail "/wizard did not open: $("$BM" peek ui-wz)"
 screen="$("$BM" peek ui-wz)"
 grep -q 'Installed        claude' <<<"$screen" || fail "fake claude not listed as installed: $screen"
 grep -q 'Not found        ' <<<"$screen" || fail "missing harnesses not listed: $screen"
 "$BM" send ui-wz -k Enter || fail "send Enter on step 1 failed"
-"$BM" wait ui-wz --match '2/4' --timeout 3000 >/dev/null || fail "step 2 missing"
+"$BM" wait ui-wz --match '2/5' --timeout 3000 >/dev/null || fail "step 2 missing"
 "$BM" send ui-wz -k Down -k Enter || fail "choose no agents failed"
 "$BM" wait ui-wz --match 'Chat name        wzuser' --timeout 3000 >/dev/null || fail "chat name did not default to \$USER: $("$BM" peek ui-wz)"
 "$BM" send ui-wz -k BSpace -k BSpace -k BSpace -k BSpace -k BSpace -k BSpace --text 'wiz-name' -k Enter \
   || fail "type chat name failed"
-"$BM" wait ui-wz --match '4/4' --timeout 3000 >/dev/null || fail "step 4 missing: $("$BM" peek ui-wz)"
+"$BM" wait ui-wz --match '4/5' --timeout 3000 >/dev/null || fail "step 4 missing: $("$BM" peek ui-wz)"
 "$BM" send ui-wz -k Enter || fail "choose Later failed"
+"$BM" wait ui-wz --match '5/5' --timeout 3000 >/dev/null || fail "step 5 missing"
+"$BM" send ui-wz -k Enter || fail "choose the shell failed"
 "$BM" wait ui-wz --match 'Summary' --timeout 3000 >/dev/null || fail "summary missing"
 screen="$("$BM" peek ui-wz)"
 grep -q 'Agent features   off (no agents)' <<<"$screen" || fail "summary missing agent features: $screen"
 grep -q 'Chat name        wiz-name' <<<"$screen" || fail "summary missing chat name: $screen"
+grep -q 'Start with       the shell (panes)' <<<"$screen" || fail "summary missing start with: $screen"
 "$BM" send ui-wz -k Escape || fail "send Esc on the summary failed"
-"$BM" wait ui-wz --match '4/4' --timeout 3000 >/dev/null || fail "Esc on the summary did not go back"
-"$BM" send ui-wz -k Enter || fail "send Enter on step 4 failed"
+"$BM" wait ui-wz --match '5/5' --timeout 3000 >/dev/null || fail "Esc on the summary did not go back"
+"$BM" send ui-wz -k Enter || fail "send Enter on step 5 failed"
 "$BM" wait ui-wz --match 'Summary' --timeout 3000 >/dev/null || fail "summary missing after back"
 "$BM" send ui-wz -k Enter || fail "send Enter to save failed"
 "$BM" wait ui-wz --match 'Setup saved' --timeout 5000 >/dev/null || fail "save failed: $("$BM" peek ui-wz)"
 [ "$("$BM" config get agent-features)" = off ] || fail "agent-features not off"
 [ "$("$BM" config get chat-name)" = wiz-name ] || fail "chat-name not saved"
-if "$BM" config get start >/dev/null 2>&1; then fail "start is a setting"; fi
+[ "$("$BM" config get start)" = shell ] || fail "start not saved"
 [ "$("$BM" config get wizard)" = done ] || fail "wizard not done"
 "$BM" wait ui-wz --match 'idle · no agents' --timeout 3000 >/dev/null || fail "status line does not say no agents"
 "$BM" send ui-wz --text '/mc' || fail "send /mc failed"
@@ -248,12 +251,28 @@ fi
 "$BM" send ui-wz -k Enter || fail "send Enter after /agent failed"
 "$BM" wait ui-wz --match '/agent is an agent command, and agent features are off' --timeout 3000 >/dev/null \
   || fail "/agent then Enter did not give the agents-off notice: $("$BM" peek ui-wz)"
-if "$BM" peek ui-wz | grep -q 'Set up Backmux · 1/4'; then
+if "$BM" peek ui-wz | grep -q 'Set up Backmux · 1/5'; then
   fail "/agent then Enter opened the wizard: $("$BM" peek ui-wz)"
 fi
 "$BM" send ui-wz 'hello agents' --enter || fail "send plain text failed"
 "$BM" wait ui-wz --match 'Agent features are off' --timeout 3000 >/dev/null || fail "agents-off notice missing"
 "$BM" send ui-wz '/exit' --enter || fail "send /exit to ui-wz failed"
 "$BM" wait ui-wz --exit --timeout 5000 >/dev/null || fail "ui-wz did not exit"
+
+# 11. start config key and bare backmux with start=interface on a TTY.
+if "$BM" config set start bogus >/dev/null 2>&1; then
+  fail "config set start bogus should fail"
+fi
+"$BM" config set start interface >/dev/null || fail "config set start interface failed"
+[ "$("$BM" config get start)" = interface ] || fail "config get start != interface"
+"$BM" config set start shell >/dev/null || fail "config set start shell failed"
+[ "$("$BM" config get start)" = shell ] || fail "config get start != shell"
+"$BM" config set start interface >/dev/null || fail "config set start interface (2) failed"
+"$BM" detach --name ui-bare --size 100 30 -- env -u BACKMUX_ID "$BM" >/dev/null || fail "detach ui-bare failed"
+"$BM" wait ui-bare --match 'idle ·' --timeout 5000 >/dev/null || fail "bare backmux did not open interface: $("$BM" peek ui-bare)"
+screen="$("$BM" peek ui-bare)"
+grep -q '─' <<<"$screen" || fail "bare backmux interface missing rules: $screen"
+grep -q 'Backmux ' <<<"$screen" || fail "bare backmux interface missing welcome line: $screen"
+"$BM" end ui-bare >/dev/null || fail "end ui-bare failed"
 
 echo "test_interface: PASS"
