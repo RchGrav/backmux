@@ -65,7 +65,14 @@ struct backmux_recorder {
     uint64_t dirty_since;
     uint64_t lines_ns; /* while lines are recorded: the last time given to the archive (screen_start in record.c) */
     unsigned lines_since_commit;
+    const char *failed_call;    /* the first libth call that failed (record_th), or NULL */
+    th_status failed_status;
+    char notice[BACKMUX_PATH_MAX]; /* NAME.thst.error, where a stop is written; "" for a call log */
 };
+
+/* A libth call's result: 0 for TH_OK. Otherwise -1, and the first failed
+ * call is kept for the line record_stop writes. */
+int record_th(struct backmux_recorder *r, const char *call, th_status status);
 
 th_style record_style_of(const struct backmux_cell *c);
 uint64_t record_now(struct backmux_recorder *r);

@@ -27,6 +27,7 @@ Process records and logs sit directly under the user-store directory:
   <id>.output                    output ranges, stream, timestamps, and encoding (0600)
   <id>.screen, <id>.altscreen    a terminal process's last screens
   <id>.thst                      terminal history or brokered pipe output (0600)
+  <id>.thst.error                one line for each time the recorder stopped: the libth call and its status (0600)
   <id>.history                   retained media name, age, and protection flags
   <id>.msgs                      a console-backed process's message log
   .<id>.reserve                  present only while a process is being created
