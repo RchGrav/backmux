@@ -100,9 +100,10 @@ sequence is Ctrl-Space followed by `]`. Detaching leaves the process running.
 If a process launched by `run` or `create` ends during attachment, `attach`
 returns its recorded exit status when available.
 
-`exec TARGET PROGRAM [ARG...]` executes a program using an available
-managed Bash shell's current directory and environment. The shell must have
-Backmux prompt integration and no child processes. The command returns
+`exec TARGET PROGRAM [ARG...]` executes a program using a managed
+shell's current directory and environment: Backmux types one `backmux _run`
+command into the shell, so any shell it hosts works. The shell must be at
+its prompt with an empty command line and no child processes. The command returns
 captured output and the program's status. `--detach` returns once the shell
 begins execution and directs output to its terminal. See `backmux help exec`
 for input limits and environment or directory overrides.

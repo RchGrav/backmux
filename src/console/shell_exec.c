@@ -1,14 +1,37 @@
-/* A Bash prompt hook reports readiness over a dedicated pipe. The shell
- * reads requests from another pipe and resolves them in its own context. */
+/* backmux exec in a managed shell, for every shell Backmux hosts.
+ *
+ * The broker types one plain command into the shell's terminal:
+ *
+ *     BACKMUX _run ID.TOKEN
+ *
+ * with a leading space (kept out of shell history where the shell offers
+ * that) and Enter. Every shell runs it the same way, so the helper starts
+ * in the shell's live directory with its exported environment. The helper
+ * (src/runtime/shell_run.c) connects back to this broker's console, trades
+ * the single-use TOKEN for the request (argv, overrides, directory, input),
+ * runs the program as its child, and sends the program's output and exit
+ * status back in "run" requests (backmux_shell_exec_control).
+ *
+ * Why typing and not a hook: a prompt hook works in one shell only, and
+ * anything put in a shell's environment is inherited by every program
+ * started there. Nothing here changes the shell or its environment.
+ *
+ * A request is typed only into a shell that is idle: it has no child
+ * processes, it holds the terminal's foreground, and no key has been sent
+ * to it since its last Enter or Ctrl-C, so the line it reads is empty. */
 #include "backmux/config.h"
+#include "backmux/console.h"
+#include "backmux/console_internal.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
 #include "backmux/term.h"
 #include "shell_exec.h"
 
-enum { SHELL_COMMAND, SHELL_STATUS, SHELL_STDOUT, SHELL_STDERR, SHELL_CHANNELS };
 #define SHELL_OUTPUT_LIMIT (31u * 1024u * 1024u)
+#define SHELL_TOKEN_BYTES 16
+#define SHELL_FETCH_MS 10000   /* the token's life: the shell must run the command by then */
+#define SHELL_CHECK_MS 500     /* how often a running helper is checked for */
 
 struct capture {
     char *data;
@@ -16,22 +39,18 @@ struct capture {
 };
 
 struct backmux_shell_exec {
-    int channels[SHELL_CHANNELS][2], child_fd[SHELL_CHANNELS];
-    char *prompt;
-    char *pending;
-    size_t sent, size;
+    char id[ID_STR_LEN];
+    char token[2 * SHELL_TOKEN_BYTES + 1];
+    char *request;              /* the exec request's JSON, until the helper fetches it */
     struct capture out, err;
     void *client;
     uint64_t generation;
-    bool ready, active, detached, report, overflow, waiting_for_read, disabled;
-    uint64_t submit_deadline;
-    char status_line[8];
-    size_t status_used;
+    pid_t pid;
+    bool active, fetched, detached, report, overflow, dirty;
+    uint64_t deadline, next_check;
     int status;
     const char *error;
 };
-
-static int broker_end(int channel) { return channel == SHELL_COMMAND ? 1 : 0; }
 
 static uint64_t steady_ms(void) {
     struct timespec ts = {0};
@@ -39,298 +58,45 @@ static uint64_t steady_ms(void) {
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
-static void close_end(int *fd) {
-    if (*fd >= 0) close(*fd);
-    *fd = -1;
-}
-
-/* The hook reaches bash through its environment, the only way in before
- * its startup files run, and leaves it at the first prompt (export -n in
- * the hook): bash keeps it as a shell variable, so it still runs at each
- * prompt, and nothing started from the prompt inherits it. Why: an
- * inherited hook writes to this shell's pipes by descriptor number from
- * every program started here - other shells, agents, a daemon such as
- * Codex's app server - where the number is closed or names another file. */
-static int shell_child(void *ctx) {
-    struct backmux_shell_exec *shell = ctx;
-    for (int i = 0; i < SHELL_CHANNELS; i++)
-        if (fcntl(shell->child_fd[i], F_SETFD, 0) != 0) return -1;
-    return setenv("PROMPT_COMMAND", shell->prompt, 1);
-}
-
-/* The inherited PROMPT_COMMAND, cut before the prompt hook of the Backmux
- * shell that started this one. That hook writes to the other shell's pipes
- * by descriptor number. In this shell the number is closed ("bash: 11: Bad
- * file descriptor" at each prompt) or names another file. Text after the
- * hook comes from that shell's startup files, which run again here. */
-static char *inherited_prompt(void) {
-    const char *existing = getenv("PROMPT_COMMAND");
-    char *own = strdup(existing ? existing : "");
-    if (!own) return NULL;
-    char *hook = strstr(own, "__backmux_dispatch() {");
-    if (hook) *hook = '\0';
-    size_t n = strlen(own);
-    while (n && own[n - 1] == '\n') own[--n] = '\0';
-    return own;
-}
-
-static const char *program_name(const char *program) {
-    const char *slash = strrchr(program, '/');
-    const char *name = slash ? slash + 1 : program;
-    return name[0] == '-' ? name + 1 : name;
-}
-
-struct backmux_shell_exec *backmux_shell_exec_prepare(struct backmux_term_spawn *spawn, int argc, char **argv) {
-    if (!backmux_argv_is_hosting_shell(argc, argv) || strcmp(program_name(argv[0]), "bash")) return NULL;
+struct backmux_shell_exec *backmux_shell_exec_prepare(int argc, char **argv, const char *id) {
+    if (!id || !backmux_argv_is_hosting_shell(argc, argv)) return NULL;
     struct backmux_shell_exec *shell = calloc(1, sizeof(*shell));
-    if (!shell) return NULL;
-    for (int i = 0; i < SHELL_CHANNELS; i++)
-        shell->channels[i][0] = shell->channels[i][1] = -1;
-    for (int i = 0; i < SHELL_CHANNELS; i++) {
-        if (backmux_cloexec_pipe(shell->channels[i]) != 0) goto failed;
-        shell->child_fd[i] = shell->channels[i][1 - broker_end(i)];
-        int fd = shell->channels[i][broker_end(i)];
-        int flags = fcntl(fd, F_GETFL);
-        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) goto failed;
-    }
-    char *existing = inherited_prompt();
-    if (!existing) goto failed;
-    int made = asprintf(&shell->prompt,
-                 "%s%s__backmux_dispatch() { local __backmux_request; "
-                 "builtin printf 'q\\n' >&%d; "
-                 "IFS= builtin read -r -u %d __backmux_request && builtin eval \"$__backmux_request\"; }; "
-                 "builtin export -n PROMPT_COMMAND; builtin printf 'p\\n' >&%d",
-                 existing, *existing ? "\n" : "",
-                 shell->child_fd[SHELL_STATUS], shell->child_fd[SHELL_COMMAND], shell->child_fd[SHELL_STATUS]);
-    free(existing);
-    if (made < 0) goto failed;
-    spawn->prepare_child = shell_child;
-    spawn->context = shell;
+    if (shell) snprintf(shell->id, sizeof(shell->id), "%s", id);
     return shell;
-failed:
-    backmux_shell_exec_free(shell);
-    return NULL;
-}
-
-void backmux_shell_exec_parent(struct backmux_shell_exec *shell) {
-    if (!shell) return;
-    for (int i = 0; i < SHELL_CHANNELS; i++) close_end(&shell->channels[i][1 - broker_end(i)]);
 }
 
 void backmux_shell_exec_free(struct backmux_shell_exec *shell) {
     if (!shell) return;
-    for (int i = 0; i < SHELL_CHANNELS; i++)
-        for (int end = 0; end < 2; end++) close_end(&shell->channels[i][end]);
-    free(shell->prompt);
-    free(shell->pending);
+    free(shell->request);
     free(shell->out.data);
     free(shell->err.data);
     free(shell);
 }
 
-void backmux_shell_exec_key(struct backmux_shell_exec *shell) {
-    if (shell) shell->ready = false;
+/* Keys sent to the shell: the line it reads is empty again after Enter,
+ * Ctrl-C or Ctrl-U, and holds text after anything else. */
+void backmux_shell_exec_key(struct backmux_shell_exec *shell, const void *buf, size_t n) {
+    if (!shell || n == 0) return;
+    unsigned char last = ((const unsigned char *)buf)[n - 1];
+    shell->dirty = !(last == '\r' || last == '\n' || last == 0x03 || last == 0x15);
 }
 
-int backmux_shell_exec_poll(const struct backmux_shell_exec *shell, struct pollfd *fds) {
-    if (!shell) return 0;
-    int count = 0;
-    for (int i = 0; i < SHELL_CHANNELS; i++) {
-        if (i == SHELL_COMMAND && (!shell->pending || shell->waiting_for_read)) continue;
-        fds[count++] = (struct pollfd){.fd = shell->channels[i][broker_end(i)],
-                                     .events = i == SHELL_COMMAND ? POLLOUT : POLLIN};
-    }
-    return count;
+static void finish(struct backmux_shell_exec *shell, const char *error, int status) {
+    if (!shell->active) return;
+    shell->error = error;
+    shell->status = status;
+    shell->active = false;
+    shell->token[0] = '\0';
+    free(shell->request);
+    shell->request = NULL;
+    if (shell->client) shell->report = true;
 }
 
-static void fail(struct backmux_shell_exec *shell, const char *why) {
-    if (shell->active && shell->client) {
-        shell->error = why;
-        shell->report = true;
-    }
-    shell->active = shell->ready = false;
-    free(shell->pending);
-    shell->pending = NULL;
-}
-
-static void flush_request(struct backmux_shell_exec *shell) {
-    int fd = shell->channels[SHELL_COMMAND][1];
-    if (!shell->pending || shell->waiting_for_read) return;
-    while (shell->sent < shell->size) {
-        ssize_t n = write(fd, shell->pending + shell->sent, shell->size - shell->sent);
-        if (n > 0) shell->sent += (size_t)n;
-        else if (n < 0 && errno == EINTR) continue;
-        else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-        else {
-            close_end(&shell->channels[SHELL_COMMAND][1]);
-            fail(shell, "could not submit the shell request");
-            return;
-        }
-    }
-    free(shell->pending);
-    shell->pending = NULL;
-}
-
-static void take_output(struct backmux_shell_exec *shell, struct capture *out, int channel) {
-    int *fd = &shell->channels[channel][0];
-    if (*fd < 0) return;
-    char buf[8192];
-    ssize_t n = 0;
-    for (unsigned reads = 0; reads < 128 && (n = read(*fd, buf, sizeof(buf))) > 0; reads++) {
-        if (!shell->active || shell->detached || shell->overflow) continue;
-        if ((size_t)n > SHELL_OUTPUT_LIMIT - out->len) {
-            shell->overflow = true;
-            continue;
-        }
-        size_t need = out->len + (size_t)n;
-        if (need > out->cap) {
-            size_t cap = out->cap ? out->cap * 2 : sizeof(buf);
-            if (cap < need) cap = need;
-            char *next = realloc(out->data, cap);
-            if (!next) {
-                shell->overflow = true;
-                continue;
-            }
-            out->data = next;
-            out->cap = cap;
-        }
-        memcpy(out->data + out->len, buf, (size_t)n);
-        out->len = need;
-    }
-    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) close_end(fd);
-}
-
-static void mark(struct backmux_shell_exec *shell) {
-    char *line = shell->status_line;
-    line[shell->status_used] = '\0';
-    if (!strcmp(line, "p") && !shell->active) {
-        shell->ready = true;
-    } else if (!strcmp(line, "q")) {
-        if (shell->active && shell->waiting_for_read) {
-            shell->waiting_for_read = false;
-            flush_request(shell);
-        } else if (!shell->active) {
-            (void)backmux_write_all(shell->channels[SHELL_COMMAND][1], ":\n", 2);
-        }
-    } else if (!strcmp(line, "s") && shell->active && shell->detached) {
-        shell->report = true;
-    } else if (line[0] == 'd' && shell->active) {
-        char *end;
-        long status = strtol(line + 1, &end, 10);
-        if (end == line + 1 || *end || status < 0 || status > 255) return;
-        take_output(shell, &shell->out, SHELL_STDOUT);
-        take_output(shell, &shell->err, SHELL_STDERR);
-        shell->status = shell->detached ? 0 : (int)status;
-        shell->active = false;
-        if (shell->client) shell->report = true;
-    }
-}
-
-void backmux_shell_exec_pump(struct backmux_shell_exec *shell) {
-    if (!shell) return;
-    flush_request(shell);
-    take_output(shell, &shell->out, SHELL_STDOUT);
-    take_output(shell, &shell->err, SHELL_STDERR);
-    int *fd = &shell->channels[SHELL_STATUS][0];
-    if (*fd < 0) return;
-    char buf[64];
-    ssize_t n;
-    while ((n = read(*fd, buf, sizeof(buf))) > 0) {
-        for (ssize_t i = 0; i < n; i++) {
-            if (buf[i] == '\n') {
-                mark(shell);
-                shell->status_used = 0;
-            } else if (shell->status_used + 1 < sizeof(shell->status_line))
-                shell->status_line[shell->status_used++] = buf[i];
-        }
-    }
-    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
-        close_end(fd);
-        fail(shell, "the shell integration closed during execution");
-    }
-    if (shell->active && shell->waiting_for_read && steady_ms() >= shell->submit_deadline) {
-        shell->disabled = true;
-        fail(shell, "the hosting shell did not receive the execution request");
-    }
-}
-
-bool backmux_shell_exec_result(struct backmux_shell_exec *shell, struct backmux_shell_result *result) {
-    if (!shell || !shell->report) return false;
-    *result = (struct backmux_shell_result){.client = shell->client, .generation = shell->generation,
-                                        .status = shell->status, .error = shell->error,
-                                        .out = shell->out.data, .err = shell->err.data,
-                                        .out_size = shell->out.len, .err_size = shell->err.len};
-    if (shell->overflow) result->error = "command output exceeded the capture limit";
-    shell->client = NULL;
-    shell->report = false;
-    return true;
-}
-
-static void put_word(FILE *f, const char *word) {
-    fputs("$'", f);
-    for (const unsigned char *p = (const unsigned char *)word; *p; p++) {
-        if (*p == '\'' || *p == '\\') fprintf(f, "\\%c", *p);
-        else if (*p < 0x20 || *p >= 0x7f) fprintf(f, "\\x%02x", (unsigned)*p);
-        else fputc(*p, f);
-    }
-    fputs("'", f);
-}
-
-static bool put_input(FILE *f, const char *request) {
-    const char *value;
-    if (backmux_json_find_key(request, "stdin", &value) != 0) return fputs(" </dev/null", f) >= 0;
-    if (*value++ != '"') return false;
-    fputs(" < <(builtin printf '%b' '", f);
-    while (*value != '"') {
-        if (!isxdigit((unsigned char)value[0]) || !isxdigit((unsigned char)value[1])) return false;
-        fprintf(f, "\\x%c%c", value[0], value[1]);
-        value += 2;
-    }
-    return fputs("')", f) >= 0;
-}
-
-static char *prepare_request(const struct backmux_shell_exec *shell, bool detached, const char *request,
-                             size_t *size) {
-    char **argv = NULL, **env = NULL, cwd[BACKMUX_PATH_MAX];
-    int argc = 0, envc = 0;
-    char *line = NULL;
-    const char *encoded_env;
-    if (backmux_json_get_argv_alloc(request, &argv, &argc) != 0 || argc < 1 || !argv[0][0] ||
-        (backmux_json_find_key(request, "env", &encoded_env) == 0 && backmux_json_get_env_alloc(request, &env, &envc) != 0) ||
-        backmux_json_get_str(request, "cwd", cwd, sizeof(cwd)) != 0)
-        goto done;
-    FILE *f = open_memstream(&line, size);
-    if (!f) goto done;
-    fprintf(f, "if ( builtin printf 's\\n' >&%d; ", shell->child_fd[SHELL_STATUS]);
-    if (cwd[0]) {
-        fputs("builtin cd -- ", f);
-        put_word(f, cwd);
-        fputs(" && ", f);
-    }
-    for (int i = 0; i < envc; i++) {
-        fputs("builtin export -- ", f);
-        put_word(f, env[i]);
-        fputs(" && ", f);
-    }
-    fputs("builtin command --", f);
-    for (int i = 0; i < argc; i++) {
-        fputc(' ', f);
-        put_word(f, argv[i]);
-    }
-    fputs(" )", f);
-    bool valid_input = put_input(f, request);
-    if (!detached)
-        fprintf(f, " >&%d 2>&%d", shell->child_fd[SHELL_STDOUT], shell->child_fd[SHELL_STDERR]);
-    fprintf(f, "; then builtin printf 'd0\\n' >&%d; else builtin printf 'd%%d\\n' \"$?\" >&%d; fi\n",
-            shell->child_fd[SHELL_STATUS], shell->child_fd[SHELL_STATUS]);
-    if (fclose(f) != 0 || !valid_input) {
-        free(line);
-        line = NULL;
-    }
-done:
-    backmux_free_argv_alloc(argv, argc);
-    backmux_free_argv_alloc(env, envc);
-    return line;
+int64_t backmux_shell_exec_timeout(const struct backmux_shell_exec *shell, int64_t timeout) {
+    if (!shell || !shell->active) return timeout;
+    uint64_t now = steady_ms(), due = shell->fetched ? shell->next_check : shell->deadline;
+    int64_t in = due > now ? (int64_t)(due - now) : 0;
+    return timeout < 0 || in < timeout ? in : timeout;
 }
 
 static int have_child(pid_t child, void *state) {
@@ -339,39 +105,165 @@ static int have_child(pid_t child, void *state) {
     return 1;
 }
 
+/* The deadline for the helper to fetch the request, and, once it has, a
+ * check that it still runs: a helper killed before it sent a status leaves
+ * the shell with no child. */
+void backmux_shell_exec_pump(struct backmux_shell_exec *shell) {
+    if (!shell || !shell->active) return;
+    uint64_t now = steady_ms();
+    if (!shell->fetched) {
+        if (now >= shell->deadline) finish(shell, "the shell did not run the execution request", 0);
+        return;
+    }
+    if (shell->detached || now < shell->next_check) return;
+    shell->next_check = now + SHELL_CHECK_MS;
+    bool child = false;
+    if (backmux_proc_for_each_child(shell->pid, have_child, &child) == 0 && !child)
+        finish(shell, "the execution ended without an exit status", 0);
+}
+
+bool backmux_shell_exec_result(struct backmux_shell_exec *shell, struct backmux_shell_result *result) {
+    if (!shell || !shell->report) return false;
+    *result = (struct backmux_shell_result){.client = shell->client, .generation = shell->generation,
+                                            .status = shell->status, .error = shell->error,
+                                            .out = shell->out.data, .err = shell->err.data,
+                                            .out_size = shell->out.len, .err_size = shell->err.len};
+    if (shell->overflow && !result->error) result->error = "command output exceeded the capture limit";
+    shell->client = NULL;
+    shell->report = false;
+    return true;
+}
+
+static bool new_token(char *out, size_t n) {
+    unsigned char bytes[SHELL_TOKEN_BYTES];
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    size_t got = 0;
+    while (got < sizeof(bytes)) {
+        ssize_t r = read(fd, bytes + got, sizeof(bytes) - got);
+        if (r > 0) got += (size_t)r;
+        else if (r < 0 && errno == EINTR) continue;
+        else break;
+    }
+    close(fd);
+    bool ok = got == sizeof(bytes);
+    if (ok) backmux_hex_encode(bytes, sizeof(bytes), out, n);
+    return ok;
+}
+
+/* The command typed into the shell. The path is quoted only when it needs
+ * to be; single quotes mean the same in every shell Backmux hosts. */
+static char *typed_command(const struct backmux_shell_exec *shell) {
+    char self[BACKMUX_PATH_MAX], *line = NULL;
+    if (backmux_resolve_self_executable_path(NULL, self, sizeof(self)) != 0 || strchr(self, '\'')) return NULL;
+    bool plain = strspn(self, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+") == strlen(self);
+    if (asprintf(&line, plain ? " %s _run %s.%s\r" : " '%s' _run %s.%s\r", self, shell->id, shell->token) < 0)
+        return NULL;
+    return line;
+}
+
 const char *backmux_shell_exec_submit(struct backmux_shell_exec *shell, pid_t pid, int master, bool detached,
-                                   const char *request, void *client, uint64_t generation) {
-    if (!shell || shell->disabled || pid <= 1 ||
-        shell->channels[SHELL_STATUS][0] < 0 || shell->channels[SHELL_COMMAND][1] < 0)
-        return "no supported hosting shell";
+                                      const char *request, void *client, uint64_t generation) {
+    if (!shell || pid <= 1) return "no supported hosting shell";
     if (shell->active || shell->report) return "a shell execution is already pending";
     bool child = false;
     if (backmux_proc_for_each_child(pid, have_child, &child) != 0) return "could not observe the shell's children";
     if (child) return "shell has child processes";
-    if (!shell->ready || tcgetpgrp(master) != pid) return "shell is waiting for a Backmux prompt";
+    if (tcgetpgrp(master) != pid) return "the shell is not at its prompt";
+    if (shell->dirty) return "the shell's command line holds text";
     char **argv;
     int argc;
     if (backmux_proc_argv(pid, &argv, &argc) != 0) return "could not observe the hosting shell";
-    bool supported = backmux_argv_is_hosting_shell(argc, argv) && !strcmp(program_name(argv[0]), "bash");
+    bool supported = backmux_argv_is_hosting_shell(argc, argv);
     backmux_free_argv_alloc(argv, argc);
     if (!supported) return "no supported hosting shell";
-    shell->pending = prepare_request(shell, detached, request, &shell->size);
-    if (!shell->pending) return "could not prepare the shell request";
-    if (backmux_write_all(master, " __backmux_dispatch\r", sizeof(" __backmux_dispatch\r") - 1) != 0) {
-        free(shell->pending);
-        shell->pending = NULL;
-        shell->ready = false;
-        return "could not wake the hosting shell";
+    if (!new_token(shell->token, sizeof(shell->token))) return "could not make an execution token";
+    char *line = typed_command(shell);
+    free(shell->request);
+    shell->request = strdup(request);
+    if (!line || !shell->request || backmux_write_all(master, line, strlen(line)) != 0) {
+        free(line);
+        free(shell->request);
+        shell->request = NULL;
+        shell->token[0] = '\0';
+        return "could not type the request into the shell";
     }
-    shell->sent = shell->out.len = shell->err.len = 0;
+    free(line);
+    shell->out.len = shell->err.len = 0;
     shell->error = NULL;
     shell->status = 0;
-    shell->ready = shell->overflow = false;
+    shell->overflow = shell->fetched = false;
     shell->active = true;
-    shell->waiting_for_read = true;
-    shell->submit_deadline = steady_ms() + 3000;
+    shell->pid = pid;
+    shell->deadline = steady_ms() + SHELL_FETCH_MS;
     shell->detached = detached;
     shell->client = client;
     shell->generation = generation;
     return NULL;
+}
+
+static bool append(struct backmux_shell_exec *shell, struct capture *out, const char *hex) {
+    size_t n = strlen(hex);
+    if (n % 2) return false;
+    if (n / 2 > SHELL_OUTPUT_LIMIT - out->len) {
+        shell->overflow = true;
+        return true;
+    }
+    if (out->len + n / 2 > out->cap) {
+        size_t cap = out->cap ? out->cap : 65536;
+        while (cap < out->len + n / 2) cap *= 2;
+        char *next = realloc(out->data, cap);
+        if (!next) {
+            shell->overflow = true;
+            return true;
+        }
+        out->data = next, out->cap = cap;
+    }
+    for (size_t i = 0; i < n; i += 2) {
+        int hi = backmux_console_hex_value((unsigned char)hex[i]), lo = backmux_console_hex_value((unsigned char)hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out->data[out->len++] = (char)(hi << 4 | lo);
+    }
+    return true;
+}
+
+/* The token compared in time that does not depend on where it differs. */
+static bool same_token(const char *a, const char *b, size_t n) {
+    unsigned char diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (unsigned char)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+/* A "run" request from the helper: "token=T" fetches the request (a
+ * detached execution is then reported started), "token=T stream=o|e" with
+ * hex output after the first line adds to stdout or stderr, and
+ * "token=T status=N" ends it. The token is compared in full, and is gone
+ * once the execution ends. */
+char *backmux_shell_exec_control(struct backmux_shell_exec *shell, const char *args, const char *body) {
+    const char *token = backmux_console_kv_get(args, "token");
+    size_t len = token ? strcspn(token, " ") : 0;
+    if (!shell || !shell->active || !shell->token[0] || len != strlen(shell->token) ||
+        !same_token(token, shell->token, len))
+        return strdup("error no execution waits for this token\n");
+    const char *stream = backmux_console_kv_get(args, "stream"), *status = backmux_console_kv_get(args, "status");
+    char *reply = NULL;
+    if (!stream && !status) {
+        if (shell->fetched || asprintf(&reply, "ok detach=%d\n%s", shell->detached, shell->request) < 0)
+            return strdup("error the request was fetched already\n");
+        shell->fetched = true;
+        shell->next_check = steady_ms() + SHELL_CHECK_MS;
+        if (shell->detached) finish(shell, NULL, 0);
+        return reply;
+    }
+    if (!shell->fetched) return strdup("error the request was not fetched\n");
+    if (stream) {
+        if (!append(shell, *stream == 'e' ? &shell->err : &shell->out, body))
+            return strdup("error invalid output\n");
+        return strdup("ok\n");
+    }
+    char *end;
+    long n = strtol(status, &end, 10);
+    if (end == status || (*end && *end != ' ') || n < 0 || n > 255) return strdup("error invalid status\n");
+    finish(shell, NULL, (int)n);
+    return strdup("ok\n");
 }

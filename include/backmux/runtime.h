@@ -270,4 +270,7 @@ int backmux_ensure_start_store_for_command(const struct backmux_invocation *inv,
                                           struct backmux_store *store);
 void backmux_usage(void);
 
+/* backmux _run ID.TOKEN, the helper backmux exec types into a shell (src/runtime/shell_run.c). */
+int backmux_shell_run(const char *arg);
+
 #endif /* BACKMUX_RUNTIME_H */

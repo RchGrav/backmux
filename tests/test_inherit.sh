@@ -3,34 +3,20 @@
 # these with run_test; its helpers (start_term, out_has) are used here. Why a
 # file of its own: the 500-line rule (AGENTS.md).
 
-# A bash terminal started from a Backmux bash terminal inherits that shell's
-# PROMPT_COMMAND, which ends in that shell's prompt hook. The hook writes to
-# that shell's pipes by descriptor number. The new shell keeps the person's
-# own part and drops the inherited hook. Before, the new shell ran both, and
-# the inherited hook printed "bash: 99: Bad file descriptor" at each prompt.
-test_shell_drops_an_inherited_prompt_hook() {
-  command -v bash >/dev/null 2>&1 || { skip "no bash"; return; }
-  PROMPT_COMMAND=$'OWN_PART=ran\n__backmux_dispatch() { :; }; builtin printf "p\\n" >&99' \
-    "$BACKMUX_TEST_BIN" -dt --name hookshell -- bash --norc >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" wait hookshell --match '$' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send hookshell 'echo "hooks=$(echo "$PROMPT_COMMAND" | grep -c __backmux_dispatch) own=$OWN_PART"' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait hookshell --regex '^hooks=1 own=ran$' --timeout 5000 >/dev/null || { echo "the inherited hook was kept, or the person's own part was dropped" >&2; "$BACKMUX_TEST_BIN" peek hookshell >&2; return 1; }
-  ! out_has 'Bad file descriptor' "$BACKMUX_TEST_BIN" peek hookshell || { echo "the inherited hook ran" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" end hookshell >/dev/null 2>&1 || true
-}
-
-# A bash terminal's prompt hook is a shell variable, never in the
-# environment of what the shell starts: a program run at its prompt (here
-# a child shell, as Codex's app server or any daemon would be) gets no
-# PROMPT_COMMAND. Before, every such program inherited the hook, which
-# writes to the terminal's pipes by descriptor number.
-test_prompt_hook_is_not_inherited() {
-  command -v bash >/dev/null 2>&1 || { skip "no bash"; return; }
-  "$BACKMUX_TEST_BIN" -dt --name hookleak -- bash --norc >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" wait hookleak --match '$' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send hookleak 'echo "shell=$(echo "$PROMPT_COMMAND" | grep -c __backmux_dispatch) env=$(env | grep -c ^PROMPT_COMMAND=) child=$(bash --norc -c '"'"'echo ${PROMPT_COMMAND:-none}'"'"')"' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait hookleak --regex '^shell=1 env=0 child=none$' --timeout 5000 >/dev/null || { echo "the prompt hook is in the environment of what the shell starts" >&2; "$BACKMUX_TEST_BIN" peek hookleak >&2; return 1; }
-  "$BACKMUX_TEST_BIN" end hookleak >/dev/null 2>&1 || true
+# backmux exec types one command into the shell (src/console/shell_exec.c)
+# and puts nothing in the shell or its environment: a shell started by
+# Backmux has no PROMPT_COMMAND, a program it starts sees no Backmux hook,
+# and exec works in a shell that is not bash.
+test_exec_leaves_no_hook() {
+  env -u PROMPT_COMMAND "$BACKMUX_TEST_BIN" -dt --name hookless -- sh >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" send hookless 'echo READY' --enter || return 1
+  "$BACKMUX_TEST_BIN" wait hookless --regex '^READY$' --timeout 5000 >/dev/null || return 1
+  [ "$("$BACKMUX_TEST_BIN" exec hookless /bin/sh -c 'echo "pc=${PROMPT_COMMAND:-none}"')" = "pc=none" ] ||
+    { echo "exec in sh failed, or a prompt hook reached the program" >&2; "$BACKMUX_TEST_BIN" peek hookless >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send hookless 'abc' || return 1
+  if "$BACKMUX_TEST_BIN" exec hookless /bin/true 2>"$TEST_ROOT/hookless.err"; then echo "exec typed over text on the shell's line" >&2; return 1; fi
+  grep -q "command line holds text" "$TEST_ROOT/hookless.err" || { cat "$TEST_ROOT/hookless.err" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end hookless >/dev/null 2>&1 || true
 }
 
 # Ctrl-Space Enter runs backmux -dt from the terminal and reads the new
