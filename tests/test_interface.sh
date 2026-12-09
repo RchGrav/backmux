@@ -14,6 +14,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-interface-test.XXXXXX")"
 export HOME="$TMP"
 export XDG_STATE_HOME="$TMP/.local/state"
 export XDG_CONFIG_HOME="$TMP/.config"
+export BACKMUX_TEST_HELP_READER=person
 
 cleanup() {
   "$BM" purge all >/dev/null 2>&1 || true
@@ -27,7 +28,7 @@ fail() {
 }
 
 # 1. Help page renders cleanly.
-"$BM" interface --help | grep -q 'Start the agent interface' || fail "interface --help missing summary"
+"$BM" interface --help | grep -q 'Open the Backmux interface' || fail "interface --help missing summary"
 
 # 2. Non-TTY invocation fails cleanly with an error message.
 if "$BM" interface </dev/null >/dev/null 2>"$TMP/notty.err"; then
@@ -53,6 +54,17 @@ grep -q 'Ctrl-J / Shift-Enter' <<<"$screen" || fail "/help missing Ctrl-J row: $
 grep -q 'Esc Esc' <<<"$screen" || fail "/help missing Esc Esc row: $screen"
 grep -q '/help' <<<"$screen" || fail "/help missing /help row: $screen"
 grep -q '/exit' <<<"$screen" || fail "/help missing /exit row: $screen"
+grep -q '!<command>' <<<"$screen" || fail "/help missing !<command> row: $screen"
+
+# 4b. !CMD runs a shell command and prints output (exit 0) and nonzero exit status.
+"$BM" send ui-test '!echo bang-ok' --enter || fail "send !echo failed"
+"$BM" wait ui-test --match 'bang-ok' --timeout 5000 >/dev/null || fail "!echo output missing"
+"$BM" send ui-test '!echo bang-err >&2; exit 7' --enter || fail "send !exit 7 failed"
+"$BM" wait ui-test --match 'exit status 7' --timeout 5000 >/dev/null || fail "nonzero exit status missing"
+screen="$("$BM" peek ui-test)"
+grep -q 'bang-ok' <<<"$screen" || fail "!echo stdout missing in peek: $screen"
+grep -q 'bang-err' <<<"$screen" || fail "!exit stderr missing in peek: $screen"
+grep -q 'exit status 7' <<<"$screen" || fail "exit status 7 missing in peek: $screen"
 
 # 5. Plain text with no agent attached prints a notice instead of sending anywhere.
 "$BM" send ui-test 'hello from test' --enter || fail "send plain text failed"

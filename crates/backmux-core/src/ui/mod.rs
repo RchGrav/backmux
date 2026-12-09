@@ -7,6 +7,7 @@ pub mod status;
 
 use std::fmt;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use crossterm::cursor::Show;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -87,6 +88,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
 
     let mut terminal = create_inline_terminal(viewport_height)?;
 
+    let cwd_path = PathBuf::from(&cfg.cwd);
     let welcome = WelcomeInfo {
         version: cfg.version,
         cwd: cfg.cwd,
@@ -106,7 +108,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
 
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if handle_key_event(key, &mut input, &status, &mut terminal)? {
+                if handle_key_event(key, &cwd_path, &mut input, &status, &mut terminal)? {
                     break;
                 }
             }
@@ -152,6 +154,7 @@ fn insert_lines(
 /// Processes a single key event. Returns `Ok(true)` when the interface should exit.
 fn handle_key_event(
     key: KeyEvent,
+    cwd: &Path,
     input: &mut InputState,
     status: &StatusState,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
@@ -185,7 +188,7 @@ fn handle_key_event(
         }
         KeyCode::Enter if !alt && !ctrl => {
             if let Some(submitted) = input.submit() {
-                match handle_submission(&submitted, status.agent.as_ref()) {
+                match handle_submission(&submitted, cwd, status.agent.as_ref()) {
                     CommandAction::Exit => return Ok(true),
                     CommandAction::Append(entries) => {
                         let lines = entries_to_lines(&entries);

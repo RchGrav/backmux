@@ -1,4 +1,7 @@
-//! Built-in slash commands, key reference table, and submission handling.
+//! Built-in slash commands, `!` shell commands, key reference, and submission handling.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use super::status::AgentStatus;
 
@@ -49,6 +52,10 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         name: "/exit",
         description: "Leave the interface (alias: /quit)",
     },
+    CommandHelpRow {
+        name: "!<command>",
+        description: "Run a shell command in the working directory",
+    },
 ];
 
 /// Styled kind of a transcript entry printed above the input rules.
@@ -68,8 +75,16 @@ pub enum CommandAction {
 }
 
 /// Handles one submitted input string in the current session context.
-pub fn handle_submission(input: &str, attached_agent: Option<&AgentStatus>) -> CommandAction {
+pub fn handle_submission(
+    input: &str,
+    cwd: &Path,
+    attached_agent: Option<&AgentStatus>,
+) -> CommandAction {
     let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        return CommandAction::Append(run_shell_command(trimmed, rest.trim(), cwd));
+    }
+
     if trimmed.starts_with('/') {
         let cmd = trimmed.split_whitespace().next().unwrap_or("");
         return match cmd {
@@ -88,13 +103,68 @@ pub fn handle_submission(input: &str, attached_agent: Option<&AgentStatus>) -> C
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(input.to_string()),
             TranscriptEntry::Notice(
-                "No agent is attached. Run /help for available commands or /exit to quit."
+                "No agent is attached. Run /help for available commands, !<command> for a shell command, or /exit to quit."
                     .to_string(),
             ),
         ]);
     }
 
     CommandAction::Append(vec![TranscriptEntry::UserMessage(input.to_string())])
+}
+
+/// Runs a `!CMD` shell command via `$SHELL -c` (or `/bin/sh -c`) in `cwd`
+/// and returns transcript entries with its output and any nonzero exit status.
+pub fn run_shell_command(raw_input: &str, cmd: &str, cwd: &Path) -> Vec<TranscriptEntry> {
+    let mut entries = vec![TranscriptEntry::UserMessage(raw_input.to_string())];
+    if cmd.is_empty() {
+        entries.push(TranscriptEntry::Notice(
+            "Usage: !<command> to run a shell command.".to_string(),
+        ));
+        return entries;
+    }
+
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "/bin/sh".to_string());
+
+    let output = match Command::new(&shell)
+        .arg("-c")
+        .arg(cmd)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) => {
+            entries.push(TranscriptEntry::Notice(format!(
+                "Failed to run shell '{shell}': {e}"
+            )));
+            return entries;
+        }
+    };
+
+    append_output_lines(&mut entries, &output.stdout);
+    append_output_lines(&mut entries, &output.stderr);
+
+    if !output.status.success() {
+        let msg = match output.status.code() {
+            Some(code) => format!("exit status {code}"),
+            None => format!("command terminated ({})", output.status),
+        };
+        entries.push(TranscriptEntry::Notice(msg));
+    }
+    entries
+}
+
+fn append_output_lines(entries: &mut Vec<TranscriptEntry>, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    for line in text.lines() {
+        entries.push(TranscriptEntry::Plain(line.to_string()));
+    }
 }
 
 /// Builds the `/help` transcript block containing the key table and commands.
@@ -120,17 +190,27 @@ pub fn build_help_entries() -> Vec<TranscriptEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    fn test_cwd() -> PathBuf {
+        std::env::temp_dir()
+    }
 
     #[test]
     fn exit_and_quit_return_exit() {
-        assert_eq!(handle_submission("/exit", None), CommandAction::Exit);
-        assert_eq!(handle_submission("/quit", None), CommandAction::Exit);
-        assert_eq!(handle_submission("  /exit  ", None), CommandAction::Exit);
+        let cwd = test_cwd();
+        assert_eq!(handle_submission("/exit", &cwd, None), CommandAction::Exit);
+        assert_eq!(handle_submission("/quit", &cwd, None), CommandAction::Exit);
+        assert_eq!(
+            handle_submission("  /exit  ", &cwd, None),
+            CommandAction::Exit
+        );
     }
 
     #[test]
     fn help_lists_keys_and_commands() {
-        let CommandAction::Append(entries) = handle_submission("/help", None) else {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("/help", &cwd, None) else {
             panic!("expected Append for /help");
         };
         let joined: String = entries
@@ -148,11 +228,13 @@ mod tests {
         assert!(joined.contains("Esc Esc"));
         assert!(joined.contains("/help"));
         assert!(joined.contains("/exit"));
+        assert!(joined.contains("!<command>"));
     }
 
     #[test]
     fn plain_text_without_agent_returns_notice() {
-        let CommandAction::Append(entries) = handle_submission("hello world", None) else {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("hello world", &cwd, None) else {
             panic!("expected Append for plain text");
         };
         assert_eq!(
@@ -170,9 +252,50 @@ mod tests {
 
     #[test]
     fn unknown_slash_command_reports_error() {
-        let CommandAction::Append(entries) = handle_submission("/bogus", None) else {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("/bogus", &cwd, None) else {
             panic!("expected Append");
         };
         assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("/bogus")));
+    }
+
+    #[test]
+    fn bang_runs_shell_command_and_captures_stdout() {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("!echo hi-from-bang", &cwd, None)
+        else {
+            panic!("expected Append");
+        };
+        assert_eq!(
+            entries[0],
+            TranscriptEntry::UserMessage("!echo hi-from-bang".to_string())
+        );
+        assert!(entries.contains(&TranscriptEntry::Plain("hi-from-bang".to_string())));
+        assert!(!entries
+            .iter()
+            .any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("exit status"))));
+    }
+
+    #[test]
+    fn bang_reports_stderr_and_nonzero_exit_status() {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) =
+            handle_submission("!echo boom >&2; exit 7", &cwd, None)
+        else {
+            panic!("expected Append");
+        };
+        assert!(entries.contains(&TranscriptEntry::Plain("boom".to_string())));
+        assert!(entries
+            .iter()
+            .any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("exit status 7"))));
+    }
+
+    #[test]
+    fn bare_bang_prints_usage_notice() {
+        let cwd = test_cwd();
+        let CommandAction::Append(entries) = handle_submission("!   ", &cwd, None) else {
+            panic!("expected Append");
+        };
+        assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("Usage: !<command>")));
     }
 }

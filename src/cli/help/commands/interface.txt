@@ -6,7 +6,7 @@ The whole page: backmux help --full interface
 [person]
 usage: backmux interface
 
-Start the agent interface
+Open the Backmux interface
 
 Open the Backmux interactive interface on the primary terminal screen. The
 terminal's scrollback keeps the transcript; Backmux does not switch to the
@@ -27,6 +27,7 @@ Keys:
 Commands:
   /help                   Show keys and available commands
   /exit, /quit            Restore the terminal and exit
+  !<command>              Run a shell command in the working directory
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
 text prints a notice instead of sending input to an agent.
