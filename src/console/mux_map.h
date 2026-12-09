@@ -25,6 +25,7 @@
  * workspace should hold. More panes need another workspace. */
 #define MUX_MAX_PANES 96
 #define MUX_PANES_FULL "all 96 panes are open: detach one (Ctrl-Space ]) to open another"
+#define MUX_ZONES_FULL "this zone and every zone no other workspace shows are full"
 _Static_assert(MUX_MAX_PANES <= MUX_SLOTS, "every pane needs a quad");
 
 struct mux;

@@ -299,10 +299,16 @@ int mux_add_pane_at(struct mux *m, struct pane *p, int slot) {
     return 0;
 }
 
-/* A new pane where a new terminal goes in the zone in view (mux_new_place),
- * made the active pane, with the view on its window. */
+/* A new pane where a new terminal goes (mux_new_place), made the active
+ * pane, with the view on its window. With the zone in view full, the next
+ * zone by number that no other workspace holds and that has a free quad:
+ * the view goes there. Why: opening is better than refusing, and the
+ * person asked for a terminal, so they go to it (the person's design,
+ * 2026-12-09). */
 int mux_add_pane(struct mux *m, struct pane *p) {
-    int to = mux_new_place(m, mux_view_zone(m));
+    int zone = mux_view_zone(m), to = mux_new_place(m, zone);
+    for (int k = 1; to < 0 && k < MUX_ZONES; k++)
+        if (!mux_share_zone_taken(m, (zone + k) % MUX_ZONES)) to = mux_new_place(m, (zone + k) % MUX_ZONES);
     if (mux_add_pane_at(m, p, to) != 0) return -1;
     view_to(m, to % MUX_MAP & ~1, to / MUX_MAP & ~1);
     return 0;

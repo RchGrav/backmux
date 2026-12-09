@@ -201,7 +201,7 @@ static bool open_pane_id(struct mux *m, const char *id, const char *fallback_nam
     if (!np) return false;
     if ((at >= 0 ? mux_add_pane_at(m, np, at) : mux_add_pane(m, np)) != 0) {
         mux_pane_free(np);
-        mux_notice(m, at >= 0 ? "that quad is taken" : "this zone is full");
+        mux_notice(m, at >= 0 ? "that quad is taken" : MUX_ZONES_FULL);
         return false;
     }
     mux_pane_identify(m, np);

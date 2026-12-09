@@ -57,7 +57,7 @@ int mux_take_place(struct mux *m, struct pane *np, struct pane *known) {
     if (shown >= 0) return mux_add_pane_at(m, np, shown);
     if (slot < 0 || m->add_new) { /* no place to take: where a new terminal goes */
         if (mux_add_pane(m, np) == 0) return 0;
-        mux_notice(m, "this zone is full");
+        mux_notice(m, MUX_ZONES_FULL);
         return -1;
     }
     if (mux_pane_idle_shell(m, here)) mux_end_pane(m, here);
