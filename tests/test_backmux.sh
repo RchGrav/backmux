@@ -7132,6 +7132,7 @@ run_test "a full-screen program that ends goes back to the lines, without the re
 run_test "a recording follows scroll regions, reverse scrolls, inserted lines and the alternate screen" test_recording_follows_every_scroll
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
+run_test "a busy screen program's run ends where it is, not where its screen began" test_run_end_follows_a_busy_screen
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
 register_manager_grid_tests

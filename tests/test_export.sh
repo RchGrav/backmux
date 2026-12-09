@@ -57,3 +57,20 @@ test_export_part_of_a_run() {
   out_has 'Record Manager' "$BACKMUX_TEST_BIN" peek expterm || return 1
   "$BACKMUX_TEST_BIN" end expterm exp >/dev/null 2>&1 || true
 }
+
+# A screen program that keeps drawing never pauses long enough for an idle
+# marker; the run's end still keeps up with it, so runs and export cover
+# the whole time the player shows (the screen itself is in NAME.th5).
+test_run_end_follows_a_busy_screen() {
+  "$BACKMUX_TEST_BIN" detach --size 80 24 --name busy -- sh -c '
+    printf "\033[2J"; i=0
+    while [ $i -lt 120 ]; do printf "\033[H%s" $i; i=$((i+1)); sleep 0.05; done; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait busy --regex '^1[01][0-9]' --timeout 20000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" manager runs busy --json >"$TEST_ROOT/busy.runs" || return 1
+  "$BACKMUX_TEST_BIN" end busy >/dev/null 2>&1
+  python3 - "$TEST_ROOT/busy.runs" <<'PYTEST' || return 1
+import json, sys
+runs = json.load(open(sys.argv[1]))
+assert len(runs) == 1 and runs[0]["end_ns"] - runs[0]["start_ns"] >= 3_000_000_000, runs
+PYTEST
+}
