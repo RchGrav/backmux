@@ -201,7 +201,14 @@ fn load_approved_binary(marker_path: &Path, install_dir: &Path) -> Option<Approv
     let text = fs::read_to_string(marker_path).ok()?;
     let saved = serde_json::from_str::<ApprovedBinary>(&text).ok()?;
     let bin_path = Path::new(saved.argv.first()?);
-    if !bin_path.starts_with(install_dir) || !is_executable(bin_path) {
+    // The program must be inside the install folder: no `..` component, and
+    // its real path (links resolved) under the folder's real path.
+    if bin_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    let real_bin = fs::canonicalize(bin_path).ok()?;
+    let real_dir = fs::canonicalize(install_dir).ok()?;
+    if !real_bin.starts_with(&real_dir) || !is_executable(&real_bin) {
         return None;
     }
     validate_registry_env(&saved.env).ok()?;

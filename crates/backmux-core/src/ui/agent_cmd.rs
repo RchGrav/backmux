@@ -238,7 +238,14 @@ pub fn resolve_default_start(
     if cancel.load(Ordering::Relaxed) {
         return Err("Agent startup cancelled.".to_string());
     }
-    start_broker(agent_id, &[], cwd).map(|id| {
+    let started = start_broker(agent_id, &[], cwd)?;
+    // Esc pressed while the broker was starting: end it rather than leave
+    // an agent running that nobody asked for.
+    if cancel.load(Ordering::Relaxed) {
+        let _ = backmux_output(&["end", &started], cwd);
+        return Err("Agent startup cancelled.".to_string());
+    }
+    Ok(started).map(|id| {
         (
             SessionTarget {
                 broker_id: id,

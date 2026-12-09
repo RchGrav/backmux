@@ -99,24 +99,31 @@ pub fn parse_tar_listing_line(line: &str) -> Result<u64, String> {
 /// `Ok(None)` for header/footer lines, and `Err` for symlinks or unparsable sizes.
 pub fn parse_zip_listing_line(line: &str) -> Result<Option<u64>, String> {
     let trimmed = line.trim_start();
-    if trimmed.is_empty()
-        || trimmed.starts_with("Archive:")
-        || trimmed.starts_with("Zip file size:")
-        || trimmed.ends_with("uncompressed")
-        || trimmed.contains("files,")
-        || trimmed.contains("file,")
-    {
+    if trimmed.is_empty() || trimmed.starts_with("Archive:") || trimmed.starts_with("Zip file size:") {
         return Ok(None);
     }
-    let first = trimmed.as_bytes()[0] as char;
+    let mode = trimmed.split_whitespace().next().unwrap_or("");
+    let first = mode.chars().next().unwrap_or(' ');
+    let is_mode = mode.len() >= 7
+        && "-?dlpcbs".contains(first)
+        && mode.chars().skip(1).all(|c| "rwxsStTah-".contains(c));
+    if !is_mode {
+        // The footer: "<n> file(s), <bytes> bytes uncompressed, ...". Any
+        // other line is unexpected and refused rather than skipped, so an
+        // entry can never escape the size cap.
+        let mut words = trimmed.split_whitespace();
+        let count_ok = words.next().is_some_and(|w| w.bytes().all(|b| b.is_ascii_digit()));
+        let unit_ok = matches!(words.next(), Some("file,") | Some("files,"));
+        if count_ok && unit_ok && trimmed.contains(" bytes uncompressed") {
+            return Ok(None);
+        }
+        return Err(format!("unexpected zip listing line '{line}'"));
+    }
     if first == 'l' {
         return Err("refused symlink entry in zip archive".to_string());
     }
     if matches!(first, 'p' | 'c' | 'b' | 's') {
         return Err(format!("refused special entry (type '{first}') in zip archive"));
-    }
-    if !matches!(first, '-' | 'd') {
-        return Ok(None);
     }
     let parts: Vec<&str> = trimmed.split_whitespace().collect();
     let sz_str = parts
