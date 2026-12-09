@@ -27,6 +27,8 @@ struct backmux_cli_owned_opts {
 
 /* backmux mcp: the commands as MCP tools on stdin and stdout (cli/mcp.c). */
 int backmux_cli_mcp(const char *version, int argc, char **argv);
+/* backmux interface: primary-screen interactive interface (cli/interface.c). */
+int backmux_cli_interface(const char *version, int argc, char **argv);
 int backmux_show_help(const char *topic);
 /* full: the whole page, not only the reader's part (runtime/help_reader.c). */
 int backmux_show_help_for(const char *topic, bool full);
