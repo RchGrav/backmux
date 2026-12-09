@@ -572,12 +572,32 @@ The rest of this section is **(filled in)** unless marked.
    | `-v HOST:PATH[:ro]` | Make `HOST` visible at `PATH`, read-only with `:ro`. |
    | `--read-only` | Make everything read-only except `-v` paths and `--tmpfs`. |
    | `--tmpfs PATH` | An empty, private, writable folder at `PATH`. |
-   | `--network none` | No network (the default in a sandbox). |
+   | `--network none` | No network. |
    | `--network host` | The machine's network, unrestricted. |
-   | `--network allow:HOST,...` | Only these hosts, through Backmux's proxy. Backmux's own form; Docker has none. |
+   | `--network NAME` | Only the hosts that network `NAME` allows, through Backmux's proxy (item 3a). |
+   | `--network default` | The default allow list (item 5): harnesses and development. The default in a sandbox. |
    | `-p HOSTPORT:PORT` | Forward a port on this machine into the sandbox. |
    | `-w`, `-e`, `--env-file`, `--secret` | As today. |
    | `--privileged` | Still refused. |
+
+3a. Networks follow `docker network` **(decided, the owner, 2026-12-09:
+   the allow lists work through Docker-style commands too; the commands are
+   filled in)**:
+   - `backmux network ls` lists the networks: `none`, `host`, `default`,
+     and the person's own.
+   - `backmux network create NAME --allow HOST... [--from NETWORK]`
+     makes a network that allows those hosts, optionally starting from
+     another network's list. `--allow` is Backmux's own option; Docker
+     networks have no host list.
+   - `backmux network inspect NAME` shows its hosts, section by section,
+     with where each came from.
+   - `backmux network rm NAME` removes one of the person's networks.
+   - `backmux network connect NAME TARGET` and `disconnect` change the
+     network of a running sandboxed process, as in Docker.
+   - A network is a file of the allow-list form in
+     `~/.config/backmux/networks/NAME.txt`, so a person can also edit it
+     by hand. `default` is compiled in, and files in
+     `~/.config/backmux/policies/allow.d/` extend it.
 
    Without `--sandbox`, these options keep today's errors, and each error
    says that `--sandbox` makes the option work. The Docker familiarity
