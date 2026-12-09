@@ -1,0 +1,398 @@
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/store.h"
+#include "backmux/remote.h"
+#include "remote_internal.h"
+#include "shim_relay.h"
+#include "backmux_core.h"
+
+/* runtime/remote_agent.c - backmux remote agent-install and agent-auth.
+ * agent-install probes and deploys an ACP harness in user space over the
+ * machine's configured transport command. agent-auth runs a harness login
+ * command through backmux-shim (SHIM_PROTOCOL 3), scans SHIM_REC_OUTPUT for
+ * valid loopback OAuth URLs, and tunnels callbacks over SHIM_TCP_*. */
+
+#define AUTH_INPUT_CHUNK 16384u
+#define AUTH_TICK_MS 100
+
+static int g_auth_sig[2] = {-1, -1};
+
+static void auth_on_signal(int sig) {
+    int saved = errno;
+    unsigned char b = (unsigned char)sig;
+    (void)!write(g_auth_sig[1], &b, 1);
+    errno = saved;
+}
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool buf_put(unsigned char **buf, size_t *len, size_t *cap, const void *p, size_t n) {
+    if (*len + n > *cap) {
+        size_t next = *cap ? *cap * 2 : 1024;
+        while (next < *len + n) next *= 2;
+        unsigned char *g = realloc(*buf, next);
+        if (!g) return false;
+        *buf = g, *cap = next;
+    }
+    memcpy(*buf + *len, p, n);
+    *len += n;
+    return true;
+}
+
+int remote_agent_install(const char *home, const char *host, const char *harness) {
+    struct backmux_remote m;
+    if (backmux_remote_find(home, host, &m) != 0) {
+        fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
+        return 6;
+    }
+    if (!bm_acp_has_harness(harness)) {
+        fprintf(stderr, "backmux: error: unknown harness %s (supported: claude, codex, agy, opencode, gemini)\n",
+                harness);
+        return BACKMUX_EXIT_USAGE;
+    }
+    char **words = NULL;
+    int nw = 0;
+    if (backmux_split_words(m.command, &words, &nw) != 0 || nw <= 0) {
+        fprintf(stderr, "backmux: error: cannot read the command of %s\n", host);
+        return 1;
+    }
+    bm_acp_deploy_result_t res;
+    memset(&res, 0, sizeof(res));
+    char err[512] = "";
+    int rc = bm_acp_remote_install((const char *const *)words, (size_t)nw, harness, &res, err, sizeof(err));
+    backmux_free_argv_alloc(words, nw);
+    if (rc != BM_OK) {
+        fprintf(stderr, "backmux: error: %s: %s\n", host, err[0] ? err : "failed to install harness");
+        return 1;
+    }
+    if (res.status == BM_DEPLOY_ALREADY_INSTALLED)
+        printf("%s: %s already installed (%s %s): %s\n", host, harness, res.os, res.arch, res.acp_path);
+    else
+        printf("%s: installed %s (%s %s): %s\n", host, harness, res.os, res.arch, res.acp_path);
+    return 0;
+}
+
+static const char *default_login_script(const char *harness) {
+    if (!strcasecmp(harness, "claude"))
+        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/claude/node_modules/.bin:$PATH\"; "
+               "if command -v claude >/dev/null 2>&1; then exec claude auth login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/claude/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/claude/acp-run\"; "
+               "else echo 'backmux: claude is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+    if (!strcasecmp(harness, "codex"))
+        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/codex/node_modules/.bin:$PATH\"; "
+               "if command -v codex >/dev/null 2>&1; then exec codex login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/codex/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/codex/acp-run\"; "
+               "else echo 'backmux: codex is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+    if (!strcasecmp(harness, "agy"))
+        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/agy:$PATH\"; "
+               "if command -v agy >/dev/null 2>&1; then exec agy login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/agy/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/agy/acp-run\"; "
+               "else echo 'backmux: agy is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+    if (!strcasecmp(harness, "opencode"))
+        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/opencode:$HOME/.opencode/bin:$PATH\"; "
+               "if command -v opencode >/dev/null 2>&1; then exec opencode auth login; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/opencode/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/opencode/acp-run\"; "
+               "else echo 'backmux: opencode is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+    if (!strcasecmp(harness, "gemini"))
+        return "PATH=\"$HOME/.local/bin:$HOME/.cache/backmux/agents/gemini/node_modules/.bin:$PATH\"; "
+               "if command -v gemini >/dev/null 2>&1; then exec gemini; "
+               "elif [ -x \"$HOME/.cache/backmux/agents/gemini/acp-run\" ]; then exec \"$HOME/.cache/backmux/agents/gemini/acp-run\"; "
+               "else echo 'backmux: gemini is not installed; run backmux remote agent-install first' >&2; exit 127; fi";
+    return NULL;
+}
+
+static bool auth_env_pass(const char *entry) {
+    return !strncmp(entry, "TERM=", 5) || !strncmp(entry, "COLORTERM=", 10) ||
+           !strncmp(entry, "LANG=", 5) || !strncmp(entry, "LC_", 3);
+}
+
+static int send_hello(struct remote_link *link, uint64_t session, const char *id, int argc, char **argv) {
+    extern char **environ;
+    unsigned char *b = NULL, head[SHIM_HELLO_HEAD], size[12];
+    size_t len = 0, cap = 0;
+    head[0] = SHIM_PROTOCOL;
+    remote_put_u64(head + 1, session);
+    remote_put_u64(head + 9, 0);
+    remote_put_u64(head + 17, 0);
+    struct winsize ws = {.ws_col = 80, .ws_row = 24};
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) != 0 || !ws.ws_col || !ws.ws_row) ws.ws_col = 80, ws.ws_row = 24;
+    remote_put_u16(size, ws.ws_col), remote_put_u16(size + 2, ws.ws_row);
+    remote_put_u64(size + 4, 0);
+
+    bool ok = buf_put(&b, &len, &cap, head, sizeof(head)) &&
+              buf_put(&b, &len, &cap, id, strlen(id) + 1) &&
+              buf_put(&b, &len, &cap, size, sizeof(size));
+    for (char **e = environ; ok && e && *e; e++)
+        if (auth_env_pass(*e)) ok = buf_put(&b, &len, &cap, *e, strlen(*e) + 1);
+    ok = ok && buf_put(&b, &len, &cap, "", 1);
+    for (int i = 0; ok && i < argc; i++) ok = buf_put(&b, &len, &cap, argv[i], strlen(argv[i]) + 1);
+    int rc = ok ? remote_link_send(link, SHIM_HELLO, 0, b, len, NULL, 0) : -1;
+    free(b);
+    return rc;
+}
+
+struct auth_log_state {
+    unsigned char *rec;
+    size_t rec_len, rec_cap;
+    uint64_t received, applied, acked;
+    bool live_run;
+    bool exited;
+    int status;
+};
+
+static int auth_apply_log(struct auth_log_state *s, struct shim_oauth *oauth, struct remote_link *link,
+                          uint64_t offset, const unsigned char *p, size_t n) {
+    if (offset > s->received) return -1;
+    if (offset + n <= s->received) return 0;
+    p += s->received - offset, n -= (size_t)(s->received - offset);
+    s->received += n;
+    while (n) {
+        if (s->rec_len < SHIM_REC_HEAD) {
+            size_t take = SHIM_REC_HEAD - s->rec_len < n ? SHIM_REC_HEAD - s->rec_len : n;
+            if (!buf_put(&s->rec, &s->rec_len, &s->rec_cap, p, take)) return -1;
+            p += take, n -= take;
+            if (s->rec_len < SHIM_REC_HEAD) break;
+        }
+        uint32_t rlen = remote_get_u32(s->rec + 1);
+        if (rlen > SHIM_REC_MAX) return -1;
+        size_t need = SHIM_REC_HEAD + (size_t)rlen;
+        size_t take = need - s->rec_len < n ? need - s->rec_len : n;
+        if (!buf_put(&s->rec, &s->rec_len, &s->rec_cap, p, take)) return -1;
+        p += take, n -= take;
+        if (s->rec_len < need) break;
+        unsigned char rtype = s->rec[0];
+        const unsigned char *rp = s->rec + SHIM_REC_HEAD;
+        if (rtype == SHIM_REC_OUTPUT && rlen > 0) {
+            if (s->live_run) shim_oauth_scan_output(oauth, link, rp, rlen);
+            (void)backmux_write_all(STDOUT_FILENO, rp, rlen);
+        } else if (rtype == SHIM_REC_EXIT && rlen >= 4) {
+            s->exited = true;
+            s->status = (int)remote_get_u32(rp);
+        }
+        s->applied += need;
+        s->rec_len = 0;
+    }
+    return 0;
+}
+
+static int connect_shim(struct transport *t, char **words, char *why, size_t wn) {
+    char script[4096], os[16], arch[16];
+    why[0] = '\0';
+    for (int copies = 0; copies < 2; copies++) {
+        if (transport_shim_script(script, sizeof(script)) != 0 ||
+            transport_start(t, words, script, true) != 0) {
+            snprintf(why, wn, "cannot run %s: %s", words[0], strerror(errno));
+            return -1;
+        }
+        int got = transport_preamble(t, why, wn, os, arch);
+        if (got == 1) return 0;
+        transport_stop(t);
+        if (got < 0 || transport_upload(words, os, arch, why, wn) != 0) return -1;
+    }
+    if (!why[0]) snprintf(why, wn, "failed to start backmux-shim on remote host");
+    return -1;
+}
+
+static void flush_final_ack(struct remote_link *link, struct transport *t, uint64_t applied) {
+    unsigned char at[8];
+    remote_put_u64(at, applied);
+    if (remote_link_send(link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) != 0) return;
+    int64_t until = mono_ms() + 1500;
+    while (remote_link_queued(link) && mono_ms() < until && remote_link_flush(link) == 0) {
+        struct pollfd p = {.fd = t->in, .events = POLLOUT};
+        (void)poll(&p, 1, 50);
+    }
+}
+
+int remote_agent_auth(const char *home, const char *host, const char *harness, int extra_argc, char **extra_argv) {
+    struct backmux_remote m;
+    if (backmux_remote_find(home, host, &m) != 0) {
+        fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
+        return 6;
+    }
+    char *default_argv[4] = {"/bin/sh", "-lc", NULL, NULL};
+    int cmd_argc = extra_argc;
+    char **cmd_argv = extra_argv;
+    if (cmd_argc <= 0) {
+        const char *login = default_login_script(harness);
+        if (!login) {
+            fprintf(stderr, "backmux: error: unknown harness %s (supported: claude, codex, agy, opencode, gemini)\n",
+                    harness);
+            return BACKMUX_EXIT_USAGE;
+        }
+        default_argv[2] = (char *)login;
+        cmd_argc = 3;
+        cmd_argv = default_argv;
+    }
+
+    char **words = NULL;
+    int nw = 0;
+    if (backmux_split_words(m.command, &words, &nw) != 0 || nw <= 0) {
+        fprintf(stderr, "backmux: error: cannot read the command of %s\n", host);
+        return 1;
+    }
+
+    struct transport t = {.pid = -1, .in = -1, .out = -1, .err = -1};
+    char why[400] = "";
+    if (connect_shim(&t, words, why, sizeof(why)) != 0) {
+        fprintf(stderr, "backmux: error: %s: %s\n", host, why);
+        backmux_free_argv_alloc(words, nw);
+        return 1;
+    }
+    backmux_free_argv_alloc(words, nw);
+
+    char proc_id[LINKED_TOKEN_LEN + 1];
+    if (linked_random_hex(proc_id, LINKED_TOKEN_LEN) != 0) {
+        transport_stop(&t);
+        return 1;
+    }
+    uint64_t session = 0;
+    int ufd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (ufd < 0 || read(ufd, &session, sizeof(session)) != (ssize_t)sizeof(session))
+        session = ((uint64_t)getpid() << 32) ^ (uint64_t)mono_ms();
+    if (ufd >= 0) close(ufd);
+
+    struct remote_link link;
+    remote_link_init(&link, t.out, t.in);
+    struct shim_oauth oauth;
+    shim_oauth_init(&oauth);
+    struct auth_log_state log;
+    memset(&log, 0, sizeof(log));
+
+    if (send_hello(&link, session, proc_id, cmd_argc, cmd_argv) != 0) {
+        shim_oauth_destroy(&oauth);
+        remote_link_free(&link);
+        transport_stop(&t);
+        return 1;
+    }
+
+    struct termios saved_tty;
+    bool tty_raw = false;
+    if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &saved_tty) == 0) {
+        struct termios raw = saved_tty;
+        cfmakeraw(&raw);
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0) tty_raw = true;
+    }
+
+    if (pipe(g_auth_sig) == 0) {
+        (void)fcntl(g_auth_sig[0], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(g_auth_sig[1], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(g_auth_sig[0], F_SETFL, O_NONBLOCK);
+        (void)fcntl(g_auth_sig[1], F_SETFL, O_NONBLOCK);
+    }
+    signal(SIGPIPE, SIG_IGN);
+    struct sigaction sa = {.sa_handler = auth_on_signal};
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGWINCH, &sa, NULL);
+
+    uint64_t in_off = 0;
+    bool stdin_eof = !isatty(STDIN_FILENO);
+    int exit_rc = 255;
+    char lost_why[360] = "";
+    for (;;) {
+        if (log.exited) {
+            exit_rc = WIFEXITED(log.status) ? WEXITSTATUS(log.status)
+                      : WIFSIGNALED(log.status) ? 128 + WTERMSIG(log.status) : 1;
+            break;
+        }
+        struct pollfd pfds[5] = {
+            {.fd = stdin_eof ? -1 : STDIN_FILENO, .events = POLLIN},
+            {.fd = g_auth_sig[0], .events = POLLIN},
+            {.fd = t.out, .events = POLLIN},
+            {.fd = remote_link_queued(&link) ? t.in : -1, .events = POLLOUT},
+            {.fd = shim_oauth_wake_fd(&oauth), .events = POLLIN},
+        };
+        if (poll(pfds, 5, AUTH_TICK_MS) < 0 && errno != EINTR) {
+            snprintf(lost_why, sizeof(lost_why), "poll failed: %s", strerror(errno));
+            break;
+        }
+
+        if (pfds[1].revents & POLLIN) {
+            unsigned char sigs[16];
+            ssize_t sn = read(g_auth_sig[0], sigs, sizeof(sigs));
+            for (ssize_t i = 0; i < sn; i++) {
+                if (sigs[i] == SIGWINCH) {
+                    struct winsize ws;
+                    unsigned char p[4];
+                    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
+                        remote_put_u16(p, ws.ws_col), remote_put_u16(p + 2, ws.ws_row);
+                        (void)remote_link_send(&link, SHIM_WINDOW, 0, p, sizeof(p), NULL, 0);
+                    }
+                } else {
+                    unsigned char s[4];
+                    remote_put_u32(s, (uint32_t)sigs[i]);
+                    (void)remote_link_send(&link, SHIM_SIGNAL, 0, s, sizeof(s), NULL, 0);
+                }
+            }
+        }
+        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+            unsigned char buf[AUTH_INPUT_CHUNK];
+            ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+            if (n > 0) {
+                unsigned char head[8];
+                remote_put_u64(head, in_off);
+                (void)remote_link_send(&link, SHIM_INPUT, 0, head, sizeof(head), buf, (size_t)n);
+                in_off += (uint64_t)n;
+            } else if (n == 0 || (errno != EINTR && errno != EAGAIN)) {
+                stdin_eof = true;
+            }
+        }
+        if (pfds[4].revents & POLLIN) shim_oauth_drain(&oauth, &link);
+        if (pfds[2].revents & (POLLIN | POLLHUP | POLLERR)) {
+            remote_link_read(&link);
+            struct remote_frame f;
+            while (remote_link_next(&link, &f)) {
+                if (f.type == SHIM_STATE && f.len >= 17) {
+                    uint64_t run = remote_get_u64(f.payload);
+                    unsigned flags = f.payload[16];
+                    log.live_run = (run != 0 && (flags & SHIM_STATE_STARTED) != 0);
+                } else if (f.type == SHIM_LOG && f.len >= 8) {
+                    if (auth_apply_log(&log, &oauth, &link, remote_get_u64(f.payload), f.payload + 8, f.len - 8) != 0) {
+                        snprintf(lost_why, sizeof(lost_why), "damaged or out-of-order log stream from shim");
+                        link.closed = true;
+                        break;
+                    }
+                } else if (f.type == SHIM_TCP_OPEN || f.type == SHIM_TCP_DATA || f.type == SHIM_TCP_CLOSE) {
+                    shim_oauth_on_tcp(&oauth, &link, &f);
+                } else if (f.type == SHIM_GONE) {
+                    snprintf(lost_why, sizeof(lost_why), "%.*s", (int)(f.len < 300 ? f.len : 300),
+                             (const char *)f.payload);
+                    link.closed = true;
+                    break;
+                }
+            }
+        }
+        shim_oauth_tick(&oauth, &link);
+        if (log.applied > log.acked) {
+            unsigned char at[8];
+            remote_put_u64(at, log.applied);
+            if (remote_link_send(&link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0) log.acked = log.applied;
+        }
+        if (remote_link_flush(&link) != 0 || link.closed) {
+            if (!log.exited && !lost_why[0])
+                snprintf(lost_why, sizeof(lost_why), "connection lost before remote login exited");
+            break;
+        }
+    }
+
+    shim_oauth_destroy(&oauth);
+    if (log.exited) flush_final_ack(&link, &t, log.applied);
+    if (tty_raw) (void)tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
+    if (!log.exited) {
+        fprintf(stderr, "backmux: error: %s: %s\n", host,
+                lost_why[0] ? lost_why : "connection lost before remote login exited");
+    }
+    if (g_auth_sig[0] >= 0) close(g_auth_sig[0]), g_auth_sig[0] = -1;
+    if (g_auth_sig[1] >= 0) close(g_auth_sig[1]), g_auth_sig[1] = -1;
+    free(log.rec);
+    remote_link_free(&link);
+    transport_stop(&t);
+    return exit_rc;
+}

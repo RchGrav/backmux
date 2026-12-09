@@ -6,6 +6,8 @@ usage: backmux remote add <name> -- <command>...
        backmux remote unlink <name>
        backmux remote color <name> [<color>]
        backmux remote rename <name> <new-name>
+       backmux remote agent-install <name> <harness>
+       backmux remote agent-auth <name> <harness> [-- <command>...]
 
 Configure remote machines
 
@@ -41,6 +43,15 @@ new machine with ssh and saves it under its host name.
                  the new name, and the old name still reaches it. A link
                  connects again under the new name; processes running
                  there keep running.
+  agent-install <name> <harness>
+                 probe the machine's OS and architecture and install an
+                 ACP harness (claude, codex, agy, opencode, or gemini) in
+                 user space under ~/.cache/backmux/agents/<harness>/ if it
+                 is not already present
+  agent-auth <name> <harness> [-- <command>...]
+                 run the harness login command on the machine through the
+                 shim with local OAuth loopback relaying. Set
+                 BACKMUX_OAUTH_NO_BROWSER=1 to skip launching the browser.
 
 The Record Manager's Remotes tab does the same: n adds a machine, e
 changes its command, l links or unlinks it, c checks it, o sets its next

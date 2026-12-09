@@ -2,6 +2,7 @@
 
 pub mod broker;
 pub mod client;
+pub mod deploy;
 pub mod harnesses;
 pub mod protocol;
 pub mod transport;

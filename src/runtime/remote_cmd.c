@@ -26,7 +26,9 @@ static const char usage[] =
     "       backmux remote link <name>\n"
     "       backmux remote unlink <name>\n"
     "       backmux remote color <name> [<color>]\n"
-    "       backmux remote rename <name> <new-name>\n";
+    "       backmux remote rename <name> <new-name>\n"
+    "       backmux remote agent-install <name> <harness>\n"
+    "       backmux remote agent-auth <name> <harness> [-- <command>...]\n";
 
 #define LINK_WAIT_MS 15000
 
@@ -253,6 +255,11 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(store, home);
     if (argc == 2 && !strcmp(argv[0], "link")) return link_machine(store, home, argv[1]);
     if (argc == 2 && !strcmp(argv[0], "check")) return check_machine(home, argv[1]);
+    if (argc == 3 && !strcmp(argv[0], "agent-install")) return remote_agent_install(home, argv[1], argv[2]);
+    if (argc >= 3 && !strcmp(argv[0], "agent-auth")) {
+        int extra_at = (argc >= 4 && !strcmp(argv[3], "--")) ? 4 : 3;
+        return remote_agent_auth(home, argv[1], argv[2], argc - extra_at, argv + extra_at);
+    }
     if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color")) return color_machine(store, home, argv[1], argc == 3 ? argv[2] : NULL);
     if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
     if (argc == 3 && !strcmp(argv[0], "rename")) {

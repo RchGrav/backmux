@@ -77,6 +77,7 @@ dkms.conf
 /lines-test
 /viewer-test
 /viewer-demo
+/shim-oauth-test
 
 # Local scratch/test executable
 /hello

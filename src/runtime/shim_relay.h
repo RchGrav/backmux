@@ -38,8 +38,6 @@ struct shim_apply {
     bool exited;
     int status;
     char why[256]; /* what failed, once something did */
-    void (*on_output)(void *ctx, const unsigned char *p, size_t n);
-    void *on_output_ctx;
 };
 /* Opens the recording beside log_path (NAME.log) to go on in it, and the
  * place an earlier relay kept. */
@@ -70,6 +68,7 @@ struct shim_oauth {
 };
 void shim_oauth_init(struct shim_oauth *o);
 int shim_oauth_wake_fd(const struct shim_oauth *o);
+uint16_t shim_oauth_active_port(const struct shim_oauth *o);
 void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len);
 void shim_oauth_on_tcp(struct shim_oauth *o, struct remote_link *link, const struct remote_frame *f);
 void shim_oauth_on_disconnect(struct shim_oauth *o);

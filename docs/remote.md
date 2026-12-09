@@ -101,13 +101,14 @@ frames; `conn_id > 0` for `O`, `D`, and `C` frames), a length
 | `D` tcp data | either way (ch > 0) | raw TCP stream bytes |
 | `C` tcp close | either way (ch > 0) | empty payload (EOF or connect error) |
 
-For remote OAuth sign-in, the relay (`src/runtime/shim_oauth.c`) scans remote
+For remote OAuth sign-in (`backmux remote agent-auth`), the auth client
+(`src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`) scans live remote
 terminal output (`SHIM_REC_OUTPUT`) for `https://` URLs with a loopback
 `redirect_uri` (`127.0.0.1`, `localhost`, or `[::1]`) and unprivileged port
-(`1024..=65535`). Valid URLs start a local loopback listener that tunnels
-callbacks over `O`/`D`/`C` frames without modifying the remote shell's
-environment. Invalid or unrelated URLs are ignored and never disrupt an active
-relay.
+(`1024..=65535`). Ordinary `--host` sessions do not scan output for OAuth URLs.
+Valid URLs start a local loopback listener that tunnels callbacks over
+`O`/`D`/`C` frames without modifying the remote shell's environment. Invalid or
+unrelated URLs are ignored and never disrupt an active relay.
 
 The spool log holds records: a type byte, a length (u32, big-endian), and
 the payload. The types are output (`o`), the recorder's archive calls
