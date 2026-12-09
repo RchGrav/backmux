@@ -15,6 +15,7 @@ use crate::acp::server_replay::{
     set_result_backmux_meta,
 };
 use crate::acp::server_state::BrokerState;
+use crate::acp::server_turns::extract_client_name;
 
 impl BrokerState {
     pub(crate) fn handle_initialize(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
@@ -27,6 +28,11 @@ impl BrokerState {
                 );
                 self.send_json_to(client_id, &resp);
                 return Ok(());
+            }
+        }
+        if let Some(name) = extract_client_name(params.as_ref()) {
+            if let Some(c) = self.clients.get_mut(&client_id) {
+                c.name = Some(name);
             }
         }
         if let Some(role_req) = extract_backmux_role(params.as_ref()) {
@@ -91,6 +97,10 @@ impl BrokerState {
             client.joined = true;
         }
         self.ever_joined = true;
+        // The replay ends with the current turn state, then the marker.
+        if !self.send_turn_state(client_id) {
+            return Ok(());
+        }
         for notif in replay_complete_notifications(&self.session_id, upto_seq, self.protocol_version) {
             if !self.send_json_to(client_id, &notif) {
                 return Ok(());
@@ -158,8 +168,10 @@ impl BrokerState {
         if let Some(c) = self.clients.get_mut(&client_id) {
             c.role = ClientRole::Controller;
         }
+        let (name, prev_name) = (self.client_name(client_id), self.client_name_value(prev));
         self.record_and_broadcast_broker_event(json!({
-            "type": "controller_changed", "controller": client_id, "previous": prev
+            "type": "controller_changed", "controller": client_id, "controllerName": name,
+            "previous": prev, "previousName": prev_name
         }));
         prev
     }

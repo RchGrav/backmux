@@ -56,6 +56,8 @@ pub struct SessionTarget {
     pub cwd: String,
     /// Ask for control when joining (`_meta.backmux.role`).
     pub want_control: bool,
+    /// The name other clients' notices use (`_meta.backmux.client.name`).
+    pub client_name: String,
 }
 
 /// One attached ACP broker session.
@@ -70,6 +72,7 @@ pub struct Session {
     next_id: u64,
     pending: HashMap<u64, Pending>,
     prompts_running: usize,
+    agent_turn: bool,
     queued: VecDeque<String>,
     waiting_permission: bool,
     config: ConfigOptions,
@@ -98,6 +101,7 @@ impl Session {
             next_id: 1,
             pending: HashMap::new(),
             prompts_running: 0,
+            agent_turn: false,
             queued: VecDeque::new(),
             waiting_permission: false,
             config: ConfigOptions::default(),
@@ -130,7 +134,7 @@ impl Session {
             SessionState::Connecting
         } else if self.waiting_permission {
             SessionState::WaitingForUser { controlling }
-        } else if self.prompts_running > 0 {
+        } else if self.prompts_running > 0 || self.agent_turn {
             SessionState::Running { controlling }
         } else {
             SessionState::Idle { controlling }
@@ -167,12 +171,11 @@ impl Session {
         Effect::Send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
     }
 
+    /// `_meta.backmux`: the role asked for (none means the broker's choice)
+    /// and the client's name.
     fn role_meta(&self) -> Value {
-        if self.target.want_control {
-            json!({"backmux": {"role": "controller"}})
-        } else {
-            json!({})
-        }
+        let role = self.target.want_control.then_some("controller");
+        json!({"backmux": {"role": role, "client": {"name": self.target.client_name}}})
     }
 
     /// The first message: `initialize`.
@@ -448,15 +451,17 @@ impl Session {
         let mut entries = Vec::new();
         match event["type"].as_str().unwrap_or("") {
             "replay_complete" => entries = self.stream.close(),
+            "turn_started" | "turn_ended" => self.agent_turn = event["type"] == "turn_started",
             "controller_changed" if !replayed => {
                 let now = event["controller"].as_u64();
+                let name = event["controllerName"].as_str().map_or_else(|| format!("client {}", now.unwrap_or(0)), str::to_string);
                 let was = self.controlling;
                 self.controlling = now.is_some() && now == self.client_id;
                 let text = match now {
                     _ if self.controlling && !was => "This pane controls the session.".to_string(),
                     _ if self.controlling => String::new(),
-                    Some(other) if was => format!("Control moved to client {other}. This pane is watching. Ctrl-T to take control."),
-                    Some(other) => format!("Control moved to client {other}."),
+                    Some(_) if was => format!("Control moved to {name}. This pane is watching. Ctrl-T to take control."),
+                    Some(_) => format!("Control moved to {name}."),
                     None => "No client controls the session.".to_string(),
                 };
                 if !text.is_empty() {
