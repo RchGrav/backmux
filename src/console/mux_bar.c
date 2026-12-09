@@ -84,7 +84,7 @@ void mux_draw_bar(struct mux *m) {
         unsigned dots[2] = {0, 0};
         for (int w = 0; w < 9; w++)
             if (lit[w]) dots[(w % 3) / 2] |= bit[(w % 3) % 2][w / 3];
-        bool open = mux_panel_is_open(m, map == 0 ? PANEL_WINDOWS : PANEL_ZONES);
+        bool open = mux_panel_lit(m, map == 0 ? PANEL_WINDOWS : PANEL_ZONES);
         b = ITEM(0, 8, open ? &ST_WIN_CUR : &ST_WIN, map == 0 ? BA_WINMAP : BA_ZONEMAP);
         char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);

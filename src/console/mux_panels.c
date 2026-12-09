@@ -76,13 +76,30 @@ void mux_panel_open(struct mux *m, int which) {
         float_open(f, x, y, body_w(which), body_h(which) + 1);
         if (which == PANEL_WINDOWS) mux_windows_panel_opened(m);
     }
+    m->pn.temp[which] = false;
     give_keys(m, which);
+}
+
+/* A key on one map panel that goes to the other (z or t on the windows
+ * panel, w, Enter or a digit on the terminal panel). A panel the keys
+ * leave closes if this opened it; one already open stays, as the person
+ * put it there, and only gets the keys. */
+void mux_panel_switch(struct mux *m, int from, int to) {
+    bool was = m->pn.f[to].open, temp = m->pn.temp[to];
+    if (m->pn.temp[from]) mux_panel_close(m, from);
+    mux_panel_open(m, to);
+    m->pn.temp[to] = was ? temp : true;
+}
+
+bool mux_panel_lit(const struct mux *m, int which) {
+    return m->pn.f[which].open && !m->pn.temp[which];
 }
 
 void mux_panel_close(struct mux *m, int which) {
     struct float_win *f = &m->pn.f[which];
     f->open = false;
     f->grab = FW_NONE;
+    m->pn.temp[which] = false;
     if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
     if (m->pn.held == which) m->pn.held = PANEL_NONE;
     if (which == PANEL_WINDOWS) m->pn.drag.on = false;
@@ -93,8 +110,10 @@ void mux_panel_close(struct mux *m, int which) {
     m->dirty = true;
 }
 
+/* Its map on the bar, or the prefix then w or T: a temporary panel is
+ * pinned, an open one closes, a closed one opens. */
 void mux_panel_toggle(struct mux *m, int which) {
-    if (m->pn.f[which].open) mux_panel_close(m, which);
+    if (m->pn.f[which].open && !m->pn.temp[which]) mux_panel_close(m, which);
     else mux_panel_open(m, which);
 }
 
@@ -178,6 +197,7 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     }
     if (press) {
         m->pn.held = which;
+        m->pn.temp[which] = false; /* a click pins it */
         give_keys(m, which);
     }
     m->dirty = true;

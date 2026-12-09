@@ -213,9 +213,9 @@ void mux_align_window(struct mux *m, int w) {
 }
 
 /* Zone z (0-8): the view goes to its lowest-numbered window with a pane,
- * and that window's first pane becomes the active one. An empty zone gets a
- * new pane in window 1. Why: the screen always shows a pane, and a
- * person who picks an empty zone means to work there. */
+ * and that window's first pane becomes the active one; an empty zone shows
+ * its window 1, empty. Why no new pane: only a launch or a split starts
+ * one. */
 void mux_go_zone(struct mux *m, int zone) {
     if (zone < 0 || zone >= MUX_ZONES) return;
     for (int r = zone * 36; r < zone * 36 + 36; r++) {
@@ -225,13 +225,8 @@ void mux_go_zone(struct mux *m, int zone) {
         mux_focus_in_view(m);
         return;
     }
-    int vx = m->vx, vy = m->vy, s = mux_rank_slot(zone * 36);
-    m->vx = s % MUX_MAP, m->vy = s / MUX_MAP; /* where the new pane goes */
-    mux_new_terminal(m, -1);
-    for (int r = zone * 36; r < zone * 36 + 36; r++)
-        if (m->base[mux_rank_slot(r)]) return;
-    m->vx = vx, m->vy = vy; /* it did not start: back where it was */
-    mux_relayout(m);
+    mux_align_window(m, zone * 9);
+    mux_focus_in_view(m);
 }
 
 /* After panes left or the view changed: lay out again, and keep a pane in

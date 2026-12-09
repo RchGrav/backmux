@@ -20,8 +20,9 @@ NEW PANES AND ZONES
                     first free quad in the order A, D, B, C; with the
                     window full, the next window; with the zone
                     full, the next zone no other terminal shows
-  Ctrl-Space T      Open the terminal panel: arrows and 1-9 go to a zone
-  Ctrl-Space w      Open the windows panel
+  Ctrl-Space T      Open or close the terminal panel: arrows and 1-9 go
+                    to a zone
+  Ctrl-Space w      Open or close the windows panel
   Ctrl-Space Alt-1 to Alt-5
                     tmux's layouts for the active pane's window, the
                     active pane as main: Alt-1 even-horizontal and Alt-2
@@ -42,7 +43,8 @@ THE WINDOWS PANEL (Ctrl-Space w)
   /               Toggle the window's [|] or [-]
   | or \  -        Set the window's control to [|], or to [-]
   ]  [            Cut the pane under the cursor; paste it at the cursor
-  z               Open the terminal panel
+  z or t          Go to the terminal panel; opened here, it closes
+                  when 1-9, Enter or w comes back
   Esc             Cancel a cut; else close the panel
 
 THE RECORD MANAGER (Ctrl-Space r)

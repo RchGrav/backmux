@@ -62,12 +62,17 @@ struct mux_panels {
     int cx, cy;
     char cut[ID_STR_LEN];
     bool handle;
+    /* opened by a key on the other panel (mux_panel_switch): unlit on the
+     * bar, and closed when the keys go back; a click pins it */
+    bool temp[PANELS];
 };
 
 /* mux_panels.c */
 bool mux_panel_is_open(const struct mux *m, int which);
 void mux_panel_open(struct mux *m, int which); /* opens it, or brings it up with the keyboard */
 void mux_panel_close(struct mux *m, int which);
+void mux_panel_switch(struct mux *m, int from, int to); /* the keys from one panel to the other */
+bool mux_panel_lit(const struct mux *m, int which);    /* open and pinned: its map on the bar lit */
 void mux_panel_toggle(struct mux *m, int which);
 void mux_panels_stop(struct mux *m); /* a drag, a held button, the magnifier: all dropped */
 int mux_panel_body_row(const struct mux *m, int which);
