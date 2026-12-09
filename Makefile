@@ -230,6 +230,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
 	@$(MAKE) shim-oauth-test

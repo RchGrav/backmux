@@ -12,6 +12,8 @@ use crate::ui::{self, InterfaceConfig, UiError};
 pub struct bm_interface_cfg_t {
     pub version: *const c_char,
     pub cwd: *const c_char,
+    /// The user's store directory, where ACP broker sockets are; may be null.
+    pub store_dir: *const c_char,
 }
 
 /// Runs the Backmux primary-screen interactive interface until exit.
@@ -50,7 +52,15 @@ pub unsafe extern "C" fn bm_interface_run(
             }
         };
 
-        match ui::run(InterfaceConfig { version, cwd }) {
+        let store_dir = match opt_cstr(cfg_ref.store_dir, "store_dir") {
+            Ok(dir) => dir.map(std::path::PathBuf::from),
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+
+        match ui::run(InterfaceConfig { version, cwd, store_dir }) {
             Ok(()) => BM_OK,
             Err(UiError::NotATty) => {
                 write_error(err, err_cap, "backmux interface requires a terminal");

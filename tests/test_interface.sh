@@ -46,7 +46,7 @@ grep -q 'requires a terminal' "$TMP/notty.err" || fail "missing terminal error: 
 
 # 3. Drive `backmux interface` inside a detached Backmux PTY. The first start
 # offers the first-run wizard; Esc skips it and saves wizard skipped.
-(cd "$WORK" && "$BM" detach --name ui-test -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
+(cd "$WORK" && "$BM" detach --name ui-test --size 80 40 -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
 "$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "welcome/status never appeared"
 "$BM" wait ui-test --match 'First run: set up Backmux' --timeout 5000 >/dev/null \
   || fail "first start did not offer the wizard: $("$BM" peek ui-test)"
@@ -62,7 +62,8 @@ grep -q '/ for commands' <<<"$screen" || fail "welcome missing tips: $screen"
 grep -q '────────' <<<"$screen" || fail "missing horizontal rules: $screen"
 grep -q 'idle · no agent' <<<"$screen" || fail "missing status line: $screen"
 
-# 4. /help prints key table and available commands above the rules.
+# 4. /help prints key table and available commands above the rules (the pane
+# is 40 rows, so the whole table stays on the screen).
 "$BM" send ui-test '/help' --enter || fail "send /help failed"
 "$BM" wait ui-test --match 'Leave the interface' --timeout 5000 >/dev/null || fail "/help output missing"
 screen="$("$BM" peek ui-test)"

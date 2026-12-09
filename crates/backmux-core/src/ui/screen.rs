@@ -23,6 +23,9 @@ pub enum InlinePopup<'a> {
     /// The one-line first-run offer.
     Offer,
     Wizard(&'a Wizard),
+    /// Rows that each fit the width: the agent's text still arriving, or
+    /// the reasoning panel.
+    Lines(Vec<Line<'static>>),
 }
 
 impl InlinePopup<'_> {
@@ -33,6 +36,7 @@ impl InlinePopup<'_> {
             InlinePopup::FileComplete(comp) => comp.desired_height(max_rows),
             InlinePopup::Offer => max_rows.min(1),
             InlinePopup::Wizard(w) => wizard_height(w, max_rows),
+            InlinePopup::Lines(lines) => (lines.len() as u16).min(max_rows),
         }
     }
 }
@@ -68,8 +72,19 @@ pub fn welcome_lines(info: &WelcomeInfo) -> Vec<Line<'static>> {
     ]
 }
 
-/// Converts transcript entries into styled ratatui lines for `insert_before`.
+/// Converts transcript entries into styled ratatui lines for `insert_before`,
+/// with a blank line after them.
 pub fn entries_to_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
+    let mut lines = session_lines(entries);
+    if !lines.is_empty() {
+        lines.push(Line::from(""));
+    }
+    lines
+}
+
+/// Converts transcript entries into styled lines with nothing added: the
+/// agent's session prints its text as it arrives.
+pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for entry in entries {
         match entry {
@@ -99,13 +114,16 @@ pub fn entries_to_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
                     Style::default().add_modifier(Modifier::BOLD),
                 )));
             }
-            TranscriptEntry::Plain(text) => {
+            TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
                 lines.push(Line::from(text.clone()));
             }
+            TranscriptEntry::Dim(text) => {
+                lines.push(Line::from(Span::styled(
+                    text.clone(),
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
         }
-    }
-    if !lines.is_empty() {
-        lines.push(Line::from(""));
     }
     lines
 }
@@ -185,6 +203,11 @@ pub fn render_inline_chrome(
             InlinePopup::FileComplete(comp) => render_file_complete(frame, chunks[0], comp),
             InlinePopup::Offer => render_offer(frame, chunks[0]),
             InlinePopup::Wizard(w) => popup_cursor = render_wizard(frame, chunks[0], w),
+            InlinePopup::Lines(lines) => {
+                let skip = lines.len().saturating_sub(chunks[0].height as usize);
+                let shown: Vec<Line<'static>> = lines.iter().skip(skip).cloned().collect();
+                frame.render_widget(Paragraph::new(shown), chunks[0]);
+            }
         }
     }
 

@@ -36,6 +36,8 @@ impl AgentStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionState {
     IdleNoAgent,
+    /// An agent is being started or joined.
+    Connecting,
     Idle { controlling: bool },
     Running { controlling: bool },
     WaitingForUser { controlling: bool },
@@ -66,6 +68,7 @@ impl StatusState {
         match self.session {
             SessionState::IdleNoAgent if self.agents_off => "idle · no agents".to_string(),
             SessionState::IdleNoAgent => "idle · no agent".to_string(),
+            SessionState::Connecting => "connecting".to_string(),
             SessionState::Idle { controlling } => {
                 format!("idle · {}", role_label(controlling))
             }
@@ -89,7 +92,7 @@ impl StatusState {
 
 fn role_label(controlling: bool) -> &'static str {
     if controlling {
-        "controlling"
+        "controller"
     } else {
         "watching"
     }
@@ -154,7 +157,14 @@ mod tests {
             }),
             agents_off: false,
         };
-        assert_eq!(s.left_text(), "idle · controlling");
+        assert_eq!(s.left_text(), "idle · controller");
         assert_eq!(s.right_text(), "claude · opus · thinking: high · pi");
+        let watching = StatusState {
+            session: SessionState::Running { controlling: false },
+            agent: Some(AgentStatus { harness: "codex".into(), model: None, thinking: Some("low".into()), machine: None }),
+            agents_off: false,
+        };
+        assert_eq!(watching.left_text(), "running · watching");
+        assert_eq!(watching.right_text(), "codex · thinking: low");
     }
 }
