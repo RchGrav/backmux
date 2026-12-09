@@ -80,6 +80,7 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
     vterm_screen_reset(s->vs, 1);
     s->live = true;
     backmux_screen_init_selection(s);
+    backmux_screen_init_links(s);
     /* Set the first 16 ANSI palette entries for screen rendering. Bright white
      * is distinct from normal white; other indexed and truecolor values
      * retain their existing values. */
@@ -104,6 +105,7 @@ void backmux_screen_free(struct backmux_screen *s) {
     free(s->clip);
     free(s->clip_ready);
     free(s->pushrow);
+    backmux_screen_free_links(s);
     free(s);
 }
 

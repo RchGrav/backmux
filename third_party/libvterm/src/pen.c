@@ -185,6 +185,12 @@ INTERNAL void vterm_state_resetpen(VTermState *state)
   state->pen.bg = state->default_bg;  setpenattr_col(state, VTERM_ATTR_BACKGROUND, state->default_bg);
 }
 
+void vterm_state_set_link(VTermState *state, int id) /* backmux patch */
+{
+  state->pen.link = id & 0xffff;
+  setpenattr_int(state, VTERM_ATTR_LINK, state->pen.link);
+}
+
 INTERNAL void vterm_state_savepen(VTermState *state, int save)
 {
   if(save) {
@@ -204,6 +210,7 @@ INTERNAL void vterm_state_savepen(VTermState *state, int save)
     setpenattr_bool(state, VTERM_ATTR_SMALL,     state->pen.small);
     setpenattr_int (state, VTERM_ATTR_BASELINE,  state->pen.baseline);
     setpenattr_bool(state, VTERM_ATTR_DIM,       state->pen.dim);
+    setpenattr_int (state, VTERM_ATTR_LINK,      state->pen.link); /* backmux patch */
 
     setpenattr_col( state, VTERM_ATTR_FOREGROUND, state->pen.fg);
     setpenattr_col( state, VTERM_ATTR_BACKGROUND, state->pen.bg);

@@ -90,6 +90,7 @@ void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCel
     if (vc->attrs.blink) hc->attrs |= BACKMUX_ATTR_BLINK;
     if (vc->attrs.conceal) hc->attrs |= BACKMUX_ATTR_CONCEAL;
     if (vc->attrs.dim) hc->attrs |= BACKMUX_ATTR_DIM;
+    hc->link = (uint16_t)vc->attrs.link;
     if (VTERM_COLOR_IS_DEFAULT_FG(&vc->fg)) hc->flags |= BACKMUX_CELL_FG_DEFAULT;
     else if (VTERM_COLOR_IS_INDEXED(&vc->fg)) {
         hc->flags |= BACKMUX_CELL_FG_INDEXED;
