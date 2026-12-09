@@ -3,7 +3,7 @@ usage: backmux acp --attach <id>
        backmux acp [--agent <harness>] [--session <id>] [--vault]
                    [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
 
-Run an editor's agent remotely or attach to an ACP broker
+Run or attach to an ACP agent
 
 backmux acp bridges an ACP (Agent Client Protocol) client on standard input
 and output to an agent harness or to a running ACP broker.
