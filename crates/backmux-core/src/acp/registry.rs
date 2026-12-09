@@ -2,22 +2,24 @@
 //!
 //! Fetches `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`
 //! (overridable via `BACKMUX_ACP_REGISTRY_URL` or local `BACKMUX_ACP_REGISTRY_FILE`),
-//! caches it at `~/.cache/backmux/acp-registry.json` (`0600`) for 24 hours, and
-//! falls back to the cached copy or built-in harnesses when offline.
+//! caches HTTPS responses at `~/.cache/backmux/acp-registry.json` (`0600`) for
+//! 24 hours, and falls back to the cached copy or built-in harnesses when offline.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, DirBuilder};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
 pub use crate::acp::registry_detect::{
-    detect_agent, detect_registry_agents, env_vec, find_on_path, is_executable, package_argv,
-    resolve_installed_agent, AgentAvailability, AgentEntry, InstallMethod, InstallSource,
+    detect_agent, detect_registry_agents, env_vec, find_on_path, is_executable, is_pinned_package,
+    package_argv, resolve_installed_agent, AgentAvailability, AgentEntry, ApprovedMarker,
+    InstallMethod, InstallSource, ResolvedAgentLaunch,
 };
 
 pub const DEFAULT_REGISTRY_URL: &str =
@@ -26,12 +28,17 @@ pub const REGISTRY_CACHE_TTL: Duration = Duration::from_secs(86_400);
 pub const ENV_REGISTRY_URL: &str = "BACKMUX_ACP_REGISTRY_URL";
 pub const ENV_REGISTRY_FILE: &str = "BACKMUX_ACP_REGISTRY_FILE";
 
+static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpRegistry {
     #[serde(default)]
     pub version: String,
     #[serde(default)]
     pub agents: Vec<RegistryAgent>,
+    /// True only when loaded from an explicit `BACKMUX_ACP_REGISTRY_FILE` override.
+    #[serde(skip)]
+    pub source_is_local_file: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,10 +136,23 @@ pub fn agent_install_dir(home: &Path, id: &str, version: &str) -> PathBuf {
     agents_cache_root(home).join(id).join(ver)
 }
 
+/// Validates a single path segment (`id` or `version`) so it cannot escape
+/// `~/.cache/backmux/agents/`.
+pub fn safe_path_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg.len() <= 128
+        && seg != "."
+        && seg != ".."
+        && !seg.starts_with('.')
+        && !seg.contains('/')
+        && !seg.contains('\\')
+        && !seg.bytes().any(|b| b.is_ascii_control())
+}
+
 /// Validates that a registry `cmd` is a safe relative path without traversal.
 pub fn safe_relative_cmd(cmd: &str) -> Option<PathBuf> {
     let p = Path::new(cmd);
-    if p.is_absolute() || cmd.is_empty() {
+    if p.is_absolute() || cmd.is_empty() || cmd.contains('\\') {
         return None;
     }
     let mut clean = PathBuf::new();
@@ -150,19 +170,111 @@ pub fn safe_relative_cmd(cmd: &str) -> Option<PathBuf> {
     }
 }
 
-/// Extracts the host (or `"local file"`) from a download URL for confirmation prompts.
-pub fn host_from_url(url: &str) -> String {
-    if url.starts_with("file://") || url.starts_with('/') {
-        return "local file".to_string();
+/// Refuses registry environment variables that alter loading, shells, proxies,
+/// or TLS trust (case-insensitive).
+pub fn is_forbidden_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "PATH"
+            | "NODE_OPTIONS"
+            | "PYTHONPATH"
+            | "BASH_ENV"
+            | "SSL_CERT_FILE"
+            | "NODE_EXTRA_CA_CERTS"
+    ) || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.ends_with("_PROXY")
+}
+
+/// Validates all environment entries from a registry distribution.
+pub fn validate_registry_env(env: &BTreeMap<String, String>) -> Result<(), String> {
+    for (k, v) in env {
+        let mut bytes = k.bytes();
+        let valid_name = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid_name {
+            return Err(format!("invalid environment variable name in registry: '{k}'"));
+        }
+        if is_forbidden_env_key(k) {
+            return Err(format!("refused dangerous environment variable '{k}' from registry"));
+        }
+        if v.bytes().any(|b| matches!(b, b'\0' | b'\n' | b'\r')) {
+            return Err(format!("invalid value for environment variable '{k}' in registry"));
+        }
     }
-    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
-    let authority = rest.split('/').next().unwrap_or(rest);
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    if host_port.is_empty() {
-        url.to_string()
-    } else {
-        host_port.to_string()
+    Ok(())
+}
+
+/// Parses an `https://` URL and returns its validated host (or `[ipv6]`).
+/// Strips `#fragment` and `?query` before authority parsing and rejects any
+/// `@` userinfo, control characters, or malformed host/port.
+pub fn parse_https_host(url: &str) -> Result<String, String> {
+    if url.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return Err("archive URL contains whitespace or control characters".to_string());
     }
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| format!("archive URL must use https:// (got '{url}')"))?;
+    let before_frag = rest.split('#').next().unwrap_or(rest);
+    let before_query = before_frag.split('?').next().unwrap_or(before_frag);
+    let authority = before_query.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("archive URL has an empty host".to_string());
+    }
+    if authority.contains('@') {
+        return Err("archive URL must not contain userinfo ('@')".to_string());
+    }
+    if authority.starts_with('[') {
+        let end = authority
+            .find(']')
+            .ok_or_else(|| "archive URL has an unclosed IPv6 host".to_string())?;
+        let ipv6 = &authority[1..end];
+        if ipv6.is_empty() || !ipv6.bytes().all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.') {
+            return Err("archive URL has an invalid IPv6 host".to_string());
+        }
+        let after = &authority[end + 1..];
+        if !after.is_empty() {
+            let port = after
+                .strip_prefix(':')
+                .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(|| "archive URL has an invalid port".to_string())?;
+            let _ = port.parse::<u16>().map_err(|_| "archive URL port out of range")?;
+        }
+        return Ok(authority[..=end].to_string());
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return Err(format!("archive URL has an invalid host '{host}'"));
+    }
+    if let Some(p) = port {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().is_err() {
+            return Err(format!("archive URL has an invalid port '{p}'"));
+        }
+    }
+    Ok(host.to_string())
+}
+
+/// Validates an archive URL and returns the display host. Local `file://` or
+/// absolute paths are allowed ONLY when `allow_local` is true (i.e. registry
+/// was loaded from `BACKMUX_ACP_REGISTRY_FILE`).
+pub fn validate_archive_url(url: &str, allow_local: bool) -> Result<String, String> {
+    if allow_local && (url.starts_with("file://") || url.starts_with('/')) {
+        if url.bytes().any(|b| b.is_ascii_control()) {
+            return Err("local archive path contains control characters".to_string());
+        }
+        return Ok("local file".to_string());
+    }
+    parse_https_host(url)
 }
 
 /// Parses `registry.json` text into an `AcpRegistry`.
@@ -180,6 +292,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
     };
     AcpRegistry {
         version: "fallback".to_string(),
+        source_is_local_file: false,
         agents: vec![
             RegistryAgent {
                 id: "claude".into(),
@@ -241,18 +354,29 @@ fn cache_is_fresh(path: &Path, ttl: Duration) -> bool {
         .is_ok_and(|age| age < ttl)
 }
 
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("cannot create private dir {}: {e}", dir.display()))?;
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    Ok(())
+}
+
 fn write_cache_atomic(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("cannot create cache dir: {e}"))?;
+        ensure_private_dir(parent)?;
     }
-    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| format!("cannot open cache temp file: {e}"))?;
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
     file.write_all(content.as_bytes())
         .and_then(|_| file.sync_all())
         .map_err(|e| {
@@ -265,34 +389,43 @@ fn write_cache_atomic(path: &Path, content: &str) -> Result<(), String> {
     })
 }
 
-fn fetch_url_text(url: &str, enforce_https: bool) -> Result<String, String> {
+fn fetch_url_text(url: &str) -> Result<(String, bool), String> {
     if let Some(local) = url.strip_prefix("file://") {
-        return fs::read_to_string(local).map_err(|e| format!("cannot read {local}: {e}"));
+        let text = fs::read_to_string(local).map_err(|e| format!("cannot read {local}: {e}"))?;
+        return Ok((text, false));
+    }
+    let is_https = url.starts_with("https://");
+    if is_https {
+        parse_https_host(url)?;
     }
     let mut curl = Command::new("curl");
-    if enforce_https {
-        curl.args(["--proto", "=https", "--tlsv1.2"]);
+    if is_https {
+        curl.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
     }
-    curl.args(["--max-time", "10", "-fsSL", url])
+    curl.args(["--max-time", "10", "-fsSL", "--", url])
         .stdin(Stdio::null());
     if let Ok(out) = curl.output() {
         if out.status.success() {
-            return String::from_utf8(out.stdout)
-                .map_err(|e| format!("registry response is not UTF-8: {e}"));
+            let text = String::from_utf8(out.stdout)
+                .map_err(|e| format!("registry response is not UTF-8: {e}"))?;
+            return Ok((text, is_https));
         }
     }
     let mut wget = Command::new("wget");
-    if enforce_https {
+    if is_https {
         wget.args(["--https-only", "--secure-protocol=TLSv1_2"]);
     }
-    wget.args(["-T", "10", "-qO-", url]).stdin(Stdio::null());
+    wget.args(["--timeout=10", "-qO-", "--", url])
+        .stdin(Stdio::null());
     let out = wget
         .output()
         .map_err(|e| format!("cannot fetch ACP registry: {e}"))?;
     if !out.status.success() {
         return Err(format!("ACP registry fetch exited with {}", out.status));
     }
-    String::from_utf8(out.stdout).map_err(|e| format!("registry response is not UTF-8: {e}"))
+    let text = String::from_utf8(out.stdout)
+        .map_err(|e| format!("registry response is not UTF-8: {e}"))?;
+    Ok((text, is_https))
 }
 
 /// Loads the ACP registry with explicit override file, URL, and cache TTL.
@@ -304,7 +437,8 @@ pub fn load_registry_with(
 ) -> AcpRegistry {
     if let Some(file) = file_override {
         if let Ok(text) = fs::read_to_string(file) {
-            if let Ok(reg) = parse_registry(&text) {
+            if let Ok(mut reg) = parse_registry(&text) {
+                reg.source_is_local_file = true;
                 return reg;
             }
         }
@@ -320,13 +454,14 @@ pub fn load_registry_with(
         }
     }
 
-    let (url, enforce_https) = match url_override {
-        Some(u) if !u.is_empty() => (u, false),
-        _ => (DEFAULT_REGISTRY_URL, true),
-    };
-    if let Ok(text) = fetch_url_text(url, enforce_https) {
+    let url = url_override
+        .filter(|u| !u.is_empty())
+        .unwrap_or(DEFAULT_REGISTRY_URL);
+    if let Ok((text, is_https)) = fetch_url_text(url) {
         if let Ok(reg) = parse_registry(&text) {
-            let _ = write_cache_atomic(&cpath, &text);
+            if is_https {
+                let _ = write_cache_atomic(&cpath, &text);
+            }
             return reg;
         }
     }

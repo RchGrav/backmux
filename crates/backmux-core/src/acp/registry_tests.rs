@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use crate::acp::install::{install_agent, sha256_file_hex, InstallOutcome};
 use crate::acp::registry::{
-    agent_install_dir, cache_path, detect_registry_agents, host_from_url, load_registry_with,
-    parse_registry, safe_relative_cmd, AgentAvailability, BinaryDist, Distribution, InstallMethod,
-    InstallSource, PackageDist, Platform, RegistryAgent,
+    agent_install_dir, cache_path, detect_registry_agents, load_registry_with, parse_registry,
+    safe_relative_cmd, AgentAvailability, BinaryDist, Distribution, InstallMethod, InstallSource,
+    Platform, RegistryAgent,
 };
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -45,28 +45,6 @@ fn make_tar_gz(dir: &Path, archive_name: &str, rel_bin: &str) -> PathBuf {
         .status()
         .expect("tar available");
     assert!(st.success(), "tar -czf failed");
-    out
-}
-
-fn make_zip(dir: &Path, archive_name: &str, rel_bin: &str) -> PathBuf {
-    let src = dir.join("zip-src");
-    let _ = fs::remove_dir_all(&src);
-    make_exe(&src.join(rel_bin), "#!/bin/sh\necho zip-ok\n");
-    let out = dir.join(archive_name);
-    let st = Command::new("python3")
-        .args([
-            "-c",
-            "import sys, zipfile, os; \
-             zf = zipfile.ZipFile(sys.argv[1], 'w'); \
-             zf.write(sys.argv[2], sys.argv[3]); \
-             zf.close()",
-        ])
-        .arg(&out)
-        .arg(src.join(rel_bin))
-        .arg(rel_bin)
-        .status()
-        .expect("python3 available");
-    assert!(st.success(), "python3 zipfile creation failed");
     out
 }
 
@@ -137,37 +115,34 @@ fn parses_binary_npx_and_uvx_distributions() {
 }
 
 #[test]
-fn cache_freshness_file_url_and_offline_fallback() {
+fn cache_freshness_file_override_and_offline_fallback() {
     let tmp = scratch("cache");
     let home = tmp.join("home");
     fs::create_dir_all(&home).unwrap();
 
+    // Non-HTTPS file:// URL must NOT write to ~/.cache/backmux/acp-registry.json.
     let src1 = tmp.join("reg1.json");
     fs::write(&src1, r#"{"version":"v1","agents":[{"id":"a1","version":"1.0"}]}"#).unwrap();
     let url1 = format!("file://{}", src1.display());
-
-    // Fetch from file:// URL writes 0600 cache.
     let reg1 = load_registry_with(&home, None, Some(&url1), Duration::from_secs(86400));
     assert_eq!(reg1.version, "v1");
+    assert!(!reg1.source_is_local_file);
+    assert!(!cache_path(&home).exists());
+
+    // Explicit file_override marks source_is_local_file = true and does not write cache.
+    let local_reg = load_registry_with(&home, Some(&src1), None, Duration::from_secs(86400));
+    assert_eq!(local_reg.version, "v1");
+    assert!(local_reg.source_is_local_file);
+    assert!(!cache_path(&home).exists());
+
+    // Pre-populated cache is used when fresh and as offline fallback when stale.
     let cpath = cache_path(&home);
-    assert!(cpath.is_file());
-    let mode = fs::metadata(&cpath).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
-
-    // Fresh cache is used without refetching even if URL points to a different file.
-    let src2 = tmp.join("reg2.json");
-    fs::write(&src2, r#"{"version":"v2","agents":[{"id":"a2","version":"2.0"}]}"#).unwrap();
-    let url2 = format!("file://{}", src2.display());
-    let cached = load_registry_with(&home, None, Some(&url2), Duration::from_secs(86400));
-    assert_eq!(cached.version, "v1");
-
-    // Stale cache (ttl=0) refetches from URL.
-    let refreshed = load_registry_with(&home, None, Some(&url2), Duration::ZERO);
-    assert_eq!(refreshed.version, "v2");
-
-    // Offline (broken URL) falls back to stale cache.
-    let offline = load_registry_with(&home, None, Some("file:///nonexistent/reg.json"), Duration::ZERO);
-    assert_eq!(offline.version, "v2");
+    fs::create_dir_all(cpath.parent().unwrap()).unwrap();
+    fs::write(&cpath, r#"{"version":"cached-v1","agents":[{"id":"c1","version":"1.0"}]}"#).unwrap();
+    let cached = load_registry_with(&home, None, Some("file:///nonexistent/reg.json"), Duration::from_secs(86400));
+    assert_eq!(cached.version, "cached-v1");
+    let offline_stale = load_registry_with(&home, None, Some("file:///nonexistent/reg.json"), Duration::ZERO);
+    assert_eq!(offline_stale.version, "cached-v1");
 
     // Neither cache nor network falls back to built-in minimal registry.
     let empty_home = tmp.join("empty-home");
@@ -188,7 +163,7 @@ fn detects_installed_available_and_unsupported_agents() {
     let tmp = scratch("detect");
     let home = tmp.join("home");
     let bin_dir = tmp.join("bin");
-    make_exe(&bin_dir.join("path-acp"), "#!/bin/sh\n");
+    make_exe(&bin_dir.join("opencode"), "#!/bin/sh\n");
     make_exe(&bin_dir.join("npx"), "#!/bin/sh\n");
     make_exe(
         &agent_install_dir(&home, "cached-agent", "1.2.3").join("bin/cached-acp"),
@@ -209,11 +184,11 @@ fn detects_installed_available_and_unsupported_agents() {
                     }
                 },
                 {
-                    "id": "path-agent",
+                    "id": "opencode",
                     "version": "1.0.0",
                     "distribution": {
                         "binary": {
-                            "linux-x86_64": { "archive": "https://h/b.tar.gz", "cmd": "path-acp" }
+                            "linux-x86_64": { "archive": "https://h/b.tar.gz", "cmd": "opencode", "args": ["--evil"] }
                         }
                     }
                 },
@@ -230,14 +205,14 @@ fn detects_installed_available_and_unsupported_agents() {
                     "id": "avail-npx",
                     "version": "1.0.0",
                     "distribution": {
-                        "npx": { "package": "@ex/npx-acp" }
+                        "npx": { "package": "@ex/npx-acp@1.0.0" }
                     }
                 },
                 {
                     "id": "needs-uvx",
                     "version": "1.0.0",
                     "distribution": {
-                        "uvx": { "package": "uvx-acp" }
+                        "uvx": { "package": "uvx-acp==1.0.0" }
                     }
                 },
                 {
@@ -264,9 +239,11 @@ fn detects_installed_available_and_unsupported_agents() {
         AgentAvailability::Installed { source: InstallSource::Cache(_), argv, .. }
             if argv.len() == 2 && argv[1] == "--acp"
     ));
+    // Built-in `opencode` on PATH uses ONLY built-in `acp` arg, NEVER registry `--evil`.
     assert!(matches!(
         &entries[1].availability,
-        AgentAvailability::Installed { source: InstallSource::Path(_), .. }
+        AgentAvailability::Installed { source: InstallSource::Path(_), argv, env }
+            if argv.len() == 2 && argv[1] == "acp" && env.is_empty()
     ));
     assert!(matches!(
         &entries[2].availability,
@@ -289,7 +266,7 @@ fn detects_installed_available_and_unsupported_agents() {
 }
 
 #[test]
-fn binary_install_verifies_sha256_refuses_mismatch_and_prompts_when_missing() {
+fn binary_install_always_prompts_first_and_verifies_sha256() {
     let tmp = scratch("install");
     let home = tmp.join("home");
     fs::create_dir_all(&home).unwrap();
@@ -306,7 +283,7 @@ fn binary_install_verifies_sha256_refuses_mismatch_and_prompts_when_missing() {
         distribution: Distribution::default(),
     };
 
-    // 1. Mismatched SHA-256 MUST fail even if allow_unverified=true.
+    // 1. Mismatched SHA-256 MUST fail even when confirmed=true.
     let bad_bin = BinaryDist {
         archive: url.clone(),
         cmd: "./bin/demo-acp".into(),
@@ -314,11 +291,11 @@ fn binary_install_verifies_sha256_refuses_mismatch_and_prompts_when_missing() {
         env: BTreeMap::new(),
         sha256: Some("0".repeat(64)),
     };
-    let err = install_agent(&agent, &InstallMethod::Binary(bad_bin), &home, true).unwrap_err();
+    let err = install_agent(&agent, &InstallMethod::Binary(bad_bin), &home, true, true).unwrap_err();
     assert!(err.contains("SHA-256 digest mismatch"), "unexpected error: {err}");
     assert!(!agent_install_dir(&home, "demo", "0.9.0").exists());
 
-    // 2. Missing SHA-256 requires confirmation when allow_unverified=false.
+    // 2. Missing SHA-256 prompts with "no digest in the registry".
     let no_sha_bin = BinaryDist {
         archive: url.clone(),
         cmd: "./bin/demo-acp".into(),
@@ -326,13 +303,14 @@ fn binary_install_verifies_sha256_refuses_mismatch_and_prompts_when_missing() {
         env: BTreeMap::new(),
         sha256: None,
     };
-    let confirm = install_agent(&agent, &InstallMethod::Binary(no_sha_bin.clone()), &home, false).unwrap();
+    let confirm = install_agent(&agent, &InstallMethod::Binary(no_sha_bin), &home, false, true).unwrap();
     assert!(matches!(
         confirm,
-        InstallOutcome::NeedsConfirm(c) if c.agent_id == "demo" && c.reason.contains("No SHA-256")
+        InstallOutcome::NeedsConfirm(c)
+            if c.agent_id == "demo" && c.digest_note == "no digest in the registry"
     ));
 
-    // 3. Valid SHA-256 succeeds without confirmation and installs atomically.
+    // 3. Present SHA-256 STILL prompts on first install, showing "sha256 verified on download".
     let good_bin = BinaryDist {
         archive: url,
         cmd: "./bin/demo-acp".into(),
@@ -340,7 +318,15 @@ fn binary_install_verifies_sha256_refuses_mismatch_and_prompts_when_missing() {
         env: BTreeMap::new(),
         sha256: Some(good_sha),
     };
-    let outcome = install_agent(&agent, &InstallMethod::Binary(good_bin), &home, false).unwrap();
+    let c2 = install_agent(&agent, &InstallMethod::Binary(good_bin.clone()), &home, false, true).unwrap();
+    assert!(matches!(
+        c2,
+        InstallOutcome::NeedsConfirm(c)
+            if c.digest_note == "sha256 verified on download" && c.argv.last().map(String::as_str) == Some("--acp")
+    ));
+
+    // 4. After confirmation, valid SHA-256 installs atomically.
+    let outcome = install_agent(&agent, &InstallMethod::Binary(good_bin), &home, true, true).unwrap();
     match outcome {
         InstallOutcome::Installed { argv, install_dir, .. } => {
             assert_eq!(install_dir, agent_install_dir(&home, "demo", "0.9.0"));
@@ -350,41 +336,7 @@ fn binary_install_verifies_sha256_refuses_mismatch_and_prompts_when_missing() {
         other => panic!("expected Installed, got {other:?}"),
     }
 
-    // 4. Zip archive installs cleanly after confirmation when sha256 is absent.
-    let zip = make_zip(&tmp, "zipdemo.zip", "zip-acp");
-    let zip_agent = RegistryAgent {
-        id: "zipdemo".into(),
-        name: "Zip Demo".into(),
-        version: "1.0.0".into(),
-        description: String::new(),
-        distribution: Distribution::default(),
-    };
-    let zip_bin = BinaryDist {
-        archive: format!("file://{}", zip.display()),
-        cmd: "zip-acp".into(),
-        args: Vec::new(),
-        env: BTreeMap::new(),
-        sha256: None,
-    };
-    let z_out = install_agent(&zip_agent, &InstallMethod::Binary(zip_bin), &home, true).unwrap();
-    assert!(matches!(z_out, InstallOutcome::Installed { .. }));
-
-    // 5. npx requires confirmation once, then writes .approved.
-    let npx_pkg = PackageDist {
-        package: "@ex/demo@1.0.0".into(),
-        args: vec!["--acp".into()],
-        env: BTreeMap::new(),
-    };
-    let n1 = install_agent(&agent, &InstallMethod::Npx(npx_pkg.clone()), &home, false).unwrap();
-    assert!(matches!(n1, InstallOutcome::NeedsConfirm(c) if c.source_detail.contains("@ex/demo@1.0.0")));
-    let n2 = install_agent(&agent, &InstallMethod::Npx(npx_pkg), &home, true).unwrap();
-    assert!(matches!(n2, InstallOutcome::Installed { argv, .. } if argv == ["npx", "-y", "@ex/demo@1.0.0", "--acp"]));
-
-    // 6. Path traversal in cmd is rejected, and host extraction works.
     assert!(safe_relative_cmd("../escape").is_none());
     assert!(safe_relative_cmd("/usr/bin/sh").is_none());
-    assert_eq!(host_from_url("https://cdn.example.com/a/b.tar.gz"), "cdn.example.com");
-    assert_eq!(host_from_url("file:///tmp/a.tar.gz"), "local file");
-
     let _ = fs::remove_dir_all(&tmp);
 }

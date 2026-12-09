@@ -20,6 +20,8 @@ printf 'ref: refs/heads/main\n' >"$WORK/.git/HEAD"
 export HOME="$TMP"
 export XDG_STATE_HOME="$TMP/.local/state"
 export XDG_CONFIG_HOME="$TMP/.config"
+printf '{"version":"test","agents":[]}\n' >"$TMP/registry.json"
+export BACKMUX_ACP_REGISTRY_FILE="$TMP/registry.json"
 export BACKMUX_TEST_HELP_READER=person
 # !CMD must run the user's $SHELL, not bash.
 export SHELL=/bin/sh

@@ -5,36 +5,31 @@
 //! permission box).
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
 use std::time::Duration;
 
 use crossterm::event::KeyCode;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use super::agent_cmd::{
-    handle_default_cmd, inspect_broker, plan, resolve_default_start, running_brokers, start_broker,
-    AgentPlan,
+    handle_default_cmd, inspect_broker, plan, running_brokers, start_broker, AgentPlan,
 };
 use super::agent_conn::{ConnEvent, Connection};
-use super::agent_picker::{run_install_action, AgentPicker, InstallPrompt, PickerAction};
+use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
+use super::agent_tasks::{LoadedRegistry, PendingTask, TaskFinished};
 use super::commands::TranscriptEntry;
 use super::diff_files::SessionDiffs;
 use super::menu::CommandMenu;
 use super::permission::PermKey;
 use super::session::{Effect, Session, SessionTarget};
-use super::session_stream::Live;
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
-use super::tool_view::{turn_lines, wrap};
-use crate::acp::registry::{detect_registry_agents, load_registry, AgentAvailability, Platform};
+use super::tool_view::{agent_panel_lines, fold};
+use crate::acp::install::InstallOutcome;
+use crate::acp::registry::AgentAvailability;
 use crate::acp::sock::broker_socket_path;
 
 /// How long the interface tries to reach a broker's socket.
 const CONNECT_WAIT: Duration = Duration::from_secs(15);
-/// Most rows the Ctrl-O panel takes.
-const PANEL_ROWS: usize = 12;
 
 /// The name this pane gives the broker: "<chat name>'s interface", or
 /// "interface" when the `chat-name` setting is unset.
@@ -45,14 +40,12 @@ fn client_name(chat_name: Option<&str>) -> String {
     }
 }
 
-type PendingStartResult = Result<(SessionTarget, bool), String>;
-
 /// The agent this pane is attached to, if any.
 pub struct AgentPane {
     store: Option<PathBuf>,
     cwd: PathBuf,
     attached: Option<(Session, Connection)>,
-    pending_start: Option<(String, Receiver<PendingStartResult>)>,
+    pending: Option<PendingTask>,
     picker: Option<AgentPicker>,
     install_prompt: Option<InstallPrompt>,
     reasoning_open: bool,
@@ -64,7 +57,7 @@ impl AgentPane {
             store,
             cwd: cwd.to_path_buf(),
             attached: None,
-            pending_start: None,
+            pending: None,
             picker: None,
             install_prompt: None,
             reasoning_open: false,
@@ -91,25 +84,57 @@ impl AgentPane {
         };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        let agent_id = default_agent.to_string();
-        let cwd = self.cwd.clone();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let _ = tx.send(resolve_default_start(&store, &home, &cwd, &agent_id, cname));
-        });
-        self.pending_start = Some((default_agent.to_string(), rx));
+        self.pending = Some(PendingTask::spawn_start(
+            store,
+            home,
+            self.cwd.clone(),
+            default_agent.to_string(),
+            cname,
+        ));
         vec![TranscriptEntry::Notice(format!(
             "Starting default agent {default_agent}… (Esc to cancel)"
         ))]
     }
 
-    /// `/agent ARGS`: opens the registry selector, manages `default-agent`,
-    /// starts a broker, or attaches to a running one.
+    /// `/agent ARGS`: handles immediate commands or loads the registry on a
+    /// background thread so the UI never freezes.
     pub fn command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let settings = UiSettings::load(&home);
-        let reg = load_registry(&home);
-        let reg_ids: Vec<String> = reg.agents.iter().map(|a| a.id.clone()).collect();
+        if args.first().map(String::as_str) == Some("default") && !args.iter().any(|a| a == "--") {
+            let value = match args.len() {
+                1 => None,
+                2 => Some(args[1].as_str()),
+                _ => return vec![TranscriptEntry::Notice(super::agent_cmd::AGENT_USAGE.into())],
+            };
+            return handle_default_cmd(value, &settings);
+        }
+        if args.iter().any(|a| a == "--") {
+            return match plan(args, &[], &[]) {
+                Ok(AgentPlan::Start { harness, command }) => self.launch_broker(&harness, &command),
+                Err(msg) => vec![TranscriptEntry::Notice(msg)],
+                _ => Vec::new(),
+            };
+        }
+        if args.is_empty() {
+            let running = self.store.as_deref().map(running_brokers).unwrap_or_default();
+            if let [one] = running.as_slice() {
+                return self.attach_broker(one);
+            }
+        }
+        self.pending = Some(PendingTask::spawn_registry(
+            home,
+            args.to_vec(),
+            settings.default_agent,
+        ));
+        vec![TranscriptEntry::Notice(
+            "Loading ACP agent registry… (Esc to cancel)".into(),
+        )]
+    }
+
+    fn complete_registry_command(&mut self, args: &[String], loaded: LoadedRegistry) -> Vec<TranscriptEntry> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let reg_ids: Vec<String> = loaded.entries.iter().map(|e| e.agent.id.clone()).collect();
         let running = if args.is_empty() {
             self.store.as_deref().map(running_brokers).unwrap_or_default()
         } else {
@@ -117,21 +142,32 @@ impl AgentPane {
         };
         match plan(args, &running, &reg_ids) {
             Err(msg) => vec![TranscriptEntry::Notice(msg)],
-            Ok(AgentPlan::Default { value }) => handle_default_cmd(value.as_deref(), &settings),
+            Ok(AgentPlan::Default { value }) => {
+                handle_default_cmd(value.as_deref(), &UiSettings::load(&home))
+            }
             Ok(AgentPlan::Picker) => {
-                let path_var = std::env::var("PATH").unwrap_or_default();
-                let entries = detect_registry_agents(&reg, &path_var, &home, &Platform::current());
-                self.picker = Some(AgentPicker::new(entries, settings.default_agent));
+                self.picker = Some(AgentPicker::new(
+                    loaded.entries,
+                    loaded.default_agent,
+                    loaded.allow_local_archive,
+                ));
                 Vec::new()
             }
             Ok(AgentPlan::Start { harness, command }) => {
                 if command.is_empty() {
-                    let path_var = std::env::var("PATH").unwrap_or_default();
-                    let entries = detect_registry_agents(&reg, &path_var, &home, &Platform::current());
-                    if let Some(entry) = entries.into_iter().find(|e| e.agent.id.eq_ignore_ascii_case(&harness)) {
+                    if let Some(entry) = loaded
+                        .entries
+                        .into_iter()
+                        .find(|e| e.agent.id.eq_ignore_ascii_case(&harness))
+                    {
                         match entry.availability {
                             AgentAvailability::Available(method) => {
-                                let act = run_install_action(&entry.agent, &method, &home, false);
+                                let act = prepare_install_action(
+                                    &entry.agent,
+                                    &method,
+                                    &home,
+                                    loaded.allow_local_archive,
+                                );
                                 return self.finish_picker_action(act);
                             }
                             AgentAvailability::Unsupported(why) => {
@@ -162,13 +198,12 @@ impl AgentPane {
         self.finish_picker_action(act)
     }
 
-    /// Handles a key while the unverified-install confirmation prompt is open.
+    /// Handles a key while the first-install confirmation prompt is open.
     pub fn install_prompt_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
         let Some(prompt) = self.install_prompt.as_ref() else {
             return Vec::new();
         };
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let act = prompt.handle_key(code, &home);
+        let act = prompt.handle_key(code);
         if !matches!(act, PickerAction::Stay) {
             self.install_prompt = None;
         }
@@ -182,6 +217,14 @@ impl AgentPane {
             PickerAction::Prompt(prompt) => {
                 self.install_prompt = Some(*prompt);
                 Vec::new()
+            }
+            PickerAction::InstallBackground(prompt) => {
+                let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                let agent_id = prompt.agent.id.clone();
+                self.pending = Some(PendingTask::spawn_install(home, *prompt));
+                vec![TranscriptEntry::Notice(format!(
+                    "Installing {agent_id}… (Esc to cancel)"
+                ))]
             }
             PickerAction::Start { harness, notice } => {
                 let mut out: Vec<TranscriptEntry> =
@@ -253,29 +296,41 @@ impl AgentPane {
         self.cwd.to_string_lossy().into_owned()
     }
 
-    /// Handles pending startup and what arrived on the connection. Returns the
-    /// entries to print, or `None` when nothing arrived.
+    /// Handles pending background tasks and what arrived on the connection.
     pub fn pump(&mut self) -> Option<Vec<TranscriptEntry>> {
-        if let Some((_, rx)) = &self.pending_start {
-            match rx.try_recv() {
-                Ok(Ok((target, started))) => {
-                    self.pending_start = None;
-                    let entries = if let Some(store) = self.store.clone() {
-                        self.connect_target(&store, target, started)
-                    } else {
-                        Vec::new()
-                    };
+        if let Some(task) = self.pending.take() {
+            match task.poll() {
+                TaskFinished::Pending(t) => self.pending = Some(t),
+                TaskFinished::Disconnected(msg) => return Some(vec![TranscriptEntry::Notice(msg.into())]),
+                TaskFinished::Start(Ok((target, started))) => {
+                    let entries = self
+                        .store
+                        .clone()
+                        .map(|store| self.connect_target(&store, target, started))
+                        .unwrap_or_default();
                     return Some(entries);
                 }
-                Ok(Err(msg)) => {
-                    self.pending_start = None;
-                    return Some(vec![TranscriptEntry::Notice(msg)]);
+                TaskFinished::Start(Err(msg)) => return Some(vec![TranscriptEntry::Notice(msg)]),
+                TaskFinished::RegistryCommand { args, loaded } => {
+                    return Some(self.complete_registry_command(&args, loaded));
                 }
-                Err(TryRecvError::Disconnected) => {
-                    self.pending_start = None;
-                    return Some(vec![TranscriptEntry::Notice("Agent startup ended.".into())]);
+                TaskFinished::Install { agent_id, result } => {
+                    let out = match result {
+                        Ok(InstallOutcome::Installed { install_dir, .. }) => {
+                            let mut v = vec![TranscriptEntry::Notice(format!(
+                                "Installed {agent_id} into {}.",
+                                install_dir.display()
+                            ))];
+                            v.extend(self.launch_broker(&agent_id, &[]));
+                            v
+                        }
+                        Ok(InstallOutcome::NeedsConfirm(_)) => {
+                            vec![TranscriptEntry::Notice("Installation requires confirmation.".into())]
+                        }
+                        Err(e) => vec![TranscriptEntry::Notice(format!("Install failed: {e}"))],
+                    };
+                    return Some(out);
                 }
-                Err(TryRecvError::Empty) => {}
             }
         }
         let (session, conn) = self.attached.as_mut()?;
@@ -339,10 +394,10 @@ impl AgentPane {
         self.with_session(Session::cycle_mode)
     }
 
-    /// Esc: cancels pending agent startup or interrupts this pane's running turn.
+    /// Esc: cancels pending background startup/registry/install or interrupts a running turn.
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
-        if self.pending_start.take().is_some() {
-            return Some(vec![TranscriptEntry::Notice("Agent startup cancelled.".into())]);
+        if let Some(task) = self.pending.take() {
+            return Some(vec![TranscriptEntry::Notice(task.cancel_notice().into())]);
         }
         if self.attached.as_ref().is_some_and(|(s, _)| s.state() == SessionState::Connecting) {
             self.attached = None;
@@ -390,7 +445,7 @@ impl AgentPane {
     /// Copies the session's state into the status line and its commands into
     /// the menu.
     pub fn sync(&mut self, status: &mut StatusState, menu: &mut CommandMenu) {
-        if self.pending_start.is_some() {
+        if self.pending.is_some() {
             status.session = SessionState::Connecting;
             return;
         }
@@ -415,43 +470,9 @@ impl AgentPane {
     /// the running tool calls, the text still arriving, and the permission
     /// box. Each row fits `width`.
     pub fn panel_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let Some((session, _)) = &self.attached else {
-            return Vec::new();
-        };
-        let dim = Style::default().fg(Color::DarkGray);
-        let cols = usize::from(width.max(10));
-        if let Some((heading, text)) = fold(session).filter(|_| self.reasoning_open) {
-            let mut rows = vec![Line::from(Span::styled(
-                format!("{heading} · Ctrl-O or Esc to close"),
-                dim.add_modifier(Modifier::BOLD),
-            ))];
-            let body = wrap(&text, cols);
-            let skip = body.len().saturating_sub(PANEL_ROWS - 1);
-            rows.extend(body.into_iter().skip(skip).map(|r| Line::from(Span::styled(r, dim))));
-            return rows;
+        match &self.attached {
+            Some((session, _)) => agent_panel_lines(session, self.reasoning_open, width),
+            None => Vec::new(),
         }
-        let mut rows = turn_lines(session.turn(), cols);
-        match session.live() {
-            Some(Live::Agent(text)) => rows.extend(wrap(&text, cols).into_iter().map(Line::from)),
-            Some(Live::Thought(folded)) => {
-                let row: String = folded.chars().take(cols).collect();
-                rows.push(Line::from(Span::styled(row, dim)));
-            }
-            None => {}
-        }
-        if let Some(b) = session.turn().permission_box() {
-            rows.extend(b.lines(width));
-        }
-        rows
     }
-}
-
-/// What Ctrl-O opens: the newest of the latest tool output and the latest
-/// reasoning, as a heading and the text.
-fn fold(session: &Session) -> Option<(String, String)> {
-    if let Some((title, text)) = session.turn().newest_output() {
-        return Some((format!("Output of {title}"), text.clone()));
-    }
-    let thought = session.last_thought();
-    (!thought.is_empty()).then(|| ("Reasoning".to_string(), thought.to_string()))
 }
