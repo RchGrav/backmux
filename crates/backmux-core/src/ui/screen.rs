@@ -12,12 +12,17 @@ use super::complete::{render_file_complete, FileComplete};
 use super::input::InputState;
 use super::menu::{render_command_menu, CommandMenu};
 use super::status::{render_status_line, StatusState};
+use super::wizard::Wizard;
+use super::wizard_view::{render_offer, render_wizard, wizard_height};
 
 /// Optional inline popup rendered above the top horizontal input rule.
 pub enum InlinePopup<'a> {
     None,
     CommandMenu(&'a CommandMenu),
     FileComplete(&'a FileComplete),
+    /// The one-line first-run offer.
+    Offer,
+    Wizard(&'a Wizard),
 }
 
 impl InlinePopup<'_> {
@@ -26,6 +31,8 @@ impl InlinePopup<'_> {
             InlinePopup::None => 0,
             InlinePopup::CommandMenu(menu) => menu.desired_height(max_rows),
             InlinePopup::FileComplete(comp) => comp.desired_height(max_rows),
+            InlinePopup::Offer => max_rows.min(1),
+            InlinePopup::Wizard(w) => wizard_height(w, max_rows),
         }
     }
 }
@@ -170,11 +177,14 @@ pub fn render_inline_chrome(
         ])
         .split(area);
 
+    let mut popup_cursor = None;
     if popup_rows > 0 {
         match popup {
             InlinePopup::None => {}
             InlinePopup::CommandMenu(menu) => render_command_menu(frame, chunks[0], menu),
             InlinePopup::FileComplete(comp) => render_file_complete(frame, chunks[0], comp),
+            InlinePopup::Offer => render_offer(frame, chunks[0]),
+            InlinePopup::Wizard(w) => popup_cursor = render_wizard(frame, chunks[0], w),
         }
     }
 
@@ -182,6 +192,9 @@ pub fn render_inline_chrome(
     let rule_style = Style::default().fg(Color::DarkGray);
     frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[1]);
     render_input_area(frame, chunks[2], input);
+    if let Some(pos) = popup_cursor {
+        frame.set_cursor_position(pos);
+    }
     if chrome_height >= 3 {
         frame.render_widget(Paragraph::new(rule).style(rule_style), chunks[3]);
     }

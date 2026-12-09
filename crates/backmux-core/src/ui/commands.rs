@@ -41,7 +41,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Esc",
-        action: "Close an open menu or completion popup",
+        action: "Close a menu or popup; go back a wizard step",
     },
     KeyHelpRow {
         key: "Esc Esc",
@@ -68,6 +68,10 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     CommandHelpRow {
         name: "/<command> [args]",
         description: "Run any Backmux CLI command (type / for the menu)",
+    },
+    CommandHelpRow {
+        name: "/wizard",
+        description: "Set up Backmux: agents, chat name, remote, start",
     },
     CommandHelpRow {
         name: "/exit",
@@ -100,6 +104,8 @@ pub enum CommandAction {
         cmd: String,
         args: Vec<String>,
     },
+    /// Opens the first-run wizard; holds the submitted line to echo.
+    Wizard(String),
 }
 
 /// Handles one submitted input string in the current session context.
@@ -149,6 +155,7 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
     match cmd {
         "exit" | "quit" => return CommandAction::Exit,
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
+        "wizard" if args.is_empty() => return CommandAction::Wizard(trimmed.to_string()),
         _ => {}
     }
 
@@ -303,16 +310,16 @@ mod tests {
     }
 
     #[test]
-    fn wizard_is_an_unknown_command() {
+    fn wizard_opens_the_wizard_and_help_lists_it() {
         let cwd = test_cwd();
-        let CommandAction::Append(entries) = handle_submission("/wizard", &cwd, None) else {
-            panic!("expected Append for /wizard");
-        };
-        assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("Unknown command")));
+        assert_eq!(
+            handle_submission(" /wizard ", &cwd, None),
+            CommandAction::Wizard("/wizard".to_string())
+        );
         let CommandAction::Append(help) = handle_submission("/help", &cwd, None) else {
             panic!("expected Append for /help");
         };
-        assert!(!help.iter().any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("wizard"))));
+        assert!(help.iter().any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("/wizard"))));
     }
 
     #[test]

@@ -44,9 +44,17 @@ if "$BM" interface </dev/null >/dev/null 2>"$TMP/notty.err"; then
 fi
 grep -q 'requires a terminal' "$TMP/notty.err" || fail "missing terminal error: $(cat "$TMP/notty.err")"
 
-# 3. Drive `backmux interface` inside a detached Backmux PTY.
+# 3. Drive `backmux interface` inside a detached Backmux PTY. The first start
+# offers the first-run wizard; Esc skips it and saves wizard skipped.
 (cd "$WORK" && "$BM" detach --name ui-test -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
 "$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "welcome/status never appeared"
+"$BM" wait ui-test --match 'First run: set up Backmux' --timeout 5000 >/dev/null \
+  || fail "first start did not offer the wizard: $("$BM" peek ui-test)"
+"$BM" peek ui-test | grep -qF 'First run: set up Backmux? Enter to start, Esc to skip' \
+  || fail "offer text differs: $("$BM" peek ui-test)"
+"$BM" send ui-test -k Escape || fail "send Esc to the offer failed"
+"$BM" wait ui-test --match 'Setup skipped' --timeout 5000 >/dev/null || fail "Esc did not skip the offer"
+[ "$("$BM" config get wizard)" = skipped ] || fail "Esc did not save wizard skipped"
 
 screen="$("$BM" peek ui-test)"
 grep -q 'Backmux' <<<"$screen" || fail "welcome missing Backmux title: $screen"
@@ -99,13 +107,9 @@ fi
 "$BM" send ui-test -k Enter || fail "send Enter after Tab completion failed"
 "$BM" wait ui-test --idle 300 --timeout 2000 >/dev/null || true
 
-# 4d2. The menu lists only working commands: no /wizard.
+# 4d2. The menu lists /wizard.
 "$BM" send ui-test --text '/wi' || fail "send /wi failed"
-"$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
-screen="$("$BM" peek ui-test)"
-if grep -q 'wizard' <<<"$screen"; then
-  fail "/ menu lists /wizard: $screen"
-fi
+"$BM" wait ui-test --match '/wizard' --timeout 2000 >/dev/null || fail "/ menu does not list /wizard: $("$BM" peek ui-test)"
 "$BM" send ui-test -k C-u || fail "send C-u failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
 
@@ -188,5 +192,59 @@ grep -q '> /attach ui-cat' <<<"$screen" || fail "/attach echo missing: $screen"
 "$BM" send ui-eof -k C-d || fail "send C-d failed"
 "$BM" wait ui-eof --exit --timeout 5000 >/dev/null || fail "ui-eof did not exit on C-d"
 "$BM" info ui-eof | grep -q 'exited (exit 0)' || fail "ui-eof did not exit 0"
+
+# 10. The offer does not return after a skip; /wizard runs the wizard. It
+# lists a harness program found on PATH (a fake claude) as installed, and the
+# no-agents answer, a chat name, and the defaults are saved with config set.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/fakebin/claude"
+chmod +x "$TMP/fakebin/claude"
+"$BM" detach --name ui-wz -e "PATH=$TMP/fakebin:/usr/bin:/bin" -e USER=wzuser -- "$BM" interface >/dev/null \
+  || fail "detach ui-wz failed"
+"$BM" wait ui-wz --match 'idle · no agent' --timeout 5000 >/dev/null || fail "ui-wz did not start"
+"$BM" wait ui-wz --idle 300 --timeout 2000 >/dev/null || true
+if "$BM" peek ui-wz | grep -q 'First run'; then
+  fail "the offer returned after a skip: $("$BM" peek ui-wz)"
+fi
+"$BM" send ui-wz '/wizard' --enter || fail "send /wizard failed"
+"$BM" wait ui-wz --match 'Set up Backmux · 1/5' --timeout 5000 >/dev/null || fail "/wizard did not open: $("$BM" peek ui-wz)"
+screen="$("$BM" peek ui-wz)"
+grep -q 'Installed        claude' <<<"$screen" || fail "fake claude not listed as installed: $screen"
+grep -q 'Not found        ' <<<"$screen" || fail "missing harnesses not listed: $screen"
+"$BM" send ui-wz -k Enter || fail "send Enter on step 1 failed"
+"$BM" wait ui-wz --match '2/5' --timeout 3000 >/dev/null || fail "step 2 missing"
+"$BM" send ui-wz -k Down -k Enter || fail "choose no agents failed"
+"$BM" wait ui-wz --match 'Chat name        wzuser' --timeout 3000 >/dev/null || fail "chat name did not default to \$USER: $("$BM" peek ui-wz)"
+"$BM" send ui-wz -k BSpace -k BSpace -k BSpace -k BSpace -k BSpace -k BSpace --text 'wiz-name' -k Enter \
+  || fail "type chat name failed"
+"$BM" wait ui-wz --match '4/5' --timeout 3000 >/dev/null || fail "step 4 missing: $("$BM" peek ui-wz)"
+"$BM" send ui-wz -k Enter || fail "choose Later failed"
+"$BM" wait ui-wz --match '5/5' --timeout 3000 >/dev/null || fail "step 5 missing"
+"$BM" send ui-wz -k Enter || fail "choose the shell failed"
+"$BM" wait ui-wz --match 'Summary' --timeout 3000 >/dev/null || fail "summary missing"
+screen="$("$BM" peek ui-wz)"
+grep -q 'Agent features   off (no agents)' <<<"$screen" || fail "summary missing agent features: $screen"
+grep -q 'Chat name        wiz-name' <<<"$screen" || fail "summary missing chat name: $screen"
+"$BM" send ui-wz -k Escape || fail "send Esc on the summary failed"
+"$BM" wait ui-wz --match '5/5' --timeout 3000 >/dev/null || fail "Esc on the summary did not go back"
+"$BM" send ui-wz -k Enter || fail "send Enter on step 5 failed"
+"$BM" wait ui-wz --match 'Summary' --timeout 3000 >/dev/null || fail "summary missing after back"
+"$BM" send ui-wz -k Enter || fail "send Enter to save failed"
+"$BM" wait ui-wz --match 'Setup saved' --timeout 5000 >/dev/null || fail "save failed: $("$BM" peek ui-wz)"
+[ "$("$BM" config get agent-features)" = off ] || fail "agent-features not off"
+[ "$("$BM" config get chat-name)" = wiz-name ] || fail "chat-name not saved"
+[ "$("$BM" config get start)" = shell ] || fail "start not saved"
+[ "$("$BM" config get wizard)" = done ] || fail "wizard not done"
+"$BM" wait ui-wz --match 'idle · no agents' --timeout 3000 >/dev/null || fail "status line does not say no agents"
+"$BM" send ui-wz --text '/mc' || fail "send /mc failed"
+"$BM" wait ui-wz --idle 250 --timeout 2000 >/dev/null || true
+if "$BM" peek ui-wz | grep -q '/mcp'; then
+  fail "the menu lists /mcp with agent features off: $("$BM" peek ui-wz)"
+fi
+"$BM" send ui-wz -k C-u || fail "send C-u failed"
+"$BM" send ui-wz 'hello agents' --enter || fail "send plain text failed"
+"$BM" wait ui-wz --match 'Agent features are off' --timeout 3000 >/dev/null || fail "agents-off notice missing"
+"$BM" send ui-wz '/exit' --enter || fail "send /exit to ui-wz failed"
+"$BM" wait ui-wz --exit --timeout 5000 >/dev/null || fail "ui-wz did not exit"
 
 echo "test_interface: PASS"

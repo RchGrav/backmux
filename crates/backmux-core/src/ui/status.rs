@@ -46,6 +46,8 @@ pub enum SessionState {
 pub struct StatusState {
     pub session: SessionState,
     pub agent: Option<AgentStatus>,
+    /// The `agent-features off` setting: the status line says "no agents".
+    pub agents_off: bool,
 }
 
 impl Default for StatusState {
@@ -53,6 +55,7 @@ impl Default for StatusState {
         Self {
             session: SessionState::IdleNoAgent,
             agent: None,
+            agents_off: false,
         }
     }
 }
@@ -61,6 +64,7 @@ impl StatusState {
     /// Formats the left-side session state label.
     pub fn left_text(&self) -> String {
         match self.session {
+            SessionState::IdleNoAgent if self.agents_off => "idle · no agents".to_string(),
             SessionState::IdleNoAgent => "idle · no agent".to_string(),
             SessionState::Idle { controlling } => {
                 format!("idle · {}", role_label(controlling))
@@ -134,6 +138,8 @@ mod tests {
         let s = StatusState::default();
         assert_eq!(s.left_text(), "idle · no agent");
         assert_eq!(s.right_text(), "");
+        let off = StatusState { agents_off: true, ..StatusState::default() };
+        assert_eq!(off.left_text(), "idle · no agents");
     }
 
     #[test]
@@ -146,6 +152,7 @@ mod tests {
                 thinking: Some("high".into()),
                 machine: Some("pi".into()),
             }),
+            agents_off: false,
         };
         assert_eq!(s.left_text(), "idle · controlling");
         assert_eq!(s.right_text(), "claude · opus · thinking: high · pi");
