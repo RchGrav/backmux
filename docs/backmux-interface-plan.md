@@ -161,6 +161,24 @@ design, `make ci`, and the interface driven in a scratch HOME with
 5. **ui-tools**: tool calls, their output, permission boxes, the plan, and
    terminal output.
 6. **ui-diff**: the diff panel.
+7. **agent-registry** **(decided, the owner, 2026-12-09)**: any harness in
+   the official ACP `registry.json` can be chosen, installed or not.
+   - The `/agent` selector and the wizard list every registry agent,
+     marked installed (on `PATH` or under `~/.cache/backmux/agents/`) or
+     available. Choosing an available one installs it, then starts it.
+   - Install follows design section 8 items 5-7: the platform's binary
+     archive, else `npx` or `uvx` when that tool is present (otherwise the
+     entry says which tool it needs). The registry gives no digest, so the
+     first install of an agent asks once, showing the download host; a
+     digest that Backmux has and that does not match is refused. The copy
+     goes to `~/.cache/backmux/agents/<id>/<version>/`.
+   - `registry.json` is fetched with a cache (a day), so the list works
+     offline from the last copy.
+   - `default-agent <registry id>` is a config key, set in the wizard and
+     by `/agent default <id>`. With agent features on and a default set,
+     the interface attaches at start to a running broker of that agent in
+     this folder, or starts one. Esc during that start leaves it idle.
+     **(filled in)**
 4a. **Broker follow-ups found in ui-session (filled in, 2026-12-09)**:
    the broker logs the controller's prompts and replays them as
    `user_message_chunk`, so an attached pane shows each turn with its
