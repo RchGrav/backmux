@@ -58,7 +58,7 @@ link_attach_steps() {
   # a workspace here lists it in the Record Manager and attaches it
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lkws -- "$BACKMUX_TEST_REAL_BIN" shell --name lksh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Records' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send lkws -k C-Space -k '|' || return 1 # a second pane, so the workspace stays once farsh leaves
+  "$BACKMUX_TEST_BIN" send lkws -k C-Space -k Enter || return 1 # a second pane, so the workspace stays once farsh leaves
   wait_screen lkws '2 sh' 2>/dev/null || true
   "$BACKMUX_TEST_BIN" send lkws -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
@@ -250,7 +250,7 @@ link_grace_steps() {
   # there, a workspace shows farsh beside its shell
   link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
   link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1
-  link_there send tws -k C-Space -k '|' -k C-Space -k r || return 1
+  link_there send tws -k C-Space -k Enter -k C-Space -k r || return 1
   link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   link_there send tws --text /farsh -k Enter -k Enter || return 1
   link_there wait tws --match '┤ farsh ├' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
@@ -259,7 +259,7 @@ link_grace_steps() {
   link_wait_file "$(link_store_here)/there.list" "p $fid tty 0 farsh " || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lgws -- "$BACKMUX_TEST_REAL_BIN" shell --name lgsh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait lgws --match 'Records' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send lgws -k C-Space -k '|' -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" send lgws -k C-Space -k Enter -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait lgws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send lgws --text /farsh -k Enter -k Enter || return 1
   wait_screen lgws '┤ farsh@there ├' || return 1

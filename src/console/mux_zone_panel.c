@@ -22,9 +22,8 @@
  * no button held puts it away, the terminal where it was; a press on it
  * and a drag carry it on.
  *
- * A window goes only to an empty window. With a view on, a move inside the
- * terminal's own zone is refused, as on the windows panel
- * (mux_move_allowed). The magnifier shows homes, which are what it moves.
+ * A window goes only to an empty window. The magnifier shows homes, which
+ * are what it moves.
  *
  * The magnifier's lines join the panel's where they cross (src/screen/
  * lines.c), so it reads as part of the panel. It can reach 2 columns past
@@ -118,7 +117,7 @@ static void put_cell(struct mux *m, int row, int col, uint32_t cp, const struct 
 
 /* The color of the quad at place (x, y), as the screen arranges it. */
 static int quad_color(const struct mux *m, int x, int y) {
-    const struct pane *p = m->shown[y * MUX_MAP + x];
+    const struct pane *p = m->base[y * MUX_MAP + x];
     int last = mux_view_n(m) - 1;
     bool seen = x >= m->vx && x <= m->vx + last && y >= m->vy && y <= m->vy + last;
     if (p && p == m->active) return Q_ACTIVE;
@@ -213,8 +212,7 @@ static void follow(struct mux *m, int row, int col) {
 static void drop(struct mux *m, int q, bool follow_it) {
     if (!droppable(m, q)) return; /* a taken quad: nothing */
     struct pane *p = m->pn.mag.pane;
-    int from = p ? mux_slot_window(mux_base_slot(m, p)) : m->pn.mag.win, to = mux_rank_slot(m->pn.mag.at * 4 + q);
-    if (from / 9 == m->pn.mag.at / 9 && !mux_move_allowed(m)) return;
+    int to = mux_rank_slot(m->pn.mag.at * 4 + q);
     const char *why = p ? mux_base_send(m, p, to) : mux_window_send(m, m->pn.mag.win, m->pn.mag.at);
     if (why) {
         mux_notice(m, "%s", why);

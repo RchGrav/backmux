@@ -45,11 +45,6 @@ void mux_preset(struct mux *m, int which) {
         mux_notice(m, "no pane here to arrange");
         return;
     }
-    if (m->sort || m->arr != ARR_BASE) { /* those views put panes elsewhere */
-        mux_notice(m, "%s needs the base layout. Turn off %s first.", p->name,
-                   m->sort ? "Sort" : m->arr == ARR_SPREAD ? "Spread" : "Quadrants");
-        return;
-    }
     int w = mux_slot_window(s);
     for (int q = 0; q < 4; q++) {
         struct pane *o = m->base[mux_rank_slot(w * 4 + q)];
@@ -63,7 +58,7 @@ void mux_preset(struct mux *m, int which) {
     for (int i = 0; i < n; i++) m->base[mux_rank_slot(w * 4 + p->quad[n - 1][i])] = panes[i];
     if (n == 3) m->wide[w] = p->wide3;
     mux_adjust_even_window(m, w, p->even_cols, p->even_rows);
-    m->zoom = m->zoom_temp = false; /* as select-layout unzooms */
+    m->zoom = false; /* as select-layout unzooms */
     mux_relayout(m);
     mux_set_focus(m, f);
     mux_notice(m, "%s", p->name);

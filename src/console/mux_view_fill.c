@@ -1,5 +1,5 @@
 /* console/mux_view_fill.c - a view larger than 2 by 2 filled by its panes
- * (docs/map-spec.md, section 5, rule 6).
+ * (docs/map-spec.md, section 5, rule 4).
  *
  * A column or row of quads in view that no pane holds drops out: it gets
  * no width and no line (mux_view_live, mux_view_grid). The panes then grow
@@ -24,8 +24,8 @@
 void mux_view_live(const struct mux *m, bool *col, bool *row) {
     int n = mux_view_n(m);
     bool any = false;
-    for (int k = 0; k < n; k++) col[k] = row[k] = n <= 2 || m->arr == ARR_PACK;
-    if (n <= 2 || m->arr == ARR_PACK) return;
+    for (int k = 0; k < n; k++) col[k] = row[k] = n <= 2;
+    if (n <= 2) return;
     for (int c = 0; c < n * n; c++)
         if (mux_view_place(m, m->vx + c % n, m->vy + c / n)) col[c % n] = row[c / n] = any = true;
     for (int k = 0; k < n && !any; k++) col[k] = row[k] = true;
@@ -90,7 +90,7 @@ static bool view_wide(const struct mux *m) {
 int mux_view_fill(const struct mux *m, struct pane **cell) {
     int n = mux_view_n(m), given = 0;
     bool col[MUX_ZONE], row[MUX_ZONE], was[MUX_VIEW_CELLS];
-    if (n <= 2 || m->arr == ARR_PACK) return 0;
+    if (n <= 2) return 0;
     mux_view_live(m, col, row);
     for (int c = 0; c < n * n; c++) was[c] = cell[c] != NULL;
     grow(cell, n, col, row, view_wide(m));
@@ -114,7 +114,7 @@ int mux_view_fill(const struct mux *m, struct pane **cell) {
 
 bool mux_view_hv_matters(const struct mux *m) {
     int n = mux_view_n(m);
-    if (n <= 2 || m->arr == ARR_PACK) return false;
+    if (n <= 2) return false;
     struct pane *a[MUX_VIEW_CELLS], *b[MUX_VIEW_CELLS];
     bool col[MUX_ZONE], row[MUX_ZONE];
     mux_view_live(m, col, row);
@@ -126,7 +126,7 @@ bool mux_view_hv_matters(const struct mux *m) {
 
 int mux_view_segments(const struct mux *m, bool cols, const int *w, int *seg, long *sw) {
     int n = mux_view_n(m), count = 0;
-    if (n <= 2 || m->arr == ARR_PACK) {
+    if (n <= 2) {
         for (int k = 0; k < n; k++) seg[k] = k, sw[k] = w[k];
         return n;
     }
@@ -156,5 +156,5 @@ int mux_view_segments(const struct mux *m, bool cols, const int *w, int *seg, lo
 }
 
 bool mux_view_hv_view(const struct mux *m) {
-    return mux_view_n(m) > 2 && m->arr != ARR_PACK;
+    return mux_view_n(m) > 2;
 }

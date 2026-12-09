@@ -1,4 +1,4 @@
-/* console/mux_shape.c - the map: where panes live, and the views of it.
+/* console/mux_shape.c - the map: where panes live.
  *
  * The map is 3 by 3 zones; a zone is 3 by 3 windows, numbered 1-9 in
  * reading order; a window is 2 by 2 quads, A B over C D (docs/map-spec.md).
@@ -11,13 +11,11 @@
  * neither is, to the pane diagonal from it. Every pane then holds a
  * rectangle. Here a pane never reaches into another window: the view gives
  * an empty window's quads to the panes beside it (mux_layout.c), and never
- * across a zone. Why homes and not stored shapes: a split, a pane leaving
- * and a move are then one rule, and a layout is a list of panes and places.
+ * across a zone. Why homes and not stored shapes: a new pane, a pane
+ * leaving and a move are then one rule, and a layout is a list of panes
+ * and places.
  *
- * Every change to placement goes through here. The views - sort, spread,
- * pack - are computed from the base into m->shown, zone by zone, and never
- * written back. Why: untoggling a view is always the base again, exactly
- * as it was. */
+ * Every change to placement goes through here. */
 #include "mux.h"
 
 static bool on_map(int x, int y) {
@@ -104,12 +102,6 @@ int mux_base_slot(const struct mux *m, const struct pane *p) {
     return -1;
 }
 
-int mux_shown_slot(const struct mux *m, const struct pane *p) {
-    for (int i = 0; p && i < MUX_SLOTS; i++)
-        if (m->shown[i] == p) return i;
-    return -1;
-}
-
 /* A pane's label, from its home in the base (the same in every view): its
  * window and quad ("1A"), with the zone after it ("1Az3") when zone_too is
  * set and the pane is in another zone than the one in view. */
@@ -151,19 +143,24 @@ int mux_parse_position(const struct mux *m, const char *w) {
 
 /* ---- the base ----------------------------------------------------------- */
 
-/* Where a new terminal goes in zone z (0-8): quad A of the lowest-numbered
- * empty window; else quad D of the lowest window whose only pane is at A;
- * else the first free quad, lowest window first. -1 when the zone is full.
- * Why whole windows first: a new terminal gets the whole screen, and a
- * window with a pane anywhere in it is not empty. */
+/* Where a new terminal goes in zone z (0-8): the first free quad of the
+ * selected window in the order A, D, B, C, then of the next windows by
+ * number, round to window 1. The selected window is the active pane's when
+ * it is in the zone, else the one at the view's top-left quad, else window
+ * 1. -1 when the zone is full. Why A, D first: the diagonal, so the
+ * window's H or V decides at once whether two panes stand side by side or
+ * one above the other; B before C keeps A the window's full height under
+ * V, since screens are wider than tall (the person's design, 2026-12-08). */
 int mux_new_place(const struct mux *m, int zone) {
+    static const int order[4] = {0, 3, 1, 2}; /* A, D, B, C */
     if (zone < 0 || zone >= MUX_ZONES) return -1;
-    for (int w = zone * 9; w < zone * 9 + 9; w++)
-        if (!mux_window_residents(m->base, w)) return mux_rank_slot(w * 4);
-    for (int w = zone * 9; w < zone * 9 + 9; w++)
-        if (mux_window_residents(m->base, w) == 1 && m->base[mux_rank_slot(w * 4)]) return mux_rank_slot(w * 4 + 3);
-    for (int r = zone * 36; r < zone * 36 + 36; r++)
-        if (!m->base[mux_rank_slot(r)]) return mux_rank_slot(r);
+    int start = mux_view_zone(m) == zone ? mux_view_window(m) : 0, at = mux_base_slot(m, m->active);
+    if (at >= 0 && mux_slot_window(at) / 9 == zone) start = mux_slot_window(at) % 9;
+    for (int k = 0; k < 9; k++) {
+        int w = zone * 9 + (start + k) % 9;
+        for (int q = 0; q < 4; q++)
+            if (!m->base[mux_rank_slot(w * 4 + order[q])]) return mux_rank_slot(w * 4 + order[q]);
+    }
     return -1;
 }
 
@@ -265,62 +262,33 @@ void mux_windows_swap(struct mux *m, int a, int b) {
     m->wide[b] = w;
 }
 
-/* ---- the views ---------------------------------------------------------- */
+/* ---- windows ------------------------------------------------------------- */
 
-static int by_name(const void *a, const void *b) {
-    const struct pane *x = *(struct pane *const *)a, *y = *(struct pane *const *)b;
-    int c = strcasecmp(x->name, y->name);
-    return c ? c : (x->order > y->order) - (x->order < y->order); /* stable: base order */
-}
-
-/* Panes in window w (0-8) of the zone in view, as the view shows them. */
+/* Panes in window w (0-8) of the zone in view. */
 int mux_window_count(const struct mux *m, int w) {
-    return mux_window_residents(m->shown, mux_view_zone(m) * 9 + w);
+    return mux_window_residents(m->base, mux_view_zone(m) * 9 + w);
 }
 
-/* The base through the view, one zone at a time: each zone's panes in
- * reading order or by name, then where the base has them, four to a window
- * from the first (pack), or spread over the zone's windows - one to a
- * window, and with more than nine, round again at quad B, C, then D. A
- * window left with no panes goes back to V. Why a zone at a time: zones
- * are separate (docs/map-spec.md), so a view never shows a pane in
- * another zone than its home's. */
-void mux_view_compute(struct mux *m) {
+/* After the base changes: each pane's order, the reading order of its
+ * home, which lists use; and V again for a window left with no panes. */
+void mux_base_refresh(struct mux *m) {
     for (int w = 0; w < MUX_WINDOWS; w++)
         if (!mux_window_residents(m->base, w)) m->wide[w] = false;
-    memset(m->shown, 0, sizeof(m->shown));
-    for (int z = 0, order = 0; z < MUX_ZONES; z++) {
-        struct pane *list[36];
-        int ranks[36], n = 0;
-        for (int r = z * 36; r < z * 36 + 36; r++) {
-            struct pane *p = m->base[mux_rank_slot(r)];
-            if (!p) continue;
-            p->order = order++;
-            ranks[n] = r;
-            list[n++] = p;
-        }
-        if (m->sort) qsort(list, (size_t)n, sizeof(list[0]), by_name);
-        for (int k = 0; k < n; k++) {
-            int r = m->arr == ARR_BASE ? ranks[k] : m->arr == ARR_PACK ? z * 36 + k : z * 36 + (k % 9) * 4 + k / 9;
-            m->shown[mux_rank_slot(r)] = list[k];
-        }
-    }
+    for (int r = 0, order = 0; r < MUX_SLOTS; r++)
+        if (m->base[mux_rank_slot(r)]) m->base[mux_rank_slot(r)]->order = order++;
 }
 
-/* The panes the view shows in window w (zone * 9 + window) go to window
- * to, which has no panes: each to the same quad there, and w's H or V goes
- * with them. With no view on the view shows the base, so this moves the
- * window whole. NULL, or why not. */
+/* Window w's panes (zone * 9 + window) go to window to, which has no
+ * panes: each to the same quad there, and w's H or V goes with them.
+ * NULL, or why not. */
 const char *mux_window_send(struct mux *m, int w, int to) {
     if (w < 0 || w >= MUX_WINDOWS || to < 0 || to >= MUX_WINDOWS) return "no such window";
-    if (w == to || !mux_window_residents(m->shown, w)) return NULL;
+    if (w == to || !mux_window_residents(m->base, w)) return NULL;
     if (mux_window_residents(m->base, to)) return "that window is not empty";
     for (int q = 0; q < 4; q++) {
-        struct pane *p = m->shown[mux_rank_slot(w * 4 + q)];
-        int from = mux_base_slot(m, p);
-        if (from < 0) continue;
+        int from = mux_rank_slot(w * 4 + q);
+        m->base[mux_rank_slot(to * 4 + q)] = m->base[from];
         m->base[from] = NULL;
-        m->base[mux_rank_slot(to * 4 + q)] = p;
     }
     m->wide[to] = m->wide[w];
     return NULL;

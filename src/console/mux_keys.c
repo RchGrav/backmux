@@ -193,7 +193,7 @@ bool mux_mode_key(struct mux *m, const unsigned char *k, size_t n) {
         (void)mux_move_pane(m, dir); /* says why when it cannot */
     } else if (!f) {
         mux_notice(m, "no pane here to move");
-    } else if (mux_move_allowed(m)) {
+    } else {
         const char *why = mux_base_to_window(m, f, w);
         if (why) mux_notice(m, "%s", why);
         else {
@@ -228,7 +228,7 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         else if (down && m->pick_sel + 1 < rows) m->pick_sel++;
         else if (enter) {
             for (int r = 0, k = 0; r < MUX_SLOTS; r++) { /* the order the list is drawn in */
-                struct pane *p = m->shown[mux_rank_slot(r)];
+                struct pane *p = m->base[mux_rank_slot(r)];
                 if (p && k++ == m->pick_sel) mux_set_focus(m, p);
             }
             m->fl = FL_NONE;
@@ -262,21 +262,6 @@ void mux_pane_detach(struct mux *m, struct pane *p) {
 
 /* Dispatch a key following the prefix. Return 1 to detach the last pane.
  * Unrecognized command keys are consumed; repeating the prefix forwards it. */
-/* A view toggle changed: lay out again with the active pane still in view
- * (the view follows it to wherever the new arrangement put it). No notice:
- * the panes move and the toggle's button shows on or off, so a line saying
- * so only repeated it. */
-static void view_changed(struct mux *m) {
-    mux_view_compute(m);
-    if (m->active) mux_set_focus(m, m->active);
-    else mux_relayout(m);
-}
-
-void mux_toggle_quadrants(struct mux *m) {
-    m->arr = m->arr == ARR_PACK ? ARR_BASE : ARR_PACK;
-    view_changed(m);
-}
-
 int mux_command(struct mux *m, unsigned char key) {
     struct pane *f = m->active;
     m->help = false;
@@ -345,7 +330,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case ',': /* open playback for the active pane, going back from the end */
         mux_play_enter(m);
         return 0;
-    case 'z': /* 2 by 2 and the zoom level set last, and back; a temporary zoom (yellow) goes off */
+    case 'z': /* 2 by 2 and the zoom level set last, and back */
         mux_zoom_toggle(m);
         return 0;
     case 'Z': /* the zoom panel: the zoom level's slider */
@@ -366,15 +351,6 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\n':
         mux_new_terminal(m, -1);
         return 0;
-    case '|': /* split: a new terminal beside the active pane (A and B) */
-        mux_split(m, 1, 0);
-        return 0;
-    case '-': /* split: a new terminal above or below it (A and C) */
-        mux_split(m, 0, 1);
-        return 0;
-    case '/': /* split: a new terminal diagonal from it (A and D) */
-        mux_split(m, 1, 1);
-        return 0;
     case '0': /* the zone panel, with the keyboard: 1-9 goes to a zone */
         mux_panel_open(m, PANEL_ZONES);
         return 0;
@@ -391,16 +367,8 @@ int mux_command(struct mux *m, unsigned char key) {
     case '=': /* even sizes for the columns and rows of quads, and back (mux_adjust.c) */
         mux_adjust_toggle(m);
         return 0;
-    case 'a': /* the view: by name, or the base's order again */
-        m->sort = !m->sort;
-        view_changed(m);
-        return 0;
-    case 'w': /* the view: spread over every window, or the base again */
-        m->arr = m->arr == ARR_SPREAD ? ARR_BASE : ARR_SPREAD;
-        view_changed(m);
-        return 0;
-    case 'q': /* the view: quadrants, four panes to a window, or the base again */
-        mux_toggle_quadrants(m);
+    case 'w': /* the windows panel */
+        mux_panel_open(m, PANEL_WINDOWS);
         return 0;
     default:
         if (window_of_digit(key) >= 0) go_to_window(m, window_of_digit(key));

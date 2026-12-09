@@ -15,13 +15,12 @@ SELECT AND MOVE WITH THE PREFIX
   Any other key ends selecting or moving and goes to the program.
   Ctrl-Space z's zoom stays on while panes are selected or moved.
 
-NEW TERMINALS, SPLITS AND ZONES
-  Ctrl-Space Enter  New terminal at quad A of the zone's first empty
-                    window; with none, at D of the first window whose
-                    one pane is at A, zoomed until you move on
-  Ctrl-Space | - /  New terminal beside, above or below, or diagonal to
-                    the active pane, in its window
+NEW TERMINALS AND ZONES
+  Ctrl-Space Enter  New terminal in the active pane's window, at its
+                    first free quad in the order A, D, B, C; with the
+                    window full, in the next window
   Ctrl-Space 0      Open the zone panel; 1-9 goes to a zone
+  Ctrl-Space w      Open the windows panel
   Ctrl-Space Alt-1 to Alt-5
                     tmux's layouts for the active pane's window, the
                     active pane as main: Alt-1 even-horizontal and Alt-2

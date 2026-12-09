@@ -26,12 +26,12 @@ mux_viewport() {
 # column of window 1 and the left column of window 2 share the screen. A
 # click selects a pane; with help shown, a click or ? on the bar only
 # closes help. Ctrl-Space 1-9 shows a window. Ctrl-Space Enter opens your
-# shell in the first empty window of the zone.
-test_grid_new_terminals_and_splits() {
+# shell in the active pane's window, or the next one when it is full.
+test_grid_new_terminals() {
   local i names c r
   for i in 1 2 3 4 5; do "$BACKMUX_TEST_BIN" detach --name "g$i" -- sh -c "echo G$i-UP; exec cat" "mark-g$i" >/dev/null || return 1; done
   start_term term g1 120 30 || return 1
-  for i in 2 3 4 5; do add_pane term "mark-g$i" Enter || return 1; done
+  for i in 2 3 4 5; do add_pane term "mark-g$i" || return 1; done
   arrange_panes term g2 w1B g3 w1C g4 w1D g5 w2A || return 1
   [ "$(mux_slots)" = "11A:g1 11B:g2 11C:g3 11D:g4 12A:g5 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
@@ -60,14 +60,14 @@ test_grid_new_terminals_and_splits() {
   read -r c r < <(screen_pos term ' ? ') || { echo "no ? on the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" && wait_gone term 'click closes' || { echo "? on the bar did not close help" >&2; return 1; }
-  # Enter: a new terminal (your shell) in the first empty window: window 3,
-  # shown whole
+  # Enter: a new terminal (your shell); g4's window is full, so window 2's
+  # first free quad in the order A, D, B, C: 2D, with the view on window 2
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do mux_slots | grep -q ' 13A:' && break; sleep 0.1; done
-  mux_slots | grep -q ' 13A:' || { echo "no new terminal at 13A: $(mux_slots)" >&2; return 1; }
-  for i in $(seq 1 30); do [ "$(mux_viewport)" = "4 0" ] && break; sleep 0.1; done
-  [ "$(mux_viewport)" = "4 0" ] || { echo "the view is not on window 3: $(mux_viewport)" >&2; return 1; }
-  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^13A://p')
+  for i in $(seq 1 50); do mux_slots | grep -q ' 12D:' && break; sleep 0.1; done
+  mux_slots | grep -q ' 12D:' || { echo "no new terminal at 12D: $(mux_slots)" >&2; return 1; }
+  for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
+  [ "$(mux_viewport)" = "2 0" ] || { echo "the view is not on window 2: $(mux_viewport)" >&2; return 1; }
+  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^12D://p')
   "$BACKMUX_TEST_BIN" end "$names" g1 g2 g3 g4 g5 term >/dev/null 2>&1 || true
 }
 
@@ -182,7 +182,7 @@ test_bar_counters_launch() {
   start_term term base 120 30 || return 1
   # a second pane puts the bar up
   "$BACKMUX_TEST_BIN" detach --name side -- sh -c 'echo SIDE-UP; exec cat' mark-side >/dev/null || return 1
-  add_pane term mark-side '|' || return 1
+  add_pane term mark-side w1B || return 1
   "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   line=$("$BACKMUX_TEST_BIN" peek term | tail -1)
   # blue: the second counter
@@ -218,7 +218,7 @@ test_slide_shows_frames_between() {
   "$BACKMUX_TEST_BIN" detach --name l1 -- sh -c 'echo L1-UP; exec cat' >/dev/null || return 1
   start_term term l1 100 20 || { "$BACKMUX_TEST_BIN" logs term 2>&1 | tail -c 600 | cat -v >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --name x1 -- sh -c 'echo X1-UP; exec cat' mark-x1 >/dev/null || return 1
-  add_pane term mark-x1 Enter || return 1 # a new terminal in window 2, then x1 into its place
+  add_pane term mark-x1 w2A || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   for try in 1 2 3; do
@@ -249,7 +249,7 @@ test_places_name_panes_for_every_verb() {
   "$BACKMUX_TEST_BIN" detach --name pa -- sh -c 'echo PA-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name pb -- sh -c 'echo PB-UP; exec cat' mark-pb >/dev/null || return 1
   start_term term pa 120 30 || return 1
-  add_pane term mark-pb '|' || return 1
+  add_pane term mark-pb w1B || return 1
   out_has 'PB-UP' "$BACKMUX_TEST_BIN" peek w1B || { echo "peek w1B did not reach pb" >&2; return 1; }
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg w1b 'to the place' >/dev/null 2>&1 || { echo "msg w1b failed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait pb --match 'to the place' --timeout 5000 >/dev/null || { echo "msg 1b did not reach pb" >&2; return 1; }
@@ -281,8 +281,8 @@ test_map_moves_and_zones() {
   local i k
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "m$i" -- sh -c "echo M$i-UP; exec cat" "mark-m$i" >/dev/null || return 1; done
   start_term term m1 120 30 || return 1
-  add_pane term mark-m2 Enter || return 1
-  add_pane term mark-m3 Enter || return 1
+  add_pane term mark-m2 || return 1
+  add_pane term mark-m3 || return 1
   arrange_panes term m2 w1B m3 w1C || return 1
   [ "$(mux_slots)" = "11A:m1 11B:m2 11C:m3 " ] || { echo "slots: $(mux_slots)" >&2; return 1; }
   # Alt-Right to the right pane, and again at the screen's edge: the view
@@ -395,9 +395,9 @@ test_new_terminal_after_reinstall() {
     { echo "the notice does not say what could not be run, and why" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
   install -m 755 "$BACKMUX_TEST_REAL_BIN" "$bin" || return 1
   "$BACKMUX_TEST_BIN" send rterm -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do out_has ' 12A:' mux_slots && break; sleep 0.1; done
-  out_has '^11A:rs1 12A:[a-z0-9_-]' mux_slots || { echo "no new terminal once the binary was replaced: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
-  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^12A://p')
+  for i in $(seq 1 50); do out_has ' 11D:' mux_slots && break; sleep 0.1; done
+  out_has '^11A:rs1 11D:[a-z0-9_-]' mux_slots || { echo "no new terminal once the binary was replaced: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek rterm >&2; return 1; }
+  names=$(mux_slots | tr ' ' '\n' | sed -n 's/^11D://p')
   "$BACKMUX_TEST_BIN" end "$names" rs1 rterm >/dev/null 2>&1 || true
 }
 
@@ -436,8 +436,8 @@ test_map_move_leaves_a_pane_moved_on_purpose() {
   local i
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "p$i" -- sh -c "echo P$i-UP; exec cat" "mark-p$i" >/dev/null || return 1; done
   start_term term p1 120 30 || return 1
-  add_pane term mark-p2 Enter || return 1
-  add_pane term mark-p3 Enter || return 1
+  add_pane term mark-p2 || return 1
+  add_pane term mark-p3 || return 1
   arrange_panes term p2 w1B p3 w1C || return 1
   "$BACKMUX_TEST_BIN" layout save keep1 2>/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap p1 w3A 2>/dev/null || return 1
@@ -457,7 +457,7 @@ test_dragging_a_line_is_kept() {
   local width='import json,sys; print(json.load(sys.stdin)["cols"])' f="$HOME/.config/backmux/layouts/dlk"
   "$BACKMUX_TEST_BIN" detach --size 80 12 --name dl -- /bin/sh >/dev/null || return 1
   start_term dlterm dl 100 30 || return 1
-  "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k Enter || return 1
   wait_for_cols() { local i; for i in $(seq 1 50); do [ "$("$BACKMUX_TEST_BIN" peek dl --json | python3 -c "$width")" = "$1" ] && return 0; sleep 0.1; done; return 1; }
   wait_for_cols 49 || { echo "two panes did not split the screen in the middle" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;50;6M\033[<32;60;6M\033[<32;71;6M\033[<0;71;6m' || return 1
@@ -491,8 +491,8 @@ test_name_bar_shows_the_foreground_program() {
   "$BACKMUX_TEST_BIN" detach --name fgsh -- bash --norc >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait fgsh --match '$' --timeout 5000 >/dev/null || return 1
   start_term fgterm fgsh 100 24 || return 1
-  # a split opens the workspace, which draws name bars
-  "$BACKMUX_TEST_BIN" send fgterm -k C-Space -k "|" && fgsh_bar_shows bash || return 1
+  # a second pane opens the workspace, which draws name bars
+  "$BACKMUX_TEST_BIN" send fgterm -k C-Space -k Enter && fgsh_bar_shows bash || return 1
   "$BACKMUX_TEST_BIN" send fgsh 'sleep 30' --enter && fgsh_bar_shows sleep || return 1
   "$BACKMUX_TEST_BIN" send fgsh -k C-c && fgsh_bar_shows bash || return 1
   "$BACKMUX_TEST_BIN" end fgterm fgsh >/dev/null 2>&1 || true

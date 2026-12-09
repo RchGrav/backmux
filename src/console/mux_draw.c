@@ -110,7 +110,7 @@ static void draw_jump(struct mux *m) {
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, k = 0;
     mux_draw_frame(m, y, x, h, w, "Go to pane", "Up/Down  Enter  Esc");
     for (int r = 0; r < MUX_SLOTS && k < h - 4; r++) { /* in the reading order of addresses */
-        const struct pane *p = m->shown[mux_rank_slot(r)];
+        const struct pane *p = m->base[mux_rank_slot(r)];
         if (!p) continue;
         const struct comp_style *st = k == m->pick_sel ? &ST_SEL : &ST_BOX;
         char line[ALIAS_MAX_LEN + 128], at[16];
@@ -136,10 +136,10 @@ void mux_human_bytes(uint64_t b, char *out, size_t n) {
  * is highest, then leftmost. VIEW: the view's [|] or [-], on the highest,
  * then leftmost, of every pane on screen. */
 static bool marks_window(const struct mux *m, const struct pane *p, bool view) {
-    int w = mux_slot_window(mux_shown_slot(m, p));
+    int w = mux_slot_window(mux_base_slot(m, p));
     for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
         const struct pane *q = m->cell[c];
-        if (!q || q == p || !q->visible || (!view && mux_slot_window(mux_shown_slot(m, q)) != w)) continue;
+        if (!q || q == p || !q->visible || (!view && mux_slot_window(mux_base_slot(m, q)) != w)) continue;
         if (q->brow < p->brow || (q->brow == p->brow && q->col < p->col)) return false;
     }
     return true;
@@ -225,7 +225,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
      * short says nothing. */
     int lx = col + 1, lend = give_way ? col + w - 1 : bx - 1;
     p->mark_col = -1;
-    int win = mux_slot_window(mux_shown_slot(m, p));
+    int win = mux_slot_window(mux_base_slot(m, p));
     bool view = mux_view_hv_view(m);
     bool hv = view ? mux_view_hv_matters(m) : mux_window_hv_matters(m, win);
     if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p, view) && hv && !(notice && lx + 6 + need > lend)) {
@@ -299,8 +299,8 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     }
 }
 
-/* The parts of the screen that no pane has (an empty window, or an empty
- * quad with Quadrants on), each saying so in its middle. Empty quads below
+/* The parts of the screen that no pane has (an empty window), each saying
+ * so in its middle. Empty quads below
  * one another, then beside them, make one part. */
 static void draw_empty(struct mux *m) {
     static const char text[] = "No panes here";

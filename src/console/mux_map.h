@@ -41,7 +41,6 @@ int mux_parse_address(const char *w);       /* "32C" as a place, -1 if not one *
 void mux_quad_label(int s, char out[BACKMUX_LABEL_MAX]); /* "1B": a quad of its zone, by window and letter */
 int mux_window_count(const struct mux *m, int w);
 int mux_base_slot(const struct mux *m, const struct pane *p);
-int mux_shown_slot(const struct mux *m, const struct pane *p);
 void mux_position_label(const struct mux *m, const struct pane *p, char out[BACKMUX_LABEL_MAX]);
 void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n);
 int mux_parse_position(const struct mux *m, const char *w);
@@ -54,7 +53,7 @@ const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy);
 const char *mux_base_to_window(struct mux *m, struct pane *p, int w);
 void mux_windows_swap(struct mux *m, int a, int b);
 const char *mux_window_send(struct mux *m, int w, int to);
-void mux_view_compute(struct mux *m);
+void mux_base_refresh(struct mux *m);
 int mux_pane_total(const struct mux *m);
 /* mux_layout.c & mux_nav.c */
 int mux_view_window(const struct mux *m);
@@ -109,7 +108,6 @@ void mux_align_window(struct mux *m, int w); /* the view onto window w (zone * 9
 void mux_go_zone(struct mux *m, int zone);
 void mux_view_show(struct mux *m, int slot);
 void mux_view_clamp(const struct mux *m, int *vx, int *vy);
-void mux_zoom_end_temporary(struct mux *m);
 void mux_settle(struct mux *m);
 void mux_focus_in_view(struct mux *m);
 int mux_add_pane(struct mux *m, struct pane *p);
@@ -117,9 +115,7 @@ int mux_add_pane_at(struct mux *m, struct pane *p, int slot);
 struct pane *mux_pane_at(const struct mux *m, int row, int col);
 struct pane *mux_neighbor(const struct mux *m, char dir);
 bool mux_shift(struct mux *m, char dir);
-bool mux_move_allowed(struct mux *m);
 bool mux_move_pane(struct mux *m, char dir);
-void mux_split(struct mux *m, int dx, int dy);
 /* mux_take.c: a pane attached or launched in the workspace takes the
  * active pane's place, or with no pane on screen goes into the window on
  * screen. np is opened and not placed; known is the pane that shows the

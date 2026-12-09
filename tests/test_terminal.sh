@@ -271,33 +271,10 @@ test_manager_click_selects_and_attaches() {
   "$BACKMUX_TEST_BIN" kill lk0 lkone lkterm >/dev/null 2>&1 || true
 }
 
-# Check the pane geometry and recording size on the same workspace bar.
-check_quadrants_and_recording_size() {
-  local c r base layout
-  base=$(mux_slots)
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  wait_gone term V1-UP || return 1
-  read -r c r < <(screen_pos term ' Quadrants ') || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
-  # Quadrants keeps zoom on; Ctrl-Space z turns it off and both panes show
-  "$BACKMUX_TEST_BIN" wait term --idle 200 --timeout 5000 >/dev/null || return 1
-  out_has ' ZOOM ' "$BACKMUX_TEST_BIN" peek term || { echo "Quadrants turned zoom off" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  "$BACKMUX_TEST_BIN" wait term --match V1-UP --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait term --match V2-UP --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek --json v1 | python3 -c '
-import json, sys
-t = json.load(sys.stdin)
-assert t["cols"] < 100 and t["rows"] < 16, t
-' || return 1
-  [ "$(mux_slots)" = "$base" ] || return 1
-  layout=$(mux_shown)
-  [[ $layout == *11A:v1* && $layout == *11B:v2* ]] || return 1
+# The bar shows the recording's size, and a terminal too small for it
+# leaves it out.
+check_recording_size() {
   "$BACKMUX_TEST_BIN" wait term --regex 'REC [1-9][0-9]*[KMG]' --timeout 8000 >/dev/null || return 1
-  read -r c r < <(screen_pos term ' Quadrants ') || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait term --idle 200 --timeout 5000 >/dev/null || return 1
-  [ "$(mux_shown)" != "$layout" ] || return 1
   "$BACKMUX_TEST_BIN" resize term 50 16 >/dev/null || return 1
   wait_gone term 'REC ' || return 1
 }
@@ -321,7 +298,7 @@ EOF
     "$BACKMUX_TEST_BIN" -dt --size 70 16 --name clip-ws -- \
     env BACKMUX_TEST_CLIPBOARD=1 DISPLAY=:99 WAYLAND_DISPLAY="" PATH="$bin:/usr/bin:/bin" \
     "$BACKMUX_TEST_REAL_BIN" attach oauth-pane >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k "|" || return 1
+  "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k Enter || return 1
   for i in $(seq 1 50); do [ "$(mux_slots | wc -w)" -ge 2 ] && break; sleep 0.1; done
   for i in $(seq 1 30); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek clip-ws --json && break; sleep 0.1; done
   read -r col row < <(screen_pos clip-ws 'oauth-pane') && "$BACKMUX_TEST_BIN" send clip-ws --mouse "click,$col,$((row + 2))" || return 1
@@ -368,8 +345,8 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" detach --name zm2 -- sh -c 'printf "\033[?1hZM2-UP\n"; exec cat' mark-zm2 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name zm3 -- sh -c 'echo ZM3-UP; exec cat' mark-zm3 >/dev/null || return 1
   start_term zmterm zm1 120 24 || return 1
-  add_pane zmterm mark-zm2 Enter || return 1
-  add_pane zmterm mark-zm3 Enter || return 1
+  add_pane zmterm mark-zm2 || return 1
+  add_pane zmterm mark-zm3 || return 1
   "$BACKMUX_TEST_BIN" swap zm1 w1A >/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap zm2 w1B >/dev/null || return 1
   "$BACKMUX_TEST_BIN" swap zm3 w2A >/dev/null || return 1

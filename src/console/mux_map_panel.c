@@ -2,8 +2,7 @@
  * from the left braille map on the bar (mux_panels.c; docs/map-spec.md,
  * section 10).
  *
- * The panel draws the zone in view as the screen shows it - with Sort,
- * Spread or Quadrants on, as that view arranges it: its 3 by 3 windows,
+ * The panel draws the zone in view as the screen shows it: its 3 by 3 windows,
  * each 2 by 2 quads of 2 rows by 7 columns, with a line wherever two panes
  * or two windows meet, and the view in heavy lines (while zoomed, the
  * zoomed pane), with the zoom level's slider on the title bar. A
@@ -15,9 +14,7 @@
  * dragged by its top border onto another window trades places with it.
  * Dragged into the zone panel, or onto the zone map on the bar (which
  * opens the zone panel), the pane or window goes on to the zone panel's
- * magnifier (mux_zone_panel.c), which sends it to a quad of any zone. With
- * a view on, only that last drag works: a drop on a quad would move panes
- * in the base, which the panel does not show then. */
+ * magnifier (mux_zone_panel.c), which sends it to a quad of any zone. */
 #include "mux.h"
 #include "mux_agent_color.h"
 
@@ -112,12 +109,6 @@ static int quad_at(const struct mux *m, int y, int x) {
     return (zy + qy) * MUX_MAP + zx + qx;
 }
 
-/* Whether the base is on screen: no Sort, Spread or Quadrants. Only then
- * does a drop on a quad move anything. */
-static bool base_shown(const struct mux *m) {
-    return !m->sort && m->arr == ARR_BASE;
-}
-
 /* The panel's lines (src/screen/lines.c): with view, the cells on the
  * view's heavy lines, else the others. Why two passes: the view's lines can
  * cross a pane that spans two quads, and are drawn over its fill so the
@@ -194,7 +185,7 @@ static void draw_homes(struct mux *m, int zx, int zy) {
 void mux_windows_panel_draw(struct mux *m) {
     int zx, zy, r0 = body_row(m), c0 = body_col(m);
     zone_origin(m, &zx, &zy);
-    bool dragging = m->pn.drag.on && m->pn.drag.moved, homes = dragging && base_shown(m);
+    bool dragging = m->pn.drag.on && m->pn.drag.moved;
     uint8_t cells[WIN_H * WIN_W];
     struct backmux_lines l;
     backmux_lines_init(&l, cells, WIN_W, WIN_H);
@@ -204,8 +195,8 @@ void mux_windows_panel_draw(struct mux *m) {
         backmux_lines_vline(&l, i * WCOLS, 0, WIN_H - 1, BACKMUX_LINE_LIGHT);
     }
     /* inside a window with panes: a line where two panes meet (not while a
-     * drag shows homes, one block to a quad) */
-    for (int qy = 0; qy < 6 && !homes; qy++)
+     * drag shows dragging, one block to a quad) */
+    for (int qy = 0; qy < 6 && !dragging; qy++)
         for (int qx = 0; qx < 6; qx++) {
             struct pane *a = mux_view_place(m, zx + qx, zy + qy);
             if (!a) continue;
@@ -219,22 +210,21 @@ void mux_windows_panel_draw(struct mux *m) {
     view_box(m, zx, zy, &bx, &by, &bw, &bh);
     backmux_lines_rect(&l, bx * (QW + 1), by * (QH + 1), bw * (QW + 1) + 1, bh * (QH + 1) + 1, BACKMUX_LINE_HEAVY);
     draw_lines(m, &l, false);
-    /* a drag over the panel: the quads it would land in (with a view on,
-     * none: a drop there moves nothing) */
+    /* a drag over the panel: the quads it would land in */
     int dy = m->pn.drag.row - r0, dx = m->pn.drag.col - c0, ty = -1, tx = -1, tcols = 0, trows = 0;
-    if (homes && dy >= 0 && dy < WIN_H && dx >= 0 && dx < WIN_W) {
+    if (dragging && dy >= 0 && dy < WIN_H && dx >= 0 && dx < WIN_W) {
         int q = quad_at(m, dy, dx), qx = q % MUX_MAP - zx, qy = q / MUX_MAP - zy;
         bool whole = !m->pn.drag.pane;
         tx = (whole ? qx & ~1 : qx) * (QW + 1) + 1, ty = (whole ? qy & ~1 : qy) * (QH + 1) + 1;
         tcols = whole ? 2 * QW + 1 : QW, trows = whole ? 2 * QH + 1 : QH;
     }
-    if (homes) draw_homes(m, zx, zy);
+    if (dragging) draw_homes(m, zx, zy);
     /* each pane's box (pane_box), its text in the part inside the view's
      * box (in_view) */
     int lx = bx * (QW + 1), ly = by * (QH + 1);
-    for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36 && !homes; r++) {
+    for (int r = mux_view_zone(m) * 36; r < mux_view_zone(m) * 36 + 36 && !dragging; r++) {
         int home = mux_rank_slot(r);
-        struct pane *p = m->shown[home];
+        struct pane *p = m->base[home];
         if (!p) continue;
         int qx0 = 6, qy0 = 6, qx1 = -1, qy1 = -1;
         for (int qy = 0; qy < 6; qy++)
@@ -326,7 +316,7 @@ static void windows_press(struct mux *m, int row, int col) {
     }
     int q = quad_at(m, y, x);
     struct pane *p = top ? NULL : mux_view_place(m, q % MUX_MAP, q / MUX_MAP);
-    if (!p && !(top && mux_window_residents(m->shown, id))) { /* an empty window: shown, though nothing is in it */
+    if (!p && !(top && mux_window_residents(m->base, id))) { /* an empty window: shown, though nothing is in it */
         mux_align(m, w);
         mux_focus_in_view(m);
         return;
@@ -390,5 +380,5 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
         if (p) mux_set_focus(m, p);
         return;
     }
-    if (y >= 0 && x >= 0 && y < WIN_H && x < WIN_W && mux_move_allowed(m)) drop_on_quad(m, quad_at(m, y, x));
+    if (y >= 0 && x >= 0 && y < WIN_H && x < WIN_W) drop_on_quad(m, quad_at(m, y, x));
 }

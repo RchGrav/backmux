@@ -20,8 +20,8 @@ test_zone_panel_double_click() {
   local i x y zc zr
   "$BACKMUX_TEST_BIN" detach --name dc -- sh -c 'echo DC-UP; exec cat' >/dev/null || return 1
   start_term term dc 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k '|' || return 1 # a second pane: the terminal reports the mouse
-  for i in $(seq 1 50); do [ -n "$(slot_name 11B)" ] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # a second pane: the terminal reports the mouse
+  for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   wait_mouse term || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 0 || return 1
   read -r zc zr < <(wait_zone_panel term) || return 1
@@ -46,8 +46,8 @@ test_windows_panel_menu() {
   "$BACKMUX_TEST_BIN" detach --name pmb -- sh -c 'echo PMB-UP; exec cat' mark-pmb >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name pmc -- sh -c 'echo PMC-UP; exec cat' mark-pmc >/dev/null || return 1
   start_term term pma 120 30 || return 1
-  add_pane term mark-pmb '|' || return 1
-  add_pane term mark-pmc '-' || return 1
+  add_pane term mark-pmb w1B || return 1
+  add_pane term mark-pmc w1D || return 1
   wait_slots "11A:pma 11B:pmb 11D:pmc " || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,10,3" || return 1 # pma active
   wait_mouse term || return 1

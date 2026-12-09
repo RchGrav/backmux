@@ -49,10 +49,9 @@ bool mux_shift(struct mux *m, char dir) {
             ar = c / n, ac = c % n;
             break;
         }
-    mux_zoom_end_temporary(m);
     mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
-    mux_view_compute(m);
+    mux_base_refresh(m);
     /* the slide draws whole windows, not a pane stretched over an empty one */
     if (stretched + mux_base_cells(m, after)) mux_slide_stop(m);
     /* the line of quads that came into view, the one beside where you were
@@ -75,15 +74,6 @@ bool mux_shift(struct mux *m, char dir) {
     return true;
 }
 
-/* Whether panes can be moved now: only in the base layout, because Sort,
- * Spread, and Quadrants compute each pane's place and would not keep a
- * moved pane where it was put. Says so when they cannot. */
-bool mux_move_allowed(struct mux *m) {
-    if (!m->sort && m->arr == ARR_BASE) return true;
-    mux_notice(m, "Move needs the base layout. Turn off %s first.", m->sort ? "Sort" : m->arr == ARR_SPREAD ? "Spread" : "Quadrants");
-    return false;
-}
-
 /* Move the active pane one quad that way, across a zone's border too. A
  * pane in the way trades homes with it (mux_base_step). The view follows
  * the pane, into its zone when it crosses. Zoom stays as it is. */
@@ -91,7 +81,6 @@ bool mux_move_pane(struct mux *m, char dir) {
     struct pane *f = m->active;
     int s = mux_base_slot(m, f);
     if (s < 0) return mux_notice(m, "no pane here to move"), false;
-    if (!mux_move_allowed(m)) return false;
     int dx = dir == 'C' ? 1 : dir == 'D' ? -1 : 0, dy = dir == 'B' ? 1 : dir == 'A' ? -1 : 0;
     int ax = s % MUX_MAP, ay = s / MUX_MAP, bx = ax + dx, by = ay + dy;
     if (bx < 0 || by < 0 || bx >= MUX_MAP || by >= MUX_MAP) {
@@ -117,30 +106,3 @@ bool mux_move_pane(struct mux *m, char dir) {
     return true;
 }
 
-/* A split (the prefix then |, - or /): a new terminal in the quad beside
- * the active pane's home (dx), above or below it (dy), or diagonal (both),
- * in the same window. The quad must be free. No temporary zoom: a split is
- * made to see both panes. */
-void mux_split(struct mux *m, int dx, int dy) {
-    int s = mux_base_slot(m, m->active);
-    if (s < 0) {
-        mux_notice(m, "no pane here to split");
-        return;
-    }
-    if (m->sort || m->arr != ARR_BASE) { /* those views put panes elsewhere: the new quad would not be beside it */
-        mux_notice(m, "Split needs the base layout. Turn off %s first.", m->sort ? "Sort" : m->arr == ARR_SPREAD ? "Spread" : "Quadrants");
-        return;
-    }
-    int to = (s / MUX_MAP ^ dy) * MUX_MAP + (s % MUX_MAP ^ dx);
-    if (m->base[to]) {
-        char at[BACKMUX_LABEL_MAX];
-        mux_quad_label(to, at);
-        mux_notice(m, "%s is taken", at);
-        return;
-    }
-    if (mux_pane_total(m) >= MUX_MAX_PANES) {
-        mux_notice(m, MUX_PANES_FULL);
-        return;
-    }
-    mux_new_terminal(m, to);
-}

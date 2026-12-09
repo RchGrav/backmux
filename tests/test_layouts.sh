@@ -66,7 +66,7 @@ test_layouts_one_zone_by_name() {
   layout_row_shows term 'Zone 1: work, changed since it was saved' || return 1
   # a pane in zone 2 is not the layout's
   "$BACKMUX_TEST_BIN" detach --name extra -- sh -c 'echo EXTRA-UP; exec cat' mark-extra >/dev/null || return 1
-  add_pane term mark-extra Enter || return 1
+  add_pane term mark-extra || return 1
   "$BACKMUX_TEST_BIN" swap extra w1Az2 2>/dev/null || return 1
   # the view followed extra: the zone panel (Ctrl-Space 0), then 1, goes
   # back, and Esc closes the panel
@@ -118,7 +118,7 @@ test_layouts_multi_copies() {
   mkdir -p "${f%/*}" && printf '# Backmux layout 5\nview 0 0\npane 1A m1 %s\n' "$m1" >"$f" || return 1
   "$BACKMUX_TEST_BIN" detach --name m0 -- sh -c 'echo M0-UP; exec cat' mark-m0 >/dev/null || return 1
   start_term term m1 120 30 || return 1
-  add_pane term mark-m0 Enter || return 1
+  add_pane term mark-m0 || return 1
   "$BACKMUX_TEST_BIN" swap m1 w1Az2 2>/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 0 || return 1
   sleep 0.3

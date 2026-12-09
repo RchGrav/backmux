@@ -70,14 +70,14 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" detach --name om1 -- sh -c 'echo OM1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name om2 -- sh -c 'echo OM2-UP; exec cat' >/dev/null || return 1
   start_term term1 om1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || { echo "the first workspace wrote no pane list" >&2; return 1; }
   wait_bus_holder "$p1" || return 1
   start_term term2 om2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; return 1; }
   for _ in $(seq 1 50); do map=$(mux_map_of "$p1"); [ "$(wc -w <<<"$map")" = 4 ] && break; sleep 0.1; done
-  [[ "$map" == "11A:om1 11B:"*" 21A:om2 21B:"* ]] || { echo "the second workspace's panes are not in zone 2 of one map: $map" >&2; return 1; }
+  [[ "$map" == "11A:om1 11D:"*" 21A:om2 21D:"* ]] || { echo "the second workspace's panes are not in zone 2 of one map: $map" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
   out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first workspace does not show om1" >&2; return 1; }
   out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second workspace does not show om2" >&2; return 1; }
@@ -106,11 +106,11 @@ test_bus_swap_across_workspaces() {
   "$BACKMUX_TEST_BIN" detach --name sw1 -- sh -c 'echo SW1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name sw2 -- sh -c 'echo SW2-UP; exec cat' >/dev/null || return 1
   start_term term1 sw1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   start_term term2 sw2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:sw1 "*" 21A:sw2 "* ]] && break; sleep 0.1; done
   env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap sw1 sw2 >/dev/null || { echo "backmux swap from outside did not reach the primary" >&2; return 1; }
@@ -132,7 +132,7 @@ test_bus_every_zone_in_use() {
   "$BACKMUX_TEST_BIN" detach --name fz1 -- sh -c 'echo FZ1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name fz2 -- sh -c 'echo FZ2-UP; exec cat' >/dev/null || return 1
   start_term term1 fz1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   for _ in $(seq 1 50); do [ "$(mux_map_of "$p1" | wc -w)" = 2 ] && break; sleep 0.1; done
@@ -146,11 +146,11 @@ test_bus_every_zone_in_use() {
   full="11A:fz1 11B:fill1 21B:fill2 31B:fill3 41B:fill4 51B:fill5 61B:fill6 71B:fill7 81B:fill8 91B:fill9 "
   wait_map_of "$p1" "$full" || return 1
   start_term term2 fz2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term2 --match "every zone is in use: this workspace's map is its own" --timeout 5000 >/dev/null || { echo "the second workspace did not say, whole, that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:fz2 11B:"* ]] && break; sleep 0.1; done
-  [[ "$(mux_map_of "$p2")" == "11A:fz2 11B:"* ]] || { echo "the second workspace's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] && break; sleep 0.1; done
+  [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] || { echo "the second workspace's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
   [ "$(mux_map_of "$p1")" = "$full" ] || { echo "the first workspace's map changed: $(mux_map_of "$p1")" >&2; return 1; }
   out_has 'FZ2-UP' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second workspace does not show fz2" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
@@ -166,10 +166,10 @@ test_bus_refuses_stale_changes() {
   local p1 out
   "$BACKMUX_TEST_BIN" detach --name rs1 -- sh -c 'echo RS1-UP; exec cat' >/dev/null || return 1
   start_term term1 rs1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
-  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:rs1 11B:"* ]] && break; sleep 0.1; done
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:rs1 11D:"* ]] && break; sleep 0.1; done
   out=$(python3 - "$(bus_dir)/sock" "$BACKMUX_TEST_BIN" <<'PY'
 import os, socket, subprocess, sys, time
 sock, binary = sys.argv[1:]
@@ -231,14 +231,14 @@ test_bus_handover_with_three() {
   local p1 p2 p3 i
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name th$i -- sh -c "echo TH$i-UP; exec cat" >/dev/null || { echo "th$i did not start" >&2; return 1; }; done
   start_term term1 th1 120 30 || { echo "term1 did not attach" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || { echo "the first workspace wrote no pane list" >&2; return 1; }
   wait_bus_holder "$p1" || { echo "the first workspace did not hold the bus: $(bus_holder)" >&2; return 1; }
   start_term term2 th2 120 30 || { echo "term2 did not attach" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || { echo "the second workspace wrote no pane list" >&2; return 1; }
   start_term term3 th3 120 30 || { echo "term3 did not attach" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term3 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term3 -k C-Space -k Enter || return 1
   for _ in $(seq 1 50); do p3=$(mux_pids | grep -vx -e "$p1" -e "$p2" | head -1 || true); [ -n "$p3" ] && break; sleep 0.1; done
   [ -n "$p3" ] || { echo "the third workspace wrote no pane list" >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == "11A:th1 "*" 21A:th2 "*" 31A:th3 "* ]] && break; sleep 0.1; done
@@ -264,13 +264,13 @@ test_bus_view_stays_in_its_zone() {
   "$BACKMUX_TEST_BIN" detach --name vs1 -- sh -c 'echo VS1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name vs2 -- sh -c 'echo VS2-UP; exec cat' >/dev/null || return 1
   start_term term1 vs1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   start_term term2 vs2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
-  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:vs2 21B:"* ]] && break; sleep 0.1; done
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:vs2 21D:"* ]] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term2 -k M-Left || return 1 # vs2 becomes the active pane
   sleep 0.3
   env -u BACKMUX_ID "$BACKMUX_TEST_BIN" swap vs2 w1Az3 >/dev/null || return 1
@@ -291,17 +291,17 @@ test_bus_unheld_panes() {
   "$BACKMUX_TEST_BIN" detach --name uh1 -- sh -c 'echo UH1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name uh2 -- sh -c 'echo UH2-UP; exec cat' >/dev/null || return 1
   start_term term1 uh1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   start_term term2 uh2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
-  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21B:"* ]] && break; sleep 0.1; done
-  shell2=$(awk '$1 == "21B" {print $3}' "$HOME/.local/state/backmux/chat/mux.$p1")
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21D:"* ]] && break; sleep 0.1; done
+  shell2=$(awk '$1 == "21D" {print $3}' "$HOME/.local/state/backmux/chat/mux.$p1")
   [ -n "$shell2" ] || { echo "the second workspace's shell is not on the map: $(mux_map_of "$p1")" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill term2 >/dev/null || return 1
   sleep 0.5
-  [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21B:$shell2 "* ]] || { echo "the second workspace's panes left the map when it exited: $(mux_map_of "$p1")" >&2; return 1; }
+  [[ "$(mux_map_of "$p1")" == *" 21A:uh2 21D:$shell2 "* ]] || { echo "the second workspace's panes left the map when it exited: $(mux_map_of "$p1")" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill uh2 >/dev/null || return 1
   for _ in $(seq 1 40); do [[ "$(mux_map_of "$p1")" != *":uh2 "* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p1")" != *":uh2 "* ]] || { echo "the pane of an ended process stayed on the map: $(mux_map_of "$p1")" >&2; return 1; }
@@ -344,11 +344,11 @@ PY
   fake=$!
   for _ in $(seq 1 50); do grep -q ready "$TEST_ROOT/fake-primary.txt" && break; sleep 0.1; done
   start_term term1 ov1 200 30 || { kill "$fake"; return 1; } # room for the whole notice
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || { kill "$fake"; return 1; }
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || { kill "$fake"; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the workspace did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; kill "$fake"; return 1; }
   grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=3$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
   for _ in $(seq 1 50); do [ "$(mux_slots | wc -w)" = 2 ] && break; sleep 0.1; done
-  [[ "$(mux_slots)" == "11A:ov1 11B:"* ]] || { echo "the workspace has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
+  [[ "$(mux_slots)" == "11A:ov1 11D:"* ]] || { echo "the workspace has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
   kill "$fake" 2>/dev/null || true
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
@@ -366,10 +366,10 @@ test_bus_two_workspaces_stay_idle() {
   "$BACKMUX_TEST_BIN" detach --name om1 -- sh -c 'echo OM1-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name om2 -- sh -c 'echo OM2-UP; exec cat' >/dev/null || return 1
   start_term term1 om1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   wait_bus_holder "$(wait_new_mux)" || return 1
   start_term term2 om2 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   for _ in $(seq 1 50); do [ "$(mux_pids | wc -l)" = 2 ] && break; sleep 0.1; done
   [ "$(mux_pids | wc -l)" = 2 ] || { echo "two workspaces did not start" >&2; return 1; }
   sleep 1
@@ -397,10 +397,10 @@ test_bus_want_of_another_zone() {
   local p1 out before after hz used
   "$BACKMUX_TEST_BIN" detach --name wz1 -- sh -c 'echo WZ1-UP; exec cat' >/dev/null || return 1
   start_term term1 wz1 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k '|' || return 1
+  "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
-  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:wz1 11B:"* ]] && break; sleep 0.1; done
+  for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:wz1 11D:"* ]] && break; sleep 0.1; done
   before=$(cpu_ticks "$p1")
   out=$(python3 - "$(bus_dir)/sock" <<'PY'
 import os, socket, sys, time

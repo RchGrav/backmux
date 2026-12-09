@@ -99,21 +99,10 @@ void mux_draw_bar(struct mux *m) {
     b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS);
     snprintf(b->full, sizeof(b->full), " Records ");
     snprintf(b->brief, sizeof(b->brief), " R ");
-    /* the view: sorted by name, spread or packed (each on until clicked off) */
-    b = ITEM(1, 4, m->sort ? &ST_BTN_ON : &ST_BTN_OFF, BA_SORT);
-    snprintf(b->full, sizeof(b->full), " Sort ");
-    snprintf(b->brief, sizeof(b->brief), " S ");
-    b = ITEM(1, 4, m->arr == ARR_SPREAD ? &ST_BTN_ON : &ST_BTN_OFF, BA_SPREAD);
-    snprintf(b->full, sizeof(b->full), " Spread ");
-    snprintf(b->brief, sizeof(b->brief), " W ");
-    b = ITEM(1, 4, m->arr == ARR_PACK ? &ST_BTN_ON : &ST_BTN_OFF, BA_QUADRANTS);
-    snprintf(b->full, sizeof(b->full), " Quadrants ");
-    snprintf(b->brief, sizeof(b->brief), " Q ");
     /* right: the toggles that act on the focused pane, help, the machine */
     /* Zoom, always there, so the bar never shifts and a zoom can always be
-     * undone: green at a zoom level but 2 by 2, yellow for a temporary zoom,
-     * which moving ends */
-    b = ITEM(2, 4, m->zoom_temp ? &ST_BTN_TEMP : mux_zoom_level(m) != 2 ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
+     * undone: green at a zoom level but 2 by 2 */
+    b = ITEM(2, 4, mux_zoom_level(m) != 2 ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_ZOOM);
     snprintf(b->full, sizeof(b->full), " Zoom ");
     snprintf(b->brief, sizeof(b->brief), " Z ");
     /* Move (Ctrl-Space m): lit while the arrows move the active pane. Why a
@@ -210,9 +199,6 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         else mux_chat_key_pressed(m);
         return;
     case BA_INFO: (void)mux_command(m, 'i'); return;
-    case BA_SORT: (void)mux_command(m, 'a'); return;
-    case BA_SPREAD: (void)mux_command(m, 'w'); return;
-    case BA_QUADRANTS: mux_toggle_quadrants(m); return;
     case BA_MOVE:
         if (m->mode == MODE_MOVE) m->mode = MODE_NONE;
         else (void)mux_command(m, 'm');

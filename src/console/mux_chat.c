@@ -425,16 +425,6 @@ void mux_advertise(struct mux *m) {
                                   m->base[i]->name, m->base[i]->rfd >= 0 ? " here" : "");
         }
     }
-    /* and where the view shows each: "shown PLACE NAME" (sort, spread and
-     * pack move panes on screen, never in the base) */
-    for (int r = 0; r < MUX_SLOTS; r++) {
-        int i = mux_rank_slot(r);
-        if (m->shown[i] && k < size) {
-            char at[4];
-            mux_place_address(i, at);
-            k += (size_t)snprintf(buf + k, size - k, "shown %s %s\n", at, m->shown[i]->name);
-        }
-    }
     mux_write_small(path, buf, k < size ? k : size - 1);
     free(buf);
 }

@@ -44,7 +44,6 @@ void mux_view_size_set(struct mux *m, int n) {
     if (n == mux_view_wanted(m) && n == mux_view_n(m)) return;
     m->vn_want = n;
     mux_view_size_fit(m);
-    mux_zoom_end_temporary(m);
     if (m->active) mux_set_focus(m, m->active);
     else mux_relayout(m);
     if (n > mux_view_n(m)) mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_n(m), mux_view_n(m)); /* short: a narrow name bar shows it */
@@ -68,12 +67,11 @@ void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
  * window: across the line into the empty window first (above or below it
  * when the screen is half a window down or up, beside it when half a window
  * across), then the other way, then diagonally. A larger view is filled by
- * its own H or V (mux_view_fill.c). Not with Quadrants, where each quad is
- * its own. Returns how many quads went to a pane beside them. */
+ * its own H or V (mux_view_fill.c). Returns how many quads went to a pane
+ * beside them. */
 int mux_base_cells(const struct mux *m, struct pane **cell) {
     int n = mux_view_n(m), given = 0;
     for (int c = 0; c < n * n; c++) cell[c] = mux_view_place(m, m->vx + c % n, m->vy + c / n);
-    if (m->arr == ARR_PACK) return 0;
     if (n != 2) return mux_view_fill(m, cell);
     struct pane *own[4];
     memcpy(own, cell, sizeof(own));

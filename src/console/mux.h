@@ -28,9 +28,6 @@
 
 #include "mux_map.h"
 #include "mux_panel.h"
-/* The view's arrangement: the base as it is, spread over every window, or
- * packed four to a window from the first. */
-enum arrangement { ARR_BASE, ARR_SPREAD, ARR_PACK };
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
 #define MUX_SYNC_MS 100      /* the longest a program's synchronized update holds the screen */
 #define MUX_LOOK_MS 250      /* how often chat looks at the inbox and its owner */
@@ -121,7 +118,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_ZOOM, BA_LOCK, BA_HELP,
-               BA_SORT, BA_SPREAD, BA_QUADRANTS, BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
+               BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -143,12 +140,8 @@ struct mux {
     char me[ALIAS_MAX_LEN + 1];
     /* The base layout: where panes really are, the pane whose home is the
      * place (x, y) at base[y * MUX_MAP + x]. Only attach, swap, move
-     * and a pane leaving change it (mux_shape.c). shown is the base through
-     * the view. */
+     * and a pane leaving change it (mux_shape.c). */
     struct pane *base[MUX_SLOTS];
-    struct pane *shown[MUX_SLOTS];
-    bool sort;             /* the view: by name (prefix a) */
-    enum arrangement arr;  /* base, Spread (prefix w), or Quadrants (prefix q) */
     char layout_result[4096];
     bool layout_partial;
     /* each zone's layout, last loaded or saved there ("" none), and a print
@@ -168,7 +161,6 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
-    bool zoom_temp;        /* that zoom is temporary: a new terminal landed in a quad; moving ends it */
     int zoom_to;           /* the zoom level z goes to from 2 by 2 (mux_zoom_panel.c); 0 is 1, zoom */
     bool add_new;   /* opening tagged rows: after the first, each pane goes where a new terminal goes (mux_take.c) */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
@@ -319,7 +311,6 @@ static const struct comp_style ST_BTN_CHAT = {BACKMUX_ATTR_BOLD, 231, 25};
 static const struct comp_style ST_BTN_INFO = {BACKMUX_ATTR_BOLD, 231, 29};
 static const struct comp_style ST_BTN_ON = {BACKMUX_ATTR_BOLD, 16, 179};
 static const struct comp_style ST_BTN_ZOOM = {BACKMUX_ATTR_BOLD, 16, 77};  /* zoom: green */
-static const struct comp_style ST_BTN_TEMP = {BACKMUX_ATTR_BOLD, 16, 220}; /* temporary zoom: yellow */
 static const struct comp_style ST_BTN_UNREAD = {BACKMUX_ATTR_BOLD | BACKMUX_ATTR_BLINK, 231, 124};
 static const struct comp_style ST_WIN = {0, 250, 237};
 static const struct comp_style ST_WIN_CUR = {BACKMUX_ATTR_BOLD, 16, 150};
@@ -485,7 +476,6 @@ char mux_arrow_of(const unsigned char *k, size_t n, int *mod, bool letters);
 bool mux_mode_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_open_floater(struct mux *m, enum floater f);
-void mux_toggle_quadrants(struct mux *m);
 int mux_command(struct mux *m, unsigned char key);
 /* mux_input.c */
 void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release);

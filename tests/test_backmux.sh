@@ -5863,19 +5863,28 @@ pick_pane() {
   return 1
 }
 
-# The process with MARK as a new pane, the way a person adds one: a split
-# of the active pane's window (the prefix then KEY: | beside, - above or
-# below, / diagonal; Enter: a new terminal in the first empty window), then
-# the Record Manager attaches the process into it. The split's shell waits
-# at its prompt, so the attach ends it and the process takes its quad.
+# The process with MARK as a new pane, the way a person adds one: a new
+# terminal (the prefix then Enter, in the active pane's window), then the
+# Record Manager attaches the process into it. The new shell waits at its
+# prompt, so the attach ends it and the process takes its quad. With
+# TARGET (a label, w2A), the pane is then sent there with backmux swap.
 add_pane() {
-  local term="$1" mark="$2" key="${3:-|}" before i
-  before=$(mux_slots | wc -w)
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k "$key" || return 1
-  for i in $(seq 1 80); do [ "$(mux_slots | wc -w)" -gt "$before" ] && break; sleep 0.1; done
-  [ "$(mux_slots | wc -w)" -gt "$before" ] || { echo "Ctrl-Space $key opened no terminal" >&2; "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
+  local term="$1" mark="$2" target="${3:-}" before i at
+  before=$(mux_slots)
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k Enter || return 1
+  for i in $(seq 1 80); do [ "$(wc -w <<<"$(mux_slots)")" -gt "$(wc -w <<<"$before")" ] && break; sleep 0.1; done
+  [ "$(wc -w <<<"$(mux_slots)")" -gt "$(wc -w <<<"$before")" ] || { echo "Ctrl-Space Enter opened no terminal" >&2; "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  pick_pane "$term" "$mark"
+  before=$(mux_slots)
+  pick_pane "$term" "$mark" || return 1
+  [ -n "$target" ] || return 0
+  # the attached pane's quad: the entry that changed ("11D:p2" -> label w1D)
+  for i in $(seq 1 50); do
+    at=$(comm -13 <(tr ' ' '\n' <<<"$before" | sort) <(mux_slots | tr ' ' '\n' | sort) | grep . | head -1 | cut -d: -f1)
+    [ -n "$at" ] && break
+    sleep 0.1
+  done
+  "$BACKMUX_TEST_BIN" swap "w${at:1}" "$target" 2>/dev/null || { echo "could not send w${at:1} to $target: $(mux_slots)" >&2; return 1; }
 }
 
 # A backmux shell opens with chat up and the keyboard on the shell: the
@@ -6018,7 +6027,7 @@ test_detach_says_so_and_split_is_clean() {
   # attach again, split: nothing stale shows through
   "$BACKMUX_TEST_BIN" send dterm "\"$BACKMUX_TEST_REAL_BIN\" attach dinl" -k Enter || return 1
   wait_attached dterm dinl || return 1
-  add_pane dterm mark-dside '|' || return 1
+  add_pane dterm mark-dside w1B || return 1
   "$BACKMUX_TEST_BIN" wait dterm --match 'DSIDE-UP' --timeout 5000 >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" peek dterm | grep -q 'PERSON-LINE'; then echo "stale text over the panes" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
   out_has '^─ 1A ─.*┤ dinl ├.*┬─ 1B ─.*┤ dside ├' "$BACKMUX_TEST_BIN" peek dterm || { echo "the name bars are not A dinl, B dside (with no [|]: A and B make columns either way)" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
@@ -6095,7 +6104,7 @@ test_panes_attach_beside_and_hand_back() {
   start_term term p1 || return 1
   if "$BACKMUX_TEST_BIN" peek term | grep -q '│'; then echo "a lone process was split" >&2; return 1; fi
   # Ctrl-Space | splits p1's window; p2 is attached into the split
-  add_pane term mark-two '|' || return 1
+  add_pane term mark-two w1B || return 1
   "$BACKMUX_TEST_BIN" wait other --timeout 8000 >/dev/null 2>&1 || { echo "the other terminal kept p2" >&2; "$BACKMUX_TEST_BIN" peek other >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'P2-UP' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$(mux_slots)" = "11A:p1 11B:p2 " ] || { echo "the attached pane did not take the split's quad: $(mux_slots)" >&2; return 1; }
@@ -6120,7 +6129,7 @@ test_panes_attach_beside_and_hand_back() {
   # detach with panes up: the active pane (p3) lets go, p1 is plain attach
   # again, the next detach ends the attach; everything keeps running
   "$BACKMUX_TEST_BIN" detach --name p3 -- sh -c 'echo P3-UP; exec cat' mark-three >/dev/null || return 1
-  add_pane term mark-three '|' || return 1
+  add_pane term mark-three w1B || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   wait_gone term '│' || { echo "detaching a pane did not close it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
@@ -6144,14 +6153,6 @@ mux_slots() {
     case "${f##*/}" in mux.*.*) ;; mux.*) grep -v '^view\|^shown' "$f" | awk '{print $1":"$3}' | tr '\n' ' ' ;; esac
   done
 }
-# where the view shows each pane (sort, spread and pack move panes on screen only)
-mux_shown() {
-  local f
-  for f in "$HOME"/.local/state/backmux/chat/mux.*; do
-    [ -f "$f" ] || continue
-    case "${f##*/}" in mux.*.*) ;; mux.*) grep '^shown' "$f" | awk '{print $2":"$3}' | tr '\n' ' ' ;; esac
-  done
-}
 mux_view() {
   local f
   for f in "$HOME"/.local/state/backmux/chat/mux.*; do
@@ -6165,7 +6166,7 @@ test_panes_windows_and_swap() {
     "$BACKMUX_TEST_BIN" detach --name "q$i" -- sh -c "echo W$i-UP; exec cat" "mark-q$i" >/dev/null || return 1
   done
   start_term term q1 120 30 || return 1
-  for i in 2 3 4 5; do add_pane term "mark-q$i" Enter || return 1; done
+  for i in 2 3 4 5; do add_pane term "mark-q$i" "w${i}A" || return 1; done
   # each new terminal took quad A of the first empty window, and the attach its place
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:q1 12A:q2 13A:q3 14A:q4 15A:q5 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:q1 12A:q2 13A:q3 14A:q4 15A:q5 " ] || { echo "attaches not one to a window: $(mux_slots)" >&2; return 1; }
@@ -6229,9 +6230,7 @@ test_panes_windows_and_swap() {
 
 # Every pane's name bar shows its letter, its name boxed, and its status;
 # the prefix then i hides the name bars and brings them back, the prefix
-# then f the bar along the bottom. a puts the panes in name order in the
-# places they had, w spreads them one to a window, d packs them four to a
-# window. The prefix then \ locks the active pane: its name bar says LOCKED,
+# then f the bar along the bottom. The prefix then \ locks the active pane: its name bar says LOCKED,
 # Alt-arrows go to its program instead of moving between panes, and the
 # prefix still works (prefix \ unlocks). n renames the active pane and ;
 # saves it, both typed into its name box: Enter gives the name (the one it
@@ -6242,8 +6241,8 @@ test_footers_lock_rearrange_and_names() {
     "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "stty -echo; echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1
   done
   start_term term zed 120 30 || return 1
-  add_pane term mark-yak Enter || return 1
-  add_pane term mark-xray Enter || return 1
+  add_pane term mark-yak || return 1
+  add_pane term mark-xray || return 1
   arrange_panes term yak w1B xray w1C || return 1
   "$BACKMUX_TEST_BIN" wait term --regex ' 1C .*┤ xray ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has '^─ .[|-]. ─ 1A ─.*┤ zed ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -6257,27 +6256,8 @@ test_footers_lock_rearrange_and_names() {
   wait_gone term ' Info ' || { echo "f did not hide the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k f || return 1
   "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { echo "f did not bring the bar back" >&2; return 1; }
-  # views, toggled on and off, never touch the base: a sorts by name in the
-  # same places, w spreads one to a window, d packs four to a window
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k a || return 1
-  for i in $(seq 1 30); do [ "$(mux_shown)" = "11A:xray 11B:yak 11C:zed " ] && break; sleep 0.1; done
-  [ "$(mux_shown)" = "11A:xray 11B:yak 11C:zed " ] || { echo "a: $(mux_shown)" >&2; return 1; }
-  [ "$(mux_slots)" = "11A:zed 11B:yak 11C:xray " ] || { echo "sorting moved the base: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
-  for i in $(seq 1 30); do [ "$(mux_shown)" = "11A:xray 12A:yak 13A:zed " ] && break; sleep 0.1; done
-  [ "$(mux_shown)" = "11A:xray 12A:yak 13A:zed " ] || { echo "w: $(mux_shown)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k a || return 1
-  for i in $(seq 1 30); do [ "$(mux_shown)" = "11A:zed 12A:yak 13A:xray " ] && break; sleep 0.1; done
-  [ "$(mux_shown)" = "11A:zed 12A:yak 13A:xray " ] || { echo "sort off, still spread: $(mux_shown)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k a -k C-Space -k q || return 1
-  for i in $(seq 1 30); do [ "$(mux_shown)" = "11A:xray 11B:yak 11C:zed " ] && break; sleep 0.1; done
-  [ "$(mux_shown)" = "11A:xray 11B:yak 11C:zed " ] || { echo "d: $(mux_shown)" >&2; return 1; }
-  [ "$(mux_slots)" = "11A:zed 11B:yak 11C:xray " ] || { echo "the views moved the base: $(mux_slots)" >&2; return 1; }
-  # the active pane is xray (the last attached, followed through each
-  # rearrangement): lock it
+  # the active pane is xray (the last one arranged): lock it
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
-  # (its label says where it is in the base, 1C, wherever the view shows it;
-  # with Quadrants on, no [|]: the setting changes nothing there)
   "$BACKMUX_TEST_BIN" wait term --regex '^─ 1C ─ LOCKED .*┤ xray ├' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   "$BACKMUX_TEST_BIN" send term to-xray --enter || return 1
@@ -6306,9 +6286,9 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,5,10" || return 1
   wait_gone term ' Rename ' || { echo "a click elsewhere did not keep the name" >&2; return 1; }
   out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list || { echo "a click elsewhere renamed it" >&2; return 1; }
-  # save C (zed) under the name it has: Esc gives up, Enter saves
+  # save A (zed) under the name it has: Esc gives up, Enter saves
   out_has '"saved": false' "$BACKMUX_TEST_BIN" inspect zed || return 1
-  "$BACKMUX_TEST_BIN" send term -k M-Left -k M-Down || return 1
+  "$BACKMUX_TEST_BIN" send term -k M-Left || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' || return 1
   "$BACKMUX_TEST_BIN" wait term --regex ' Save as .*┤ zed ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -7107,9 +7087,9 @@ run_test "the attach list holds only living processes" test_attach_list_only_liv
 run_test "detach says so, one pane at a time; a second pane is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
 run_test "a launch on a terminal is inline: the screen stays, chat is no eraser" test_inline_launch_keeps_the_screen
 run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
-run_test "footers, f, lock and Alt-arrows, w a d rearranging, n rename and ; save" test_footers_lock_rearrange_and_names
+run_test "footers, f, lock and Alt-arrows, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
-run_test "the grid: half-window slides, o and O, a new terminal in the first empty window" test_grid_new_terminals_and_splits
+run_test "the grid: half-window slides, o and O, a new terminal in the next window when the active one is full" test_grid_new_terminals
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 register_layout_tests
 run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
