@@ -1,18 +1,24 @@
-//! Initial agent `initialize` + `session/new` handshake and binary resolution
-//! for the durable ACP broker server.
+//! Initial agent `initialize` + session start/recovery handshake for the
+//! durable ACP broker server.
+//!
+//! On restart, inspects the existing event log for the previous `sessionId`
+//! and tries `session/resume` (v2) or `session/load` (v1 when `loadSession` is
+//! advertised). Falls back to `session/new` and logs `session_replaced` when
+//! recovery is unavailable or fails, establishing a clean replay epoch floor.
 
 use std::io::{BufRead, Write};
-use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::acp::broker::mask_agent_line;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
     backmux_mcp_server_config, ClientCapabilities, ClientInfo, InitializeParams, JsonRpcId,
-    JsonRpcRequest, SessionNewParams, ACP_MAX_PROTOCOL_VERSION,
+    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
+    ACP_MAX_PROTOCOL_VERSION,
 };
+use crate::acp::transport::resolve_backmux_bin;
 use crate::vault::mask::SecretMasker;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
@@ -21,29 +27,8 @@ pub(crate) struct HandshakeResult {
     pub protocol_version: u32,
     pub session_id: String,
     pub session_result: Value,
+    pub replay_epoch_floor: u64,
     pub next_agent_req_id: i64,
-}
-
-/// Resolves `bin` to an absolute path (required by ACP v2 stdio `mcpServers`).
-pub fn resolve_absolute_bin(bin: &str) -> String {
-    let p = Path::new(bin);
-    if p.is_absolute() {
-        return bin.to_string();
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if exe.is_absolute() {
-            return exe.to_string_lossy().into_owned();
-        }
-    }
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(bin);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().into_owned();
-            }
-        }
-    }
-    bin.to_string()
 }
 
 fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
@@ -98,15 +83,56 @@ fn wait_for_agent_response<R: BufRead>(
     }
 }
 
+fn build_mcp_servers(
+    configured_bin: Option<&str>,
+    host: Option<&str>,
+    broker_id: &str,
+) -> Vec<McpServerConfig> {
+    match resolve_backmux_bin(configured_bin, host) {
+        Some(abs_bin) => vec![backmux_mcp_server_config(&abs_bin, broker_id)],
+        None => {
+            eprintln!(
+                "backmux: warning: could not resolve an absolute path for backmux; \
+                 skipping backmux mcp server injection for ACP broker {broker_id}"
+            );
+            Vec::new()
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_rpc<R: BufRead, W: Write>(
+    agent_in: &mut R,
+    agent_out: &mut W,
+    event_log: &mut EventLog,
+    masker: &SecretMasker,
+    req_id: &mut i64,
+    method: &str,
+    params: Value,
+) -> Result<Value, AcpError> {
+    let id = *req_id;
+    *req_id += 1;
+    let req = JsonRpcRequest::new(JsonRpcId::Number(id), method, Some(params));
+    let val = serde_json::to_value(&req).map_err(|e| AcpError::Json(e.to_string()))?;
+    event_log.append(EventDir::C2a, val.clone())?;
+    write_line(agent_out, &val)?;
+    wait_for_agent_response(agent_in, id, event_log, masker)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     agent_in: &mut R,
     agent_out: &mut W,
     event_log: &mut EventLog,
     masker: &SecretMasker,
-    backmux_bin: &str,
+    configured_bin: Option<&str>,
+    host: Option<&str>,
     broker_id: &str,
     cwd: &str,
 ) -> Result<HandshakeResult, AcpError> {
+    let prev_session = EventLog::last_session_info(event_log.path())?;
+    let mut next_id: i64 = 1;
+
     let init_params = InitializeParams {
         protocol_version: ACP_MAX_PROTOCOL_VERSION,
         client_capabilities: ClientCapabilities::default(),
@@ -115,48 +141,136 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             version: env!("CARGO_PKG_VERSION").to_string(),
         }),
     };
-    let init_req = JsonRpcRequest::new(
-        JsonRpcId::Number(1),
+    let init_result = send_rpc(
+        agent_in,
+        agent_out,
+        event_log,
+        masker,
+        &mut next_id,
         "initialize",
-        Some(serde_json::to_value(init_params).map_err(|e| AcpError::Json(e.to_string()))?),
-    );
-    let init_val = serde_json::to_value(&init_req).map_err(|e| AcpError::Json(e.to_string()))?;
-    event_log.append(EventDir::C2a, init_val.clone())?;
-    write_line(agent_out, &init_val)?;
-
-    let init_result = wait_for_agent_response(agent_in, 1, event_log, masker)?;
+        serde_json::to_value(init_params).map_err(|e| AcpError::Json(e.to_string()))?,
+    )?;
     let protocol_version = init_result
         .get("protocolVersion")
         .and_then(Value::as_u64)
         .unwrap_or(1) as u32;
+    let load_session_cap = init_result
+        .get("agentCapabilities")
+        .and_then(|c| c.get("loadSession"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
-    let abs_bin = resolve_absolute_bin(backmux_bin);
-    let mcp_cfg = backmux_mcp_server_config(&abs_bin, broker_id);
+    let mcp_servers = build_mcp_servers(configured_bin, host, broker_id);
+
+    // Attempt restart recovery if a previous sessionId was recorded.
+    if let Some((old_sid, prev_epoch_floor)) = prev_session {
+        let recovery_method = if protocol_version >= 2 {
+            Some("session/resume")
+        } else if load_session_cap {
+            Some("session/load")
+        } else {
+            None
+        };
+
+        if let Some(method) = recovery_method {
+            let params = SessionResumeParams {
+                session_id: old_sid.clone(),
+                cwd: cwd.to_string(),
+                mcp_servers: mcp_servers.clone(),
+            };
+            let params_val =
+                serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?;
+            match send_rpc(
+                agent_in,
+                agent_out,
+                event_log,
+                masker,
+                &mut next_id,
+                method,
+                params_val,
+            ) {
+                Ok(res) => {
+                    return Ok(HandshakeResult {
+                        init_result,
+                        protocol_version,
+                        session_id: old_sid,
+                        session_result: res,
+                        replay_epoch_floor: prev_epoch_floor,
+                        next_agent_req_id: next_id,
+                    });
+                }
+                Err(AcpError::Rpc { .. }) => {
+                    // Agent could not recover the old session; fall through to session/new.
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        // Fallback: start a fresh session and mark the epoch boundary.
+        let new_params = SessionNewParams {
+            cwd: cwd.to_string(),
+            mcp_servers,
+        };
+        let session_result = send_rpc(
+            agent_in,
+            agent_out,
+            event_log,
+            masker,
+            &mut next_id,
+            "session/new",
+            serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?,
+        )?;
+        let new_sid = session_result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                AcpError::Protocol("agent session/new response missing sessionId".into())
+            })?
+            .to_string();
+        let rec = event_log.append(
+            EventDir::Broker,
+            json!({"type": "session_replaced", "old": old_sid, "new": new_sid}),
+        )?;
+        return Ok(HandshakeResult {
+            init_result,
+            protocol_version,
+            session_id: new_sid,
+            session_result,
+            replay_epoch_floor: rec.seq.saturating_sub(1),
+            next_agent_req_id: next_id,
+        });
+    }
+
+    // Fresh start: create a new session and persist its sessionId.
     let new_params = SessionNewParams {
         cwd: cwd.to_string(),
-        mcp_servers: vec![mcp_cfg],
+        mcp_servers,
     };
-    let new_req = JsonRpcRequest::new(
-        JsonRpcId::Number(2),
+    let session_result = send_rpc(
+        agent_in,
+        agent_out,
+        event_log,
+        masker,
+        &mut next_id,
         "session/new",
-        Some(serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?),
-    );
-    let new_val = serde_json::to_value(&new_req).map_err(|e| AcpError::Json(e.to_string()))?;
-    event_log.append(EventDir::C2a, new_val.clone())?;
-    write_line(agent_out, &new_val)?;
-
-    let session_result = wait_for_agent_response(agent_in, 2, event_log, masker)?;
+        serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?,
+    )?;
     let session_id = session_result
         .get("sessionId")
         .and_then(Value::as_str)
         .ok_or_else(|| AcpError::Protocol("agent session/new response missing sessionId".into()))?
         .to_string();
+    event_log.append(
+        EventDir::Broker,
+        json!({"type": "session_started", "sessionId": session_id}),
+    )?;
 
     Ok(HandshakeResult {
         init_result,
         protocol_version,
         session_id,
         session_result,
-        next_agent_req_id: 3,
+        replay_epoch_floor: 0,
+        next_agent_req_id: next_id,
     })
 }

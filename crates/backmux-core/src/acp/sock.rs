@@ -1,15 +1,16 @@
 //! Local Unix-domain socket helpers for the ACP broker.
 //!
 //! Keeps socket bind and connect under the OS `sun_path` limit (104 bytes on
-//! macOS, 108 bytes on Linux) by switching into the socket's parent directory
-//! under a process-wide mutex whenever the full path is long.
+//! macOS, 108 bytes on Linux) using `/proc/self/fd/<dirfd>/<name>` on Linux and
+//! a mutex-guarded relative `chdir` on other Unix targets. Enforces liveness
+//! checks before unlinking stale sockets and binds under `umask(0077)` so there
+//! is no world/group-accessible permission window.
 
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "linux"))]
 use std::sync::Mutex;
 use std::thread;
 
@@ -20,9 +21,8 @@ use crate::acp::client::AcpError;
 /// relative filename path.
 const DIRECT_SUN_PATH_MAX: usize = 96;
 
-/// Serializes temporary working-directory changes on non-Linux Unix targets.
-#[cfg(not(target_os = "linux"))]
-static CWD_LOCK: Mutex<()> = Mutex::new(());
+/// Serializes process-wide `umask` (and on non-Linux, `chdir`) during bind.
+static BIND_LOCK: Mutex<()> = Mutex::new(());
 
 /// Validates that a broker ID is safe to embed in `<id>.acp.sock` and `<id>.acp`.
 pub fn validate_broker_id(id: &str) -> Result<(), AcpError> {
@@ -78,7 +78,6 @@ where
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::current_dir()
             .map_err(|e| AcpError::Io(format!("failed to read current_dir: {e}")))?;
         std::env::set_current_dir(parent).map_err(|e| {
@@ -97,6 +96,7 @@ where
 }
 
 /// Binds a Unix-domain stream listener at `path` with owner-only `0600` mode.
+/// Refuses to start if an existing broker is already listening on `path`.
 pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
@@ -109,10 +109,27 @@ pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
+
+    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if path.exists() {
+        if connect_unix_socket_unlocked(path).is_ok() {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".acp.sock"))
+                .unwrap_or("unknown");
+            return Err(AcpError::Io(format!("broker {name} is already running")));
+        }
         let _ = fs::remove_file(path);
     }
-    let listener = with_parent_dir(path, |p| UnixListener::bind(p))?;
+
+    let old_umask = unsafe { libc::umask(0o077) };
+    let bind_res = with_parent_dir(path, |p| UnixListener::bind(p));
+    unsafe {
+        libc::umask(old_umask);
+    }
+    let listener = bind_res?;
+
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
         let _ = fs::remove_file(path);
         AcpError::Io(format!(
@@ -123,9 +140,15 @@ pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
     Ok(listener)
 }
 
+fn connect_unix_socket_unlocked(path: &Path) -> Result<UnixStream, AcpError> {
+    with_parent_dir(path, |p| UnixStream::connect(p))
+}
+
 /// Connects to an existing Unix-domain stream socket at `path`.
 pub fn connect_unix_socket(path: &Path) -> Result<UnixStream, AcpError> {
-    with_parent_dir(path, |p| UnixStream::connect(p))
+    #[cfg(not(target_os = "linux"))]
+    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    connect_unix_socket_unlocked(path)
 }
 
 /// Proxies stdin/stdout bidirectionally to a broker Unix-domain socket.
@@ -192,7 +215,7 @@ mod tests {
     use rand::RngCore;
 
     #[test]
-    fn binds_and_connects_over_108_byte_path() {
+    fn binds_and_connects_over_108_byte_path_and_rejects_live_socket() {
         let mut r = [0u8; 8];
         OsRng.fill_bytes(&mut r);
         let root = std::env::temp_dir().join(format!(
@@ -205,15 +228,17 @@ mod tests {
             .join("another_very_long_directory_segment_for_sun_path_testing")
             .join("console");
         let sock_path = deep.join("session123.acp.sock");
-        assert!(
-            sock_path.as_os_str().len() > 110,
-            "path must exceed 108-byte sun_path limit: len={}",
-            sock_path.as_os_str().len()
-        );
+        assert!(sock_path.as_os_str().len() > 110);
 
         let listener = bind_unix_socket(&sock_path).unwrap();
         let mode = fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+
+        // Second bind against a live listener must refuse to start.
+        let dup_err = bind_unix_socket(&sock_path).unwrap_err();
+        assert!(dup_err.to_string().contains("already running"), "{dup_err}");
+        // Drain the liveness-probe connection from the listen backlog.
+        let _ = listener.accept().unwrap();
 
         let sp = sock_path.clone();
         let client_t = thread::spawn(move || {

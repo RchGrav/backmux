@@ -1,20 +1,18 @@
-//! Safe JSON-RPC replay and `_meta.backmux` helpers for the ACP broker server.
+//! Safe JSON-RPC replay, observer allow-list, and `_backmux/event` / `_meta.backmux`
+//! formatting helpers for the ACP broker server.
 
 use serde_json::{json, Value};
 
 use crate::acp::event_log::{EventDir, EventRecord};
 
-pub(crate) fn is_mutating_method(method: &str) -> bool {
+/// Strict allow-list of JSON-RPC methods that a read-only observer may invoke.
+/// Every other method (including `session/prompt`, `session/cancel`,
+/// `session/fork`, etc.) is rejected with `-31001`.
+pub(crate) fn is_observer_allowed_method(method: &str) -> bool {
     matches!(
         method,
-        "session/prompt"
-            | "session/cancel"
-            | "_session/steering"
-            | "session/set_mode"
-            | "session/set_config_option"
-            | "session/set_model"
-            | "session/close"
-    ) || method.starts_with("session/set_")
+        "initialize" | "session/resume" | "session/load" | "_backmux/take_control"
+    )
 }
 
 pub(crate) fn extract_backmux_role(params: Option<&Value>) -> Option<&str> {
@@ -59,16 +57,18 @@ pub(crate) fn set_result_backmux_meta(result: &mut Value, backmux: Value) {
     }
 }
 
+/// Formats a broker event as a `_backmux/event` JSON-RPC extension notification
+/// (never inventing custom `sessionUpdate` kinds).
 pub(crate) fn broker_event_notification(rec: &EventRecord, session_id: &str, replayed: bool) -> Value {
     json!({
         "jsonrpc": "2.0",
-        "method": "session/update",
+        "method": "_backmux/event",
         "params": {
             "sessionId": session_id,
-            "update": {
-                "sessionUpdate": "broker_event",
-                "event": rec.msg
-            },
+            "seq": rec.seq,
+            "ts_ms": rec.ts_ms,
+            "replayed": replayed,
+            "event": rec.msg,
             "_meta": {
                 "backmux": {
                     "seq": rec.seq,
@@ -81,14 +81,41 @@ pub(crate) fn broker_event_notification(rec: &EventRecord, session_id: &str, rep
     })
 }
 
-pub(crate) fn replay_complete_notification(session_id: &str, last_seq: u64) -> Value {
-    json!({
+/// Returns the replay-complete notification(s): always `_backmux/event`, plus
+/// v2's standard `session/update` (`sessionUpdate: "replay_complete"`) when
+/// `protocol_version >= 2` (per `docs/acp-interface.md` section 4.6).
+pub(crate) fn replay_complete_notifications(
+    session_id: &str,
+    last_seq: u64,
+    protocol_version: u32,
+) -> Vec<Value> {
+    let mut out = Vec::with_capacity(2);
+    if protocol_version >= 2 {
+        out.push(json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": session_id,
+                "update": {
+                    "sessionUpdate": "replay_complete"
+                },
+                "_meta": {
+                    "backmux": {
+                        "replay_complete": true,
+                        "last_seq": last_seq
+                    }
+                }
+            }
+        }));
+    }
+    out.push(json!({
         "jsonrpc": "2.0",
-        "method": "session/update",
+        "method": "_backmux/event",
         "params": {
             "sessionId": session_id,
-            "update": {
-                "sessionUpdate": "replay_complete"
+            "event": {
+                "type": "replay_complete",
+                "last_seq": last_seq
             },
             "_meta": {
                 "backmux": {
@@ -97,7 +124,8 @@ pub(crate) fn replay_complete_notification(session_id: &str, last_seq: u64) -> V
                 }
             }
         }
-    })
+    }));
+    out
 }
 
 /// Converts a stored `EventRecord` into a safe replay notification, returning

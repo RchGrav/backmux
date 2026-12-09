@@ -143,18 +143,25 @@ impl EventLog {
         Ok(record)
     }
 
-    /// Reads all valid records with `seq > after_seq`.
-    /// Skips a truncated or corrupt final line (from a crash mid-write).
-    pub fn read_from(path: impl AsRef<Path>, after_seq: u64) -> Result<Vec<EventRecord>, AcpError> {
+    /// Streams all valid records with `seq > after_seq` directly from disk via
+    /// `BufReader`, stopping early if `on_record` returns `false`. Skips a
+    /// truncated or corrupt final line from a crash mid-write.
+    pub fn stream_from<F>(
+        path: impl AsRef<Path>,
+        after_seq: u64,
+        mut on_record: F,
+    ) -> Result<(), AcpError>
+    where
+        F: FnMut(EventRecord) -> bool,
+    {
         let path = path.as_ref();
         if !path.exists() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let file = File::open(path).map_err(|e| {
             AcpError::Io(format!("failed to read event log {}: {e}", path.display()))
         })?;
         let mut reader = BufReader::new(file);
-        let mut records = Vec::new();
         let mut line = String::new();
 
         loop {
@@ -171,8 +178,8 @@ impl EventLog {
             }
             match serde_json::from_str::<EventRecord>(trimmed) {
                 Ok(rec) => {
-                    if rec.seq > after_seq {
-                        records.push(rec);
+                    if rec.seq > after_seq && !on_record(rec) {
+                        break;
                     }
                 }
                 Err(_) => {
@@ -180,23 +187,55 @@ impl EventLog {
                     let mut peek = String::new();
                     let next_n = reader.read_line(&mut peek).unwrap_or(0);
                     if next_n == 0 {
-                        // Final line: skip cleanly.
                         break;
                     }
-                    // Non-final corrupt line: still parse the peeked line and continue
-                    // so a single bad line never bricks replay.
                     let peek_trimmed = peek.trim();
                     if !peek_trimmed.is_empty() {
                         if let Ok(rec) = serde_json::from_str::<EventRecord>(peek_trimmed) {
-                            if rec.seq > after_seq {
-                                records.push(rec);
+                            if rec.seq > after_seq && !on_record(rec) {
+                                break;
                             }
                         }
                     }
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Reads all valid records with `seq > after_seq` into a `Vec`.
+    /// Skips a truncated or corrupt final line (from a crash mid-write).
+    pub fn read_from(path: impl AsRef<Path>, after_seq: u64) -> Result<Vec<EventRecord>, AcpError> {
+        let mut records = Vec::new();
+        Self::stream_from(path, after_seq, |rec| {
+            records.push(rec);
+            true
+        })?;
         Ok(records)
+    }
+
+    /// Scans the event log for the most recent active session ID and its replay
+    /// epoch floor (records with `seq <= epoch_floor` belong to replaced sessions).
+    pub fn last_session_info(path: impl AsRef<Path>) -> Result<Option<(String, u64)>, AcpError> {
+        let mut last_sid: Option<String> = None;
+        let mut epoch_floor: u64 = 0;
+        Self::stream_from(path, 0, |rec| {
+            if rec.dir == EventDir::Broker {
+                let kind = rec.msg.get("type").and_then(Value::as_str).unwrap_or("");
+                if kind == "session_started" {
+                    if let Some(sid) = rec.msg.get("sessionId").and_then(Value::as_str) {
+                        last_sid = Some(sid.to_string());
+                    }
+                } else if kind == "session_replaced" {
+                    if let Some(sid) = rec.msg.get("new").and_then(Value::as_str) {
+                        last_sid = Some(sid.to_string());
+                        epoch_floor = rec.seq.saturating_sub(1);
+                    }
+                }
+            }
+            true
+        })?;
+        Ok(last_sid.map(|sid| (sid, epoch_floor)))
     }
 }
 
