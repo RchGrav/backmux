@@ -82,7 +82,7 @@ pub(super) fn handle_key_event(
                 }
                 return Ok(false);
             }
-            KeyCode::Enter if !alt && !ctrl && !shift => {
+            KeyCode::Enter if !alt && !ctrl && !shift && ctx.menu.enter_takes_selection() => {
                 if let Some(item) = ctx.menu.selected_item().cloned() {
                     if item.requires_args {
                         ctx.input.set_text(&item.completion_text());

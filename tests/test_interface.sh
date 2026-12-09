@@ -241,6 +241,16 @@ if "$BM" peek ui-wz | grep -q '/mcp'; then
   fail "the menu lists /mcp with agent features off: $("$BM" peek ui-wz)"
 fi
 "$BM" send ui-wz -k C-u || fail "send C-u failed"
+# A hidden command typed whole runs as typed: the notice, never /wizard, whose
+# description mentions agents.
+"$BM" send ui-wz --text '/agent' || fail "send /agent failed"
+"$BM" wait ui-wz --idle 250 --timeout 2000 >/dev/null || true
+"$BM" send ui-wz -k Enter || fail "send Enter after /agent failed"
+"$BM" wait ui-wz --match '/agent is an agent command, and agent features are off' --timeout 3000 >/dev/null \
+  || fail "/agent then Enter did not give the agents-off notice: $("$BM" peek ui-wz)"
+if "$BM" peek ui-wz | grep -q 'Set up Backmux · 1/4'; then
+  fail "/agent then Enter opened the wizard: $("$BM" peek ui-wz)"
+fi
 "$BM" send ui-wz 'hello agents' --enter || fail "send plain text failed"
 "$BM" wait ui-wz --match 'Agent features are off' --timeout 3000 >/dev/null || fail "agents-off notice missing"
 "$BM" send ui-wz '/exit' --enter || fail "send /exit to ui-wz failed"
