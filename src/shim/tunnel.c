@@ -1,6 +1,9 @@
 #include "shim.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#ifdef __linux__
+#include <dirent.h>
+#endif
 
 /* shim/tunnel.c - multiplexed loopback TCP tunneling for the remote shim
  * (shim.h, backmux/link.h). Connects strictly to 127.0.0.1:<port> with
@@ -223,3 +226,100 @@ void shim_tunnel_poll_handle(struct shim_tunnel *t, struct remote_link *link, co
         }
     }
 }
+
+#ifdef __linux__
+static bool pid_in_pgid(pid_t pid, pid_t pgid) {
+    char path[64], buf[512];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    FILE *f = fopen(path, "re");
+    if (!f) return false;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    char *rp = strrchr(buf, ')');
+    if (!rp) return false;
+    char state = 0;
+    int ppid = 0, pgrp = 0;
+    if (sscanf(rp + 2, "%c %d %d", &state, &ppid, &pgrp) != 3) return false;
+    return pgrp == (int)pgid || pid == pgid;
+}
+
+static size_t collect_pgid_socket_inodes(pid_t pgid, unsigned long *inodes, size_t cap) {
+    size_t count = 0;
+    DIR *pd = opendir("/proc");
+    if (!pd) return 0;
+    struct dirent *pe;
+    while ((pe = readdir(pd)) != NULL && count < cap) {
+        if (pe->d_name[0] < '1' || pe->d_name[0] > '9') continue;
+        pid_t pid = (pid_t)atoi(pe->d_name);
+        if (pid <= 0 || !pid_in_pgid(pid, pgid)) continue;
+        char fddir[64];
+        snprintf(fddir, sizeof(fddir), "/proc/%d/fd", (int)pid);
+        DIR *fd = opendir(fddir);
+        if (!fd) continue;
+        struct dirent *fe;
+        while ((fe = readdir(fd)) != NULL && count < cap) {
+            if (fe->d_name[0] == '.') continue;
+            char linkp[96], target[128];
+            snprintf(linkp, sizeof(linkp), "/proc/%d/fd/%.32s", (int)pid, fe->d_name);
+            ssize_t ln = readlink(linkp, target, sizeof(target) - 1);
+            if (ln > 8 && strncmp(target, "socket:[", 8) == 0) {
+                target[ln] = '\0';
+                unsigned long ino = strtoul(target + 8, NULL, 10);
+                if (ino > 0) inodes[count++] = ino;
+            }
+        }
+        closedir(fd);
+    }
+    closedir(pd);
+    return count;
+}
+
+static uint16_t scan_proc_tcp_listen(const char *path, const char *loopback_hex, const unsigned long *inodes,
+                                     size_t ninodes) {
+    FILE *f = fopen(path, "re");
+    if (!f) return 0;
+    char line[512];
+    size_t hlen = strlen(loopback_hex);
+    uint16_t found = 0;
+    if (fgets(line, sizeof(line), f)) {
+        while (fgets(line, sizeof(line), f)) {
+            char local[64], rem[64], st[8];
+            unsigned long ino = 0;
+            unsigned tx = 0, rx = 0, tr = 0, tm = 0, ret = 0;
+            int uid = 0, to = 0;
+            if (sscanf(line, " %*d: %63s %63s %7s %x:%x %x:%x %x %d %d %lu", local, rem, st, &tx, &rx, &tr, &tm, &ret,
+                       &uid, &to, &ino) < 11)
+                continue;
+            if (strcmp(st, "0A") != 0) continue;
+            if (strncasecmp(local, loopback_hex, hlen) != 0 || local[hlen] != ':') continue;
+            unsigned long port = strtoul(local + hlen + 1, NULL, 16);
+            if (port < 1024 || port > 65535) continue;
+            for (size_t i = 0; i < ninodes; i++) {
+                if (inodes[i] == ino) {
+                    found = (uint16_t)port;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+uint16_t shim_tunnel_find_listen_port(pid_t child_pgid) {
+    if (child_pgid <= 0) return 0;
+    unsigned long inodes[256];
+    size_t n = collect_pgid_socket_inodes(child_pgid, inodes, 256);
+    if (n == 0) return 0;
+    uint16_t p = scan_proc_tcp_listen("/proc/net/tcp", "0100007F", inodes, n);
+    if (p) return p;
+    return scan_proc_tcp_listen("/proc/net/tcp6", "00000000000000000000000001000000", inodes, n);
+}
+#else
+uint16_t shim_tunnel_find_listen_port(pid_t child_pgid) {
+    (void)child_pgid;
+    return 0;
+}
+#endif

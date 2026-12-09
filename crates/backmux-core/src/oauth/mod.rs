@@ -98,6 +98,27 @@ pub fn validate_oauth_url(raw_url: &str) -> Result<ValidatedOAuthUrl, OAuthError
     })
 }
 
+const KNOWN_SIGNIN_HOSTS: &[&str] = &[
+    "claude.ai", "console.anthropic.com", "auth.openai.com",
+    "chatgpt.com", "accounts.google.com", "github.com",
+];
+
+/// Returns true if `raw_url` is a safe `https://` URL on a known harness OAuth
+/// sign-in host with a non-empty path/query.
+pub fn is_known_signin_url(raw_url: &str) -> bool {
+    if raw_url.is_empty() || raw_url.len() > 8192 || raw_url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    let Some(rest) = raw_url.strip_prefix("https://") else { return false };
+    let without_fragment = rest.split('#').next().unwrap_or(rest);
+    let Some((authority, path_and_query)) = without_fragment.split_once('/') else { return false };
+    if authority.is_empty() || authority.contains('@') || path_and_query.is_empty() {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or(authority).to_ascii_lowercase();
+    KNOWN_SIGNIN_HOSTS.contains(&host.as_str())
+}
+
 fn find_unique_query_param<'a>(query: &'a str, target_key: &str) -> Result<&'a str, OAuthError> {
     let mut found: Option<&'a str> = None;
     for pair in query.split('&') {
@@ -252,6 +273,22 @@ impl RelaySession {
             sink,
             timeout,
         )?;
+        Ok(Self { listener })
+    }
+
+    /// Starts a new relay session bound directly to loopback `port` (`>= 1024`),
+    /// used when the remote shim reports a loopback listener via `SHIM_OAUTH_PORT`.
+    pub fn start_port(
+        port: u16,
+        sink: Arc<dyn TunnelSink>,
+        timeout: Duration,
+    ) -> Result<Self, OAuthError> {
+        if port < 1024 {
+            return Err(OAuthError::InvalidUrl(format!(
+                "port {port} is privileged (must be in 1024..=65535)"
+            )));
+        }
+        let listener = TunnelListener::bind("localhost", port, sink, timeout)?;
         Ok(Self { listener })
     }
 

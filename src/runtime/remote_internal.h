@@ -238,4 +238,20 @@ int linked_hold(const struct backmux_store *store, const char *id, const char *b
 
 /* Remote ACP harness deployment and OAuth login (remote_agent.c). */
 int remote_agent_install(const char *home, const char *host, const char *harness);
-int remote_agent_auth(const char *home, const char *host, const char *harness, int extra_argc, char **extra_argv);
+int remote_agent_auth(const struct backmux_store *store, const char *home, const char *host, const char *harness,
+                      int extra_argc, char **extra_argv);
+
+#include "shim_relay.h"
+
+struct remote_auth_approval {
+    const struct backmux_store *store;
+    const char *home;
+    const char *host;
+    const char *harness;
+    bool pending;
+    char req_id[64];
+    int64_t deadline_ms;
+};
+enum shim_oauth_decision remote_auth_approve_start(void *vctx, const char *url, char *err, size_t err_n);
+enum shim_oauth_decision remote_auth_approve_poll(struct remote_auth_approval *ctx, char *err, size_t err_n);
+void remote_auth_approve_cancel(struct remote_auth_approval *ctx);

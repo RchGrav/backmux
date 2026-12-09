@@ -12,7 +12,9 @@ use crate::ffi_util::{
     status_of, write_error, BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
 };
 use crate::oauth::tunnel::TunnelSink;
-use crate::oauth::{validate_oauth_url, OAuthError, RelaySession, DEFAULT_RELAY_TIMEOUT};
+use crate::oauth::{
+    is_known_signin_url, validate_oauth_url, OAuthError, RelaySession, DEFAULT_RELAY_TIMEOUT,
+};
 
 /// C callback table bridging local OAuth connections to the remote tunnel
 /// (`SHIM_TCP_OPEN` / `SHIM_TCP_DATA` / `SHIM_TCP_CLOSE`).
@@ -137,6 +139,50 @@ pub unsafe extern "C" fn bm_oauth_relay_start(
         let sink: Arc<dyn TunnelSink> = Arc::new(CAbiTunnelSink { cb: *callbacks });
 
         match RelaySession::start(url_str, sink, timeout) {
+            Ok(inner) => Box::into_raw(Box::new(bm_oauth_relay_t { inner })),
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// # Safety
+/// `url` must be a valid NUL-terminated UTF-8 string (or NULL).
+#[no_mangle]
+pub unsafe extern "C" fn bm_oauth_is_known_signin_url(url: *const c_char) -> c_int {
+    ffi_catch_val(0, || {
+        let Ok(url_str) = cstr_to_str(url, "url") else {
+            return 0;
+        };
+        c_int::from(is_known_signin_url(url_str))
+    })
+}
+
+/// # Safety
+/// `callbacks` and optional `err` must satisfy `backmux_core.h` lifetime rules.
+#[no_mangle]
+pub unsafe extern "C" fn bm_oauth_relay_start_port(
+    port: u16,
+    callbacks: *const bm_oauth_callbacks_t,
+    timeout_secs: u32,
+    err: *mut c_char,
+    err_cap: usize,
+) -> *mut bm_oauth_relay_t {
+    ffi_catch_ptr(err, err_cap, || {
+        clear_error(err, err_cap);
+        if callbacks.is_null() {
+            write_error(err, err_cap, "invalid argument: callbacks is null");
+            return ptr::null_mut();
+        }
+        let timeout = if timeout_secs == 0 {
+            DEFAULT_RELAY_TIMEOUT
+        } else {
+            Duration::from_secs(u64::from(timeout_secs))
+        };
+        let sink: Arc<dyn TunnelSink> = Arc::new(CAbiTunnelSink { cb: *callbacks });
+        match RelaySession::start_port(port, sink, timeout) {
             Ok(inner) => Box::into_raw(Box::new(bm_oauth_relay_t { inner })),
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
