@@ -100,7 +100,7 @@ for name, alias in commands:
 
 # help keys is the keys pages in order; the Ctrl-Space ? panel reads the
 # same pages, and every key there is one the prefix code handles.
-order = ["about", "prefix", "playback", "scrollback", "more"]
+order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
 assert help_output("help", "keys") == b"".join(person(pages / "keys" / (n + ".txt")) for n in order)
 mux = Path("src/console/mux_keys.c").read_text()

@@ -213,7 +213,8 @@ test_view_bands() {
 }
 
 # The windows panel's keys (docs/view-redesign.md, section 5), with the
-# panel opened by four_panes: 2b] cuts vd, 1c[ pastes it at 1C; Esc with a
+# panel opened by four_panes: ? shows them, and the key that puts them
+# away leaves the panel open; 2b] cuts vd, 1c[ pastes it at 1C; Esc with a
 # cut held cancels it and leaves the panel open;
 # Shift+Right widens the view to 3 by 2; 2a Enter moves the view's
 # top-left corner to 2A, as close as the zone allows; a drag on the view's
@@ -221,6 +222,13 @@ test_view_bands() {
 test_windows_panel_keys() {
   local i
   four_panes || return 1
+  out_has '(?) Help ×' "$BACKMUX_TEST_BIN" peek term || { echo "the windows panel's title bar has no (?) Help" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term '?' || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Paste the cut pane at the cursor' --timeout 5000 >/dev/null || { echo "? on the windows panel did not show its keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek va | grep -qF '?'; then echo "? reached the pane" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  wait_gone term 'Paste the cut pane at the cursor' || return 1
+  out_has 'Windows panel' "$BACKMUX_TEST_BIN" peek term || { echo "closing the keys closed the panel" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 2 b ']' 1 c '[' || return 1
   wait_slots "11A:va 11B:vb 11C:vd 12A:vc " || { echo "2b] then 1c[ did not move vd to 1C" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 1 a ']' -k Escape || return 1

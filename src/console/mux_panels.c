@@ -138,6 +138,11 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
         if (which != PANEL_WINDOWS || !mux_windows_panel_uncut(m)) mux_panel_close(m, which);
         return true;
     }
+    if (n == 1 && k[0] == '?' && which != PANEL_ZOOM) { /* the panel's own keys (mux_help.c) */
+        m->help = true;
+        m->dirty = true;
+        return true;
+    }
     m->dirty = true;
     bool taken = which == PANEL_WINDOWS ? mux_windows_panel_key(m, k, n)
                  : which == PANEL_ZONES ? mux_zone_panel_key(m, k, n)
@@ -176,6 +181,24 @@ bool mux_panels_first(struct mux *m, int b, int row, int col, bool release) {
     return panel_at(m, row, col) != PANEL_NONE && !under_chat(m, row, col);
 }
 
+/* The help control on a map panel's title bar, left of its close control:
+ * "(?) Help", or "(?)" on the terminal panel, which has room for no more.
+ * A click on it shows the panel's keys, as ? does (mux_help.c). */
+static const char *help_label(int which) {
+    return which == PANEL_WINDOWS ? "(?) Help" : which == PANEL_ZONES ? "(?)" : NULL;
+}
+
+static int help_col(const struct mux *m, int which) {
+    const struct float_win *f = &m->pn.f[which];
+    return f->x + f->w - 3 - (int)strlen(help_label(which));
+}
+
+static bool on_help(const struct mux *m, int which, int row, int col) {
+    if (!help_label(which) || row != m->pn.f[which].y) return false;
+    int c = help_col(m, which);
+    return col >= c && col < c + (int)strlen(help_label(which));
+}
+
 /* A pointer report, routed: true when it was the panels'. */
 bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (m->fl != FL_NONE) return false;
@@ -199,6 +222,12 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
         m->pn.held = which;
         m->pn.temp[which] = false; /* a click pins it */
         give_keys(m, which);
+        if (on_help(m, which, row, col)) {
+            m->help = true; /* the panel's keys, now that it has the keyboard */
+            m->pn.held = PANEL_NONE;
+            m->dirty = true;
+            return true;
+        }
     }
     m->dirty = true;
     /* the magnifier takes its own presses, even where it lies over the title bar */
@@ -225,6 +254,9 @@ static void draw_one(struct mux *m, int which) {
     if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Windows panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
     else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal panel" : "Zoom bar");
     float_draw_title(f, m->comp, title, m->pn.keys == which);
+    const char *help = help_label(which);
+    if (help)
+        comp_text(m->comp, f->y, help_col(m, which), (int)strlen(help), help, strlen(help), float_title_style(m->pn.keys == which));
     if (which == PANEL_WINDOWS) mux_windows_panel_draw(m);
     else if (which == PANEL_ZONES) mux_zone_panel_draw(m);
     else mux_zoom_panel_draw(m);

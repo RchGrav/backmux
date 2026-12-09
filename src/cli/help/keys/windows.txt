@@ -1,0 +1,14 @@
+Windows panel
+  Arrows        Move the cursor over the quads
+  1-9 a-d       Move the cursor to a window, then a quad (3d)
+  Enter         Move the view's top-left corner to the cursor
+  Shift-arrows  Change the view's size
+  /             Toggle the window's [|] or [-]
+  | \           Set the window to [|]
+  -             Set the window to [-]
+  ]             Cut the pane under the cursor
+  [             Paste the cut pane at the cursor
+  t z           Go to the terminal panel
+  Esc           Cancel a cut, or close the panel
+  ?             Show these keys
+t or z opens a temporary panel.
