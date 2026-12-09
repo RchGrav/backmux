@@ -1,0 +1,326 @@
+# Backmux sandbox: default network allow list
+# One host per line. "*.example.com" allows every subdomain (not example.com itself).
+# A line "include NAME" is not used here. Comments start with #.
+# Add your own hosts in ~/.config/backmux/policies/allow.d/*.txt (same format).
+#
+# Source notes:
+# - "source:" lines name the page or file each group was read from (fetched 2026-12-09).
+# - "vendor source code" means the harness's own public repository, read at HEAD.
+# - "# unverified" marks a host seen only in a binary, a log, or a live redirect,
+#   with no vendor document found that names it.
+# - Telemetry and analytics hosts that a harness works without are left out.
+#   Left out: Claude Code Datadog hosts (http-intake.logs.us5.datadoghq.com,
+#   browser-intake-us5-datadoghq.com), Gemini CLI Clearcut (play.googleapis.com),
+#   aider and goose PostHog (us.i.posthog.com).
+# - A host can appear in more than one section, so each section stays complete
+#   when read alone.
+
+[harness:claude]
+# Claude Code and claude-agent-acp (Anthropic).
+# source: https://code.claude.com/docs/en/network-config  ("Network access requirements")
+api.anthropic.com
+claude.ai
+claude.com
+platform.claude.com
+sso.claude.com
+hcaptcha.com
+*.hcaptcha.com
+mcp-proxy.anthropic.com
+downloads.claude.ai
+storage.googleapis.com  # Anthropic lists it for plugin metadata and pre-2.1.116 installers; it reaches every public Cloud Storage bucket
+registry.npmjs.org
+github.com
+raw.githubusercontent.com
+code.claude.com
+formulae.brew.sh
+api.github.com  # optional: PR review status and auto mode repository check
+bridge.claudeusercontent.com  # optional: Claude in Chrome bridge only
+*.frame.claudeusercontent.com  # optional: Artifact tool only
+
+[harness:codex]
+# Codex CLI and codex-acp (OpenAI).
+# source: https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps
+#   (lists *.openai.com, *.auth.openai.com, *.chatgpt.com; "Codex: wss://chatgpt.com/")
+# source: vendor source code, https://github.com/openai/codex
+#   codex-rs/login/src/server.rs (DEFAULT_ISSUER https://auth.openai.com)
+#   codex-rs/codex-api (base URL https://chatgpt.com/backend-api/codex)
+#   codex-rs/tui/src/updates.rs, npm_registry.rs, update_action.rs (update checks)
+api.openai.com
+auth.openai.com
+chatgpt.com
+registry.npmjs.org
+formulae.brew.sh
+ab.chatgpt.com  # optional: Statsig metrics export (codex-rs/otel/src/config.rs)
+
+[harness:gemini]
+# Gemini CLI (Google). No Google document lists its endpoints.
+# source: vendor source code, https://github.com/google-gemini/gemini-cli
+#   packages/core/src/code_assist/server.ts (CODE_ASSIST_ENDPOINT)
+#   packages/core/src/code_assist/oauth2.ts (userinfo)
+#   packages/core/src/core/loggingContentGenerator.ts (Gemini API host)
+# source: https://github.com/googleapis/google-auth-library-nodejs/blob/main/src/auth/oauth2client.ts
+#   (OAuth authorize, token, revoke, certs endpoints)
+generativelanguage.googleapis.com
+cloudcode-pa.googleapis.com
+oauth2.googleapis.com
+accounts.google.com
+www.googleapis.com
+codeassist.google.com
+registry.npmjs.org
+
+[harness:agy]
+# Antigravity agy (Google). No Google document lists its endpoints.
+# Seen in the installed agy binary, ~/.gemini/antigravity-cli logs, and the ACP registry.
+daily-cloudcode-pa.googleapis.com  # unverified: every API request in the agy log
+cloudcode-pa.googleapis.com  # unverified
+oauth2.googleapis.com  # unverified
+accounts.google.com  # unverified
+www.googleapis.com  # unverified
+antigravity.google  # unverified
+antigravity-cli-auto-updater-974169037036.us-central1.run.app  # unverified: self-update
+dl.google.com  # unverified: agy-acp-server archives in the ACP registry
+
+[harness:opencode]
+# opencode. Model traffic goes to the provider the user configures (see the other harness sections).
+# source: https://opencode.ai/docs/network/  ("Exclude opencode.ai and *.opencode.ai")
+# source: vendor source code, https://github.com/anomalyco/opencode
+#   packages/core/script/models-snapshot.ts (models.opencode.ai catalog)
+opencode.ai
+*.opencode.ai
+
+[harness:copilot]
+# GitHub Copilot CLI.
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  ("Specific required domains")
+# source: https://api.github.com/meta  (domains.copilot)
+github.com
+api.github.com
+github.githubassets.com
+*.githubcopilot.com
+copilot-proxy.githubusercontent.com
+origin-tracker.githubusercontent.com
+copilot-telemetry.githubusercontent.com  # listed by GitHub as required (client telemetry)
+collector.github.com  # listed by GitHub as required (analytics telemetry)
+default.exp-tas.com  # listed by GitHub as required (client experimentation)
+registry.npmjs.org
+
+[harness:cursor]
+# Cursor agent CLI (cursor-agent).
+# source: https://cursor.com/docs/enterprise/network-configuration  ("Combined network allowlist")
+# The page gives *.cursor.sh, or a list of exact hosts "without wildcards"; the exact list is used here.
+api2.cursor.sh
+api3.cursor.sh
+api4.cursor.sh
+api5.cursor.sh
+agent.api5.cursor.sh
+agentn.api5.cursor.sh
+agent.us.api5.cursor.sh
+agentn.us.api5.cursor.sh
+agent.global.api5.cursor.sh
+agentn.global.api5.cursor.sh
+repo42.cursor.sh
+us-asia.gcpp.cursor.sh
+us-eu.gcpp.cursor.sh
+us-only.gcpp.cursor.sh
+authenticate.cursor.sh
+authenticator.cursor.sh
+authentication.cursor.sh
+prod.authentication.cursor.sh
+accounts.spacexsi.com
+accounts.x.ai
+cursor.com
+downloads.cursor.com
+
+[harness:aider]
+# aider. No vendor network document found. Model traffic goes to the provider the user configures.
+# source: vendor source code, https://github.com/Aider-AI/aider
+#   aider/versioncheck.py (pypi.org), aider/models.py (litellm model metadata),
+#   aider/onboarding.py (OpenRouter sign-in)
+pypi.org
+files.pythonhosted.org
+raw.githubusercontent.com
+openrouter.ai  # optional: OpenRouter sign-in and model list only
+
+[harness:goose]
+# goose (Block). No vendor network document found. Model traffic goes to the provider the user configures.
+# source: vendor source code, https://github.com/block/goose
+#   crates/goose-cli/src/commands/update.rs (release downloads from github.com)
+github.com
+release-assets.githubusercontent.com
+
+[registry:acp]
+# ACP agent registry and the hosts of every "archive" URL in it (25 binary agents).
+# source: https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json
+# npx agents (23) use [dev:npm]; uvx agents (2) use [dev:pypi].
+# github.com archives redirect to release-assets.githubusercontent.com (observed).
+cdn.agentclientprotocol.com
+github.com
+release-assets.githubusercontent.com
+gitlab.com
+dl.google.com
+downloads.cursor.com
+sfc-repo.snowflakecomputing.com
+static.devin.ai
+prod.download.cli.kiro.dev
+lookaside.facebook.com
+downloads.poolside.ai
+
+[registry:mcp]
+# source: https://github.com/modelcontextprotocol/registry (README links https://registry.modelcontextprotocol.io/docs)
+# Server packages come from [dev:npm], [dev:pypi], and [dev:containers].
+registry.modelcontextprotocol.io
+static.modelcontextprotocol.io  # optional: server.schema.json referenced in registry responses
+
+[dev:github]
+# source: https://api.github.com/meta  (domains.website, domains.packages, domains.actions)
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference
+#   ("Copilot in the cloud recommended allowlist", GitHub: Content & API)
+# GitHub states the meta list is not complete; meta gives *.githubusercontent.com,
+# and the exact hosts below are the ones git, gh, releases, LFS, and ghcr.io use.
+github.com
+api.github.com
+codeload.github.com
+uploads.github.com
+lfs.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
+objects-origin.githubusercontent.com
+release-assets.githubusercontent.com
+github-releases.githubusercontent.com
+github-cloud.githubusercontent.com
+github-cloud.s3.amazonaws.com
+ghcr.io
+pkg-containers.githubusercontent.com  # ghcr.io blob redirect (observed); covered by meta *.githubusercontent.com
+
+[dev:gitlab]
+# source: https://docs.gitlab.com/user/gitlab_com/  ("Hostname list", "Container registry hostname list")
+gitlab.com
+*.gitlab.com
+*.gitlab-static.net
+*.storage.googleapis.com  # optional: registry.gitlab.com image layers; reaches every Cloud Storage bucket
+
+[dev:bitbucket]
+# source: https://support.atlassian.com/organization-administration/docs/ip-addresses-and-domains-for-atlassian-cloud-products/
+bitbucket.org
+*.bitbucket.org
+
+[dev:npm]
+# source: https://docs.npmjs.com/cli/v11/using-npm/registry
+# source: https://yarnpkg.com/configuration/yarnrc  (npmRegistryServer)
+# source: https://pnpm.io/npmrc
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  (Node.js / JavaScript)
+registry.npmjs.org
+registry.yarnpkg.com
+repo.yarnpkg.com
+get.pnpm.io  # optional: pnpm standalone installer only
+
+[dev:pypi]
+# source: https://docs.pypi.org/api/
+pypi.org
+files.pythonhosted.org
+
+[dev:uv]
+# source: https://docs.astral.sh/uv/getting-started/installation/  (astral.sh/uv/install.sh)
+# source: https://docs.astral.sh/uv/reference/environment/  (UV_ASTRAL_MIRROR_URL: releases.astral.sh,
+#   with GitHub fallback for python-build-standalone and self update)
+astral.sh
+releases.astral.sh
+github.com
+release-assets.githubusercontent.com
+
+[dev:rust]
+# source: https://doc.rust-lang.org/cargo/reference/registry-index.html
+# source: https://index.crates.io/config.json  ("dl": static.crates.io, "api": crates.io)
+# source: https://rust-lang.github.io/rustup/environment-variables.html  (static.rust-lang.org)
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  (Rust: sh.rustup.rs)
+crates.io
+index.crates.io
+static.crates.io
+static.rust-lang.org
+sh.rustup.rs
+
+[dev:go]
+# source: https://go.dev/ref/mod  (GOPROXY proxy.golang.org, GOSUMDB sum.golang.org)
+# go.dev/dl downloads redirect to dl.google.com (observed).
+proxy.golang.org
+sum.golang.org
+go.dev
+dl.google.com
+
+[dev:java]
+# source: https://central.sonatype.org/search/rest-api-guide/  (repo1.maven.org)
+# source: https://docs.gradle.org/current/userguide/gradle_wrapper.html  (services.gradle.org)
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  (Java)
+# services.gradle.org distributions redirect to GitHub releases (observed): see [dev:github].
+repo1.maven.org
+repo.maven.apache.org
+services.gradle.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
+
+[dev:ruby]
+# source: https://guides.rubygems.org/rubygems-org-api/
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  (Ruby)
+rubygems.org
+index.rubygems.org
+
+[dev:nuget]
+# source: https://api.nuget.org/v3/index.json  (service index resources)
+api.nuget.org
+www.nuget.org
+azuresearch-usnc.nuget.org
+azuresearch-ussc.nuget.org
+
+[dev:containers]
+# source: https://docs.docker.com/desktop/setup/allow-list/
+# source: https://docs.docker.com/docker-hub/image-library/mirror/  (registry-1.docker.io)
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  (Container Registries)
+registry-1.docker.io
+auth.docker.io
+production.cloudfront.docker.com
+production.cloudflare.docker.com
+index.docker.io  # unverified: Docker CLI default login server
+hub.docker.com  # optional: Docker Hub web and search only
+ghcr.io
+pkg-containers.githubusercontent.com
+quay.io
+
+[dev:distro]
+# source: https://deb.debian.org/
+# source: https://docs.github.com/en/copilot/reference/allowlist-reference  (Linux Package Managers)
+deb.debian.org
+security.debian.org
+archive.ubuntu.com
+security.ubuntu.com
+ports.ubuntu.com  # unverified: Ubuntu archive for arm64 and other non-x86 architectures
+dl-cdn.alpinelinux.org
+mirrors.fedoraproject.org
+dl.fedoraproject.org
+download.fedoraproject.org
+
+[dev:homebrew]
+# source: https://docs.brew.sh/Installation  (raw.githubusercontent.com install script)
+# source: https://formulae.brew.sh/api/formula/jq.json  (bottle URLs on ghcr.io)
+# ghcr.io bottle blobs redirect to pkg-containers.githubusercontent.com (observed).
+formulae.brew.sh
+ghcr.io
+pkg-containers.githubusercontent.com
+github.com
+raw.githubusercontent.com
+
+[dev:node]
+# source: https://nodejs.org/en/download
+nodejs.org
+
+[dev:zig]
+# source: https://ziglang.org/download/index.json  (every tarball URL is on ziglang.org)
+ziglang.org
+
+[dev:docs]
+# Documentation sites named in the Backmux request; each answered HTTPS on 2026-12-09.
+developer.mozilla.org
+docs.python.org
+doc.rust-lang.org
+docs.rs
+pkg.go.dev
+man7.org
+stackoverflow.com  # optional: community Q&A, not reference documentation
