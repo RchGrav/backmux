@@ -3,9 +3,19 @@
 pub mod broker;
 pub mod client;
 pub mod deploy;
+pub mod event_log;
 pub mod harnesses;
 pub mod protocol;
+pub mod server;
+pub mod server_handshake;
+pub mod server_perms;
+pub mod server_replay;
+pub mod server_state;
+pub mod sock;
 pub mod transport;
+
+#[cfg(test)]
+mod server_tests;
 
 #[cfg(test)]
 mod tests {

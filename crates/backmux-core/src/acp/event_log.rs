@@ -1,0 +1,282 @@
+//! Append-only masked JSONL event log for durable ACP broker sessions.
+//!
+//! Stored at `<store>/logs/<id>.acp` with mode `0600`. Each line is a JSON
+//! object: `{"seq":<u64>,"ts_ms":<u64>,"dir":"c2a"|"a2c"|"broker","msg":<Value>}`.
+//! All string values and keys in `msg` are masked with `SecretMasker` before
+//! hitting disk. On read, a truncated or corrupt final line (from a crash
+//! mid-write) is skipped cleanly.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::acp::client::AcpError;
+use crate::vault::mask::{mask_json_value, SecretMasker};
+
+/// Direction / source of a logged ACP event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventDir {
+    #[serde(rename = "c2a")]
+    C2a,
+    #[serde(rename = "a2c")]
+    A2c,
+    #[serde(rename = "broker")]
+    Broker,
+}
+
+/// One line in the append-only ACP event log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventRecord {
+    pub seq: u64,
+    pub ts_ms: u64,
+    pub dir: EventDir,
+    pub msg: Value,
+}
+
+/// Append-only masked event log writer.
+pub struct EventLog {
+    path: PathBuf,
+    file: File,
+    masker: Arc<SecretMasker>,
+    last_seq: u64,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl EventLog {
+    /// Opens or creates `<path>` with mode `0600`, recovering the last sequence
+    /// number if the log already contains entries.
+    pub fn open(path: impl AsRef<Path>, masker: Arc<SecretMasker>) -> Result<Self, AcpError> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    AcpError::Io(format!(
+                        "failed to create event log directory {}: {e}",
+                        parent.display()
+                    ))
+                })?;
+            }
+        }
+
+        let last_seq = if path.exists() {
+            Self::read_from(&path, 0)?
+                .last()
+                .map(|r| r.seq)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts.open(&path).map_err(|e| {
+            AcpError::Io(format!("failed to open event log {}: {e}", path.display()))
+        })?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perm = fs::Permissions::from_mode(0o600);
+            fs::set_permissions(&path, perm).map_err(|e| {
+                AcpError::Io(format!(
+                    "failed to set mode 0600 on event log {}: {e}",
+                    path.display()
+                ))
+            })?;
+        }
+
+        Ok(Self {
+            path,
+            file,
+            masker,
+            last_seq,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn last_seq(&self) -> u64 {
+        self.last_seq
+    }
+
+    /// Masks `msg`, appends a new JSONL record to disk, flushes, and returns
+    /// the masked `EventRecord`.
+    pub fn append(&mut self, dir: EventDir, mut msg: Value) -> Result<EventRecord, AcpError> {
+        mask_json_value(&mut msg, &self.masker);
+        let seq = self.last_seq.saturating_add(1);
+        let record = EventRecord {
+            seq,
+            ts_ms: now_ms(),
+            dir,
+            msg,
+        };
+        let line = serde_json::to_string(&record).map_err(|e| AcpError::Json(e.to_string()))?;
+        self.file
+            .write_all(line.as_bytes())
+            .and_then(|_| self.file.write_all(b"\n"))
+            .and_then(|_| self.file.flush())
+            .map_err(|e| {
+                AcpError::Io(format!(
+                    "failed to write event log {}: {e}",
+                    self.path.display()
+                ))
+            })?;
+        self.last_seq = seq;
+        Ok(record)
+    }
+
+    /// Reads all valid records with `seq > after_seq`.
+    /// Skips a truncated or corrupt final line (from a crash mid-write).
+    pub fn read_from(path: impl AsRef<Path>, after_seq: u64) -> Result<Vec<EventRecord>, AcpError> {
+        let path = path.as_ref();
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let file = File::open(path).map_err(|e| {
+            AcpError::Io(format!("failed to read event log {}: {e}", path.display()))
+        })?;
+        let mut reader = BufReader::new(file);
+        let mut records = Vec::new();
+        let mut line = String::new();
+
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line).map_err(|e| {
+                AcpError::Io(format!("failed reading event log {}: {e}", path.display()))
+            })?;
+            if n == 0 {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<EventRecord>(trimmed) {
+                Ok(rec) => {
+                    if rec.seq > after_seq {
+                        records.push(rec);
+                    }
+                }
+                Err(_) => {
+                    // Check if this is the final line (truncated/corrupt due to crash).
+                    let mut peek = String::new();
+                    let next_n = reader.read_line(&mut peek).unwrap_or(0);
+                    if next_n == 0 {
+                        // Final line: skip cleanly.
+                        break;
+                    }
+                    // Non-final corrupt line: still parse the peeked line and continue
+                    // so a single bad line never bricks replay.
+                    let peek_trimmed = peek.trim();
+                    if !peek_trimmed.is_empty() {
+                        if let Ok(rec) = serde_json::from_str::<EventRecord>(peek_trimmed) {
+                            if rec.seq > after_seq {
+                                records.push(rec);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(records)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::rngs::OsRng;
+    use rand::RngCore;
+    use serde_json::json;
+
+    fn temp_log_path(tag: &str) -> PathBuf {
+        let mut r = [0u8; 8];
+        OsRng.fill_bytes(&mut r);
+        std::env::temp_dir()
+            .join(format!(
+                "backmux-evlog-{tag}-{}-{:016x}",
+                std::process::id(),
+                u64::from_le_bytes(r)
+            ))
+            .join("logs")
+            .join("test.acp")
+    }
+
+    #[test]
+    fn event_log_mode_0600_masking_and_crash_recovery() {
+        let path = temp_log_path("basic");
+        let masker = Arc::new(
+            SecretMasker::from_pairs([("API_TOKEN", "sk-secret-value-12345")]).unwrap(),
+        );
+
+        let mut log = EventLog::open(&path, Arc::clone(&masker)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "event log must be mode 0600");
+        }
+
+        let r1 = log
+            .append(
+                EventDir::A2c,
+                json!({"method": "session/update", "params": {"text": "key=sk-secret-value-12345"}}),
+            )
+            .unwrap();
+        assert_eq!(r1.seq, 1);
+        assert_eq!(r1.msg["params"]["text"], "key=[secret:API_TOKEN]");
+
+        let r2 = log
+            .append(EventDir::Broker, json!({"type": "controller_changed"}))
+            .unwrap();
+        assert_eq!(r2.seq, 2);
+        drop(log);
+
+        // Verify raw file contains no plaintext secret.
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("sk-secret-value-12345"));
+        assert!(raw.contains("[secret:API_TOKEN]"));
+
+        // Simulate crash mid-write: append a truncated JSON line.
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"{\"seq\":3,\"ts_ms\":123,\"dir\":\"a2c\",\"msg\":{\"trun")
+            .unwrap();
+        drop(f);
+
+        // Reading skips the truncated final line.
+        let all = EventLog::read_from(&path, 0).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].seq, 1);
+        assert_eq!(all[1].seq, 2);
+
+        let tail = EventLog::read_from(&path, 1).unwrap();
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].seq, 2);
+
+        // Reopening continues sequence from 3 (ignoring truncated tail).
+        let mut log2 = EventLog::open(&path, masker).unwrap();
+        assert_eq!(log2.last_seq(), 2);
+        let r3 = log2.append(EventDir::C2a, json!({"id": 1})).unwrap();
+        assert_eq!(r3.seq, 3);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+}

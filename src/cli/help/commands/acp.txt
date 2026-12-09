@@ -1,12 +1,14 @@
-usage: backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
+usage: backmux acp --attach <id>
+       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
        backmux acp [--agent <harness>] [--session <id>] [--vault]
                    [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
 
-Run an editor's agent remotely
+Run an editor's agent remotely or attach to an ACP broker
 
 backmux acp bridges an ACP (Agent Client Protocol) client on standard input
-and output to an agent harness.
+and output to an agent harness or to a running ACP broker.
 
+  --attach <id>      connect standard input and output to an ACP broker socket
   --host <name>      remote machine (from backmux remote add) or SSH host
   --cwd <dir>        session working directory (absolute path on remote host)
   --agent <harness>  registered harness (claude, codex, opencode, agy, gemini)
