@@ -75,7 +75,8 @@ Backmux's panes; the interface never uses it.
 | Tab | Accept a completion |
 | Shift-Tab | Next value of the session's `mode` option |
 | Ctrl-O | Open or fold the latest tool output or reasoning |
-| Ctrl-D | Open or close the diff panel |
+| Ctrl-D (input empty) | Exit the interface, as harnesses do |
+| Ctrl-G, or `/diff` | Open or close the diff panel **(filled in, 2026-12-09: Ctrl-D stays exit)** |
 | Ctrl-T | Take control of the session (observer only) |
 
 Every key is listed by `/help` and in a help page under `src/cli/help/`,
@@ -156,6 +157,12 @@ design, `make ci`, and the interface driven in a scratch HOME with
 5. **ui-tools**: tool calls, their output, permission boxes, the plan, and
    terminal output.
 6. **ui-diff**: the diff panel.
+4a. **Broker follow-ups found in ui-session (filled in, 2026-12-09)**:
+   the broker logs the controller's prompts and replays them as
+   `user_message_chunk`, so an attached pane shows each turn with its
+   question; it sends turn start and end as `_backmux/event`, so watching
+   panes show "running"; and it names clients by their record name
+   ("Control moved to rich's interface"), not by number.
 7. **ui-config**: selectors for every config option, Shift-Tab for the
    mode, and the harness's commands in the menu.
 8. **ui-mcp**: the MCP calls of the session (design, section 6.7).
