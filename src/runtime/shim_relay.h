@@ -62,6 +62,7 @@ void shim_apply_reconnect(struct shim_apply *a);
 void shim_apply_close(struct shim_apply *a);
 
 /* Local OAuth loopback relay bridge (shim_oauth.c). */
+#define SHIM_OAUTH_QUEUE_MAX (4u << 20)
 struct shim_oauth_state;
 struct shim_oauth {
     struct shim_oauth_state *st;

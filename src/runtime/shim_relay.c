@@ -434,6 +434,8 @@ static int run(struct relay *r) {
         if (remote_link_flush(&r->link) != 0 || r->link.closed) {
             disconnect(r);
             if (r->again) r->again = false, r->retry_at = mono_ms(), r->backoff_ms = 1000;
+        } else if (remote_link_queued(&r->link) < SHIM_OAUTH_QUEUE_MAX) {
+            shim_oauth_drain(&r->oauth, &r->link);
         }
     }
 }

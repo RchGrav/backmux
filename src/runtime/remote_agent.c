@@ -390,7 +390,7 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
                 snprintf(lost_why, sizeof(lost_why), "connection lost before remote login exited");
             break;
         }
-        if (remote_link_queued(&link) < (4u << 20)) shim_oauth_drain(&oauth, &link);
+        if (remote_link_queued(&link) < SHIM_OAUTH_QUEUE_MAX) shim_oauth_drain(&oauth, &link);
     }
 
     shim_oauth_destroy(&oauth);
