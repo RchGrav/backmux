@@ -314,11 +314,11 @@ time, which is half a window, within one zone. A terminal too small for
 the size chosen shows the largest view whose quads are at least 20 columns
 by 6 rows. In a 2 by 2 view, a quad that belongs to an empty window goes
 to the pane beside it on screen, so the panes in view fill the screen. In
-a larger view, a column or row of quads with no pane drops out, and the
-panes grow into the free quads left: the view's own `[|]` (V) puts them
-side by side, `[-]` (H) one above another. That `[|]` or `[-]` is on the
-first pane on screen, in place of the windows' own, and a layout keeps
-it. Only a screen with no pane on it says "No panes here". A pane is drawn whole, fitted
+a larger view, the panes grow over the quads of empty windows: first each
+pane that covers only its home quad, in label order, the way its window's
+`[|]` or `[-]` says; then each window in turn, from window 1, one row or
+column at a time (see the [map spec](map-spec.md), section 5). A window's
+`[|]` or `[-]` shows wherever a click on it changes the screen. Only a screen with no pane on it says "No panes here". A pane is drawn whole, fitted
 to the quads it has in view. While no
 pane is on screen, typed keys reach no program.
 

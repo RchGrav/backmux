@@ -157,20 +157,24 @@ can show parts of up to four windows, and each keeps its own shape.
    drawn only for a 2 by 2 view at even sizes, since it draws each window
    at the screen's size.
    **(the person's design, 2026-12-08)** A larger view is filled by its
-   panes too. A column or row of quads in view with no pane drops out: it
-   gets no width and no line. The panes then grow into the free quads
-   left, each staying a rectangle, as the view's own H or V says: V up and
-   down first (panes side by side), H left and right first (panes one
-   above another). With panes at 1A, 1B and 5A in a 3 by 3 view, V gives
-   three side by side; H gives 1A and 1B the top two thirds and 5A the
-   bottom third. The screen is shared by the columns (and rows) between
-   two lines a pane ends on, each by the quads its panes had before they
-   grew, so 1A and 1B get half the width each. The view's H or V shows as
-   `[|]` or `[-]` on the name bar of the first pane on screen, in place of
-   the windows' own, when a click on it changes the screen; each zone has
-   one, and a layout keeps it (`view X Y N H`). The windows panel still
-   shows each pane on its quads, and each window's own `[|]` or `[-]`.
-   Why: empty windows in view took the screen from the panes
+   panes too, in three steps. (1) Residents fill their own window, as its
+   H or V says; only quads of windows with no resident are free. (2) Panes
+   that have not grown - that cover no quad in view but their home - go
+   next, in label order: each grows over every free quad it lines up
+   with, first in its window's direction (V up and down, H left and
+   right), then the other way. (3) Then turns, from window 1: each window
+   with panes in view grows as one block by one row or column of quads,
+   its direction first, until no free quad is left. With panes at 1A, 1B
+   and 5A in a 3 by 3 view, window 5's V gives three side by side; its H
+   gives 5A the bottom third and window 1 the rest. With the third pane at
+   5B instead, it grew into 5A in step 1, so window 1 takes window 4. The
+   screen is shared by the columns (and rows) between two lines a pane
+   ends on, each by the quads its panes had after step 1, so a window that
+   grew keeps the split between its panes. A window's `[|]` or `[-]`
+   shows wherever a click on it changes the screen, so a lone pane at 5A
+   with free quads above and beside it shows one. Why: empty windows in
+   view took the screen from the panes, and a pane's place decides who
+   claims free space, so each result is reachable by moving a pane
    (`src/console/mux_view_fill.c`).
 5. A pane is drawn whole, fitted to the cells it has in view, and never
    cropped. Its program is told the new size.
