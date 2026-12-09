@@ -10,10 +10,10 @@
  *   set ... / refused ... / ack   changes to the map (mux_share_map.c)
  *   wide w=WINDOW v=0|1           a window's H (1) or V (0)
  *   end                           the primary's map is all sent (to a new client)
- *   shows z=ZONE pid=PID          a workspace shows ZONE (to the primary)
+ *   shows z=ZONE pid=PID          a terminal shows ZONE (to the primary)
  *   shown z=ZONE pid=PID          ZONE is shown by PID, 0 nobody (from the primary)
- *   hold id=ID / drop id=ID       this workspace has, or no longer has, a connection to ID
- *   want id=ID                    this workspace shows ID's zone and needs its connection
+ *   hold id=ID / drop id=ID       this terminal has, or no longer has, a connection to ID
+ *   want id=ID                    this terminal shows ID's zone and needs its connection
  *   release id=ID                 let go of ID's connection (from the primary)
  *   take id=ID                    connect to ID now (from the primary)
  *   attached id=ID                another terminal took ID's console (to the primary)
@@ -49,11 +49,11 @@ void share_list_drop(char (*l)[ID_STR_LEN], int *n, const char *id) {
         }
 }
 
-/* A change from another workspace never moves this one's view to another
+/* A change from another terminal never moves this one's view to another
  * zone (docs/linked-workspaces.md, section 6, rule 4). The active pane
  * stays active while it is in the zone on screen; otherwise a pane in view
  * takes its place, else another pane of the zone. With no pane left in the
- * zone, mux_settle goes to a zone that no other workspace shows. */
+ * zone, mux_settle goes to a zone that no other terminal shows. */
 void share_settle(struct mux *m) {
     int z = mux_view_zone(m), at = m->active ? mux_base_slot(m, m->active) : -1;
     if (at < 0 || zone_of(at) != z) {
@@ -85,10 +85,10 @@ static bool word(const char *line, const char *key, char *out, size_t n) {
 /* ---- lines from the bus ----------------------------------------------------- */
 
 /* The primary's map is here. A pane kept aside that is on it takes its
- * place there; the others go to a zone nobody uses, which this workspace
+ * place there; the others go to a zone nobody uses, which this terminal
  * then shows. */
-/* A notice of what stays true for the workspace's life: it shows for 10
- * seconds from now, as the workspace may open its first panes first. */
+/* A notice of what stays true for the terminal's life: it shows for 10
+ * seconds from now, as the terminal may open its first panes first. */
 static void lasting_notice(struct mux *m, const char *text) {
     mux_notice(m, "%s", text);
     m->notice_until = mux_mono_ms() + 10000;
@@ -101,7 +101,7 @@ static void joined(struct mux *m) {
             sh->mine[sh->nmine] = m->base[i], sh->mine_at[sh->nmine++] = i;
             m->base[i] = NULL;
         }
-    bool again = sh->was_joined; /* after a handover: this workspace keeps the zone it shows */
+    bool again = sh->was_joined; /* after a handover: this terminal keeps the zone it shows */
     int to = again ? mux_view_zone(m) : -1;
     for (int z = 0; z < MUX_ZONES && to < 0; z++) {
         bool empty = sh->zone_pid[z] == 0;
@@ -110,9 +110,9 @@ static void joined(struct mux *m) {
         if (empty) to = z;
     }
     if (to < 0) {
-        /* No zone for it: this workspace keeps a map of its own, with the
+        /* No zone for it: this terminal keeps a map of its own, with the
          * panes it had before it joined, at their places. */
-        lasting_notice(m, "every zone is in use: this workspace's map is its own");
+        lasting_notice(m, "every zone is in use: this terminal's map is its own");
         sh->alone = true;
         for (int s = 0; s < MUX_SLOTS; s++)
             if (m->base[s]) share_drop_pane(m, m->base[s]), m->base[s] = NULL;
@@ -153,7 +153,7 @@ static void joined(struct mux *m) {
         mux_go_zone(m, to);
         mux_settle(m);
     } else {
-        mux_relayout(m); /* settling would follow another workspace's pane out of this zone */
+        mux_relayout(m); /* settling would follow another terminal's pane out of this zone */
     }
 }
 
@@ -182,7 +182,7 @@ static void from_primary(struct mux *m, const char *line) {
     } else if (!strncmp(line, "version ", 8) && !sh->joined) {
         /* the primary speaks another version of these lines (bus.h) */
         sh->alone = true;
-        lasting_notice(m, "backmux versions differ: this workspace's map is its own");
+        lasting_notice(m, "backmux versions differ: this terminal's map is its own");
     }
 }
 
@@ -230,7 +230,7 @@ static void on_peer(void *ctx, int peer, bool came) {
         share_say(m, peer, "end");
         return;
     }
-    /* A workspace left: its connections closed with it, and its zone is free. */
+    /* A terminal left: its connections closed with it, and its zone is free. */
     for (int i = 0; i < HOLDS; i++) {
         struct hold *h = &sh->holds[i];
         if (!h->id[0]) continue;
@@ -241,9 +241,9 @@ static void on_peer(void *ctx, int peer, bool came) {
     sh->peer_pid[peer] = 0;
 }
 
-/* Whether a workspace's process has ended. One that has exited and that its
+/* Whether a terminal's process has ended. One that has exited and that its
  * parent has not reaped yet has ended too, though kill(pid, 0) still finds
- * it: its bus connection closed as it exited, so another workspace can
+ * it: its bus connection closed as it exited, so another terminal can
  * take the bus before it is reaped. */
 bool share_workspace_ended(int pid) {
     char state = 0;
@@ -266,7 +266,7 @@ static void on_role(void *ctx, enum bus_role role) {
         /* This copy's map is the machine's map now. */
         share_took_over(m);
         memset(sh->holds, 0, sizeof(sh->holds));
-        /* The zones of the workspaces still running stay theirs while they
+        /* The zones of the terminals still running stay theirs while they
          * connect again; the last primary's zone is free. */
         for (int z = 0; z < MUX_ZONES; z++)
             if (sh->zone_pid[z] && sh->zone_pid[z] != (int)getpid() && share_workspace_ended(sh->zone_pid[z]))
@@ -290,7 +290,7 @@ void mux_share_open(struct mux *m) {
     m->now = mux_mono_ms(); /* a notice from the join lasts from now */
     m->bus = bus_open(m->store, &(struct bus_events){.ctx = m, .line = on_line, .role = on_role, .peer = on_peer});
     /* A new client waits for the primary's map, so the keys that started
-     * this workspace act on the machine's map, in a zone of its own. */
+     * this terminal act on the machine's map, in a zone of its own. */
     int64_t until = mux_mono_ms() + 1000;
     while (m->bus && bus_role(m->bus) == BUS_CLIENT && !m->share->joined && !m->share->alone && mux_mono_ms() < until) {
         struct pollfd pf[BUS_POLL_FDS];
@@ -302,7 +302,7 @@ void mux_share_open(struct mux *m) {
         m->bus = NULL;
     } else if (m->bus && bus_role(m->bus) == BUS_CLIENT && !m->share->joined) {
         /* it joins when the map arrives; until then its panes are its own */
-        mux_notice(m, "no map from the primary yet: this workspace's panes are its own until it arrives");
+        mux_notice(m, "no map from the primary yet: this terminal's panes are its own until it arrives");
     }
 }
 
@@ -333,8 +333,8 @@ void mux_share_hand_back(struct mux *m, struct pane *p) {
     share_drop_pane(m, p); /* off the map, so the exit's cleanup would not free it */
 }
 
-/* Whether another workspace runs: a chat/mux.<pid> file, the pane list
- * each workspace writes, of a process that is alive. */
+/* Whether another terminal runs: a chat/mux.<pid> file, the pane list
+ * each terminal writes, of a process that is alive. */
 static bool other_workspace_runs(const struct mux *m) {
     char dir[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", m->store->base) != 0) return true;
@@ -355,7 +355,7 @@ static bool other_workspace_runs(const struct mux *m) {
 bool mux_share_first(const struct mux *m) {
     if (mux_pane_total(m) != 1) return false;
     if (m->bus) return m->share && bus_role(m->bus) == BUS_PRIMARY;
-    /* FIFO consoles have no bus: first when no other workspace runs */
+    /* FIFO consoles have no bus: first when no other terminal runs */
     return backmux_console_fallback_selected() && !other_workspace_runs(m);
 }
 
@@ -370,11 +370,11 @@ void mux_share_sync(struct mux *m) {
         m->bus = NULL;
     }
     if (!sh || !m->bus || !sh->joined || bus_role(m->bus) == BUS_WAITING) return;
-    /* The zone shown here: a move into one another workspace shows takes
+    /* The zone shown here: a move into one another terminal shows takes
      * it, and the two swap (mux_share_zone.c). */
     share_zone_follow(m);
     int z = mux_view_zone(m);
-    /* Once a second: a workspace that ended without leaving the bus (it
+    /* Once a second: a terminal that ended without leaving the bus (it
      * never connected again after a handover) frees its zone, and the pane
      * of a process that ended in a zone nobody holds leaves the map. */
     if (primary(m) && m->now - sh->zones_checked >= 1000) {
@@ -398,7 +398,7 @@ void mux_share_sync(struct mux *m) {
             share_say(m, -1, "wide w=%d v=%d", w, m->wide[w]);
         }
     share_zone_send_changes(m);
-    /* Connections: let go of a pane in a zone another workspace shows;
+    /* Connections: let go of a pane in a zone another terminal shows;
      * want one in the zone shown here; say which are held. */
     for (int s = 0; s < MUX_SLOTS; s++) {
         struct pane *p = m->base[s];

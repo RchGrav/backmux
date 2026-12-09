@@ -115,7 +115,7 @@ void backmux_console_set_inline(bool on) {
     g_inline = on;
 }
 
-/* Move workspace rendering to the alternate screen, for more than one pane
+/* Move terminal rendering to the alternate screen, for more than one pane
  * or a full-screen window. */
 void backmux_console_leave_inline(void) {
     struct backmux_console_term *t = &g_console_term;
@@ -606,11 +606,11 @@ static int attach_once(const char *sock_path) {
     struct backmux_term_detach detach;
     backmux_term_detach_init(&detach, g_detach_keys, g_composited ? 0 : g_detach_key_count);
     if (g_line_mode) backmux_term_detach_set_interrupt(&detach, 0x03); /* Ctrl-C */
-    /* Workspace controls need an owned terminal and a two-key prefix. */
+    /* The prefix keys need an owned terminal and a two-key prefix. */
     bool mux_keys = interactive && !g_line_mode && !g_composited && g_mux_store && g_detach_key_count == 2 &&
                     term->owned;
     if (mux_keys) {
-        /* Commands that transfer a plain attachment to the workspace. */
+        /* Commands that transfer a plain attachment to the terminal. */
         static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', ',', 'r', '[', 'x', '|', '-', '/', '0'};
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
     }

@@ -1,6 +1,6 @@
 /* console/mux_open.c - backmux NAME typed in a pane (runtime/pane_open.c
  * starts it, then asks "open ID FROM"): the process opens as a new pane
- * where a new terminal goes, and becomes the active pane; the pane it was
+ * where a new pane goes, and becomes the active pane; the pane it was
  * typed in stays as it is. When it ends while it is still the active pane,
  * the focus goes back to that pane (mux.c, drop_ended). A process shown
  * here already becomes the active pane where it is. A linked machine's
@@ -48,7 +48,7 @@ int mux_open_request(struct mux *m, const char *id, const char *from, const char
         return -1;
     }
     bool add = m->add_new;
-    m->add_new = true; /* where a new terminal goes, never the active pane's place */
+    m->add_new = true; /* where a new pane goes, never the active pane's place */
     bool ok = linked ? mux_links_attach(m, lm, id, ln) : mux_launch_pick(m, &pick, PK_TTY);
     m->add_new = add;
     struct pane *np = ok ? pane_of(m, id) : NULL;

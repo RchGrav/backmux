@@ -16,7 +16,7 @@
  *
  * The person's chat name is one too, under the key "person uid N". A rename
  * (backmux_inbox_rename) claims the new name and marks the old .who
- * "renamed": the workspace that answered to it keeps the old name in memory
+ * "renamed": the terminal that answered to it keeps the old name in memory
  * and reads it until it restarts (console/mux_chat.c), then releases it.
  *
  * Why files and no daemon: the sender may not be running when a reply comes,
@@ -47,9 +47,9 @@ static bool fresh(const struct stat *st) {
     return time(NULL) - st->st_mtime <= BACKMUX_INBOX_TTL_S;
 }
 
-/* A name a rename gave up lives only while a workspace reads it (four times
+/* A name a rename gave up lives only while a terminal reads it (four times
  * a second): once none does - it ended, crashed, or the rename came from the
- * command line with no workspace open - it takes no more messages. */
+ * command line with no terminal open - it takes no more messages. */
 bool backmux_inbox_live(const struct backmux_store *s, const char *name) {
     char path[BACKMUX_PATH_MAX];
     struct stat st;
@@ -165,7 +165,7 @@ int backmux_inbox_rename(const struct backmux_store *s, const char *from, const 
         return -1;
     }
     if (backmux_inbox_claim(s, to, key) != 0) return -1;
-    /* the old name: no longer found by key, still live while a workspace
+    /* the old name: no longer found by key, still live while a terminal
      * touches it; written whole, so a reader never sees half a line */
     int n = snprintf(line, sizeof(line), "renamed %s\n", to);
     int fd = backmux_open_unique_temp(dir, "who", 0600, tmp, sizeof(tmp));

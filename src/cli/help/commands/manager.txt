@@ -34,15 +34,15 @@ Saving does not change it. Change them with p, l, and t in the manager.
 For example, use backmux manager runs editor to list captured runs. Use
 backmux manager export editor archive editor.thst to copy the recording.
 
-Run backmux manager in a terminal, or press Ctrl-Space r in the workspace.
+Run backmux manager in a terminal, or press Ctrl-Space r in the terminal.
 It shows a grid: a row for each process record, its command (what the
 process runs now, such as a shell's foreground workload), and columns Launch
 Recipe (saved), Logs and Recordings (kept), and Keep Running. The rows are
-on tabs: Running, Ended, Saved (running or ended), and in the workspace
+on tabs: Running, Ended, Saved (running or ended), and in the terminal
 Layouts and Remotes (the remote machines). Tab and Shift-Tab switch tabs.
 Left and Right select a cell, and Space toggles it. Space on the name tags
 the row, and a toggle on a tagged row applies to every tagged row. A toggle
-deletes nothing. In the workspace, Enter attaches a running terminal as a
+deletes nothing. Inside Backmux, Enter attaches a running terminal as a
 pane and opens a running process without a terminal in a pane; r launches
 the process and attaches its terminal, and Enter on an ended process does
 the same. A launch starts in the active pane's current directory, unless the

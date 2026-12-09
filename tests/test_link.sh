@@ -32,8 +32,8 @@ link_setup() {
 
 # The link and the processes there end with the test: the harness ends
 # only the processes of the store here. Every process there, by ID: a
-# workspace's own shell (backmux shell --name tsh) is a process of its own
-# and runs on when its workspace ends.
+# terminal's own shell (backmux shell --name tsh) is a process of its own
+# and runs on when its terminal ends.
 link_cleanup() {
   local id
   link_there remote unlink here >/dev/null 2>&1 || true
@@ -55,10 +55,10 @@ link_attach_steps() {
   link_wait_file "$(link_store_here)/there.list" "p $id tty 0 farsh " || return 1
   # the link runs both ways: the other machine lists this one's processes too
   ls "$(link_store_there)"/*.list >/dev/null 2>&1 || { echo "the other machine keeps no list of this one" >&2; return 1; }
-  # a workspace here lists it in the Record Manager and attaches it
+  # a terminal here lists it in the Record Manager and attaches it
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lkws -- "$BACKMUX_TEST_REAL_BIN" shell --name lksh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Records' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send lkws -k C-Space -k Enter || return 1 # a second pane, so the workspace stays once farsh leaves
+  "$BACKMUX_TEST_BIN" send lkws -k C-Space -k Enter || return 1 # a second pane, so the terminal stays once farsh leaves
   wait_screen lkws '2 sh' 2>/dev/null || true
   "$BACKMUX_TEST_BIN" send lkws -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
@@ -169,7 +169,7 @@ link_both_ways_steps() {
   [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
   link_wait_file "$list" "p $nid tty 0 nearsh " || return 1
   host=$(basename "$list" .list)
-  # a workspace there attaches a terminal of this machine: the stream comes back over the link
+  # a terminal there attaches a terminal process of this machine: the stream comes back over the link
   link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
   link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1
   link_there send tws -k C-Space -k r || return 1
@@ -247,14 +247,14 @@ link_grace_steps() {
   local fid
   link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat' >/dev/null || return 1
   fid=$(link_there inspect --format '{{.Id}}' farsh) || return 1
-  # there, a workspace shows farsh beside its shell
+  # there, a terminal shows farsh beside its shell
   link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
   link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1
   link_there send tws -k C-Space -k Enter -k C-Space -k r || return 1
   link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   link_there send tws --text /farsh -k Enter -k Enter || return 1
   link_there wait tws --match '┤ farsh ├' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
-  # here, a workspace attaches it, and it leaves there
+  # here, a terminal attaches it, and it leaves there
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" "p $fid tty 0 farsh " || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lgws -- "$BACKMUX_TEST_REAL_BIN" shell --name lgsh /bin/sh >/dev/null || return 1
@@ -265,7 +265,7 @@ link_grace_steps() {
   wait_screen lgws '┤ farsh@there ├' || return 1
   wait_screen lgws 'FAR-UP' || return 1
   for _ in $(seq 1 50); do link_there peek tws | grep -q '┤ farsh ├' || break; sleep 0.1; done
-  if link_there peek tws | grep -q '┤ farsh ├'; then echo "farsh did not leave the workspace there" >&2; return 1; fi
+  if link_there peek tws | grep -q '┤ farsh ├'; then echo "farsh did not leave the terminal there" >&2; return 1; fi
   [ -f "$(link_store_there)/$fid.place" ] || { echo "the place farsh left was not kept" >&2; return 1; }
   # the connection drops, and the machine cannot be reached for a while:
   # the pane stays and says so; there, farsh waits for it
@@ -292,7 +292,7 @@ link_grace_steps() {
   link_there peek tws | grep -q '┤ farsh ├' || { echo "farsh did not return to its place there" >&2; link_there peek tws >&2; return 1; }
   link_there send farsh --text BACK-HOME -k Enter || return 1
   link_there wait tws --match 'BACK-HOME' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
-  # the other way: a workspace there holds a terminal of this machine, and
+  # the other way: a terminal there holds a terminal process of this machine, and
   # its stream, which comes back over the link, drops and comes back
   local nid list=""
   "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'echo NEAR-UP; exec cat' >/dev/null || return 1
@@ -405,7 +405,7 @@ test_link_msg() {
 
 # An attach waits for its stream (section 9, rule 4): the bar says it is
 # connecting, the idle shell keeps its place until the stream is up, and an
-# attach whose stream ends leaves the workspace as it was. The machine's
+# attach whose stream ends leaves the terminal as it was. The machine's
 # command waits 2 seconds before it connects.
 link_connecting_steps() {
   local there="$TEST_ROOT/there"
@@ -454,7 +454,7 @@ test_link_connecting() {
 }
 
 register_link_tests() {
-  run_test "linked machines: an attach waits for its stream: the bar says it is connecting, the idle shell keeps its place until the stream is up, and a stream that ends leaves the workspace as it was" test_link_connecting
+  run_test "linked machines: an attach waits for its stream: the bar says it is connecting, the idle shell keeps its place until the stream is up, and a stream that ends leaves the terminal as it was" test_link_connecting
   run_test "linked machines: a message to name@machine carries its sender as name@machine both ways; --wait-reply gets the answer from there; while the machine is down, messages are held and then sent in order; chat lists an agent there as name@machine, talks with it, and shows what was written in chat there" test_link_msg
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names
   run_test "linked machines: the link runs both ways: the machine that was linked attaches this machine's terminal and runs commands on it over the link; linked from both, each process is listed once" test_link_both_ways

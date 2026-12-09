@@ -1,6 +1,6 @@
 # tests/test_attach.sh - where an attach or launch from the Record Manager
 # puts its pane (docs/map-spec.md, section 8): the active pane's place, the
-# rest of several tagged rows where a new terminal goes, and with no pane
+# rest of several tagged rows where a new pane goes, and with no pane
 # on screen the window on screen. Sourced by test_backmux.sh, which
 # registers these with run_test; it uses the helpers of test_backmux.sh
 # (start_term, pick_pane, add_pane, mux_slots, wait_mouse), test_screen.sh
@@ -20,7 +20,7 @@ test_attach_takes_the_active_pane_place() {
   shell=$(slot_name 11D)
   [ -n "$shell" ] || { echo "Ctrl-Space Enter opened no terminal: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  # into the new terminal's shell: ended, and its record kept
+  # into the new pane's shell: ended, and its record kept
   pick_pane term mark-tb || return 1
   wait_slots "11A:ta 11D:tb " || return 1
   for i in $(seq 1 30); do out_has "Running .* $shell\$" "$BACKMUX_TEST_BIN" list || break; sleep 0.1; done
@@ -38,7 +38,7 @@ test_attach_takes_the_active_pane_place() {
 }
 
 # Enter on several tagged rows: the first takes the active pane's place,
-# the rest go where a new terminal goes, so none detaches another.
+# the rest go where a new pane goes, so none detaches another.
 test_tagged_rows_open_beside_each_other() {
   local i n
   for n in ua ub uc; do "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1; done
@@ -74,7 +74,7 @@ test_attach_into_the_window_on_screen() {
   "$BACKMUX_TEST_BIN" detach --name ewone -- sh -c 'echo EWONE-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name ewtwo -- sh -c 'echo EWTWO-UP; exec cat' mark-ewtwo >/dev/null || return 1
   start_term term ewone 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # the workspace starts with a second pane
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # the terminal starts with a second pane
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   shell=$(slot_name 11D)
   wait_mouse term || return 1

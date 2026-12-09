@@ -1,4 +1,4 @@
-/* console/mux_links.c - the processes of linked machines in the workspace
+/* console/mux_links.c - the processes of linked machines in the terminal
  * (docs/linked-workspaces.md, section 8). The link (runtime/linked_machines.c)
  * keeps each linked machine's process records in <store>/links/NAME.list;
  * the Record Manager lists them, and Enter attaches a running terminal here. Its pane's
@@ -6,7 +6,7 @@
  * backmux remote serve --console ID there, which connects to the process's
  * broker. The broker serves one client, so attaching here takes the
  * process from the pane that showed it there, and that machine's
- * workspace can take it back the same way. */
+ * terminal can take it back the same way. */
 #include "mux_links.h"
 
 
@@ -271,7 +271,7 @@ struct comp_style mux_links_style(const char *machine) {
 }
 
 void mux_links_follow(struct mux *m) {
-    static int64_t next; /* one workspace in a process */
+    static int64_t next; /* one terminal in a process */
     if (m->now < next) return;
     next = m->now + 1000;
     char now[ALIAS_MAX_LEN + 1];

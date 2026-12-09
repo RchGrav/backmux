@@ -16,7 +16,7 @@ struct pane;
 struct comp_want;
 struct comp_style;
 
-/* Zero is none, so a workspace starts with no panel open, pressed, or
+/* Zero is none, so a terminal starts with no panel open, pressed, or
  * holding the keyboard. */
 enum { PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
 

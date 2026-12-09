@@ -19,7 +19,7 @@ void mux_prompt_open(struct mux *m, enum prompt kind) {
 }
 
 /* A new chat name: backmux config set chat-name renames it at once, and
- * keeps it for next time. This workspace keeps the old one until it ends
+ * keeps it for next time. This terminal keeps the old one until it ends
  * (mux_chat.c). */
 static void chat_name_done(struct mux *m) {
     char err[200];
@@ -286,7 +286,7 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     }
     switch (key) {
-    case 'x': /* leave the workspace: every pane lets go, every process keeps running */
+    case 'x': /* leave the terminal: every pane lets go, every process keeps running */
         return 1;
     case 'c':
         mux_chat_key_pressed(m);
@@ -347,7 +347,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'g': /* go to a pane by name */
         mux_open_floater(m, FL_JUMP);
         return 0;
-    case '\r': /* a new terminal: your shell, in the first empty window of the zone */
+    case '\r': /* a new pane: your shell, in the first empty window of the zone */
     case '\n':
         mux_new_terminal(m, -1);
         return 0;

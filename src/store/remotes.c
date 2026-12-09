@@ -6,7 +6,7 @@
 /* store/remotes.c - the remote machines a person has configured: one
  * "remote.NAME COMMAND" line each in the settings file (settings.c), so the
  * list is plain text beside the other settings and rewritten atomically. A
- * machine's place in the list picks its color in the workspace, unless a
+ * machine's place in the list picks its color in the terminal, unless a
  * "color.NAME N" line sets one; an edit keeps the place. A linked machine
  * (backmux remote link) also has a "link.NAME on" line. */
 

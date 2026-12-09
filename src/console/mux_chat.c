@@ -40,7 +40,7 @@ size_t mux_read_small(const char *path, char *out, size_t cap) {
 }
 
 /* Whether another terminal opened chat since: chat/<name>.active names it
- * (a workspace's process ID, or "link MACHINE"). A missing file names no
+ * (a terminal's process ID, or "link MACHINE"). A missing file names no
  * one, as while the chat name is renamed: the rename moves the file after
  * the name. */
 static bool chat_elsewhere(const struct mux *m) {
@@ -171,8 +171,8 @@ static void each_history(const struct mux *m, void (*fn)(struct mux *, const cha
     if (d) closedir(d);
 }
 
-/* Where this workspace reads machine id's history from as it comes: the
- * end of a history there when the workspace first looks, the start of one
+/* Where this terminal reads machine id's history from as it comes: the
+ * end of a history there when the terminal first looks, the start of one
  * that comes later (-1 until then). */
 static off_t *history_seen(struct mux *m, const char *id) {
     size_t n = sizeof(m->chat_from) / sizeof(m->chat_from[0]);
@@ -187,7 +187,7 @@ static off_t *history_seen(struct mux *m, const char *id) {
     return NULL;
 }
 
-/* A linked machine's history: what it gained since this workspace looked
+/* A linked machine's history: what it gained since this terminal looked
  * (struct gather's past false), or what it had before (past). */
 struct gather {
     struct hist h;
@@ -218,7 +218,7 @@ static int by_time(const void *a, const void *b) {
 }
 
 /* Into chat, oldest first. live: lines a linked machine wrote since this
- * workspace started; a message received there is new here too (section 12,
+ * terminal started; a message received there is new here too (section 12,
  * rule 8: one person). */
 static void replay_history(struct mux *m, struct hist *h, bool live) {
     if (h->n) qsort(h->v, h->n, sizeof(*h->v), by_time);
@@ -246,7 +246,7 @@ static void replay_log(struct mux *m) {
     replay_history(m, &g.h, false);
 }
 
-/* What linked machines' history gained since this workspace first looked:
+/* What linked machines' history gained since this terminal first looked:
  * into chat as it comes, from the start. */
 static void look_history(struct mux *m) {
     struct gather g = {.past = false};
@@ -281,7 +281,7 @@ static void read_inbox(struct mux *m, const char *name, off_t *off) {
 
 /* The chat name was renamed (backmux config set chat-name, here or in
  * another terminal): answer to the new one, and keep the old one in memory,
- * still read, until this workspace ends. Why: an agent that was told the old
+ * still read, until this terminal ends. Why: an agent that was told the old
  * name can still reply to it. */
 static void follow_rename(struct mux *m) {
     char key[64], name[ALIAS_MAX_LEN + 1];
@@ -299,7 +299,7 @@ static void follow_rename(struct mux *m) {
     m->dirty = true;
 }
 
-/* The workspace ends: the old chat names it kept go with it. */
+/* The terminal ends: the old chat names it kept go with it. */
 void mux_chat_release(struct mux *m) {
     for (size_t i = 0; i < sizeof(m->was) / sizeof(m->was[0]); i++)
         if (m->was[i].name[0]) backmux_inbox_release(m->store, m->was[i].name);

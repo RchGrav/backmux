@@ -8,7 +8,7 @@ backmux help panes - panes, windows, zones, views and layouts
 A pane shows one attached terminal process; the process runs on whether
 or not a pane shows it. backmux shell starts with panes: a cleared screen,
 your shell in it, chat open, the bar along the bottom. From any attach,
-Ctrl-Space Enter adds a new terminal and the Record Manager (Ctrl-Space r)
+Ctrl-Space Enter adds a new pane and the Record Manager (Ctrl-Space r)
 attaches another process. Every key is in backmux help keys.
 
 THE MAP: ZONES, WINDOWS AND QUADS
@@ -46,13 +46,13 @@ view only; press it twice to even them out. Ctrl-Space = shows the pure grid,
 every quad the same size, and again the divider positions. A layout saves
 the view's size and the divider positions of each view.
 
-NEW TERMINALS AND ATTACHING
-Ctrl-Space Enter opens a new terminal (your shell) in the active pane's
+NEW PANES AND ATTACHING
+Ctrl-Space Enter opens a new pane (your shell) in the active pane's
 window, at its first free quad in the order A, D, B, C. A, then D, puts
 the second pane on the diagonal, so the window's [|] or [-] decides at
 once whether the two stand side by side or one above the other. With the
 window full, the terminal goes to the next window by number; with the zone
-full, to the next zone that no other workspace shows. An attach or
+full, to the next zone that no other terminal shows. An attach or
 launch from the Record Manager takes the active pane's place: a shell
 waiting at its prompt there is ended, a pane already on screen trades
 places with it, and any other pane is detached and keeps running. With no
@@ -131,17 +131,17 @@ THE BASE LAYOUT
 Where panes really are is the base layout. Attach, swap, move and a pane
 leaving change it. Layout changes never stop a process.
 
-SEVERAL WORKSPACES
-A workspace is a terminal that shows panes: backmux shell, or an attach
-after a Ctrl-Space key, until it is a plain attach again. The workspaces on
-a machine share one map. A workspace that starts while another runs moves
-its panes to an empty zone and shows that zone. Two workspaces never show
-the same zone: a move into a zone that another workspace shows takes it,
-and that workspace moves to the zone this one left, with a notice. A zone's
-panes, sizes and layout are the same in every workspace. Processes in a
-zone that no workspace shows keep running.
-When a workspace exits, another workspace can show its zone and connects to
-the panes there. If every zone is in use, a new workspace keeps a map of
+SEVERAL TERMINALS
+A terminal that shows panes is backmux shell, or an attach
+after a Ctrl-Space key, until it is a plain attach again. The terminals on
+a machine share one map. A terminal that starts while another runs moves
+its panes to an empty zone and shows that zone. Two terminals never show
+the same zone: a move into a zone that another terminal shows takes it,
+and that terminal moves to the zone this one left, with a notice. A zone's
+panes, sizes and layout are the same in every terminal. Processes in a
+zone that no terminal shows keep running.
+When a terminal exits, another terminal can show its zone and connects to
+the panes there. If every zone is in use, a new terminal keeps a map of
 its own.
 
 LAYOUTS
@@ -156,7 +156,7 @@ twice, deletes it; no process is touched.
 A load takes each running process from wherever it is shown and never
 starts a second copy. Panes in the zone that are not in the layout detach
 and keep running, and other zones do not change. Each zone remembers the
-layout last loaded or saved in it, and the machine's first workspace
+layout last loaded or saved in it, and the machine's first terminal
 loads it there when it starts. See backmux help layout.
 
 THE RECORD MANAGER, NAME BARS AND THE BAR

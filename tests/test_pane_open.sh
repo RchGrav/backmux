@@ -1,16 +1,16 @@
-# tests/test_pane_open.sh - backmux NAME typed in a pane that a workspace
+# tests/test_pane_open.sh - backmux NAME typed in a pane that a terminal
 # shows (runtime/pane_open.c, console/mux_open.c): NAME opens in a new pane,
 # never the pane it was typed in, and that pane becomes the active one; when
 # it ends, the focus goes back to the pane it was typed in. Sourced by
 # test_backmux.sh; its helpers (mux_slots, record_path, wait_screen) are
 # used here.
 
-# A workspace whose one pane is the shell myshell.
+# A terminal whose one pane is the shell myshell.
 start_shell_workspace() {
   local i
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
-  mux_slots | grep -q myshell || { echo "the workspace did not start" >&2; return 1; }
+  mux_slots | grep -q myshell || { echo "the terminal did not start" >&2; return 1; }
   wait_screen term '┤ myshell ├' || return 1
   put_chat_away term # chat covers the panes on the right
 }
@@ -83,7 +83,7 @@ test_pane_open_machine() {
   "$BACKMUX_TEST_BIN" end "$n" term myshell >/dev/null 2>&1 || true
 }
 
-# Typed in a pane of a linked machine's process that the workspace here
+# Typed in a pane of a linked machine's process that the terminal here
 # shows: a lone name of a process there, and a program, start on that
 # machine (the program in that pane's folder) and open in new panes here;
 # the pane typed in keeps its place. A linked process typed here opens in

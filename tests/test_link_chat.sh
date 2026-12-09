@@ -1,7 +1,7 @@
 # tests/test_link_chat.sh - linked machines are one person
 # (docs/linked-workspaces.md, section 12, rule 8): one chat name, a message
 # to the person on the other machine shows here as new, and one chat window
-# that moves to the workspace that opens it, with its unsent text. Sourced
+# that moves to the terminal that opens it, with its unsent text. Sourced
 # by test_backmux.sh, which calls register_link_chat_tests; link_setup and
 # its helpers come from test_link.sh, wait_screen from test_remote.sh,
 # fake_harness and chat_name_on_bar from test_screen.sh.
@@ -33,7 +33,7 @@ link_chat_steps() {
   [ "$(chat_name_on_bar pcws)" = groupme ] || { echo "the chat name here is not the other machine's" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
   out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "the setting keeps another name" >&2; return 1; }
   out_has '^groupme$' link_there config get chat-name || { echo "the other machine's name changed" >&2; return 1; }
-  # a message to the person there, where no workspace runs, is new here
+  # a message to the person there, where no terminal runs, is new here
   BACKMUX_ID= BACKMUX_NAME= link_there msg groupme TO-THE-PERSON >/dev/null 2>"$TEST_ROOT/tp.err" || { cat "$TEST_ROOT/tp.err" >&2; return 1; }
   wait_screen pcws '1 new' || { link_chat_said; return 1; }
   link_wait_file "$(ls "$(link_store_here)"/chat-*.log)" "$(printf OLD-WORDS | od -An -tx1 | tr -d ' \n')" || return 1

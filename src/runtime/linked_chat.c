@@ -21,9 +21,9 @@
  * this store's ID, each line once: <store>/links/chat-ID.seen holds
  * "machine NAME", this machine's name there, then "NAME END" for each log,
  * the end of the last line kept. <store>/links/chat-ID.past holds where the
- * last "h" line kept ends in chat-ID.log: a workspace shows the lines after
+ * last "h" line kept ends in chat-ID.log: a terminal shows the lines after
  * it that the person received as new (section 12, rule 8). A lock
- * (chat-ID.lock) orders two links from one machine. A workspace merges the
+ * (chat-ID.lock) orders two links from one machine. A terminal merges the
  * copies into its chat history by time (console/mux_chat.c). */
 
 #define CHAT_TAIL (256 * 1024)

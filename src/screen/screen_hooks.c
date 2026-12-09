@@ -175,7 +175,7 @@ void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col) {
 /* The callbacks go to libvterm only while someone follows the rows. Why:
  * with a push-line callback set, libvterm copies every cell of each row
  * that scrolls off before calling it, and a screen nobody records (the
- * workspace's copy of each pane) would pay that for nothing. */
+ * terminal's copy of each pane) would pay that for nothing. */
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx) {
     s->hooks_callbacks = backmux_screen_callbacks;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;

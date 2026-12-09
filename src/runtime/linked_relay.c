@@ -7,7 +7,7 @@
 #include "backmux/remote.h"
 #include "remote_internal.h"
 
-/* runtime/linked_relay.c - the workspace's side of a console stream to
+/* runtime/linked_relay.c - the terminal's side of a console stream to
  * another machine's process: backmux remote _console NAME ID GEN
  * (docs/linked-workspaces.md, section 9, rules 2, 5 and 6). It copies
  * between the pane (standard input and output) and the stream

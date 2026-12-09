@@ -100,7 +100,7 @@ struct mux_manager {
 void mux_manager_refresh(struct mux *m, const char *selected);
 void mux_manager_reread(struct mux *m);
 void mux_manager_selected(struct mux *m); /* the selection moved: read its details */
-/* Runs backmux with args in cwd (NULL: the workspace's own). The first line
+/* Runs backmux with args in cwd (NULL: the terminal's own). The first line
  * of its output goes to out when out is not NULL. On failure the status
  * says why. */
 bool mux_manager_run(struct mux *m, const char *cwd, char *const args[], char *out, size_t on);

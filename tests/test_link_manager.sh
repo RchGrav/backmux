@@ -19,7 +19,7 @@ link_remotes_steps() {
   "$BACKMUX_TEST_BIN" send lrws -k Tab -k Tab -k Tab -k Tab || return 1 # the fifth tab
   wait_screen lrws 'c Check' || return 1
   "$BACKMUX_TEST_BIN" peek lrws | grep -q 'there .*Remote' || { "$BACKMUX_TEST_BIN" peek lrws >&2; return 1; }
-  # l links it, apart from the workspace
+  # l links it, apart from the terminal
   "$BACKMUX_TEST_BIN" send lrws l || return 1
   for _ in $(seq 1 100); do "$BACKMUX_TEST_BIN" remote ls | grep -q 'linked' && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" remote ls | grep -q '^there .*, linked' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }

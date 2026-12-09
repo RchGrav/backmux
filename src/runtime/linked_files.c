@@ -17,7 +17,7 @@
  * (ID.th5.tail). LEN is at most LINKED_FILES_READ_MAX. Each request opens
  * the file again: closing and tail are replaced while the recording runs.
  *
- * The workspace reads them through backmux remote _files NAME ID: over the
+ * The terminal reads them through backmux remote _files NAME ID: over the
  * machine's command, or from a machine that links this one, over a stream
  * back ("files TOKEN ID" up the link, linked_streams.c), whose other end
  * runs backmux remote _reverse NAME TOKEN ID --files. */

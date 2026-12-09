@@ -10,7 +10,7 @@ usage: backmux remote add <name> -- <command>...
 Configure remote machines
 
 A remote machine is a name and the command that reaches it, such as
-ssh user@host. backmux <name> connects to its login shell (in a workspace,
+ssh user@host. backmux <name> connects to its login shell (in a terminal,
 in a new pane), unless a program has that name; backmux -dt --host <name>
 starts a terminal process on that machine. Its process record, log, and
 recording stay on this machine. backmux connect <address> signs in to a
@@ -125,7 +125,7 @@ the Record Manager shows the name of the machine that holds the process.
 Rename, save, and end on the pane's name bar act on that machine.
 
 The link runs in the background while the machine is linked, and connects
-again after the connection is lost. A workspace starts it when it is not
+again after the connection is lost. A terminal starts it when it is not
 running. ls shows linked, connecting, unreachable, or needs sign-in.
 
 When the connection of an attached pane drops, the pane stays, its name bar

@@ -350,9 +350,9 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             continue;
         }
         /* The prefix works over the Record Manager too, which its command
-         * closes: x leaves the workspace there as anywhere. Why: without it,
+         * closes: x leaves the terminal there as anywhere. Why: without it,
          * the key after Ctrl-Space was the Record Manager's own (x exported,
-         * r launched). backmux manager has no workspace and no prefix. */
+         * r launched). backmux manager has no terminal and no prefix. */
         if (k == 1 && b == m->prefix && !m->panel) {
             m->lead = true; /* waits for the next key, however long it takes */
             m->dirty = true;

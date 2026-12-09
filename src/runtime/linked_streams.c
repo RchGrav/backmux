@@ -15,7 +15,7 @@
  * (docs/linked-workspaces.md, section 9, rule 2). The console protocol runs
  * over each one unchanged.
  *
- * To a machine this one links: the workspace's pane runs backmux remote
+ * To a machine this one links: the terminal's pane runs backmux remote
  * _console NAME ID GEN (linked_relay.c), which runs backmux remote serve
  * --console ID --from HOST --gen GEN there over the machine's command.
  * serve holds the process's console (linked_held.c).
@@ -183,7 +183,7 @@ int linked_serve_accept(const struct backmux_store *store, const char *token) {
     snprintf(file, sizeof(file), "rev-%s.sock", token);
     int conn = linked_socket(store, file, false);
     if (conn < 0) {
-        fprintf(stderr, "backmux: no workspace here waits for that console\n");
+        fprintf(stderr, "backmux: no terminal here waits for that console\n");
         return 1;
     }
     stop_on_signals();

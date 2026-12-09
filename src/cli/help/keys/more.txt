@@ -15,11 +15,11 @@ SELECT AND MOVE WITH THE PREFIX
   Any other key ends selecting or moving and goes to the program.
   Ctrl-Space z's zoom stays on while panes are selected or moved.
 
-NEW TERMINALS AND ZONES
-  Ctrl-Space Enter  New terminal in the active pane's window, at its
+NEW PANES AND ZONES
+  Ctrl-Space Enter  New pane in the active pane's window, at its
                     first free quad in the order A, D, B, C; with the
                     window full, the next window; with the zone
-                    full, the next zone no other workspace shows
+                    full, the next zone no other terminal shows
   Ctrl-Space T      Open the terminal panel: arrows and 1-9 go to a zone
   Ctrl-Space w      Open the windows panel
   Ctrl-Space Alt-1 to Alt-5
@@ -72,7 +72,7 @@ THE RECORD MANAGER (Ctrl-Space r)
   Esc q           Close; so does a click outside it, except while the
                   form or a new layout name is being typed
   Ctrl-Space      The prefix keys work here too: the Record Manager
-                  closes, and the key acts (x leaves the workspace)
+                  closes, and the key acts (x leaves the terminal)
   A launch starts in the active pane's current directory unless the
   record's working setting names one. A toggle deletes nothing: purge
   removes what is not kept once its process has ended.

@@ -364,7 +364,7 @@ static bool open_running(struct mux *m, const char *id, int kind) {
     return false;
 }
 
-/* Launches the record `id`: in the active pane's folder, as a new terminal
+/* Launches the record `id`: in the active pane's folder, as a new pane
  * is. With multi=on the launch is a new process, so the pane opens the ID
  * the launch prints. A terminal it started becomes a pane (*paned). */
 static bool launch_one(struct mux *m, const char *id, bool *paned, bool *copy) {
@@ -397,7 +397,7 @@ void mux_manager_launch(struct mux *m) {
 
 /* Enter with tagged rows: each running one opens as a pane and each ended
  * one launches. The first pane takes the active pane's place and the rest
- * go where a new terminal goes. A row with no process record is skipped. */
+ * go where a new pane goes. A row with no process record is skipped. */
 static void enter_tagged(struct mux *m) {
     struct mux_manager *manager = m->manager;
     size_t n = 0;

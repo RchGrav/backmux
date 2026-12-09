@@ -7,11 +7,11 @@
 #include "backmux/runtime_internal.h"
 #include "remote_internal.h"
 
-/* runtime/linked_open.c - backmux NAME typed in a pane that a workspace on
+/* runtime/linked_open.c - backmux NAME typed in a pane that a terminal on
  * another machine shows: the pane's process runs here, and a linked
- * machine's workspace holds it over the link (<store>/links/ID.held,
+ * machine's terminal holds it over the link (<store>/links/ID.held,
  * linked_held.c). NAME starts here as it does in a pane shown here
- * (pane_open.c), and the workspace that holds the pane opens it as a new
+ * (pane_open.c), and the terminal that holds the pane opens it as a new
  * pane, through its link: "open ID FROM MACHINE NAME" (console/mux_open.c),
  * or "layout load NAME@MACHINE" for a layout of this machine.
  *
@@ -19,7 +19,7 @@
  * machine (linked_words_back; its backmux remote _run puts in the name it
  * has for this machine), and over the holder's command when it is a
  * machine added here (this machine's host name, as a link names it,
- * linked_host). There, backmux remote _open MACHINE ... asks the workspace
+ * linked_host). There, backmux remote _open MACHINE ... asks the terminal
  * that shows the pane FROM (backmux_ask_terminal). */
 
 bool linked_held_by(const struct backmux_store *store, const char *id, char *by, size_t n) {
@@ -55,7 +55,7 @@ int linked_open_there(const struct backmux_store *store, const char *by, const c
         if (remote_put_quoted(script, sizeof(script), &used, words[i]) != 0) used = sizeof(script);
     }
     if (used + 2 >= sizeof(script) || backmux_split_words(m.command, &cmd, &nc) != 0 || !nc) {
-        fprintf(stderr, "backmux: error: cannot reach %s, where the workspace showing this pane is\n", by);
+        fprintf(stderr, "backmux: error: cannot reach %s, where the terminal showing this pane is\n", by);
         return 1;
     }
     char **argv = calloc((size_t)nc + 2, sizeof(*argv));
@@ -77,7 +77,7 @@ int linked_open_pane(const struct backmux_store *store, int argc, char **argv) {
     if (!backmux_valid_alias(machine) || !backmux_valid_id(from) || (layout ? !backmux_valid_alias(what + 1) : !backmux_valid_id(what)) ||
         (name[0] && !backmux_valid_alias(name)))
         return BACKMUX_EXIT_USAGE;
-    (void)setenv("BACKMUX_ID", from, 1); /* the workspace that shows that pane */
+    (void)setenv("BACKMUX_ID", from, 1); /* the terminal that shows that pane */
     if (layout) snprintf(body, sizeof(body), "layout load %s@%s\n", what + 1, machine);
     else snprintf(body, sizeof(body), "open %s %s %s %s\n", what, from, machine, name[0] ? name : "-");
     if (backmux_ask_terminal(store, body, 5000, "it", answer, sizeof(answer)) != 0) return 1;
@@ -86,6 +86,6 @@ int linked_open_pane(const struct backmux_store *store, int argc, char **argv) {
         if (layout && answer[2] == ' ' && answer[3]) printf("%s\n", answer + 3);
         return 0;
     }
-    fprintf(stderr, "backmux: it runs, but the workspace did not show it: %s\n", !strncmp(answer, "error ", 6) ? answer + 6 : answer);
+    fprintf(stderr, "backmux: it runs, but the terminal did not show it: %s\n", !strncmp(answer, "error ", 6) ? answer + 6 : answer);
     return 1;
 }

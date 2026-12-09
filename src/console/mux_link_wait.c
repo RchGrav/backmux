@@ -4,7 +4,7 @@
  * until the stream's first bytes come. Only then does it take the place
  * chosen at the attach, which ends an idle shell there (mux_take.c). A
  * refusal, a stream that ends, or WAIT_MS without an answer leave the
- * workspace as it was, with a notice saying why. */
+ * terminal as it was, with a notice saying why. */
 #include "mux_links.h"
 
 #define WAIT_MS 20000  /* the machine's command connects first */
@@ -16,7 +16,7 @@ struct mux_link_waits {
     struct attach_wait {
         struct pane *p;
         struct pane *place; /* the active pane at the attach; NULL: none */
-        bool add_new;       /* where a new terminal goes (mux_take.c) */
+        bool add_new;       /* where a new pane goes (mux_take.c) */
         int64_t until, noticed;
     } w[WAITS];
     int n;

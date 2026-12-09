@@ -13,12 +13,12 @@ backmux shell                       # $SHELL, login shell, or /bin/sh
 backmux shell --name work zsh -l    # Backmux options precede the shell name
 ```
 
-`backmux` alone, typed on a terminal, opens the same workspace with your
+`backmux` alone, typed on a terminal, shows panes there as above, with your
 own shell. Why: typing a mux's name puts you in it (tmux, zellij and screen
-all do), and the workspace, not a command table, is what a person came
+all do), and the terminal, not a command table, is what a person came
 for. Where there is no terminal it prints help, so a script or an agent
 that runs the bare command still gets help. Inside a backmux process it
-prints help too, because a workspace opened in a pane of another would
+prints help too, because a terminal opened in a pane of another would
 nest.
 
 A shell opens on a cleared screen of its own - the alternate screen, so the
@@ -88,8 +88,8 @@ contrast, addresses the managed shell process named `work` and delivers
 input to that process.
 
 `backmux config set chat-name NAME`, or a right-click on your chat name on
-the bar, renames your chat name at once in every open workspace. Messages
-sent to the old name still arrive until the workspace ends, so an agent that
+the bar, renames your chat name at once in every open terminal. Messages
+sent to the old name still arrive until the terminal ends, so an agent that
 was given the old name can still reply. The current chat name is displayed
 in the window.
 
@@ -173,7 +173,7 @@ The log is separate from each program's output and received-message log.
 The in-memory view retains up to 24 conversations with up to 300 messages
 each. Older entries can leave that view as its limits are reached. Drafts,
 window geometry, and pane arrangements are not persisted by the conversation
-log. Reattaching a process does not restore an entire workspace.
+log. Reattaching a process does not restore an entire terminal.
 
 ## Display and input
 

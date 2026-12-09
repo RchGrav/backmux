@@ -1,4 +1,4 @@
-/* console/mux_take.c - a pane attached or launched in the workspace takes
+/* console/mux_take.c - a pane attached or launched in the terminal takes
  * the active pane's place (docs/map-spec.md, section 8). With no pane on
  * screen (an empty window shown from a map panel, or the view moved onto
  * one) it goes into the window on screen instead: the active pane is out
@@ -8,16 +8,16 @@
  *
  *   - a shell waiting at its prompt is ended (its launch record stays);
  *   - anything else stays running: it trades places with the incoming pane
- *     when that pane was on this workspace's map already, and otherwise it
- *     is detached from the workspace.
+ *     when that pane was on this terminal's map already, and otherwise it
+ *     is detached from the terminal.
  *
  * Why: a shell with nothing running is the cheapest thing to replace, and
- * it is what prefix Enter leaves behind, so a new terminal and then an
- * attach puts the process into the new terminal's quad. Work that is
+ * it is what prefix Enter leaves behind, so a new pane and then an
+ * attach puts the process into the new pane's quad. Work that is
  * running is never lost.
  *
  * Several tagged rows opened at once: only the first takes the place
- * (m->add_new); the rest go where a new terminal goes, so one does not
+ * (m->add_new); the rest go where a new pane goes, so one does not
  * detach the one before it. */
 #include "mux.h"
 
@@ -55,7 +55,7 @@ int mux_take_place(struct mux *m, struct pane *np, struct pane *known) {
         return 0;
     }
     if (shown >= 0) return mux_add_pane_at(m, np, shown);
-    if (slot < 0 || m->add_new) { /* no place to take: where a new terminal goes */
+    if (slot < 0 || m->add_new) { /* no place to take: where a new pane goes */
         if (mux_add_pane(m, np) == 0) return 0;
         mux_notice(m, MUX_ZONES_FULL);
         return -1;

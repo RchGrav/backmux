@@ -5,7 +5,7 @@
 # Sourced by test_backmux.sh, which calls register_editor_pages_tests;
 # wait_screen and wait_status come from test_remote.sh.
 
-# A workspace (pgws) with the Record Manager open on the Running tab.
+# A terminal (pgws) with the Record Manager open on the Running tab.
 pages_workspace() {
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name pgws -- "$BACKMUX_TEST_REAL_BIN" shell --name pgsh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pgws --match 'Records' --timeout 5000 >/dev/null || return 1

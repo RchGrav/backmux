@@ -77,7 +77,8 @@ without adding another keyframe.
 The attach client sends a detach frame on `Ctrl-Space ]`. The broker closes
 the connection. The client holds `Ctrl-Space` until the next key arrives.
 Press `Ctrl-Space` twice to send a single prefix key to the program.
-Workspace shortcuts pass the terminal and subsequent input to the workspace.
+Other prefix keys turn the attach into a terminal that shows panes, which
+receives that key and the input after it.
 With a custom detach prefix, an unmatched sequence follows the attach
 client's configured key handling. Two-key configurations also provide the
 compositor prefix. See [Interactive controls](backmux.md).

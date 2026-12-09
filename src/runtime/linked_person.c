@@ -9,12 +9,12 @@
 
 /* runtime/linked_person.c - linked machines are one person
  * (docs/linked-workspaces.md, section 12, rule 8): one chat name, and one
- * chat window, which moves to the workspace that opens it, on any of them.
+ * chat window, which moves to the terminal that opens it, on any of them.
  *
  * Outside a list, each side of a link sends:
  *   person NAME          its person's chat name, when the link starts and
  *                        when it changes; kept in <store>/links/M.person
- *   chat taken           a workspace there opened chat
+ *   chat taken           a terminal there opened chat
  *   draft WHERE NAME HEX the unsent text chat had there, to the machine chat
  *                        moved to. WHERE says the conversation: "away", a
  *                        process NAME on the sending machine; "here", a
@@ -27,18 +27,18 @@
  * to another, directly or through others, has one chat name. A name taken
  * here by a process or another chat name is not followed.
  *
- * The window: chat/NAME.active holds the process ID of the workspace that
+ * The window: chat/NAME.active holds the process ID of the terminal that
  * shows chat (console/mux_chat.c). "chat taken" writes "link M" there, M
- * the machine that took it, so every workspace here puts chat away and
+ * the machine that took it, so every terminal here puts chat away and
  * writes its unsent text to chat/NAME.draft, which the link sends on to M.
  * A machine that took it from one machine tells its other links too.
  *
- * Messages: the link makes the person's chat name here as a workspace does,
+ * Messages: the link makes the person's chat name here as a terminal does,
  * when there is none, and keeps it in use while linked, so a message to the
  * person can be sent here. It writes the person's inbox into the
- * conversation log once (store/chat_log.c), as a workspace does, so the
+ * conversation log once (store/chat_log.c), as a terminal does, so the
  * message reaches the other machine's chat (linked_chat.c) when no
- * workspace runs here. */
+ * terminal runs here. */
 
 static int read_line_of(const char *path, char *out, size_t n) {
     char *text = NULL;
@@ -86,7 +86,7 @@ size_t linked_person_collect(const struct backmux_store *store, const char *home
     char me[ALIAS_MAX_LEN + 1], own[ALIAS_MAX_LEN + 1], path[BACKMUX_PATH_MAX], active[64] = "", mark[ALIAS_MAX_LEN + 8];
     size_t used = 0;
     if (backmux_settings_get(home, "chat-name", own, sizeof(own)) != 0) own[0] = '\0';
-    if (backmux_person_chat_name(store, own, me, sizeof(me)) != 0) return 0; /* as a workspace makes it */
+    if (backmux_person_chat_name(store, own, me, sizeof(me)) != 0) return 0; /* as a terminal makes it */
     if (strcmp(me, p->me)) {
         int k = snprintf(out, cap, "person %s\n", me);
         if (k > 0 && (size_t)k < cap) used = (size_t)k, snprintf(p->me, sizeof(p->me), "%s", me);
@@ -146,7 +146,7 @@ static int by_name_cb(const char *id, const char *path, struct backmux_run_recor
 }
 
 /* A draft that chat had on keep_as: chat/NAME.draft here, in the form a
- * workspace writes it ("KEY<TAB>LABEL", then the text), after any text
+ * terminal writes it ("KEY<TAB>LABEL", then the text), after any text
  * already there. */
 static void draft(const struct backmux_store *store, const char *keep_as, const char *rest) {
     char where[8], name[ALIAS_MAX_LEN + 1], me[ALIAS_MAX_LEN + 1], path[BACKMUX_PATH_MAX];

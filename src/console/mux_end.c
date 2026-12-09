@@ -1,4 +1,4 @@
-/* console/mux_end.c - ending a pane's process from the workspace: the
+/* console/mux_end.c - ending a pane's process from the terminal: the
  * prefix then k, or a click on the x at the right end of its name bar
  * (docs/map-spec.md, section 13). Also used when an attach takes the place
  * of a shell waiting at its prompt (mux_take.c).
@@ -41,7 +41,7 @@ void mux_pane_let_go(struct mux *m, struct pane *p) {
     mux_pane_free(p);
 }
 
-/* backmux VERB ID (end or kill), apart from the workspace: end can wait
+/* backmux VERB ID (end or kill), apart from the terminal: end can wait
  * five seconds for the process to go, and the screen must not wait with
  * it. Forked twice, so no child is left to reap. */
 static void run_apart(const char *verb, const char *id) {

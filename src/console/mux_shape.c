@@ -143,7 +143,7 @@ int mux_parse_position(const struct mux *m, const char *w) {
 
 /* ---- the base ----------------------------------------------------------- */
 
-/* Where a new terminal goes in zone z (0-8): the first free quad of the
+/* Where a new pane goes in zone z (0-8): the first free quad of the
  * selected window in the order A, D, B, C, then of the next windows by
  * number, round to window 1. The selected window is the active pane's when
  * it is in the zone, else the one at the view's top-left quad, else window
@@ -172,7 +172,7 @@ void mux_base_put(struct mux *m, struct pane *p, int slot) {
     p->saved = -1;
 }
 
-/* A new pane, in the zone in view, where a new terminal goes. */
+/* A new pane, in the zone in view, where a new pane goes. */
 bool mux_base_add(struct mux *m, struct pane *p) {
     int to = mux_new_place(m, mux_view_zone(m));
     if (to < 0) return false;

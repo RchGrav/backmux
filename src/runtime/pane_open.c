@@ -1,7 +1,7 @@
-/* runtime/pane_open.c - backmux NAME typed in a pane that a workspace
- * shows: NAME opens in a new pane of that workspace, never in the pane it
- * was typed in, and the workspace moves to it; when it exits, the
- * workspace goes back to the pane it was typed in (console/mux_open.c).
+/* runtime/pane_open.c - backmux NAME typed in a pane that a terminal
+ * shows: NAME opens in a new pane of that terminal, never in the pane it
+ * was typed in, and the terminal moves to it; when it exits, the
+ * terminal goes back to the pane it was typed in (console/mux_open.c).
  * Why: typing backmux before a command asks for a pane of its own; to run
  * it in this pane, run it without backmux.
  *
@@ -21,8 +21,8 @@
  * starts as backmux -dt starts it, with every option given. A record
  * without a terminal is left to the caller, which runs it as before.
  *
- * When a linked machine's workspace holds the pane over the link, NAME
- * starts here the same way, and that workspace opens it (linked_open.c). */
+ * When a linked machine's terminal holds the pane over the link, NAME
+ * starts here the same way, and that terminal opens it (linked_open.c). */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
@@ -122,7 +122,7 @@ int backmux_open_as_pane(const struct backmux_invocation *inv, const struct back
     const char *here = getenv("BACKMUX_ID");
     char id[ID_STR_LEN + 8] = "", line[ID_STR_LEN + 8], by[ALIAS_MAX_LEN + 1];
     if (!backmux_valid_id(here) || cmd_argc < 1 || argc < cmd_argc) return -1;
-    bool held = linked_held_by(user_store, here, by, sizeof(by)); /* the workspace is on machine by */
+    bool held = linked_held_by(user_store, here, by, sizeof(by)); /* the terminal is on machine by */
     struct backmux_run_record r;
     bool lone = plain && !named && cmd_argc == 1;
     int found = lone ? find_record(inv, user_store, system_store, cmd_argv[0], &r) : 0;
@@ -183,7 +183,7 @@ int backmux_open_as_pane(const struct backmux_invocation *inv, const struct back
     snprintf(body, sizeof(body), "open %s %s\n", id, here);
     if (backmux_ask_terminal(user_store, body, 5000, "it", answer, sizeof(answer)) != 0) return 1;
     if (!strncmp(answer, "ok", 2)) return 0;
-    fprintf(stderr, "backmux: it runs, but the workspace did not show it: %s\n",
+    fprintf(stderr, "backmux: it runs, but the terminal did not show it: %s\n",
             !strncmp(answer, "error ", 6) ? answer + 6 : answer);
     return 1;
 }

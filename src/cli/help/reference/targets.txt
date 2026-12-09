@@ -54,13 +54,13 @@ terminal to start it by another name. A word nothing matches is not tried
 as a host name or address: backmux connect <address> signs in to a new
 machine and saves it.
 
-Typed in a pane that a workspace shows, backmux WORD, or a program with its
+Typed in a pane that a terminal shows, backmux WORD, or a program with its
 arguments, opens in a new pane and makes it the active pane; the pane it was
 typed in stays. It starts in that pane's current folder. A process already
 shown becomes the active pane where it is. When the new pane's process ends,
 the focus goes back to the pane it was typed in. -d, -i, -t, -w and
 --restart start it as they do anywhere. In a pane of a linked machine's
-process, it starts on that machine and opens in a new pane of the workspace
+process, it starts on that machine and opens in a new pane of the terminal
 that shows the pane; a layout of that machine loads there, as
 <name>@<machine> loads.
 

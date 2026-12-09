@@ -20,12 +20,12 @@
 #define MUX_ZONES 9                   /* zones on the map, numbered 1-9 in reading order */
 #define MUX_WINDOWS (MUX_ZONES * MUX_MAX_WINDOWS) /* windows on the map: zone * 9 + window */
 #define MUX_CAM_TILES 12              /* windows kept drawn while the view travels */
-/* The most panes one workspace holds, and the notice at that limit. The map
+/* The most panes one terminal holds, and the notice at that limit. The map
  * has room for MUX_SLOTS; 96 is the person's choice of the most one
- * workspace should hold. More panes need another workspace. */
+ * terminal should hold. More panes need another terminal. */
 #define MUX_MAX_PANES 96
 #define MUX_PANES_FULL "all 96 panes are open: detach one (Ctrl-Space ]) to open another"
-#define MUX_ZONES_FULL "this zone and every zone no other workspace shows are full"
+#define MUX_ZONES_FULL "this zone and every zone no other terminal shows are full"
 _Static_assert(MUX_MAX_PANES <= MUX_SLOTS, "every pane needs a quad");
 
 struct mux;
@@ -131,7 +131,7 @@ struct pane *mux_pane_at(const struct mux *m, int row, int col);
 struct pane *mux_neighbor(const struct mux *m, char dir);
 bool mux_shift(struct mux *m, char dir);
 bool mux_move_pane(struct mux *m, char dir);
-/* mux_take.c: a pane attached or launched in the workspace takes the
+/* mux_take.c: a pane attached or launched in the terminal takes the
  * active pane's place, or with no pane on screen goes into the window on
  * screen. np is opened and not placed; known is the pane that shows the
  * same process already, NULL when none. 0, or -1 with a notice. */

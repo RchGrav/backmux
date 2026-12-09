@@ -1,8 +1,8 @@
 #include "mux_share_int.h"
 #include "mux_links.h"
 
-/* console/mux_share_hold.c - a pane's connection moves between workspaces
- * through the primary: the workspace that shows the pane's zone wants it,
+/* console/mux_share_hold.c - a pane's connection moves between terminals
+ * through the primary: the terminal that shows the pane's zone wants it,
  * the one that holds it lets go, and then the first connects
  * (mux_share_int.h). */
 
@@ -67,7 +67,7 @@ void share_prim_hold(struct mux *m, int who, const char *id, bool held) {
 void share_prim_want(struct mux *m, int who, const char *id) {
     struct mux_share *sh = m->share;
     int at = -1, pid = who == SELF ? (int)getpid() : who >= 0 ? sh->peer_pid[who] : 0;
-    /* Only the workspace that shows the pane's zone connects to it. */
+    /* Only the terminal that shows the pane's zone connects to it. */
     if (!share_find_id(m, id, &at) || !pid || sh->zone_pid[zone_of(at)] != pid) return;
     struct hold *h = hold_of(sh, id);
     if (!h) return;
@@ -135,7 +135,7 @@ static void remove_pane(struct mux *m, int s) {
     m->advertise = m->dirty = true;
 }
 
-/* A pane that no workspace holds has no connection that would close when
+/* A pane that no terminal holds has no connection that would close when
  * its process ends: the primary asks the process's record, as the Record
  * Manager does (docs/linked-workspaces.md, section 5, rule 7). */
 void share_prim_check(struct mux *m) {
@@ -148,7 +148,7 @@ void share_prim_check(struct mux *m) {
 }
 
 /* Another terminal attached the process plainly: its pane leaves the map.
- * A workspace that held it sees its connection close as well. */
+ * A terminal that held it sees its connection close as well. */
 void share_prim_attached(struct mux *m, const char *id) {
     int at = -1;
     struct pane *p = share_find_id(m, id, &at);
@@ -160,7 +160,7 @@ void share_prim_attached(struct mux *m, const char *id) {
 
 /* The process comes back to the place it left, when that place is free and
  * the process is still a running terminal (docs/linked-workspaces.md,
- * section 9, rule 6); otherwise it runs on, unshown. The workspace that
+ * section 9, rule 6); otherwise it runs on, unshown. The terminal that
  * shows the place's zone connects it. */
 void share_prim_return(struct mux *m, const char *id) {
     int slot = -1;

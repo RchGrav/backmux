@@ -33,9 +33,9 @@ test_prompt_hook_is_not_inherited() {
   "$BACKMUX_TEST_BIN" end hookleak >/dev/null 2>&1 || true
 }
 
-# Ctrl-Space Enter runs backmux -dt from the workspace and reads the new
+# Ctrl-Space Enter runs backmux -dt from the terminal and reads the new
 # terminal's ID from a temporary file. The new shell gets none of the
-# workspace's temporary files. Before, it inherited them by descriptor
+# terminal's temporary files. Before, it inherited them by descriptor
 # number, and a write of the shell's could land in a later launch's output.
 test_new_terminal_inherits_no_workspace_file() {
   [ -d /proc/self/fd ] || { skip "no /proc"; return; }
@@ -45,7 +45,7 @@ test_new_terminal_inherits_no_workspace_file() {
   wpid=$("$BACKMUX_TEST_BIN" inspect inhterm | sed -n 's/.*"pid": \([0-9]*\).*/\1/p' | head -n1)
   "$BACKMUX_TEST_BIN" send inhterm -k C-Space -k Enter || return 1
   for n in $(seq 1 50); do
-    # the workspace writes its place file when its first pane is added
+    # the terminal writes its place file when its first pane is added
     name=$(awk '/^[0-9][0-9][A-D] / && $3 != "inh" {print $3}' "$HOME/.local/state/backmux/chat/mux.$wpid" 2>/dev/null || true)
     [ -n "$name" ] && break
     sleep 0.1
@@ -54,7 +54,7 @@ test_new_terminal_inherits_no_workspace_file() {
   pid=$("$BACKMUX_TEST_BIN" inspect "$name" | sed -n 's/.*"pid": \([0-9]*\).*/\1/p' | head -n1)
   [ -n "$pid" ] || return 1
   # tmpfile() removes its file at once, so an inherited one shows as deleted
-  ! ls -l "/proc/$pid/fd" 2>/dev/null | grep -q '(deleted)' || { echo "the new shell holds a workspace file:" >&2; ls -l "/proc/$pid/fd" >&2; return 1; }
+  ! ls -l "/proc/$pid/fd" 2>/dev/null | grep -q '(deleted)' || { echo "the new shell holds a terminal file:" >&2; ls -l "/proc/$pid/fd" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end inhterm inh "$name" >/dev/null 2>&1 || true
 }
 

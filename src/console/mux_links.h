@@ -1,5 +1,5 @@
 #pragma once
-/* console/mux_links.h - the processes of linked machines in the workspace
+/* console/mux_links.h - the processes of linked machines in the terminal
  * (mux_links.c; the link itself is runtime/linked_machines.c). */
 #include "mux.h"
 #include "link_lists.h"
@@ -41,11 +41,11 @@ void mux_link_wait_drop(struct mux *m);
 /* The style of a machine's name (section 11, rule 6): white on the
  * machine's color, which its place in the list of remote machines picks. */
 struct comp_style mux_links_style(const char *machine);
-/* backmux ARGS in a session of its own, not a child of this workspace: its
+/* backmux ARGS in a session of its own, not a child of this terminal: its
  * standard input, output and error are in, out and err (-1: /dev/null).
  * 0, or -1 when it did not start. */
 int mux_links_spawn(char *const args[], int in, int out, int err);
-/* backmux ARGS apart from the workspace, its output kept in
+/* backmux ARGS apart from the terminal, its output kept in
  * <store>/links/MACHINE.said; said: that output's last line, without
  * "backmux: " ("" for none). */
 void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine);

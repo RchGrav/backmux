@@ -178,7 +178,7 @@ void mux_zone_panel_draw(struct mux *m) {
 /* ---- keys and the pointer ------------------------------------------------ */
 
 /* Zone z on screen: its first window with a pane, or, empty, its window
- * 1 with no new terminal. Why none: the panel is for going between zones,
+ * 1 with no new pane. Why none: the panel is for going between zones,
  * and a cut pane can be pasted into an empty one (mux_map_keys.c). */
 static void show_zone(struct mux *m, int z) {
     for (int r = z * 36; r < z * 36 + 36; r++)
