@@ -75,6 +75,9 @@ void shim_tunnel_frame(struct shim_tunnel *t, struct remote_link *link, const st
 int shim_tunnel_poll_fill(const struct shim_tunnel *t, struct pollfd *p, int *map, int max_fds, bool allow_read);
 void shim_tunnel_poll_handle(struct shim_tunnel *t, struct remote_link *link, const struct pollfd *p, const int *map,
                              int nfds);
+/* Finds a loopback TCP listening port (>= 1024) owned by a process in
+ * child_pgid (Linux /proc). Returns 0 when none is found or unsupported. */
+uint16_t shim_tunnel_find_listen_port(pid_t child_pgid);
 
 /* The holder (holder.c): never returns. ready gets one byte once the
  * holder listens on "sock" in the current directory. */

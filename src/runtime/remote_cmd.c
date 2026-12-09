@@ -258,7 +258,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 3 && !strcmp(argv[0], "agent-install")) return remote_agent_install(home, argv[1], argv[2]);
     if (argc >= 3 && !strcmp(argv[0], "agent-auth")) {
         int extra_at = (argc >= 4 && !strcmp(argv[3], "--")) ? 4 : 3;
-        return remote_agent_auth(home, argv[1], argv[2], argc - extra_at, argv + extra_at);
+        return remote_agent_auth(store, home, argv[1], argv[2], argc - extra_at, argv + extra_at);
     }
     if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color")) return color_machine(store, home, argv[1], argc == 3 ? argv[2] : NULL);
     if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);

@@ -4617,7 +4617,7 @@ test_long_argv_and_env_survive() {
   "$BACKMUX_TEST_BIN" wait longarg --timeout 5000 >/dev/null || return 1
   out_has '^len=5000 arg=5000' "$BACKMUX_TEST_BIN" logs longarg || { echo "the process did not see its long values" >&2; return 1; }
   out_has '"exit_code": 0' "$BACKMUX_TEST_BIN" inspect longarg || { echo "no exit stamp to test" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" inspect longarg | grep -q "BIG=$big" || { echo "the exit stamp dropped the long env" >&2; return 1; }
+  out_has "BIG=$big" "$BACKMUX_TEST_BIN" inspect longarg || { echo "the exit stamp dropped the long env" >&2; return 1; }
   "$BACKMUX_TEST_BIN" longarg >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait longarg --timeout 5000 >/dev/null || return 1
   [ "$("$BACKMUX_TEST_BIN" logs longarg | grep -c '^len=5000 arg=5000')" -ge 2 ] || { echo "redial lost the long values" >&2; return 1; }

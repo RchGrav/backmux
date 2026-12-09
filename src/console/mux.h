@@ -250,6 +250,7 @@ struct mux {
     struct chat *chat;
     struct bus *bus; /* the machine's bus (bus.h); NULL without one */
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
+    struct mux_approvals *approvals; /* bar-anchored sign-in approval popups (mux_approval.c) */
     bool chat_loaded; /* the conversation log is replayed into it */
     struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
     bool chat_looked;                                /* their history was looked at once */

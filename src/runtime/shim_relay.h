@@ -67,11 +67,21 @@ struct shim_oauth_state;
 struct shim_oauth {
     struct shim_oauth_state *st;
 };
+enum shim_oauth_decision {
+    SHIM_OAUTH_ALLOW = 0,
+    SHIM_OAUTH_PENDING = 1,
+    SHIM_OAUTH_DENY = 2,
+};
+typedef enum shim_oauth_decision (*shim_oauth_approve_fn)(void *ctx, const char *url, char *err, size_t err_n);
 void shim_oauth_init(struct shim_oauth *o);
+void shim_oauth_set_approval(struct shim_oauth *o, shim_oauth_approve_fn fn, void *ctx);
+void shim_oauth_approve_pending(struct shim_oauth *o, struct remote_link *link);
+bool shim_oauth_failed(const struct shim_oauth *o, char *err, size_t err_n);
 int shim_oauth_wake_fd(const struct shim_oauth *o);
 uint16_t shim_oauth_active_port(const struct shim_oauth *o);
 void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len);
 void shim_oauth_scan_flush(struct shim_oauth *o, struct remote_link *link);
+void shim_oauth_on_port(struct shim_oauth *o, struct remote_link *link, uint16_t port);
 void shim_oauth_on_tcp(struct shim_oauth *o, struct remote_link *link, const struct remote_frame *f);
 void shim_oauth_on_disconnect(struct shim_oauth *o);
 void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link);

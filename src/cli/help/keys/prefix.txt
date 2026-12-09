@@ -36,4 +36,5 @@ This pane
 
 Chat and help
   c           Open, focus, hide chat
+  a           Authorize sign-in request
   ?           Show Help Screen
