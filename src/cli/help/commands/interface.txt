@@ -31,7 +31,7 @@ Keys:
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
   /<command> [args]       Run any Backmux CLI command (type / for the menu)
-  /wizard                 Set up Backmux: agents, chat name, remote, start
+  /wizard                 Set up Backmux: agents, chat name, remote machine
   /exit, /quit            Restore the terminal and exit
   !<command>              Run a command with $SHELL in the working directory
 
@@ -58,12 +58,11 @@ closes the wizard. The steps:
   2. Use: with agents, or terminal multiplexer only (agent-features off).
   3. Chat name: proposes your saved chat name or $USER.
   4. Remote machines: later, or an address for backmux connect.
-  5. Start with: the shell or the interface (saved only in this build).
 The summary saves the answers with backmux config set, so the values are
 checked as that command checks them. A refused value, such as a chat name that
 is taken, stays on the summary with the error. After a save, backmux connect
 runs on the terminal when you gave an address. backmux help config describes
-the agent-features, start, and wizard settings.
+the agent-features and wizard settings.
 
 With agent-features off, the menu leaves out /mcp and /acp, the status line
 says "no agents", and plain text or an agent command prints a notice.

@@ -103,12 +103,6 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
             text_field(&mut lines, "Address");
             lines.push(note("  backmux connect runs on this terminal after you save."));
         }
-        Step::Start => {
-            lines.push(plain("What should backmux open when you run it with no command?"));
-            lines.push(note(
-                "  The setting is saved; in this build, bare backmux still opens the shell.",
-            ));
-        }
         Step::Summary => {
             let a = w.answers();
             lines.push(row("Agent features", if a.agents { "on" } else { "off (no agents)" }));
@@ -118,14 +112,6 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
                 match &a.connect {
                     Some(addr) => format!("sign in to {addr} after saving"),
                     None => "later".to_string(),
-                },
-            ));
-            lines.push(row(
-                "Start with",
-                if a.start.value() == "shell" {
-                    "the shell (panes)"
-                } else {
-                    "the interface (bare backmux does not use it yet)"
                 },
             ));
             lines.push(note("  Saves with backmux config set to ~/.config/backmux/config."));
@@ -198,7 +184,7 @@ mod tests {
         let w = Wizard::new(hs, "alice".into());
         let (lines, cursor) = wizard_lines(&w);
         let t = text(&lines);
-        assert!(t.contains("Set up Backmux · 1/5"));
+        assert!(t.contains("Set up Backmux · 1/4"));
         assert!(t.contains("Installed        claude"));
         assert!(t.contains("Not found        codex"));
         assert!(t.contains("▸ Continue"));
@@ -234,7 +220,7 @@ mod tests {
     fn summary_lists_answers() {
         let mut w = Wizard::new(Vec::new(), "al".into());
         for k in [WizardKey::Enter, WizardKey::Down, WizardKey::Enter, WizardKey::Enter,
-                  WizardKey::Enter, WizardKey::Enter] {
+                  WizardKey::Enter] {
             w.handle_key(k);
         }
         let t = text(&wizard_lines(&w).0);

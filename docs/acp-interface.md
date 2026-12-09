@@ -288,8 +288,8 @@ Each item names the code that implements it.
 5. The setting is one config value, `agent-features on|off`
    **(filled in, 2026-12-09: `agents` already holds the list of extra
    harness program names)**. `backmux config` can change it later.
-   The wizard also saves `start shell|interface` and `wizard
-   done|skipped` (the first-run offer was answered).
+   The wizard also saves `wizard done|skipped` (the first-run offer
+   was answered).
 6. Other wizard questions **(filled in)**: the chat name; whether to use
    remote machines (then `backmux connect`); which agents to install and
    sign in to; and whether `backmux` starts with the shell or the

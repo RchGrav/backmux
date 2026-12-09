@@ -16,8 +16,6 @@ pub const WIZARD_KEY: &str = "wizard";
 /// Setting that turns the agent features on or off (`on` unless set `off`).
 /// `agents` already holds the list of extra harness program names.
 pub const AGENT_FEATURES_KEY: &str = "agent-features";
-/// Setting for what bare `backmux` opens: `shell` or `interface`.
-pub const START_KEY: &str = "start";
 pub const CHAT_NAME_KEY: &str = "chat-name";
 
 /// Harness programs the wizard looks for, in the order it lists them.
@@ -42,8 +40,6 @@ pub struct UiSettings {
     pub wizard: Option<String>,
     pub agents_off: bool,
     pub chat_name: Option<String>,
-    /// The `start` setting is `interface`.
-    pub start_interface: bool,
 }
 
 impl UiSettings {
@@ -54,7 +50,6 @@ impl UiSettings {
             wizard: setting_in(&text, WIZARD_KEY),
             agents_off: setting_in(&text, AGENT_FEATURES_KEY).as_deref() == Some("off"),
             chat_name: setting_in(&text, CHAT_NAME_KEY),
-            start_interface: setting_in(&text, START_KEY).as_deref() == Some("interface"),
         }
     }
 }
@@ -215,7 +210,6 @@ mod tests {
         assert_eq!(setting_in(text, "chat-name").as_deref(), Some("alice"));
         assert_eq!(setting_in(text, "agent-features").as_deref(), Some("off"));
         assert_eq!(setting_in(text, "agents"), None);
-        assert_eq!(setting_in(text, "start"), None);
     }
 
     #[test]
