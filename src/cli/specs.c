@@ -116,6 +116,8 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
+    {"network", NULL, 1, -1, SPEC_OWN_HELP,
+     "usage: backmux network ls | create <name> --allow <host>... [--from <network>] | inspect <name> | rm <name>"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"

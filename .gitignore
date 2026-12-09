@@ -75,6 +75,7 @@ dkms.conf
 /screen-test
 /marks-test
 /lines-test
+/network-test
 /viewer-test
 /viewer-demo
 /shim-oauth-test

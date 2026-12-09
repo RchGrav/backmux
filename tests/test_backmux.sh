@@ -3941,7 +3941,7 @@ PY
 test_build_artifact_coexistence() {
   local src="$TEST_ROOT/tree" jobs
   mkdir "$src" || return 1
-  cp -R Makefile src include third_party scripts "$src/" || return 1
+  cp -R Makefile src include third_party scripts data "$src/" || return 1
   mkdir -p "$src/.github/scripts" "$src/crates/libth" "$src/crates/backmux-core" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
   cp -R crates/libth/include "$src/crates/libth/" || return 1 # th.h; the library itself is the one this tree built
   cp -R crates/backmux-core/include "$src/crates/backmux-core/" || return 1 # backmux_core.h

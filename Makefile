@@ -72,6 +72,8 @@ VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,obj/vterm/%.o,$(VTERM_SRCS
 # generated C file compiles them in, so backmux reads no files to print help.
 HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
+DEFAULT_ALLOW_TXT := data/sandbox/default-allow.txt
+DEFAULT_ALLOW_GEN := gen/default_allow.c
 # The shims a --host launch copies to a remote machine, embedded: the one
 # built here, and those for other systems and processors in remote-builds/
 # (scripts/build_remote_builds.sh makes them). The shim built here is named
@@ -93,9 +95,9 @@ endif
 REMOTE_GEN := gen/remote_embed.c
 STRIP ?= strip
 
-OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/remote_embed.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/remote_embed.o $(VTERM_OBJS)
 SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -160,6 +162,18 @@ obj/gen/help_text.o: $(HELP_GEN) Makefile
 	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
 obj-test/gen/help_text.o: $(HELP_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(DEFAULT_ALLOW_GEN): $(DEFAULT_ALLOW_TXT) scripts/gen_default_allow.sh
+	@mkdir -p $(dir $@)
+	sh scripts/gen_default_allow.sh $(DEFAULT_ALLOW_TXT) > $@.tmp && mv $@.tmp $@
+
+obj/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj-test/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
@@ -229,6 +243,8 @@ $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
+	@$(MAKE) network-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_tools.sh
@@ -255,6 +271,10 @@ screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/c
 lines-test: tests/lines_test.c src/screen/lines.c include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o lines-test tests/lines_test.c src/screen/lines.c
 	@./lines-test
+
+network-test: tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN) include/backmux/network.h
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o network-test tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN)
+	@./network-test
 
 shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB) $(TH_SYSLIBS)
@@ -300,9 +320,9 @@ lint:
 -include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test viewer-test viewer-demo shim-oauth-test
+	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test network-test viewer-test viewer-demo shim-oauth-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test viewer-test shim-oauth-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test network-test viewer-test shim-oauth-test print-version
 
 obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)
