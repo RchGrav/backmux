@@ -716,11 +716,22 @@ The rest of this section is **(filled in)** unless marked.
    - Ubuntu 24.04 and later restrict user namespaces to programs with an
      AppArmor profile (`kernel.apparmor_restrict_unprivileged_userns=1`).
      There, Backmux's installer adds a profile for `backmux` when it runs
-     with root rights; without one, Backmux uses Landlock and seccomp
-     only, which can limit files and turn the network fully off but cannot
-     forward ports or allow single hosts, and says so at launch.
+     with root rights; without one, `--sandbox` is refused with a message
+     that names the profile and the command that installs it.
+     **(changed, 2026-12-09)** Landlock and seccomp alone are not offered
+     as a weaker sandbox: Landlock rules only add access, so hiding the
+     store under the home folder means listing every other path, and
+     neither limits `connect()` to a Unix socket by its path, so a
+     process could reach the store's bus and console sockets and drive
+     other panes. The store, config and vault are hidden by mounts in a
+     mount namespace; Landlock and seccomp are added layers.
      **(Ubuntu behavior: from agy's review, not yet checked on an Ubuntu
      24.04 machine)**
+   - Inside the sandbox: inherited file descriptors are closed except the
+     standard three and the bridge sockets; Backmux's control variables
+     are removed from the environment; each harness gets its own sign-in
+     folders mounted (from the harness table); a browser sign-in opens
+     through the broker. **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
      deprecated.
 8. When a sandbox with the requested options cannot be made, the launch
