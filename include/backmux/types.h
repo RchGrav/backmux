@@ -45,6 +45,14 @@ struct backmux_recipe {
     int restart_delay_seconds;
     bool has_restart_policy;
     bool has_restart_delay;
+    bool sandbox;
+    bool sandbox_read_only;
+    char sandbox_network[64];
+    bool has_sandbox_network;
+    int sandbox_mountc;
+    char **sandbox_mounts; /* HOST:PATH[:ro] specs */
+    int sandbox_tmpfsc;
+    char **sandbox_tmpfs;  /* target paths */
 };
 
 /* What a terminal process was doing when last observed (store/term_state.c):

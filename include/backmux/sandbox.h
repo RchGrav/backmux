@@ -1,0 +1,62 @@
+#pragma once
+#ifndef BACKMUX_SANDBOX_H
+#define BACKMUX_SANDBOX_H
+
+/* sandbox: Backmux's own process sandbox (Linux namespaces + Landlock +
+ * seccomp-BPF; macOS Seatbelt via sandbox-exec). Depends only on core. */
+
+#include "backmux/config.h"
+
+#define BACKMUX_SANDBOX_MAX_MOUNTS 32
+#define BACKMUX_SANDBOX_MAX_TMPFS  16
+#define BACKMUX_SANDBOX_MAX_HIDDEN 16
+
+struct backmux_sandbox_mount {
+    char host[BACKMUX_PATH_MAX];
+    char target[BACKMUX_PATH_MAX];
+    bool read_only;
+};
+
+struct backmux_sandbox_cfg {
+    bool enabled;
+    bool read_only;
+    struct backmux_sandbox_mount mounts[BACKMUX_SANDBOX_MAX_MOUNTS];
+    int mount_count;
+    char tmpfs[BACKMUX_SANDBOX_MAX_TMPFS][BACKMUX_PATH_MAX];
+    int tmpfs_count;
+    char network[64]; /* "", "none", "host", "default", or network name */
+    char cwd[BACKMUX_PATH_MAX];
+    char hidden_paths[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
+    int hidden_count;
+    int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
+};
+
+/* Parse HOST:PATH[:ro|:rw] into *out. Returns 0 on success, -1 with err set. */
+int backmux_sandbox_parse_mount(const char *spec, struct backmux_sandbox_mount *out,
+                                char *err, size_t err_cap);
+
+/* Validate a --tmpfs PATH target. Returns 0 on success, -1 with err set. */
+int backmux_sandbox_validate_tmpfs(const char *path, char *err, size_t err_cap);
+
+/* Validate a --network value ("none", "host", "default", or network name). */
+int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap);
+
+/* Validate a complete sandbox configuration before fork. */
+int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap);
+
+/* Drop BACKMUX_* control variables from the current process environment. */
+void backmux_sandbox_filter_env(void);
+
+/* Apply the sandbox to the current (child) process in place.
+ * Fails closed: returns -1 with errno and err set on any refusal or error. */
+int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg,
+                          char *err, size_t err_cap);
+
+/* Apply the sandbox (preserving keep_fd > 2 if >= 0) and exec the program.
+ * Only returns on error (-1 with errno and err set). */
+int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
+                         const char *exec_path, char *const *argv,
+                         char *err, size_t err_cap);
+
+#endif /* BACKMUX_SANDBOX_H */

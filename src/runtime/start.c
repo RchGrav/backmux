@@ -99,38 +99,20 @@ static void handle_restart_signal(int signo) {
     g_restart_stop = 1;
 }
 
-static void sleep_restart_delay(int seconds) {
-    if (seconds <= 0) return;
-    struct timespec sl = {.tv_sec = seconds, .tv_nsec = 0};
-    while (!g_restart_stop && nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-        continue;
-    }
-}
-
-/* A program that could not be started exits as a shell's would: 127 when
- * there is no such command, 126 when it is there but cannot be run (not
- * executable, not a program). Why: scripts, CI runners and docker run
- * already read those codes that way; 1 told them nothing. */
-static int cannot_start(const char *name, int err) {
-    if (err == ENOENT) {
-        fprintf(stderr, "backmux: cannot start '%s': command not found\n", name);
-        return 127;
-    }
-    fprintf(stderr, "backmux: cannot start '%s': %s\n", name, strerror(err));
-    return (err == EACCES || err == ENOEXEC || err == EISDIR || err == EPERM) ? 126 : 1;
-}
-
-/* Exit persistence: rc 1 (record purged after load) is FINAL — never
- * resurrect a process the user just removed. Only rc -1 retries (covers a
- * fast exit before the parent has written the record). */
 static void mark_finished_with_retry(const struct backmux_store *store, const char *id, int status, pid_t pid) {
     for (int i = 0; i < 50; i++) {
         int rc = backmux_mark_run_finished(store, id, status, pid);
         if (rc == 0 || rc == 1) break;
         struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
-        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-            continue;
-        }
+        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) continue;
+    }
+}
+
+static void sleep_restart_delay(int seconds) {
+    if (seconds <= 0) return;
+    struct timespec sl = {.tv_sec = seconds, .tv_nsec = 0};
+    while (!g_restart_stop && nanosleep(&sl, &sl) != 0 && errno == EINTR) {
+        continue;
     }
 }
 
@@ -145,7 +127,8 @@ static void run_restart_supervisor(const struct backmux_store *store,
                                    char **launch_argv,
                                    const char *restart_policy,
                                    int restart_delay_seconds,
-                                   bool pin_privileged_cwd, bool split_output) {
+                                   bool pin_privileged_cwd, bool split_output,
+                                   const struct backmux_sandbox_cfg *sandbox_cfg) {
     child_session_setup(handshake_fd, pin_privileged_cwd, envc, env, clean_child_env, !interactive_stdin);
     char log_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0) {
@@ -192,22 +175,20 @@ static void run_restart_supervisor(const struct backmux_store *store,
                 if (first) child_fail_errno(exec_pipe[1]);
                 _exit(125);
             }
-            execv(resolved_exec_path, launch_argv);
-            if (first) child_fail_errno(exec_pipe[1]);
-            fprintf(stderr, "backmux: cannot restart '%s': %s\n", resolved_exec_path, strerror(errno));
-            _exit(127);
+            backmux_sandbox_exec_or_fail(sandbox_cfg, first ? exec_pipe[1] : -1, resolved_exec_path, launch_argv);
         }
         if (first) {
             close(exec_pipe[1]);
             int worker_errno = 0;
-            int hs = backmux_read_exec_handshake(exec_pipe[0], &worker_errno);
+            char worker_err[512] = {0};
+            int hs = backmux_read_exec_handshake_msg(exec_pipe[0], &worker_errno, worker_err, sizeof(worker_err));
             close(exec_pipe[0]);
             if (hs != 0) {
                 /* hs < 0: the worker's fate is unknown - do not leave it */
                 if (hs < 0) kill(worker, SIGKILL);
                 while (waitpid(worker, NULL, 0) < 0 && errno == EINTR) continue;
-                errno = hs > 0 && worker_errno ? worker_errno : EIO;
-                child_fail_errno(handshake_fd); /* the launcher rolls the process back */
+                backmux_write_exec_handshake_msg(handshake_fd, hs > 0 && worker_errno ? worker_errno : EIO, worker_err);
+                _exit(127);
             }
             close(handshake_fd);
             handshake_fd = -1;
@@ -410,6 +391,7 @@ struct launch_undo {
     char **launch_argv;
     char **observed_argv;
     int argc;
+    struct backmux_sandbox_cfg *sandbox_cfg;
 };
 
 static void launch_undo(struct launch_undo *u) {
@@ -432,8 +414,9 @@ static void launch_undo(struct launch_undo *u) {
     if (u->unlink_log && u->log_path[0]) backmux_unlink_log_artifacts(u->log_path);
     if (u->console_sock[0]) unlink(u->console_sock);
     free_launch_and_observed_argv(u->launch_argv, u->observed_argv, u->argc);
-    u->launch_argv = NULL;
-    u->observed_argv = NULL;
+    free(u->sandbox_cfg);
+    u->launch_argv = u->observed_argv = NULL;
+    u->sandbox_cfg = NULL;
     errno = saved;
 }
 
@@ -567,7 +550,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     char resolved_exec_path[BACKMUX_PATH_MAX];
     const char *path_to_resolve = opts->exec_argv ? opts->exec_argv[0] : (opts->exec_path && *opts->exec_path) ? opts->exec_path : argv[0];
     if (backmux_find_binary_path(path_to_resolve, resolved_exec_path, sizeof(resolved_exec_path)) != 0) {
-        return cannot_start(argv[0], errno);
+        return backmux_report_start_failure(argv[0], errno, NULL);
     }
 
     char id[ID_STR_LEN] = {0}, log_path[BACKMUX_PATH_MAX] = {0}, console_sock[BACKMUX_PATH_MAX] = {0};
@@ -595,6 +578,9 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     } else if (!getcwd(observed_cwd, sizeof(observed_cwd))) {
         observed_cwd[0] = '\0';
     }
+    int sb_rc = backmux_sandbox_prepare(inv, store, opts, observed_cwd, &u.sandbox_cfg);
+    if (sb_rc != 0) return sb_rc;
+    console_options.sandbox = u.sandbox_cfg;
     if (backmux_copy_argv(&u.observed_argv, argc, argv) != 0) {
         backmux_die_errno("backmux: failed to prepare observed argv");
     }
@@ -736,7 +722,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                                    envc, env, clean_child_env,
                                    resolved_exec_path, launch_argv,
                                    restart_policy, opts->restart_delay_seconds,
-                                   pin_privileged_cwd, opts->split_output);
+                                   pin_privileged_cwd, opts->split_output, u.sandbox_cfg);
         }
         if (waiter) {
             /* Double-fork: this middle process becomes the waiter; the record
@@ -807,8 +793,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             _exit(127);
         }
         if (!capture_output) redirect_output_to_log(log_path, io[HS_W], g_output_lock);
-        execv(resolved_exec_path, launch_argv);
-        child_fail_errno(io[HS_W]);
+        backmux_sandbox_exec_or_fail(u.sandbox_cfg, io[HS_W], resolved_exec_path, launch_argv);
     }
 
     backmux_child_secrets_clear();
@@ -826,7 +811,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         }
     }
     int child_errno = 0;
-    int handshake = backmux_read_exec_handshake(io[HS_R], &child_errno);
+    char child_err[512] = {0};
+    int handshake = backmux_read_exec_handshake_msg(io[HS_R], &child_errno, child_err, sizeof(child_err));
     int handshake_errno = errno;
     close(io[HS_R]);
     io[HS_R] = -1;
@@ -836,11 +822,9 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     }
     if (handshake > 0) {
         int st;
-        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
-            continue;
-        }
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
         /* (reported before the undo, which frees launch_argv) */
-        int start_rc = cannot_start(launch_argv[0], child_errno);
+        int start_rc = backmux_report_start_failure(launch_argv[0], child_errno, child_err);
         u.group = 0; /* the child exited and is reaped — nothing to roll back */
         launch_undo(&u);
         return start_rc;
@@ -953,6 +937,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     r.recipe.envc = envc;
     if (opts->secretc > 0 && backmux_copy_argv(&r.recipe.secrets, opts->secretc, opts->secrets) != 0) launch_die(&u, "backmux: failed to copy secret metadata");
     r.recipe.secretc = opts->secretc;
+    if (backmux_recipe_copy_sandbox(&r.recipe, opts) != 0) launch_die(&u, "backmux: failed to copy sandbox metadata");
     if (restart_enabled) {
         copy_field(&u, r.recipe.restart_policy, sizeof(r.recipe.restart_policy), restart_policy, "backmux: restart policy too long");
         r.recipe.has_restart_policy = true;
@@ -1148,13 +1133,15 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             /* 5: already gone (removed meanwhile) - what --rm wanted */
             if (tail_rc == 0 && prune_rc != 0 && prune_rc != 5) tail_rc = prune_rc;
         }
-        backmux_free_argv_alloc(r.recipe.env, r.recipe.envc); backmux_free_argv_alloc(r.recipe.secrets, r.recipe.secretc);
+        backmux_recipe_free_launch_lists(&r.recipe);
+        free(u.sandbox_cfg);
         return tail_rc;
     }
     if (opts->auto_remove) {
         spawn_auto_remove_watcher(store, &r);
     }
-    backmux_free_argv_alloc(r.recipe.env, r.recipe.envc); backmux_free_argv_alloc(r.recipe.secrets, r.recipe.secretc);
+    backmux_recipe_free_launch_lists(&r.recipe);
+    free(u.sandbox_cfg);
     free_launch_and_observed_argv(launch_argv, observed_argv, argc);
     return 0;
 }

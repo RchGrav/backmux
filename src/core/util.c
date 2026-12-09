@@ -121,11 +121,13 @@ int backmux_format_argv_human(char *dst, size_t n, int argc, char **argv) {
 }
 
 /* Reads the exec errno handshake: EOF = exec succeeded (returns 0), a full
- * int = child's errno (returns 1), anything else is a transport failure. */
-int backmux_read_exec_handshake(int fd, int *child_errno) {
+ * int = child's errno (returns 1) with optional trailing error message,
+ * anything else is a transport failure. */
+int backmux_read_exec_handshake_msg(int fd, int *child_errno, char *msg, size_t msg_cap) {
     unsigned char *p = (unsigned char *)child_errno;
     size_t got = 0;
     *child_errno = 0;
+    if (msg && msg_cap > 0) msg[0] = '\0';
     while (got < sizeof(*child_errno)) {
         ssize_t n = read(fd, p + got, sizeof(*child_errno) - got);
         if (n > 0) {
@@ -140,7 +142,26 @@ int backmux_read_exec_handshake(int fd, int *child_errno) {
         if (errno == EINTR) continue;
         return -1;
     }
+    if (msg && msg_cap > 1) {
+        size_t mlen = 0;
+        while (mlen + 1 < msg_cap) {
+            ssize_t n = read(fd, msg + mlen, msg_cap - 1 - mlen);
+            if (n > 0) mlen += (size_t)n;
+            else if (n < 0 && errno == EINTR) continue;
+            else break;
+        }
+        msg[mlen] = '\0';
+    }
     return 1;
+}
+
+int backmux_read_exec_handshake(int fd, int *child_errno) {
+    return backmux_read_exec_handshake_msg(fd, child_errno, NULL, 0);
+}
+
+void backmux_write_exec_handshake_msg(int fd, int err_no, const char *msg) {
+    (void)backmux_write_all(fd, &err_no, sizeof(err_no));
+    if (msg && msg[0]) (void)backmux_write_all(fd, msg, strlen(msg));
 }
 
 void backmux_format_rfc3339_utc_from_ns(int64_t unix_ns, char *out, size_t n) {

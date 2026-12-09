@@ -1,0 +1,198 @@
+/* runtime/sandbox_prep.c - assemble sandbox configuration from launch options,
+ * hide Backmux's store/config/vault paths, copy/free recipe sandbox metadata,
+ * and apply sandbox in direct/supervisor child paths. */
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/sandbox.h"
+#include "backmux/runtime.h"
+#include "backmux/runtime_internal.h"
+
+static void add_hidden_path(struct backmux_sandbox_cfg *cfg, const char *path) {
+    if (!cfg || !path || !path[0] || cfg->hidden_count >= BACKMUX_SANDBOX_MAX_HIDDEN) return;
+    for (int i = 0; i < cfg->hidden_count; i++) {
+        if (strcmp(cfg->hidden_paths[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(cfg->hidden_paths[cfg->hidden_count],
+                                 sizeof(cfg->hidden_paths[0]), "%s", path) == 0) {
+        cfg->hidden_count++;
+    }
+}
+
+int backmux_sandbox_prepare(const struct backmux_invocation *inv,
+                            const struct backmux_store *store,
+                            const struct backmux_start_options *opts,
+                            const char *cwd,
+                            struct backmux_sandbox_cfg **out) {
+    *out = NULL;
+    if (!opts || !opts->sandbox) return 0;
+
+    struct backmux_sandbox_cfg *cfg = calloc(1, sizeof(*cfg));
+    if (!cfg) {
+        fprintf(stderr, "backmux: error: out of memory preparing sandbox\n");
+        return 1;
+    }
+    cfg->enabled = true;
+    cfg->read_only = opts->sandbox_read_only;
+    cfg->keep_fd = -1;
+
+    const char *net = (opts->sandbox_network && opts->sandbox_network[0]) ? opts->sandbox_network : "none";
+    snprintf(cfg->network, sizeof(cfg->network), "%s", net);
+
+    if (cwd && cwd[0] == '/') {
+        snprintf(cfg->cwd, sizeof(cfg->cwd), "%s", cwd);
+    } else if (!getcwd(cfg->cwd, sizeof(cfg->cwd))) {
+        cfg->cwd[0] = '\0';
+    }
+
+    char err[256] = {0};
+    for (int i = 0; i < opts->sandbox_mountc; i++) {
+        if (cfg->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+            fprintf(stderr, "backmux: error: too many sandbox volume mounts (max %d)\n",
+                    BACKMUX_SANDBOX_MAX_MOUNTS);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        struct backmux_sandbox_mount m;
+        if (backmux_sandbox_parse_mount(opts->sandbox_mounts[i], &m, err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (m.host[0] != '/' && cfg->cwd[0]) {
+            char abs_host[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(abs_host, sizeof(abs_host), "%s/%s", cfg->cwd, m.host) != 0) {
+                fprintf(stderr, "backmux: error: mount host path too long: %s\n", m.host);
+                free(cfg);
+                return BACKMUX_EXIT_USAGE;
+            }
+            snprintf(m.host, sizeof(m.host), "%s", abs_host);
+        }
+        cfg->mounts[cfg->mount_count++] = m;
+    }
+
+    for (int i = 0; i < opts->sandbox_tmpfsc; i++) {
+        if (cfg->tmpfs_count >= BACKMUX_SANDBOX_MAX_TMPFS) {
+            fprintf(stderr, "backmux: error: too many --tmpfs mounts (max %d)\n",
+                    BACKMUX_SANDBOX_MAX_TMPFS);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (backmux_sandbox_validate_tmpfs(opts->sandbox_tmpfs[i], err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        snprintf(cfg->tmpfs[cfg->tmpfs_count++], sizeof(cfg->tmpfs[0]), "%s", opts->sandbox_tmpfs[i]);
+    }
+
+    /* Always hide the store, vault, and ~/.config/backmux. */
+    if (store && store->base[0]) {
+        add_hidden_path(cfg, store->base);
+        char vault_path[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(vault_path, sizeof(vault_path), "%s/vault", store->base) == 0) {
+            add_hidden_path(cfg, vault_path);
+        }
+    }
+    const char *home = (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0])
+                           ? inv->invoking_home
+                           : getenv("HOME");
+    if (home && home[0] == '/') {
+        char cfg_dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config/%s", home, BACKMUX_DIR_NAME) == 0) {
+            add_hidden_path(cfg, cfg_dir);
+        }
+        char state_dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(state_dir, sizeof(state_dir), "%s/.local/state/%s", home, BACKMUX_DIR_NAME) == 0) {
+            add_hidden_path(cfg, state_dir);
+        }
+    }
+    const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
+    if (xdg_cfg && xdg_cfg[0] == '/') {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_cfg, BACKMUX_DIR_NAME) == 0) {
+            add_hidden_path(cfg, dir);
+        }
+    }
+    const char *xdg_state = getenv("XDG_STATE_HOME");
+    if (xdg_state && xdg_state[0] == '/') {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_state, BACKMUX_DIR_NAME) == 0) {
+            add_hidden_path(cfg, dir);
+        }
+    }
+
+    if (backmux_sandbox_validate_cfg(cfg, err, sizeof(err)) != 0) {
+        fprintf(stderr, "backmux: error: %s\n", err);
+        free(cfg);
+        return BACKMUX_EXIT_USAGE;
+    }
+    *out = cfg;
+    return 0;
+}
+
+void backmux_sandbox_exec_or_fail(const struct backmux_sandbox_cfg *cfg,
+                                  int handshake_fd,
+                                  const char *exec_path,
+                                  char *const *argv) {
+    if (cfg && cfg->enabled) {
+        char err[512] = {0};
+        (void)backmux_sandbox_exec(cfg, handshake_fd, exec_path, argv, err, sizeof(err));
+        int e = errno ? errno : EPERM;
+        if (handshake_fd >= 0) {
+            backmux_write_exec_handshake_msg(handshake_fd, e, err);
+        } else if (err[0]) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+        }
+        _exit(127);
+    }
+    execv(exec_path, argv);
+    if (handshake_fd >= 0) {
+        int e = errno ? errno : EIO;
+        (void)backmux_write_all(handshake_fd, &e, sizeof(e));
+    }
+    _exit(127);
+}
+
+int backmux_recipe_copy_sandbox(struct backmux_recipe *dst,
+                                const struct backmux_start_options *opts) {
+    if (!dst || !opts) return 0;
+    dst->sandbox = opts->sandbox;
+    dst->sandbox_read_only = opts->sandbox_read_only;
+    if (opts->sandbox_network && opts->sandbox_network[0]) {
+        dst->has_sandbox_network = true;
+        snprintf(dst->sandbox_network, sizeof(dst->sandbox_network), "%s", opts->sandbox_network);
+    }
+    if (opts->sandbox_mountc > 0 && opts->sandbox_mounts) {
+        if (backmux_copy_argv(&dst->sandbox_mounts, opts->sandbox_mountc, opts->sandbox_mounts) != 0) return -1;
+        dst->sandbox_mountc = opts->sandbox_mountc;
+    }
+    if (opts->sandbox_tmpfsc > 0 && opts->sandbox_tmpfs) {
+        if (backmux_copy_argv(&dst->sandbox_tmpfs, opts->sandbox_tmpfsc, opts->sandbox_tmpfs) != 0) return -1;
+        dst->sandbox_tmpfsc = opts->sandbox_tmpfsc;
+    }
+    return 0;
+}
+
+void backmux_recipe_free_launch_lists(struct backmux_recipe *r) {
+    if (!r) return;
+    backmux_free_argv_alloc(r->env, r->envc);
+    backmux_free_argv_alloc(r->secrets, r->secretc);
+    backmux_free_argv_alloc(r->sandbox_mounts, r->sandbox_mountc);
+    backmux_free_argv_alloc(r->sandbox_tmpfs, r->sandbox_tmpfsc);
+    r->env = r->secrets = r->sandbox_mounts = r->sandbox_tmpfs = NULL;
+    r->envc = r->secretc = r->sandbox_mountc = r->sandbox_tmpfsc = 0;
+}
+
+int backmux_report_start_failure(const char *name, int err_no, const char *detail) {
+    if (detail && detail[0]) {
+        fprintf(stderr, "backmux: error: %s\n", detail);
+        return (err_no == EACCES || err_no == ENOEXEC || err_no == EISDIR || err_no == EPERM) ? 126 : 1;
+    }
+    if (err_no == ENOENT) {
+        fprintf(stderr, "backmux: cannot start '%s': command not found\n", name);
+        return 127;
+    }
+    fprintf(stderr, "backmux: cannot start '%s': %s\n", name, strerror(err_no));
+    return (err_no == EACCES || err_no == ENOEXEC || err_no == EISDIR || err_no == EPERM) ? 126 : 1;
+}

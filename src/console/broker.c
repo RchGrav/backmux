@@ -148,13 +148,11 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     _exit(exit_code);
 }
 
-static void broker_fail_errno(struct broker *b, int err) {
-    if (err == 0) {
-        err = EIO;
-    }
-    (void)backmux_write_all(b->parent_pipe, &err, sizeof(err));
+static void broker_fail_msg(struct broker *b, int err, const char *msg) {
+    backmux_write_exec_handshake_msg(b->parent_pipe, err ? err : EIO, msg);
     broker_cleanup_and_exit(b, 127);
 }
+static void broker_fail_errno(struct broker *b, int err) { broker_fail_msg(b, err, NULL); }
 
 static int set_fd_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -1841,11 +1839,10 @@ void backmux_run_console_broker(int parent_pipe,
     if (b.fifo_writer >= 0) backmux_supervisor_lock_log(log_path);
 
     /* The spawn handshake sends setup and execution errors to the launcher. */
+    char sb_err[512] = {0};
     struct backmux_term_spawn spawn = {
-        .argv = argv,
-        .exec_path = exec_path,
-        .rows = init_rows,
-        .cols = init_cols,
+        .argv = argv, .exec_path = exec_path, .rows = init_rows, .cols = init_cols,
+        .sandbox = options ? options->sandbox : NULL, .sandbox_err = sb_err, .sandbox_err_cap = sizeof(sb_err),
     };
     int master = -1;
     b.log_start = lseek(b.logfd, 0, SEEK_END);
@@ -1856,17 +1853,14 @@ void backmux_run_console_broker(int parent_pipe,
     if (options && options->pipe) {
         int in_w = -1, out_r = -1, err_r = -1;
         b.split_output = options->split_output;
-        if (backmux_term_pipe_spawn(&spawn, &in_w, &out_r, b.split_output ? &err_r : NULL, &b.target) != 0) {
-            broker_fail_errno(&b, errno);
-        }
+        if (backmux_term_pipe_spawn(&spawn, &in_w, &out_r, b.split_output ? &err_r : NULL, &b.target) != 0)
+            broker_fail_msg(&b, errno, sb_err);
         int fl = fcntl(in_w, F_GETFL);
         if (fl >= 0) (void)fcntl(in_w, F_SETFL, fl | O_NONBLOCK);
         b.ep = (struct program_endpoint){.in_fd = in_w, .out_fd = out_r, .err_fd = err_r};
     } else {
         b.shell_exec = backmux_shell_exec_prepare(argc, argv, run_id);
-        if (backmux_term_pty_spawn(&spawn, &master, &b.target) != 0) {
-            broker_fail_errno(&b, errno);
-        }
+        if (backmux_term_pty_spawn(&spawn, &master, &b.target) != 0) broker_fail_msg(&b, errno, sb_err);
         b.ep = (struct program_endpoint){.in_fd = master, .out_fd = master, .err_fd = -1, .pty = true};
         if ((!options || !options->chat) && set_fd_nonblocking(master) != 0) broker_fail_errno(&b, errno);
     }

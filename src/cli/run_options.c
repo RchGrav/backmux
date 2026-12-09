@@ -6,13 +6,27 @@
 #include "backmux/cli.h"
 #include "backmux/runtime.h"
 #include "backmux/core.h"
+#include "backmux/sandbox.h"
 #include "launch_values.h"
 #include "run_options.h"
+
+static int append_str_opt(const char *value, char ***list, int *count) {
+    if (!value) return BACKMUX_EXIT_USAGE;
+    char **next = realloc(*list, (size_t)(*count + 2) * sizeof(char *));
+    if (!next) return 1;
+    *list = next;
+    (*list)[*count] = strdup(value);
+    if (!(*list)[*count]) return 1;
+    (*list)[++(*count)] = NULL;
+    return 0;
+}
 
 void cli_free_run_options(struct cli_run_options *run) {
     if (!run) return;
     backmux_free_argv_alloc(run->env, run->envc);
     backmux_free_argv_alloc(run->secrets, run->secretc);
+    backmux_free_argv_alloc(run->sandbox_mounts, run->sandbox_mountc);
+    backmux_free_argv_alloc(run->sandbox_tmpfs, run->sandbox_tmpfsc);
     memset(run, 0, sizeof(*run));
 }
 
@@ -40,6 +54,13 @@ struct backmux_start_options cli_start_options_from_run(const struct cli_run_opt
         .size_cols = run->size_cols,
         .size_rows = run->size_rows,
         .host = run->host,
+        .sandbox = run->sandbox,
+        .sandbox_read_only = run->sandbox_read_only,
+        .sandbox_network = run->sandbox_network,
+        .sandbox_mountc = run->sandbox_mountc,
+        .sandbox_mounts = run->sandbox_mounts,
+        .sandbox_tmpfsc = run->sandbox_tmpfsc,
+        .sandbox_tmpfs = run->sandbox_tmpfs,
     };
 }
 
@@ -80,7 +101,7 @@ static bool parse_docker_run_flag(const char *arg,
 
 /* ---- launch options: one table drives both spellings of every value flag ---- */
 
-enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY };
+enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY, OPT_VOLUME, OPT_TMPFS, OPT_NETWORK };
 
 /* Rows with eq_form accept both --flag value and --flag=value. */
 static const struct run_value_opt {
@@ -98,6 +119,10 @@ static const struct run_value_opt {
     {NULL, "--chat-key", true, OPT_CHAT_KEY},
     {NULL, "--restart", true, OPT_RESTART},
     {NULL, "--restart-delay", true, OPT_RESTART_DELAY},
+    {"-v", "--volume", true, OPT_VOLUME},
+    {NULL, "--tmpfs", true, OPT_TMPFS},
+    {NULL, "--network", true, OPT_NETWORK},
+    {NULL, "--net", true, OPT_NETWORK},
 };
 
 /* Command names take precedence over process names at the top level.
@@ -152,8 +177,58 @@ static int apply_run_value_opt(enum run_opt_id id, const char *value, struct cli
         if (rc == 0) run->restart_delay_seen = true;
         return rc;
     }
+    case OPT_VOLUME:
+        return append_str_opt(value, &run->sandbox_mounts, &run->sandbox_mountc);
+    case OPT_TMPFS:
+        return append_str_opt(value, &run->sandbox_tmpfs, &run->sandbox_tmpfsc);
+    case OPT_NETWORK:
+        run->sandbox_network = value;
+        return 0;
     }
     return 1;
+}
+
+int cli_validate_sandbox_options(const struct cli_run_options *run) {
+    if (!run) return 0;
+    if (!run->sandbox) {
+        if (run->sandbox_mountc > 0) {
+            fprintf(stderr,
+                    "backmux: error: Backmux is not containerized and does not mount or remap volumes; pass host paths directly or use --sandbox to enable isolation\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (run->sandbox_read_only) {
+            fprintf(stderr, "backmux: error: --read-only requires --sandbox; use --sandbox to enable isolation\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (run->sandbox_tmpfsc > 0) {
+            fprintf(stderr, "backmux: error: --tmpfs requires --sandbox; use --sandbox to enable isolation\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (run->sandbox_network) {
+            fprintf(stderr, "backmux: error: --network requires --sandbox; use --sandbox to enable isolation\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        return 0;
+    }
+    char err[256] = {0};
+    for (int i = 0; i < run->sandbox_mountc; i++) {
+        if (backmux_sandbox_parse_mount(run->sandbox_mounts[i], NULL, err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+            return BACKMUX_EXIT_USAGE;
+        }
+    }
+    for (int i = 0; i < run->sandbox_tmpfsc; i++) {
+        if (backmux_sandbox_validate_tmpfs(run->sandbox_tmpfs[i], err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+            return BACKMUX_EXIT_USAGE;
+        }
+    }
+    if (run->sandbox_network &&
+        backmux_sandbox_validate_network(run->sandbox_network, err, sizeof(err)) != 0) {
+        fprintf(stderr, "backmux: error: %s\n", err);
+        return BACKMUX_EXIT_USAGE;
+    }
+    return 0;
 }
 
 int cli_parse_run_options(int argc,
@@ -170,17 +245,12 @@ int cli_parse_run_options(int argc,
         (*index)++;
         return 0;
     }
-    /* Backmux does not provide container port or filesystem mappings. */
+    /* Port publishing is not supported without container port forwarding. */
     if (!strcmp(arg, "-p") || !strcmp(arg, "--publish") ||
         !strcmp(arg, "-P") || !strcmp(arg, "--publish-all") ||
         !strncmp(arg, "--publish=", 10)) {
         fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not publish or forward ports; listening ports are observed automatically and shown in `backmux ps`\n");
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!strcmp(arg, "-v") || !strcmp(arg, "--volume") || !strncmp(arg, "--volume=", 9)) {
-        fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not mount or remap volumes; pass host paths directly (prefer absolute paths)\n");
+                "backmux: error: Backmux is not containerized and does not publish or forward ports; listening ports are observed automatically and shown in `backmux ps` (use --sandbox to enable isolation)\n");
         return BACKMUX_EXIT_USAGE;
     }
     if (!strcmp(arg, "--privileged")) {
@@ -254,6 +324,16 @@ int cli_parse_run_options(int argc,
     }
     if (!strcmp(arg, "--console")) {
         *console_mode = true;
+        (*index)++;
+        return 0;
+    }
+    if (!strcmp(arg, "--sandbox")) {
+        run->sandbox = true;
+        (*index)++;
+        return 0;
+    }
+    if (!strcmp(arg, "--read-only")) {
+        run->sandbox_read_only = true;
         (*index)++;
         return 0;
     }
