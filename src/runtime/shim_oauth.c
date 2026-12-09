@@ -14,7 +14,6 @@
  * non-blocking pipe wakeup back onto shim_relay.c's single-threaded poll() loop. */
 
 #define OAUTH_TCP_CHUNK 65536u
-#define OAUTH_QUEUE_MAX (4u << 20)
 #define OAUTH_SCAN_CAP 4096u
 
 enum oauth_esc_state {
@@ -79,7 +78,7 @@ static bool enqueue_frame(struct shim_oauth_state *st, unsigned char type, uint3
     if (len && data) memcpy(node->data, data, len);
 
     pthread_mutex_lock(&st->mu);
-    if (type != SHIM_TCP_CLOSE && st->queued_bytes + len > OAUTH_QUEUE_MAX) {
+    if (type != SHIM_TCP_CLOSE && st->queued_bytes + len > SHIM_OAUTH_QUEUE_MAX) {
         pthread_mutex_unlock(&st->mu);
         free(node);
         return false;
@@ -298,7 +297,7 @@ void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link) {
     drain_wake(st);
 
     for (;;) {
-        if (link && remote_link_queued(link) >= OAUTH_QUEUE_MAX) return;
+        if (link && remote_link_queued(link) >= SHIM_OAUTH_QUEUE_MAX) return;
         pthread_mutex_lock(&st->mu);
         struct oauth_frame_node *cur = st->head;
         if (cur) {
