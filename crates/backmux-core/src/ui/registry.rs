@@ -40,6 +40,21 @@ pub struct HarnessCommand {
 }
 
 impl HarnessCommand {
+    /// The commands of an ACP `availableCommands` list, for `harness`.
+    pub fn parse_list(harness: &str, list: &serde_json::Value) -> Vec<Self> {
+        let items = list.as_array().into_iter().flatten();
+        items
+            .filter_map(|c| {
+                Some(Self {
+                    harness: harness.to_string(),
+                    name: c.get("name")?.as_str()?.to_string(),
+                    description: c["description"].as_str().unwrap_or_default().to_string(),
+                    usage: c["input"]["hint"].as_str().unwrap_or_default().to_string(),
+                })
+            })
+            .collect()
+    }
+
     /// Returns the qualified slash command name (`/<harness>:<name>`).
     pub fn qualified_slash_name(&self) -> String {
         format!("/{}:{}", self.harness, self.name)

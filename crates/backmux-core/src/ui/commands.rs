@@ -41,7 +41,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Esc",
-        action: "Interrupt the turn; close a menu; previous wizard step",
+        action: "Interrupt the turn; close a menu or panel; previous wizard step",
     },
     KeyHelpRow {
         key: "Esc Esc",
@@ -53,7 +53,15 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Ctrl-O",
-        action: "Open or close the latest reasoning",
+        action: "Open or close the latest tool output or reasoning",
+    },
+    KeyHelpRow {
+        key: "1-9, Up / Down, Enter",
+        action: "Permission request: choose an option",
+    },
+    KeyHelpRow {
+        key: "Esc (permission box)",
+        action: "Permission request: reject once",
     },
     KeyHelpRow {
         key: "Ctrl-T",
@@ -114,6 +122,8 @@ pub enum TranscriptEntry {
     Agent(String),
     /// Dimmed text, such as folded reasoning.
     Dim(String),
+    /// A tool call's line: status mark, verb, title, location.
+    Tool(super::tools::ToolLine),
 }
 
 /// Result of handling one submitted line from the input box.
@@ -302,6 +312,7 @@ mod tests {
                 | TranscriptEntry::UserMessage(s)
                 | TranscriptEntry::Agent(s)
                 | TranscriptEntry::Dim(s) => s.as_str(),
+                TranscriptEntry::Tool(t) => t.title.as_str(),
             })
             .collect::<Vec<_>>()
             .join("\n");

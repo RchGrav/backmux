@@ -41,6 +41,9 @@ pub enum SessionState {
     Idle { controlling: bool },
     Running { controlling: bool },
     WaitingForUser { controlling: bool },
+    /// A watching pane: the agent waits for the controller (`who`) to
+    /// answer a permission request.
+    WaitingForController { who: String },
 }
 
 /// Complete status line state rendered directly beneath the lower input rule.
@@ -78,6 +81,7 @@ impl StatusState {
             SessionState::WaitingForUser { controlling } => {
                 format!("waiting for you · {}", role_label(controlling))
             }
+            SessionState::WaitingForController { ref who } => format!("waiting for {who} · watching"),
         }
     }
 

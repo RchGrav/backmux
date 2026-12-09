@@ -18,8 +18,10 @@ use serde_json::{json, Value};
 use super::commands::TranscriptEntry;
 use super::registry::HarnessCommand;
 use super::session_config::ConfigOptions;
+use super::permission::PermKey;
 use super::session_stream::{content_text, Live, Stream};
 use super::status::{AgentStatus, SessionState};
+use super::turn::Turn;
 use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
 /// What a call asks the caller to do.
@@ -71,7 +73,7 @@ pub struct Session {
     pending: HashMap<u64, Pending>,
     prompts_running: usize,
     queued: VecDeque<String>,
-    waiting_permission: bool,
+    turn: Turn,
     config: ConfigOptions,
     commands: Option<Vec<HarnessCommand>>,
     stream: Stream,
@@ -99,7 +101,7 @@ impl Session {
             pending: HashMap::new(),
             prompts_running: 0,
             queued: VecDeque::new(),
-            waiting_permission: false,
+            turn: Turn::default(),
             config: ConfigOptions::default(),
             commands: None,
             stream: Stream::default(),
@@ -128,8 +130,10 @@ impl Session {
         let controlling = self.controlling;
         if !self.joined {
             SessionState::Connecting
-        } else if self.waiting_permission {
+        } else if self.turn.permission_box().is_some() {
             SessionState::WaitingForUser { controlling }
+        } else if let Some(who) = self.turn.waiting_for().filter(|_| !controlling) {
+            SessionState::WaitingForController { who }
         } else if self.prompts_running > 0 {
             SessionState::Running { controlling }
         } else {
@@ -156,8 +160,18 @@ impl Session {
         self.stream.live()
     }
 
+    /// Tool calls, the plan, and the permission box.
+    pub fn turn(&self) -> &Turn {
+        &self.turn
+    }
+
     pub fn last_thought(&self) -> &str {
         self.stream.last_thought()
+    }
+
+    /// A key for the permission box: sends the answer once one is chosen.
+    pub fn permission_key(&mut self, key: PermKey) -> Vec<Effect> {
+        self.turn.key(key)
     }
 
     fn request(&mut self, method: &str, params: Value, kind: Pending) -> Effect {
@@ -220,13 +234,16 @@ impl Session {
         self.request("session/prompt", params, Pending::Prompt)
     }
 
-    /// Esc: `session/cancel` while this pane's turn runs.
+    /// Esc: `session/cancel` while this pane's turn runs; an open permission
+    /// box is answered cancelled first.
     pub fn cancel(&mut self) -> Vec<Effect> {
         if !self.controlling || self.prompts_running == 0 {
             return Vec::new();
         }
+        let mut out = self.turn.cancel();
         let msg = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}});
-        vec![Effect::Send(msg), notice("Interrupt sent.")]
+        out.extend([Effect::Send(msg), notice("Interrupt sent.")]);
+        out
     }
 
     /// Ctrl-T: `_backmux/take_control`.
@@ -277,19 +294,12 @@ impl Session {
         }
     }
 
-    /// A request from the agent. Permission requests wait for the controller
-    /// (answering them comes with the tool interface); other requests name
-    /// capabilities this client did not offer.
+    /// A request from the agent. A permission request opens the permission
+    /// box; other requests name capabilities this client did not offer.
     fn agent_request(&mut self, method: &str, id: Value, msg: &Value) -> Vec<Effect> {
         if method == "session/request_permission" {
-            self.waiting_permission = true;
-            let title = msg["params"]["toolCall"]["title"].as_str().unwrap_or("a tool call");
-            let mut entries = self.stream.close();
-            entries.push(TranscriptEntry::Notice(format!(
-                "The agent asks for permission: {title}. This interface cannot answer permission requests yet. Esc cancels the turn."
-            )));
-            entries.push(blank());
-            return vec![Effect::Print(entries)];
+            self.turn.request(id, &msg["params"]);
+            return vec![Effect::Print(self.stream.close())];
         }
         let err = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "method not found"}});
         vec![Effect::Send(err)]
@@ -370,8 +380,8 @@ impl Session {
 
     fn turn_ended(&mut self, stop_reason: &str) -> Vec<Effect> {
         self.prompts_running = self.prompts_running.saturating_sub(1);
-        self.waiting_permission = false;
         let mut entries = self.stream.close();
+        entries.extend(self.turn.end());
         if !matches!(stop_reason, "end_turn" | "error") {
             entries.push(TranscriptEntry::Notice(format!("The turn ended: {stop_reason}.")));
         }
@@ -391,21 +401,7 @@ impl Session {
     }
 
     fn set_commands(&mut self, list: &Value) {
-        let harness = self.target.harness.clone();
-        let commands = list
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| {
-                Some(HarnessCommand {
-                    harness: harness.clone(),
-                    name: c.get("name")?.as_str()?.to_string(),
-                    description: c["description"].as_str().unwrap_or_default().to_string(),
-                    usage: c["input"]["hint"].as_str().unwrap_or_default().to_string(),
-                })
-            })
-            .collect();
-        self.commands = Some(commands);
+        self.commands = Some(HarnessCommand::parse_list(&self.target.harness, list));
     }
 
     fn on_update(&mut self, params: &Value) -> Vec<Effect> {
@@ -414,10 +410,13 @@ impl Session {
             "user_message_chunk" if self.prompts_running > 0 => Vec::new(),
             "user_message_chunk" => self.stream.user_chunk(&content_text(update)),
             "agent_message_chunk" => self.stream.agent_chunk(&content_text(update)),
-            "agent_thought_chunk" => self.stream.thought_chunk(&content_text(update)),
-            "tool_call" => self.stream.tool_call(update),
-            "tool_call_update" => self.stream.tool_update(update),
-            "plan" => self.stream.plan(update),
+            "agent_thought_chunk" => {
+                self.turn.thought_seen();
+                self.stream.thought_chunk(&content_text(update))
+            }
+            "tool_call" => [self.stream.close(), self.turn.tool_call(update)].concat(),
+            "tool_call_update" => self.turn.tool_update(update),
+            "plan" => self.turn.plan_update(update),
             "replay_complete" => self.stream.close(),
             "available_commands_update" => {
                 self.set_commands(&update["availableCommands"]);
@@ -452,6 +451,9 @@ impl Session {
                 let now = event["controller"].as_u64();
                 let was = self.controlling;
                 self.controlling = now.is_some() && now == self.client_id;
+                if was && !self.controlling {
+                    self.turn.lost_control();
+                }
                 let text = match now {
                     _ if self.controlling && !was => "This pane controls the session.".to_string(),
                     _ if self.controlling => String::new(),
@@ -469,10 +471,11 @@ impl Session {
                 let code = event["code"].as_i64().map_or_else(|| "unknown".to_string(), |c| c.to_string());
                 entries.push(TranscriptEntry::Notice(format!("The agent exited (exit status {code}).")));
             }
-            "permission_answered" if !replayed => {
-                self.waiting_permission = false;
+            "permission_requested" => self.turn.broker_event(event),
+            "permission_answered" => {
+                self.turn.broker_event(event);
                 let by = event["answeredBy"].as_u64();
-                if by.is_some() && by != self.client_id {
+                if !replayed && by.is_some() && by != self.client_id {
                     let outcome = event["outcome"]["optionId"].as_str().or(event["outcome"]["outcome"].as_str());
                     entries.push(TranscriptEntry::Notice(format!(
                         "Client {} answered a permission request: {}.",

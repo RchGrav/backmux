@@ -455,6 +455,9 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
     obs.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/load", "params": {"sessionId": "sess-perm"}}));
     let (replayed, _) = obs.recv_until_id(1);
     assert!(replayed.iter().all(|m| m.get("id").is_none()));
+    let event_types: Vec<&Value> = replayed.iter().map(|m| &m["params"]["event"]["type"]).collect();
+    let asked = event_types.iter().position(|t| *t == "permission_requested");
+    assert!(asked.is_some() && asked < event_types.iter().position(|t| *t == "permission_answered"), "{event_types:?}");
     assert!(replayed.iter().any(|m| {
         m["method"] == "_backmux/event"
             && m["params"]["event"]["type"] == "permission_answered"

@@ -198,7 +198,7 @@ fn a_v2_observer_joins_with_resume_and_prompts_during_a_turn() {
 }
 
 #[test]
-fn permission_requests_wait_and_other_requests_are_refused() {
+fn permission_requests_open_the_box_and_other_requests_are_refused() {
     let mut s = joined_v1();
     let eff = feed(&mut s, json!({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
         "params": {"sessionId": "s1", "toolCall": {"title": "Run tests"}, "options": []}}));
@@ -206,4 +206,68 @@ fn permission_requests_wait_and_other_requests_are_refused() {
     assert!(s.state() == SessionState::WaitingForUser { controlling: true });
     let eff = feed(&mut s, json!({"jsonrpc": "2.0", "id": 8, "method": "fs/read_text_file", "params": {}}));
     assert_eq!(sends(&eff)[0]["error"]["code"], -32601);
+}
+
+fn tool_update(kind: &str, fields: Value) -> Value {
+    let mut update = fields;
+    update["sessionUpdate"] = json!(kind);
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": update}})
+}
+
+fn ask_permission(id: u64) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {"sessionId": "s1",
+        "toolCall": {"toolCallId": "t2", "title": "Remove the build folder", "kind": "execute",
+                     "rawInput": {"command": "rm -rf build"}},
+        "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+}
+
+#[test]
+fn a_turn_shows_tool_calls_the_plan_and_answers_a_permission_request() {
+    use super::permission::PermKey;
+    use super::tools::ToolStatus;
+    let mut s = joined_v1();
+    s.prompt("tools");
+    let call = tool_update("tool_call", json!({"toolCallId": "t1", "title": "README.md", "kind": "read", "status": "pending"}));
+    assert!(printed(&feed(&mut s, call)).is_empty());
+    assert_eq!(s.turn().tools().running().len(), 1);
+    let done = printed(&feed(&mut s, tool_update("tool_call_update", json!({"toolCallId": "t1", "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": "one\ntwo"}}]}))));
+    assert!(matches!(&done[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::Completed && l.verb == "Read"));
+    assert_eq!(done[1], TranscriptEntry::Dim("  ⎿ 2 lines · one".into()));
+    let plan = json!({"entries": [{"content": "a", "status": "completed"}, {"content": "b", "status": "pending"}]});
+    assert!(printed(&feed(&mut s, tool_update("plan", plan))).is_empty());
+    assert_eq!(s.turn().plan().entries().len(), 2);
+
+    feed(&mut s, ask_permission(40));
+    assert_eq!(s.state(), SessionState::WaitingForUser { controlling: true });
+    assert!(s.permission_key(PermKey::Number(5)).is_empty());
+    let answer = sends(&s.permission_key(PermKey::Number(2)));
+    assert_eq!(answer[0], json!({"jsonrpc": "2.0", "id": 40,
+        "result": {"outcome": {"outcome": "selected", "optionId": "reject"}}}));
+    assert_eq!(s.state(), SessionState::Running { controlling: true });
+
+    feed(&mut s, ask_permission(41));
+    let cancel = sends(&s.cancel());
+    assert_eq!(cancel[0]["result"]["outcome"], json!({"outcome": "cancelled"}));
+    assert_eq!(cancel[1]["method"], "session/cancel");
+    assert!(s.turn().permission_box().is_none());
+
+    let end = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "cancelled"}})));
+    assert!(end.contains(&TranscriptEntry::Plain("  ☐ b".into())));
+    assert!(s.turn().plan().entries().is_empty());
+}
+
+#[test]
+fn a_watching_pane_shows_whom_the_agent_waits_for() {
+    let mut s = joined_v1();
+    feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {"sessionId": "s1",
+        "event": {"type": "controller_changed", "controller": 4, "previous": 3}}}));
+    feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {"sessionId": "s1",
+        "event": {"type": "permission_requested", "controller": 4, "toolCall": {"title": "x"}}}}));
+    assert_eq!(s.state(), SessionState::WaitingForController { who: "client 4".into() });
+    assert!(s.turn().permission_box().is_none());
+    feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {"sessionId": "s1",
+        "event": {"type": "permission_answered", "answeredBy": 4, "outcome": {"outcome": "selected", "optionId": "ok"}}}}));
+    assert_eq!(s.state(), SessionState::Idle { controlling: false });
 }
