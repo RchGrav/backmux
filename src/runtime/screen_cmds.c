@@ -438,7 +438,13 @@ static int peek_action_impl(const struct backmux_invocation *inv,
                 fprintf(stderr, "backmux: error: refusing to print unmasked screen for process with secrets\n");
                 rc = 1;
             } else if (!json && !text_ruler) {
-                if (backmux_secret_mask_write_wrapped(m, STDOUT_FILENO, buf, len, snap.cols) != 0) rc = 3;
+                bool *wrapped = snap.rows > 0 && snap.cols > 0 ? calloc((size_t)snap.rows, sizeof(*wrapped)) : NULL;
+                if (wrapped) {
+                    for (int r = 0; r < snap.rows; r++)
+                        wrapped[r] = (snap.cells[(size_t)r * snap.cols].flags & BACKMUX_CELL_WRAPPED) != 0;
+                }
+                if (backmux_secret_mask_write_wrapped(m, STDOUT_FILENO, buf, len, wrapped, snap.rows) != 0) rc = 3;
+                free(wrapped);
             } else if (backmux_secret_mask_write(m, STDOUT_FILENO, buf, len) != 0) {
                 rc = 3;
             }

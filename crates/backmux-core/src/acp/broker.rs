@@ -279,7 +279,8 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
 
     let exit_code = wait_or_kill_child(&mut child, Duration::from_secs(2));
     let _ = stderr_thread.join();
-    res.map(|()| exit_code)
+    res?;
+    exit_code
 }
 
 fn validate_remote_env(env_pairs: &[(String, String)]) -> Result<(), AcpError> {
@@ -331,18 +332,18 @@ fn exit_status_code(status: std::process::ExitStatus) -> i32 {
     1
 }
 
-fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> i32 {
+fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> Result<i32, AcpError> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(st)) => return exit_status_code(st),
-            Err(_) => return 1,
+            Ok(Some(st)) => return Ok(exit_status_code(st)),
+            Err(e) => return Err(AcpError::Io(format!("failed to wait on ACP target: {e}"))),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     return match child.wait() {
-                        Ok(st) => exit_status_code(st),
-                        Err(_) => 128 + 9,
+                        Ok(st) => Ok(exit_status_code(st)),
+                        Err(_) => Ok(128 + 9),
                     };
                 }
                 thread::sleep(Duration::from_millis(20));

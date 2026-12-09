@@ -1,6 +1,8 @@
 //! Child-process and SSH stdio transport for ACP agents (`AcpChildClient`).
 
 use std::io::BufReader;
+#[cfg(unix)]
+use std::os::unix::io::AsRawFd;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use crate::acp::client::{AcpClient, AcpError};
@@ -56,10 +58,12 @@ impl AcpChildClient {
             .stdout
             .take()
             .ok_or_else(|| AcpError::Io("child stdout unavailable".to_string()))?;
-        Ok(Self {
-            child,
-            client: AcpClient::new(BufReader::new(stdout), stdin),
-        })
+        #[cfg(unix)]
+        let stdout_fd = stdout.as_raw_fd();
+        let mut client = AcpClient::new(BufReader::new(stdout), stdin);
+        #[cfg(unix)]
+        client.set_read_fd(stdout_fd);
+        Ok(Self { child, client })
     }
 }
 

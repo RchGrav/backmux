@@ -152,13 +152,16 @@ static int cmd_set(const char *path, int argc, char **argv) {
         return 1;
     }
     int rc = bm_vault_set(v, argv[1], val, err, sizeof(err));
-    zero_mem(val, strlen(val));
+    size_t vlen = strlen(val);
+    zero_mem(val, vlen);
     free(val);
     bm_vault_close(v);
     if (rc != BM_OK) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to save secret");
         return 1;
     }
+    if (vlen < 8)
+        fprintf(stderr, "backmux: warning: secrets shorter than 8 bytes are stored but not masked in output\n");
     return 0;
 }
 

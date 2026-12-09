@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -34,6 +34,8 @@ pub trait TunnelSink: Send + Sync {
 struct ConnHandle {
     stream: TcpStream,
     tx: SyncSender<Vec<u8>>,
+    rx_bytes: Arc<AtomicUsize>,
+    tx_bytes: Arc<AtomicUsize>,
 }
 
 struct TunnelState {
@@ -62,7 +64,7 @@ impl TunnelState {
         }
     }
 
-    fn remove_and_shutdown(&self, conn_id: u32) -> bool {
+    fn remove_and_shutdown(&self, conn_id: u32) -> Option<(usize, usize)> {
         let removed = {
             let mut map = self.conns.lock().unwrap_or_else(|e| e.into_inner());
             map.remove(&conn_id)
@@ -70,9 +72,12 @@ impl TunnelState {
         if let Some(handle) = removed {
             let _ = handle.stream.shutdown(Shutdown::Both);
             drop(handle.tx);
-            true
+            Some((
+                handle.rx_bytes.load(Ordering::Acquire),
+                handle.tx_bytes.load(Ordering::Acquire),
+            ))
         } else {
-            false
+            None
         }
     }
 
@@ -204,7 +209,11 @@ impl TunnelListener {
         };
         if let Some(handle) = removed {
             drop(handle.tx);
-            self.state.completed.store(true, Ordering::Release);
+            if handle.rx_bytes.load(Ordering::Acquire) > 0
+                && handle.tx_bytes.load(Ordering::Acquire) > 0
+            {
+                self.state.completed.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -235,21 +244,23 @@ impl Drop for TunnelListener {
 #[cfg(target_os = "linux")]
 fn verify_loopback_peer_uid(peer: SocketAddr) -> bool {
     let my_uid = unsafe { libc::geteuid() } as u32;
-    let (path, want_port) = match peer {
-        SocketAddr::V4(v4) => ("/proc/net/tcp", v4.port()),
-        SocketAddr::V6(v6) => ("/proc/net/tcp6", v6.port()),
+    let (path, want_addr) = match peer {
+        SocketAddr::V4(v4) => ("/proc/net/tcp", format!("0100007F:{:04X}", v4.port())),
+        SocketAddr::V6(v6) => (
+            "/proc/net/tcp6",
+            format!("00000000000000000000000001000000:{:04X}", v6.port()),
+        ),
     };
     let Ok(contents) = std::fs::read_to_string(path) else {
         return false;
     };
-    let want_hex = format!(":{want_port:04X}");
     for line in contents.lines().skip(1) {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if fields.len() < 8 {
             continue;
         }
-        // Field 1 is local_address (client's ephemeral loopback port), field 7 is uid.
-        if fields[1].ends_with(&want_hex) {
+        // Field 1 is local_address (client's loopback IP:port), field 7 is uid.
+        if fields[1].eq_ignore_ascii_case(&want_addr) {
             if let Ok(uid) = fields[7].parse::<u32>() {
                 if uid == my_uid {
                     return true;
@@ -329,6 +340,8 @@ fn spawn_connection(
     let writer_stream = stream.try_clone().ok()?;
     let shutdown_stream = stream.try_clone().ok()?;
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(WRITE_QUEUE_CAP);
+    let rx_bytes = Arc::new(AtomicUsize::new(0));
+    let tx_bytes = Arc::new(AtomicUsize::new(0));
     {
         let mut map = state.conns.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= MAX_CONNS {
@@ -339,14 +352,18 @@ fn spawn_connection(
             ConnHandle {
                 stream: shutdown_stream,
                 tx,
+                rx_bytes: Arc::clone(&rx_bytes),
+                tx_bytes: Arc::clone(&tx_bytes),
             },
         );
     }
 
     let w_state = Arc::clone(&state);
+    let w_rx = Arc::clone(&rx_bytes);
+    let w_tx = Arc::clone(&tx_bytes);
     let write_handle = match thread::Builder::new()
         .name(format!("bm-oauth-wr-{conn_id}"))
-        .spawn(move || write_loop(conn_id, writer_stream, rx, w_state))
+        .spawn(move || write_loop(conn_id, writer_stream, rx, w_rx, w_tx, w_state))
     {
         Ok(h) => h,
         Err(_) => {
@@ -358,7 +375,7 @@ fn spawn_connection(
     let r_state = Arc::clone(&state);
     match thread::Builder::new()
         .name(format!("bm-oauth-rd-{conn_id}"))
-        .spawn(move || read_loop(conn_id, stream, r_state))
+        .spawn(move || read_loop(conn_id, stream, rx_bytes, tx_bytes, r_state))
     {
         Ok(read_handle) => Some([read_handle, write_handle]),
         Err(_) => {
@@ -373,26 +390,41 @@ fn write_loop(
     conn_id: u32,
     mut stream: TcpStream,
     rx: mpsc::Receiver<Vec<u8>>,
+    rx_bytes: Arc<AtomicUsize>,
+    tx_bytes: Arc<AtomicUsize>,
     state: Arc<TunnelState>,
 ) {
     while let Ok(chunk) = rx.recv() {
         if stream.write_all(&chunk).is_err() || stream.flush().is_err() {
-            if state.remove_and_shutdown(conn_id) {
+            if state.remove_and_shutdown(conn_id).is_some() {
                 state.sink.on_close(conn_id);
             }
             return;
         }
+        tx_bytes.fetch_add(chunk.len(), Ordering::Release);
     }
     let _ = stream.shutdown(Shutdown::Both);
+    if rx_bytes.load(Ordering::Acquire) > 0 && tx_bytes.load(Ordering::Acquire) > 0 {
+        state.completed.store(true, Ordering::Release);
+    }
 }
 
-fn read_loop(conn_id: u32, mut stream: TcpStream, state: Arc<TunnelState>) {
+fn read_loop(
+    conn_id: u32,
+    mut stream: TcpStream,
+    rx_bytes: Arc<AtomicUsize>,
+    tx_bytes: Arc<AtomicUsize>,
+    state: Arc<TunnelState>,
+) {
     state.sink.on_open(conn_id, state.port);
     let mut buf = vec![0u8; MAX_CHUNK_SIZE];
     while !state.is_stopped() {
         match stream.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => state.sink.on_data(conn_id, &buf[..n]),
+            Ok(n) => {
+                rx_bytes.fetch_add(n, Ordering::Release);
+                state.sink.on_data(conn_id, &buf[..n]);
+            }
             Err(e)
                 if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut =>
             {
@@ -401,8 +433,10 @@ fn read_loop(conn_id: u32, mut stream: TcpStream, state: Arc<TunnelState>) {
             Err(_) => break,
         }
     }
-    if state.remove_and_shutdown(conn_id) {
+    if state.remove_and_shutdown(conn_id).is_some() {
         state.sink.on_close(conn_id);
     }
-    state.completed.store(true, Ordering::Release);
+    if rx_bytes.load(Ordering::Acquire) > 0 && tx_bytes.load(Ordering::Acquire) > 0 {
+        state.completed.store(true, Ordering::Release);
+    }
 }

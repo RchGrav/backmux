@@ -175,8 +175,8 @@ pub fn handle_describe(
 }
 
 const ALLOWED_BACKMUX_SUBCOMMANDS: &[&str] = &[
-    "list", "ps", "info", "inspect", "peek", "logs", "wait", "send", "msg", "inbox", "help",
-    "ports", "stats", "end", "stop", "resize",
+    "list", "ps", "info", "inspect", "peek", "logs", "wait", "msg", "inbox", "help", "ports",
+    "stats", "resize",
 ];
 
 fn validate_backmux_call_args(args: &[String]) -> Result<(), McpError> {
@@ -413,6 +413,9 @@ mod tests {
             vec!["call", "--secret", "K=demo", "env"],
             vec!["run", "sh", "-c", "id"],
             vec!["detach", "sh"],
+            vec!["send", "pane1", "rm -rf /"],
+            vec!["end", "pane1"],
+            vec!["stop", "pane1"],
             vec!["peek", "--secret=K=demo", "foo"],
         ];
         for case in blocked {

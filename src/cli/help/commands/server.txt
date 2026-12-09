@@ -12,7 +12,8 @@ A plain server launch without -w, --rm, or an active restart policy leaves
 no Backmux helper and does not record an exit code. --rm and active restart
 policies also retain exit tracking.
 
-Options include --name, -e <key>=<value>, --env-file, --rm, and --restart.
-Equivalent launch: backmux run -d. See backmux help launch and help service.
+Options include --name, -e <key>=<value>, --env-file, --secret ENV=NAME,
+--rm, and --restart. Equivalent launch: backmux run -d. See backmux help
+launch and help service.
 [agent]
 Tasks: backmux help job, serve

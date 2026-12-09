@@ -65,32 +65,34 @@ int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const voi
     return rc;
 }
 
-/* Masks `peek` text output, joining soft-wrapped full-width rows (length >= cols)
- * before matching so a secret that wraps across a narrow pane width is still
- * replaced with [secret:NAME]. If no secret spans a wrap boundary, the original
- * row breaks are preserved verbatim. */
-int backmux_secret_mask_write_wrapped(struct backmux_secret_masker *m, int fd, const void *buf, size_t len, int cols) {
+/* Masks `peek` text output, joining ONLY rows explicitly marked as soft-wrapped
+ * (`wrapped_rows[r + 1] == true`, from `BACKMUX_CELL_WRAPPED`) so a secret that
+ * wraps across a narrow pane width is replaced with [secret:NAME] without
+ * joining unrelated full-width rows. */
+int backmux_secret_mask_write_wrapped(struct backmux_secret_masker *m, int fd, const void *buf, size_t len,
+                                      const bool *wrapped_rows, int nrows) {
     if (len == 0) return 0;
-    if (!m || !m->masker || cols <= 0) return backmux_secret_mask_write(m, fd, buf, len);
+    if (!m || !m->masker || !wrapped_rows || nrows <= 1) return backmux_secret_mask_write(m, fd, buf, len);
 
     const char *src = buf;
     char *joined = malloc(len + 1);
     if (!joined) return backmux_secret_mask_write(m, fd, buf, len);
-    size_t jlen = 0, row_len = 0;
+    size_t jlen = 0;
+    int row = 0;
     bool had_wrap = false;
     for (size_t i = 0; i < len; i++) {
         char c = src[i];
         if (c == '\n') {
-            if (row_len >= (size_t)cols && i + 1 < len) {
+            int next_row = row + 1;
+            if (next_row < nrows && wrapped_rows[next_row] && i + 1 < len) {
                 had_wrap = true;
-                row_len = 0;
+                row = next_row;
                 continue;
             }
             joined[jlen++] = c;
-            row_len = 0;
+            row = next_row;
         } else {
             joined[jlen++] = c;
-            if (((unsigned char)c & 0xc0u) != 0x80u) row_len++;
         }
     }
     if (!had_wrap) {

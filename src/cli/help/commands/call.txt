@@ -16,8 +16,8 @@ Messages arrive as program input behind a header naming the sender and how
 to reply, followed by Enter by default. To type text into the program as it
 is, use backmux send. See backmux help msg for text handling and delivery.
 
-Options include --name, -e <key>=<value>, --env-file, --size <cols> <rows>,
---rm, and --detach-keys. Options precede <program>; later arguments go to
-the program. --host <name> starts the program on a remote machine; see
-backmux help remote.
+Options include --name, -e <key>=<value>, --env-file, --secret ENV=NAME,
+--size <cols> <rows>, --rm, and --detach-keys. Options precede <program>;
+later arguments go to the program. --host <name> starts the program on a
+remote machine; see backmux help remote.
 Equivalent launch: backmux run -it. See backmux help launch and help panes.
