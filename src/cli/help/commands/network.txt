@@ -1,0 +1,34 @@
+usage: backmux network ls
+       backmux network create <name> --allow <host>... [--from <network>]
+       backmux network inspect <name>
+       backmux network rm <name>
+
+Manage sandbox networks
+
+Sandbox networks define which hosts a sandboxed process may reach.
+Built-in networks are none (no network access), host (unrestricted host
+network), and default (compiled-in harness and development hosts, extended
+by ~/.config/backmux/policies/allow.d/*.txt).
+
+  ls
+    List built-in networks and user-defined networks in sorted order.
+
+  create <name> --allow <host>... [--from <network>]
+    Create ~/.config/backmux/networks/<name>.txt (mode 0600) with each
+    --allow host rule. With --from, copy the host rules of <network> first.
+    Names use 1-64 lowercase letters, digits, hyphens, or underscores, and
+    cannot reuse built-in names (none, host, default).
+
+  inspect <name>
+    Print the host rules of <name> by section, with each section's origin.
+
+  rm <name>
+    Remove ~/.config/backmux/networks/<name>.txt. Built-in networks cannot
+    be removed.
+
+Host rules accept exact hostnames, IP literals, or wildcards of the form
+*.domain.tld (matching subdomains only, not domain.tld itself).
+
+Example: backmux network create ci --from default --allow api.example.com
+[agent]
+An agent's tasks don't need this command; backmux help lists them.
