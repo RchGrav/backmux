@@ -3,6 +3,10 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::CrosstermBackend;
@@ -13,10 +17,11 @@ use super::exec::split_command_args;
 use super::screen::entries_to_lines;
 use super::setup::{
     default_chat_name, detect_harnesses, is_agent_command, save_setting, setting_in, settings_path,
-    UiSettings, AGENT_FEATURES_KEY, CHAT_NAME_KEY, WIZARD_KEY,
+    unset_setting, UiSettings, AGENT_FEATURES_KEY, CHAT_NAME_KEY, DEFAULT_AGENT_KEY, WIZARD_KEY,
 };
-use super::wizard::{Outcome, StartWith, Wizard, WizardKey};
+use super::wizard::{Outcome, StartWith, Wizard, WizardAgent, WizardKey};
 use super::{insert_lines, run_in_terminal, UiContext};
+use crate::acp::registry::{detect_registry_agents, load_registry_env_cancellable, Platform};
 
 const START_KEY: &str = "start";
 
@@ -28,6 +33,7 @@ pub struct SetupState {
     /// The wizard was opened from the first-run offer: leaving it records
     /// `wizard skipped`, so the offer does not return.
     from_offer: bool,
+    pending_registry: Option<(Receiver<Vec<WizardAgent>>, Arc<AtomicBool>)>,
 }
 
 impl SetupState {
@@ -39,7 +45,7 @@ impl SetupState {
         }
     }
 
-    /// Opens the wizard with the harnesses found now and the chat-name default.
+    /// Opens the wizard immediately and loads the ACP registry on a background thread.
     pub fn open_wizard(&mut self, from_offer: bool) {
         let home = home();
         let settings = UiSettings::load(&home);
@@ -53,8 +59,57 @@ impl SetupState {
                 detect_harnesses(&path, &home),
                 default_chat_name(settings.chat_name.as_deref(), user.as_deref()),
             )
-            .with_saved(!settings.agents_off, start),
+            .with_saved(!settings.agents_off, start)
+            .with_default_agent(settings.default_agent),
         );
+        self.cancel_registry_load();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let reg = load_registry_env_cancellable(&home, &flag);
+            if flag.load(Ordering::Relaxed) {
+                return;
+            }
+            let reg_agents: Vec<WizardAgent> =
+                detect_registry_agents(&reg, &path, &home, &Platform::current())
+                    .into_iter()
+                    .filter(|e| e.is_installed() || e.is_available())
+                    .map(|e| WizardAgent {
+                        installed: e.is_installed(),
+                        id: e.agent.id,
+                    })
+                    .collect();
+            let _ = tx.send(reg_agents);
+        });
+        self.pending_registry = Some((rx, cancel));
+    }
+
+    /// Polls the background wizard registry load; returns true when updated.
+    pub fn pump(&mut self) -> bool {
+        let Some((rx, cancel)) = self.pending_registry.take() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(agents) => {
+                if let Some(w) = self.wizard.as_mut() {
+                    w.set_registry_agents(agents);
+                    return true;
+                }
+                false
+            }
+            Err(TryRecvError::Empty) => {
+                self.pending_registry = Some((rx, cancel));
+                false
+            }
+            Err(TryRecvError::Disconnected) => false,
+        }
+    }
+
+    fn cancel_registry_load(&mut self) {
+        if let Some((_, cancel)) = self.pending_registry.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -123,6 +178,7 @@ pub(super) fn handle_setup_key(
 }
 
 fn leave(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
+    ctx.setup.cancel_registry_load();
     ctx.setup.wizard = None;
     let mut msg = "Setup closed; your answers were not saved. /wizard runs it again.".to_string();
     if std::mem::take(&mut ctx.setup.from_offer) {
@@ -144,12 +200,17 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
         return Ok(());
     };
     let a = wizard.answers().clone();
-    let saved_name = UiSettings::load(&home()).chat_name;
+    let prev = UiSettings::load(&home());
     let mut writes = Vec::new();
-    if saved_name.as_deref() != Some(a.chat_name.as_str()) {
+    if prev.chat_name.as_deref() != Some(a.chat_name.as_str()) {
         writes.push((CHAT_NAME_KEY, a.chat_name.as_str()));
     }
     writes.push((AGENT_FEATURES_KEY, if a.agents { "on" } else { "off" }));
+    if a.agents {
+        if let Some(id) = a.default_agent.as_deref() {
+            writes.push((DEFAULT_AGENT_KEY, id));
+        }
+    }
     writes.push((START_KEY, a.start.value()));
     writes.push((WIZARD_KEY, "done"));
     for (key, value) in writes {
@@ -158,6 +219,13 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
             return Ok(());
         }
     }
+    if (!a.agents || a.default_agent.is_none()) && prev.default_agent.is_some() {
+        if let Err(e) = unset_setting(DEFAULT_AGENT_KEY) {
+            wizard.set_error(format!("Not saved: {e}"));
+            return Ok(());
+        }
+    }
+    ctx.setup.cancel_registry_load();
     ctx.setup.wizard = None;
     ctx.setup.from_offer = false;
     set_agent_features(ctx, a.agents);

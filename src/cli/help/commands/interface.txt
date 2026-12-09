@@ -46,7 +46,8 @@ Diff panel keys (while the diff panel is open):
 
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
-  /agent [harness | id]   Start an agent, or attach to a running one
+  /agent [list|default|id]
+                          Browse, install, set default, or attach an agent
   /diff                   Show the files the agent changed in this session
   /<harness>:<command>    Run the attached agent's own command
   /<command> [args]       Run any Backmux CLI command (type / for the menu)
@@ -84,15 +85,18 @@ is taken, stays on the summary with the error. After a save, backmux connect
 runs on the terminal when you gave an address. backmux help config describes
 the agent-features, start, and wizard settings.
 
-Agents: /agent <harness> starts an ACP broker for that harness (claude,
-codex, opencode, agy, or gemini) with backmux acp --serve and attaches this
-pane to it as the controller. /agent <harness> -- <command> runs <command> as
-the agent and shows <harness> as its name. /agent <id> attaches to a running
-broker; this pane watches when another client controls it. /agent alone
-attaches to the one broker that runs, lists the IDs when several run, or
-starts the first installed harness when none runs.
-The broker is a server record: it keeps running after the interface exits,
-and backmux end <id> stops it.
+Agents: /agent opens the ACP registry selector when no single broker runs,
+listing agents as Installed, Available to install, or Unsupported (use
+/agent list to open it at any time). Choosing an available agent installs
+it into ~/.cache/backmux/agents/<id>/<version>/ (prompting once when no
+SHA-256 digest is listed, and refusing any mismatched digest) and starts
+its ACP broker. /agent default [<id>|none] shows, sets, or clears the
+default-agent setting. With agent-features on and default-agent set,
+backmux interface attaches to a running broker of that agent in the
+current directory or starts one (Esc cancels startup and leaves it idle).
+/agent <harness> -- <command> runs <command> as the agent, and /agent <id>
+attaches to a running broker. The broker is a server record: it keeps
+running after the interface exits, and backmux end <id> stops it.
 
 When this pane attaches, the broker replays the session's agent messages,
 reasoning, and tool calls. Enter sends the input as a prompt. The agent's

@@ -1,0 +1,173 @@
+//! Background threads for non-blocking ACP registry load, archive install,
+//! and default-agent startup in `backmux interface`, with real cancellation.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::thread;
+
+use super::agent_cmd::resolve_default_start;
+use super::agent_picker::InstallPrompt;
+use super::session::SessionTarget;
+use crate::acp::install::{install_agent_cancellable, InstallOutcome};
+use crate::acp::registry::{
+    detect_registry_agents, load_registry_env_cancellable, AgentEntry, Platform,
+};
+
+pub type PendingStartResult = Result<(SessionTarget, bool, bool), String>;
+
+pub struct LoadedRegistry {
+    pub entries: Vec<AgentEntry>,
+    pub allow_local_archive: bool,
+    pub default_agent: Option<String>,
+}
+
+pub enum PendingTask {
+    Start {
+        rx: Receiver<PendingStartResult>,
+        cancel: Arc<AtomicBool>,
+    },
+    RegistryCommand {
+        args: Vec<String>,
+        rx: Receiver<LoadedRegistry>,
+        cancel: Arc<AtomicBool>,
+    },
+    Install {
+        agent_id: String,
+        rx: Receiver<Result<InstallOutcome, String>>,
+        cancel: Arc<AtomicBool>,
+    },
+}
+
+pub enum TaskFinished {
+    Pending(PendingTask),
+    Start(PendingStartResult),
+    RegistryCommand { args: Vec<String>, loaded: LoadedRegistry },
+    Install { agent_id: String, result: Result<InstallOutcome, String> },
+    Disconnected(&'static str),
+}
+
+impl PendingTask {
+    pub fn spawn_start(
+        store: PathBuf,
+        home: PathBuf,
+        cwd: PathBuf,
+        agent_id: String,
+        client_name: String,
+    ) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(resolve_default_start(
+                &store,
+                &home,
+                &cwd,
+                &agent_id,
+                client_name,
+                &flag,
+            ));
+        });
+        Self::Start { rx, cancel }
+    }
+
+    pub fn spawn_registry(home: PathBuf, args: Vec<String>, default_agent: Option<String>) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let path_var = std::env::var("PATH").unwrap_or_default();
+            let reg = load_registry_env_cancellable(&home, &flag);
+            if flag.load(Ordering::Relaxed) {
+                return;
+            }
+            let allow_local_archive = reg.source_is_local_file;
+            let entries = detect_registry_agents(&reg, &path_var, &home, &Platform::current());
+            let _ = tx.send(LoadedRegistry {
+                entries,
+                allow_local_archive,
+                default_agent,
+            });
+        });
+        Self::RegistryCommand { args, rx, cancel }
+    }
+
+    pub fn spawn_install(home: PathBuf, prompt: InstallPrompt) -> Self {
+        let agent_id = prompt.agent.id.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let res = install_agent_cancellable(
+                &prompt.agent,
+                &prompt.method,
+                &home,
+                true,
+                prompt.allow_local_archive,
+                &flag,
+            );
+            let _ = tx.send(res);
+        });
+        Self::Install {
+            agent_id,
+            rx,
+            cancel,
+        }
+    }
+
+    /// Signals the background thread to cancel (killing any active download
+    /// child and cleaning up staging dirs) and returns the UI notice.
+    pub fn cancel_and_notice(self) -> &'static str {
+        match self {
+            Self::Start { cancel, .. } => {
+                cancel.store(true, Ordering::Relaxed);
+                "Agent startup cancelled."
+            }
+            Self::RegistryCommand { cancel, .. } => {
+                cancel.store(true, Ordering::Relaxed);
+                "Agent registry load cancelled."
+            }
+            Self::Install { cancel, .. } => {
+                cancel.store(true, Ordering::Relaxed);
+                "Installation cancelled."
+            }
+        }
+    }
+
+    pub fn poll(self) -> TaskFinished {
+        match self {
+            Self::Start { rx, cancel } => match rx.try_recv() {
+                Ok(res) => TaskFinished::Start(res),
+                Err(TryRecvError::Empty) => TaskFinished::Pending(Self::Start { rx, cancel }),
+                Err(TryRecvError::Disconnected) => {
+                    TaskFinished::Disconnected("Agent startup ended.")
+                }
+            },
+            Self::RegistryCommand { args, rx, cancel } => match rx.try_recv() {
+                Ok(loaded) => TaskFinished::RegistryCommand { args, loaded },
+                Err(TryRecvError::Empty) => {
+                    TaskFinished::Pending(Self::RegistryCommand { args, rx, cancel })
+                }
+                Err(TryRecvError::Disconnected) => {
+                    TaskFinished::Disconnected("ACP registry load failed.")
+                }
+            },
+            Self::Install {
+                agent_id,
+                rx,
+                cancel,
+            } => match rx.try_recv() {
+                Ok(result) => TaskFinished::Install { agent_id, result },
+                Err(TryRecvError::Empty) => TaskFinished::Pending(Self::Install {
+                    agent_id,
+                    rx,
+                    cancel,
+                }),
+                Err(TryRecvError::Disconnected) => {
+                    TaskFinished::Disconnected("Installation ended.")
+                }
+            },
+        }
+    }
+}
