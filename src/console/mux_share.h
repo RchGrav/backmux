@@ -40,3 +40,5 @@ bool mux_share_zone_taken(const struct mux *m, int z);
  * (another version holds the bus), is not. With FIFO consoles there is no
  * bus: then it is first when no other terminal runs. */
 bool mux_share_first(const struct mux *m);
+/* Broadcasts a bus line (e.g. approval_done) to all terminals on the bus. */
+void mux_share_broadcast(struct mux *m, const char *line);

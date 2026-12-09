@@ -34,6 +34,9 @@ This pane
   ,           Playback Controls
   PgUp        Open scrollback
 
+Sign-in
+  a           Authorize sign-in request
+
 Chat and help
   c           Open, focus, hide chat
   ?           Show Help Screen
