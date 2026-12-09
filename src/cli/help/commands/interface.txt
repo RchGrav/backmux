@@ -31,9 +31,18 @@ Keys:
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
   /<command> [args]       Run any Backmux CLI command (type / for the menu)
-  /wizard                 Open the first-run setup wizard
   /exit, /quit            Restore the terminal and exit
-  !<command>              Run a shell command in the working directory
+  !<command>              Run a command with $SHELL in the working directory
+
+A command that needs the terminal, such as /attach, /shell, /call, /manager,
+/connect, or /tail, runs on the terminal itself. The interface clears its input
+area, waits for the command to end, and draws the input area again below the
+command's output. Ctrl-C goes to the command. Detaching with Ctrl-Space ] ends
+/attach. Other commands print their output in the transcript. A nonzero exit
+status appears as a notice.
+
+!<command> runs with $SHELL -c, or /bin/sh -c when SHELL is unset. Its
+standard input is /dev/null, and its output appears in the transcript.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
 text prints a notice instead of sending input to an agent.
