@@ -227,6 +227,27 @@ int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
                       char *err,
                       size_t err_cap);
 
+typedef enum {
+    BM_DEPLOY_ALREADY_INSTALLED = 0,
+    BM_DEPLOY_INSTALLED         = 1
+} bm_deploy_status_t;
+
+typedef struct {
+    int status;         /* bm_deploy_status_t */
+    char os[32];
+    char arch[32];
+    char acp_path[512];
+} bm_acp_deploy_result_t;
+
+/* Probes and installs an ACP harness on a remote host using its configured
+ * transport command (`transport[0..transport_argc]`). */
+int bm_acp_remote_install(const char *const *transport,
+                          size_t transport_argc,
+                          const char *harness,
+                          bm_acp_deploy_result_t *out_result,
+                          char *err,
+                          size_t err_cap);
+
 /* --- MCP stdio server and registry --- */
 
 typedef struct {

@@ -338,8 +338,15 @@ def port_is_listening(p):
     finally:
         s.close()
 
+auth_proc = None
 try:
-    run_bm("-dt", "--host", "here", "--name", "oauth-scan", "--", "sh", "-c", remote_cmd)
+    auth_proc = subprocess.Popen(
+        [bm, "remote", "agent-auth", "here", "claude", "--", "sh", "-c", remote_cmd],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
 
     # 1. Wait until invalid URLs have been printed and confirm port is NOT bound.
     for _ in range(100):
@@ -369,8 +376,13 @@ try:
 finally:
     with open(done_file, "w") as f:
         f.write("done\n")
-    subprocess.run([bm, "rm", "-f", "oauth-scan"], env=env, capture_output=True)
+    if auth_proc is not None:
+        try:
+            auth_proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            auth_proc.kill()
+            auth_proc.wait(timeout=5.0)
 
-print("test_shim_tunnel: PASS (shim_oauth output URL scan rejects invalid URLs and preserves active relay)")
+print("test_shim_tunnel: PASS (remote agent-auth OAuth URL scan rejects invalid URLs and preserves active relay)")
 PY2
 fi

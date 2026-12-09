@@ -16,6 +16,14 @@
 #define OAUTH_QUEUE_MAX (4u << 20)
 #define OAUTH_SCAN_CAP 4096u
 
+enum oauth_esc_state {
+    OAUTH_ESC_NONE = 0,
+    OAUTH_ESC_START,
+    OAUTH_ESC_CSI,
+    OAUTH_ESC_OSC,
+    OAUTH_ESC_OSC_ESC,
+};
+
 struct oauth_frame_node {
     struct oauth_frame_node *next;
     unsigned char type;
@@ -33,6 +41,7 @@ struct shim_oauth_state {
     size_t queued_bytes;
     char scan[OAUTH_SCAN_CAP];
     size_t scan_len;
+    enum oauth_esc_state scan_esc;
     char active_url[OAUTH_SCAN_CAP];
 };
 
@@ -135,6 +144,10 @@ int shim_oauth_wake_fd(const struct shim_oauth *o) {
     return (o && o->st) ? o->st->wake[0] : -1;
 }
 
+uint16_t shim_oauth_active_port(const struct shim_oauth *o) {
+    return (o && o->st && o->st->relay) ? bm_oauth_relay_port(o->st->relay) : 0;
+}
+
 void shim_oauth_on_disconnect(struct shim_oauth *o) {
     if (!o || !o->st) return;
     /* Keep st->relay listening across transient SSH blips; only drop queued
@@ -150,6 +163,8 @@ void shim_oauth_stop(struct shim_oauth *o, struct remote_link *flush_closes) {
         st->relay = NULL;
     }
     st->active_url[0] = '\0';
+    st->scan_len = 0;
+    st->scan_esc = OAUTH_ESC_NONE;
     clear_queue(st, flush_closes);
 }
 
@@ -164,18 +179,19 @@ void shim_oauth_destroy(struct shim_oauth *o) {
     o->st = NULL;
 }
 
-static bool is_url_delim(unsigned char c) {
-    return c <= 0x20 || c == 0x7f || c == '"' || c == '\'' || c == '<' || c == '>' || c == ')' || c == ']' ||
-           c == 0x1b;
-}
-
 static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, const char *url, size_t len) {
     struct shim_oauth_state *st = o->st;
-    while (len > 0 && (url[len - 1] == '.' || url[len - 1] == ',' || url[len - 1] == ';')) len--;
     if (len < 16 || len >= OAUTH_SCAN_CAP) return;
     char cand[OAUTH_SCAN_CAP];
     memcpy(cand, url, len);
     cand[len] = '\0';
+
+    /* Strip trailing sentence punctuation only if the untrimmed URL fails. */
+    while (len > 8 && (cand[len - 1] == '.' || cand[len - 1] == ',' || cand[len - 1] == ';')) {
+        uint16_t port = 0;
+        if (bm_oauth_validate_url(cand, &port, NULL, 0) == BM_OK) break;
+        cand[--len] = '\0';
+    }
 
     /* Validate candidate BEFORE touching any active relay. */
     uint16_t port = 0;
@@ -197,47 +213,56 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
     if (st->relay) memcpy(st->active_url, cand, len + 1);
 }
 
-static void scan_buffer(struct shim_oauth *o, struct remote_link *link) {
+static void scan_check_token(struct shim_oauth *o, struct remote_link *link) {
     struct shim_oauth_state *st = o->st;
-    size_t i = 0;
-    while (i + 8 <= st->scan_len) {
-        if (memcmp(st->scan + i, "https://", 8) != 0) {
-            i++;
-            continue;
-        }
-        size_t end = i + 8;
-        while (end < st->scan_len && !is_url_delim((unsigned char)st->scan[end])) end++;
-        if (end < st->scan_len) {
-            maybe_start_url(o, link, st->scan + i, end - i);
-            i = end + 1;
-        } else {
-            /* URL may continue in the next output chunk: keep from `i`. */
-            memmove(st->scan, st->scan + i, st->scan_len - i);
-            st->scan_len -= i;
-            return;
-        }
-    }
-    /* Keep up to 7 trailing bytes in case "https://" is split across chunks. */
-    size_t keep = st->scan_len > 7 ? 7 : st->scan_len;
-    if (keep && keep < st->scan_len) memmove(st->scan, st->scan + (st->scan_len - keep), keep);
-    st->scan_len = keep;
+    if (!st || st->scan_len < 8) return;
+    st->scan[st->scan_len] = '\0';
+    char *start = strstr(st->scan, "https://");
+    if (!start) return;
+    maybe_start_url(o, link, start, strlen(start));
 }
 
 void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len) {
     if (!o || !o->st || !data || len == 0) return;
     struct shim_oauth_state *st = o->st;
-    size_t off = 0;
-    while (off < len) {
-        size_t room = OAUTH_SCAN_CAP - st->scan_len;
-        if (room == 0) {
-            st->scan_len = 0;
-            room = OAUTH_SCAN_CAP;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = data[i];
+        if (st->scan_esc == OAUTH_ESC_START) {
+            if (c == '[') st->scan_esc = OAUTH_ESC_CSI;
+            else if (c == ']') st->scan_esc = OAUTH_ESC_OSC;
+            else st->scan_esc = OAUTH_ESC_NONE;
+            continue;
         }
-        size_t take = len - off < room ? len - off : room;
-        memcpy(st->scan + st->scan_len, data + off, take);
-        st->scan_len += take;
-        off += take;
-        scan_buffer(o, link);
+        if (st->scan_esc == OAUTH_ESC_CSI) {
+            if (c >= 0x40 && c <= 0x7e) st->scan_esc = OAUTH_ESC_NONE;
+            continue;
+        }
+        if (st->scan_esc == OAUTH_ESC_OSC) {
+            if (c == 0x07) st->scan_esc = OAUTH_ESC_NONE;
+            else if (c == 0x1b) st->scan_esc = OAUTH_ESC_OSC_ESC;
+            continue;
+        }
+        if (st->scan_esc == OAUTH_ESC_OSC_ESC) {
+            st->scan_esc = (c == '\\') ? OAUTH_ESC_NONE : OAUTH_ESC_OSC;
+            continue;
+        }
+        /* Skip ANSI escape sequences without resetting the accumulated URL so
+         * colored or underlined URLs remain intact. */
+        if (c == 0x1b) {
+            st->scan_esc = OAUTH_ESC_START;
+            continue;
+        }
+        if (c <= 0x20 || c == 0x7f || c == '"' || c == '\'' || c == '<' || c == '>' || c == '(' || c == ')' ||
+            c == ']') {
+            scan_check_token(o, link);
+            st->scan_len = 0;
+            continue;
+        }
+        if (st->scan_len + 1 < OAUTH_SCAN_CAP) {
+            st->scan[st->scan_len++] = (char)c;
+        } else {
+            st->scan_len = 0;
+        }
     }
 }
 

@@ -235,3 +235,7 @@ int64_t linked_grace_ms(void);
  * the place it left. An exit status. */
 int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen,
                 bool resume, int in, int out);
+
+/* Remote ACP harness deployment and OAuth login (remote_agent.c). */
+int remote_agent_install(const char *home, const char *host, const char *harness);
+int remote_agent_auth(const char *home, const char *host, const char *harness, int extra_argc, char **extra_argv);

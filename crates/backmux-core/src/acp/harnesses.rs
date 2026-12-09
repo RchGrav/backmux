@@ -1,8 +1,8 @@
 //! Declarative registry of known ACP agent harnesses.
 //!
 //! Each entry defines the command, ACP launch flags, isolation environment
-//! overrides, vault secret mappings (`ENV_VAR -> SECRET_NAME`), and user-space
-//! remote installation command.
+//! overrides, and vault secret mappings (`ENV_VAR -> SECRET_NAME`). Remote
+//! installation is defined in `crate::acp::deploy`.
 
 use crate::vault::Vault;
 
@@ -15,8 +15,6 @@ pub struct HarnessSpec {
     pub env_overrides: &'static [(&'static str, &'static str)],
     /// Default mappings from child environment variable to vault secret name.
     pub secret_mappings: &'static [(&'static str, &'static str)],
-    /// User-space install command for remote hosts (no root required).
-    pub remote_install_cmd: &'static str,
 }
 
 const HARNESSES: &[HarnessSpec] = &[
@@ -29,7 +27,6 @@ const HARNESSES: &[HarnessSpec] = &[
             ("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"),
             ("ANTHROPIC_API_KEY", "anthropic-api-key"),
         ],
-        remote_install_cmd: "npm install --prefix ~/.local -g @agentclientprotocol/claude-agent-acp",
     },
     HarnessSpec {
         name: "codex",
@@ -42,7 +39,6 @@ const HARNESSES: &[HarnessSpec] = &[
             ("DISABLE_MCP_CONFIG_FILTERING", "1"),
         ],
         secret_mappings: &[("OPENAI_API_KEY", "openai-api-key")],
-        remote_install_cmd: "npm install --prefix ~/.local -g @agentclientprotocol/codex-acp",
     },
     HarnessSpec {
         name: "opencode",
@@ -53,7 +49,6 @@ const HARNESSES: &[HarnessSpec] = &[
             ("ANTHROPIC_API_KEY", "anthropic-api-key"),
             ("OPENAI_API_KEY", "openai-api-key"),
         ],
-        remote_install_cmd: "curl -fsSL https://opencode.ai/install | bash",
     },
     HarnessSpec {
         name: "agy",
@@ -61,7 +56,6 @@ const HARNESSES: &[HarnessSpec] = &[
         acp_args: &["acp"],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
-        remote_install_cmd: "npm install --prefix ~/.local -g @google/antigravity",
     },
     HarnessSpec {
         name: "gemini",
@@ -69,7 +63,6 @@ const HARNESSES: &[HarnessSpec] = &[
         acp_args: &["--experimental-acp"],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
-        remote_install_cmd: "npm install --prefix ~/.local -g @google/gemini-cli",
     },
 ];
 
@@ -120,7 +113,6 @@ mod tests {
         for name in ["claude", "codex", "opencode", "agy", "gemini"] {
             let spec = find_harness(name).expect("harness should be registered");
             assert_eq!(spec.name, name);
-            assert!(!spec.remote_install_cmd.is_empty());
         }
 
         let codex = find_harness("codex").unwrap();

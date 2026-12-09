@@ -338,11 +338,6 @@ static void frame(struct relay *r, const struct remote_frame *f) {
     }
 }
 
-static void on_applied_output(void *ctx, const unsigned char *p, size_t n) {
-    struct relay *r = ctx;
-    shim_oauth_scan_output(&r->oauth, r->up ? &r->link : NULL, p, n);
-}
-
 static void input(struct relay *r) {
     char buf[16384];
     ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
@@ -490,7 +485,6 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     for (size_t i = 0; i < sizeof(sigs) / sizeof(*sigs); i++) sigaction(sigs[i], &sa, NULL);
     r.t.pid = -1, r.t.in = r.t.out = r.t.err = -1;
     shim_oauth_init(&r.oauth);
-    r.a.on_output = on_applied_output, r.a.on_output_ctx = &r;
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0 || read(fd, &r.session, sizeof(r.session)) != (ssize_t)sizeof(r.session))
         r.session = (uint64_t)getpid() << 32 ^ (uint64_t)mono_ms() ^ (uint64_t)time(NULL) << 20;

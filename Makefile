@@ -226,6 +226,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
+	@$(MAKE) shim-oauth-test
 	@$(MAKE) screen-test
 	@$(MAKE) marks-test
 	@$(MAKE) lines-test
@@ -243,6 +244,10 @@ screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/c
 lines-test: tests/lines_test.c src/screen/lines.c include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o lines-test tests/lines_test.c src/screen/lines.c
 	@./lines-test
+
+shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c $(CORE_LIB)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c $(CORE_LIB) $(TH_SYSLIBS)
+	@./shim-oauth-test
 
 marks-test: tests/marks_test.c $(SCREEN_TEST_SRCS) $(wildcard include/backmux/*.h) $(VTERM_OBJS)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o marks-test tests/marks_test.c $(SCREEN_TEST_SRCS) $(VTERM_OBJS) -lpthread
@@ -284,7 +289,7 @@ lint:
 -include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test viewer-test viewer-demo
+	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test viewer-test viewer-demo shim-oauth-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test viewer-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test viewer-test shim-oauth-test print-version

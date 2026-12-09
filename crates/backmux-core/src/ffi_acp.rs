@@ -3,6 +3,7 @@
 use std::os::raw::{c_char, c_int};
 
 use crate::acp::broker::{run_stdio_broker, AcpBrokerConfig};
+use crate::acp::deploy::{remote_install, DeployState};
 use crate::acp::harnesses::find_harness;
 use crate::ffi_util::{
     clear_error, cstr_to_str, ffi_catch_status, ffi_catch_val, opt_cstr, status_of, write_error,
@@ -138,6 +139,89 @@ pub unsafe extern "C" fn bm_acp_run_broker(
             Ok(()) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
+                BM_ERR_IO
+            }
+        }
+    })
+}
+
+pub const BM_DEPLOY_ALREADY_INSTALLED: c_int = 0;
+pub const BM_DEPLOY_INSTALLED: c_int = 1;
+
+#[repr(C)]
+pub struct bm_acp_deploy_result_t {
+    pub status: c_int,
+    pub os: [c_char; 32],
+    pub arch: [c_char; 32],
+    pub acp_path: [c_char; 512],
+}
+
+fn copy_c_buf<const N: usize>(dst: &mut [c_char; N], src: &str) {
+    dst.fill(0);
+    let bytes = src.as_bytes();
+    let copy_len = bytes.len().min(N.saturating_sub(1));
+    for (i, &b) in bytes.iter().take(copy_len).enumerate() {
+        dst[i] = if b == 0 { b'?' as c_char } else { b as c_char };
+    }
+}
+
+/// Probes and installs an ACP harness on a remote host via its configured
+/// transport command (`transport[0..transport_argc]`).
+///
+/// # Safety
+/// `transport` must point to `transport_argc` valid NUL-terminated C strings,
+/// `harness` must be a valid NUL-terminated C string, `out_result` must be
+/// writable, and if `err` is non-null it must have capacity `err_cap`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_acp_remote_install(
+    transport: *const *const c_char,
+    transport_argc: usize,
+    harness: *const c_char,
+    out_result: *mut bm_acp_deploy_result_t,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if transport.is_null() || transport_argc == 0 || out_result.is_null() {
+            write_error(
+                err,
+                err_cap,
+                "invalid argument: transport or out_result is null",
+            );
+            return BM_ERR_INVALID_ARG;
+        }
+        let harness_str = match cstr_to_str(harness, "harness") {
+            Ok(s) => s,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                return status_of(&e);
+            }
+        };
+        let mut cmd = Vec::with_capacity(transport_argc);
+        for i in 0..transport_argc {
+            match cstr_to_str(*transport.add(i), "transport[i]") {
+                Ok(s) => cmd.push(s.to_string()),
+                Err(e) => {
+                    write_error(err, err_cap, &e.to_string());
+                    return status_of(&e);
+                }
+            }
+        }
+        match remote_install(&cmd, harness_str) {
+            Ok(res) => {
+                let out = &mut *out_result;
+                out.status = match res.state {
+                    DeployState::AlreadyInstalled => BM_DEPLOY_ALREADY_INSTALLED,
+                    DeployState::Installed => BM_DEPLOY_INSTALLED,
+                };
+                copy_c_buf(&mut out.os, &res.os);
+                copy_c_buf(&mut out.arch, &res.arch);
+                copy_c_buf(&mut out.acp_path, &res.acp_path);
+                BM_OK
+            }
+            Err(e) => {
+                write_error(err, err_cap, &e);
                 BM_ERR_IO
             }
         }
