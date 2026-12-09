@@ -268,6 +268,18 @@ int bm_mcp_registry_remove(const char *registry_path,
                            char *err,
                            size_t err_cap);
 
+/* --- Interactive interface --- */
+
+typedef struct {
+    const char *version; /* Backmux build version string (optional) */
+    const char *cwd;     /* Working directory displayed on startup (optional) */
+} bm_interface_cfg_t;
+
+/* Runs the Backmux primary-screen interactive interface until exit. */
+int bm_interface_run(const bm_interface_cfg_t *cfg,
+                     char *err,
+                     size_t err_cap);
+
 #ifdef __cplusplus
 }
 #endif
