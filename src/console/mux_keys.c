@@ -263,7 +263,9 @@ void mux_pane_detach(struct mux *m, struct pane *p) {
 /* Dispatch a key following the prefix. Return 1 to detach the last pane.
  * Unrecognized command keys are consumed; repeating the prefix forwards it. */
 int mux_command(struct mux *m, unsigned char key) {
-    struct pane *f = m->active;
+    /* the active pane, while it is on screen: with an empty zone or window
+     * shown, it is elsewhere, and the keys act on nothing out of sight */
+    struct pane *f = m->active && m->active->visible ? m->active : NULL;
     m->help = false;
     m->mode = MODE_NONE;
     m->prompt = PROMPT_NONE;
@@ -309,7 +311,7 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     }
     case 'k': /* end the active pane's process: an idle shell at once, else asked first (mux_end.c) */
-        if (!f || !f->visible) mux_notice(m, "no pane on screen to end");
+        if (!f) mux_notice(m, "no pane on screen to end");
         else mux_end_ask(m, f);
         return 0;
     case 'S': /* save under a name: the Record Manager asks for the name */
@@ -328,7 +330,7 @@ int mux_command(struct mux *m, unsigned char key) {
         else mux_notice(m, "no pane here to move");
         return 0;
     case ',': /* open playback for the active pane, going back from the end */
-        mux_play_enter(m);
+        if (f) mux_play_enter(m);
         return 0;
     case 'z': /* the active pane fills the screen, and back */
         mux_zoom_toggle(m);
@@ -355,11 +357,11 @@ int mux_command(struct mux *m, unsigned char key) {
         mux_panel_toggle(m, PANEL_ZONES);
         return 0;
     case 'n':
-        mux_prompt_open(m, PROMPT_RENAME);
+        if (f) mux_prompt_open(m, PROMPT_RENAME);
         return 0;
     case ';': /* the first save asks for a name; saved already, it updates at once */
         if (f && pane_saved(m, f)) save_pane(m, f, true);
-        else mux_prompt_open(m, PROMPT_SAVE);
+        else if (f) mux_prompt_open(m, PROMPT_SAVE);
         return 0;
     case '\\':
         if (f) mux_set_locked(f, !mux_pane_locked(f));

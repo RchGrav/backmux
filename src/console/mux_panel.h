@@ -69,6 +69,7 @@ struct mux_panels {
 
 /* mux_panels.c */
 bool mux_panel_is_open(const struct mux *m, int which);
+bool mux_panels_shown(const struct mux *m); /* any panel open */
 void mux_panel_open(struct mux *m, int which); /* opens it, or brings it up with the keyboard */
 void mux_panel_close(struct mux *m, int which);
 void mux_panel_switch(struct mux *m, int from, int to); /* the keys from one panel to the other */

@@ -91,6 +91,12 @@ void mux_panel_switch(struct mux *m, int from, int to) {
     m->pn.temp[to] = was ? temp : true;
 }
 
+bool mux_panels_shown(const struct mux *m) {
+    for (int i = PANEL_WINDOWS; i < PANELS; i++)
+        if (m->pn.f[i].open) return true;
+    return false;
+}
+
 bool mux_panel_lit(const struct mux *m, int which) {
     return m->pn.f[which].open && !m->pn.temp[which];
 }
@@ -102,7 +108,7 @@ void mux_panel_close(struct mux *m, int which) {
     m->pn.temp[which] = false;
     if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
     if (m->pn.held == which) m->pn.held = PANEL_NONE;
-    if (which == PANEL_WINDOWS) m->pn.drag.on = false;
+    if (which == PANEL_WINDOWS) m->pn.drag.on = m->pn.handle = false;
     else if (which == PANEL_ZONES) mux_magnifier_cancel(m);
     if (m->pn.top == which) m->pn.top = PANEL_NONE;
     for (int i = PANEL_WINDOWS; i < PANELS && m->pn.top == PANEL_NONE; i++)
@@ -118,7 +124,7 @@ void mux_panel_toggle(struct mux *m, int which) {
 }
 
 void mux_panels_stop(struct mux *m) {
-    m->pn.drag.on = false;
+    m->pn.drag.on = m->pn.handle = false;
     m->pn.held = PANEL_NONE;
     for (int i = PANEL_WINDOWS; i < PANELS; i++) m->pn.f[i].grab = FW_NONE;
     mux_magnifier_cancel(m);
@@ -206,7 +212,7 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool motion = (b & 32) != 0, press = (b & 96) == 0 && !release;
     if (motion && (b & 3) == 3 && m->pn.held != PANEL_NONE) { /* no button held: its release went elsewhere */
         m->pn.f[m->pn.held].grab = FW_NONE;
-        m->pn.drag.on = m->pn.mag.held = false;
+        m->pn.drag.on = m->pn.mag.held = m->pn.handle = false;
         m->pn.held = PANEL_NONE;
     }
     int which = m->pn.held != PANEL_NONE ? m->pn.held : m->pn.mag.on ? PANEL_ZONES : PANEL_NONE;
