@@ -18,14 +18,20 @@ between two full-width horizontal rules and a status line beneath the lower
 rule.
 
 Keys:
-  Enter                   Send the input
+  Enter                   Send the input (or run/complete menu item)
   Ctrl-J / Shift-Enter    New line in the input
-  Up / Down               Previous or next input
+  Up / Down               Previous/next input or menu item
+  / (at start)            Open command menu, filtered as you type
+  @                       Complete a file name from the working folder
+  Tab                     Accept a completion
+  Esc                     Close an open menu or completion popup
   Esc Esc                 Clear non-empty input
   Ctrl-D (empty input)    Exit the interface
 
 Commands:
-  /help                   Show keys and available commands
+  /help [topic]           Show interface keys or a Backmux help topic
+  /<command> [args]       Run any Backmux CLI command (type / for the menu)
+  /wizard                 Open the first-run setup wizard
   /exit, /quit            Restore the terminal and exit
   !<command>              Run a shell command in the working directory
 

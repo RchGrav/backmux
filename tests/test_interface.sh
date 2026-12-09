@@ -9,8 +9,14 @@ if [ ! -x "$BM" ]; then
   echo "test_interface: $BM not found; run 'make backmux-test' first" >&2
   exit 1
 fi
+BM="$(CDPATH= cd -- "$(dirname -- "$BM")" && pwd)/$(basename -- "$BM")"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-interface-test.XXXXXX")"
+WORK="$TMP/work"
+mkdir -p "$WORK/.git" "$WORK/sub"
+printf 'hello-from-alpha\n' >"$WORK/alpha-notes.txt"
+printf 'beta-content\n' >"$WORK/sub/beta-spec.md"
+printf 'ref: refs/heads/main\n' >"$WORK/.git/HEAD"
 export HOME="$TMP"
 export XDG_STATE_HOME="$TMP/.local/state"
 export XDG_CONFIG_HOME="$TMP/.config"
@@ -37,7 +43,7 @@ fi
 grep -q 'requires a terminal' "$TMP/notty.err" || fail "missing terminal error: $(cat "$TMP/notty.err")"
 
 # 3. Drive `backmux interface` inside a detached Backmux PTY.
-"$BM" detach --name ui-test -- "$BM" interface >/dev/null || fail "detach ui-test failed"
+(cd "$WORK" && "$BM" detach --name ui-test -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
 "$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "welcome/status never appeared"
 
 screen="$("$BM" peek ui-test)"
@@ -65,6 +71,42 @@ screen="$("$BM" peek ui-test)"
 grep -q 'bang-ok' <<<"$screen" || fail "!echo stdout missing in peek: $screen"
 grep -q 'bang-err' <<<"$screen" || fail "!exit stderr missing in peek: $screen"
 grep -q 'exit status 7' <<<"$screen" || fail "exit status 7 missing in peek: $screen"
+
+# 4c. /list runs the Backmux CLI command and shows the running ui-test process.
+"$BM" send ui-test '/list' --enter || fail "send /list failed"
+"$BM" wait ui-test --match 'ui-test' --timeout 5000 >/dev/null || fail "/list output missing ui-test"
+screen="$("$BM" peek ui-test)"
+grep -q 'ui-test' <<<"$screen" || fail "/list missing ui-test in peek: $screen"
+
+# 4d. `/` opens the filtered command menu; Tab completes `/list` and closes the menu.
+"$BM" send ui-test --text '/li' || fail "send /li failed"
+"$BM" wait ui-test --match 'Backmux commands' --timeout 5000 >/dev/null || fail "/ menu did not open"
+screen="$("$BM" peek ui-test)"
+grep -q 'List processes' <<<"$screen" || fail "/ menu missing List processes: $screen"
+"$BM" send ui-test -k Tab || fail "send Tab in / menu failed"
+"$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
+screen="$("$BM" peek ui-test)"
+grep -q '> /list' <<<"$screen" || fail "Tab did not complete /list: $screen"
+if grep -q 'Backmux commands' <<<"$screen"; then
+  fail "/ menu stayed open after Tab: $screen"
+fi
+"$BM" send ui-test -k Enter || fail "send Enter after Tab completion failed"
+"$BM" wait ui-test --idle 300 --timeout 2000 >/dev/null || true
+
+# 4e. `@` opens file completion (skipping .git); Tab inserts the relative path.
+"$BM" send ui-test --text '!cat @alpha' || fail "send !cat @alpha failed"
+"$BM" wait ui-test --match 'alpha-notes.txt' --timeout 5000 >/dev/null || fail "@ completion popup did not open"
+screen="$("$BM" peek ui-test)"
+grep -q 'Files (' <<<"$screen" || fail "@ completion header missing: $screen"
+if grep -q '\.git' <<<"$screen"; then
+  fail "@ completion leaked .git entry: $screen"
+fi
+"$BM" send ui-test -k Tab || fail "send Tab in @ completion failed"
+"$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
+screen="$("$BM" peek ui-test)"
+grep -q '> !cat alpha-notes.txt' <<<"$screen" || fail "Tab did not insert relative path: $screen"
+"$BM" send ui-test -k Enter || fail "send Enter after @ completion failed"
+"$BM" wait ui-test --match 'hello-from-alpha' --timeout 5000 >/dev/null || fail "!cat alpha-notes.txt output missing"
 
 # 5. Plain text with no agent attached prints a notice instead of sending anywhere.
 "$BM" send ui-test 'hello from test' --enter || fail "send plain text failed"
