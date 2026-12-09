@@ -386,6 +386,19 @@ pub(crate) fn resolve_target(
         return Ok((config.command.clone(), env_pairs));
     }
     if let Some(name) = &config.harness {
+        if config.host.is_none() {
+            if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+                let path_var = std::env::var("PATH").unwrap_or_default();
+                if let Some((argv, mut env)) =
+                    crate::acp::registry::resolve_installed_agent(name, &path_var, &home)
+                {
+                    if let Some(spec) = find_harness(name) {
+                        env.extend(spec.resolve_env(vault));
+                    }
+                    return Ok((argv, env));
+                }
+            }
+        }
         let spec = find_harness(name)
             .ok_or_else(|| AcpError::Protocol(format!("unknown ACP harness: {name}")))?;
         return Ok((spec.argv(), spec.resolve_env(vault)));

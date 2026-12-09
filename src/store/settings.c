@@ -200,3 +200,14 @@ int backmux_autoload_set(const char *home, const char *name, int zone) {
     snprintf(key, sizeof(key), "autoload-%d", zone);
     return backmux_settings_put(home, key, name);
 }
+
+bool backmux_valid_agent_id(const char *s) {
+    if (!s || !*s) return false;
+    size_t len = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++, len++) {
+        if (len >= 64) return false;
+        bool alnum = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9');
+        if (len == 0 ? !alnum : !(alnum || *p == '-')) return false;
+    }
+    return len > 0;
+}
