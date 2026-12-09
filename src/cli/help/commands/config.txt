@@ -2,7 +2,8 @@ usage: backmux config get <setting>
        backmux config set <setting> <value>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
-          slide on|off, autokey on|off
+          slide on|off, autokey on|off, agent-features on|off,
+          wizard done|skipped
 
 Change your defaults
 
@@ -39,6 +40,17 @@ Read or change user defaults in ~/.config/backmux/config.
     Automatic SSH public key setup: whether backmux connect adds this
     machine's public key to the machine it signs in to (on unless set
     off; -k adds it even then). backmux help connect.
+
+  agent-features on|off
+    Whether backmux interface shows its agent commands (on unless set
+    off). Off: the interface menu leaves out /mcp and /acp, the status
+    line says no agents, and plain text in the input gets a notice. The
+    rest of Backmux is unchanged in this build.
+
+  wizard done|skipped
+    Whether the first-run wizard was saved or declined. While it is
+    unset, backmux interface offers the wizard when it starts. Unset it
+    to see the offer again; /wizard runs the wizard at any time.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

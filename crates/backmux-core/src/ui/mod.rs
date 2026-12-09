@@ -8,7 +8,11 @@ pub mod input;
 pub mod menu;
 pub mod registry;
 pub mod screen;
+pub mod setup;
 pub mod status;
+pub mod wizard;
+pub mod wizard_flow;
+pub mod wizard_view;
 
 use std::fmt;
 use std::io::{self, Write};
@@ -30,7 +34,9 @@ use self::screen::{
     desired_viewport_height, entries_to_lines, render_inline_chrome, render_lines_into_buffer,
     welcome_lines, wrapped_row_count, InlinePopup, WelcomeInfo,
 };
+use self::setup::UiSettings;
 use self::status::StatusState;
+use self::wizard_flow::{agents_off_reply, handle_setup_key, SetupState};
 
 /// Configuration passed from the CLI to `run`.
 #[derive(Debug, Clone)]
@@ -82,9 +88,10 @@ impl Drop for RawModeGuard {
 struct UiContext<'a> {
     cwd: &'a Path,
     input: &'a mut InputState,
-    status: &'a StatusState,
+    status: &'a mut StatusState,
     menu: &'a mut CommandMenu,
     complete: &'a mut FileComplete,
+    setup: &'a mut SetupState,
 }
 
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
@@ -97,9 +104,15 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let _raw_guard = RawModeGuard::enter()?;
 
     let mut input = InputState::new();
-    let status = StatusState::default();
+    let mut status = StatusState::default();
     let mut menu = CommandMenu::new();
     let mut complete = FileComplete::new();
+    let settings = std::env::var_os("HOME")
+        .map(|h| UiSettings::load(Path::new(&h)))
+        .unwrap_or_default();
+    let mut setup = SetupState::new(&settings);
+    status.agents_off = settings.agents_off;
+    menu.set_hide_agent_commands(settings.agents_off);
     let (_, term_h) = terminal::size()?;
     let mut viewport_height = desired_viewport_height(&input, &InlinePopup::None, term_h);
 
@@ -114,7 +127,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
 
     loop {
         let (_, cur_h) = terminal::size()?;
-        let popup = active_popup(&menu, &complete);
+        let popup = active_popup(&menu, &complete, &setup);
         let want_height = desired_viewport_height(&input, &popup, cur_h);
         if want_height != viewport_height {
             terminal.clear()?;
@@ -129,9 +142,10 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 let mut ctx = UiContext {
                     cwd: &cwd_path,
                     input: &mut input,
-                    status: &status,
+                    status: &mut status,
                     menu: &mut menu,
                     complete: &mut complete,
+                    setup: &mut setup,
                 };
                 if handle_key_event(key, &mut ctx, &mut terminal)? {
                     break;
@@ -149,8 +163,16 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     Ok(())
 }
 
-fn active_popup<'a>(menu: &'a CommandMenu, complete: &'a FileComplete) -> InlinePopup<'a> {
-    if complete.is_open() {
+fn active_popup<'a>(
+    menu: &'a CommandMenu,
+    complete: &'a FileComplete,
+    setup: &'a SetupState,
+) -> InlinePopup<'a> {
+    if let Some(wizard) = &setup.wizard {
+        InlinePopup::Wizard(wizard)
+    } else if setup.offer {
+        InlinePopup::Offer
+    } else if complete.is_open() {
         InlinePopup::FileComplete(complete)
     } else if menu.is_open() {
         InlinePopup::CommandMenu(menu)
@@ -200,6 +222,10 @@ fn submit_input(
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
+        if let Some(entries) = ctx.status.agents_off.then(|| agents_off_reply(&submitted)).flatten() {
+            insert_lines(terminal, entries_to_lines(&entries))?;
+            return Ok(false);
+        }
         match handle_submission(&submitted, ctx.cwd, ctx.status.agent.as_ref()) {
             CommandAction::Exit => return Ok(true),
             CommandAction::Append(entries) => {
@@ -207,15 +233,31 @@ fn submit_input(
                 insert_lines(terminal, lines)?;
             }
             CommandAction::RunInTerminal { input, cmd, args } => {
+                run_in_terminal(ctx, terminal, input, &cmd, &args)?;
+            }
+            CommandAction::Wizard(input) => {
                 insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
-                let height = terminal.get_frame().area().height;
-                let entries = handoff::run_on_terminal(terminal, &cmd, &args, ctx.cwd)?;
-                *terminal = create_inline_terminal(height)?;
-                insert_lines(terminal, entries_to_lines(&entries))?;
+                ctx.setup.open_wizard(false);
             }
         }
     }
     Ok(false)
+}
+
+/// Echoes `input`, runs `backmux <cmd> <args>` on the real terminal, and
+/// draws a new inline viewport below its output.
+fn run_in_terminal(
+    ctx: &mut UiContext<'_>,
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    input: String,
+    cmd: &str,
+    args: &[String],
+) -> io::Result<()> {
+    insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
+    let height = terminal.get_frame().area().height;
+    let entries = handoff::run_on_terminal(terminal, cmd, args, ctx.cwd)?;
+    *terminal = create_inline_terminal(height)?;
+    insert_lines(terminal, entries_to_lines(&entries))
 }
 
 /// Processes a single key event. Returns `Ok(true)` when the interface should exit.
@@ -230,6 +272,11 @@ fn handle_key_event(
 
     // Ctrl-Space belongs to Backmux's pane prefix; never intercept it here.
     if (ctrl && key.code == KeyCode::Char(' ')) || key.code == KeyCode::Null {
+        return Ok(false);
+    }
+
+    // The first-run offer and the wizard take the keys while they are open.
+    if handle_setup_key(key, ctx, terminal)?.is_some() {
         return Ok(false);
     }
 
