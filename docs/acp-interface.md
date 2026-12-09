@@ -560,7 +560,13 @@ The rest of this section is **(filled in)** unless marked.
    `-p`/`--publish`, `-v`/`--volume`, `--cap-add`/`--cap-drop`, and
    `--privileged` (`src/cli/run_options.c`,
    `docs/docker-familiarity-contract.md`).
-2. `--sandbox` on any launch (`run`, `detach`, `call`, `server`,
+2. Ordinary Backmux commands stay open. **(decided, the owner,
+   2026-12-09)** `backmux`, `shell`, `run`, `detach`, `call`, `server`,
+   `create`, panes, and the Record Manager never sandbox a program or limit
+   its network unless the person asks, so a person who uses Backmux as a
+   multiplexer is never sandboxed or firewalled. No setting turns the
+   sandbox on for every launch.
+2a. `--sandbox` on any launch (`run`, `detach`, `call`, `server`,
    `create`) starts the program in a sandbox. A broker starts its agent in
    one by default. A saved record keeps its sandbox options, as it keeps
    its other launch settings, and so does a workflow role.
