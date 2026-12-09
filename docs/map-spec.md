@@ -107,17 +107,17 @@ can show parts of up to four windows, and each keeps its own shape.
 
 ## 5. The view
 
-1. The view shows N by N quads, N from 2 to 6: 2 by 2, one window's worth,
-   unless the zoom level (section 7, rule 3) chooses more; 6 by 6 is the
-   whole zone. Its top-left quad is (vx, vy).
+1. The view shows W by H quads, each from 1 to 6: 2 by 2, one window's
+   worth, unless the zoom bar (section 7, rule 3) chooses another size;
+   6 by 6 is the whole zone. Its top-left quad is (vx, vy).
    It moves one quad at a time, which is half a window. A terminal too
    small for the size chosen shows the largest view whose quads are each
    at least 20 columns by 6 rows, and the size chosen comes back when the
    terminal grows. Each workspace has its own size; a layout saves it, and
    loading the layout chooses it again. Why: a large terminal has room for
    more panes at once, and each workspace shows its own zone.
-2. The view stays inside one zone: vx and vy are each at most 6 − N quads
-   past the zone's first column or row.
+2. The view stays inside one zone: vx is at most 6 − W quads past the
+   zone's first column, and vy at most 6 − H past its first row.
 3. **Weights.** Each of a zone's 6 columns and 6 rows of quads has a
    weight. The columns in view share the screen's width by their weights,
    and the rows its height, each column at least 4 cells wide and each row
@@ -220,21 +220,18 @@ can show parts of up to four windows, and each keeps its own shape.
    wider than tall (the person's design, 2026-12-08; the zone rollover,
    2026-12-09).
 2. The new pane becomes active, and the view goes to its window.
-3. **Zoom.** The zoom level is one setting: 1 by 1, the active pane
-   filling the screen, its name bar showing ZOOM; 2 by 2, the usual view;
-   and 3 by 3 to 6 by 6, the view's size (section 5). Ctrl-Space z (or the
-   bar's Zoom button) goes from 2 by 2 to the level set last other than 2
-   by 2, and back. That level is 1 by 1 until a slider sets another, so by
-   default Ctrl-Space z zooms the active pane. Ctrl-Space Z opens or closes
-   the zoom panel, a small floating window in the lower right that holds
-   the level's slider: Left and Right step it, Esc closes it, and a drag on
-   its title bar moves it. The windows panel's slider is the same setting
-   (section 10). The Zoom button is always on the bar, green at every
-   level but 2 by 2. Why always: a button that came and went moved the
-   buttons beside it, and with it gone a zoom could not be undone from the
-   bar (the person's report, 2026-12-08). At 1 by 1, zoom stays on while
-   other panes are selected, and it ends when one pane is left
-   (`src/console/mux_zoom_panel.c`).
+3. **Zoom and the view's size.** Ctrl-Space z toggles zoom: the active
+   pane fills the screen, its name bar showing ZOOM, and the view comes
+   back. Zoom stays on while other panes are selected, and it ends when
+   one pane is left. Ctrl-Space Z opens or closes the zoom bar, a small
+   floating window in the lower right: Left and Right change the view's
+   width, Up and Down its height (section 5), Esc closes it, and a drag on
+   its title bar moves it. A change of size ends zoom. The bar's size box,
+   at its far left, shows the view's size (` 2x2 `); it is green while
+   zoomed, and a click on it opens or closes the zoom bar. Why always on
+   the bar: an item that came and went moved the items beside it, and the
+   box shows where a zoom can be undone (the person's report, 2026-12-08;
+   docs/view-redesign.md, section 4) (`src/console/mux_zoom_panel.c`).
 4. **The pane limit.** The map holds at most 96 panes, for all the
    workspaces that share it ([linked-workspaces.md](linked-workspaces.md)).
    A new pane past that (a terminal, or an attach that adds one) is
@@ -391,12 +388,6 @@ junctions with gaps.
   active pane; the panel shows every pane of the zone, so the pointer can
   pick the pane and the action together.
 - 1–9 shows that window, as Ctrl-Space 1–9 does. 0 opens the zone panel.
-- The title bar carries the zoom level's slider (section 7, rule 3), the
-  zoom panel's too, with the size shown beside it ("3×3"): a click or drag
-  on it chooses 1 (zoom) to 6, and + and - step it while the panel has the
-  keyboard. The steps the
-  terminal has no room for are dotted; choosing one shows the largest view
-  that fits and says "room for N×N at most".
 
 **The zone panel** opens with a click on the right map, with
 Ctrl-Space 0, or from a drag (above). It draws the 9 zones, 3 by 3,

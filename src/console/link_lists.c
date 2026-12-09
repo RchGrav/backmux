@@ -169,7 +169,7 @@ int link_lists_layout(const struct backmux_store *store, const char *home, const
     *text = NULL;
     struct layout_text t = {machine, name, open_memstream(text, &len), false};
     if (!t.out) return -1;
-    fputs("# Backmux layout 5\n", t.out);
+    fputs("# Backmux layout 6\n", t.out);
     each_list(store, home, layout_of, &t);
     if (fclose(t.out) != 0 || !t.found) {
         free(*text);

@@ -1,83 +1,49 @@
-/* console/mux_zoom_panel.c - the zoom level, its slider, and the zoom
- * panel (the prefix then Z).
+/* console/mux_zoom_panel.c - zoom, and the zoom bar that sets the view's
+ * size (docs/view-redesign.md, section 4).
  *
- * The zoom level is one setting: 1 is the active pane alone on the screen
- * (zoom), and 2 to 6 is the view's size in quads, 2 by 2 being the usual
- * view. The slider sets it, on the zoom panel and on the windows panel's
- * title bar alike. The prefix then z goes from the usual view to the level
- * last set other than 2 by 2, and back: 1 by 1 until the slider is moved,
- * so z zooms the active pane as before. Zoom on the bar is lit at every
- * level but 2 by 2.
- *
- * The zoom panel is a small floating window in the lower right: Left and
- * Right step the level, and Esc or the prefix then Z close it. */
+ * The prefix then z toggles zoom: the active pane fills the screen, and
+ * the view comes back. The prefix then Z opens the zoom bar, a small
+ * floating window in the lower right: Left and Right change the view's
+ * width, Up and Down its height, each 1 to 6 quads; Esc or the prefix then
+ * Z close it. A change of size ends zoom: the view it sets is shown. The
+ * bar's size box shows the size and opens the zoom bar. */
 #include "mux.h"
 #include "mux_share.h"
 
-#define TRACK (3 * (MUX_ZONE - 1) + 1) /* a step every 3 cells, levels 1 to 6 */
-_Static_assert(ZOOM_SLIDER_W == 4 + TRACK, "mux_panel.h gives the slider's width");
+static const char HINT[] = "\xe2\x86\x90\xe2\x86\x92 width  \xe2\x86\x91\xe2\x86\x93 height";
+_Static_assert(ZOOM_PANEL_W >= 1 + 5 + 2 + 21 + 1, "mux_panel.h gives the zoom bar room for its size and its hint");
 
-int mux_zoom_level(const struct mux *m) {
-    return m->zoom ? 1 : mux_view_wanted(m);
-}
-
-void mux_zoom_set(struct mux *m, int level) {
-    if (level < 1) level = 1;
-    if (level > MUX_ZONE) level = MUX_ZONE;
-    if (level != 2) m->zoom_to = level;
-    bool zoom = level == 1 && m->active && mux_pane_here(m) > 1; /* one pane: nothing to zoom from */
-    if (zoom == m->zoom && (zoom || level == mux_view_wanted(m))) return;
-    if (zoom != m->zoom) mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
+/* The prefix then z. One pane in view: nothing to zoom from. */
+void mux_zoom_toggle(struct mux *m) {
+    bool zoom = !m->zoom && m->active && mux_pane_here(m) > 1;
+    if (zoom == m->zoom) return;
+    mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
     m->zoom = zoom;
-    if (level >= 2) mux_view_size_set(m, level);
     mux_relayout(m);
 }
 
-/* The prefix then z, and Zoom on the bar. */
-void mux_zoom_toggle(struct mux *m) {
-    int level = mux_zoom_level(m);
-    if (level != 2) m->zoom_to = level;
-    mux_zoom_set(m, level != 2 ? 2 : m->zoom_to ? m->zoom_to : 1);
-}
-
-/* The slider at (row, col): the size shown, as "3x3", then the track, its
- * knob at the level. The levels the terminal has no room for are dotted. */
-void mux_zoom_slider_draw(struct mux *m, int row, int col, const struct comp_style *st) {
-    int fit = mux_view_fit(m), n = m->zoom ? 1 : mux_view_n(m), at = col + 4;
-    char label[16];
-    snprintf(label, sizeof(label), "%d\xc3\x97%d", n, n);
-    mux_put(m, row, col, 3, label, st);
-    for (int i = 0; i < TRACK; i++) comp_put(m->comp, row, at + i, 1 + (i + 1) / 3 > fit ? 0x254c : 0x2500, st);
-    comp_put(m->comp, row, at + 3 * (mux_zoom_level(m) - 1), 0x25cf, st);
-}
-
-/* A press on the slider at (row, col), and a drag from it. True when the
- * pointer report was the slider's. */
-bool mux_zoom_slider_mouse(struct mux *m, int b, int row, int col, bool release, int srow, int scol) {
-    bool motion = (b & 32) != 0, press = (b & 96) == 0 && !release && (b & 3) == 0;
-    int at = scol + 4;
-    if (press && row == srow && col >= at - 1 && col <= at + TRACK) m->pn.slider = true;
-    else if (!m->pn.slider || (!motion && !release)) return false;
-    if (release) m->pn.slider = false;
-    else mux_zoom_set(m, 1 + (col - at + 1) / 3);
-    return true;
+/* The view's size as the bar's size box shows it: " 2x2 ". */
+void mux_zoom_size_label(const struct mux *m, char *out, size_t size) {
+    snprintf(out, size, " %dx%d ", mux_view_w(m), mux_view_h(m));
 }
 
 void mux_zoom_panel_draw(struct mux *m) {
     const struct float_win *f = &m->pn.f[PANEL_ZOOM];
+    char label[16];
+    mux_zoom_size_label(m, label, sizeof(label));
     comp_fill(m->comp, f->y + 1, f->x, ZOOM_PANEL_W, &ST_BOX);
-    mux_zoom_slider_draw(m, f->y + 1, f->x + 1, &ST_BOX);
+    mux_put(m, f->y + 1, f->x + 1, 5, label, &ST_BTN_OFF);
+    mux_put(m, f->y + 1, f->x + 8, ZOOM_PANEL_W - 9, HINT, &ST_BOX);
 }
 
 bool mux_zoom_panel_key(struct mux *m, const unsigned char *k, size_t n) {
-    int modifier;
+    int modifier, w, h;
     char arrow = mux_arrow_of(k, n, &modifier, false);
-    if (arrow != 'C' && arrow != 'D') return false;
-    mux_zoom_set(m, mux_zoom_level(m) + (arrow == 'C' ? 1 : -1));
+    if (!arrow) return false;
+    if (m->zoom) mux_zoom_toggle(m);
+    mux_view_wanted(m, &w, &h);
+    if (arrow == 'C' || arrow == 'D') w += arrow == 'C' ? 1 : -1;
+    else h += arrow == 'B' ? 1 : -1;
+    mux_view_size_set(m, w, h);
     return true;
-}
-
-bool mux_zoom_panel_mouse(struct mux *m, int b, int row, int col, bool release) {
-    const struct float_win *f = &m->pn.f[PANEL_ZOOM];
-    return mux_zoom_slider_mouse(m, b, row, col, release, f->y + 1, f->x + 1);
 }

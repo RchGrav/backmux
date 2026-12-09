@@ -10,12 +10,16 @@ struct pane *mux_neighbor(const struct mux *m, char dir) {
     if (!f || !f->visible || m->tcols < 3 || m->arows < 3) return NULL;
     struct pane *cell[MUX_VIEW_CELLS];
     mux_base_cells(m, cell);
-    int n = mux_view_n(m);
-    for (int i = 0; i < n; i++) /* row (or column) i, from the top (or the left) */
-        for (int k = 0; k + 1 < n; k++) {
-            struct pane *l = cell[i * n + k], *r = cell[i * n + k + 1], *u = cell[k * n + i], *d = cell[(k + 1) * n + i];
+    int w = mux_view_w(m), h = mux_view_h(m);
+    for (int y = 0; y < h; y++) /* beside each other, row by row */
+        for (int x = 0; x + 1 < w; x++) {
+            struct pane *l = cell[y * w + x], *r = cell[y * w + x + 1];
             if (dir == 'C' && l == f && r && r != f) return r;
             if (dir == 'D' && r == f && l && l != f) return l;
+        }
+    for (int x = 0; x < w; x++) /* above and below, column by column */
+        for (int y = 0; y + 1 < h; y++) {
+            struct pane *u = cell[y * w + x], *d = cell[(y + 1) * w + x];
             if (dir == 'B' && u == f && d && d != f) return d;
             if (dir == 'A' && d == f && u && u != f) return u;
         }
@@ -33,20 +37,20 @@ struct pane *mux_neighbor(const struct mux *m, char dir) {
  * keyboard reaches every zone, as the mouse does. */
 bool mux_shift(struct mux *m, char dir) {
     int dx = dir == 'C' ? 1 : dir == 'D' ? -1 : 0, dy = dir == 'B' ? 1 : dir == 'A' ? -1 : 0;
-    int n = mux_view_n(m), far = MUX_ZONE - n;
+    int w = mux_view_w(m), h = mux_view_h(m), farx = MUX_ZONE - w, fary = MUX_ZONE - h;
     int zx = m->vx / MUX_ZONE * MUX_ZONE, zy = m->vy / MUX_ZONE * MUX_ZONE; /* the zone's top-left quad */
     int nx = m->vx + dx, ny = m->vy + dy;
-    bool cross = nx < zx || ny < zy || nx > zx + far || ny > zy + far;
-    if (nx > zx + far) nx = zx + MUX_ZONE; /* onto the window across the border */
-    if (nx < zx) nx = zx - MUX_ZONE + far;
-    if (ny > zy + far) ny = zy + MUX_ZONE;
-    if (ny < zy) ny = zy - MUX_ZONE + far;
-    if ((!dx && !dy) || nx < 0 || ny < 0 || nx > MUX_MAP - n || ny > MUX_MAP - n) return false;
+    bool cross = nx < zx || ny < zy || nx > zx + farx || ny > zy + fary;
+    if (nx > zx + farx) nx = zx + MUX_ZONE; /* onto the window across the border */
+    if (nx < zx) nx = zx - MUX_ZONE + farx;
+    if (ny > zy + fary) ny = zy + MUX_ZONE;
+    if (ny < zy) ny = zy - MUX_ZONE + fary;
+    if ((!dx && !dy) || nx < 0 || ny < 0 || nx > MUX_MAP - w || ny > MUX_MAP - h) return false;
     struct pane *base[MUX_VIEW_CELLS], *after[MUX_VIEW_CELLS];
     int stretched = mux_base_cells(m, base), ar = 0, ac = 0;
-    for (int c = 0; c < n * n; c++)
+    for (int c = 0; c < w * h; c++)
         if (base[c] == m->active) {
-            ar = c / n, ac = c % n;
+            ar = c / w, ac = c % w;
             break;
         }
     mux_slide_begin(m, nx, ny);
@@ -59,14 +63,15 @@ bool mux_shift(struct mux *m, char dir) {
      * that one; else the lines behind. Into the next zone every quad is
      * new: the near side is beside where you were. */
     bool across = dx != 0;
-    int lead = dx > 0 || dy > 0 ? n - 1 : 0, step = lead ? -1 : 1, along = across ? ar : ac;
-    if (cross) lead = n - 1 - lead, step = -step;
+    int lines = across ? w : h, span = across ? h : w; /* the lines of quads, and the quads along each */
+    int lead = dx > 0 || dy > 0 ? lines - 1 : 0, step = lead ? -1 : 1, along = across ? ar : ac;
+    if (cross) lead = lines - 1 - lead, step = -step;
     struct pane *best = NULL;
-    for (int depth = 0; depth < n && !best; depth++) {
+    for (int depth = 0; depth < lines && !best; depth++) {
         if (depth == 1 && mux_cells_have(m, after, m->active)) best = m->active;
-        for (int d = 0; d < 2 * n && !best; d++) {
+        for (int d = 0; d < 2 * span && !best; d++) {
             int at = along + (d % 2 ? -(d + 1) / 2 : d / 2), line = lead + step * depth;
-            if (at >= 0 && at < n) best = after[across ? at * n + line : line * n + at];
+            if (at >= 0 && at < span) best = after[across ? at * w + line : line * w + at];
         }
     }
     if (best) mux_set_focus(m, best);
@@ -88,14 +93,14 @@ bool mux_move_pane(struct mux *m, char dir) {
         return false;
     }
     int nx = m->vx, ny = m->vy, zx = bx / MUX_ZONE * MUX_ZONE, zy = by / MUX_ZONE * MUX_ZONE;
-    int last = mux_view_n(m) - 1, far = MUX_ZONE - 1 - last;
+    int lastx = mux_view_w(m) - 1, lasty = mux_view_h(m) - 1, farx = MUX_ZONE - 1 - lastx, fary = MUX_ZONE - 1 - lasty;
     if (bx < nx) nx = bx;
-    if (bx > nx + last) nx = bx - last;
+    if (bx > nx + lastx) nx = bx - lastx;
     if (by < ny) ny = by;
-    if (by > ny + last) ny = by - last;
+    if (by > ny + lasty) ny = by - lasty;
     /* inside the pane's zone: the view never straddles two */
-    nx = nx < zx ? zx : nx > zx + far ? zx + far : nx;
-    ny = ny < zy ? zy : ny > zy + far ? zy + far : ny;
+    nx = nx < zx ? zx : nx > zx + farx ? zx + farx : nx;
+    ny = ny < zy ? zy : ny > zy + fary ? zy + fary : ny;
     mux_view_clamp(m, &nx, &ny);
     if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
     else if (!m->zoom) mux_glide_begin(m, f); /* zoomed, the pane fills the screen before and after */

@@ -5,8 +5,7 @@
  * The panel draws the zone in view as the screen shows it: its 3 by 3 windows,
  * each 2 by 2 quads of 2 rows by 7 columns, with a line wherever two panes
  * or two windows meet, and the view in heavy lines (while zoomed, the
- * zoomed pane), with the zoom level's slider on the title bar. A
- * window whose H or V
+ * zoomed pane). A window whose H or V
  * decides how it is divided has its [|] or [-] on its top border (a click
  * changes it). A click on a pane shows its window and makes it the active
  * pane; a click on an empty window shows that window. A pane dragged onto
@@ -132,8 +131,8 @@ static bool in_view(int a, int b, int lo, int hi, int *s, int *e) {
 /* The part of the zone the screen shows, in quads from the zone's top
  * left: the view, or while zoomed the zoomed pane's quads. */
 static void view_box(const struct mux *m, int zx, int zy, int *x, int *y, int *w, int *h) {
-    int n = mux_view_n(m), x1 = -1, y1 = -1;
-    *x = m->vx - zx, *y = m->vy - zy, *w = *h = n;
+    int x1 = -1, y1 = -1;
+    *x = m->vx - zx, *y = m->vy - zy, *w = mux_view_w(m), *h = mux_view_h(m);
     if (!m->zoom || !m->active || !m->active->visible) return;
     int x0 = MUX_ZONE, y0 = MUX_ZONE;
     for (int qy = 0; qy < MUX_ZONE; qy++)
@@ -143,20 +142,6 @@ static void view_box(const struct mux *m, int zx, int zy, int *x, int *y, int *w
                 x1 = qx > x1 ? qx : x1, y1 = qy > y1 ? qy : y1;
             }
     if (x1 >= 0) *x = x0, *y = y0, *w = x1 - x0 + 1, *h = y1 - y0 + 1;
-}
-
-/* The slider on the title bar: the zoom level (mux_zoom_panel.c), right
- * of the title. */
-#define SLIDER_AT 25 /* from the panel's left edge */
-_Static_assert(SLIDER_AT + ZOOM_SLIDER_W + 3 <= WIN_W, "the slider fits left of the close control");
-static void draw_slider(struct mux *m) {
-    const struct float_win *f = &m->pn.f[PANEL_WINDOWS];
-    mux_zoom_slider_draw(m, f->y, f->x + SLIDER_AT, float_title_style(m->pn.keys == PANEL_WINDOWS));
-}
-
-bool mux_windows_slider(struct mux *m, int b, int row, int col, bool release) {
-    const struct float_win *f = &m->pn.f[PANEL_WINDOWS];
-    return mux_zoom_slider_mouse(m, b, row, col, release, f->y, f->x + SLIDER_AT);
 }
 
 /* A block on quad (qx, qy) of the zone in view, in panel cells. */
@@ -258,7 +243,6 @@ void mux_windows_panel_draw(struct mux *m) {
     } else if (ty >= 0) { /* a window carried: the window it would land on */
         for (int y = 0; y < trows; y++) comp_fill(m->comp, r0 + ty + y, c0 + tx, tcols, &ST_MAP_DROP);
     }
-    draw_slider(m);
 }
 
 /* ---- keys and the pointer ------------------------------------------------ */
@@ -273,13 +257,8 @@ static void show_window(struct mux *m, int w) {
     mux_focus_in_view(m);
 }
 
-/* 1-9 shows that window, as Ctrl-Space 1-9 does; 0 opens the zone panel;
- * + and - step the zoom level, as the slider does. */
+/* 1-9 shows that window, as Ctrl-Space 1-9 does; 0 opens the zone panel. */
 bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
-    if (n == 1 && (k[0] == '+' || k[0] == '-')) {
-        mux_zoom_set(m, mux_zoom_level(m) + (k[0] == '+' ? 1 : -1));
-        return true;
-    }
     if (n != 1 || k[0] < '0' || k[0] > '9') return false;
     if (k[0] == '0') mux_panel_open(m, PANEL_ZONES);
     else show_window(m, k[0] - '1');

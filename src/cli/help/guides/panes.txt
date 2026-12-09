@@ -29,8 +29,8 @@ full-width rows. It shows on the name bar of the window's first pane on
 screen when a click on it changes the screen: when the window has two
 panes on a diagonal, or three, or when it decides how its panes grow in a
 larger view. A click
-switches it. The screen shows 2 by 2 quads at a time, or more as set with
-the zoom level's slider, and moves one quad, half a window: Alt-arrows
+switches it. The screen shows 2 by 2 quads at a time, or any width and
+height set with the zoom bar, and moves one quad, half a window: Alt-arrows
 past the screen's edge slide it, smoothly unless backmux config set slide
 off; at a zone's edge they go on to the window across the border. In a 2
 by 2 view half way into an empty window, the panes beside it fill the
@@ -67,11 +67,12 @@ terminals that do not send those keys, Ctrl-Space then an arrow selects the
 adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
 Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
 window of the zone on screen, and Ctrl-Space 0 opens the zone panel, where
-1-9 goes to a zone. Zoom (Ctrl-Space z) stays on until you turn it off:
-selecting another pane zooms that pane. Zoom is 1 by 1 on the zoom level;
-2 by 2 is the usual view, and 3 by 3 to 6 by 6 show more of the zone.
-Ctrl-Space Z opens the zoom panel, whose slider (Left and Right) sets the
-level, and Ctrl-Space z then goes from 2 by 2 to that level and back.
+1-9 goes to a zone. Zoom (Ctrl-Space z) shows the active pane alone and
+stays on until you turn it off: selecting another pane zooms that pane.
+Ctrl-Space Z opens the zoom bar: Left and Right change the view's width,
+Up and Down its height, 1 to 6 quads each; 2 by 2 is the usual view. A
+change of size ends zoom. The size box at the left end of the bar shows
+the view's size, such as 2x2; click it to open the zoom bar.
 
 THE MAP PANELS
 The two braille maps on the bar open the windows panel (left) and the zone
@@ -92,9 +93,7 @@ shows it. Drag a pane onto a quad to move it there: while it is dragged,
 each pane shows with its name on the quad it is placed at, and the dragged
 pane shows where it would land. Drag a window by its top border onto
 another window to trade them. 1-9 shows a window, and 0 opens the zone
-panel. The slider on its title bar sets the zoom level, 1 by 1 (zoom) to
-the whole zone, and + and - step it; sizes the terminal has no room for
-are dotted. While zoomed, the heavy box goes around the zoomed pane. With
+panel. While zoomed, the heavy box goes around the zoomed pane. With
 a view on, the panel shows the panes as the view arranges them, and a drop
 on a quad is refused.
 
@@ -161,9 +160,9 @@ relaunches an ended process, and a comma plays a recording. With Info on,
 each pane's name bar shows its label and state, its name (click it to
 rename), what it runs with its CPU and memory, and an × that ends the
 process, as Ctrl-Space k does: a busy pane asks "End NAME? y/n" first. The
-bar shows the counters, your chat name, Info, the window and zone maps, the
-windows, view toggles, Zoom, Move, Lock, Slide, ?, load and the clock; on a
-narrow terminal items shorten, then the least useful go.
+bar shows the size box, the counters, your chat name, Info, the window and
+zone maps, the windows, view toggles, Move, Lock, Slide, ?, load and the
+clock; on a narrow terminal items shorten, then the least useful go.
 
 PROCESS RETENTION, LOCK, AND DETACH
 Ctrl-Space n renames the active process. Ctrl-Space ; saves the active

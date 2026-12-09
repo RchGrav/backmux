@@ -118,8 +118,7 @@ static void put_cell(struct mux *m, int row, int col, uint32_t cp, const struct 
 /* The color of the quad at place (x, y), as the screen arranges it. */
 static int quad_color(const struct mux *m, int x, int y) {
     const struct pane *p = m->base[y * MUX_MAP + x];
-    int last = mux_view_n(m) - 1;
-    bool seen = x >= m->vx && x <= m->vx + last && y >= m->vy && y <= m->vy + last;
+    bool seen = x >= m->vx && x < m->vx + mux_view_w(m) && y >= m->vy && y < m->vy + mux_view_h(m);
     if (p && p == m->active) return Q_ACTIVE;
     if (p) return seen ? Q_HOME_SEEN : Q_HOME;
     return seen ? Q_FREE_SEEN : Q_FREE;

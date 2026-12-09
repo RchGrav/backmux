@@ -87,7 +87,7 @@ link_layouts_steps() {
   local out lay="$TEST_ROOT/there/.config/backmux/layouts" mine="$HOME/.config/backmux/layouts/mine"
   link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat' >/dev/null || return 1
   link_there -dt --name fartwo -- sh -c 'echo TWO-UP; exec cat' >/dev/null || return 1
-  mkdir -p "$lay" && printf '# Backmux layout 5\nview 0 0\npane 1A farsh\npane 1B fartwo\npane 2A gone\n' >"$lay/farlay" || return 1
+  mkdir -p "$lay" && printf '# Backmux layout 6\nview 0 0\npane 1A farsh\npane 1B fartwo\npane 2A gone\n' >"$lay/farlay" || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" "y farlay pane 1B fartwo" || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lyws -- "$BACKMUX_TEST_REAL_BIN" shell --name lysh /bin/sh >/dev/null || return 1

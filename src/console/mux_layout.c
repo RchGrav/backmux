@@ -1,6 +1,6 @@
 /* console/mux_layout.c - the screen over the map.
  *
- * The screen is a view of vn by vn quads (mux_view.c; 2 by 2, one window's
+ * The screen is a view of vw by vh quads (mux_view.c; 2 by 2, one window's
  * worth, unless chosen larger) that moves one quad at a time, which is half
  * a window: on one window, between two side by side or one above the
  * other, or where four meet. It never leaves its zone. Why half steps: the
@@ -89,7 +89,7 @@ void mux_relayout(struct mux *m) {
     m->arows = m->trows - (mux_bar_on(m) ? 1 : 0);
     if (m->chat && !m->dry) chat_terminal_resized(m->chat, m->arows, m->tcols); /* chat stays clear of the bar */
     if (!m->dry) mux_view_size_fit(m);
-    int rows = m->arows, cols = m->tcols, n = mux_view_n(m), cells = n * n;
+    int rows = m->arows, cols = m->tcols, cells = mux_view_w(m) * mux_view_h(m);
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) m->base[i]->visible = false;
     mux_base_cells(m, m->cell);
@@ -188,15 +188,15 @@ void mux_set_focus(struct mux *m, struct pane *p) {
  * stay in sight. A place in another zone: the view goes to its window. */
 void mux_view_show(struct mux *m, int slot) {
     if (slot < 0) return;
-    int x = slot % MUX_MAP, y = slot / MUX_MAP, nx = m->vx, ny = m->vy, far = mux_view_n(m) - 1;
+    int x = slot % MUX_MAP, y = slot / MUX_MAP, nx = m->vx, ny = m->vy, farx = mux_view_w(m) - 1, fary = mux_view_h(m) - 1;
     if (mux_slot_rank(slot) / 36 != mux_view_zone(m)) {
         view_to(m, x & ~1, y & ~1);
         return;
     }
     if (x < nx) nx = x;
-    if (x > nx + far) nx = x - far;
+    if (x > nx + farx) nx = x - farx;
     if (y < ny) ny = y;
-    if (y > ny + far) ny = y - far;
+    if (y > ny + fary) ny = y - fary;
     view_to(m, nx, ny);
 }
 
@@ -240,7 +240,7 @@ void mux_settle(struct mux *m) {
     mux_relayout(m);
     if (m->active && mux_base_slot(m, m->active) < 0) m->active = NULL;
     if (!m->active)
-        for (int c = 0; c < mux_view_n(m) * mux_view_n(m) && !m->active; c++) m->active = m->cell[c];
+        for (int c = 0; c < mux_view_w(m) * mux_view_h(m) && !m->active; c++) m->active = m->cell[c];
     /* nothing in view: the first pane anywhere, and the view goes to it -
      * never into a zone that another workspace shows (mux_share.h) */
     for (int r = 0; r < MUX_SLOTS && !m->active; r++)
@@ -262,7 +262,7 @@ void mux_focus_in_view(struct mux *m) {
     struct pane *base[MUX_VIEW_CELLS];
     mux_base_cells(m, base);
     if (mux_cells_have(m, base, m->active)) return;
-    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++)
+    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++)
         if (base[c]) {
             focus_told(m, base[c]);
             m->active = base[c];
@@ -301,7 +301,7 @@ int mux_add_pane(struct mux *m, struct pane *p) {
 
 /* The pane drawn at a screen cell (its name bar too, while Info is on). */
 struct pane *mux_pane_at(const struct mux *m, int row, int col) {
-    for (int c = 0; c < mux_view_n(m) * mux_view_n(m); c++) {
+    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++) {
         struct pane *p = m->cell[c];
         if (!p) continue;
         int top = mux_info_on(m) ? p->brow : p->row;

@@ -330,10 +330,10 @@ int mux_command(struct mux *m, unsigned char key) {
     case ',': /* open playback for the active pane, going back from the end */
         mux_play_enter(m);
         return 0;
-    case 'z': /* 2 by 2 and the zoom level set last, and back */
+    case 'z': /* the active pane fills the screen, and back */
         mux_zoom_toggle(m);
         return 0;
-    case 'Z': /* the zoom panel: the zoom level's slider */
+    case 'Z': /* the zoom bar: the view's width and height */
         mux_panel_toggle(m, PANEL_ZOOM);
         return 0;
     case 'f': /* the bar */
