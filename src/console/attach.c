@@ -275,6 +275,10 @@ void backmux_console_set_enclosing(const char *sock_path) {
     snprintf(g_enclosing_sock, sizeof(g_enclosing_sock), "%s", sock_path ? sock_path : "");
 }
 
+const char *backmux_console_enclosing_sock(void) {
+    return g_enclosing_sock;
+}
+
 /* We are an attach client in another process's terminal: say so to that process's
  * broker, with our detach keys, over a control connection held open until we
  * exit (its closing is how that broker learns we have gone). The person's

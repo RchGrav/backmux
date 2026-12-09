@@ -15,11 +15,12 @@ struct mux;
 
 void mux_approval_free(struct mux *m);
 void mux_approval_scan(struct mux *m);
-void mux_approval_on_open(struct mux *m, const char *req_id);
+/* Returns false if the pending queue is full (16 requests). */
+bool mux_approval_on_open(struct mux *m, const char *req_id);
 void mux_approval_on_done(struct mux *m, const char *args);
 void mux_approval_authorize_newest(struct mux *m);
 bool mux_approval_active(const struct mux *m);
-int64_t mux_approval_due(const struct mux *m);
+int64_t mux_approval_due(struct mux *m);
 void mux_approval_draw(struct mux *m);
 bool mux_approval_mouse(struct mux *m, int b, int row, int col, bool release);
 

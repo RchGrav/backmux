@@ -14,14 +14,17 @@
  *
  * Keyboard focus NEVER leaves the active pane: plain Enter/Esc continue to go
  * to the active pane's program. Users answer by clicking [Authorize]/[Deny]/[x]
- * or pressing Ctrl-Space a (authorizes the newest pending request). */
+ * or pressing Ctrl-Space a (authorizes the displayed request). */
 
 #define MUX_APPROVAL_MAX 16
 #define MUX_APPROVAL_BANNER_MS 4000
+#define MUX_APPROVAL_GUARD_MS 1000
 
 struct mux_approvals {
     struct backmux_approval_req items[MUX_APPROVAL_MAX];
     int count;
+    char displayed_id[BACKMUX_APPROVAL_ID_MAX];
+    int64_t shown_ms;
     char banner[160];
     int64_t banner_until;
     /* Last rendered geometry for click hit-testing. */
@@ -38,13 +41,25 @@ static int64_t wall_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static int64_t approval_guard_ms(void) {
+#ifdef BACKMUX_TESTING
+    const char *env = getenv("BACKMUX_TEST_APPROVAL_GUARD_MS");
+    if (env && *env) {
+        char *end = NULL;
+        long long v = strtoll(env, &end, 10);
+        if (end && *end == '\0' && v >= 0) return (int64_t)v;
+    }
+#endif
+    return MUX_APPROVAL_GUARD_MS;
+}
+
 static struct mux_approvals *ensure_state(struct mux *m) {
     if (!m->approvals) m->approvals = calloc(1, sizeof(*m->approvals));
     return m->approvals;
 }
 
 static int find_req(const struct mux_approvals *a, const char *id) {
-    if (!a || !id) return -1;
+    if (!a || !id || !id[0]) return -1;
     for (int i = 0; i < a->count; i++)
         if (!strcmp(a->items[i].id, id)) return i;
     return -1;
@@ -52,6 +67,10 @@ static int find_req(const struct mux_approvals *a, const char *id) {
 
 static void remove_at(struct mux_approvals *a, int idx) {
     if (!a || idx < 0 || idx >= a->count) return;
+    if (!strcmp(a->displayed_id, a->items[idx].id)) {
+        a->displayed_id[0] = '\0';
+        a->shown_ms = 0;
+    }
     if (idx + 1 < a->count) memmove(&a->items[idx], &a->items[idx + 1], (size_t)(a->count - idx - 1) * sizeof(a->items[0]));
     a->count--;
 }
@@ -73,18 +92,57 @@ static bool decision_exists(const struct backmux_store *store, const char *id) {
     return backmux_approval_dec_path(store, id, path, sizeof(path)) == 0 && backmux_path_exists(path);
 }
 
-static bool add_req_if_matching(struct mux *m, const struct backmux_approval_req *req, int64_t now_wall) {
-    if (req->created_ms <= 0 || now_wall - req->created_ms > BACKMUX_APPROVAL_TTL_MS) {
-        backmux_approval_cleanup(m->store, req->id);
-        return false;
+static bool req_expired(const struct backmux_approval_req *req, int64_t now_wall) {
+    return req->created_ms <= 0 || now_wall >= req->created_ms + BACKMUX_APPROVAL_TTL_MS;
+}
+
+static void drop_expired(struct mux *m) {
+    struct mux_approvals *a = m ? m->approvals : NULL;
+    if (!a || a->count <= 0) return;
+    int64_t now_wall = wall_ms();
+    bool dropped = false;
+    for (int i = a->count - 1; i >= 0; i--) {
+        if (req_expired(&a->items[i], now_wall)) {
+            backmux_approval_cleanup(m->store, a->items[i].id);
+            remove_at(a, i);
+            dropped = true;
+        }
     }
-    if (decision_exists(m->store, req->id)) return false;
+    if (dropped) m->dirty = true;
+}
+
+/* Reject answers injected via `backmux send` into an enclosing broker. */
+static bool input_is_injected(void) {
+    const char *enclosing = backmux_console_enclosing_sock();
+    if (!enclosing || !enclosing[0]) return false;
+    unsigned char *reply = NULL;
+    size_t rlen = 0;
+    if (backmux_console_request(enclosing, "input_source\n", 13, &reply, &rlen) != 0 || !reply) return true;
+    const char *s = (const char *)reply;
+    const char *sa = backmux_console_kv_get(s, "send_age");
+    const char *aa = backmux_console_kv_get(s, "attach_age");
+    long long send_age = sa ? strtoll(sa, NULL, 10) : -1;
+    long long attach_age = aa ? strtoll(aa, NULL, 10) : -1;
+    free(reply);
+    if (attach_age < 0 || attach_age > 5000) return true;
+    if (send_age >= 0 && send_age < 2000 && send_age <= attach_age) return true;
+    return false;
+}
+
+/* Returns false ONLY when the queue is full (16 pending requests). */
+static bool add_req_if_matching(struct mux *m, const struct backmux_approval_req *req, int64_t now_wall) {
+    if (req_expired(req, now_wall)) {
+        backmux_approval_cleanup(m->store, req->id);
+        return true;
+    }
+    if (decision_exists(m->store, req->id)) return true;
     /* Show popup ONLY if `to` matches this terminal's chat name. */
-    if (!m->me[0] || strcmp(req->to, m->me) != 0) return false;
+    if (!m->me[0] || strcmp(req->to, m->me) != 0) return true;
     struct mux_approvals *a = ensure_state(m);
-    if (!a) return false;
+    if (!a) return true;
+    drop_expired(m);
     if (find_req(a, req->id) >= 0) return true;
-    if (a->count >= MUX_APPROVAL_MAX) remove_at(a, 0);
+    if (a->count >= MUX_APPROVAL_MAX) return false;
     a->items[a->count++] = *req;
     m->dirty = true;
     return true;
@@ -96,6 +154,13 @@ void mux_approval_free(struct mux *m) {
     m->approvals = NULL;
 }
 
+static bool file_mtime_expired(const char *path, int64_t now_wall) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return false;
+    int64_t mtime_ms = (int64_t)st.st_mtime * 1000;
+    return now_wall - mtime_ms > BACKMUX_APPROVAL_TTL_MS;
+}
+
 void mux_approval_scan(struct mux *m) {
     if (!m || !m->store) return;
     char dir_path[BACKMUX_PATH_MAX];
@@ -105,27 +170,34 @@ void mux_approval_scan(struct mux *m) {
     int64_t now_wall = wall_ms();
     struct dirent *e;
     while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char full[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", dir_path, e->d_name) != 0) continue;
         size_t len = strlen(e->d_name);
-        if (len <= 5 || strcmp(e->d_name + len - 5, ".json") != 0) continue;
-        if (len - 5 >= BACKMUX_APPROVAL_ID_MAX) continue;
-        char id[BACKMUX_APPROVAL_ID_MAX];
-        snprintf(id, sizeof(id), "%.*s", (int)(len - 5), e->d_name);
-        if (!backmux_approval_valid_id(id)) continue;
-        struct backmux_approval_req req;
-        if (backmux_approval_read_req(m->store, id, &req) != 0) continue;
-        (void)add_req_if_matching(m, &req, now_wall);
+        bool is_json = len > 5 && !strcmp(e->d_name + len - 5, ".json") && e->d_name[0] != '.';
+        if (is_json && len - 5 < BACKMUX_APPROVAL_ID_MAX) {
+            char id[BACKMUX_APPROVAL_ID_MAX];
+            snprintf(id, sizeof(id), "%.*s", (int)(len - 5), e->d_name);
+            struct backmux_approval_req req;
+            if (backmux_approval_valid_id(id) && backmux_approval_read_req(m->store, id, &req) == 0) {
+                (void)add_req_if_matching(m, &req, now_wall);
+                continue;
+            }
+        }
+        /* Stale .decision, .tmp.*, unreadable .json, or stray files: remove by mtime. */
+        if (file_mtime_expired(full, now_wall)) (void)unlink(full);
     }
     closedir(d);
 }
 
-void mux_approval_on_open(struct mux *m, const char *req_id) {
-    if (!m || !m->store || !req_id) return;
+bool mux_approval_on_open(struct mux *m, const char *req_id) {
+    if (!m || !m->store || !req_id) return true;
     char id[BACKMUX_APPROVAL_ID_MAX];
     snprintf(id, sizeof(id), "%.*s", (int)strcspn(req_id, " \t\r\n"), req_id);
-    if (!backmux_approval_valid_id(id)) return;
+    if (!backmux_approval_valid_id(id)) return true;
     struct backmux_approval_req req;
-    if (backmux_approval_read_req(m->store, id, &req) != 0) return;
-    (void)add_req_if_matching(m, &req, wall_ms());
+    if (backmux_approval_read_req(m->store, id, &req) != 0) return true;
+    return add_req_if_matching(m, &req, wall_ms());
 }
 
 void mux_approval_on_done(struct mux *m, const char *args) {
@@ -140,9 +212,21 @@ void mux_approval_on_done(struct mux *m, const char *args) {
     else set_banner(m, "Sign-in %s", verb);
 }
 
-static void answer_request(struct mux *m, int idx, const char *decision) {
-    struct mux_approvals *a = m->approvals;
-    if (!a || idx < 0 || idx >= a->count) return;
+static void answer_displayed(struct mux *m, const char *decision) {
+    struct mux_approvals *a = m ? m->approvals : NULL;
+    if (!a || !a->displayed_id[0]) return;
+    int idx = find_req(a, a->displayed_id);
+    if (idx < 0) return;
+    if (input_is_injected()) return;
+    /* 1 s clickjacking guard: ignore answers immediately after a new popup appears. */
+    if (m->now - a->shown_ms < approval_guard_ms()) return;
+    if (req_expired(&a->items[idx], wall_ms())) {
+        backmux_approval_cleanup(m->store, a->items[idx].id);
+        remove_at(a, idx);
+        set_banner(m, "Sign-in request expired");
+        return;
+    }
+
     char id[BACKMUX_APPROVAL_ID_MAX];
     snprintf(id, sizeof(id), "%s", a->items[idx].id);
     char dec_path[BACKMUX_PATH_MAX];
@@ -151,24 +235,29 @@ static void answer_request(struct mux *m, int idx, const char *decision) {
     char by[ALIAS_MAX_LEN + 32];
     snprintf(by, sizeof(by), "%s:z%d", m->me[0] ? m->me : "terminal", mux_view_zone(m) + 1);
 
-    /* SECURITY: ONLY a terminal's interactive popup writes .decision. Do NOT
-     * add any CLI command that writes .decision, so an agent that started a
-     * sign-in cannot approve it itself. Atomic O_CREAT | O_EXCL guarantees
-     * that when multiple terminals are open, the first answer wins. */
+    /* Only a terminal's interactive popup writes .decision (never a CLI).
+     * Same-user processes can still write files, so O_CREAT | O_EXCL provides
+     * atomic first-answer coordination across terminals, not a same-user trust
+     * boundary. */
     int fd = open(dec_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd >= 0) {
         FILE *f = fdopen(fd, "w");
+        bool ok = false;
         if (f) {
             fputs("{\"decision\":\"", f);
             backmux_json_escape(f, decision);
             fputs("\",\"by\":\"", f);
             backmux_json_escape(f, by);
             fputs("\"}\n", f);
-            (void)fflush(f);
-            (void)fsync(fileno(f));
-            (void)fclose(f);
+            ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
+            if (fclose(f) != 0) ok = false;
         } else {
             close(fd);
+        }
+        if (!ok) {
+            (void)unlink(dec_path);
+            set_banner(m, "Sign-in error: failed to write decision");
+            return;
         }
         remove_at(a, idx);
         char line[256];
@@ -195,7 +284,7 @@ void mux_approval_authorize_newest(struct mux *m) {
         if (m) mux_notice(m, "no pending sign-in request");
         return;
     }
-    answer_request(m, m->approvals->count - 1, "allow");
+    answer_displayed(m, "allow");
 }
 
 bool mux_approval_active(const struct mux *m) {
@@ -203,15 +292,25 @@ bool mux_approval_active(const struct mux *m) {
     return m->approvals->count > 0 || (m->approvals->banner[0] && m->now < m->approvals->banner_until);
 }
 
-int64_t mux_approval_due(const struct mux *m) {
-    if (!m || !m->approvals || !m->approvals->banner[0]) return -1;
-    if (m->now >= m->approvals->banner_until) return -1;
-    return m->approvals->banner_until - m->now;
+int64_t mux_approval_due(struct mux *m) {
+    struct mux_approvals *a = m ? m->approvals : NULL;
+    if (!a) return -1;
+    drop_expired(m);
+    int64_t best = -1;
+    if (a->banner[0] && m->now < a->banner_until) best = a->banner_until - m->now;
+    int64_t now_wall = wall_ms();
+    for (int i = 0; i < a->count; i++) {
+        int64_t rem = (a->items[i].created_ms + BACKMUX_APPROVAL_TTL_MS) - now_wall;
+        if (rem < 0) rem = 0;
+        if (best < 0 || rem < best) best = rem;
+    }
+    return best;
 }
 
 void mux_approval_draw(struct mux *m) {
     struct mux_approvals *a = m ? m->approvals : NULL;
     if (!a) return;
+    drop_expired(m);
     a->box_y0 = a->box_y1 = a->box_x0 = a->box_x1 = 0;
     a->btn_row = -1;
     a->auth_x0 = a->auth_x1 = a->deny_x0 = a->deny_x1 = a->close_x0 = a->close_x1 = 0;
@@ -220,6 +319,8 @@ void mux_approval_draw(struct mux *m) {
     if (bar_row < 1 || m->tcols < 20) return;
 
     if (a->count == 0) {
+        a->displayed_id[0] = '\0';
+        a->shown_ms = 0;
         if (a->banner[0] && m->now < a->banner_until) {
             int r = bar_row - 1;
             comp_fill(m->comp, r, 0, m->tcols, &ST_NOTE);
@@ -229,8 +330,10 @@ void mux_approval_draw(struct mux *m) {
     }
 
     const struct backmux_approval_req *req = &a->items[a->count - 1];
-    char msg[256];
-    snprintf(msg, sizeof(msg), "Sign-in: %s on %s (%s)", req->agent, req->machine, req->host);
+    if (strcmp(a->displayed_id, req->id) != 0) {
+        snprintf(a->displayed_id, sizeof(a->displayed_id), "%s", req->id);
+        a->shown_ms = m->now;
+    }
 
     static const char b_auth[] = "[Authorize]";
     static const char b_deny[] = "[Deny]";
@@ -263,10 +366,19 @@ void mux_approval_draw(struct mux *m) {
     int bx = right_edge - btn_w;
     if (bx < x + pad) bx = x + pad;
 
-    int text_max = bx - (x + pad) - 2;
-    if (text_max > 0) mux_put(m, row, x + pad, text_max, msg, &ST_FRAME_TITLE);
+    /* Draw the URL host FIRST and NEVER truncate it; truncate agent/machine instead. */
+    int tx = x + pad;
+    int host_room = right_edge - tx;
+    int used = mux_put(m, row, tx, host_room, req->host, &ST_FRAME_TITLE);
+    tx += used;
+    if (tx + 2 < bx) {
+        char detail[256];
+        snprintf(detail, sizeof(detail), "  Sign-in: %s on %s", req->agent, req->machine);
+        mux_put(m, row, tx, bx - tx - 1, detail, &ST_BOX);
+    }
 
     int cx = bx;
+    if (cx < tx + 1 && tx + 1 < right_edge) cx = tx + 1;
     a->auth_x0 = cx;
     cx += mux_put(m, row, cx, right_edge - cx, b_auth, &ST_BTN_ZOOM);
     a->auth_x1 = cx;
@@ -290,12 +402,15 @@ bool mux_approval_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool press = !motion && !release && !wheel;
     if (press && button == 0 && row == a->btn_row) {
         if (col >= a->auth_x0 && col < a->auth_x1) {
-            answer_request(m, a->count - 1, "allow");
+            answer_displayed(m, "allow");
         } else if (col >= a->deny_x0 && col < a->deny_x1) {
-            answer_request(m, a->count - 1, "deny");
+            answer_displayed(m, "deny");
         } else if (col >= a->close_x0 && col < a->close_x1) {
-            remove_at(a, a->count - 1);
-            m->dirty = true;
+            int idx = find_req(a, a->displayed_id);
+            if (idx >= 0) {
+                remove_at(a, idx);
+                m->dirty = true;
+            }
         }
     }
     return true;

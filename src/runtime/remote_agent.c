@@ -320,9 +320,9 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         (void)fcntl(g_auth_sig[1], F_SETFL, O_NONBLOCK);
     }
     struct remote_auth_approval appr = {
-        .store = store, .home = home, .host = host, .harness = harness, .sig_fd = g_auth_sig[0],
+        .store = store, .home = home, .host = host, .harness = harness,
     };
-    shim_oauth_set_approval(&oauth, remote_auth_approve_url, &appr);
+    shim_oauth_set_approval(&oauth, remote_auth_approve_start, &appr);
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa = {.sa_handler = auth_on_signal};
     sigemptyset(&sa.sa_mask);
@@ -355,7 +355,7 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
             {.fd = remote_link_queued(&link) ? t.in : -1, .events = POLLOUT},
             {.fd = shim_oauth_wake_fd(&oauth), .events = POLLIN},
         };
-        if (poll(pfds, 5, AUTH_TICK_MS) < 0 && errno != EINTR) {
+        if (poll(pfds, 5, appr.pending ? 50 : AUTH_TICK_MS) < 0 && errno != EINTR) {
             snprintf(lost_why, sizeof(lost_why), "poll failed: %s", strerror(errno));
             break;
         }
@@ -419,6 +419,21 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         }
         shim_oauth_tick(&oauth, &link);
         char appr_err[256] = "";
+        if (appr.pending) {
+            enum shim_oauth_decision pd = remote_auth_approve_poll(&appr, appr_err, sizeof(appr_err));
+            if (pd == SHIM_OAUTH_ALLOW) {
+                shim_oauth_approve_pending(&oauth, &link);
+            } else if (pd == SHIM_OAUTH_DENY) {
+                unsigned char s[4];
+                remote_put_u32(s, (uint32_t)SIGTERM);
+                (void)remote_link_send(&link, SHIM_SIGNAL, 0, s, sizeof(s), NULL, 0);
+                (void)remote_link_flush(&link);
+                approval_failed = true;
+                snprintf(lost_why, sizeof(lost_why), "%s", appr_err[0] ? appr_err : "sign-in approval failed");
+                exit_rc = 1;
+                break;
+            }
+        }
         if (shim_oauth_failed(&oauth, appr_err, sizeof(appr_err))) {
             unsigned char s[4];
             remote_put_u32(s, (uint32_t)SIGTERM);
@@ -448,6 +463,7 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         if (remote_link_queued(&link) < SHIM_OAUTH_QUEUE_MAX) shim_oauth_drain(&oauth, &link);
     }
 
+    remote_auth_approve_cancel(&appr);
     shim_oauth_destroy(&oauth);
     if (log.exited) flush_final_ack(&link, &t, log.applied);
     if (tty_raw) (void)tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
