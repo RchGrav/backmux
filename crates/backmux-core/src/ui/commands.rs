@@ -41,7 +41,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Esc",
-        action: "Interrupt the turn; close a menu or panel; previous wizard step",
+        action: "Interrupt the turn, close a panel, or step back",
     },
     KeyHelpRow {
         key: "Esc Esc",
