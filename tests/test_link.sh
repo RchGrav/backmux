@@ -371,6 +371,7 @@ link_msg_steps() {
   local aid
   fake_harness gemini || return 1
   link_there -dt --name agentfar -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
+  link_there resize agentfar 200 24 >/dev/null || return 1
   aid=$(link_there inspect --format '{{.Id}}' agentfar) || return 1
   link_wait_file "$(link_store_here)/there.list" " agentfar gemini " || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lcws -- "$BACKMUX_TEST_REAL_BIN" shell --name lcsh /bin/sh >/dev/null || return 1
