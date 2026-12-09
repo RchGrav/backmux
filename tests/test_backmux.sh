@@ -7140,6 +7140,7 @@ run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields
 register_chat_name_tests
 run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
 run_test "a bash terminal started from a Backmux bash terminal drops the inherited prompt hook" test_shell_drops_an_inherited_prompt_hook
+run_test "a bash terminal's prompt hook stays out of the environment of the programs it starts" test_prompt_hook_is_not_inherited
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the workspace's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
