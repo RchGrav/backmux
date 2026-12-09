@@ -221,7 +221,7 @@ static int program_write(struct broker *b, const void *buf, size_t n) {
         errno = ENOBUFS;
         return -1;
     }
-    backmux_shell_exec_key(b->shell_exec);
+    backmux_shell_exec_key(b->shell_exec, buf, n);
     if (b->inq_len + n > b->inq_cap) {
         size_t cap = b->inq_cap ? b->inq_cap : 16384;
         while (cap < b->inq_len + n) cap *= 2;
@@ -1195,6 +1195,10 @@ static void dispatch_control(struct broker *b, struct control_client *c) {
             backmux_shell_exec_submit(b->shell_exec, b->target, b->ep.in_fd, !strcmp(args, "detach"), rest, c, c->gen);
         if (error) control_replyf(c, "error %s\n", error);
         else c->phase = CTL_EXEC;
+    } else if (!strcmp(req, "run")) { /* the helper backmux exec typed into the shell */
+        char *reply = backmux_shell_exec_control(b->shell_exec, args, rest);
+        if (reply) control_reply(c, reply, NULL, 0);
+        free(reply);
     }
     else if (!strcmp(req, "wait")) {
         handle_wait(c, args);
@@ -1510,7 +1514,7 @@ static void broker_serve(struct broker *b) {
             }
         }
 
-        nfds += (nfds_t)backmux_shell_exec_poll(b->shell_exec, pfds + nfds);
+        timeout = backmux_shell_exec_timeout(b->shell_exec, timeout);
         timeout = backmux_recorder_tick(&b->rec, b->screen, timeout);
         int pr = poll(pfds, nfds, (int)timeout);
         if (pr < 0) {
@@ -1854,11 +1858,10 @@ void backmux_run_console_broker(int parent_pipe,
         if (fl >= 0) (void)fcntl(in_w, F_SETFL, fl | O_NONBLOCK);
         b.ep = (struct program_endpoint){.in_fd = in_w, .out_fd = out_r, .err_fd = err_r};
     } else {
-        b.shell_exec = backmux_shell_exec_prepare(&spawn, argc, argv);
+        b.shell_exec = backmux_shell_exec_prepare(argc, argv, run_id);
         if (backmux_term_pty_spawn(&spawn, &master, &b.target) != 0) {
             broker_fail_errno(&b, errno);
         }
-        backmux_shell_exec_parent(b.shell_exec);
         b.ep = (struct program_endpoint){.in_fd = master, .out_fd = master, .err_fd = -1, .pty = true};
         if ((!options || !options->chat) && set_fd_nonblocking(master) != 0) broker_fail_errno(&b, errno);
     }

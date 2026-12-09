@@ -39,6 +39,7 @@ int backmux_cli_main(int argc, char **argv) {
         if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || (in && *in)) return backmux_usage(), 0;
         bare_shell[0] = argv[0], argv = bare_shell, argc = 2;
     }
+    if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
     const char *workdir = NULL;
     bool create = !strcmp(argv[1], "create"), docker = create || !strcmp(argv[1], "run");
     if (docker) {
