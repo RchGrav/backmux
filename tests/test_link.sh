@@ -325,8 +325,10 @@ test_link_grace() {
 link_msg_steps() {
   local fid nid list="" host out addr
   link_there -dt --name farsh -- sh -c 'exec cat' >/dev/null || return 1
+  link_there resize farsh 200 24 >/dev/null || return 1
   fid=$(link_there inspect --format '{{.Id}}' farsh) || return 1
   "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" resize nearsh 200 24 >/dev/null || return 1
   nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" "p $fid tty 0 farsh " || return 1

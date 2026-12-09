@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+Backmux moves to pre-1.0 `0.x` versioning to reflect ongoing feature work before 1.0.
+
+### Recording and playback
 
 - The broker records the screen as terminal moves, in the order the
   program makes them (libth's recording format 5), in `<id>.th5` beside
@@ -12,6 +16,57 @@
   compress again.
 - The `recording-rate` and `keyframe-seconds` settings are removed. The
   format has one rate, 16 beats a second, and a keyframe every 15 seconds.
+- Exported HTML playback adds Agent split-screen scrollback mode for AI
+  coding harnesses, font-size reflow, and trimmed range exports.
+
+### Terminal, panels, and Record Manager
+
+- View redesign: `Ctrl-Space Enter` fills the selected window in A, D, B, C
+  order and moves to the next free window or zone; views resize from `1x1`
+  to `6x6` quads (`Ctrl-Space Z`); per-view divider ratios and pure grid
+  toggle (`Ctrl-Space =`); tmux preset layouts (`Ctrl-Space Alt-1` to
+  `Alt-5`); per-window `[\|]` / `[-]` split control.
+- Keyboard-driven windows panel (`Ctrl-Space w`) with quad cursor, cut (`]`)
+  and paste (`[`) across zones, view corner handle, and agent colors. The
+  zone panel is renamed the terminal panel (`Ctrl-Space T`).
+- Terminals on the same machine share one map over a bus socket.
+  Terminology updates `workspace` to `terminal`.
+- Record Manager adds live-validated editor pages for process records,
+  layouts, and remote machines, plus the Remotes tab.
+- Hold `Ctrl` and click a URL or OSC 8 hyperlink in a pane to open it in
+  the browser (including Windows interop on WSL).
+
+### Remote machines and linking
+
+- `backmux connect` signs in over SSH and saves the remote machine (`-k`
+  installs your public key).
+- `--host NAME` runs remote processes through an embedded static shim
+  (`backmux-shim`, Linux and macOS on `x86_64` and `aarch64`) with a remote
+  holder and spool log that survive disconnects without losing output or
+  input.
+- `backmux remote link NAME` links machines bidirectionally: shared process
+  lists (`name@machine`), layouts, recordings, chat, and queued messages
+  while offline.
+- `backmux remote agent-install` installs ACP harnesses in user space;
+  `backmux remote agent-auth` relays loopback OAuth sign-in callbacks over
+  shim protocol 3 to your local browser.
+
+### Secrets vault, MCP, ACP, and messaging
+
+- Encrypted per-user secrets vault (`backmux secret set|ls|rm|get`, format
+  `BMV1`, XChaCha20-Poly1305 with HKDF-SHA256). Pass `--secret ENV=NAME` to
+  `run`, `call`, `detach`, `server`, or `create` without writing secret
+  values to process records; active values are masked as `[secret:NAME]` in
+  `peek`, `logs`, and broker streams.
+- Built-in MCP server (`backmux mcp`) and upstream discovery broker
+  (`backmux mcp add|ls|rm`, `--broker`, `--session`).
+- Built-in ACP broker (`backmux acp`) bridging local or remote harnesses
+  (`claude`, `codex`, `opencode`, `agy`, `gemini`) with optional MCP
+  injection (`--session`) and vault masking (`--vault`).
+- `backmux exec` runs commands in an idle managed shell via a single-use
+  token over the console, removing the bash `PROMPT_COMMAND` hook.
+- `backmux msg` verifies sender pane identity (with `--as` when panes share
+  an app server) and includes the receiver in the sender header.
 
 ## 1.0.4
 

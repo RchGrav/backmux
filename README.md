@@ -1,17 +1,21 @@
 # Backmux
 
-**Run, inspect, and control named terminal programs.**
+**Run, inspect, and control named terminal programs, for people and agents alike.**
 
 [![CI](https://github.com/RchGrav/backmux/actions/workflows/ci.yml/badge.svg)](https://github.com/RchGrav/backmux/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/RchGrav/backmux?label=release)](https://github.com/RchGrav/backmux/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Backmux runs terminal apps, agent harnesses, and background programs on your
-machine. A terminal keeps running after you detach. You can reattach, inspect
-its screen and logs, or return to an earlier point in its recording.
+Backmux runs terminal apps, agent harnesses, and background services as managed processes with durable records on disk. A terminal keeps running after you detach, records its screen from launch, and lets people, scripts, and agents read, drive, and replay it.
 
-Use Backmux in a terminal to arrange panes, save layouts, and message agents.
-The command line exposes the same managed processes to scripts and agents.
+## At a glance
+
+- **Process first:** The terminal arranges panes without owning processes. Close the terminal, and every process keeps running.
+- **Always-on recording:** Every terminal records its screen in `libth` format 5 (`.th5`), with instant forward and reverse playback and self-contained HTML or MP4 export.
+- **Playwright for the terminal:** People, scripts, and agents drive full-screen programs with `send`, `wait`, and `peek` (text, JSON, or PNG snapshots with coordinate rulers).
+- **Remote processes without remote install:** `backmux connect` and `--host` run programs on Linux or macOS machines through an embedded shim that survives disconnects.
+- **Secrets vault and agent brokers:** Store keys in a per-user encrypted vault, inject them with `--secret ENV=NAME`, mask values in output, and bridge agents with built-in Model Context Protocol (MCP) and Agent Client Protocol (ACP) servers.
+- **Docker-style commands:** `ps`, `logs`, `wait`, `stop`, `rm`, `inspect`, `start`, and `restart` follow familiar conventions.
 
 ## Install
 
@@ -19,10 +23,9 @@ The command line exposes the same managed processes to scripts and agents.
 curl -fsSL https://github.com/RchGrav/backmux/releases/latest/download/install.sh | sh
 ```
 
-The installer selects a Linux or macOS release archive and verifies its SHA-256
-checksum. On Linux with GNU `tar`, install `xz` if it is missing. On Windows,
-run the installer in Windows Subsystem for Linux (WSL).
-Follow the printed PATH instructions if your shell cannot find `backmux`.
+The installer selects the archive for your platform and verifies its SHA-256 checksum. Prebuilt archives cover Linux (`amd64`, `arm64`, and `armhf` in `gnu-static`, `gnu-dynamic`, and `musl-static`, plus `mipsel` and `riscv64` in `musl-static`) and macOS (`arm64` and `x86_64`). On Windows, run the installer in Windows Subsystem for Linux (WSL). On Linux with GNU `tar`, install `xz` if it is missing.
+
+Follow the printed `PATH` instructions if your shell cannot find `backmux`, then verify the install:
 
 ```sh
 backmux --version
@@ -49,8 +52,7 @@ backmux help
    backmux peek demo
    ```
 
-3. Attach with `backmux attach demo`. Press **Ctrl-Space**, then **]** to detach.
-   The shell keeps running.
+3. Attach with `backmux attach demo`. Press **Ctrl-Space**, then **]** to detach while the shell keeps running.
 
 4. Close the shell and remove the process record when you finish.
 
@@ -60,20 +62,77 @@ backmux help
    backmux delete demo
    ```
 
-Use `backmux peek demo --image demo.png` to save a color screen snapshot
-while the terminal is running. Use `--json` to read screen text and cursor
-information from a script.
+Use `backmux peek demo --image demo.png` to capture a color PNG snapshot with zero-based rulers, cursor marks, and last mouse coordinates. Use `--json` to read screen text and cursor state from a script.
 
 ## Use the terminal
 
-Run `backmux` in a terminal to show panes there. Press **Ctrl-Space**, then
-**Enter** to open a second shell in a pane. Press **Ctrl-Space**, then **?** to
-see the available controls.
+Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens one from inside a managed process). Press **Ctrl-Space**, then **Enter** to open another shell pane. Press **Ctrl-Space**, then **?** to see available controls.
 
-Press **Ctrl-Space**, then **,** to open playback paused for the active pane.
-Drag on the progress bar to seek. Press **Ctrl-Space**, then **r**, or run
-`backmux manager`, to browse retained process records and recordings. The manager can export standalone HTML or MP4 video.
-Video export requires FFmpeg with the `libx264` encoder.
+- **Panels and layouts:** Press **Ctrl-Space**, then **w** for the keyboard-driven windows panel, or **Ctrl-Space**, then **T** for the terminal panel across all 9 zones. Press **Ctrl-Space**, then **z** to zoom a pane, or **Ctrl-Space**, then **Z** to adjust view size from `1x1` to `6x6` quads.
+- **Playback and export:** Press **Ctrl-Space**, then **,** to open playback paused for the active pane. Drag on the progress bar to seek, trim an export range, or export standalone HTML (with reflowing Agent split-screen scrollback) or MP4 video (requires FFmpeg with `libx264`).
+- **Record Manager and logs:** Press **Ctrl-Space**, then **r**, or run `backmux manager`, to browse Running, Ended, Saved, Layouts, and Remotes tabs, edit records on live-validated editor pages, and play or export runs. Run `backmux logs --view TARGET` to filter logs interactively.
+- **Links:** Hold **Ctrl** and click a web address or OSC 8 link in a pane to open it in your browser (including Windows interop on WSL).
+
+## Capabilities
+
+### Process management
+
+| Feature | Details |
+| --- | --- |
+| Managed process records | `detach`, `call`, `server`, `run`, `create`, `start`, `restart`, and `recall` track terminals (pseudoterminals), pipe-input processes (`-i`), and services with durable IDs and launch recipes. |
+| Docker-style CLI | `ps -a`, `logs -n`, `wait`, `stop`, `rm`, `inspect`, and `ports` follow shell exit rules (127 missing command, 126 not executable). `backmux -w` runs in the foreground and returns the program's exit code. |
+| Restart policies | `--restart on-failure[:N]` and other policies back off from 1 s up to 30 s and reset after 10 s of uptime. |
+| Signal safety and atomicity | Before signaling, Backmux verifies boot ID, start time, executable path, and process group so a recycled PID is never signaled. Records write atomically under a store lock. |
+| User and system stores | Each user has a store; root-managed processes live in a system store with redacted public visibility. |
+| Keep Running and purge | `purge` removes unsaved ended records and unkept history; `purge all` stops running processes without Keep Running. Saved records remain. |
+| Shell execution without hooks | `backmux exec` runs commands in an idle managed shell using a single-use token over the console, without prompt hooks or injected shell environment variables. |
+
+### Terminal, panes, and panels
+
+| Feature | Details |
+| --- | --- |
+| Map of 9 zones | 9 zones of 9 windows of 4 quads (`18x18` quads) shared across terminals on the same machine. Each pane lives at a home quad; free quads fill by fixed rules. |
+| Views and dividers | Resize views from `1x1` to `6x6` quads with `Ctrl-Space Z`, zoom the active pane with `Ctrl-Space z`, apply tmux preset layouts (`Ctrl-Space Alt-1` to `Alt-5`), keep per-view divider ratios, or toggle a pure grid (`Ctrl-Space =`). |
+| Keyboard panels | Navigate quads, cut (`]`) and paste (`[`) panes across zones, resize views, and drag panes or windows from the windows panel (`Ctrl-Space w`) and terminal panel (`Ctrl-Space T`). |
+| Record Manager | `Ctrl-Space r` or `backmux manager` toggles Saved, Logs, Recordings, and Keep Running on single or tagged rows, edits process records, layouts, and remotes on validated editor pages, and launches or plays runs. |
+| Layouts and autoload | Save and load named layouts with each pane's launch recipe. Each zone reloads its last saved or loaded layout on startup. |
+
+### Recording and playback
+
+| Feature | Details |
+| --- | --- |
+| Move-stream format 5 (`.th5`) | `libth` records terminal writes, cursor moves, scrolls, resizes, and colors in program order on a 16 beats/s grid with 15 s keyframes and 4 min chunks. Idle terminals write nothing. |
+| Instant forward and reverse playback | Scrub forward or backward in the terminal (`Ctrl-Space ,`) from `0.001x` to `256x` with optional big-clock overlay (`/`). |
+| Self-contained HTML export | Exports a single offline HTML file with a player, font-size reflow, trimmed range export, and Agent split-screen scrollback mode for AI coding harnesses. |
+| MP4 export | Encodes video at 16 frames per second through FFmpeg with `libx264`. |
+
+### Agent control, MCP, and ACP
+
+| Feature | Details |
+| --- | --- |
+| Drive terminal user interfaces (TUIs) | `send` delivers text, keys, and zero-based mouse events; `wait` blocks on screen match, quiet interval, or exit; `peek` outputs text, JSON, or annotated PNG snapshots. |
+| Messaging and chat | `backmux msg`, `inbox`, and `monitor` exchange messages across harnesses and linked machines with verified sender headers (`--as` when processes share an app server). The floating chat window supports `Ctrl-S` screen attach. |
+| Adaptive help | `backmux help` detects whether a person or agent asks and whether it runs inside or outside Backmux, showing the matching workflow first. |
+| MCP server and broker | `backmux mcp` exposes non-terminal commands as MCP tools (`claude mcp add backmux -- backmux mcp`). `backmux mcp add\|ls\|rm` and `--broker` aggregate upstream MCP servers with context-efficient discovery and secret masking. |
+| ACP broker | `backmux acp` bridges an editor's ACP client to local or remote harnesses (`claude`, `codex`, `opencode`, `agy`, `gemini`) with optional MCP injection (`--session`) and vault masking (`--vault`). |
+
+### Remote machines and linking
+
+| Feature | Details |
+| --- | --- |
+| `backmux connect` and `--host` | Sign in over SSH, save the machine (`-k` installs your public key), and launch remote terminals with `--host NAME` or `backmux NAME`. |
+| Embedded shim | On Linux and macOS (`x86_64`, `aarch64`), Backmux copies an embedded static shim (`backmux-shim`) to `~/.cache/backmux/remote/`. No remote Backmux install is required. |
+| Survives disconnects | The remote holder owns the terminal, screen model, recorder, and spool log. The local relay reconnects automatically, acknowledges records to disk, and loses no output or input. |
+| Bidirectional linking | `backmux remote link NAME` merges process lists (`name@machine`), layouts, recordings, chat, and queued messages across machines running Backmux. |
+| Remote agent install and sign-in | `backmux remote agent-install` installs ACP harnesses in user space; `backmux remote agent-auth` relays loopback OAuth sign-in callbacks over the shim tunnel to your local browser. |
+
+### Secrets vault
+
+| Feature | Details |
+| --- | --- |
+| Encrypted per-user vault | `backmux secret set\|ls\|rm\|get` stores named secrets in `<store>/vault` (mode `0600`, format `BMV1`, XChaCha20-Poly1305 with HKDF-SHA256 key derivation). Values are never accepted on the command line. |
+| Launch injection | Pass `--secret ENV=NAME` to `run`, `call`, `detach`, `server`, or `create`. Process records store only the reference, never the secret value. |
+| Output masking | Active secret values are replaced with `[secret:NAME]` in `peek`, `logs`, and ACP/MCP broker streams. |
 
 ## Find a workflow
 
@@ -86,10 +145,10 @@ Video export requires FFmpeg with the `libx264` encoder.
 | Exchange messages across harnesses | `backmux help messaging` | [Messaging](src/cli/help/guides/messaging.txt) |
 | Run a background service or job | `backmux help service` | [Background processes](src/cli/help/guides/service.txt) |
 | Play or export a recording | `backmux help manager` | [Record Manager](src/cli/help/commands/manager.txt) |
+| Run and link remote machines | `backmux help remote` | [Remote machines](docs/remote.md) |
+| Manage encrypted secrets | `backmux help secret` | [Secrets](docs/secrets.md) |
+| Bridge agents with MCP or ACP | `backmux help mcp` / `backmux help acp` | [MCP](src/cli/help/commands/mcp.txt) · [ACP](src/cli/help/commands/acp.txt) |
 
-Backmux opens the agent workflow reference by default when it detects an
-agent harness. Run `backmux help all` for the command and topic index.
-Run `backmux COMMAND --help` for the usage and options of one command.
+Run `backmux help all` for the full command and topic index, or `backmux COMMAND --help` for one command's usage and options.
 
-[Documentation](docs/index.md) · [Contributing](CONTRIBUTING.md) ·
-[Changelog](CHANGELOG.md) · [License](LICENSE)
+[Documentation](docs/index.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)

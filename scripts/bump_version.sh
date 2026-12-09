@@ -25,7 +25,7 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
 }
 
 git fetch --tags --quiet 2>/dev/null || true
-latest="$(git tag -l 'v*' --sort=-v:refname | head -n1)"
+latest="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || git tag -l 'v*' --sort=-v:refname | head -n1)"
 [ -n "$latest" ] || latest="v0.0.0"
 
 case "$bump" in
