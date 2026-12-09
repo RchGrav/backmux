@@ -172,8 +172,14 @@ pub struct EnvVar {
     pub value: String,
 }
 
+fn default_stdio_type() -> String {
+    "stdio".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerConfig {
+    #[serde(rename = "type", default = "default_stdio_type")]
+    pub transport_type: String,
     pub name: String,
     pub command: String,
     #[serde(default)]
@@ -327,6 +333,7 @@ pub struct RequestPermissionParams {
 /// MCP server with explicit `--session <backmux_id>` identity.
 pub fn backmux_mcp_server_config(backmux_bin: &str, backmux_session_id: &str) -> McpServerConfig {
     McpServerConfig {
+        transport_type: default_stdio_type(),
         name: "backmux".to_string(),
         command: backmux_bin.to_string(),
         args: vec![

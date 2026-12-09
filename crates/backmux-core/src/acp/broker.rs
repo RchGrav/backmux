@@ -21,14 +21,21 @@ use crate::acp::protocol::{
     backmux_mcp_server_config, inject_backmux_mcp_server, JsonRpcId, JsonRpcResponse,
 };
 use crate::acp::transport::build_ssh_env_command;
+pub use crate::acp::transport::{
+    resolve_backmux_bin, resolve_local_backmux_bin, resolve_remote_backmux_bin,
+    DEFAULT_REMOTE_BACKMUX_BIN,
+};
 use crate::vault::mask::{mask_json_value, MaskStream, SecretMasker};
 use crate::vault::Vault;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
 /// Configuration for running the ACP stdio broker.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AcpBrokerConfig {
-    pub backmux_bin: String,
+    /// Optional path to the `backmux` executable for injected `mcpServers`.
+    /// When `None` or non-absolute, resolves to the current executable locally
+    /// or to a remote absolute path on `--host`.
+    pub backmux_bin: Option<String>,
     pub backmux_session_id: Option<String>,
     /// Optional remote SSH host (`--host <name>`).
     pub host: Option<String>,
@@ -38,19 +45,6 @@ pub struct AcpBrokerConfig {
     pub harness: Option<String>,
     /// Explicit command argv (`-- <cmd> [args...]`); takes precedence over `harness`.
     pub command: Vec<String>,
-}
-
-impl Default for AcpBrokerConfig {
-    fn default() -> Self {
-        Self {
-            backmux_bin: "backmux".to_string(),
-            backmux_session_id: None,
-            host: None,
-            cwd: None,
-            harness: None,
-            command: Vec::new(),
-        }
-    }
 }
 
 /// Transforms a client-to-agent JSON-RPC line, injecting the Backmux MCP
@@ -71,7 +65,10 @@ pub fn rewrite_client_line(line: &str, backmux_bin: &str, session_id: Option<&st
     let method = val.get("method").and_then(Value::as_str).unwrap_or("");
     if method == "session/new" || method == "session/load" || method == "session/resume" {
         if let Some(params) = val.get_mut("params") {
-            let cfg = backmux_mcp_server_config(backmux_bin, sid);
+            let resolved_bin = resolve_local_backmux_bin(
+                if backmux_bin.is_empty() { None } else { Some(backmux_bin) },
+            );
+            let cfg = backmux_mcp_server_config(&resolved_bin, sid);
             inject_backmux_mcp_server(params, &cfg);
             if let Ok(rewritten) = serde_json::to_string(&val) {
                 return rewritten;
@@ -267,12 +264,18 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         }
     });
 
+    let resolved_backmux_bin = if config.backmux_session_id.is_some() {
+        resolve_backmux_bin(config.backmux_bin.as_deref(), config.host.as_deref())
+    } else {
+        String::new()
+    };
+
     let res = run_proxy_streams(
         BufReader::new(io::stdin()),
         io::stdout(),
         BufReader::new(agent_stdout),
         agent_stdin,
-        config.backmux_bin.clone(),
+        resolved_backmux_bin,
         config.backmux_session_id.clone(),
         masker,
     );
@@ -386,9 +389,16 @@ mod tests {
         let req = r#"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}"#;
         let rewritten = rewrite_client_line(req, "backmux", Some("pane-9"));
         let parsed: Value = serde_json::from_str(&rewritten).unwrap();
-        assert_eq!(parsed["params"]["mcpServers"][0]["name"], "backmux");
+        let entry = &parsed["params"]["mcpServers"][0];
+        assert_eq!(entry["type"], "stdio");
+        assert_eq!(entry["name"], "backmux");
+        let cmd = entry["command"].as_str().unwrap();
+        assert!(
+            std::path::Path::new(cmd).is_absolute(),
+            "injected stdio command must be an absolute path, got: {cmd}"
+        );
         assert_eq!(
-            parsed["params"]["mcpServers"][0]["args"],
+            entry["args"],
             serde_json::json!(["mcp", "--session", "pane-9"])
         );
 
@@ -404,6 +414,45 @@ mod tests {
         // SSH host starting with '-' is rejected to prevent option injection.
         assert!(build_ssh_env_command("-oProxyCommand=id", &["claude".to_string()], None, 0, None).is_err());
         assert!(build_ssh_env_command("devbox.example", &["claude".to_string()], Some("/tmp"), 0, Some("claude")).is_ok());
+    }
+
+    #[test]
+    fn mcp_server_command_resolves_and_preserves_absolute_paths() {
+        let req = r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}"#;
+
+        // None and bare "backmux" resolve locally to an absolute executable path.
+        let from_none = resolve_local_backmux_bin(None);
+        let from_bare = resolve_local_backmux_bin(Some("backmux"));
+        assert!(std::path::Path::new(&from_none).is_absolute());
+        assert_eq!(from_none, from_bare);
+
+        // Empty backmux_bin in rewrite_client_line also resolves to an absolute path.
+        let rewritten_empty = rewrite_client_line(req, "", Some("pane-1"));
+        let parsed_empty: Value = serde_json::from_str(&rewritten_empty).unwrap();
+        assert_eq!(parsed_empty["params"]["mcpServers"][0]["type"], "stdio");
+        assert_eq!(parsed_empty["params"]["mcpServers"][0]["command"], from_none);
+
+        // Explicit absolute path is preserved verbatim.
+        let explicit = "/opt/custom/bin/backmux";
+        assert_eq!(resolve_local_backmux_bin(Some(explicit)), explicit);
+        let rewritten_abs = rewrite_client_line(req, explicit, Some("pane-2"));
+        let parsed_abs: Value = serde_json::from_str(&rewritten_abs).unwrap();
+        assert_eq!(parsed_abs["params"]["mcpServers"][0]["type"], "stdio");
+        assert_eq!(parsed_abs["params"]["mcpServers"][0]["command"], explicit);
+
+        // Remote --host preserves explicit absolute path and falls back to an
+        // absolute path when probing is unavailable.
+        assert_eq!(
+            resolve_backmux_bin(Some("/srv/backmux/bin/backmux"), Some("devbox")),
+            "/srv/backmux/bin/backmux"
+        );
+        let remote_fallback = resolve_backmux_bin(None, Some("-invalid-host"));
+        assert_eq!(remote_fallback, DEFAULT_REMOTE_BACKMUX_BIN);
+        assert!(remote_fallback.starts_with('/'));
+
+        // Overridden bare name resolves via PATH.
+        let sh_path = resolve_local_backmux_bin(Some("sh"));
+        assert!(std::path::Path::new(&sh_path).is_absolute());
     }
 
     #[test]
