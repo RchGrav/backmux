@@ -193,7 +193,7 @@ void bm_oauth_relay_stop(bm_oauth_relay_t *relay);
 /* --- ACP stdio broker --- */
 
 typedef struct {
-    const char *backmux_bin;        /* NULL defaults to "backmux" */
+    const char *backmux_bin;        /* NULL resolves to current exe (local) or remote abs path (--host) */
     const char *backmux_session_id; /* NULL disables automatic mcpServers injection */
     const char *host;               /* Optional --host <name> SSH target */
     const char *cwd;                /* Optional --cwd <dir> */

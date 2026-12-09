@@ -21,14 +21,21 @@ use crate::acp::protocol::{
     backmux_mcp_server_config, inject_backmux_mcp_server, JsonRpcId, JsonRpcResponse,
 };
 use crate::acp::transport::build_ssh_env_command;
+pub use crate::acp::transport::{
+    build_remote_probe_command, resolve_backmux_bin, resolve_local_backmux_bin,
+    resolve_remote_backmux_bin,
+};
 use crate::vault::mask::{mask_json_value, MaskStream, SecretMasker};
 use crate::vault::Vault;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
 /// Configuration for running the ACP stdio broker.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AcpBrokerConfig {
-    pub backmux_bin: String,
+    /// Optional path to the `backmux` executable for injected `mcpServers`.
+    /// When `None` or non-absolute, resolves to the current executable locally
+    /// or to a remote absolute path on `--host`.
+    pub backmux_bin: Option<String>,
     pub backmux_session_id: Option<String>,
     /// Optional remote SSH host (`--host <name>`).
     pub host: Option<String>,
@@ -40,25 +47,17 @@ pub struct AcpBrokerConfig {
     pub command: Vec<String>,
 }
 
-impl Default for AcpBrokerConfig {
-    fn default() -> Self {
-        Self {
-            backmux_bin: "backmux".to_string(),
-            backmux_session_id: None,
-            host: None,
-            cwd: None,
-            harness: None,
-            command: Vec::new(),
-        }
-    }
-}
-
 /// Transforms a client-to-agent JSON-RPC line, injecting the Backmux MCP
-/// server entry on `session/new` and `session/load` when configured.
+/// server entry on `session/new` and `session/load` when both an already-
+/// resolved absolute `backmux_bin` and a `session_id` are provided.
 /// Always strips trailing `\r`/`\n` so callers can append a single `\n`.
-pub fn rewrite_client_line(line: &str, backmux_bin: &str, session_id: Option<&str>) -> String {
+pub fn rewrite_client_line(
+    line: &str,
+    backmux_bin: Option<&str>,
+    session_id: Option<&str>,
+) -> String {
     let stripped = line.trim_end_matches(['\r', '\n']);
-    let Some(sid) = session_id else {
+    let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) else {
         return stripped.to_string();
     };
     let trimmed = stripped.trim();
@@ -71,7 +70,7 @@ pub fn rewrite_client_line(line: &str, backmux_bin: &str, session_id: Option<&st
     let method = val.get("method").and_then(Value::as_str).unwrap_or("");
     if method == "session/new" || method == "session/load" || method == "session/resume" {
         if let Some(params) = val.get_mut("params") {
-            let cfg = backmux_mcp_server_config(backmux_bin, sid);
+            let cfg = backmux_mcp_server_config(bin, sid);
             inject_backmux_mcp_server(params, &cfg);
             if let Ok(rewritten) = serde_json::to_string(&val) {
                 return rewritten;
@@ -100,7 +99,7 @@ pub fn run_proxy_streams<CR, CW, AR, AW>(
     client_out: CW,
     agent_in: AR,
     mut agent_out: AW,
-    backmux_bin: String,
+    backmux_bin: Option<String>,
     session_id: Option<String>,
     masker: Arc<SecretMasker>,
 ) -> Result<(), AcpError>
@@ -133,7 +132,8 @@ where
                 }
                 BoundedLine::Line(s) => s,
             };
-            let rewritten = rewrite_client_line(&line, &backmux_bin, session_id.as_deref());
+            let rewritten =
+                rewrite_client_line(&line, backmux_bin.as_deref(), session_id.as_deref());
             agent_out
                 .write_all(rewritten.as_bytes())
                 .and_then(|_| agent_out.write_all(b"\n"))
@@ -267,12 +267,30 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         }
     });
 
+    let resolved_backmux_bin = if config.backmux_session_id.is_some() {
+        let resolved = resolve_backmux_bin(config.backmux_bin.as_deref(), config.host.as_deref());
+        if resolved.is_none() {
+            if let Some(host) = &config.host {
+                eprintln!(
+                    "backmux: warning: backmux was not found on {host}; the agent gets no Backmux MCP tools there"
+                );
+            } else {
+                eprintln!(
+                    "backmux: warning: backmux executable path could not be resolved; the agent gets no Backmux MCP tools"
+                );
+            }
+        }
+        resolved
+    } else {
+        None
+    };
+
     let res = run_proxy_streams(
         BufReader::new(io::stdin()),
         io::stdout(),
         BufReader::new(agent_stdout),
         agent_stdin,
-        config.backmux_bin.clone(),
+        resolved_backmux_bin,
         config.backmux_session_id.clone(),
         masker,
     );
@@ -384,13 +402,15 @@ mod tests {
     #[test]
     fn broker_injects_mcp_server_and_masks_agent_output() {
         let req = r#"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}"#;
-        let rewritten = rewrite_client_line(req, "backmux", Some("pane-9"));
+        let resolved = resolve_local_backmux_bin(Some("backmux")).unwrap();
+        let rewritten = rewrite_client_line(req, Some(&resolved), Some("pane-9"));
         let parsed: Value = serde_json::from_str(&rewritten).unwrap();
-        assert_eq!(parsed["params"]["mcpServers"][0]["name"], "backmux");
-        assert_eq!(
-            parsed["params"]["mcpServers"][0]["args"],
-            serde_json::json!(["mcp", "--session", "pane-9"])
-        );
+        let entry = &parsed["params"]["mcpServers"][0];
+        assert_eq!(entry["type"], "stdio");
+        assert_eq!(entry["name"], "backmux");
+        let cmd = entry["command"].as_str().unwrap();
+        assert!(std::path::Path::new(cmd).is_absolute());
+        assert_eq!(entry["args"], serde_json::json!(["mcp", "--session", "pane-9"]));
 
         let masker = SecretMasker::from_pairs([("API_KEY", "sk-live-987654")]).unwrap();
         let agent_line = r#"{"jsonrpc":"2.0","method":"session/update","params":{"text":"leaked sk-live-987654 here"}}"#;
@@ -398,12 +418,30 @@ mod tests {
         assert!(masked.contains("[secret:API_KEY]"));
         assert!(!masked.contains("sk-live-987654"));
 
-        // Trailing newlines are stripped even when session_id is None.
-        assert_eq!(rewrite_client_line("hello\r\n", "backmux", None), "hello");
+        // Trailing newlines are stripped even when session_id or backmux_bin is None.
+        assert_eq!(rewrite_client_line("hello\r\n", Some(&resolved), None), "hello");
+        assert_eq!(rewrite_client_line(req, None, Some("pane-9")), req);
 
         // SSH host starting with '-' is rejected to prevent option injection.
         assert!(build_ssh_env_command("-oProxyCommand=id", &["claude".to_string()], None, 0, None).is_err());
         assert!(build_ssh_env_command("devbox.example", &["claude".to_string()], Some("/tmp"), 0, Some("claude")).is_ok());
+    }
+
+    #[test]
+    fn mcp_server_command_preserves_absolute_path_and_skips_when_missing() {
+        let req = r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work","mcpServers":[]}}"#;
+
+        let explicit = "/opt/custom/bin/backmux";
+        let rewritten_abs = rewrite_client_line(req, Some(explicit), Some("pane-2"));
+        let parsed_abs: Value = serde_json::from_str(&rewritten_abs).unwrap();
+        assert_eq!(parsed_abs["params"]["mcpServers"][0]["type"], "stdio");
+        assert_eq!(parsed_abs["params"]["mcpServers"][0]["name"], "backmux");
+        assert_eq!(parsed_abs["params"]["mcpServers"][0]["command"], explicit);
+
+        // Skipping injection when resolved backmux_bin is None leaves mcpServers untouched.
+        let skipped = rewrite_client_line(req, None, Some("pane-3"));
+        let parsed_skipped: Value = serde_json::from_str(&skipped).unwrap();
+        assert_eq!(parsed_skipped["params"]["mcpServers"], serde_json::json!([]));
     }
 
     #[test]

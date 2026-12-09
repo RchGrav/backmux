@@ -61,8 +61,7 @@ pub unsafe extern "C" fn bm_acp_run_broker(
         let cfg_ref = &*cfg;
 
         let backmux_bin = match opt_cstr(cfg_ref.backmux_bin, "backmux_bin") {
-            Ok(Some(s)) => s,
-            Ok(None) => "backmux".to_string(),
+            Ok(v) => v,
             Err((code, msg)) => {
                 write_error(err, err_cap, &msg);
                 return code;
