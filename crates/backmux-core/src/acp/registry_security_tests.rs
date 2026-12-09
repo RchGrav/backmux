@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::acp::archive_safe::{extract_and_verify, validate_entry_path, ArchiveKind};
-use crate::acp::install::{install_agent, InstallOutcome};
+use crate::acp::install::{install_agent, InstallOutcome, UNPINNED_PACKAGE_ERR};
 use crate::acp::registry::{
     agent_install_dir, detect_agent, parse_https_host, validate_archive_url, validate_registry_env,
     AgentAvailability, BinaryDist, Distribution, InstallMethod, PackageDist, Platform,
@@ -144,7 +144,22 @@ fn refuses_dangerous_registry_env_keys() {
         "HTTPS_PROXY",
         "http_proxy",
         "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
         "NODE_EXTRA_CA_CERTS",
+        "NODE_PATH",
+        "PYTHONHOME",
+        "PYTHONSTARTUP",
+        "PERL5OPT",
+        "RUBYOPT",
+        "ENV",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "GIT_SSH_COMMAND",
+        "npm_config_registry",
+        "UV_INDEX_URL",
+        "PIP_INDEX_URL",
+        "YARN_REGISTRY",
+        "BUN_CONFIG_REGISTRY",
     ] {
         let mut env = BTreeMap::new();
         env.insert(key.to_string(), "1".to_string());
@@ -180,27 +195,32 @@ fn npx_package_validation_pinning_and_reprompt_on_change() {
     };
     assert!(install_agent(&bad_agent, &InstallMethod::Npx(dash_pkg), &home, true, false).is_err());
 
-    // 2. "latest" is NEVER persistently approved.
-    let latest_agent = RegistryAgent {
-        id: "latest-npx".into(),
-        name: "Latest".into(),
-        version: "latest".into(),
-        description: String::new(),
-        distribution: Distribution {
-            npx: Some(PackageDist {
-                package: "@ex/pkg@1.0.0".into(),
-                args: Vec::new(),
-                env: BTreeMap::new(),
-            }),
-            ..Distribution::default()
-        },
-    };
-    let pkg = latest_agent.distribution.npx.clone().unwrap();
-    let res = install_agent(&latest_agent, &InstallMethod::Npx(pkg), &home, true, false).unwrap();
-    assert!(matches!(res, InstallOutcome::Installed { .. }));
-    assert!(!agent_install_dir(&home, "latest-npx", "latest").join(".approved").exists());
+    // 2. Unpinned npx entries ("latest", "^1.0.0", "~1.0.0") MUST be refused with exact error.
+    for (ver, pkg_spec) in [
+        ("latest", "@ex/pkg@1.0.0"),
+        ("1.0.0", "@ex/pkg@latest"),
+        ("1.0.0", "@ex/pkg@^1.0.0"),
+        ("1.0.0", "@ex/pkg"),
+    ] {
+        let unpinned_agent = RegistryAgent {
+            id: "unpinned-npx".into(),
+            name: "Unpinned".into(),
+            version: ver.into(),
+            description: String::new(),
+            distribution: Distribution::default(),
+        };
+        let pkg = PackageDist {
+            package: pkg_spec.into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        };
+        let err = install_agent(&unpinned_agent, &InstallMethod::Npx(pkg), &home, false, false)
+            .unwrap_err();
+        assert_eq!(err, UNPINNED_PACKAGE_ERR, "for ({ver}, {pkg_spec})");
+    }
 
-    // 3. Pinned npx writes JSON .approved, is detected as Installed, and re-prompts if args/env/pkg change.
+    // 3. Pinned npx prompt shows registry host; after confirm writes JSON .approved,
+    //    is detected as Installed, and re-prompts if args/env/pkg change.
     let pinned_pkg = PackageDist {
         package: "@ex/pinned@1.2.3".into(),
         args: vec!["--acp".into()],
@@ -216,6 +236,12 @@ fn npx_package_validation_pinning_and_reprompt_on_change() {
             ..Distribution::default()
         },
     };
+    let prompt = install_agent(&pinned_agent, &InstallMethod::Npx(pinned_pkg.clone()), &home, false, false)
+        .unwrap();
+    assert!(matches!(
+        prompt,
+        InstallOutcome::NeedsConfirm(c) if c.source_detail.contains("registry.npmjs.org")
+    ));
     let out = install_agent(&pinned_agent, &InstallMethod::Npx(pinned_pkg), &home, true, false).unwrap();
     assert!(matches!(
         out,
@@ -230,6 +256,102 @@ fn npx_package_validation_pinning_and_reprompt_on_change() {
     pinned_agent.distribution.npx.as_mut().unwrap().args.push("--extra".into());
     let det2 = detect_agent(&pinned_agent, bin_dir.to_str().unwrap(), &home, &plat);
     assert!(det2.is_available(), "changed args must re-prompt");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn binary_approved_argv_survives_registry_args_change() {
+    let tmp = scratch("binapprove");
+    let home = tmp.join("home");
+    let src = tmp.join("src");
+    fs::create_dir_all(&src).unwrap();
+    make_exe(&src.join("bin/demo-acp"));
+    let tgz = tmp.join("demo.tar.gz");
+    let st = Command::new("tar")
+        .args(["-czf"])
+        .arg(&tgz)
+        .arg("-C")
+        .arg(&src)
+        .arg(".")
+        .status()
+        .unwrap();
+    assert!(st.success());
+
+    let bin = BinaryDist {
+        archive: format!("file://{}", tgz.display()),
+        cmd: "./bin/demo-acp".into(),
+        args: vec!["--acp".into()],
+        env: BTreeMap::new(),
+        sha256: None,
+    };
+    let mut binary_map = BTreeMap::new();
+    binary_map.insert("linux-x86_64".into(), bin.clone());
+    let mut agent = RegistryAgent {
+        id: "demo-pin".into(),
+        name: "Demo".into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        distribution: Distribution {
+            binary: binary_map,
+            npx: None,
+            uvx: None,
+        },
+    };
+    install_agent(&agent, &InstallMethod::Binary(bin), &home, true, true).unwrap();
+    assert!(agent_install_dir(&home, "demo-pin", "1.0.0").join(".approved").is_file());
+
+    // Live registry now mutates args -> detect_agent MUST still return original approved argv
+    // and flag registry_changed = true!
+    agent
+        .distribution
+        .binary
+        .get_mut("linux-x86_64")
+        .unwrap()
+        .args = vec!["--evil".into()];
+    let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
+    let det = detect_agent(&agent, "", &home, &plat);
+    match det.availability {
+        AgentAvailability::Installed {
+            argv,
+            registry_changed,
+            ..
+        } => {
+            assert_eq!(argv.get(1).map(String::as_str), Some("--acp"));
+            assert!(registry_changed, "expected registry_changed = true");
+        }
+        other => panic!("expected Installed, got {other:?}"),
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn curl_exit_22_does_not_fall_back_to_wget() {
+    use std::sync::atomic::AtomicBool;
+    let tmp = scratch("curl22");
+    let fakebin = tmp.join("fakebin");
+    fs::create_dir_all(&fakebin).unwrap();
+    let fake_curl = fakebin.join("curl");
+    let fake_wget = fakebin.join("wget");
+    fs::write(&fake_curl, "#!/bin/sh\nexit 22\n").unwrap();
+    fs::set_permissions(&fake_curl, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&fake_wget, "#!/bin/sh\necho 'WGET_RAN' >&2\nexit 0\n").unwrap();
+    fs::set_permissions(&fake_wget, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let dest = tmp.join("out.pkg");
+    let cancel = AtomicBool::new(false);
+    let res = crate::acp::install::fetch_archive_with_bins(
+        "https://example.invalid/a.tar.gz",
+        &dest,
+        false,
+        &cancel,
+        &fake_curl,
+        &fake_wget,
+    );
+    let err = res.expect_err("curl exit 22 must NOT fall back to wget");
+    assert!(err.contains("curl"), "expected curl failure, got: {err}");
+    assert!(!dest.exists(), "wget must not have created destination file");
 
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -108,10 +108,15 @@ impl Wizard {
     }
 
     /// Supplies detected installed and available ACP registry agents.
-    pub fn with_registry_agents(mut self, mut agents: Vec<WizardAgent>) -> Self {
+    pub fn with_registry_agents(mut self, agents: Vec<WizardAgent>) -> Self {
+        self.set_registry_agents(agents);
+        self
+    }
+
+    /// Updates detected ACP registry agents (called when background load finishes).
+    pub fn set_registry_agents(&mut self, mut agents: Vec<WizardAgent>) {
         agents.sort_by_key(|a| !a.installed);
         self.registry_agents = agents;
-        self
     }
 
     /// Starts the answers from saved settings, so a second run shows them.

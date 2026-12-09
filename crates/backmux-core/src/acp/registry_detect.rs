@@ -1,8 +1,8 @@
 //! Local installation detection for ACP registry agents.
 //!
-//! Checks `~/.cache/backmux/agents/<id>/<version>/`, legacy `<id>/acp-run`,
-//! and `PATH` (only for built-in `find_harness` entries, using only Backmux's
-//! built-in args and never registry `args` or `env`).
+//! Checks `~/.cache/backmux/agents/<id>/<version>/` (reading pinned `.approved`
+//! markers so live registry `args`/`env` changes never take effect unreviewed),
+//! legacy `<id>/acp-run`, and `PATH` (only for built-in `find_harness` entries).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -40,6 +40,8 @@ pub enum AgentAvailability {
         source: InstallSource,
         argv: Vec<String>,
         env: Vec<(String, String)>,
+        /// True when the live registry changed `args` or `env` after approval.
+        registry_changed: bool,
     },
     Available(InstallMethod),
     Unsupported(String),
@@ -59,15 +61,34 @@ impl AgentEntry {
     pub fn is_available(&self) -> bool {
         matches!(self.availability, AgentAvailability::Available(_))
     }
+
+    pub fn registry_changed(&self) -> bool {
+        matches!(
+            self.availability,
+            AgentAvailability::Installed {
+                registry_changed: true,
+                ..
+            }
+        )
+    }
 }
 
-/// Pinned approval record stored at `~/.cache/backmux/agents/<id>/<version>/.approved`.
+/// Pinned approval record for `npx`/`uvx` at `<install_dir>/.approved`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovedMarker {
     pub package: String,
     pub version: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+}
+
+/// Pinned approval record for a binary install at `<install_dir>/.approved`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovedBinary {
+    pub argv: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub host: String,
+    pub sha256: Option<String>,
 }
 
 pub fn is_executable(p: &Path) -> bool {
@@ -89,21 +110,47 @@ pub fn env_vec(map: &BTreeMap<String, String>) -> Vec<(String, String)> {
     map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-/// True when `version` is not `"latest"` and `package` specifies an explicit
-/// version pin (e.g. `pkg@1.2.3`, `@scope/pkg@1.2.3`, or `pkg==1.2.3`).
-pub fn is_pinned_package(version: &str, package: &str) -> bool {
-    if version.is_empty() || version.eq_ignore_ascii_case("latest") {
+/// Matches exact semver: `^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$`.
+/// Rejects ranges (`^`, `~`, `>`, `<`, `*`, `x`) and tags (`latest`, `next`).
+pub fn is_exact_semver(v: &str) -> bool {
+    if v.is_empty() {
         return false;
     }
-    if package.is_empty() || package.starts_with('-') {
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (v, None),
+    };
+    if core.is_empty()
+        || !core
+            .split('.')
+            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    if let Some(p) = pre {
+        if p.is_empty()
+            || !p
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when `version` is an exact semver AND `package` specifies an exact
+/// semver pin (e.g. `pkg@1.2.3`, `@scope/pkg@1.2.3-rc.1`, or `pkg==1.2.3`).
+pub fn is_pinned_package(version: &str, package: &str) -> bool {
+    if !is_exact_semver(version) || package.is_empty() || package.starts_with('-') {
         return false;
     }
     if let Some((_, ver)) = package.split_once("==") {
-        return !ver.is_empty() && !ver.eq_ignore_ascii_case("latest");
+        return is_exact_semver(ver);
     }
     let search = package.strip_prefix('@').unwrap_or(package);
     if let Some((_, ver)) = search.rsplit_once('@') {
-        return !ver.is_empty() && !ver.eq_ignore_ascii_case("latest");
+        return is_exact_semver(ver);
     }
     false
 }
@@ -114,7 +161,11 @@ pub fn package_argv(runner: &str, pkg: &PackageDist) -> Result<Vec<String>, Stri
     if pkg.package.is_empty() || pkg.package.starts_with('-') {
         return Err(format!("invalid {runner} package name: '{}'", pkg.package));
     }
-    if pkg.package.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+    if pkg
+        .package
+        .bytes()
+        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
         return Err(format!("invalid {runner} package name: '{}'", pkg.package));
     }
     let mut argv = vec![runner.to_string()];
@@ -127,7 +178,7 @@ pub fn package_argv(runner: &str, pkg: &PackageDist) -> Result<Vec<String>, Stri
     Ok(argv)
 }
 
-fn marker_matches(marker_path: &Path, version: &str, pkg: &PackageDist) -> bool {
+fn package_marker_matches(marker_path: &Path, version: &str, pkg: &PackageDist) -> bool {
     if !is_pinned_package(version, &pkg.package) {
         return false;
     }
@@ -144,6 +195,17 @@ fn marker_matches(marker_path: &Path, version: &str, pkg: &PackageDist) -> bool 
         && saved.version == version
         && saved.args == pkg.args
         && saved.env == pkg.env
+}
+
+fn load_approved_binary(marker_path: &Path, install_dir: &Path) -> Option<ApprovedBinary> {
+    let text = fs::read_to_string(marker_path).ok()?;
+    let saved = serde_json::from_str::<ApprovedBinary>(&text).ok()?;
+    let bin_path = Path::new(saved.argv.first()?);
+    if !bin_path.starts_with(install_dir) || !is_executable(bin_path) {
+        return None;
+    }
+    validate_registry_env(&saved.env).ok()?;
+    Some(saved)
 }
 
 /// Resolves an agent's local installation status on `platform`.
@@ -170,24 +232,40 @@ pub fn detect_agent(
     let platform_key = platform.key();
     let bin_dist = agent.distribution.binary.get(&platform_key);
     let install_dir = agent_install_dir(home, &agent.id, ver);
+    let marker_path = install_dir.join(".approved");
 
-    // 1. Installed by Backmux in `~/.cache/backmux/agents/<id>/<version>/`.
+    // 1a. Binary installed by Backmux with a pinned `.approved` record: ALWAYS
+    //     launch ONLY the approved argv/env, never live registry args/env.
+    if let Some(approved) = load_approved_binary(&marker_path, &install_dir) {
+        let changed = bin_dist.is_some_and(|bin| {
+            approved.argv.get(1..).unwrap_or(&[]) != bin.args.as_slice() || approved.env != bin.env
+        });
+        let bin_path = PathBuf::from(&approved.argv[0]);
+        return AgentEntry {
+            agent: agent.clone(),
+            availability: AgentAvailability::Installed {
+                source: InstallSource::Cache(bin_path),
+                argv: approved.argv,
+                env: env_vec(&approved.env),
+                registry_changed: changed,
+            },
+        };
+    }
+
+    // 1b. Binary present in cache without `.approved` (never applies registry args/env).
     if let Some(bin) = bin_dist {
-        if validate_registry_env(&bin.env).is_ok() {
-            if let Some(rel) = safe_relative_cmd(&bin.cmd) {
-                let candidate = install_dir.join(rel);
-                if is_executable(&candidate) {
-                    let mut argv = vec![candidate.to_string_lossy().into_owned()];
-                    argv.extend(bin.args.iter().cloned());
-                    return AgentEntry {
-                        agent: agent.clone(),
-                        availability: AgentAvailability::Installed {
-                            source: InstallSource::Cache(candidate),
-                            argv,
-                            env: env_vec(&bin.env),
-                        },
-                    };
-                }
+        if let Some(rel) = safe_relative_cmd(&bin.cmd) {
+            let candidate = install_dir.join(rel);
+            if is_executable(&candidate) {
+                return AgentEntry {
+                    agent: agent.clone(),
+                    availability: AgentAvailability::Installed {
+                        source: InstallSource::Cache(candidate.clone()),
+                        argv: vec![candidate.to_string_lossy().into_owned()],
+                        env: Vec::new(),
+                        registry_changed: false,
+                    },
+                };
             }
         }
     }
@@ -199,13 +277,17 @@ pub fn detect_agent(
                 source: InstallSource::Cache(versioned_run.clone()),
                 argv: vec![versioned_run.to_string_lossy().into_owned()],
                 env: Vec::new(),
+                registry_changed: false,
             },
         };
     }
-    let marker_path = install_dir.join(".approved");
+
+    // 1c. Pinned `npx`/`uvx` package with matching `.approved` record.
     if marker_path.is_file() {
         if let Some(pkg) = &agent.distribution.npx {
-            if find_on_path(path_var, "npx").is_some() && marker_matches(&marker_path, ver, pkg) {
+            if find_on_path(path_var, "npx").is_some()
+                && package_marker_matches(&marker_path, ver, pkg)
+            {
                 if let Ok(argv) = package_argv("npx", pkg) {
                     return AgentEntry {
                         agent: agent.clone(),
@@ -213,13 +295,16 @@ pub fn detect_agent(
                             source: InstallSource::ApprovedPackage,
                             argv,
                             env: env_vec(&pkg.env),
+                            registry_changed: false,
                         },
                     };
                 }
             }
         }
         if let Some(pkg) = &agent.distribution.uvx {
-            if find_on_path(path_var, "uvx").is_some() && marker_matches(&marker_path, ver, pkg) {
+            if find_on_path(path_var, "uvx").is_some()
+                && package_marker_matches(&marker_path, ver, pkg)
+            {
                 if let Ok(argv) = package_argv("uvx", pkg) {
                     return AgentEntry {
                         agent: agent.clone(),
@@ -227,6 +312,7 @@ pub fn detect_agent(
                             source: InstallSource::ApprovedPackage,
                             argv,
                             env: env_vec(&pkg.env),
+                            registry_changed: false,
                         },
                     };
                 }
@@ -243,6 +329,7 @@ pub fn detect_agent(
                 source: InstallSource::Cache(legacy_run.clone()),
                 argv: vec![legacy_run.to_string_lossy().into_owned()],
                 env: Vec::new(),
+                registry_changed: false,
             },
         };
     }
@@ -269,6 +356,7 @@ pub fn detect_agent(
                     source: InstallSource::Path(found),
                     argv,
                     env: Vec::new(),
+                    registry_changed: false,
                 },
             };
         }
@@ -326,7 +414,7 @@ pub fn detect_registry_agents(
 pub type ResolvedAgentLaunch = (Vec<String>, Vec<(String, String)>);
 
 /// Resolves an installed registry agent's launch command and env, preferring
-/// `~/.cache/backmux/agents/<id>/<version>/` over `PATH`.
+/// `~/.cache/backmux/agents/<id>/<version>/` (approved `.approved` record) over `PATH`.
 pub fn resolve_installed_agent(
     id: &str,
     path_var: &str,
@@ -336,16 +424,7 @@ pub fn resolve_installed_agent(
     let agent = reg.agents.iter().find(|a| a.id.eq_ignore_ascii_case(id))?;
     let entry = detect_agent(agent, path_var, home, &Platform::current());
     match entry.availability {
-        AgentAvailability::Installed {
-            source: InstallSource::Cache(_) | InstallSource::ApprovedPackage,
-            argv,
-            env,
-        } => Some((argv, env)),
-        AgentAvailability::Installed {
-            source: InstallSource::Path(_),
-            argv,
-            env,
-        } => Some((argv, env)),
+        AgentAvailability::Installed { argv, env, .. } => Some((argv, env)),
         _ => None,
     }
 }

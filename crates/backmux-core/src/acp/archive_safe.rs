@@ -2,8 +2,8 @@
 //!
 //! Enforces strict path safety (no `..`, leading `/`, backslashes, or Windows
 //! drive letters), rejects symlinks, hardlinks, FIFOs, sockets, and device
-//! nodes, caps entry count (20,000) and total extracted bytes (1 GiB), and
-//! clears setuid/setgid bits (`mode & !0o6000`) using `symlink_metadata`.
+//! nodes, checks archive and extracted sizes strictly (1 GiB / 20,000 entries),
+//! and clears setuid/setgid bits (`mode & !0o6000`) using `symlink_metadata`.
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -62,7 +62,73 @@ pub fn validate_entry_path(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_tar_listing(archive: &Path) -> Result<(), String> {
+/// Parses one line of `tar -tzvf` (supporting both GNU `perms owner/group size ...`
+/// and BSD/macOS `perms links owner group size ...`), returning the entry size.
+/// Rejects non-regular/non-dir types and any unparsable size.
+pub fn parse_tar_listing_line(line: &str) -> Result<u64, String> {
+    let first = line
+        .as_bytes()
+        .first()
+        .copied()
+        .ok_or_else(|| "empty tar listing line".to_string())? as char;
+    if !matches!(first, '-' | 'd') {
+        return Err(format!(
+            "refused non-regular entry (type '{first}') in tar archive"
+        ));
+    }
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 6 {
+        return Err(format!("unparsable tar listing line: '{line}'"));
+    }
+    let size_token = if parts[1].contains('/') {
+        // GNU tar: perms owner/group size date time path...
+        parts.get(2)
+    } else if parts[1].bytes().all(|b| b.is_ascii_digit()) {
+        // BSD/macOS tar: perms links owner group size mon day time path...
+        parts.get(4)
+    } else {
+        None
+    };
+    let sz_str = size_token.ok_or_else(|| format!("unparsable tar listing size: '{line}'"))?;
+    sz_str
+        .parse::<u64>()
+        .map_err(|_| format!("unparsable tar listing size '{sz_str}' in '{line}'"))
+}
+
+/// Parses one line of `unzip -Zl`. Returns `Ok(Some(size))` for file/dir entries,
+/// `Ok(None)` for header/footer lines, and `Err` for symlinks or unparsable sizes.
+pub fn parse_zip_listing_line(line: &str) -> Result<Option<u64>, String> {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty()
+        || trimmed.starts_with("Archive:")
+        || trimmed.starts_with("Zip file size:")
+        || trimmed.ends_with("uncompressed")
+        || trimmed.contains("files,")
+        || trimmed.contains("file,")
+    {
+        return Ok(None);
+    }
+    let first = trimmed.as_bytes()[0] as char;
+    if first == 'l' {
+        return Err("refused symlink entry in zip archive".to_string());
+    }
+    if matches!(first, 'p' | 'c' | 'b' | 's') {
+        return Err(format!("refused special entry (type '{first}') in zip archive"));
+    }
+    if !matches!(first, '-' | 'd') {
+        return Ok(None);
+    }
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    let sz_str = parts
+        .get(3)
+        .ok_or_else(|| format!("unparsable zip listing size in '{line}'"))?;
+    let sz = sz_str
+        .parse::<u64>()
+        .map_err(|_| format!("unparsable zip listing size '{sz_str}' in '{line}'"))?;
+    Ok(Some(sz))
+}
+
+fn check_tar_listing(archive: &Path, max_bytes: u64, max_entries: usize) -> Result<(), String> {
     let out = Command::new("tar")
         .arg("-tzvf")
         .arg(archive)
@@ -73,36 +139,23 @@ fn check_tar_listing(archive: &Path) -> Result<(), String> {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("tar listing failed: {}", err.trim()));
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
     let mut count = 0usize;
     let mut total_bytes = 0u64;
-    for line in stdout.lines() {
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
         if line.trim().is_empty() {
             continue;
         }
         count += 1;
-        if count > MAX_ARCHIVE_ENTRIES {
-            return Err(format!("archive exceeds {MAX_ARCHIVE_ENTRIES} entries"));
+        if count > max_entries {
+            return Err(format!("archive exceeds {max_entries} entries"));
         }
-        let first = line.as_bytes()[0] as char;
-        if !matches!(first, '-' | 'd') {
-            return Err(format!(
-                "refused non-regular entry (type '{first}') in tar archive"
-            ));
-        }
-        // GNU/BSD tar -tvf columns: perms owner/group size date time name...
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if let Some(size_str) = parts.get(2) {
-            if let Ok(sz) = size_str.parse::<u64>() {
-                total_bytes = total_bytes.saturating_add(sz);
-                if total_bytes > MAX_EXTRACTED_BYTES {
-                    return Err("archive exceeds 1 GiB extracted size limit".to_string());
-                }
-            }
+        let sz = parse_tar_listing_line(line)?;
+        total_bytes = total_bytes.saturating_add(sz);
+        if total_bytes > max_bytes {
+            return Err("archive exceeds extracted size limit".to_string());
         }
     }
 
-    // Also inspect raw entry names via `tar -tzf` so spaces in names are exact.
     let names_out = Command::new("tar")
         .arg("-tzf")
         .arg(archive)
@@ -118,7 +171,7 @@ fn check_tar_listing(archive: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn check_zip_listing(archive: &Path) -> Result<(), String> {
+fn check_zip_listing(archive: &Path, max_bytes: u64, max_entries: usize) -> Result<(), String> {
     let out = Command::new("unzip")
         .arg("-Z1")
         .arg(archive)
@@ -135,8 +188,8 @@ fn check_zip_listing(archive: &Path) -> Result<(), String> {
             continue;
         }
         count += 1;
-        if count > MAX_ARCHIVE_ENTRIES {
-            return Err(format!("archive exceeds {MAX_ARCHIVE_ENTRIES} entries"));
+        if count > max_entries {
+            return Err(format!("archive exceeds {max_entries} entries"));
         }
         validate_entry_path(name)?;
     }
@@ -152,31 +205,38 @@ fn check_zip_listing(archive: &Path) -> Result<(), String> {
     }
     let mut total_bytes = 0u64;
     for line in String::from_utf8_lossy(&verbose.stdout).lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('l') {
-            return Err("refused symlink entry in zip archive".to_string());
-        }
-        if matches!(trimmed.as_bytes().first(), Some(b'-' | b'd')) {
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
-            if let Some(sz_str) = parts.get(3) {
-                if let Ok(sz) = sz_str.parse::<u64>() {
-                    total_bytes = total_bytes.saturating_add(sz);
-                    if total_bytes > MAX_EXTRACTED_BYTES {
-                        return Err("archive exceeds 1 GiB extracted size limit".to_string());
-                    }
-                }
+        if let Some(sz) = parse_zip_listing_line(line)? {
+            total_bytes = total_bytes.saturating_add(sz);
+            if total_bytes > max_bytes {
+                return Err("archive exceeds extracted size limit".to_string());
             }
         }
     }
     Ok(())
 }
 
-/// Inspects and extracts `archive` into `dest`, then verifies the extracted
-/// tree with `symlink_metadata` and strips setuid/setgid bits.
+/// Inspects and extracts `archive` into `dest` with default 1 GiB / 20,000-entry limits.
 pub fn extract_and_verify(archive: &Path, kind: ArchiveKind, dest: &Path) -> Result<(), String> {
+    extract_and_verify_with_limits(archive, kind, dest, MAX_EXTRACTED_BYTES, MAX_ARCHIVE_ENTRIES)
+}
+
+/// Inspects and extracts `archive` into `dest` enforcing explicit size and entry caps.
+pub fn extract_and_verify_with_limits(
+    archive: &Path,
+    kind: ArchiveKind,
+    dest: &Path,
+    max_bytes: u64,
+    max_entries: usize,
+) -> Result<(), String> {
+    let arc_meta = fs::metadata(archive)
+        .map_err(|e| format!("cannot stat archive {}: {e}", archive.display()))?;
+    if arc_meta.len() > max_bytes {
+        return Err("archive file exceeds size limit".to_string());
+    }
+
     match kind {
         ArchiveKind::TarGz => {
-            check_tar_listing(archive)?;
+            check_tar_listing(archive, max_bytes, max_entries)?;
             let out = Command::new("tar")
                 .arg("--no-same-owner")
                 .arg("--no-same-permissions")
@@ -193,7 +253,7 @@ pub fn extract_and_verify(archive: &Path, kind: ArchiveKind, dest: &Path) -> Res
             }
         }
         ArchiveKind::Zip => {
-            check_zip_listing(archive)?;
+            check_zip_listing(archive, max_bytes, max_entries)?;
             let out = Command::new("unzip")
                 .arg("-oq")
                 .arg(archive)
@@ -209,13 +269,13 @@ pub fn extract_and_verify(archive: &Path, kind: ArchiveKind, dest: &Path) -> Res
         }
     }
     let _ = fs::remove_file(archive);
-    verify_extracted_tree(dest)
+    verify_extracted_tree(dest, max_bytes, max_entries)
 }
 
 /// Recursively walks `root` with `symlink_metadata` (never following symlinks),
 /// rejecting symlinks, hardlinks, FIFOs, sockets, and device nodes, enforcing
 /// size/entry limits, and clearing setuid/setgid bits (`mode & !0o6000`).
-pub fn verify_extracted_tree(root: &Path) -> Result<(), String> {
+pub fn verify_extracted_tree(root: &Path, max_bytes: u64, max_entries: usize) -> Result<(), String> {
     let mut entries = 0usize;
     let mut total_bytes = 0u64;
     let mut stack = vec![root.to_path_buf()];
@@ -229,8 +289,8 @@ pub fn verify_extracted_tree(root: &Path) -> Result<(), String> {
             let meta = fs::symlink_metadata(&path)
                 .map_err(|e| format!("cannot stat extracted entry {}: {e}", path.display()))?;
             entries += 1;
-            if entries > MAX_ARCHIVE_ENTRIES {
-                return Err(format!("extracted tree exceeds {MAX_ARCHIVE_ENTRIES} entries"));
+            if entries > max_entries {
+                return Err(format!("extracted tree exceeds {max_entries} entries"));
             }
             let ft = meta.file_type();
             if ft.is_symlink() {
@@ -249,8 +309,8 @@ pub fn verify_extracted_tree(root: &Path) -> Result<(), String> {
             }
             if ft.is_file() {
                 total_bytes = total_bytes.saturating_add(meta.len());
-                if total_bytes > MAX_EXTRACTED_BYTES {
-                    return Err("extracted archive exceeds 1 GiB limit".to_string());
+                if total_bytes > max_bytes {
+                    return Err("extracted archive exceeds size limit".to_string());
                 }
             } else {
                 stack.push(path);
