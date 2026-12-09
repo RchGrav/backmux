@@ -72,6 +72,7 @@ int shim_oauth_wake_fd(const struct shim_oauth *o);
 uint16_t shim_oauth_active_port(const struct shim_oauth *o);
 void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len);
 void shim_oauth_scan_flush(struct shim_oauth *o, struct remote_link *link);
+void shim_oauth_on_port(struct shim_oauth *o, struct remote_link *link, uint16_t port);
 void shim_oauth_on_tcp(struct shim_oauth *o, struct remote_link *link, const struct remote_frame *f);
 void shim_oauth_on_disconnect(struct shim_oauth *o);
 void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link);

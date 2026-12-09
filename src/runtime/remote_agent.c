@@ -210,13 +210,30 @@ static void flush_final_ack(struct remote_link *link, struct transport *t, uint6
     }
 }
 
+static const char *auth_browser_wrap(void) {
+    return "d=$(mktemp -d /tmp/bm-oauth.XXXXXX); trap 'rm -rf \"$d\"' EXIT INT TERM; "
+           "cat >\"$d/xdg-open\" <<'BMEOF'\n"
+           "#!/bin/sh\n"
+           "for a in \"$@\"; do\n"
+           "  case \"$a\" in\n"
+           "    https://*) printf '\\r\\n%s\\r\\n' \"$a\" >/dev/tty 2>/dev/null || printf '\\r\\n%s\\r\\n' \"$a\"; exit 0 ;;\n"
+           "  esac\n"
+           "done\n"
+           "exit 1\n"
+           "BMEOF\n"
+           "chmod 700 \"$d/xdg-open\"; cp \"$d/xdg-open\" \"$d/open\"; "
+           "PATH=\"$d:$PATH\" BROWSER=\"$d/xdg-open\" ";
+}
+
 int remote_agent_auth(const char *home, const char *host, const char *harness, int extra_argc, char **extra_argv) {
     struct backmux_remote m;
     if (backmux_remote_find(home, host, &m) != 0) {
         fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
         return 6;
     }
-    char *default_argv[4] = {"/bin/sh", "-lc", NULL, NULL};
+    char wrapped[2048];
+    char *default_argv[6] = {"/bin/sh", "-lc", NULL, NULL, NULL, NULL};
+    char **alloc_argv = NULL;
     int cmd_argc = extra_argc;
     char **cmd_argv = extra_argv;
     if (cmd_argc <= 0) {
@@ -226,9 +243,23 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
                     harness);
             return BACKMUX_EXIT_USAGE;
         }
-        default_argv[2] = (char *)login;
-        cmd_argc = 3;
+        snprintf(wrapped, sizeof(wrapped), "%s eval \"$1\"", auth_browser_wrap());
+        default_argv[2] = wrapped;
+        default_argv[3] = "_";
+        default_argv[4] = (char *)login;
+        cmd_argc = 5;
         cmd_argv = default_argv;
+    } else {
+        snprintf(wrapped, sizeof(wrapped), "%s \"$@\"", auth_browser_wrap());
+        alloc_argv = calloc((size_t)extra_argc + 5, sizeof(*alloc_argv));
+        if (!alloc_argv) return 1;
+        alloc_argv[0] = "/bin/sh";
+        alloc_argv[1] = "-lc";
+        alloc_argv[2] = wrapped;
+        alloc_argv[3] = "_";
+        for (int i = 0; i < extra_argc; i++) alloc_argv[4 + i] = extra_argv[i];
+        cmd_argc = extra_argc + 4;
+        cmd_argv = alloc_argv;
     }
 
     char **words = NULL;
@@ -368,6 +399,8 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
                         link.closed = true;
                         break;
                     }
+                } else if (f.type == SHIM_OAUTH_PORT && f.len >= 2) {
+                    shim_oauth_on_port(&oauth, &link, remote_get_u16(f.payload));
                 } else if (f.type == SHIM_TCP_OPEN || f.type == SHIM_TCP_DATA || f.type == SHIM_TCP_CLOSE) {
                     shim_oauth_on_tcp(&oauth, &link, &f);
                 } else if (f.type == SHIM_GONE) {
@@ -402,6 +435,7 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
     }
     if (g_auth_sig[0] >= 0) close(g_auth_sig[0]), g_auth_sig[0] = -1;
     if (g_auth_sig[1] >= 0) close(g_auth_sig[1]), g_auth_sig[1] = -1;
+    free(alloc_argv);
     free(log.rec);
     remote_link_free(&link);
     transport_stop(&t);

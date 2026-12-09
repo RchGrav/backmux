@@ -36,6 +36,8 @@ struct holder {
     uint64_t input; /* input bytes taken, in all (SHIM_INPUT_ACK) */
     bool live;      /* the relay said hello on this connection */
     uint64_t sent; /* the next log byte for the relay */
+    uint16_t oauth_port;
+    int64_t oauth_scan_ms;
     char *inq;     /* typed input the terminal has not taken yet */
     size_t inlen, incap;
 };
@@ -79,6 +81,7 @@ static void drop_client(struct holder *h) {
     close(h->client);
     h->client = -1;
     h->live = false;
+    h->oauth_port = 0;
 }
 
 static void gone(struct holder *h, const char *why) {
@@ -354,6 +357,20 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
             th5_spool_collect(&h->th5, &h->log, false);
         }
         if (h->exited && !h->finished && timeout > 50) timeout = 50;
+        if (h->client >= 0 && h->live && !h->exited && h->pid > 0) {
+            int64_t now = mono_ms();
+            if (now - h->oauth_scan_ms >= 250) {
+                h->oauth_scan_ms = now;
+                uint16_t p = shim_tunnel_find_listen_port(h->pid);
+                if (p && p != h->oauth_port) {
+                    unsigned char pb[2];
+                    remote_put_u16(pb, p);
+                    if (remote_link_send(&h->link, SHIM_OAUTH_PORT, 0, pb, sizeof(pb), NULL, 0) == 0)
+                        h->oauth_port = p;
+                }
+            }
+            if (timeout > 250) timeout = 250;
+        }
         /* Sent now, so the poll below waits on the connection only when it
          * is full: a frame queued here and sent after the poll would end
          * the poll at once, and every pass records a moment. */
