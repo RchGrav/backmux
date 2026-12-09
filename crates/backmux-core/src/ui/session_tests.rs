@@ -1,0 +1,209 @@
+//! Tests of the session state machine against recorded broker lines.
+
+use serde_json::{json, Value};
+
+use super::commands::TranscriptEntry;
+use super::session::{Effect, Session, SessionTarget};
+use super::status::SessionState;
+
+fn target(want_control: bool) -> SessionTarget {
+    SessionTarget {
+        broker_id: "b1".into(),
+        harness: "fake".into(),
+        machine: None,
+        cwd: "/work".into(),
+        want_control,
+    }
+}
+
+fn sends(effects: &[Effect]) -> Vec<Value> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(v) => Some(v.clone()),
+            Effect::Print(_) => None,
+        })
+        .collect()
+}
+
+fn printed(effects: &[Effect]) -> Vec<TranscriptEntry> {
+    effects
+        .iter()
+        .flat_map(|e| match e {
+            Effect::Print(p) => p.clone(),
+            Effect::Send(_) => Vec::new(),
+        })
+        .collect()
+}
+
+fn feed(s: &mut Session, msg: Value) -> Vec<Effect> {
+    s.handle_line(&msg.to_string())
+}
+
+fn options() -> Value {
+    json!([
+        {"id": "model", "name": "Model", "category": "model", "currentValue": "opus",
+         "options": [{"value": "opus", "name": "opus"}, {"value": "sonnet", "name": "sonnet"}]},
+        {"id": "effort", "name": "Thinking", "category": "thought_level", "currentValue": "high",
+         "options": [{"value": "high", "name": "high"}]},
+        {"id": "mode", "name": "Mode", "category": "mode", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]}
+    ])
+}
+
+fn update(kind: &str, text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+        "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}})
+}
+
+/// Joins a v1 broker as controller (client 3), after a protocol retry.
+fn joined_v1() -> Session {
+    let mut s = Session::new(target(true));
+    let init = sends(&s.start());
+    assert_eq!(init[0]["method"], "initialize");
+    assert_eq!(init[0]["params"]["protocolVersion"], 2);
+    assert_eq!(init[0]["params"]["_meta"]["backmux"]["role"], "controller");
+    let retry = sends(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 1,
+        "error": {"code": -32022, "message": "unsupported", "data": {"supported": 1}}})));
+    assert_eq!(retry[0]["params"]["protocolVersion"], 1);
+    let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"protocolVersion": 1,
+        "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 3}}}}));
+    assert!(matches!(&printed(&init_done)[0], TranscriptEntry::Notice(t) if t.contains("This pane controls it")));
+    let join = sends(&init_done);
+    assert_eq!(join[0]["method"], "session/load");
+    assert_eq!(join[0]["params"]["sessionId"], "s1");
+    assert_eq!(join[0]["params"]["cwd"], "/work");
+    assert_eq!(s.state(), SessionState::Connecting);
+
+    let replay = printed(&feed(&mut s, update("agent_message_chunk", "earlier reply")));
+    assert!(replay.is_empty());
+    feed(&mut s, json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+        "update": {"sessionUpdate": "available_commands_update",
+                   "availableCommands": [{"name": "review", "description": "Review changes", "input": {"hint": "path"}}]}}}));
+    let done = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s1", "event": {"type": "replay_complete", "last_seq": 9}}})));
+    assert_eq!(done[0], TranscriptEntry::Agent("earlier reply".into()));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"sessionId": "s1",
+        "configOptions": options(), "_meta": {"backmux": {"role": "controller"}}}}));
+    s
+}
+
+#[test]
+fn joins_replays_and_reports_status_and_commands() {
+    let mut s = joined_v1();
+    assert_eq!(s.state(), SessionState::Idle { controlling: true });
+    assert_eq!(s.agent_status().format_right(), "fake · opus · thinking: high");
+    let cmds = s.take_commands().expect("commands");
+    assert_eq!(cmds[0].qualified_slash_name(), "/fake:review");
+    assert_eq!(cmds[0].usage, "path");
+    assert!(s.take_commands().is_none());
+    feed(&mut s, json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+        "update": {"sessionUpdate": "config_option_update", "configOptions": [
+            {"id": "model", "category": "model", "currentValue": "sonnet",
+             "options": [{"value": "sonnet", "name": "sonnet"}]}]}}}));
+    assert_eq!(s.agent_status().format_right(), "fake · sonnet");
+}
+
+#[test]
+fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
+    let mut s = joined_v1();
+    let eff = s.prompt("hi");
+    let sent = sends(&eff);
+    assert_eq!(sent[0]["method"], "session/prompt");
+    assert_eq!(sent[0]["params"]["prompt"], json!([{"type": "text", "text": "hi"}]));
+    assert_eq!(printed(&eff)[0], TranscriptEntry::UserMessage("hi".into()));
+    assert_eq!(s.state(), SessionState::Running { controlling: true });
+
+    let queued = s.prompt("next");
+    assert!(sends(&queued).is_empty());
+    assert!(printed(&queued).iter().any(|e| matches!(e, TranscriptEntry::Notice(t) if t.contains("queued"))));
+
+    assert!(printed(&feed(&mut s, update("agent_thought_chunk", "Checking the files"))).is_empty());
+    let text = printed(&feed(&mut s, update("agent_message_chunk", "Hello ")));
+    assert_eq!(text, vec![TranscriptEntry::Dim("Thinking… Checking the files".into())]);
+    assert!(printed(&feed(&mut s, update("user_message_chunk", "hi"))).is_empty());
+    feed(&mut s, update("agent_message_chunk", "world."));
+    assert_eq!(s.last_thought(), "Checking the files");
+
+    let cancel = sends(&s.cancel());
+    assert_eq!(cancel[0]["method"], "session/cancel");
+    assert!(cancel[0].get("id").is_none());
+
+    let end = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}}));
+    let lines = printed(&end);
+    assert_eq!(lines[0], TranscriptEntry::Agent("Hello world.".into()));
+    let next = sends(&end);
+    assert_eq!(next[0]["params"]["prompt"][0]["text"], "next");
+    assert_eq!(s.state(), SessionState::Running { controlling: true });
+    let end2 = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "cancelled"}})));
+    assert!(end2.contains(&TranscriptEntry::Notice("The turn ended: cancelled.".into())));
+    assert_eq!(s.state(), SessionState::Idle { controlling: true });
+}
+
+#[test]
+fn control_moves_and_ctrl_t_takes_it_back() {
+    let mut s = joined_v1();
+    let moved = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {
+        "sessionId": "s1", "replayed": false, "event": {"type": "controller_changed", "controller": 4, "previous": 3}}})));
+    assert!(matches!(&moved[0], TranscriptEntry::Notice(t) if t.starts_with("Control moved to client 4")));
+    assert_eq!(s.state(), SessionState::Idle { controlling: false });
+    let refused = s.prompt("hello");
+    assert!(sends(&refused).is_empty());
+    assert!(printed(&refused).iter().any(|e| matches!(e, TranscriptEntry::Notice(t) if t.contains("Ctrl-T"))));
+
+    let take = sends(&s.take_control());
+    assert_eq!(take[0]["method"], "_backmux/take_control");
+    let id = take[0]["id"].clone();
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": id, "result": {"role": "controller"}}));
+    assert!(s.controlling());
+
+    let denied = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 99, "error": {"code": -31001, "message": "read-only observer"}})));
+    assert!(denied.is_empty(), "an unknown ID is ignored");
+}
+
+#[test]
+fn shift_tab_sets_the_next_mode() {
+    let mut s = joined_v1();
+    let set = sends(&s.cycle_mode());
+    assert_eq!(set[0]["method"], "session/set_config_option");
+    assert_eq!(set[0]["params"], json!({"sessionId": "s1", "configId": "mode", "value": "plan"}));
+    let mut opts = options();
+    opts[2]["currentValue"] = json!("plan");
+    let shown = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": set[0]["id"], "result": {"configOptions": opts}})));
+    assert_eq!(shown[0], TranscriptEntry::Notice("Mode: Plan".into()));
+}
+
+#[test]
+fn a_v2_observer_joins_with_resume_and_prompts_during_a_turn() {
+    let mut s = Session::new(target(false));
+    let init = sends(&s.start());
+    assert!(init[0]["params"]["_meta"].get("backmux").is_none());
+    let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
+        "_meta": {"backmux": {"role": "observer", "sessionId": "s2", "clientId": 5}}}}));
+    assert_eq!(sends(&init_done)[0]["method"], "session/resume");
+    assert!(matches!(&printed(&init_done)[0], TranscriptEntry::Notice(t) if t.contains("watching")));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s2",
+        "_meta": {"backmux": {"role": "observer"}}}}));
+    assert_eq!(s.state(), SessionState::Idle { controlling: false });
+    let user = printed(&feed(&mut s, update("user_message_chunk", "from the editor")));
+    assert!(user.is_empty());
+    let shown = printed(&feed(&mut s, update("agent_message_chunk", "ok\n")));
+    assert_eq!(shown[0], TranscriptEntry::UserMessage("from the editor".into()));
+
+    feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {"sessionId": "s2",
+        "event": {"type": "controller_changed", "controller": 5, "previous": null}}}));
+    assert!(s.controlling());
+    assert_eq!(sends(&s.prompt("one")).len(), 1);
+    assert_eq!(sends(&s.prompt("two")).len(), 1, "v2 takes a prompt during a turn");
+}
+
+#[test]
+fn permission_requests_wait_and_other_requests_are_refused() {
+    let mut s = joined_v1();
+    let eff = feed(&mut s, json!({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+        "params": {"sessionId": "s1", "toolCall": {"title": "Run tests"}, "options": []}}));
+    assert!(sends(&eff).is_empty());
+    assert!(s.state() == SessionState::WaitingForUser { controlling: true });
+    let eff = feed(&mut s, json!({"jsonrpc": "2.0", "id": 8, "method": "fs/read_text_file", "params": {}}));
+    assert_eq!(sends(&eff)[0]["error"]["code"], -32601);
+}

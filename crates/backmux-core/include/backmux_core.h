@@ -315,6 +315,7 @@ int bm_mcp_registry_remove(const char *registry_path,
 typedef struct {
     const char *version; /* Backmux build version string (optional) */
     const char *cwd;     /* Working directory displayed on startup (optional) */
+    const char *store_dir; /* The user's store, where ACP broker sockets are (optional) */
 } bm_interface_cfg_t;
 
 /* Runs the Backmux primary-screen interactive interface until exit. */

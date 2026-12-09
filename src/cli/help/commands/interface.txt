@@ -24,12 +24,17 @@ Keys:
   / (at start)            Open command menu, filtered as you type
   @                       Complete a file name from the working folder
   Tab                     Accept a completion
-  Esc                     Close a menu or popup; go back a wizard step
+  Esc                     Interrupt the turn; close a menu; previous wizard step
   Esc Esc                 Clear non-empty input
+  Shift-Tab               Next value of the agent's mode
+  Ctrl-O                  Open or close the latest reasoning
+  Ctrl-T                  Take control of the agent (when watching)
   Ctrl-D (empty input)    Exit the interface
 
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
+  /agent [harness | id]   Start an agent, or attach to a running one
+  /<harness>:<command>    Run the attached agent's own command
   /<command> [args]       Run any Backmux CLI command (type / for the menu)
   /wizard                 Set up Backmux: agents, chat name, remote machine
   /exit, /quit            Restore the terminal and exit
@@ -64,8 +69,35 @@ is taken, stays on the summary with the error. After a save, backmux connect
 runs on the terminal when you gave an address. backmux help config describes
 the agent-features and wizard settings.
 
-With agent-features off, the menu leaves out /mcp and /acp, the status line
-says "no agents", and plain text or an agent command prints a notice.
+Agents: /agent <harness> starts an ACP broker for that harness (claude,
+codex, opencode, agy, or gemini) with backmux acp --serve and attaches this
+pane to it as the controller. /agent <harness> -- <command> runs <command> as
+the agent and shows <harness> as its name. /agent <id> attaches to a running
+broker; this pane watches when another client controls it. /agent alone
+attaches to the one broker that runs, lists the IDs when several run, or
+starts the first installed harness when none runs.
+The broker is a server record: it keeps running after the interface exits,
+and backmux end <id> stops it.
+
+When this pane attaches, the broker replays the session's agent messages,
+reasoning, and tool calls; the person's earlier prompts are not replayed.
+Enter sends the input as a prompt. The agent's text appears as it arrives,
+and its reasoning appears as one dimmed "Thinking…" line. Tool calls and the
+plan show one line each. The status line shows idle, running, or "waiting
+for you", and controller or watching; on the right, the harness, the model,
+the thinking level, and the machine when it is not this one. Esc interrupts
+a turn that this pane started. An ACP v1 agent takes one prompt at a time: a
+prompt sent during a turn is queued and sent when the turn ends. A watching
+pane sends nothing. This interface does not answer permission requests yet:
+the turn waits, and Esc cancels it.
+
+The agent's own commands are in the menu after Backmux's, as
+/<harness>:<command>; the interface sends /<command> to the agent as a
+prompt.
+
+With agent-features off, the menu leaves out /agent, /mcp, and /acp, the
+status line says "no agents", and plain text or an agent command prints a
+notice.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
 text prints a notice instead of sending input to an agent.

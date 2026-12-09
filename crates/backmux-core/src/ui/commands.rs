@@ -41,11 +41,23 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Esc",
-        action: "Close a menu or popup; go back a wizard step",
+        action: "Interrupt the turn; close a menu; previous wizard step",
     },
     KeyHelpRow {
         key: "Esc Esc",
         action: "Clear non-empty input",
+    },
+    KeyHelpRow {
+        key: "Shift-Tab",
+        action: "Next value of the agent's mode",
+    },
+    KeyHelpRow {
+        key: "Ctrl-O",
+        action: "Open or close the latest reasoning",
+    },
+    KeyHelpRow {
+        key: "Ctrl-T",
+        action: "Take control of the agent (when watching)",
     },
     KeyHelpRow {
         key: "Ctrl-D (empty input)",
@@ -64,6 +76,14 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     CommandHelpRow {
         name: "/help [topic]",
         description: "Show interface keys or a Backmux help topic",
+    },
+    CommandHelpRow {
+        name: "/agent [harness | id]",
+        description: "Start an agent, or attach to a running one",
+    },
+    CommandHelpRow {
+        name: "/<harness>:<command>",
+        description: "Run the attached agent's own command",
     },
     CommandHelpRow {
         name: "/<command> [args]",
@@ -90,6 +110,10 @@ pub enum TranscriptEntry {
     Notice(String),
     Heading(String),
     Plain(String),
+    /// One line of the agent's message text.
+    Agent(String),
+    /// Dimmed text, such as folded reasoning.
+    Dim(String),
 }
 
 /// Result of handling one submitted line from the input box.
@@ -106,6 +130,10 @@ pub enum CommandAction {
     },
     /// Opens the first-run wizard; holds the submitted line to echo.
     Wizard(String),
+    /// `/agent ARGS`: start or attach an agent; `input` is echoed first.
+    Agent { input: String, args: Vec<String> },
+    /// Sends this text to the attached agent as a prompt.
+    Prompt(String),
 }
 
 /// Handles one submitted input string in the current session context.
@@ -119,6 +147,12 @@ pub fn handle_submission(
         return CommandAction::Append(run_shell_command(trimmed, rest.trim(), cwd));
     }
 
+    if let Some(agent) = attached_agent {
+        if let Some(rest) = trimmed.strip_prefix(&format!("/{}:", agent.harness)) {
+            return CommandAction::Prompt(format!("/{rest}"));
+        }
+    }
+
     if trimmed.starts_with('/') {
         return handle_slash_command(trimmed, cwd);
     }
@@ -127,13 +161,13 @@ pub fn handle_submission(
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(input.to_string()),
             TranscriptEntry::Notice(
-                "No agent is attached. Type / for commands, !<command> for a shell command, or /exit to quit."
+                "No agent is attached. Run /agent to start one, type / for commands, !<command> for a shell command, or /exit to quit."
                     .to_string(),
             ),
         ]);
     }
 
-    CommandAction::Append(vec![TranscriptEntry::UserMessage(input.to_string())])
+    CommandAction::Prompt(input.trim_end().to_string())
 }
 
 fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
@@ -156,6 +190,12 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
         "exit" | "quit" => return CommandAction::Exit,
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "wizard" if args.is_empty() => return CommandAction::Wizard(trimmed.to_string()),
+        "agent" => {
+            return CommandAction::Agent {
+                input: trimmed.to_string(),
+                args: args.to_vec(),
+            }
+        }
         _ => {}
     }
 
@@ -259,7 +299,9 @@ mod tests {
                 TranscriptEntry::Heading(s)
                 | TranscriptEntry::Plain(s)
                 | TranscriptEntry::Notice(s)
-                | TranscriptEntry::UserMessage(s) => s.as_str(),
+                | TranscriptEntry::UserMessage(s)
+                | TranscriptEntry::Agent(s)
+                | TranscriptEntry::Dim(s) => s.as_str(),
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -336,6 +378,22 @@ mod tests {
             &entries[1],
             TranscriptEntry::Notice(m) if m.contains("No agent is attached")
         ));
+    }
+
+    #[test]
+    fn agent_commands_and_prompts_route_to_the_agent() {
+        let cwd = test_cwd();
+        assert_eq!(
+            handle_submission("/agent claude", &cwd, None),
+            CommandAction::Agent { input: "/agent claude".into(), args: vec!["claude".into()] }
+        );
+        let fake = AgentStatus { harness: "fake".into(), model: None, thinking: None, machine: None };
+        assert_eq!(handle_submission("hi there ", &cwd, Some(&fake)), CommandAction::Prompt("hi there".into()));
+        assert_eq!(
+            handle_submission("/fake:review src", &cwd, Some(&fake)),
+            CommandAction::Prompt("/review src".into())
+        );
+        assert!(matches!(handle_submission("/list", &cwd, Some(&fake)), CommandAction::Append(_)));
     }
 
     #[test]
