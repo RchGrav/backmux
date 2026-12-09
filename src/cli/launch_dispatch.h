@@ -31,7 +31,7 @@ struct cli_launch_ctx {
 
 /* Bare `backmux` with no arguments: prints help when not on a terminal or
  * inside a managed process (returns true with *exit_rc = 0); otherwise
- * rewrites *argc/*argv to launch the default entry point. */
+ * rewrites *argc and *argv to launch the default entry point. */
 bool cli_bare_argv(int *argc, char ***argv, int *exit_rc);
 
 /* Parses `call`, `server`, or `detach` verb options when present at
