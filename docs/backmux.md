@@ -53,7 +53,7 @@ sending either byte to the program.
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
 | tmux layouts | Ctrl-Space Alt-1 to Alt-5 | Arrange the active pane's window as tmux's preset layouts do, with the active pane as the main one: Alt-1 even-horizontal (2 panes side by side), Alt-2 even-vertical (2 stacked), Alt-3 main-horizontal (the main pane across the top, up to 2 below), Alt-4 main-vertical (the main pane on the left, up to 2 stacked on the right), Alt-5 tiled (up to 4). The window's dividers go to its middle. A pane stays in its window, so a window with more panes than the layout shows is left as it is, with a notice. Zoom turns off. |
-| Even sizes | Ctrl-Space = | Show every column and row of quads at even size; press again for the weights set by dragging dividers. |
+| Pure grid | Ctrl-Space = | Show the pure grid: every quad the same size and every divider on a quad boundary; press again for the divider positions set by dragging. |
 | Pane lock | Ctrl-Space \\ | With lock on, pass Alt-arrows, Ctrl-Alt-arrows, and Shift-PgUp to the pane's program. Prefix commands remain available. |
 
 When space allows, `REC` on the bar shows the disk space allocated to
@@ -248,17 +248,16 @@ the zone. The terminal
 must encode an Alt-arrow sequence recognized by Backmux. Backmux passes
 Escape-b and Escape-f to the program.
 
-The dividers sit evenly across the screen: a pane's size follows from the
-quads it holds in view. Each of a zone's 6 columns and 6 rows of quads has
-a weight, and the columns and rows in view share the screen by their
-weights. Drag a divider with the mouse to move weight between the column
-(or row) on each side of it; no other divider moves, and the divider runs
-across the whole zone. Drag where two cross to move both. The weights stay
-until changed, and a layout saves them. A smaller view shows its columns in
-proportion to each other, so panes made narrow in a large view fill the
-screen in proportion when shown alone. Press a divider twice to even out
-its two sides. Ctrl-Space = shows even sizes, and pressed again the
-weights.
+The dividers sit evenly across the screen until dragged: a pane's size
+follows from the quads it holds in view. Each view (its place and size)
+keeps its own divider positions, as a ratio for each column and row of
+quads. Each band of panes has its own dividers, and a window that grew
+keeps the split between its panes. Drag a divider with the mouse to change
+the ratios on each side of it, in this view only; no other divider of the
+band moves. Drag where two cross to move both. The positions stay until
+changed, and a layout saves them. Press a divider twice to even out its
+two sides. Ctrl-Space = shows the pure grid, every quad the same size, and
+pressed again the divider positions.
 A press on a name box renames; it does not drag.
 
 ## Add and select panes
@@ -423,7 +422,7 @@ you in view. Between windows a pane is fitted to what is in view: side by
 side only tall panes keep their height, stacked only wide ones keep their
 width, where four meet every pane is one quadrant; each goes back to its
 size when the view lines up with one window again. The dividers sit by the
-zone's weights, evenly unless dragged.
+view's ratios, evenly unless dragged.
 
 **The slide.** When the view moves, it travels over the map for about
 250 ms instead of jumping, on both axes when the move is diagonal, and the
@@ -444,7 +443,8 @@ programs are not asked anything); over a slow link, turn it off with
 
 **Layouts.** A layout holds one zone: the zone in view when it was saved.
 It records each pane's place, name and process ID, each window's H or V,
-the view's position and size, and the zone's weights when they are set.
+the view's position and size, and the divider ratios of each view adjusted
+in the zone.
 Saving a layout saves every pane's launch record, as `backmux save` does,
 so each pane is a saved launch record and the layout holds its ID. Why: a
 load must find each pane's process by its ID and name, and never start a

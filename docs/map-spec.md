@@ -3,7 +3,7 @@
 The rules below are implemented in `src/console/mux_shape.c` (homes, labels,
 how a window is divided), `src/console/mux_layout.c` (the view, zoom, new
 panes), `src/console/mux_view.c` (the view's size and the screen's grid),
-`src/console/mux_adjust.c` (the weights), `src/console/mux_nav.c`
+`src/console/mux_band.c`, `src/console/mux_split.c` and `src/console/mux_adjust.c` (the dividers), `src/console/mux_nav.c`
 (selecting, moving),
 `src/console/mux_take.c` (attaching into a pane),
 `src/console/mux_panels.c` (the panels as floating windows, with
@@ -118,28 +118,32 @@ can show parts of up to four windows, and each keeps its own shape.
    more panes at once, and each workspace shows its own zone.
 2. The view stays inside one zone: vx is at most 6 − W quads past the
    zone's first column, and vy at most 6 − H past its first row.
-3. **Weights.** Each of a zone's 6 columns and 6 rows of quads has a
-   weight. The columns in view share the screen's width by their weights,
-   and the rows its height, each column at least 4 cells wide and each row
-   2 high. The weights start equal, so the lines sit evenly. A drag on a
-   line between two panes moves weight between the column (or row) on each
-   side of it, their sum the same: no other line moves. Two presses on a
-   line in quick succession give its two columns (or rows) even weights
-   again. Ctrl-Space = shows every column and row at even size, and
-   pressed again the weights; a drag while the sizes are even starts again
-   from even weights. A layout saves the zone's weights as shown, and
-   loading it brings them back. Why weights of the zone, not places on the
-   screen: a smaller view shows its columns in proportion to each other,
-   as the larger view did, so panes made narrow in a large view fill the
-   screen in proportion when shown alone, and a view one quad on keeps the
-   sizes. A weight belongs to a whole column or row of the zone, so a line
-   runs the zone's full height or width: lines that met at different
-   places would cross panes. Ctrl-Space Alt-1 to Alt-5 place the panes
-   of the active pane's window as tmux's preset layouts do
+3. **Dividers.** Divider positions belong to the view (its top-left quad,
+   width and height), not to the zone: each view keeps a ratio for each
+   quad column and row, and a view never adjusted has even ratios
+   (docs/view-redesign.md, section 8). The quads in view are cut along
+   every line no pane crosses, into bands of rows first, then each band
+   into columns, and so on down; each band has its own dividers. The parts
+   of a cut share its space by the ratios of the columns (or rows) they
+   own: a column counts where a pane held a quad of it before any pane
+   grew, so a window that grew keeps its split, and a column with no pane
+   in the band drops out, its ratio kept for when a pane returns. Each pane
+   gets at least 4 cells across and 2 down. A drag on a divider changes the
+   ratios of the columns (or rows) on either side, their sum the same, in
+   this view only: no other divider of its cut moves. Two presses on a
+   divider in quick succession give its two sides even shares. Ctrl-Space
+   = toggles the pure grid: every quad the same size and every divider on a
+   quad boundary; the ratios are kept and return with the next Ctrl-Space
+   =, and a press on a divider while the pure grid shows brings them back. A
+   layout saves the ratios of every adjusted view in the zone, one `split`
+   line each, and loading it brings them back. Why per view: a drag in one
+   view leaves every other view as it was, and a band's divider can sit
+   off a quad boundary without crossing a pane. Ctrl-Space Alt-1 to Alt-5
+   place the panes of the active pane's window as tmux's preset layouts do
    (even-horizontal, even-vertical, main-horizontal, main-vertical,
    tiled), the active pane as the main one, and give the window's two
-   columns and two rows even weights (even-horizontal its columns only,
-   even-vertical its rows only). A pane stays in its window, so a preset
+   columns and two rows even ratios in the view (even-horizontal its
+   columns only, even-vertical its rows only). A pane stays in its window, so a preset
    places at most 2 panes (the even layouts), 3 (the main layouts), or 4
    (tiled); a window with more is left as it is, with a notice
    (`src/console/mux_preset.c`).
@@ -154,7 +158,7 @@ can show parts of up to four windows, and each keeps its own shape.
    the same as before; the maps on the bar show where the view is. No
    slide is drawn for such a move, because the slide draws whole windows
    and would show the empty half that the panes then cover. The slide is
-   drawn only for a 2 by 2 view at even sizes, since it draws each window
+   drawn only for a 2 by 2 view with even ratios, since it draws each window
    at the screen's size.
    **(the person's design, 2026-12-08)** A larger view is filled by its
    panes too, in three steps. (1) Residents fill their own window, as its

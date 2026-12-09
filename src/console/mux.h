@@ -170,15 +170,18 @@ struct mux {
      * fewer where the terminal has no room), its top-left place (vx, vy)
      * always in one zone: even = on a window, odd = between two */
     int vw, vh, vw_want, vh_want, vx, vy;
-    /* the screen as laid out last: the pane on each quad in view (row * vw
-     * + column), and where each column and row of quads starts, a line
-     * before each but the first (gcs[vw], grs[vh]: one past the edge) */
+    /* the screen as laid out last (mux_band.c): the pane on each quad in
+     * view (row * vw + column), the screen's parts and its dividers */
     struct pane *cell[MUX_VIEW_CELLS];
-    int gcs[MUX_ZONE + 1], grs[MUX_ZONE + 1];
-    /* each zone's weights for its columns and rows of quads, 0 the usual;
-     * even: shown at even sizes for now; the line dragged (mux_adjust.c) */
-    short colw[MUX_ZONES][MUX_ZONE], roww[MUX_ZONES][MUX_ZONE];
-    bool even;
+    struct mux_part part[MUX_VIEW_CELLS];
+    struct mux_divider div[MUX_VIEW_CELLS];
+    int nparts, ndiv;
+    /* each zone's adjusted views and their ratios (mux_split.c); grid: the
+     * screen shows the pure grid for now (the prefix then =); the dividers
+     * dragged, a column line in the low byte and a row line in the next,
+     * each its index + 1 (mux_adjust.c) */
+    struct mux_splits splits[MUX_ZONES];
+    bool grid;
     int adj_drag, adj_last;
     int64_t adj_press_ms;
     /* the slide (mux_slide.c): the frame before the view moved, the one

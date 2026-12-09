@@ -48,30 +48,21 @@ void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title
     }
 }
 
-/* The split lines, from who owns each quad in view: a line runs between
- * two quads with different owners (an empty quad too), never through a
- * pane that spans both. Each line cell's glyph comes from which of its
- * neighbors are lines, so every junction draws itself. */
+/* The split lines: every cell of the screen that no part covers
+ * (mux_band.c). Each line cell's glyph comes from which of its neighbors
+ * are lines, so every junction draws itself. */
 static void draw_separators(struct mux *m) {
-    int R = m->arows, C = m->tcols, w = mux_view_w(m), h = mux_view_h(m);
+    int R = m->arows, C = m->tcols;
     if (C < 3 || R < 3) return;
-    struct pane *const *cell = m->cell;
-    unsigned char *line = calloc((size_t)R * (size_t)C, 1);
+    unsigned char *line = malloc((size_t)R * (size_t)C);
     if (!line) return;
+    memset(line, 1, (size_t)R * (size_t)C);
 #define LN(r, c) line[(size_t)(r) * (size_t)C + (size_t)(c)]
-    for (int y = 0; y < h; y++) /* within quad row y: the line before column x */
-        for (int x = 1; x < w; x++)
-            if (cell[y * w + x - 1] != cell[y * w + x])
-                for (int r = m->grs[y]; r < m->grs[y + 1] - 1 && r < R; r++) LN(r, m->gcs[x] - 1) = 1;
-    for (int x = 0; x < w; x++) /* within quad column x: the line before row y */
-        for (int y = 1; y < h; y++)
-            if (cell[(y - 1) * w + x] != cell[y * w + x])
-                for (int c = m->gcs[x]; c < m->gcs[x + 1] - 1 && c < C; c++) LN(m->grs[y] - 1, c) = 1;
-    for (int j = 1; j < h; j++) /* where lines cross: a line where one meets it */
-        for (int k = 1; k < w; k++) {
-            int r = m->grs[j] - 1, X = m->gcs[k] - 1;
-            if ((r > 0 && LN(r - 1, X)) || (r + 1 < R && LN(r + 1, X)) || LN(r, X - 1) || LN(r, X + 1)) LN(r, X) = 1;
-        }
+    for (int i = 0; i < m->nparts; i++) {
+        const struct mux_part *pt = &m->part[i];
+        for (int r = pt->r0; r < pt->r1 && r < R; r++)
+            for (int c = pt->c0; c < pt->c1 && c < C; c++) LN(r, c) = 0;
+    }
     static const uint32_t glyph[16] = {
         /* u d l r */
         0x2502, 0x2500, 0x2500, 0x2500, 0x2502, 0x250c, 0x2510, 0x252c,
@@ -296,28 +287,15 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
 }
 
 /* The parts of the screen that no pane has (an empty window), each saying
- * so in its middle. Empty quads below
- * one another, then beside them, make one part. */
+ * so in its middle. */
 static void draw_empty(struct mux *m) {
     static const char text[] = "No panes here";
-    int tl = mux_text_cols(text), n = mux_view_w(m), rows = mux_view_h(m);
-    bool done[MUX_VIEW_CELLS] = {false};
-    for (int c = 0; c < n * rows; c++) {
-        if (m->cell[c] || done[c]) continue;
-        int x0 = c % n, y0 = c / n, y1 = y0, x1 = x0;
-        while (y1 + 1 < rows && !m->cell[(y1 + 1) * n + x0] && !done[(y1 + 1) * n + x0]) y1++;
-        for (bool clear = true; clear && x1 + 1 < n;) {
-            for (int y = y0; y <= y1 && clear; y++) clear = !m->cell[y * n + x1 + 1] && !done[y * n + x1 + 1];
-            if (clear) x1++;
-        }
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++) done[y * n + x] = true;
-        int r0 = m->grs[y0], r1 = m->grs[y1 + 1] - 1, c0 = m->gcs[x0], c1 = m->gcs[x1 + 1] - 1;
-        if (r1 > m->arows) r1 = m->arows;
-        if (c1 > m->tcols) c1 = m->tcols;
-        int w = c1 - c0;
-        if (r1 <= r0 || w < 1) continue;
-        mux_put(m, r0 + (r1 - r0) / 2, c0 + (tl < w ? (w - tl) / 2 : 0), w, text, &ST_NB_STAT);
+    int tl = mux_text_cols(text);
+    for (int i = 0; i < m->nparts; i++) {
+        const struct mux_part *pt = &m->part[i];
+        int r1 = pt->r1 > m->arows ? m->arows : pt->r1, c1 = pt->c1 > m->tcols ? m->tcols : pt->c1, w = c1 - pt->c0;
+        if (pt->pane || r1 <= pt->r0 || w < 1) continue;
+        mux_put(m, pt->r0 + (r1 - pt->r0) / 2, pt->c0 + (tl < w ? (w - tl) / 2 : 0), w, text, &ST_NB_STAT);
     }
 }
 

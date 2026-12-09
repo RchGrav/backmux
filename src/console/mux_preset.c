@@ -57,7 +57,7 @@ void mux_preset(struct mux *m, int which) {
     for (int q = 0; q < 4; q++) m->base[mux_rank_slot(w * 4 + q)] = NULL;
     for (int i = 0; i < n; i++) m->base[mux_rank_slot(w * 4 + p->quad[n - 1][i])] = panes[i];
     if (n == 3) m->wide[w] = p->wide3;
-    mux_adjust_even_window(m, w, p->even_cols, p->even_rows);
+    mux_split_even_window(m, w, p->even_cols, p->even_rows);
     m->zoom = false; /* as select-layout unzooms */
     mux_relayout(m);
     mux_set_focus(m, f);

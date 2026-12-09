@@ -139,7 +139,7 @@ test_bus_every_zone_in_use() {
   # a layout of ten panes in zone 1, then one pane moved to each other zone
   layouts="$HOME/.config/backmux/layouts"
   mkdir -p "$layouts" || return 1
-  { echo "# Backmux layout 6"; echo "view 0 0"; echo "pane 1A fz1"
+  { echo "# Backmux layout 7"; echo "view 0 0"; echo "pane 1A fz1"
     for z in 1 2 3 4 5 6 7 8 9; do echo "pane ${z}B fill$z"; done; } >"$layouts/nine" || return 1
   "$BACKMUX_TEST_BIN" layout load nine >/dev/null || return 1
   for z in 2 3 4 5 6 7 8 9; do "$BACKMUX_TEST_BIN" swap "fill$z" "w1Bz$z" 2>/dev/null || return 1; done
@@ -197,7 +197,7 @@ old.connect(sock)
 old.settimeout(5)
 old.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)}\n'.encode())
 print('no version:', old.recv(4096).decode().strip())
-s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=3\n'.encode())
+s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=4\n'.encode())
 snap = until(lambda l: l.startswith('set seq='))
 until(lambda l: l == 'end')
 before, old = int(key(snap, 'seq')), slot_of(snap, 'rs1')
@@ -214,7 +214,7 @@ s.sendall(f'set req=2 base={now} 323={ident}/rs1 {at}=-\n'.encode())
 print('again:', until(lambda l: 'req=2' in l))
 PY
 ) || { echo "the bus client failed: $out" >&2; return 1; }
-  grep -qx 'no version: version 3' <<<"$out" || { echo "a client without the bus version was not refused alone: $out" >&2; return 1; }
+  grep -qx 'no version: version 4' <<<"$out" || { echo "a client without the bus version was not refused alone: $out" >&2; return 1; }
   grep -qx 'stale: refused' <<<"$out" || { echo "a change from before the swap was not refused: $out" >&2; return 1; }
   grep -qx 'current: applied' <<<"$out" || { echo "a change on the current map was not applied: $out" >&2; return 1; }
   grep -qx 'again: ack req=2' <<<"$out" || { echo "a request sent again was not acknowledged: $out" >&2; return 1; }
@@ -376,7 +376,7 @@ PY
   start_term term1 ov1 200 30 || { kill "$fake"; return 1; } # room for the whole notice
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || { kill "$fake"; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the workspace did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; kill "$fake"; return 1; }
-  grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=3$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
+  grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=4$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
   for _ in $(seq 1 50); do [ "$(mux_slots | wc -w)" = 2 ] && break; sleep 0.1; done
   [[ "$(mux_slots)" == "11A:ov1 11D:"* ]] || { echo "the workspace has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
   kill "$fake" 2>/dev/null || true
@@ -437,7 +437,7 @@ import os, socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
 s.settimeout(0.2)
-s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=3\n'.encode())
+s.sendall(f'hello pid={os.getpid()} start={int(time.time() * 1000)} v=4\n'.encode())
 buf, lines, until = b'', [], time.time() + 3
 while time.time() < until and not any(l == 'end' for l in lines):
     try:

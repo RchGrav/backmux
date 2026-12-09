@@ -175,25 +175,27 @@ static const struct backmux_snapshot *window_tile(struct mux *m, int wx, int wy)
     }
     struct geometry { bool visible; int row, col, rows, cols, brow; } was[MUX_SLOTS];
     struct pane *cell[MUX_VIEW_CELLS];
-    int vx = m->vx, vy = m->vy, gcs[MUX_ZONE + 1], grs[MUX_ZONE + 1];
-    bool zoom = m->zoom, even = m->even;
+    struct mux_part part[MUX_VIEW_CELLS];
+    struct mux_divider div[MUX_VIEW_CELLS];
+    int vx = m->vx, vy = m->vy, nparts = m->nparts, ndiv = m->ndiv;
+    bool zoom = m->zoom, grid = m->grid;
     memcpy(cell, m->cell, sizeof(cell));
-    memcpy(gcs, m->gcs, sizeof(gcs));
-    memcpy(grs, m->grs, sizeof(grs));
+    memcpy(part, m->part, sizeof(part));
+    memcpy(div, m->div, sizeof(div));
     for (int i = 0; i < MUX_SLOTS; i++) {
         const struct pane *p = m->base[i];
         if (p) was[i] = (struct geometry){p->visible, p->row, p->col, p->rows, p->cols, p->brow};
     }
     m->dry = true;
-    m->vx = wx * 2, m->vy = wy * 2, m->zoom = false, m->even = true;
+    m->vx = wx * 2, m->vy = wy * 2, m->zoom = false, m->grid = true;
     mux_relayout(m);
     struct comp_want want;
     mux_compose_panes(m, &want);
     struct mux_tile *tile = &m->cam_tile[m->cam_n];
     bool taken = comp_take_frame(m->comp, &tile->snap) == 0;
-    m->vx = vx, m->vy = vy, m->zoom = zoom, m->even = even;
-    memcpy(m->gcs, gcs, sizeof(gcs));
-    memcpy(m->grs, grs, sizeof(grs));
+    m->vx = vx, m->vy = vy, m->zoom = zoom, m->grid = grid, m->nparts = nparts, m->ndiv = ndiv;
+    memcpy(m->part, part, sizeof(part));
+    memcpy(m->div, div, sizeof(div));
     memcpy(m->cell, cell, sizeof(cell));
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];

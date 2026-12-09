@@ -466,8 +466,9 @@ when they are built.
    that no workspace shows, and the two swap (the person's design,
    2026-12-08). When no zone is left for it, the move is refused, with a
    notice. When a workspace leaves a zone, it closes its connections to
-   the zone's panes and keeps the panes on the map. A zone's sizes and the
-   layout last loaded or saved there are the same in every workspace
+   the zone's panes and keeps the panes on the map. A zone's divider
+   ratios (each adjusted view's) and the layout last loaded or saved there
+   are the same in every workspace
    (`src/console/mux_share_zone.c`).
 6. **(filled in)** A pane moved between zones that two workspaces show
    moves in order: the primary tells the workspace that shows the pane to

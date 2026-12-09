@@ -312,6 +312,7 @@ void mux_share_close(struct mux *m) {
     if (m->share) {
         for (int i = 0; i < m->share->nmine; i++) mux_pane_free(m->share->mine[i]);
         share_answered(m->share, LLONG_MAX);
+        for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->share->synced_splits[z]);
     }
     free(m->share);
     m->share = NULL;

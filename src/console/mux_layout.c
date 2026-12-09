@@ -107,15 +107,14 @@ void mux_relayout(struct mux *m) {
     }
     if (cols < 3 || rows < 3) /* too small to split: the active pane alone */
         for (int c = 0; c < cells; c++) m->cell[c] = m->active ? m->active : m->cell[0];
-    mux_view_grid(m, rows, cols);
+    mux_band_lay_out(m, rows, cols);
     /* A name bar sits on the line above its pane: the split line, or - at
      * the top of the screen - the pane's own first row, which Info takes. */
     bool info = mux_info_on(m);
-    for (int c = 0; c < cells; c++) {
-        struct pane *p = m->cell[c];
-        int q0, q1, s0, s1;
-        if (!p || p->visible || !mux_cells_span(m, p, &q0, &q1, &s0, &s1)) continue;
-        int r0 = m->grs[s0], r1 = m->grs[s1 + 1] - 1, c0 = m->gcs[q0], c1 = m->gcs[q1 + 1] - 1;
+    for (int i = 0; i < m->nparts; i++) {
+        struct pane *p = m->part[i].pane;
+        if (!p || p->visible) continue;
+        int r0 = m->part[i].r0, r1 = m->part[i].r1, c0 = m->part[i].c0, c1 = m->part[i].c1;
         if (cols < 3 || rows < 3) r0 = 0, r1 = rows, c0 = 0, c1 = cols;
         p->brow = r0 > 0 ? r0 - 1 : 0;
         if (info && r0 == 0 && r1 - r0 > 1) r0++;

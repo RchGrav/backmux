@@ -9,8 +9,7 @@
  * comes back when the terminal grows. Why a limit: past it a pane is too
  * small to use.
  *
- * Each column of quads in view gets a share of the screen's width by its
- * weight, and each row a share of its height (mux_adjust.c). */
+ * Where each pane in view goes on the screen is mux_band.c's. */
 #include "mux.h"
 
 #define VIEW_MIN_COLS 20
@@ -105,71 +104,4 @@ bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct 
     for (int c = 0; p && c < mux_view_w(m) * mux_view_h(m); c++)
         if (cell[c] == p) return true;
     return false;
-}
-
-/* TOTAL cells shared by K parts by weight: each gets MIN, and the rest goes
- * by weight. Each line's place comes from the weights before it, rounded
- * (half down), so moving weight between two parts moves only the line
- * between them (mux_adjust.c). Where there is not room for MIN each, the
- * parts share evenly. */
-static void share(int total, const int *w, int k, int min, int *out) {
-    long sum = 0, cum = 0;
-    for (int i = 0; i < k; i++) sum += w[i] > 0 ? w[i] : 0;
-    bool flat = total < k * min || sum <= 0;
-    if (flat) min = total / k, sum = k;
-    long extra = total - k * min, at = 0;
-    for (int i = 0; i < k; i++) {
-        cum += flat ? 1 : w[i] > 0 ? w[i] : 0;
-        long next = i == k - 1 ? extra : (2 * extra * cum + sum - 1) / (2 * sum);
-        out[i] = min + (int)(next - at);
-        at = next;
-    }
-}
-
-/* Where each column (or row) of quads in view starts, from the screen's
- * TOTAL cells: each segment (mux_view_segments) its share and a line
- * before each but the first; within a segment the first column that holds
- * a pane has it all, the others none. starts[n] is one past the edge. */
-static void lay_out(const struct mux *m, bool cols, int total, const int *w, int min, int *starts) {
-    int n = cols ? mux_view_w(m) : mux_view_h(m), seg[MUX_ZONE], wide[MUX_ZONE], ws[MUX_ZONE];
-    long sw[MUX_ZONE];
-    bool col[MUX_ZONE], row[MUX_ZONE];
-    int parts = mux_view_segments(m, cols, w, seg, sw);
-    for (int s = 0; s < parts; s++) ws[s] = sw[s] > 1000000 ? 1000000 : (int)sw[s];
-    share(total - (parts - 1), ws, parts, min, wide);
-    mux_view_live(m, col, row);
-    const bool *live = cols ? col : row;
-    bool given[MUX_ZONE] = {false};
-    starts[0] = 0;
-    for (int k = 0; k < n; k++) {
-        int s = seg[k], first = !given[s] && (live[k] || k == n - 1 || seg[k + 1] != s);
-        if (first) given[s] = true;
-        starts[k + 1] = starts[k] + (first ? wide[s] : 0) + (k == n - 1 || seg[k + 1] != s);
-    }
-}
-
-/* Where each column and row of quads in view starts on a screen of ROWS by
- * COLS: a line before each segment but the first, and gcs[vw], grs[vh]
- * one past the screen's edge. */
-void mux_view_grid(struct mux *m, int rows, int cols) {
-    int cw[MUX_ZONE], rw[MUX_ZONE];
-    mux_adjust_weights(m, cw, rw);
-    lay_out(m, true, cols, cw, MUX_QUAD_MIN_COLS, m->gcs);
-    lay_out(m, false, rows, rw, MUX_QUAD_MIN_ROWS, m->grs);
-}
-
-/* The quads a pane covers in view, as a rectangle: columns c0 to c1 and
- * rows r0 to r1. False when it is not in view. */
-bool mux_cells_span(const struct mux *m, const struct pane *p, int *c0, int *c1, int *r0, int *r1) {
-    int w = mux_view_w(m), h = mux_view_h(m);
-    *c0 = w, *r0 = h, *c1 = *r1 = -1;
-    for (int c = 0; c < w * h; c++) {
-        if (m->cell[c] != p) continue;
-        int x = c % w, y = c / w;
-        if (x < *c0) *c0 = x;
-        if (x > *c1) *c1 = x;
-        if (y < *r0) *r0 = y;
-        if (y > *r1) *r1 = y;
-    }
-    return *c1 >= 0;
 }

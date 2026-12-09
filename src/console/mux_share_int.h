@@ -43,7 +43,7 @@ struct mux_share {
     int sent_zone;           /* the zone last said to be shown here, -1 none */
     int taking;              /* the zone asked for from another workspace, -1 none (mux_share_zone.c) */
     int last_vx, last_vy;    /* the view before a move into a zone another shows */
-    short synced_colw[MUX_ZONES][MUX_ZONE], synced_roww[MUX_ZONES][MUX_ZONE]; /* each zone's sizes, as last agreed */
+    struct mux_splits synced_splits[MUX_ZONES]; /* each zone's divider ratios, as last agreed */
     char synced_layout[MUX_ZONES][BACKMUX_AT_MACHINE_MAX];                  /* and its layout */
     uint64_t synced_print[MUX_ZONES];
     char held[MUX_MAX_PANES][ID_STR_LEN]; /* connections last said to be held here */

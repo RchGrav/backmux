@@ -14,9 +14,8 @@
  *      direction first, until no free quad is left. The panes on the
  *      growing edge stretch over the new quads.
  *
- * The screen is then shared by segments (mux_view_segments): the columns
- * (or rows) between two lines that a pane ends on. A segment's share is by
- * the quads its panes had after step 1, so a window that grew keeps the
+ * The screen is then shared by the ratios of the columns and rows the
+ * panes held after step 1 (mux_band.c), so a window that grew keeps the
  * split between its panes.
  *
  * Why this order: a pane's place decides who claims free space, so both
@@ -26,22 +25,8 @@
  * 2026-12-08). */
 #include "mux.h"
 
-/* The columns and rows in view that hold a pane after step 1: they carry
- * the weights a segment is shared by (mux_view_segments, mux_adjust.c). */
 static bool two_by_two(const struct mux *m) {
     return mux_view_w(m) == 2 && mux_view_h(m) == 2;
-}
-
-void mux_view_live(const struct mux *m, bool *col, bool *row) {
-    int w = mux_view_w(m), h = mux_view_h(m);
-    bool any = false, all = two_by_two(m);
-    for (int k = 0; k < w; k++) col[k] = all;
-    for (int k = 0; k < h; k++) row[k] = all;
-    if (all) return;
-    for (int c = 0; c < w * h; c++)
-        if (mux_view_place(m, m->vx + c % w, m->vy + c / w)) col[c % w] = row[c / w] = any = true;
-    for (int k = 0; k < w && !any; k++) col[k] = true;
-    for (int k = 0; k < h && !any; k++) row[k] = true;
 }
 
 /* A unit that grows: one pane (step 2) or one window's panes (step 3). */
@@ -149,35 +134,4 @@ bool mux_window_hv_matters(const struct mux *m, int w) {
     fill(m, m->wide, a);
     fill(m, flipped, b);
     return memcmp(a, b, sizeof(a[0]) * (size_t)(mux_view_w(m) * mux_view_h(m))) != 0;
-}
-
-int mux_view_segments(const struct mux *m, bool cols, const int *w, int *seg, long *sw) {
-    int vw = mux_view_w(m), n = cols ? vw : mux_view_h(m), bands = cols ? mux_view_h(m) : vw, count = 0;
-    if (two_by_two(m)) {
-        for (int k = 0; k < n; k++) seg[k] = k, sw[k] = w[k];
-        return n;
-    }
-    bool col[MUX_ZONE], row[MUX_ZONE];
-    mux_view_live(m, col, row);
-    const bool *live = cols ? col : row;
-#define AT(band, k) (cols ? (band) * vw + (k) : (k) * vw + (band))
-    for (int k = 0; k < n; k++) {
-        bool line = false;
-        for (int b = 0; b < bands && k > 0 && !line; b++) line = m->cell[AT(b, k - 1)] != m->cell[AT(b, k)];
-        if (k > 0 && line) count++;
-        seg[k] = count;
-    }
-    count++;
-    for (int s = 0; s < count; s++) {
-        sw[s] = 0;
-        for (int b = 0; b < bands; b++) { /* the band where its panes had most */
-            long had = 0;
-            for (int k = 0; k < n; k++)
-                if (seg[k] == s && live[k] && mux_view_place(m, m->vx + AT(b, k) % vw, m->vy + AT(b, k) / vw)) had += w[k];
-            if (had > sw[s]) sw[s] = had;
-        }
-        if (!sw[s]) sw[s] = 1;
-    }
-#undef AT
-    return count;
 }

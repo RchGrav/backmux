@@ -1,8 +1,7 @@
 # tests/test_view_size.sh - the view's size (docs/view-redesign.md,
 # section 4): the zoom bar (Ctrl-Space Z) sets its width and height, the
 # terminal caps them, the bar's size box shows them, Ctrl-Space z zooms the
-# active pane, and each zone's column weights give the columns in any view
-# their share. Sourced by test_backmux.sh; its helpers (start_term,
+# active pane, and each view keeps its own divider ratios. Sourced by test_backmux.sh; its helpers (start_term,
 # add_pane, mux_slots, wait_mouse) and test_map.sh's (wait_slots,
 # screen_pos_last, open_windows_panel) are used here.
 
@@ -109,35 +108,45 @@ test_view_size_capped() {
   "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
 }
 
-# The person's case: in a 4 by 4 view, vc's column made narrow; shown alone
-# in a 2 by 2 view of window 2, vc and vd fill the screen in proportion to
-# each other, vc still the narrower. A layout keeps the size and weights.
+# Divider positions belong to the view (docs/view-redesign.md, section 8):
+# in the 4 by 4 view the divider between vb and vc dragged right makes vc
+# narrow; the 2 by 2 view of window 2 keeps its own, even ratios; back in
+# the 4 by 4 view vc is narrow again. Ctrl-Space = shows the grid and back;
+# a layout keeps the view's ratios, and loading it brings them back.
 test_view_weights_in_proportion() {
   local f="$HOME/.config/backmux/layouts/wv"
   four_panes || return 1
   zoom_keys Right Right Down Down || return 1
   wait_viewsize "4 4" || return 1
   [ "$(pane_cols vc)" = 30 ] || { echo "vc is not a quarter of the screen: $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # the line between vb and vc (column 60) to column 80: vc 10 wide, vb 49
+  # the divider between vb and vc (column 60) to column 80: vc 10 wide, vb 49
   "$BACKMUX_TEST_BIN" send term --text $'\033[<0;60;4M\033[<32;70;4M\033[<32;80;4M\033[<0;80;4m' || return 1
   for i in $(seq 1 50); do [ "$(pane_cols vc)" = 10 ] && break; sleep 0.1; done
-  [ "$(pane_cols vc)" = 10 ] && [ "$(pane_cols vb)" = 49 ] || { echo "the drag did not move the line: vb $(pane_cols vb), vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(pane_cols vc)" = 10 ] && [ "$(pane_cols vb)" = 49 ] || { echo "the drag did not move the divider: vb $(pane_cols vb), vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save wv >/dev/null 2>&1 || return 1
-  grep -qx 'view 0 0 4 4' "$f" && grep -qx 'columns 1000 1772 228 1000 1000 1000' "$f" || { echo "the layout did not keep the size and weights" >&2; cat "$f" >&2; return 1; }
+  grep -qx 'view 0 0 4 4' "$f" && grep -qx 'split 0 0 4 4 cols 250 417 83 250 rows 250 250 250 250' "$f" || { echo "the layout did not keep the size and the view's ratios" >&2; cat "$f" >&2; return 1; }
   zoom_keys Left Left Up Up || return 1
   wait_viewsize "2 2" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
-  for i in $(seq 1 50); do [ "$(pane_cols vc)" -lt 40 ] 2>/dev/null && break; sleep 0.1; done
-  local c d
-  c=$(pane_cols vc) d=$(pane_cols vd)
-  [ "$c/$d" = 25/94 ] || { echo "vc and vd are not in proportion: vc $c, vd $d (weights 228 and 1000)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k = || return 1 # even sizes
   for i in $(seq 1 50); do [ "$(pane_cols vc)" = 59 ] && break; sleep 0.1; done
-  [ "$(pane_cols vc)" = 59 ] || { echo "Ctrl-Space = did not even them: vc $(pane_cols vc)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" layout load wv >/dev/null 2>&1 || return 1
-  wait_viewsize "4 4" || return 1
+  [ "$(pane_cols vc)/$(pane_cols vd)" = 59/60 ] || { echo "the 2 by 2 view of window 2 is not even: vc $(pane_cols vc), vd $(pane_cols vd)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
+  zoom_keys Right Right Down Down || return 1
   for i in $(seq 1 50); do [ "$(pane_cols vc)" = 10 ] && break; sleep 0.1; done
-  [ "$(pane_cols vc)" = 10 ] || { echo "loading the layout did not bring back the weights: vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(pane_cols vc)" = 10 ] || { echo "the 4 by 4 view did not keep its ratios: vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k = || return 1 # the grid
+  for i in $(seq 1 50); do [ "$(pane_cols vc)" = 30 ] && break; sleep 0.1; done
+  [ "$(pane_cols vc)" = 30 ] || { echo "Ctrl-Space = did not show the grid: vc $(pane_cols vc)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k = || return 1
+  for i in $(seq 1 50); do [ "$(pane_cols vc)" = 10 ] && break; sleep 0.1; done
+  [ "$(pane_cols vc)" = 10 ] || { echo "Ctrl-Space = again did not bring the ratios back: vc $(pane_cols vc)" >&2; return 1; }
+  # two presses on the divider (now at column 80) even its sides; loading the layout brings the ratios back
+  "$BACKMUX_TEST_BIN" send term --text $'\033[<0;80;4M\033[<0;80;4m\033[<0;80;4M\033[<0;80;4m' || return 1
+  for i in $(seq 1 50); do [ "$(pane_cols vc)" = 30 ] && break; sleep 0.1; done
+  [ "$(pane_cols vc)" = 30 ] || { echo "two presses on the divider did not even it: vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" layout load wv >/dev/null 2>&1 || return 1
+  for i in $(seq 1 50); do [ "$(pane_cols vc)" = 10 ] && break; sleep 0.1; done
+  [ "$(pane_cols vc)" = 10 ] || { echo "loading the layout did not bring back the ratios: vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
 }
 
@@ -157,7 +166,7 @@ pane_rows() {
 test_view_fill() {
   local f="$HOME/.config/backmux/layouts/gap" c r i
   mkdir -p "${f%/*}" || return 1
-  printf '# Backmux layout 6\nview 0 0 3 3\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 36 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name gsh /bin/sh </dev/null >/dev/null || return 1
   wait_mouse term || return 1
   "$BACKMUX_TEST_BIN" layout load gap >/dev/null 2>&1 || return 1
@@ -167,9 +176,9 @@ test_view_fill() {
   read -r c r < <(screen_pos term '[|]') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   for i in $(seq 1 50); do [ "$(pane_cols gc)" = 120 ] && break; sleep 0.1; done
-  [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 59/60/120 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 21/12 ] || { echo "H: not two on top and one across: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 59/60/120 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 22/11 ] || { echo "H: not two on top and one across: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save gap >/dev/null 2>&1 && grep -qx 'wide 5' "$f" || { echo "the layout did not keep window 5's H" >&2; cat "$f" >&2; return 1; }
-  printf '# Backmux layout 6\nview 0 0 3 3\npane 1A ga\npane 1B gb\n' >"${f}2" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\npane 1A ga\npane 1B gb\n' >"${f}2" || return 1
   "$BACKMUX_TEST_BIN" layout load gap2 >/dev/null 2>&1 || return 1
   for i in $(seq 1 50); do [ "$(pane_cols gb)" = 60 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)" = 59/60 ] && [ "$(pane_rows ga)" = 34 ] || { echo "window 1 did not fill the screen: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -178,7 +187,7 @@ test_view_fill() {
   # window 4 on its turn and gc grows up into window 2. Window 5's H
   # changes nothing there, so only window 1 shows a control: its H would
   # take window 2 first.
-  printf '# Backmux layout 6\nview 0 0 3 3\nwide 5\npane 1A ga\npane 1B gb\npane 5B gc\n' >"${f}3" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\npane 1A ga\npane 1B gb\npane 5B gc\n' >"${f}3" || return 1
   "$BACKMUX_TEST_BIN" layout load gap3 >/dev/null 2>&1 || return 1
   for i in $(seq 1 50); do [ "$(pane_rows ga)/$(pane_cols gc)" = 34/39 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 39/40/39 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 34/34 ] || { echo "at 5B: window 1 did not take window 4: ga $(pane_cols ga)x$(pane_rows ga), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -186,9 +195,27 @@ test_view_fill() {
   "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
 }
 
+# The spec's example (docs/view-redesign.md, section 8, rule 1): a 3 by 3
+# view with column ratios 500, 250, 250, ga and gb in window 1 and gc at 5A
+# set to [-]. gc lies across the bottom, and window 1 stretches over column
+# 3, where no pane is: ga and gb keep their ratio of 500 to 250, two thirds
+# and one third of the full width. The bottom band has no divider.
+test_view_bands() {
+  local f="$HOME/.config/backmux/layouts/band" i
+  mkdir -p "${f%/*}" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\nsplit 0 0 3 3 cols 500 250 250 rows 333 333 334\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 120 36 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name gsh /bin/sh </dev/null >/dev/null || return 1
+  wait_mouse term || return 1
+  "$BACKMUX_TEST_BIN" layout load band >/dev/null 2>&1 || return 1
+  for i in $(seq 1 50); do [ "$(pane_cols ga 2>/dev/null)" = 79 ] && break; sleep 0.1; done
+  [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 79/40/120 ] || { echo "window 1 did not keep its 2 to 1 split over the full width: ga $(pane_cols ga), gb $(pane_cols gb), gc $(pane_cols gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
+}
+
 register_view_size_tests() {
   run_test "the view's size: the zoom bar's width and height, capped by the terminal" test_view_size_capped
   run_test "the zoom bar sets width and height, the size box shows them; Ctrl-Space z zooms the active pane; a change of size ends zoom" test_zoom_bar_and_z
   run_test "a view other than 2 by 2 is filled by its panes: a pane that has not grown claims free quads by its window's [|] or [-], shown where it matters; windows grow by turns; a layout keeps it" test_view_fill
-  run_test "column weights: narrow in a 4 by 4 view, in proportion in a 2 by 2 view; = evens them; a layout keeps them" test_view_weights_in_proportion
+  run_test "each band of panes has its own dividers: a window that grew keeps its split by the ratios of the columns its panes own" test_view_bands
+  run_test "divider ratios belong to the view: a drag in the 4 by 4 view leaves the 2 by 2 view even; = shows the grid; a layout keeps them" test_view_weights_in_proportion
 }
