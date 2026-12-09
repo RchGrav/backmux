@@ -24,7 +24,7 @@
 #define TIMEOUT_DEFAULT_MS 30000
 #define TIMEOUT_MAX_MS 600000
 
-static const char *const not_tools[] = {"attach", "shell", "manager", "top", "mcp", "acp", NULL};
+static const char *const not_tools[] = {"attach", "shell", "manager", "top", "mcp", "acp", "secret", NULL};
 
 static bool is_tool(const char *name) {
     for (int i = 0; not_tools[i]; i++)
@@ -271,6 +271,13 @@ static void call_tool(const char *id, const char *params, const char *self) {
         while (*p == ' ' || *p == '\n' || *p == '\t' || *p == '\r') p++;
         if (!(*v == '[' && *p == ']') && backmux_json_get_argv_alloc(args, &targv, &targc) != 0) {
             send_error(id, -32602, "argv must be an array of strings");
+            return;
+        }
+    }
+    for (int i = 0; i < targc; i++) {
+        if (targv[i] && (!strcmp(targv[i], "--secret") || !strncmp(targv[i], "--secret=", 9))) {
+            backmux_free_argv_alloc(targv, targc);
+            send_error(id, -32602, "--secret is not allowed via mcp");
             return;
         }
     }
