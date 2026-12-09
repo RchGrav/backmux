@@ -3,6 +3,7 @@
 #include "mux.h"
 #include "mux_links.h"
 #include "mux_share.h"
+#include "mux_approval.h"
 #include "mux_field.h"
 
 /* A name typed in place: the active pane's (rename, save), or with
@@ -292,6 +293,9 @@ int mux_command(struct mux *m, unsigned char key) {
         return 1;
     case 'c':
         mux_chat_key_pressed(m);
+        return 0;
+    case 'a':
+        mux_approval_authorize_newest(m);
         return 0;
     case '?':
         m->help = true;

@@ -2,6 +2,7 @@
 #include "bus.h"
 #include "mux_share.h"
 #include "mux_share_int.h"
+#include "mux_approval.h"
 #include "backmux/platform.h"
 
 /* console/mux_share.c - the machine's one map, kept over the bus
@@ -155,6 +156,7 @@ static void joined(struct mux *m) {
     } else {
         mux_relayout(m); /* settling would follow another terminal's pane out of this zone */
     }
+    mux_approval_scan(m);
 }
 
 static void from_primary(struct mux *m, const char *line) {
@@ -177,6 +179,10 @@ static void from_primary(struct mux *m, const char *line) {
         share_on_release(m, id);
     } else if (!strncmp(line, "take ", 5) && id[0]) {
         share_on_take(m, id);
+    } else if (!strncmp(line, "approval_open ", 14)) {
+        mux_approval_on_open(m, line + 14);
+    } else if (!strncmp(line, "approval_done ", 14)) {
+        mux_approval_on_done(m, line + 14);
     } else if (!strcmp(line, "end")) {
         joined(m);
     } else if (!strncmp(line, "version ", 8) && !sh->joined) {
@@ -208,6 +214,12 @@ static void from_client(struct mux *m, int peer, const char *line) {
         share_prim_attached(m, id);
     } else if (id[0] && !strncmp(line, "return ", 7)) {
         share_prim_return(m, id);
+    } else if (!strncmp(line, "approval_open ", 14)) {
+        bus_send(m->bus, -1, line);
+        mux_approval_on_open(m, line + 14);
+    } else if (!strncmp(line, "approval_done ", 14)) {
+        bus_send(m->bus, -1, line);
+        mux_approval_on_done(m, line + 14);
     }
 }
 
@@ -278,6 +290,7 @@ static void on_role(void *ctx, enum bus_role role) {
         sh->nheld = sh->nwanting = 0;
         sh->sent_zone = sh->taking = -1;
         sh->joined = true;
+        mux_approval_scan(m);
     }
 }
 
@@ -365,6 +378,12 @@ bool mux_share_first(const struct mux *m) {
 
 bool mux_share_zone_taken(const struct mux *m, int z) {
     return m->share && m->bus && z >= 0 && z < MUX_ZONES && m->share->zone_pid[z] && m->share->zone_pid[z] != (int)getpid();
+}
+
+void mux_share_broadcast(struct mux *m, const char *line) {
+    if (!m || !m->bus || !line || !line[0]) return;
+    if (bus_role(m->bus) == BUS_WAITING) return;
+    bus_send(m->bus, -1, line);
 }
 
 void mux_share_sync(struct mux *m) {

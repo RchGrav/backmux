@@ -20,6 +20,7 @@ struct bus_conn {
     size_t out_len, out_cap;
     int pid;
     int64_t start; /* when the copy started, ms since the epoch; 0 before its hello */
+    bool is_tool;  /* one-shot tool (`hello tool ...`): never enters copies[] */
     bool other_version; /* its hello gave another BUS_VERSION: refused */
 };
 
@@ -146,7 +147,8 @@ static int copy_cmp(const void *a, const void *b) {
 static void send_copies(struct bus *b) {
     b->ncopies = 0;
     for (int i = 0; i < BUS_MAX_PEERS; i++)
-        if (b->peers[i].fd >= 0 && b->peers[i].start) b->copies[b->ncopies++] = (struct copy){b->peers[i].pid, b->peers[i].start};
+        if (b->peers[i].fd >= 0 && b->peers[i].start && !b->peers[i].is_tool)
+            b->copies[b->ncopies++] = (struct copy){b->peers[i].pid, b->peers[i].start};
     qsort(b->copies, (size_t)b->ncopies, sizeof(b->copies[0]), copy_cmp);
     char line[BUS_LINE_MAX];
     size_t k = (size_t)snprintf(line, sizeof(line), "copies");
@@ -156,15 +158,32 @@ static void send_copies(struct bus *b) {
 }
 
 static void drop_peer(struct bus *b, int i) {
-    bool known = b->peers[i].start != 0;
+    bool known = b->peers[i].start != 0 && !b->peers[i].is_tool;
+    bool was_tool = b->peers[i].is_tool;
     conn_close(&b->peers[i]);
-    if (b->ev.peer) b->ev.peer(b->ev.ctx, i, false);
+    if (!was_tool && b->ev.peer) b->ev.peer(b->ev.ctx, i, false);
     if (known) send_copies(b);
 }
 
 static void from_peer(struct bus *b, int peer, const char *line) {
     struct bus_conn *c = &b->peers[peer];
     if (c->other_version) return;
+    if (!strncmp(line, "hello tool ", 11)) {
+        const char *pid = backmux_console_kv_get(line, "pid");
+        const char *version = backmux_console_kv_get(line, "v");
+        if (!pid) return;
+        if (!version || atoi(version) != BUS_VERSION) {
+            char mine[32];
+            snprintf(mine, sizeof(mine), "version %d", BUS_VERSION);
+            if (conn_queue(c, mine) != 0) drop_peer(b, peer);
+            else c->other_version = true;
+            return;
+        }
+        c->pid = atoi(pid);
+        c->is_tool = true;
+        /* One-shot tools never join copies[] or primary succession. */
+        return;
+    }
     if (!strncmp(line, "hello ", 6)) {
         const char *pid = backmux_console_kv_get(line, "pid"), *start = backmux_console_kv_get(line, "start");
         const char *version = backmux_console_kv_get(line, "v");
@@ -346,6 +365,34 @@ void backmux_console_tell_return(const struct backmux_store *store, const char *
     bus_tell(store, line);
 }
 
+bool backmux_bus_tool_send(const struct backmux_store *store, const char *line) {
+    char path[BACKMUX_PATH_MAX], buf[BUS_LINE_MAX];
+    if (!store || !line || !line[0] || strchr(line, '\n') || backmux_console_fallback_selected() ||
+        backmux_checked_snprintf(path, sizeof(path), "%s/bus/sock", store->base) != 0 || !backmux_path_exists(path))
+        return false;
+    int n = snprintf(buf, sizeof(buf), "hello tool pid=%d v=%d\n%s\n", (int)getpid(), BUS_VERSION, line);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) return false;
+    int fd = backmux_connect_console_socket(path);
+    if (fd < 0) return false;
+    no_sigpipe(fd);
+    size_t sent = 0;
+    while (sent < (size_t)n) {
+#ifdef MSG_NOSIGNAL
+        ssize_t w = send(fd, buf + sent, (size_t)n - sent, MSG_NOSIGNAL);
+#else
+        ssize_t w = send(fd, buf + sent, (size_t)n - sent, 0);
+#endif
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) {
+            close(fd);
+            return false;
+        }
+        sent += (size_t)w;
+    }
+    close(fd);
+    return true;
+}
+
 int bus_peer_pid(const struct bus *b, int peer) {
     return b && peer >= 0 && peer < BUS_MAX_PEERS && b->peers[peer].fd >= 0 ? b->peers[peer].pid : 0;
 }
@@ -405,7 +452,9 @@ void bus_send(struct bus *b, int peer, const char *line) {
     }
     if (b->role != BUS_PRIMARY) return;
     for (int i = 0; i < BUS_MAX_PEERS; i++) {
-        if (b->peers[i].fd < 0 || b->peers[i].other_version || (peer >= 0 && i != peer)) continue;
+        if (b->peers[i].fd < 0 || b->peers[i].other_version || (peer < 0 && b->peers[i].is_tool) ||
+            (peer >= 0 && i != peer))
+            continue;
         if (conn_queue(&b->peers[i], line) != 0) drop_peer(b, i);
     }
 }

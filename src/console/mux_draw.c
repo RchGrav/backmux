@@ -3,6 +3,7 @@
 #include "mux.h"
 #include "mux_agent_color.h"
 #include "mux_links.h"
+#include "mux_approval.h"
 #include "mux_field.h"
 
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st) {
@@ -393,6 +394,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         mux_draw_help(m);
         want->cursor_visible = false;
     }
+    mux_approval_draw(m);
     if (mux_bar_on(m)) {
         mux_draw_bar(m);
         for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */

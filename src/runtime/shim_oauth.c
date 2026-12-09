@@ -44,6 +44,10 @@ struct shim_oauth_state {
     enum oauth_esc_state scan_esc;
     char active_url[OAUTH_SCAN_CAP];
     bool opened_once;
+    shim_oauth_approve_fn approve_fn;
+    void *approve_ctx;
+    bool failed;
+    char fail_msg[256];
 };
 
 static void drain_wake(struct shim_oauth_state *st) {
@@ -141,6 +145,18 @@ void shim_oauth_init(struct shim_oauth *o) {
     o->st = st;
 }
 
+void shim_oauth_set_approval(struct shim_oauth *o, shim_oauth_approve_fn fn, void *ctx) {
+    if (!o || !o->st) return;
+    o->st->approve_fn = fn;
+    o->st->approve_ctx = ctx;
+}
+
+bool shim_oauth_failed(const struct shim_oauth *o, char *err, size_t err_n) {
+    if (!o || !o->st || !o->st->failed) return false;
+    if (err && err_n) snprintf(err, err_n, "%s", o->st->fail_msg);
+    return true;
+}
+
 int shim_oauth_wake_fd(const struct shim_oauth *o) {
     return (o && o->st) ? o->st->wake[0] : -1;
 }
@@ -201,7 +217,16 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
     bool launch = !(no_browser && *no_browser && strcmp(no_browser, "0") != 0);
     if (bm_oauth_validate_url(cand, &port, err, sizeof(err)) != BM_OK) return;
     /* Open at most one browser/relay URL per login run. */
-    if (st->opened_once) return;
+    if (st->opened_once || st->failed) return;
+
+    if (st->approve_fn) {
+        st->fail_msg[0] = '\0';
+        if (!st->approve_fn(st->approve_ctx, cand, st->fail_msg, sizeof(st->fail_msg))) {
+            st->failed = true;
+            shim_oauth_stop(o, link);
+            return;
+        }
+    }
 
     shim_oauth_stop(o, link);
     bm_oauth_callbacks_t cbs = {

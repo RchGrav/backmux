@@ -1,6 +1,7 @@
 /* console/mux_input.c - the terminal's input: keys split from escape
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
+#include "mux_approval.h"
 
 /* The bar item drawn at a cell, or NULL. */
 static const struct bar_hit *bar_item_at(const struct mux *m, int row, int col) {
@@ -282,6 +283,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     bool release = s[k - 1] == 'm';
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
+                    if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     /* the map panels take what is theirs first (mux_panels_first);
                      * chat picks out what is its own (its window, a drag of
                      * it) and hands the rest back. A press on chat brings it

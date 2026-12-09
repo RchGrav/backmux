@@ -225,7 +225,8 @@ static const char *auth_browser_wrap(void) {
            "PATH=\"$d:$PATH\" BROWSER=\"$d/xdg-open\" ";
 }
 
-int remote_agent_auth(const char *home, const char *host, const char *harness, int extra_argc, char **extra_argv) {
+int remote_agent_auth(const struct backmux_store *store, const char *home, const char *host, const char *harness,
+                      int extra_argc, char **extra_argv) {
     struct backmux_remote m;
     if (backmux_remote_find(home, host, &m) != 0) {
         fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
@@ -318,6 +319,10 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
         (void)fcntl(g_auth_sig[0], F_SETFL, O_NONBLOCK);
         (void)fcntl(g_auth_sig[1], F_SETFL, O_NONBLOCK);
     }
+    struct remote_auth_approval appr = {
+        .store = store, .home = home, .host = host, .harness = harness, .sig_fd = g_auth_sig[0],
+    };
+    shim_oauth_set_approval(&oauth, remote_auth_approve_url, &appr);
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa = {.sa_handler = auth_on_signal};
     sigemptyset(&sa.sa_mask);
@@ -328,6 +333,7 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
     uint64_t in_off = 0;
     bool stdin_eof = !isatty(STDIN_FILENO);
     int exit_rc = 255;
+    bool approval_failed = false;
     char lost_why[360] = "";
     for (;;) {
         if (log.exited) {
@@ -412,6 +418,17 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
             }
         }
         shim_oauth_tick(&oauth, &link);
+        char appr_err[256] = "";
+        if (shim_oauth_failed(&oauth, appr_err, sizeof(appr_err))) {
+            unsigned char s[4];
+            remote_put_u32(s, (uint32_t)SIGTERM);
+            (void)remote_link_send(&link, SHIM_SIGNAL, 0, s, sizeof(s), NULL, 0);
+            (void)remote_link_flush(&link);
+            approval_failed = true;
+            snprintf(lost_why, sizeof(lost_why), "%s", appr_err[0] ? appr_err : "sign-in approval failed");
+            exit_rc = 1;
+            break;
+        }
         if (log.applied > log.acked) {
             unsigned char at[8];
             remote_put_u64(at, log.applied);
@@ -419,8 +436,13 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
         }
         if (remote_link_flush(&link) != 0 || link.closed) {
             if (log.live_run) shim_oauth_scan_flush(&oauth, NULL);
-            if (!log.exited && !lost_why[0])
+            if (shim_oauth_failed(&oauth, appr_err, sizeof(appr_err))) {
+                approval_failed = true;
+                snprintf(lost_why, sizeof(lost_why), "%s", appr_err[0] ? appr_err : "sign-in approval failed");
+                exit_rc = 1;
+            } else if (!log.exited && !lost_why[0]) {
                 snprintf(lost_why, sizeof(lost_why), "connection lost before remote login exited");
+            }
             break;
         }
         if (remote_link_queued(&link) < SHIM_OAUTH_QUEUE_MAX) shim_oauth_drain(&oauth, &link);
@@ -429,7 +451,10 @@ int remote_agent_auth(const char *home, const char *host, const char *harness, i
     shim_oauth_destroy(&oauth);
     if (log.exited) flush_final_ack(&link, &t, log.applied);
     if (tty_raw) (void)tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
-    if (!log.exited) {
+    if (approval_failed) {
+        if (!strncmp(lost_why, "backmux: error:", 15)) fprintf(stderr, "%s\n", lost_why);
+        else fprintf(stderr, "backmux: error: %s: %s\n", host, lost_why);
+    } else if (!log.exited) {
         fprintf(stderr, "backmux: error: %s: %s (exit status unknown)\n", host,
                 lost_why[0] ? lost_why : "connection lost before remote login exited");
     }

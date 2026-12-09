@@ -67,7 +67,10 @@ struct shim_oauth_state;
 struct shim_oauth {
     struct shim_oauth_state *st;
 };
+typedef bool (*shim_oauth_approve_fn)(void *ctx, const char *url, char *err, size_t err_n);
 void shim_oauth_init(struct shim_oauth *o);
+void shim_oauth_set_approval(struct shim_oauth *o, shim_oauth_approve_fn fn, void *ctx);
+bool shim_oauth_failed(const struct shim_oauth *o, char *err, size_t err_n);
 int shim_oauth_wake_fd(const struct shim_oauth *o);
 uint16_t shim_oauth_active_port(const struct shim_oauth *o);
 void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len);
