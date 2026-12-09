@@ -19,6 +19,20 @@ test_shell_drops_an_inherited_prompt_hook() {
   "$BACKMUX_TEST_BIN" end hookshell >/dev/null 2>&1 || true
 }
 
+# A bash terminal's prompt hook is a shell variable, never in the
+# environment of what the shell starts: a program run at its prompt (here
+# a child shell, as Codex's app server or any daemon would be) gets no
+# PROMPT_COMMAND. Before, every such program inherited the hook, which
+# writes to the terminal's pipes by descriptor number.
+test_prompt_hook_is_not_inherited() {
+  command -v bash >/dev/null 2>&1 || { skip "no bash"; return; }
+  "$BACKMUX_TEST_BIN" -dt --name hookleak -- bash --norc >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" wait hookleak --match '$' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send hookleak 'echo "shell=$(echo "$PROMPT_COMMAND" | grep -c __backmux_dispatch) env=$(env | grep -c ^PROMPT_COMMAND=) child=$(bash --norc -c '"'"'echo ${PROMPT_COMMAND:-none}'"'"')"' --enter || return 1
+  "$BACKMUX_TEST_BIN" wait hookleak --regex '^shell=1 env=0 child=none$' --timeout 5000 >/dev/null || { echo "the prompt hook is in the environment of what the shell starts" >&2; "$BACKMUX_TEST_BIN" peek hookleak >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end hookleak >/dev/null 2>&1 || true
+}
+
 # Ctrl-Space Enter runs backmux -dt from the workspace and reads the new
 # terminal's ID from a temporary file. The new shell gets none of the
 # workspace's temporary files. Before, it inherited them by descriptor

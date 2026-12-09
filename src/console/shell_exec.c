@@ -44,6 +44,13 @@ static void close_end(int *fd) {
     *fd = -1;
 }
 
+/* The hook reaches bash through its environment, the only way in before
+ * its startup files run, and leaves it at the first prompt (export -n in
+ * the hook): bash keeps it as a shell variable, so it still runs at each
+ * prompt, and nothing started from the prompt inherits it. Why: an
+ * inherited hook writes to this shell's pipes by descriptor number from
+ * every program started here - other shells, agents, a daemon such as
+ * Codex's app server - where the number is closed or names another file. */
 static int shell_child(void *ctx) {
     struct backmux_shell_exec *shell = ctx;
     for (int i = 0; i < SHELL_CHANNELS; i++)
@@ -92,7 +99,7 @@ struct backmux_shell_exec *backmux_shell_exec_prepare(struct backmux_term_spawn 
                  "%s%s__backmux_dispatch() { local __backmux_request; "
                  "builtin printf 'q\\n' >&%d; "
                  "IFS= builtin read -r -u %d __backmux_request && builtin eval \"$__backmux_request\"; }; "
-                 "builtin printf 'p\\n' >&%d",
+                 "builtin export -n PROMPT_COMMAND; builtin printf 'p\\n' >&%d",
                  existing, *existing ? "\n" : "",
                  shell->child_fd[SHELL_STATUS], shell->child_fd[SHELL_COMMAND], shell->child_fd[SHELL_STATUS]);
     free(existing);
