@@ -68,12 +68,25 @@ bool backmux_call_records_exit(const struct backmux_run_record *r);
 int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms);
 int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                             const struct backmux_store *system_store, const char *token, long timeout_ms);
-int backmux_tail_log_until_exit(const struct backmux_run_record *r, bool from_end, bool follow_until_exit);
+/* SIGPIPE-safe 1-byte signaling channel (Unix stream socketpair with
+ * MSG_NOSIGNAL / SO_NOSIGPIPE, falling back to an O_CLOEXEC pipe when Unix
+ * sockets are restricted). */
+int backmux_signal_pipe_open(int fds[2]);
+void backmux_signal_pipe_send(int fd, char b);
+/* Waiter completion handshake: await parent's record-ready byte on
+ * record_ready_fd (when >= 0), stamp exit status, then close done_fd. */
+void backmux_mark_finished_and_notify(const struct backmux_store *store, const char *id, int status, pid_t pid,
+                                      int record_ready_fd, int done_fd);
+int backmux_foreground_exit_status(const struct backmux_store *store, const char *id);
+int backmux_tail_log_until_exit(const struct backmux_store *store, const struct backmux_run_record *r,
+                                bool from_end, bool follow_until_exit);
 int backmux_print_run_log(const struct backmux_run_record *r);
 int backmux_follow_indexed_log(const struct backmux_store *store, const struct backmux_run_record *r, bool from_end, bool follow);
 /* Follow a plain process this process just launched (or redialed) in the
- * foreground: Ctrl-C goes to the program, Ctrl-Space ] leaves it running. */
-int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_run_record *r, const char *label);
+ * foreground: Ctrl-C goes to the program, Ctrl-Space ] leaves it running.
+ * notify_fd (>= 0) is the waiter-done pipe closed after drain and stamp. */
+int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                 const struct backmux_run_record *r, const char *label, int notify_fd);
 void backmux_rollback_spawned_group(pid_t pid, pid_t pgid);
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms);
 const char *backmux_state_str(enum run_state s);

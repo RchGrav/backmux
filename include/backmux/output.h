@@ -20,6 +20,7 @@ struct backmux_output_capture {
     off_t end;
 };
 
+int backmux_output_index_path(const char *log, char *out, size_t n);
 int backmux_output_index_open(const char *log, bool write);
 int backmux_output_index_for_writer(const char *path, int log);
 off_t backmux_output_resume(const char *path, int log, off_t compressed_from);
