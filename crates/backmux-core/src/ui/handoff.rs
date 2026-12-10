@@ -31,6 +31,7 @@ static WRAP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// sign-in URLs through `backmux _open-url` (working on WSL, macOS, and Linux).
 struct BrowserWrapGuard {
     dir: PathBuf,
+    pid_dir: PathBuf,
     browser_bin: PathBuf,
     wrapped_path: String,
 }
@@ -46,13 +47,17 @@ impl BrowserWrapGuard {
     fn create_with(exe: &Path, orig_path: &str, store_dir: Option<&Path>) -> Option<Self> {
         let seq = WRAP_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let dir = if let Some(store) = store_dir {
+        // Per-interface folder `<store>/auth-wrap/<pid>/<seq>` so concurrent
+        // interfaces never race on removing a shared parent directory.
+        let pid_dir = if let Some(store) = store_dir {
             let root = store.join("auth-wrap");
             let _ = fs::DirBuilder::new().mode(0o700).recursive(true).create(&root);
-            root.join(format!("{pid}-{seq}"))
+            root.join(pid.to_string())
         } else {
-            std::env::temp_dir().join(format!("backmux-auth-wrap-{pid}-{seq}"))
+            std::env::temp_dir().join(format!("backmux-auth-wrap-{pid}"))
         };
+        let _ = fs::DirBuilder::new().mode(0o700).recursive(true).create(&pid_dir);
+        let dir = pid_dir.join(seq.to_string());
         fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
         let q_path = sh_single_quote(orig_path);
         let q_exe = sh_single_quote(&exe.to_string_lossy());
@@ -67,6 +72,7 @@ impl BrowserWrapGuard {
                 || fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).is_err()
             {
                 let _ = fs::remove_dir_all(&dir);
+                let _ = fs::remove_dir(&pid_dir);
                 return None;
             }
         }
@@ -78,6 +84,7 @@ impl BrowserWrapGuard {
         let browser_bin = dir.join("xdg-open");
         Some(Self {
             dir,
+            pid_dir,
             browser_bin,
             wrapped_path,
         })
@@ -87,18 +94,25 @@ impl BrowserWrapGuard {
 impl Drop for BrowserWrapGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+        // Remove only this process's per-interface folder if empty; never remove
+        // the shared `auth-wrap` root while another interface may be creating in it.
+        let _ = fs::remove_dir(&self.pid_dir);
     }
 }
 
 /// Removes stale browser-shim directories left behind by crashed processes
-/// (dead PID, owned by the current effective UID).
+/// (dead PID, owned by the current effective UID) and this process's empty
+/// per-interface folder. Never removes the shared `auth-wrap` root directory.
 pub fn cleanup_stale_browser_wraps(store_dir: Option<&Path>) {
+    let pid = std::process::id();
     if let Some(store) = store_dir {
         let root = store.join("auth-wrap");
+        let _ = fs::remove_dir(root.join(pid.to_string()));
         sweep_wrap_parent(&root, "");
-        let _ = fs::remove_dir(&root);
     }
-    sweep_wrap_parent(&std::env::temp_dir(), "backmux-auth-wrap-");
+    let tmp = std::env::temp_dir();
+    let _ = fs::remove_dir(tmp.join(format!("backmux-auth-wrap-{pid}")));
+    sweep_wrap_parent(&tmp, "backmux-auth-wrap-");
 }
 
 fn sweep_wrap_parent(parent: &Path, prefix: &str) {
@@ -114,9 +128,7 @@ fn sweep_wrap_parent(parent: &Path, prefix: &str) {
         let Some(rest) = name_str.strip_prefix(prefix) else {
             continue;
         };
-        let Some((pid_str, _)) = rest.split_once('-') else {
-            continue;
-        };
+        let pid_str = rest.split_once('-').map_or(rest, |(p, _)| p);
         let Ok(pid) = pid_str.parse::<libc::pid_t>() else {
             continue;
         };
@@ -384,15 +396,16 @@ mod tests {
         let mut child = Command::new("/bin/sh").args(["-c", "exit 0"]).spawn().unwrap();
         let dead_pid = child.id();
         let _ = child.wait();
-        let dead_dir = root.join(format!("{dead_pid}-0"));
-        let live_dir = root.join(format!("{}-0", std::process::id()));
+        let dead_dir = root.join(format!("{dead_pid}")).join("0");
+        let live_dir = root.join(format!("{}", std::process::id())).join("0");
         fs::create_dir_all(&dead_dir).unwrap();
         fs::create_dir_all(&live_dir).unwrap();
         fs::write(dead_dir.join("xdg-open"), "#!/bin/sh\n").unwrap();
 
         cleanup_stale_browser_wraps(Some(&store));
-        assert!(!dead_dir.exists(), "stale dead-PID shim dir must be swept");
+        assert!(!root.join(format!("{dead_pid}")).exists(), "stale dead-PID shim dir must be swept");
         assert!(live_dir.exists(), "live-PID shim dir must be kept");
+        assert!(root.exists(), "shared auth-wrap root must stay intact for concurrent interfaces");
 
         let _ = fs::remove_dir_all(&tmp);
     }

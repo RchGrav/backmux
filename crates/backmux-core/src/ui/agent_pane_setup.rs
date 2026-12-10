@@ -16,7 +16,7 @@ use super::agent_tasks::{
 };
 use super::commands::TranscriptEntry;
 use super::config_picker::PolicyChoice;
-use super::first_run_flow::save_first_run_defaults;
+use super::setup_save::save_first_run_defaults;
 use super::session::{Session, SessionTarget};
 use super::setup::UiSettings;
 use crate::acp::registry::{resolve_home_dir, InstallMethod, RegistryAgent};
@@ -68,8 +68,14 @@ impl PendingFirstRunSave {
 
 impl AgentPane {
     /// `/agent ARGS`: handles immediate commands or loads the registry on a
-    /// background thread so the UI never freezes.
+    /// background thread so the UI never freezes. Drops any pending first-run
+    /// save so a manual `/agent` switch never saves the wrong agent as default.
     pub fn command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
+        self.pending_first_run_save = None;
+        self.command_inner(args)
+    }
+
+    fn command_inner(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
         let mut prefix = Vec::new();
         if let Some(note) = self.clear_deferred_prompts(
             "Queued prompt cleared because you ran /agent; text restored to the input.",
@@ -161,7 +167,7 @@ impl AgentPane {
             ));
             return Vec::new();
         }
-        match resolve_registry_command(args, loaded, self.store.as_deref(), &home) {
+        match resolve_registry_command(args, loaded, &home) {
             RegistryResolution::Entries(entries) => {
                 self.pending_first_run_save = None;
                 entries
@@ -207,7 +213,7 @@ impl AgentPane {
         save: PendingFirstRunSave,
     ) -> Vec<TranscriptEntry> {
         self.pending_first_run_save = Some(save);
-        self.command(&[agent_id.to_string()])
+        self.command_inner(&[agent_id.to_string()])
     }
 
     /// Fetches or confirms installation of an adapter on first use, then
@@ -283,7 +289,7 @@ impl AgentPane {
             client_name: cname,
             desired_policy,
         };
-        self.connect_target(&store, target, true)
+        self.connect_target(&store, target)
     }
 
     pub(super) fn attach_broker(&mut self, target_name: &str) -> Vec<TranscriptEntry> {
@@ -321,14 +327,13 @@ impl AgentPane {
             client_name: cname,
             desired_policy: self.skip_permissions.then_some(PolicyChoice::AllowAll),
         };
-        self.connect_target(&store, target, false)
+        self.connect_target(&store, target)
     }
 
     pub(super) fn connect_target(
         &mut self,
         store: &Path,
         target: SessionTarget,
-        _started: bool,
     ) -> Vec<TranscriptEntry> {
         let sock = match broker_socket_path(store, &target.broker_id) {
             Ok(p) => p,
@@ -428,5 +433,20 @@ mod tests {
         );
         assert!(pane.deferred_prompts.is_empty());
         assert_eq!(pane.take_restored_input().as_deref(), Some("old prompt"));
+    }
+
+    #[test]
+    fn manual_agent_command_clears_pending_first_run_save() {
+        let mut pane = AgentPane::new(None, Path::new("/tmp"), false);
+        pane.pending_first_run_save = Some(PendingFirstRunSave {
+            default_agent: Some("claude-acp".into()),
+            display_name: "Claude Code".into(),
+            start_with_interface: false,
+        });
+        let _ = pane.command(&["list".into()]);
+        assert!(
+            pane.pending_first_run_save.is_none(),
+            "manual /agent command must drop pending first-run save"
+        );
     }
 }

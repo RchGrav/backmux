@@ -9,36 +9,36 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use crossterm::event::{KeyEvent, KeyModifiers};
 use crossterm::terminal;
 
+use super::agent_cmd::resolve_launch_policy_and_sandbox;
 use super::agent_pane_setup::PendingFirstRunSave;
-use super::commands::TranscriptEntry;
 use super::first_run::{FirstRun, FirstRunAction, FirstRunChoice};
 use super::format_ui::sanitize_agent_text;
 use super::handoff::run_signin_on_terminal;
 use super::screen::entries_to_lines;
-use super::setup::{
-    default_chat_name, is_valid_agent_id, save_setting, UiSettings, AGENT_FEATURES_KEY,
-    CHAT_NAME_KEY, DEFAULT_AGENT_KEY, WIZARD_KEY,
-};
+use super::setup::is_valid_agent_id;
 use super::viewport::InlineTerminal;
 use super::wakeup::WakeSender;
-use super::wizard_flow::set_agent_features;
 use super::{insert_lines, UiContext};
 use crate::acp::harnesses::{find_harness, same_harness_or_id};
 use crate::acp::probe::{
-    discover_and_probe, probe_acp_command, probe_timeout, CancelPipe, DiscoveredHarness,
-    DiscoveryReport, SignInState,
+    discover_and_probe_sandboxed, probe_acp_command_with_sandbox, probe_timeout, CancelPipe,
+    DiscoveredHarness, DiscoveryReport, ProbeSandbox, SignInState,
 };
 use crate::acp::registry::{resolve_home_dir, validate_registry_env, AgentAvailability};
 use crate::acp::registry_detect::find_on_path;
+use crate::acp::server_sandbox::SandboxSpawnFn;
 
-const START_KEY: &str = "start";
-
-pub type PendingDiscovery = (Receiver<DiscoveryReport>, Arc<CancelPipe>);
+/// Background local harness discovery and parallel ACP sign-in probing.
+pub struct PendingDiscovery {
+    pub rx: Receiver<DiscoveryReport>,
+    pub cancel: Arc<CancelPipe>,
+    pub handle: Option<JoinHandle<()>>,
+}
 
 /// Non-blocking post-sign-in ACP verification running on a background thread.
 pub struct PendingReprobe {
@@ -46,6 +46,18 @@ pub struct PendingReprobe {
     pub previous_screen: FirstRun,
     pub rx: Receiver<SignInState>,
     pub cancel: Arc<CancelPipe>,
+    pub handle: Option<JoinHandle<()>>,
+}
+
+fn build_probe_sandbox(home: &Path, spawner: Option<SandboxSpawnFn>) -> Option<ProbeSandbox> {
+    let spawner = spawner?;
+    let (policy_name, sandbox_mode) = resolve_launch_policy_and_sandbox(None, false);
+    Some(ProbeSandbox {
+        home: home.to_path_buf(),
+        policy_name,
+        sandbox_mode,
+        spawner,
+    })
 }
 
 /// Spawns parallel local harness discovery and ACP sign-in probing on a
@@ -53,15 +65,24 @@ pub struct PendingReprobe {
 pub(super) fn spawn_discovery(
     cwd: PathBuf,
     store_dir: Option<PathBuf>,
+    sandbox_spawn: Option<SandboxSpawnFn>,
     wake: Option<WakeSender>,
 ) -> io::Result<PendingDiscovery> {
     let home = resolve_home_dir().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let sandbox = build_probe_sandbox(&home, sandbox_spawn);
     let cancel = CancelPipe::new()?;
     let cancel_bg = Arc::clone(&cancel);
     let path_var = std::env::var("PATH").unwrap_or_default();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let report = discover_and_probe(&home, &path_var, &cwd, store_dir.as_deref(), &cancel_bg);
+    let handle = thread::spawn(move || {
+        let report = discover_and_probe_sandboxed(
+            &home,
+            &path_var,
+            &cwd,
+            store_dir.as_deref(),
+            sandbox,
+            &cancel_bg,
+        );
         if !cancel_bg.is_cancelled() {
             let _ = tx.send(report);
             if let Some(w) = wake {
@@ -69,7 +90,11 @@ pub(super) fn spawn_discovery(
             }
         }
     });
-    Ok((rx, cancel))
+    Ok(PendingDiscovery {
+        rx,
+        cancel,
+        handle: Some(handle),
+    })
 }
 
 /// Spawns a non-blocking, cancellable post-sign-in ACP re-probe honoring
@@ -79,15 +104,19 @@ pub(super) fn spawn_reprobe(
     previous_screen: FirstRun,
     argv: Vec<String>,
     cwd: PathBuf,
+    sandbox_spawn: Option<SandboxSpawnFn>,
     wake: Option<WakeSender>,
 ) -> io::Result<PendingReprobe> {
+    let home = resolve_home_dir().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let sandbox = build_probe_sandbox(&home, sandbox_spawn);
     let cancel = CancelPipe::new()?;
     let cancel_bg = Arc::clone(&cancel);
     let env = harness.probe_env.clone();
     let timeout = probe_timeout();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let state = probe_acp_command(&argv, &env, &cwd, timeout, &cancel_bg);
+    let handle = thread::spawn(move || {
+        let state =
+            probe_acp_command_with_sandbox(&argv, &env, &cwd, timeout, &cancel_bg, sandbox.as_ref());
         if !cancel_bg.is_cancelled() {
             let _ = tx.send(state);
             if let Some(w) = wake {
@@ -100,6 +129,7 @@ pub(super) fn spawn_reprobe(
         previous_screen,
         rx,
         cancel,
+        handle: Some(handle),
     })
 }
 
@@ -112,6 +142,9 @@ pub(super) fn handle_first_run_key(
 ) -> io::Result<Option<()>> {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return Ok(None);
+    }
+    if ctx.setup.is_save_pending() {
+        return Ok(Some(()));
     }
     let Some(fr) = ctx.setup.first_run.as_mut() else {
         return Ok(None);
@@ -131,33 +164,11 @@ pub(super) fn handle_first_run_key(
             ctx.setup.cancel_discovery();
             ctx.setup.cancel_reprobe();
             ctx.setup.first_run = None;
-            let msg = match save_setting(WIZARD_KEY, "skipped") {
-                Ok(()) => "Setup skipped. /wizard runs it at any time.".to_string(),
-                Err(e) => format!("Setup skipped, but the choice could not be saved: {e}"),
-            };
-            insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(msg)]))?;
+            ctx.setup.start_skip_save();
         }
-        FirstRunAction::NoAgents => match save_first_run_defaults(None, false, false) {
-            Ok(chat_warn) => {
-                ctx.setup.cancel_discovery();
-                ctx.setup.cancel_reprobe();
-                ctx.setup.first_run = None;
-                set_agent_features(ctx, false);
-                let msg = match chat_warn {
-                    Some(w) => format!(
-                        "Saved defaults (no agents, start shell; chat name not changed: {w}). /wizard changes these settings."
-                    ),
-                    None => "Saved defaults (no agents, start shell). /wizard changes these settings."
-                        .to_string(),
-                };
-                insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(msg)]))?;
-            }
-            Err(e) => {
-                if let Some(fr) = ctx.setup.first_run.as_mut() {
-                    fr.set_error(format!("Could not save settings: {e}"));
-                }
-            }
-        },
+        FirstRunAction::NoAgents => {
+            ctx.setup.start_no_agents_save();
+        }
         FirstRunAction::ConfirmStart {
             choice,
             start_with_interface,
@@ -174,46 +185,6 @@ pub(super) fn handle_first_run_key(
         }
     }
     Ok(Some(()))
-}
-
-/// Saves first-run defaults via `backmux config set`.
-///
-/// `start` stays `shell` unless `agents_on && start_with_interface` was chosen.
-/// A `chat-name` refusal (for example, name already taken) is non-fatal and
-/// returned as `Ok(Some(warning))` so `agent-features`, `default-agent`,
-/// `start`, and `wizard done` still save cleanly.
-pub(super) fn save_first_run_defaults(
-    default_agent: Option<&str>,
-    agents_on: bool,
-    start_with_interface: bool,
-) -> Result<Option<String>, String> {
-    let home = resolve_home_dir()?;
-    let prev = UiSettings::load(&home);
-    let mut chat_warning = None;
-    if prev.chat_name.is_none() {
-        let user = std::env::var("USER").ok();
-        let proposed = default_chat_name(None, user.as_deref());
-        if !proposed.is_empty() {
-            if let Err(e) = save_setting(CHAT_NAME_KEY, &proposed) {
-                chat_warning = Some(e);
-            }
-        }
-    }
-    save_setting(AGENT_FEATURES_KEY, if agents_on { "on" } else { "off" })?;
-    if agents_on {
-        if let Some(id) = default_agent.filter(|id| is_valid_agent_id(id)) {
-            save_setting(DEFAULT_AGENT_KEY, id)?;
-        }
-    }
-    let start_val = if agents_on && start_with_interface {
-        "interface"
-    } else {
-        "shell"
-    };
-    save_setting(START_KEY, start_val)?;
-    save_setting(WIZARD_KEY, "done")?;
-    crate::acp::policy::ensure_default_policy(&home)?;
-    Ok(chat_warning)
 }
 
 fn pending_save_for(
@@ -296,7 +267,7 @@ fn resolve_login_command(h: &DiscoveredHarness) -> Option<LoginCommand> {
     if let Some(spec) = find_harness(&h.harness_name) {
         let cli = h.cli_path.clone().or_else(|| {
             let path_var = std::env::var("PATH").unwrap_or_default();
-            find_on_path(spec.name, &path_var)
+            find_on_path(&path_var, spec.name)
         });
         if let Some(cli) = cli {
             let args: Vec<String> = spec.login_args.iter().map(|s| (*s).to_string()).collect();
@@ -304,22 +275,6 @@ fn resolve_login_command(h: &DiscoveredHarness) -> Option<LoginCommand> {
         }
     }
     None
-}
-
-/// Returns a concise, sanitized label naming the harness's sign-in command
-/// (e.g. `"agy login"`, `"claude auth login"`) for the sign-in screen.
-pub(super) fn login_command_label(h: &DiscoveredHarness) -> Option<String> {
-    let (prog, args, _) = resolve_login_command(h)?;
-    let bin = prog
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| prog.display().to_string());
-    let mut parts = vec![sanitize_agent_text(&bin)];
-    for arg in &args {
-        parts.push(sanitize_agent_text(arg));
-    }
-    Some(parts.join(" ").replace('\n', " "))
 }
 
 /// Formats the terminal header shown before launching sign-in, masking all env
@@ -478,5 +433,29 @@ fn handle_install_popular(
             }
             Ok(())
         }
+    }
+}
+
+pub(super) fn format_reprobe_failure(display_name: &str, state: &SignInState) -> String {
+    let name = sanitize_agent_text(display_name);
+    match state {
+        SignInState::SignedOut { .. } => {
+            format!("{name} is still signed out. Try again or press Esc to skip.")
+        }
+        SignInState::TimedOut => {
+            format!("{name} did not answer in time after sign-in. Try again or press Esc to skip.")
+        }
+        SignInState::Unknown(reason) => {
+            let clean = sanitize_agent_text(reason).trim().to_string();
+            if clean.is_empty() {
+                format!("Could not verify sign-in for {name}. Try again or press Esc to skip.")
+            } else {
+                format!("Could not verify sign-in for {name} ({clean}). Try again or press Esc to skip.")
+            }
+        }
+        SignInState::NeedsAdapter => {
+            format!("{name} needs its adapter downloaded before sign-in can be checked.")
+        }
+        SignInState::SignedIn => format!("{name} is signed in."),
     }
 }

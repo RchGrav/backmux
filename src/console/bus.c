@@ -370,6 +370,10 @@ void backmux_console_tell_return(const struct backmux_store *store, const char *
     bus_tell(store, line);
 }
 
+void backmux_console_tell_setup_done(const struct backmux_store *store) {
+    bus_tell(store, "setup_done");
+}
+
 int bus_peer_pid(const struct bus *b, int peer) {
     return b && peer >= 0 && peer < BUS_MAX_PEERS && b->peers[peer].fd >= 0 ? b->peers[peer].pid : 0;
 }

@@ -84,29 +84,30 @@ exit status appears as a notice.
 !<command> runs with $SHELL -c, or /bin/sh -c when SHELL is unset. Its
 standard input is /dev/null, and its output appears in the transcript.
 
-First-run setup: bare backmux opens a shell prompt by default; while wizard is
-unset and agent-features is not off, the shell's name bar shows a hint for
-Ctrl-Space / to open backmux interface. When backmux interface opens with
-wizard unset (and agent-features on), it checks installed built-in harnesses
-and cached ACP registry agents on PATH and in ~/.cache/backmux/agents without
-touching the network, and probes sign-in state over ACP without reading
+First-run setup: bare backmux opens a shell prompt by default. While wizard
+is unset and agent-features is on, the shell's name bar shows a hint for
+Ctrl-Space / (using the configured prefix key) to open backmux interface.
+When backmux interface opens with wizard unset and agent-features on, it
+checks installed built-in harnesses and cached ACP registry agents on PATH
+and in ~/.cache/backmux/agents. Discovery never touches the network, and
+sign-in checks run over ACP inside the default sandbox without reading
 credential files.
-- With a harness that is signed in, needs its adapter downloaded, or did not
-  answer/failed with no signed-out option, Backmux asks "Start with <Name>?"
-  with its status and lists other detected harnesses below it.
-- With installed harnesses that are signed out (and none signed in or awaiting
-  adapter download), Backmux offers each signed-out harness with its sign-in
-  command, runs sign-in on the terminal, re-probes in the background (Esc
-  cancels), and keeps timed-out or failed harnesses visible.
-- With no harnesses installed, Backmux offers the five built-in harnesses to
-  install plus "No agents (terminal multiplexer only)" (which saves
-  agent-features off, start shell, and wizard done).
-Before starting the chosen agent, a final step asks whether bare backmux
-should keep opening the shell (default, start shell) or open the interface
-(start interface). Defaults (default-agent, chat-name from $USER when valid,
-start, and wizard done) are saved once the agent session joins. Esc skips
-setup and saves wizard skipped. Typing /wizard opens the full setup questions
-directly, and /wizard runs them again at any time.
+- When a harness is signed in, needs its adapter downloaded, or is the only
+  installed option, setup asks "Start with <Name>?" with its status and lists
+  other installed harnesses below it.
+- When installed harnesses are signed out (and none are signed in or waiting
+  for an adapter download), setup lists each harness with its sign-in
+  command. Selecting one runs sign-in on the terminal and checks sign-in
+  again in the background (Esc cancels). Unresponsive harnesses stay visible
+  in the list.
+- When no harness is installed, setup offers the five built-in harnesses to
+  install plus "No agents (terminal multiplexer only)", which saves
+  agent-features off, start shell, and wizard done.
+Before starting the chosen agent, setup asks whether bare backmux should keep
+opening the shell (start shell, default) or open the interface (start
+interface). Setup saves default-agent, chat-name from $USER when valid,
+start, and wizard done only after the agent joins. Esc skips setup and saves
+wizard skipped. Typing /wizard opens the full setup questions directly.
 
 /wizard asks one question at a time above the input. Up and Down select a
 choice, Enter chooses it, and Esc goes back one step or, on the first step,
@@ -118,8 +119,8 @@ closes the wizard. The steps (numbered sequentially):
      preselecting None when an agent is installed), then None and available.
   4. Chat name: proposes your saved chat name or $USER.
   5. Remote machines: later, or an address for backmux connect.
-  6. Start with: the shell (panes) (default when unset or with no agents) or
-     the interface for bare backmux.
+  6. Start with: the shell (default when unset or with no agents) or the
+     interface for bare backmux.
 The summary saves the answers with backmux config set, so the values are
 checked as that command checks them, and creates
 ~/.config/backmux/policies/default.txt if it does not already exist. A

@@ -425,3 +425,44 @@ fn timeout_kills_setsid_detached_grandchild_via_subreaper() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn probe_uses_default_sandbox_callback_and_fails_closed_on_fatal() {
+    use std::sync::{Arc, Mutex};
+    use crate::acp::probe::{probe_acp_command_with_sandbox, ProbeSandbox};
+    use crate::acp::server_sandbox::SandboxSpawnError;
+
+    type SeenCall = (String, Option<String>, Option<String>);
+    let tmp = scratch("sandbox-cb");
+    let seen: Arc<Mutex<Vec<SeenCall>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_cb = Arc::clone(&seen);
+    let sb = ProbeSandbox {
+        home: tmp.clone(),
+        policy_name: Some("default".into()),
+        sandbox_mode: None,
+        spawner: Arc::new(move |id, cwd, pol, bridge, _argv, _env| {
+            seen_cb.lock().unwrap().push((
+                id.to_string(),
+                cwd.map(str::to_string),
+                pol.map(str::to_string),
+            ));
+            assert!(bridge.is_none(), "probe must not pass an MCP bridge dir");
+            Err(SandboxSpawnError::Fatal("sandbox blocked in test".into()))
+        }),
+    };
+    let cancel = CancelPipe::new().unwrap();
+    let state = probe_acp_command_with_sandbox(
+        &["/bin/true".to_string()],
+        &[],
+        &tmp,
+        Duration::from_secs(2),
+        &cancel,
+        Some(&sb),
+    );
+    assert_eq!(state, SignInState::Unknown("sandbox blocked in test".into()));
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].0.starts_with("probe-"));
+    assert_eq!(calls[0].2.as_deref(), Some("default"));
+    let _ = fs::remove_dir_all(&tmp);
+}

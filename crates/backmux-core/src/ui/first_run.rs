@@ -26,8 +26,8 @@ use crate::acp::probe::{DiscoveredHarness, DiscoveryReport, SignInState};
 use crate::acp::registry::{AgentAvailability, AgentEntry, InstallMethod};
 
 pub const NO_AGENTS_LABEL: &str = "No agents (terminal multiplexer only)";
-pub const SKIP_SIGN_IN_LABEL: &str = "Skip sign-in (start idle)";
-pub const PROBING_TEXT: &str = "Checking installed agents… (Esc to skip)";
+pub const SKIP_SIGN_IN_LABEL: &str = "Skip setup (saves wizard skipped)";
+pub const PROBING_TEXT: &str = "Checking installed agents… (Esc skips setup)";
 
 /// One built-in harness entry shown when nothing is installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +92,7 @@ pub struct FirstRun {
     selected: usize,
     slash_buf: String,
     error: Option<String>,
+    prefix_label: String,
     registry_entries: Vec<AgentEntry>,
     allow_local_archive: bool,
 }
@@ -104,6 +105,7 @@ impl FirstRun {
             selected: 0,
             slash_buf: String::new(),
             error: None,
+            prefix_label: "Ctrl-Space".to_string(),
             registry_entries: Vec::new(),
             allow_local_archive: false,
         }
@@ -116,6 +118,7 @@ impl FirstRun {
             selected: 0,
             slash_buf: String::new(),
             error: None,
+            prefix_label: "Ctrl-Space".to_string(),
             registry_entries: Vec::new(),
             allow_local_archive: false,
         }
@@ -132,9 +135,22 @@ impl FirstRun {
             selected: 0,
             slash_buf: String::new(),
             error: None,
+            prefix_label: previous.prefix_label,
             registry_entries: previous.registry_entries,
             allow_local_archive: previous.allow_local_archive,
         }
+    }
+
+    /// Sets the configured pane prefix key label (e.g. `"Ctrl-Space"` or `"Ctrl-A"`).
+    pub fn with_prefix_label(mut self, label: String) -> Self {
+        if !label.is_empty() {
+            self.prefix_label = label;
+        }
+        self
+    }
+
+    pub fn prefix_label(&self) -> &str {
+        &self.prefix_label
     }
 
     /// Creates a fallback screen when background discovery cannot start.
@@ -192,6 +208,7 @@ impl FirstRun {
             selected: 0,
             slash_buf: String::new(),
             error: None,
+            prefix_label: "Ctrl-Space".to_string(),
             registry_entries: report.registry_entries,
             allow_local_archive: report.allow_local_archive,
         }

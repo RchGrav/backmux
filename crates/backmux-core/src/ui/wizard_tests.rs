@@ -63,7 +63,7 @@ fn no_agents_path_with_a_chat_name_and_shell_choice() {
     assert_eq!(a.start, StartWith::Shell, "choosing No agents defaults start to shell");
     press(&mut w, &[Esc]);
     assert_eq!(w.step(), Step::Start);
-    assert_eq!(w.selected(), 1);
+    assert_eq!(w.selected(), 0);
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn saved_settings_preselect_their_choices() {
     assert_eq!(w.selected(), 1, "no agents preselected");
     press(&mut w, &[Enter, Enter, Enter]);
     assert_eq!(w.step(), Step::Start);
-    assert_eq!(w.selected(), 1, "shell preselected when saved");
+    assert_eq!(w.selected(), 0, "shell preselected when saved");
 }
 
 #[test]
@@ -195,18 +195,18 @@ fn first_run_shows_only_while_the_wizard_setting_is_unset_and_agents_enabled() {
         wizard: Some("skipped".into()),
         ..UiSettings::default()
     };
-    assert!(!SetupState::new(&answered, Path::new("/tmp"), None, None).is_first_run_active());
+    assert!(!SetupState::new(&answered, Path::new("/tmp"), None, "Ctrl-Space".into(), None, None).is_first_run_active());
 
     let agents_off = UiSettings {
         agents_off: true,
         ..UiSettings::default()
     };
-    assert!(!SetupState::new(&agents_off, Path::new("/tmp"), None, None).is_first_run_active());
+    assert!(!SetupState::new(&agents_off, Path::new("/tmp"), None, "Ctrl-Space".into(), None, None).is_first_run_active());
 }
 
 #[test]
 fn reprobe_failure_wording_is_grammatical_and_sanitized() {
-    use super::wizard_flow::format_reprobe_failure;
+    use super::first_run_flow::format_reprobe_failure;
     use crate::acp::probe::SignInState;
 
     let out = format_reprobe_failure(
@@ -247,6 +247,7 @@ fn cancel_reprobe_restores_previous_screen_cleanly() {
         adapter_argv: None,
         probe_env: vec![],
         sign_in: SignInState::SignedOut { auth_methods: vec![] },
+        login_label: Some("agy login".into()),
         adapter_install: None,
         allow_local_archive: false,
     };
@@ -263,6 +264,7 @@ fn cancel_reprobe_restores_previous_screen_cleanly() {
         previous_screen: prev,
         rx,
         cancel: CancelPipe::new().unwrap(),
+        handle: None,
     });
     state.cancel_reprobe_to_screen(Some("Sign-in check cancelled.".into()));
     let fr = state.first_run.as_ref().unwrap();

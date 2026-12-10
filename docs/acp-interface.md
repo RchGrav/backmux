@@ -28,7 +28,7 @@ is named: Draft, Preview, or Completed. ACP v2 as a whole is in Preview.
 This page describes two connected parts. The first is a durable process
 that runs an agent over the Agent Client Protocol (ACP). The second is the
 Backmux interface: a program in a pane that shows that agent, runs Backmux's
-own slash commands, and runs the first-run wizard.
+own slash commands, and runs first-run setup.
 
 ## 1. Purpose
 
@@ -45,7 +45,7 @@ own slash commands, and runs the first-run wizard.
 4. Sign-in is written once for every agent: ACP's standard sign-in methods,
    with the browser relay under them. Nothing in Backmux is specific to one
    agent. **(decided, 2026-12-08)**
-5. The Backmux interface, its slash commands, and the first-run wizard work
+5. The Backmux interface, its slash commands, and first-run setup work
    with no agent and no model. A person who cannot use agents at work can
    set Backmux up as a terminal multiplexer only, and no agent feature is
    shown. **(decided)**
@@ -69,7 +69,7 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    review)**
 4. Easier than zellij and tmux. **(decided)** Where the difference comes
    from **(filled in)**: the interface shows what can be done instead of
-   asking the person to remember prefix keys; the first-run wizard sets
+   asking the person to remember prefix keys; first-run setup sets
    Backmux up; and a person can ask the agent that runs the system.
 5. Backmux has its own CI system, like GitHub's (section 9.6).
    **(decided)**
@@ -120,7 +120,7 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 | Part | What it does | Code and tests |
 | --- | --- | --- |
 | Durable ACP broker (`backmux acp`) | `backmux acp --serve` runs one ACP agent as a server record, locally or with `--host`, holding `console/<id>.acp.lock` and serving `console/<id>.acp.sock`. Writes a `0600` masked segmented event log (`logs/<id>.acp.<N>`), replays to joining clients with `replay_complete`, enforces one controller and read-only observers (`_backmux/take_control`), tracks client names, turn state (`turn_started`, `turn_ended`), and pending permissions across handovers, recovers sessions via `session/resume` or `session/load`, injects vault secrets and masks output, and adds `backmux mcp --session <id>` with an absolute path and `type: "stdio"`. `backmux acp --attach <id>` connects an editor; direct stdio `backmux acp` remains available (and serves as the no-socket fallback). | `crates/backmux-core/src/acp/server.rs`, `server_spawn.rs`, `server_handshake.rs`, `server_join.rs`, `server_replay.rs`, `server_turns.rs`, `server_perms.rs`, `server_state.rs`, `server_client.rs`, `event_log.rs`, `sock.rs`, `broker.rs`, `src/runtime/remote_acp.c`; `crates/backmux-core/src/acp/server_tests.rs`, `server_edge_tests.rs`, `server_fix_tests.rs`, `server_turn_tests.rs` |
-| Backmux interface (`backmux interface`) | Primary-screen interface (`ratatui` + `crossterm`) with an inline viewport that shrinks back after panels close, banner, input between rules, status line, `/help`, `/clear`, `/exit`, `!<command>`, prefix-only `/` and `.` command menus with CLI parity and terminal handoff, `@` file completion, `/agent` attach/picker/install/default, plain-name agent commands from `available_commands_update`, streaming Markdown replies, alternate-screen detailed transcript (`Ctrl-O`), tool calls with live tail and grouping, inline diffs, plan checklist, permission box and watcher status (`Ctrl-T` take control), diff panel (`Ctrl-G` / `/diff`), `Shift-Tab` mode cycling, first-run wizard (`/wizard`, `wizard done\|skipped`), and no-agent setup (`agent-features off`). `Ctrl-Space /` opens a new interface pane; `start interface` opens it from bare `backmux`. | `src/cli/interface.c`, `src/cli/launch_dispatch.c`, `src/console/mux_procs.c`, `src/console/mux_keys.c`, `src/runtime/config_cmd.c`, `crates/backmux-core/src/ui/`; `tests/test_interface.sh`, `tests/test_interface_session.sh`, `tests/test_interface_tools.sh`, `tests/test_interface_diff.sh`, `tests/test_interface_polish.sh`, `tests/test_interface_usability.sh`, `tests/test_interface_render.sh`, `tests/fake_acp_agent.py` |
+| Backmux interface (`backmux interface`) | Primary-screen interface (`ratatui` + `crossterm`) with an inline viewport that shrinks back after panels close, banner, input between rules, status line, `/help`, `/clear`, `/exit`, `!<command>`, prefix-only `/` and `.` command menus with CLI parity and terminal handoff, `@` file completion, `/agent` attach/picker/install/default, plain-name agent commands from `available_commands_update`, streaming Markdown replies, alternate-screen detailed transcript (`Ctrl-O`), tool calls with live tail and grouping, inline diffs, plan checklist, permission box and watcher status (`Ctrl-T` take control), diff panel (`Ctrl-G` / `/diff`), `Shift-Tab` mode cycling, first-run setup (`/wizard`, `wizard done\|skipped`), and no-agent setup (`agent-features off`). `Ctrl-Space /` opens a new interface pane; `start interface` opens it from bare `backmux`. | `src/cli/interface.c`, `src/cli/launch_dispatch.c`, `src/console/mux_procs.c`, `src/console/mux_keys.c`, `src/runtime/config_cmd.c`, `crates/backmux-core/src/ui/`; `tests/test_interface.sh`, `tests/test_interface_session.sh`, `tests/test_interface_tools.sh`, `tests/test_interface_diff.sh`, `tests/test_interface_polish.sh`, `tests/test_interface_usability.sh`, `tests/test_interface_render.sh`, `tests/fake_acp_agent.py` |
 | ACP agent registry and install | Fetches the official ACP `registry.json` with a 24-hour `0600` cache at `~/.cache/backmux/acp-registry.json` and offline fallback, lists installed and available agents, installs binary archives (`.tar.gz`, `.tgz`, `.zip`) into `~/.cache/backmux/agents/<id>/<version>/` with SHA-256 verification and pinned `npx`/`uvx` packages after one confirmation, writes `.approved` markers, resolves installed agents locally, and auto-starts or auto-attaches `default-agent`. | `crates/backmux-core/src/acp/registry.rs`, `registry_detect.rs`, `registry_net.rs`, `install.rs`, `archive_safe.rs`, `crates/backmux-core/src/ui/agent_picker.rs`, `agent_cmd.rs`; `tests/test_agent_registry.sh`, `crates/backmux-core/src/acp/registry_tests.rs`, `registry_security_tests.rs`, `archive_safe_tests.rs` |
 | ACP client library | `initialize`, `authenticate`, and session new, prompt, cancel, resume, close, and steering, with a `PermissionPolicy`. Used only by its own tests; parses only `compaction_update` and usage updates. | `crates/backmux-core/src/acp/client.rs`, `protocol.rs`, `mod.rs` |
 | Built-in harness list and `remote agent-install` | Five built-in harnesses (claude, codex, opencode, agy, gemini) with commands, ACP arguments, and vault secret mappings, plus remote pinned installation under `~/.cache/backmux/agents/` with SHA-256 verification. | `crates/backmux-core/src/acp/harnesses.rs`, `deploy.rs`, `src/runtime/remote_agent.c` |
@@ -149,7 +149,7 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 - **Observer**: a client that receives the session's history and its live
   updates, and cannot change the session. **(agreed)**
 - **Backmux interface**: the program, written in Rust, that a pane runs to
-  show an ACP session, Backmux's slash commands, and the first-run wizard.
+  show an ACP session, Backmux's slash commands, and first-run setup.
   **(decided: the name "Backmux interface" is the owner's)**
 
 ## 4. The ACP broker
@@ -403,16 +403,16 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 9. An agent can also use the multiplexer features alone, as a person does
    today, without the agent that runs the system. **(decided)**
 
-## 7. The first-run wizard and the no-agent setup
+## 7. First-run setup and the no-agent setup
 
 1. Bare `backmux` on a terminal opens a shell prompt by default (with no chat
    panel covering it). While `wizard` is unset (and `agent-features` is not
-   `off`), the active pane's name bar shows `Ctrl-Space / : agents and setup`.
-   Pressing `Ctrl-Space /` opens `backmux interface`, where first-run setup
-   chooses the default agent and finishes by asking whether bare `backmux`
-   should open the interface (`start interface`) or keep opening the shell
-   (`start shell`). `/wizard` runs the full setup questions again at any time.
-   **(decided)**
+   `off`), the active pane's name bar shows `Ctrl-Space /: agents and setup`
+   (using the configured prefix key). Pressing `Ctrl-Space /` opens `backmux
+   interface`, where first-run setup chooses the default agent and finishes by
+   asking whether bare `backmux` should open the interface (`start interface`)
+   or keep opening the shell (`start shell`). `/wizard` runs the full setup
+   questions again at any time. **(decided)**
 2. Before it asks anything, the wizard looks for harnesses that are already
    installed and signed in. When it finds one, it offers that harness as
    the agent that runs the system, and the person can set Backmux up by
@@ -437,8 +437,8 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 5. The setting is one config value, `agent-features on|off`
    **(filled in, 2026-12-09: `agents` already holds the list of extra
    harness program names)**. `backmux config` can change it later.
-   The wizard also saves `wizard done|skipped` (the first-run offer
-   was answered).
+   First-run setup also saves `wizard done|skipped` (recording that setup was
+   finished or skipped).
 6. Other wizard questions **(filled in)**: the chat name; whether to use
    remote machines (then `backmux connect`); which agents to install and
    sign in to; and whether `backmux` starts with the shell or the

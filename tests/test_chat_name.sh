@@ -52,6 +52,8 @@ test_chat_name_rename() {
     BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg "$i" "to $i" >/dev/null 2>&1 || { echo "a message to $i was not delivered" >&2; return 1; }
   done
   "$BACKMUX_TEST_BIN" wait cterm --match '3 new' --timeout 5000 >/dev/null || { echo "messages to the old names did not arrive" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
+  # close chat so keyboard focus returns to the shell before exiting
+  "$BACKMUX_TEST_BIN" send cterm -k C-Space -k c || return 1
   # the terminal ends: the old names go with it, the current one stays
   "$BACKMUX_TEST_BIN" send cterm 'exit' -k Enter || return 1
   for i in $(seq 1 50); do [ ! -e "$HOME/.local/state/backmux/inbox/firstme.who" ] && break; sleep 0.1; done
