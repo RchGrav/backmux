@@ -3870,13 +3870,13 @@ test_docker_tty_foreground_attaches_and_detaches() {
   local id rc
   cat >"$TEST_ROOT/docker-tty-child.sh" <<'EOF'
 #!/bin/sh
-echo ready >"$1"
+echo ready >"$1" || exit 3
 IFS= read line
 printf 'tty:%s\n' "$line"
 sleep 30
 EOF
   chmod +x "$TEST_ROOT/docker-tty-child.sh"
-  mkfifo "$TEST_ROOT/docker-tty-ready" || return 1
+  mkfifo -m 666 "$TEST_ROOT/docker-tty-ready" || return 1 # the root lane runs the program as another user
   set +e
   python3 - "$TEST_ROOT/docker-tty-ready" <<'PY' | pty_run "$BACKMUX_TEST_BIN -it $TEST_ROOT/docker-tty-child.sh $TEST_ROOT/docker-tty-ready" >"$TEST_ROOT/docker-tty.out" 2>"$TEST_ROOT/docker-tty.err"
 import signal, sys, time
