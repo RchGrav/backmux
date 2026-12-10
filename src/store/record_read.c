@@ -131,6 +131,10 @@ static void read_launch_details(const char *j, struct backmux_run_record *r) {
         r->recipe.sandbox_tmpfs = NULL;
         r->recipe.sandbox_tmpfsc = 0;
     }
+    if (backmux_json_get_str_array_alloc(j, "sandbox_ports", &r->recipe.sandbox_ports, &r->recipe.sandbox_portc) != 0) {
+        r->recipe.sandbox_ports = NULL;
+        r->recipe.sandbox_portc = 0;
+    }
 }
 
 int backmux_load_record(const char *path, struct backmux_run_record *r) {

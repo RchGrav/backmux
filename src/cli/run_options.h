@@ -32,6 +32,8 @@ struct cli_run_options {
     int sandbox_mountc;
     char **sandbox_tmpfs;
     int sandbox_tmpfsc;
+    char **sandbox_ports;
+    int sandbox_portc;
 };
 
 void cli_free_run_options(struct cli_run_options *run);

@@ -57,6 +57,8 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         .sandbox_mounts = r->sandbox_mounts,
         .sandbox_tmpfsc = r->sandbox_tmpfsc,
         .sandbox_tmpfs = r->sandbox_tmpfs,
+        .sandbox_portc = r->sandbox_portc,
+        .sandbox_ports = r->sandbox_ports,
     };
     return backmux_perform_start_options(inv, store, &opts) ? 1 : 0;
 }

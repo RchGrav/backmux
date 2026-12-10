@@ -53,6 +53,8 @@ struct backmux_recipe {
     char **sandbox_mounts; /* HOST:PATH[:ro] specs */
     int sandbox_tmpfsc;
     char **sandbox_tmpfs;  /* target paths */
+    int sandbox_portc;
+    char **sandbox_ports;  /* [HOSTIP:]HOSTPORT:PORT specs */
 };
 
 /* What a terminal process was doing when last observed (store/term_state.c):
@@ -135,6 +137,8 @@ struct backmux_run_record {
     bool liveness_lock; /* its supervisor holds a lifetime lock on the log (the fallback) */
     pid_t broker_pid;   /* a TTY process's console broker, a session leader: it speaks for the process */
     bool has_broker;
+    char sandbox_dir[128]; /* per-launch sandbox proxy dir basename under <store>/sandbox/ */
+    bool has_sandbox_dir;
     struct backmux_recipe recipe;
     struct backmux_initial_launch initial;
     bool has_observed;

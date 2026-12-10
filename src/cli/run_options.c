@@ -27,6 +27,7 @@ void cli_free_run_options(struct cli_run_options *run) {
     backmux_free_argv_alloc(run->secrets, run->secretc);
     backmux_free_argv_alloc(run->sandbox_mounts, run->sandbox_mountc);
     backmux_free_argv_alloc(run->sandbox_tmpfs, run->sandbox_tmpfsc);
+    backmux_free_argv_alloc(run->sandbox_ports, run->sandbox_portc);
     memset(run, 0, sizeof(*run));
 }
 
@@ -61,6 +62,8 @@ struct backmux_start_options cli_start_options_from_run(const struct cli_run_opt
         .sandbox_mounts = run->sandbox_mounts,
         .sandbox_tmpfsc = run->sandbox_tmpfsc,
         .sandbox_tmpfs = run->sandbox_tmpfs,
+        .sandbox_portc = run->sandbox_portc,
+        .sandbox_ports = run->sandbox_ports,
     };
 }
 
@@ -101,7 +104,7 @@ static bool parse_docker_run_flag(const char *arg,
 
 /* ---- launch options: one table drives both spellings of every value flag ---- */
 
-enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY, OPT_VOLUME, OPT_TMPFS, OPT_NETWORK };
+enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY, OPT_VOLUME, OPT_TMPFS, OPT_NETWORK, OPT_PUBLISH };
 
 /* Rows with eq_form accept both --flag value and --flag=value. */
 static const struct run_value_opt {
@@ -123,6 +126,7 @@ static const struct run_value_opt {
     {NULL, "--tmpfs", true, OPT_TMPFS},
     {NULL, "--network", true, OPT_NETWORK},
     {NULL, "--net", true, OPT_NETWORK},
+    {"-p", "--publish", true, OPT_PUBLISH},
 };
 
 /* Command names take precedence over process names at the top level.
@@ -184,6 +188,8 @@ static int apply_run_value_opt(enum run_opt_id id, const char *value, struct cli
     case OPT_NETWORK:
         run->sandbox_network = value;
         return 0;
+    case OPT_PUBLISH:
+        return append_str_opt(value, &run->sandbox_ports, &run->sandbox_portc);
     }
     return 1;
 }
@@ -206,6 +212,11 @@ int cli_validate_sandbox_options(const struct cli_run_options *run) {
         }
         if (run->sandbox_network) {
             fprintf(stderr, "backmux: error: --network requires --sandbox; use --sandbox to enable isolation\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (run->sandbox_portc > 0) {
+            fprintf(stderr,
+                    "backmux: error: Backmux is not containerized and does not publish or forward ports; listening ports are observed automatically and shown in `backmux ps` (use --sandbox to enable isolation)\n");
             return BACKMUX_EXIT_USAGE;
         }
         return 0;
@@ -232,6 +243,16 @@ int cli_validate_sandbox_options(const struct cli_run_options *run) {
         fprintf(stderr, "backmux: error: %s\n", err);
         return BACKMUX_EXIT_USAGE;
     }
+    for (int i = 0; i < run->sandbox_portc; i++) {
+        if (backmux_sandbox_parse_port(run->sandbox_ports[i], NULL, err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+            return BACKMUX_EXIT_USAGE;
+        }
+    }
+    if (run->sandbox_portc > 0 && run->sandbox_network && strcmp(run->sandbox_network, "host") == 0) {
+        fprintf(stderr, "backmux: error: -p/--publish cannot be combined with --network host\n");
+        return BACKMUX_EXIT_USAGE;
+    }
     return 0;
 }
 
@@ -249,12 +270,10 @@ int cli_parse_run_options(int argc,
         (*index)++;
         return 0;
     }
-    /* Port publishing is not supported without container port forwarding. */
-    if (!strcmp(arg, "-p") || !strcmp(arg, "--publish") ||
-        !strcmp(arg, "-P") || !strcmp(arg, "--publish-all") ||
-        !strncmp(arg, "--publish=", 10)) {
+    /* -P/--publish-all requires container image EXPOSE metadata. */
+    if (!strcmp(arg, "-P") || !strcmp(arg, "--publish-all")) {
         fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not publish or forward ports; listening ports are observed automatically and shown in `backmux ps` (use --sandbox to enable isolation)\n");
+                "backmux: error: Backmux is not containerized and does not publish or forward ports; listening ports are observed automatically and shown in `backmux ps` (use --sandbox -p HOSTPORT:PORT to forward specific ports)\n");
         return BACKMUX_EXIT_USAGE;
     }
     if (!strcmp(arg, "--privileged")) {

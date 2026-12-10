@@ -1,0 +1,22 @@
+# Backmux sandbox: read-only host toolchain directories and git config files.
+# Mounted into the private sandbox HOME only when present on the host.
+# Never includes credential files (~/.cargo/credentials*, ~/.npmrc, ~/.netrc,
+# ~/.git-credentials, ~/.docker/config.json, etc.).
+#
+# Format:
+#   dir ~/PATH   Read-only directory bind-mount if present on host (O_NOFOLLOW).
+#   file ~/PATH  Read-only regular-file bind-mount if present on host (O_NOFOLLOW, S_ISREG).
+
+dir ~/.cargo/bin
+dir ~/.rustup
+dir ~/.nvm
+dir ~/.fnm
+dir ~/.volta
+dir ~/.bun/bin
+dir ~/go/bin
+dir ~/go/pkg/mod
+dir ~/.pyenv/shims
+dir ~/.pyenv/versions
+dir ~/.local/bin
+file ~/.gitconfig
+file ~/.config/git/config

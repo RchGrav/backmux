@@ -17,9 +17,9 @@
 struct docker_run {
     bool detach, interactive, tty, rm, help, sandbox, read_only;
     const char *name, *restart, *detach_keys, *workdir, *network;
-    const char **env; /* -e, --env-file, --secret, -v, --tmpfs, in order, as native words */
+    const char **env; /* -e, --env-file, --secret, -v, --tmpfs, -p, in order, as native words */
     int nenv;
-    bool has_volume, has_tmpfs;
+    bool has_volume, has_tmpfs, has_publish;
     char *made[64];   /* -e KEY values copied from the environment, freed on an error */
     int nmade;
 };
@@ -56,7 +56,7 @@ static int add_env(struct docker_run *d, const char *kv) {
 
 /* Container-only flags: refused, never quietly ignored or remapped. */
 static const char *container_only(const char *a) {
-    static const char *const flags[] = {"-p", "--publish", "-P", "--publish-all", "--mount",
+    static const char *const flags[] = {"-P", "--publish-all", "--mount",
                                         "--privileged", "--cap-add", "--cap-drop", NULL};
     for (int i = 0; flags[i]; i++) {
         size_t l = strlen(flags[i]);
@@ -126,6 +126,9 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
         } else if (long_value(argc, argv, i, "--tmpfs", &v, &rc)) {
             d->has_tmpfs = true;
             if (rc || push_env(d, "--tmpfs", v) != 0) return rc ? rc : 125;
+        } else if (long_value(argc, argv, i, "--publish", &v, &rc)) {
+            d->has_publish = true;
+            if (rc || push_env(d, "-p", v) != 0) return rc ? rc : 125;
         } else if (long_value(argc, argv, i, "--env-file", &v, &rc)) {
             if (rc || push_env(d, "--env-file", v) != 0) return rc ? rc : 125;
         } else if (long_value(argc, argv, i, "--secret", &v, &rc)) {
@@ -142,7 +145,7 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
                 else if (*p == 'i') d->interactive = true;
                 else if (*p == 't') d->tty = true;
                 else if (*p == 'h') d->help = true;
-                else if (*p == 'w' || *p == 'e' || *p == 'v') {
+                else if (*p == 'w' || *p == 'e' || *p == 'v' || *p == 'p') {
                     const char *val = p[1] ? p + 1 : (*i + 1 < argc ? argv[++*i] : NULL);
                     if (!val) {
                         char f[3] = {'-', *p, '\0'};
@@ -152,6 +155,9 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
                     else if (*p == 'v') {
                         d->has_volume = true;
                         if (push_env(d, "-v", val) != 0) return 125;
+                    } else if (*p == 'p') {
+                        d->has_publish = true;
+                        if (push_env(d, "-p", val) != 0) return 125;
                     } else if (add_env(d, val) != 0) return 125;
                     break;
                 } else {
@@ -195,11 +201,13 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
         fprintf(stderr, "backmux create: --detach applies to run\n");
         return 125;
     }
-    if (!d.sandbox && (d.has_volume || d.read_only || d.has_tmpfs || d.network)) {
+    if (!d.sandbox && (d.has_volume || d.read_only || d.has_tmpfs || d.network || d.has_publish)) {
         free(d.env);
         for (int k = 0; k < d.nmade; k++) free(d.made[k]);
         if (d.has_volume)
             fprintf(stderr, "backmux: error: Backmux is not containerized and does not mount or remap volumes; use --sandbox to enable isolation\n");
+        else if (d.has_publish)
+            fprintf(stderr, "backmux: error: Backmux is not containerized and does not publish or forward ports; use --sandbox to enable isolation\n");
         else if (d.read_only)
             fprintf(stderr, "backmux: error: --read-only requires --sandbox; use --sandbox to enable isolation\n");
         else if (d.has_tmpfs)
