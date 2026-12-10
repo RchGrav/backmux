@@ -8,6 +8,12 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
+# --sandbox refuses root; test_sandbox.sh checks that refusal with
+# BACKMUX_TEST_FAKE_ROOT, so the suite run as root skips the sandbox itself.
+if [ "$(id -u)" -eq 0 ]; then
+    echo "=== test_sandbox.sh: SKIP (--sandbox refuses to run as root) ==="
+    exit 0
+fi
 
 TEST_ROOT="$(mktemp -d)"
 HOST_TMP_SENTINEL=""
