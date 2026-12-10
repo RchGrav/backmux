@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Integration test for `backmux interface` (primary-screen UI shell).
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"

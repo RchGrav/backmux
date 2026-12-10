@@ -11,6 +11,7 @@
 #   (g) backmux send (-k C-Space -k a and --mouse) is ignored by popup.
 #   (h) Startup stale cleanup removes expired .json, .decision, .tmp.*, corrupt.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_agent_auth_approval: SKIP (workspace bus v5 requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"

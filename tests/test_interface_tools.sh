@@ -6,6 +6,7 @@
 # shows the permission box and answers with 2 (Reject); a watching pane
 # shows "waiting for" the controller and no box. No real agent starts.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_interface_tools: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"

@@ -6,6 +6,7 @@
 # a second interface replays the prompts, shows the other pane's turn as
 # running, and takes control with Ctrl-T. No real agent starts.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_interface_session: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"

@@ -5,6 +5,7 @@
 # from focused checkbox, narrow 40x16 hint, config inheritance, archive/log
 # unchanged), and CRT vs plain MP4 frame pixel verification.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"

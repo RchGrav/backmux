@@ -15,6 +15,7 @@
 #      status shows "waiting for you (N)", plain digits / Enter / Esc NEVER
 #      answer, no mouse capture, and Alt+1..Alt+9 chooses an option.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_interface_usability: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"
