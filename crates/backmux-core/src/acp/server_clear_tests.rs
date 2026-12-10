@@ -202,9 +202,12 @@ fn clear_is_refused_while_prompt_is_running() {
     let _ = agent.join();
 }
 
-#[test]
-fn pending_clear_refuses_client_prompt_and_holds_msg_drain_until_new_session() {
-    let store = TempDirGuard::new("clear-pending-hold");
+fn assert_pending_clear_queues_msg_until_new_session(
+    tag: &str,
+    proto_ver: u64,
+    steering: bool,
+) {
+    let store = TempDirGuard::new(tag);
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
     let (clear_seen_tx, clear_seen_rx) = mpsc::channel();
@@ -220,7 +223,12 @@ fn pending_clear_refuses_client_prompt_and_holds_msg_drain_until_new_session() {
             line.clear();
             match m["method"].as_str() {
                 Some("initialize") => {
-                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}}));
+                    let caps = if steering {
+                        json!({"steering": true})
+                    } else {
+                        json!({})
+                    };
+                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": proto_ver, "agentCapabilities": caps}}));
                 }
                 Some("session/new") => {
                     new_count += 1;
@@ -258,16 +266,13 @@ fn pending_clear_refuses_client_prompt_and_holds_msg_drain_until_new_session() {
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-1"}}));
     let _ = ctrl.recv_until_id(1);
 
-    // Start /clear and wait until the agent has received the second session/new.
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"_meta": {"backmux": {"replace": true}}}}));
     clear_seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-    // While /clear is pending, client session/prompt is refused with -32002.
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "s-1", "prompt": [{"type": "text", "text": "too early"}]}}));
     let (_, prompt_err) = ctrl.recv_until_id(3);
     assert_eq!(prompt_err["error"]["code"], -32002);
 
-    // Send a backmux msg while /clear is pending; broker queues it and must NOT drain to s-1.
     let mut sender = TestClient::connect(&broker.socket_path);
     sender.send(&json!({
         "jsonrpc": "2.0", "id": 10, "method": "_backmux/msg",
@@ -275,12 +280,13 @@ fn pending_clear_refuses_client_prompt_and_holds_msg_drain_until_new_session() {
     }));
     let (_, msg_resp) = sender.recv_until_id(10);
     assert_eq!(msg_resp["result"]["status"], "queued");
+    // Short bounded wait on the channel proves non-delivery while /clear is
+    // held at the barrier (negative assertion: no event arrives on s-1).
     assert!(
         drained_sid_rx.recv_timeout(Duration::from_millis(80)).is_err(),
         "queued msg must not drain while /clear is pending"
     );
 
-    // Finish /clear -> queued msg drains immediately to s-2!
     let _ = release_clear_tx.send(());
     let (_, cleared) = ctrl.recv_until_id(2);
     assert_eq!(cleared["result"]["sessionId"], "s-2");
@@ -290,6 +296,13 @@ fn pending_clear_refuses_client_prompt_and_holds_msg_drain_until_new_session() {
     drop(ctrl);
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();
+}
+
+#[test]
+fn pending_clear_refuses_client_prompt_and_holds_msg_drain_for_v1_v2_and_steering() {
+    assert_pending_clear_queues_msg_until_new_session("clear-hold-v1", 1, false);
+    assert_pending_clear_queues_msg_until_new_session("clear-hold-v2", 2, false);
+    assert_pending_clear_queues_msg_until_new_session("clear-hold-steer", 1, true);
 }
 
 #[test]

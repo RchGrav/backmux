@@ -171,8 +171,12 @@ impl Stream {
     }
 
     /// Ends the open block (preserving an open code fence across mid-turn tool
-    /// calls) and returns any entries still to print.
+    /// calls), resets stream sanitizers so an unterminated escape sequence
+    /// cannot eat text after the tool call, and returns any entries to print.
     pub fn close(&mut self) -> Vec<TranscriptEntry> {
+        self.agent_san.reset();
+        self.thought_san.reset();
+        self.user_san.reset();
         self.switch(Block::None)
     }
 
@@ -221,11 +225,11 @@ impl Stream {
                 continue;
             }
             if self.need_gap_before_agent {
-                out.push(TranscriptEntry::Plain(String::new()));
+                out.push(TranscriptEntry::Separator);
                 self.need_gap_before_agent = false;
                 self.pending_blank = false;
             } else if self.pending_blank {
-                out.push(TranscriptEntry::Plain(String::new()));
+                out.push(TranscriptEntry::Separator);
                 self.pending_blank = false;
             }
             out.push(TranscriptEntry::Styled(styled));
@@ -251,7 +255,7 @@ impl Stream {
                 } else {
                     out.push(TranscriptEntry::UserMessage(trimmed.to_string()));
                 }
-                out.push(TranscriptEntry::Plain(String::new()));
+                out.push(TranscriptEntry::Separator);
                 self.need_gap_before_agent = false;
                 self.last_printed_nonblank = false;
             }
@@ -317,7 +321,7 @@ mod tests {
         assert_eq!(s.live(), Some(Live::Thought("Thinking… Let me look at the files first.".into())));
         let out = s.agent_chunk("Done.\n");
         assert_eq!(out[0], TranscriptEntry::Dim("Thinking… Let me look at the files first.".into()));
-        assert_eq!(out[1], TranscriptEntry::Plain(String::new()));
+        assert_eq!(out[1], TranscriptEntry::Separator);
         assert!(matches!(&out[2], TranscriptEntry::Styled(l) if l.to_string() == "Done."));
         assert_eq!(s.last_thought(), "Let me look at the files first.");
         let long = "word ".repeat(40);
@@ -358,16 +362,30 @@ mod tests {
     }
 
     #[test]
-    fn blank_lines_inside_fenced_code_blocks_are_preserved() {
+    fn blank_lines_inside_fenced_code_blocks_are_preserved_across_chunk_splits() {
+        for chunks in [
+            vec!["```txt\na\n\n\nb\n```\n"],
+            vec!["```txt\n", "a\n", "\n", "\n", "b\n", "```\n"],
+            vec!["```txt\na\n\n", "\nb\n```\n"],
+        ] {
+            let mut s = Stream::default();
+            let mut last_sep = true;
+            let mut rendered = Vec::new();
+            for chunk in chunks {
+                let entries = s.agent_chunk(chunk);
+                for line in super::super::screen::render_entries(&entries, false, &mut last_sep) {
+                    rendered.push(line.to_string());
+                }
+            }
+            assert_eq!(rendered, ["  a", "  ", "  ", "  b"]);
+        }
+    }
+
+    #[test]
+    fn sanitizer_resets_at_tool_call_boundary() {
         let mut s = Stream::default();
-        let out = s.agent_chunk("```txt\na\n\n\nb\n```\n");
-        let lines: Vec<String> = out
-            .iter()
-            .filter_map(|e| match e {
-                TranscriptEntry::Styled(l) => Some(l.to_string()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(lines, ["  a", "  ", "  ", "  b"]);
+        let _ = s.sanitize_agent("before \x1b]0;UNTERMINATED");
+        let _ = s.close();
+        assert_eq!(s.sanitize_agent("after tool\n"), "after tool\n");
     }
 }

@@ -11,10 +11,9 @@ use std::io;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::permission::PermKey;
-use super::screen::entries_to_lines;
 use super::viewport::InlineTerminal;
 use super::wizard_flow::handle_setup_key;
-use super::{insert_lines, print_session, submit_input, submit_input_with, sync_popups, UiContext};
+use super::{print_entries, print_session, submit_input, submit_input_with, sync_popups, UiContext};
 
 /// Processes a bracketed paste event (`Event::Paste`).
 pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
@@ -70,14 +69,14 @@ pub(super) fn handle_key_event(
     // The unverified-install confirmation prompt takes every key while open.
     if ctx.agent.install_prompt().is_some() {
         let entries = ctx.agent.install_prompt_key(key.code);
-        insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
+        print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
 
     // The /agent registry selector takes every key while open.
     if ctx.agent.picker().is_some() {
         let entries = ctx.agent.picker_key(key.code);
-        insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
+        print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
 
@@ -162,13 +161,13 @@ pub(super) fn handle_key_event(
             let entries = ctx
                 .agent
                 .permission_key(PermKey::Number(c as usize - '0' as usize));
-            print_session(terminal, ctx.history, &entries)?;
+            print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             return Ok(false);
         }
     }
 
     if let Some(entries) = agent_key(key, ctx) {
-        print_session(terminal, ctx.history, &entries)?;
+        print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
 

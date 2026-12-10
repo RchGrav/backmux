@@ -69,7 +69,7 @@ pub struct SessionTarget {
 #[derive(Debug)]
 pub struct Session {
     pub(super) target: SessionTarget,
-    protocol: u64,
+    pub(super) protocol: u64,
     pub(super) session_id: String,
     pub(super) client_id: Option<u64>,
     pub(super) controlling: bool,
@@ -83,13 +83,14 @@ pub struct Session {
     pub(super) queued: VecDeque<String>,
     pub(super) turn: Turn,
     pub(super) config: ConfigOptions,
-    commands: Option<Vec<HarnessCommand>>,
+    pub(super) commands: Option<Vec<HarnessCommand>>,
+    pub(super) pending_commands: HashMap<String, Vec<HarnessCommand>>,
     pub(super) stream: Stream,
     pub(super) transcript: DetailedTranscript,
 }
 
 pub(super) fn blank() -> TranscriptEntry {
-    TranscriptEntry::Plain(String::new())
+    TranscriptEntry::Separator
 }
 
 /// A notice and the blank line after it.
@@ -123,6 +124,7 @@ impl Session {
             turn,
             config: ConfigOptions::default(),
             commands: None,
+            pending_commands: HashMap::new(),
             stream: Stream::default(),
             transcript: DetailedTranscript::default(),
         }
@@ -467,6 +469,13 @@ impl Session {
             }
         }
         let mut out = Vec::new();
+        if kind == Pending::NewSession {
+            out.push(notice(format!(
+                "Could not start a new session: {message}. The current session continues."
+            )));
+            self.flush_queued_prompts(&mut out);
+            return out;
+        }
         if kind == Pending::Prompt {
             out.extend(self.turn_ended("error"));
         }

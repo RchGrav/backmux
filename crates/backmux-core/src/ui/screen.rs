@@ -100,22 +100,38 @@ pub fn welcome_lines(info: &WelcomeInfo) -> Vec<Line<'static>> {
 }
 
 /// Converts transcript entries into styled ratatui lines for `insert_before`,
-/// with a blank line after them.
+/// with a trailing inter-block separator blank line.
 pub fn entries_to_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
-    let mut lines = session_lines(entries);
-    if !lines.is_empty() {
-        lines.push(Line::from(""));
-    }
-    lines
+    let mut last_sep = false;
+    render_entries(entries, true, &mut last_sep)
 }
 
 /// Converts transcript entries into styled lines with nothing added: the
 /// agent's session prints its text as it arrives.
 pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
+    let mut last_sep = false;
+    render_entries(entries, false, &mut last_sep)
+}
+
+/// Renders transcript entries into styled lines while collapsing only explicit
+/// `TranscriptEntry::Separator` boundaries tracked by `last_was_sep`. Content
+/// blank lines (`Plain("")`, `Styled("  ")`) are always preserved verbatim.
+pub fn render_entries(
+    entries: &[TranscriptEntry],
+    trailing_sep: bool,
+    last_was_sep: &mut bool,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for entry in entries {
         match entry {
+            TranscriptEntry::Separator => {
+                if !*last_was_sep {
+                    lines.push(Line::from(""));
+                    *last_was_sep = true;
+                }
+            }
             TranscriptEntry::UserMessage(text) => {
+                *last_was_sep = false;
                 let bg = Style::default().bg(PROMPT_BG);
                 for (idx, part) in text.split('\n').enumerate() {
                     let prefix = if idx == 0 { "> " } else { "  " };
@@ -135,31 +151,43 @@ pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
                 }
             }
             TranscriptEntry::Notice(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     text.clone(),
                     Style::default().fg(Color::Yellow),
                 )));
             }
             TranscriptEntry::Heading(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     text.clone(),
                     Style::default().add_modifier(Modifier::BOLD),
                 )));
             }
             TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(text.clone()));
             }
             TranscriptEntry::Styled(line) => {
+                *last_was_sep = false;
                 lines.push(line.clone());
             }
-            TranscriptEntry::Tool(tool) => lines.push(super::tool_view::tool_line(tool)),
+            TranscriptEntry::Tool(tool) => {
+                *last_was_sep = false;
+                lines.push(super::tool_view::tool_line(tool));
+            }
             TranscriptEntry::Dim(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     text.clone(),
                     Style::default().fg(Color::DarkGray),
                 )));
             }
         }
+    }
+    if trailing_sep && !entries.is_empty() && !*last_was_sep {
+        lines.push(Line::from(""));
+        *last_was_sep = true;
     }
     lines
 }
