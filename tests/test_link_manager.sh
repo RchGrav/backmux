@@ -18,11 +18,11 @@ link_remotes_steps() {
   wait_screen lrws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send lrws -k Tab -k Tab -k Tab -k Tab || return 1 # the fifth tab
   wait_screen lrws 'c Check' || return 1
-  "$BACKMUX_TEST_BIN" peek lrws | grep -q 'there .*Remote' || { "$BACKMUX_TEST_BIN" peek lrws >&2; return 1; }
+  out_has 'there .*Remote' "$BACKMUX_TEST_BIN" peek lrws || { "$BACKMUX_TEST_BIN" peek lrws >&2; return 1; }
   # l links it, apart from the terminal
   "$BACKMUX_TEST_BIN" send lrws l || return 1
-  for _ in $(seq 1 100); do "$BACKMUX_TEST_BIN" remote ls | grep -q 'linked' && break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" remote ls | grep -q '^there .*, linked' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
+  link_wait_file "$(link_store_here)/there.status" "linked" || return 1
+  out_has '^there .*, linked' "$BACKMUX_TEST_BIN" remote ls || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
   wait_screen lrws 'l Unlink' || return 1
   wait_screen lrws 'Linked there' || return 1
   # o: the next color
@@ -59,10 +59,11 @@ link_remotes_steps() {
   link_wait_file "$(link_store_here)/there.list" " farsh " || return 1
   "$BACKMUX_TEST_BIN" send lrws -k Enter || return 1
   wait_screen lrws 'farsh@there' || return 1
-  "$BACKMUX_TEST_BIN" peek lrws | grep -q '@there' || return 1
+  out_has '@there' "$BACKMUX_TEST_BIN" peek lrws || return 1
   # a linked machine added here, renamed: the link connects again under the new name
   [ "$("$BACKMUX_TEST_BIN" remote rename there yonder)" = "Renamed there to yonder." ] || return 1
   link_wait_file "$(link_store_here)/yonder.list" " farsh " || return 1
+  link_wait_file "$(link_store_here)/yonder.status" "linked" || return 1
   out_has '^yonder .*, linked' "$BACKMUX_TEST_BIN" remote ls || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrws -k Escape || return 1 # the filter @there
   wait_screen lrws 'farsh@yonder' || return 1
