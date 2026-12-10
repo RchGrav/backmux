@@ -170,14 +170,34 @@ static bool target_group_gone(const struct backmux_run_record *r) {
     return backmux_group_exists(r->pgid) == 0;
 }
 
+static int first_member_cb(pid_t pid, void *ctx) {
+    pid_t *member = ctx;
+    if (*member <= 0) *member = pid;
+    return 0;
+}
+
+/* The group is gone once every member has exited, and each exit is an event
+ * (pidfd on Linux, kqueue on macOS): watch one running member, then check the
+ * group, and check again when that member exits. */
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms) {
-    for (int elapsed = 0;;) {
-        if (target_group_gone(r)) return true;
-        if (timeout_ms >= 0 && elapsed >= timeout_ms) return false;
-        int delay = timeout_ms >= 0 && timeout_ms - elapsed < POLL_SLEEP_MS ? timeout_ms - elapsed : POLL_SLEEP_MS;
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = delay * 1000000L};
-        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {}
-        if (timeout_ms >= 0) elapsed += delay;
+    int64_t until = backmux_monotonic_ms() + (timeout_ms > 0 ? timeout_ms : 0);
+    for (;;) {
+        pid_t member = 0;
+        (void)backmux_for_each_group_process(r->pgid, r->sid, first_member_cb, &member, NULL);
+        struct backmux_event_watch watch;
+        backmux_event_watch_init(&watch);
+        bool watching = member > 0 && backmux_event_watch_add_pid(&watch, member) && getpgid(member) == r->pgid;
+        bool gone = target_group_gone(r);
+        int64_t left = timeout_ms < 0 ? -1 : until - backmux_monotonic_ms();
+        if (!gone && left != 0 && (timeout_ms < 0 || left > 0)) {
+            /* No watch on a member (the system gives none for it, or it left
+             * the group): look again in 25 ms. */
+            int wait_ms = watching ? (int)left : left >= 0 && left < POLL_SLEEP_MS ? (int)left : POLL_SLEEP_MS;
+            (void)backmux_event_watch_wait(&watch, wait_ms);
+        }
+        backmux_event_watch_close(&watch);
+        if (gone) return true;
+        if (timeout_ms >= 0 && left <= 0) return false;
     }
 }
 

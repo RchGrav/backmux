@@ -121,24 +121,48 @@ static void not_running_here(const struct backmux_run_record *r, bool can_tell) 
                 "backmux delete %s.\n", label, label);
 }
 
-/* Whether the process has stopped running, as this shell can tell, within ms. */
-static bool call_ended_within(const struct backmux_store *store, const char *id, int ms) {
-    int64_t until = backmux_monotonic_ms() + (ms >= 0 ? ms : 0);
-    for (;;) {
-        struct backmux_run_record cur;
-        char path[BACKMUX_PATH_MAX], boot[128];
-        if (backmux_load_record_by_id(store->record_dir, id, &cur, path, sizeof(path)) != 0) {
-            int code;
-            if (backmux_auto_removed_exit(store, id, &code)) return true;
-        } else {
-            enum run_state st = backmux_eval_state(&cur, backmux_boot_id_or_null(boot));
-            backmux_free_run_record(&cur);
-            if (st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE) return true;
-        }
-        if (ms >= 0 && backmux_monotonic_ms() >= until) return false;
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 50 * 1000000L};
-        nanosleep(&sl, NULL);
+/* Whether the process has stopped running, as this shell can tell, now. *pid is
+ * the program's pid when it runs in this PID namespace, else 0. */
+static bool call_ended_now(const struct backmux_store *store, const char *id, pid_t *pid) {
+    struct backmux_run_record cur;
+    char path[BACKMUX_PATH_MAX], boot[128];
+    *pid = 0;
+    if (backmux_load_record_by_id(store->record_dir, id, &cur, path, sizeof(path)) != 0) {
+        int code;
+        return backmux_auto_removed_exit(store, id, &code);
     }
+    enum run_state st = backmux_eval_state(&cur, backmux_boot_id_or_null(boot));
+    uint64_t here = backmux_current_pid_ns();
+    if (cur.pid > 0 && (cur.pid_ns == 0 || here == 0 || cur.pid_ns == here)) *pid = cur.pid;
+    backmux_free_run_record(&cur);
+    return st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE;
+}
+
+/* Whether the process has stopped running, as this shell can tell, within ms.
+ * The record is read again when the record folder changes (the exit stamp) or
+ * the program's pid exits. */
+static bool call_ended_within(const struct backmux_store *store, const char *id, int ms) {
+    int64_t until = backmux_monotonic_ms() + (ms > 0 ? ms : 0);
+    struct backmux_event_watch watch;
+    backmux_event_watch_init(&watch);
+    bool armed = false, ended = false;
+    for (;;) {
+        pid_t pid;
+        if ((ended = call_ended_now(store, id, &pid))) break;
+        int64_t left = until - backmux_monotonic_ms();
+        if (left <= 0) break;
+        if (!armed) {
+            (void)backmux_event_watch_add_dir(&watch, store->record_dir);
+            if (pid > 0) (void)backmux_event_watch_add_pid(&watch, pid);
+            armed = true;
+            continue; /* read again: a change before the watch was set is not missed */
+        }
+        /* A record folder the system cannot watch: look again every 100 ms. */
+        int wait_ms = watch.watching_path ? (int)left : left < 100 ? (int)left : 100;
+        (void)backmux_event_watch_wait(&watch, wait_ms);
+    }
+    backmux_event_watch_close(&watch);
+    return ended;
 }
 
 /* One target: load, validate, then either print the equivalent kill command
