@@ -287,7 +287,7 @@ pub(crate) fn resolve_launch_policy_and_sandbox(
     (Some(explicit_policy.unwrap_or("default").to_string()), None)
 }
 
-/// Starts a broker with `backmux acp --serve` and returns its record ID.
+/// Starts a broker with `backmux acp --serve --role operator` and returns its record ID.
 pub fn start_broker(
     harness: &str,
     command: &[String],
@@ -295,7 +295,7 @@ pub fn start_broker(
     policy: Option<&str>,
     sandbox_mode: Option<bool>,
 ) -> Result<String, String> {
-    let mut args = vec!["acp", "--serve", "--agent", harness];
+    let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
     if let Some(pol) = policy.filter(|s| !s.is_empty()) {
         args.push("--policy");
         args.push(pol);

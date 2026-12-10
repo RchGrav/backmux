@@ -1,0 +1,32 @@
+backmux operator help - user-facing operator agent overview
+
+Panes, windows, and recovery
+  open      Open a command or record in a pane   backmux open [--name N] CMD
+            Reopen a running or ended record     backmux open <record>
+  ps -a     List running and ended records       backmux ps -a
+  swap      Exchange two panes or move a pane    backmux swap 1A,2B
+  layout    Save or load a zone layout           backmux layout load dev
+  guide     Panes, windows, zones, views         backmux help panes
+
+Launch, sandbox, and secrets
+  run       Run a managed host program           backmux run -d --name app CMD
+  detach    Start a detached terminal process    backmux detach --name sh bash
+  acp       Run or serve an ACP agent broker     backmux help acp
+  secret    Manage encrypted vault secrets       backmux help secret
+  guide     Launch modes, sandbox, networks      backmux help launch
+
+Inspect and drive live terminals, logs, and recordings
+  peek      Read a process's live screen       backmux peek <target> --json
+  send      Send text, keys, or mouse input    backmux send <target> -k Enter
+  logs      Read recorded output               backmux logs <target> --tail 30
+  wait      Wait for text, idle, or exit       backmux wait <target> --exit
+  manager   Manage records and recordings      backmux manager list
+  guide     Agent workflows and TUI driving    backmux help agents
+
+Messaging and remote machines
+  msg       Message a pane, agent, or person     backmux msg <target> "..."
+  remote    Add, list, or link remote machines   backmux help remote
+  guide     Messaging, inboxes, and replies      backmux help msg
+
+  backmux help all          List all commands and help topics
+  backmux help <topic>      Read any command or guide in full

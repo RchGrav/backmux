@@ -236,11 +236,7 @@ bool backmux_shown_in_terminal(const struct backmux_store *user_store) {
     return false;
 }
 
-int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
-                         char *answer, size_t an) {
-    answer[0] = '\0';
-    char dir[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
+static pid_t pick_target_terminal(const struct backmux_store *user_store, const char *dir, const char *verb) {
     struct mux_seen seen[16];
     int nseen = scan_terminals(dir, seen);
     int pick = -1;
@@ -255,10 +251,26 @@ int backmux_ask_terminal(const struct backmux_store *user_store, const char *bod
         else fprintf(stderr, "backmux: several terminals have panes; run backmux %s inside the one you mean\n", verb);
         return -1;
     }
+    return seen[pick].pid;
+}
+
+bool backmux_has_target_terminal(const struct backmux_store *user_store, const char *verb) {
+    char dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return false;
+    return pick_target_terminal(user_store, dir, verb) > 0;
+}
+
+int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
+                         char *answer, size_t an) {
+    answer[0] = '\0';
+    char dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
+    pid_t target = pick_target_terminal(user_store, dir, verb);
+    if (target <= 0) return -1;
     char req[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX + 8], res[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(req, sizeof(req), "%s/mux.%d.ask", dir, (int)seen[pick].pid) != 0 ||
+    if (backmux_checked_snprintf(req, sizeof(req), "%s/mux.%d.ask", dir, (int)target) != 0 ||
         backmux_checked_snprintf(tmp, sizeof(tmp), "%s.tmp", req) != 0 ||
-        backmux_checked_snprintf(res, sizeof(res), "%s/mux.%d.result", dir, (int)seen[pick].pid) != 0)
+        backmux_checked_snprintf(res, sizeof(res), "%s/mux.%d.result", dir, (int)target) != 0)
         return -1;
     unlink(res); /* an answer left from before is not this one's */
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);

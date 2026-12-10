@@ -120,7 +120,11 @@ attaches to a running broker. Agents started with /agent or default-agent run
 sandboxed under the default policy unless --no-sandbox or a policy with
 sandbox off is given. Policy errors or sandbox refusals (missing user
 namespaces, AppArmor, or root) refuse the launch with the reason and setup
-command; pass --no-sandbox to run unsandboxed with ask permissions. The
+command; pass --no-sandbox to run unsandboxed with ask permissions. Brokers
+started by the interface run with --role operator: the agent and its backmux
+mcp server receive BACKMUX_ROLE=operator (so backmux help shows full pane and
+command help), and the broker prepends a compact operator context block to the
+first prompt of a new session (hidden from the transcript and replay). The
 broker is a server record: it keeps running after the interface exits, and
 backmux end <id> stops it.
 

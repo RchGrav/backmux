@@ -166,6 +166,7 @@ typedef struct {
     const char *host;               /* Optional --host <name> SSH target */
     const char *cwd;                /* Optional --cwd <dir> */
     const char *harness;            /* Optional built-in harness name */
+    const char *role;               /* Optional role (e.g. "operator") */
     const char *vault_path;         /* Optional vault path for secrets & masking */
     const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
     size_t command_argc;
@@ -214,6 +215,7 @@ typedef struct {
     const char *host;               /* Optional --host <name> SSH target */
     const char *cwd;                /* Optional --cwd <dir> */
     const char *harness;            /* Optional built-in harness name */
+    const char *role;               /* Optional role (e.g. "operator") */
     const char *vault_path;         /* Optional vault path for secrets & masking */
     const char *policy;             /* Optional permission policy name (--policy) */
     int sandbox_mode;               /* -1 follow policy, 0 --no-sandbox, 1 --sandbox */

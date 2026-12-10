@@ -1,0 +1,31 @@
+usage: backmux open [--name <name>] [--cwd <dir>] [--] <cmd...>
+       backmux open <target>
+
+Open a process in a new pane
+
+Launch a terminal process or open an existing terminal process record in the
+next free pane slot of the active Backmux terminal, and print its Backmux ID.
+
+  --name <name>   name the new process record
+  --cwd <dir>     start the process in <dir> (default: current directory)
+  --              stop option parsing; treat all following words as a command
+
+With one argument and no --name or --, backmux open checks for an existing
+local or linked terminal process record by name or ID first:
+- A running record is attached into a new pane (or selected if already shown).
+- An ended or lost record is relaunched and opened in a new pane.
+- A record with multi=on starts a new copy from its launch recipe.
+Otherwise, backmux open launches <cmd...> as a detached terminal process in
+the working directory and opens it in a new pane.
+
+From inside a pane, open targets that pane's terminal. Outside every pane
+(such as from an ACP operator agent or external shell), open targets the only
+running terminal or, when several run, the primary terminal. If no terminal
+is showing panes, open fails without launching a process.
+
+Examples:
+  backmux open --name logs -- tail -f /var/log/app.log
+  backmux open --cwd /srv/app bash
+  backmux open worker
+
+See backmux help panes, backmux help swap, and backmux help layout.
