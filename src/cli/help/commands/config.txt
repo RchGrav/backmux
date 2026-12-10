@@ -44,9 +44,9 @@ Read or change user defaults in ~/.config/backmux/config.
 
   agent-features on|off
     Whether backmux interface shows its agent commands (on unless set
-    off). Off: the interface menu leaves out /agent, /mcp, and /acp, the
-    status line says no agents, and plain text in the input gets a
-    notice. The rest of Backmux is unchanged in this build.
+    off). Off: the interface menu leaves out /agent, /diff, /clear, /mcp,
+    and /acp, the status line says no agents, and plain text in the input
+    gets a notice. The rest of Backmux is unchanged in this build.
 
   default-agent <id>
     ACP registry agent ID started or attached when backmux interface

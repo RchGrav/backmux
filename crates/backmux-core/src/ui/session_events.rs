@@ -3,11 +3,17 @@
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
+use super::format_ui::sanitize_agent_text;
 use super::session::{blank, Effect, Session};
 use super::session_stream::{content_text, msg_queued_notice};
 
 impl Session {
     pub(super) fn on_update(&mut self, params: &Value) -> Vec<Effect> {
+        if let Some(sid) = params["sessionId"].as_str() {
+            if !self.session_id.is_empty() && sid != self.session_id {
+                return Vec::new();
+            }
+        }
         let update = &params["update"];
         // A message from backmux msg arrives as a user turn the person did not
         // type, so its text is shown even while this pane's own prompt runs.
@@ -15,21 +21,21 @@ impl Session {
         let entries = match update["sessionUpdate"].as_str().unwrap_or("") {
             "user_message_chunk" if self.prompts_running > 0 && !from_msg => Vec::new(),
             "user_message_chunk" => {
-                let text = content_text(update);
-                self.transcript.append_user_chunk(&text);
+                let text = sanitize_agent_text(&content_text(update));
+                self.transcript.append_user_chunk(&text, from_msg);
                 let mut out = self.flush_tool_group();
-                out.extend(self.stream.user_chunk(&text));
+                out.extend(self.stream.user_chunk(&text, from_msg));
                 out
             }
             "agent_message_chunk" => {
-                let text = content_text(update);
+                let text = sanitize_agent_text(&content_text(update));
                 self.transcript.append_agent_chunk(&text);
                 let mut out = self.flush_tool_group();
                 out.extend(self.stream.agent_chunk(&text));
                 out
             }
             "agent_thought_chunk" => {
-                let text = content_text(update);
+                let text = sanitize_agent_text(&content_text(update));
                 self.turn.thought_seen();
                 self.transcript.append_thought_chunk(&text);
                 let mut out = self.flush_tool_group();
@@ -56,7 +62,7 @@ impl Session {
             }
             "plan" => self.turn.plan_update(update),
             "replay_complete" => {
-                let mut out = self.stream.close();
+                let mut out = self.stream.end_turn();
                 out.extend(self.flush_tool_group());
                 out
             }
@@ -89,7 +95,7 @@ impl Session {
         if !self.is_turn_running() {
             self.turn_started_at = None;
         }
-        let mut entries = self.stream.close();
+        let mut entries = self.stream.end_turn();
         let flushed = self.turn.end();
         if !flushed.is_empty() {
             self.stream.note_tool_printed();
@@ -152,7 +158,7 @@ impl Session {
         let replayed = params["replayed"].as_bool().unwrap_or(false);
         let mut entries = Vec::new();
         match event["type"].as_str().unwrap_or("") {
-            "replay_complete" => entries = self.stream.close(),
+            "replay_complete" => entries = self.stream.end_turn(),
             "turn_started" => {
                 if !self.is_turn_running() {
                     self.turn_started_at = Some(std::time::Instant::now());
@@ -166,7 +172,7 @@ impl Session {
                 if !self.is_turn_running() {
                     self.turn_started_at = None;
                 }
-                entries = self.stream.close();
+                entries = self.stream.end_turn();
                 let flushed = self.turn.end();
                 if !flushed.is_empty() {
                     self.stream.note_tool_printed();
@@ -218,9 +224,23 @@ impl Session {
             "permission_requested" | "permission_answered" => {
                 entries = self.turn.broker_event(event, replayed, self.client_id)
             }
-            "session_replaced" => entries.push(TranscriptEntry::Notice(
-                "The broker could not resume the agent's earlier session and started a new one.".to_string(),
-            )),
+            "session_replaced" => {
+                if let Some(new_sid) = event["new"].as_str().or_else(|| event["sessionId"].as_str()) {
+                    self.session_id = new_sid.to_string();
+                }
+                if event["reason"].as_str() == Some("clear") {
+                    self.turn.reset();
+                    self.stream.reset();
+                    self.transcript.clear();
+                    if !replayed && !self.controlling {
+                        entries.push(TranscriptEntry::Notice("A new session started.".to_string()));
+                    }
+                } else {
+                    entries.push(TranscriptEntry::Notice(
+                        "The broker could not resume the agent's earlier session and started a new one.".to_string(),
+                    ));
+                }
+            }
             "msg_queued" if !replayed => entries = msg_queued_notice(event),
             _ => {}
         }

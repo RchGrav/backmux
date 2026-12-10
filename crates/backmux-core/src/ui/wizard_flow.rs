@@ -274,6 +274,25 @@ pub fn agents_off_reply(input: &str) -> Option<Vec<TranscriptEntry>> {
             return None;
         }
         format!("/{cmd} is an agent command, and agent features are off.")
+    } else if let Some(rest) = trimmed.strip_prefix('.') {
+        let mut dot_agent_cmd = None;
+        if !rest.starts_with(char::is_whitespace) {
+            if let Ok(words) = split_command_args(rest) {
+                if let Some(cmd) = words.first() {
+                    if super::registry::find_backmux_command(cmd).is_some() {
+                        if !is_agent_command(cmd) || words.iter().any(|w| w == "-h" || w == "--help")
+                        {
+                            return None;
+                        }
+                        dot_agent_cmd = Some(cmd.clone());
+                    }
+                }
+            }
+        }
+        match dot_agent_cmd {
+            Some(cmd) => format!(".{cmd} is an agent command, and agent features are off."),
+            None => "Agent features are off. Type / for commands, !<command> for a shell command, or /exit to quit.".to_string(),
+        }
     } else {
         "Agent features are off. Type / for commands, !<command> for a shell command, or /exit to quit."
             .to_string()

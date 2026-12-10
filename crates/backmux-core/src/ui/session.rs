@@ -70,7 +70,7 @@ pub struct SessionTarget {
 pub struct Session {
     target: SessionTarget,
     protocol: u64,
-    session_id: String,
+    pub(super) session_id: String,
     pub(super) client_id: Option<u64>,
     pub(super) controlling: bool,
     joined: bool,
@@ -201,6 +201,7 @@ impl Session {
         self.commands.take()
     }
 
+    pub fn set_width(&mut self, w: u16) { self.stream.set_width(w); }
     pub fn live(&self) -> Option<Live> {
         self.stream.live()
     }
@@ -276,12 +277,16 @@ impl Session {
     }
 
     /// `/clear`: requests a fresh ACP session (`session/new`) with the same agent.
+    /// Refuses while a turn is running so in-flight prompts and queues stay intact.
     pub fn clear_session(&mut self) -> Vec<Effect> {
         if !self.joined {
             return vec![notice("The agent is still connecting.")];
         }
         if !self.controlling {
             return vec![notice("This pane is watching. Ctrl-T to take control.")];
+        }
+        if self.is_turn_running() {
+            return vec![notice("A turn is running; press Esc first.")];
         }
         let params = json!({
             "cwd": self.target.cwd,
@@ -300,15 +305,16 @@ impl Session {
         self.request("session/prompt", params, Pending::Prompt)
     }
 
-    /// Esc: `session/cancel` while this pane's turn runs; marks open tool calls
-    /// cancelled immediately, prints `Interrupted.` below the turn, and sets
-    /// `cancelling` so the status line shows `stopping` until the agent answers.
+    /// Esc: `session/cancel` while this pane's turn runs; idempotent when
+    /// already cancelling. Marks open tool calls cancelled immediately, prints
+    /// `Interrupted.` below the turn, and sets `cancelling` so the status line
+    /// shows `stopping` until the agent answers.
     pub fn cancel(&mut self) -> Vec<Effect> {
-        if !self.controlling || self.prompts_running == 0 {
+        if !self.controlling || self.prompts_running == 0 || self.cancelling {
             return Vec::new();
         }
         self.cancelling = true;
-        let mut entries = self.stream.close();
+        let mut entries = self.stream.end_turn();
         entries.extend(self.turn.cancel_tools());
         let mut out = self.turn.cancel();
         let msg = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}});
@@ -346,7 +352,7 @@ impl Session {
         self.agent_turn = false;
         self.cancelling = false;
         self.turn_started_at = None;
-        let mut entries = self.stream.close();
+        let mut entries = self.stream.end_turn();
         entries.push(TranscriptEntry::Notice(format!(
             "The connection to agent {} ended: {why}",
             self.target.broker_id

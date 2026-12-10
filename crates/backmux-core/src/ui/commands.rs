@@ -191,10 +191,21 @@ pub fn handle_submission(
     }
 
     if let Some(rest) = trimmed.strip_prefix('.') {
-        let first_word = rest.split_whitespace().next().unwrap_or("");
-        if !first_word.is_empty() && find_backmux_command(first_word).is_some() {
-            let as_slash = format!("/{rest}");
-            return handle_slash_command(&as_slash, trimmed, cwd, term_width);
+        // ". ps" (dot followed by space) is always plain text, never a command.
+        if !rest.starts_with(char::is_whitespace) {
+            let mut parts = rest.split_whitespace();
+            let first_word = parts.next().unwrap_or("");
+            let has_args = parts.next().is_some();
+            if !first_word.is_empty() && find_backmux_command(first_word).is_some() {
+                let zero_arg_only = matches!(
+                    first_word,
+                    "exit" | "quit" | "clear" | "diff" | "wizard"
+                );
+                if !(zero_arg_only && has_args) {
+                    let as_slash = format!("/{rest}");
+                    return handle_slash_command(&as_slash, trimmed, cwd, term_width);
+                }
+            }
         }
     }
 
@@ -464,6 +475,10 @@ mod tests {
         assert_eq!(submit("./configure fails", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt("./configure fails".into()));
         assert_eq!(submit(".env is missing", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".env is missing".into()));
         assert_eq!(submit(".config/backmux is wrong", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".config/backmux is wrong".into()));
+        assert_eq!(submit(".exit code 2 from make", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".exit code 2 from make".into()));
+        assert_eq!(submit(".clear the cache", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".clear the cache".into()));
+        assert_eq!(submit(". ps", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(". ps".into()));
+        assert_eq!(submit(".exit", &cwd, Some(&fake), &cmds, false), CommandAction::Exit);
         assert_eq!(submit("/clear", &cwd, Some(&fake), &cmds, false), CommandAction::Clear("/clear".into()));
     }
 

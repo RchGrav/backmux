@@ -212,15 +212,25 @@ pub fn wrap_styled_lines(lines: &[Line<'static>], width: u16) -> Vec<Line<'stati
 }
 
 fn wrap_one_styled_line(line: &Line<'static>, max_w: usize, out: &mut Vec<Line<'static>>) {
-    // Flatten styled characters (expanding tabs to 4 spaces for deterministic width).
+    // Flatten styled characters (expanding tabs to 4 spaces, and treating
+    // emoji + U+FE0F variation selector as a width-2 cluster).
     let mut chars: Vec<(char, usize, Style)> = Vec::new();
     for span in &line.spans {
         let style = line.style.patch(span.style);
-        for ch in span.content.chars() {
+        let mut iter = span.content.chars().peekable();
+        while let Some(ch) = iter.next() {
             if ch == '\t' {
                 for _ in 0..4 {
                     chars.push((' ', 1, style));
                 }
+            } else if iter.peek() == Some(&'\u{fe0f}') {
+                iter.next();
+                let mut cluster = String::with_capacity(8);
+                cluster.push(ch);
+                cluster.push('\u{fe0f}');
+                let w = display_width(&cluster).max(2);
+                chars.push((ch, w, style));
+                chars.push(('\u{fe0f}', 0, style));
             } else {
                 chars.push((ch, char_display_width(ch), style));
             }

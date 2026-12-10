@@ -1,21 +1,16 @@
 //! Interactive `/` and `.` command menus rendered above the input rules.
 //!
 //! Both menus filter by command-name prefix only (no substring or description
-//! matching), with exact matches first. `/` shows the attached agent's
-//! commands first, then interface commands, then Backmux CLI commands (plain
-//! names, no `/<harness>:` prefix; when a name collides, the agent's entry
-//! appears immediately before Backmux's). `.` shows Backmux commands only.
+//! matching), with exact matches first. When empty, `/` lists the attached
+//! agent's commands, then interface commands, then Backmux CLI commands under
+//! their own headings. When filtering by a non-empty prefix, matching entries
+//! are sorted by command name so colliding names appear adjacent with the
+//! agent's entry immediately before Backmux's. `.` shows Backmux commands only.
 
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use ratatui::Frame;
-
+pub use super::menu_render::render_command_menu;
+use super::menu_render::build_visible_rows;
 use super::registry::{is_interface_command, CommandGroup, HarnessCommand, BACKMUX_COMMANDS};
 use super::setup::is_agent_command;
-
-const MAX_VISIBLE_ITEMS: usize = 8;
 
 /// Leading trigger character that opened the command menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,7 +21,7 @@ pub enum MenuPrefix {
 }
 
 impl MenuPrefix {
-    fn ch(self) -> char {
+    pub(super) fn ch(self) -> char {
         match self {
             Self::Slash => '/',
             Self::Dot => '.',
@@ -75,22 +70,63 @@ pub struct CommandMenu {
 }
 
 impl CommandMenu {
-    pub fn new() -> Self { Self::default() }
-    pub fn harness_commands(&self) -> &[HarnessCommand] { &self.harness_commands }
-    pub fn is_open(&self) -> bool { self.open }
-    pub fn items(&self) -> &[MenuItem] { &self.items }
-    pub fn selected_item(&self) -> Option<&MenuItem> { self.items.get(self.selected) }
-    pub fn selected_index(&self) -> usize { self.selected }
-    pub fn enter_takes_selection(&self) -> bool { !self.items.is_empty() }
-
-    pub fn set_harness_commands(&mut self, commands: Vec<HarnessCommand>) {
-        self.harness_commands = commands;
-        if self.open { self.rebuild_items(); }
+    /// Creates a closed command menu with no agent commands registered.
+    pub fn new() -> Self {
+        Self::default()
     }
 
+    /// Returns the currently attached agent's advertised slash commands.
+    pub fn harness_commands(&self) -> &[HarnessCommand] {
+        &self.harness_commands
+    }
+
+    /// Returns true while the command menu popup is open.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Returns the filtered menu entries in display order.
+    pub fn items(&self) -> &[MenuItem] {
+        &self.items
+    }
+
+    /// Returns the currently highlighted menu entry, if any.
+    pub fn selected_item(&self) -> Option<&MenuItem> {
+        self.items.get(self.selected)
+    }
+
+    /// Returns the zero-based index of the currently highlighted menu entry.
+    pub fn selected_index(&self) -> usize {
+        self.selected
+    }
+
+    pub(super) fn prefix(&self) -> MenuPrefix {
+        self.prefix
+    }
+
+    pub(super) fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Returns true when pressing Enter should accept the highlighted entry.
+    pub fn enter_takes_selection(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// Updates the attached agent's slash commands and refreshes the open menu.
+    pub fn set_harness_commands(&mut self, commands: Vec<HarnessCommand>) {
+        self.harness_commands = commands;
+        if self.open {
+            self.rebuild_items();
+        }
+    }
+
+    /// Hides or shows agent-only commands when `agent-features` is off.
     pub fn set_hide_agent_commands(&mut self, hide: bool) {
         self.hide_agent_commands = hide;
-        if self.open { self.rebuild_items(); }
+        if self.open {
+            self.rebuild_items();
+        }
     }
 
     /// Closes the menu and suppresses auto-reopen until the input leaves `/` or `.` mode.
@@ -108,12 +144,18 @@ impl CommandMenu {
         self.selected = 0;
     }
 
+    /// Moves the selection up by one entry, wrapping to the last item.
     pub fn select_prev(&mut self) {
         if !self.items.is_empty() {
-            self.selected = if self.selected == 0 { self.items.len() - 1 } else { self.selected - 1 };
+            self.selected = if self.selected == 0 {
+                self.items.len() - 1
+            } else {
+                self.selected - 1
+            };
         }
     }
 
+    /// Moves the selection down by one entry, wrapping to the first item.
     pub fn select_next(&mut self) {
         if !self.items.is_empty() {
             self.selected = (self.selected + 1) % self.items.len();
@@ -163,11 +205,12 @@ impl CommandMenu {
         }
     }
 
+    /// Returns the number of terminal rows needed to render the open menu.
     pub fn desired_height(&self, max_rows: u16) -> u16 {
         if !self.open || max_rows == 0 {
             return 0;
         }
-        let rows = self.build_visible_rows(max_rows as usize).len();
+        let rows = build_visible_rows(self, max_rows as usize).len();
         (rows as u16).min(max_rows)
     }
 
@@ -176,7 +219,6 @@ impl CommandMenu {
         let pfx = self.prefix.ch();
         let include_harness = self.prefix == MenuPrefix::Slash && !self.harness_commands.is_empty();
 
-        // Key: (not_exact: u8, group_order: u8, original_idx: usize)
         let mut matches: Vec<(u8, u8, usize, MenuItem)> = Vec::new();
 
         if include_harness {
@@ -236,78 +278,25 @@ impl CommandMenu {
             }
         }
 
-        matches.sort_by_key(|(exact_rank, group_order, idx, _)| (*exact_rank, *group_order, *idx));
+        if q.is_empty() {
+            matches.sort_by_key(|(exact_rank, group_order, idx, _)| (*exact_rank, *group_order, *idx));
+        } else {
+            // Group colliding names adjacent with the agent's entry first.
+            matches.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.3.name.to_ascii_lowercase().cmp(&b.3.name.to_ascii_lowercase()))
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+        }
         self.items = matches.into_iter().map(|(_, _, _, item)| item).collect();
         self.selected = 0;
     }
-
-    fn build_visible_rows(&self, max_rows: usize) -> Vec<MenuRow> {
-        if max_rows == 0 {
-            return Vec::new();
-        }
-        if self.items.is_empty() {
-            return vec![MenuRow::Empty(format!(
-                "No commands matching '{}{}'",
-                self.prefix.ch(),
-                self.query
-            ))];
-        }
-
-        let item_budget = max_rows.saturating_sub(1).clamp(1, MAX_VISIBLE_ITEMS);
-        let total = self.items.len();
-        let window_len = total.min(item_budget);
-        let half = window_len / 2;
-        let start = if self.selected <= half {
-            0
-        } else if self.selected + (window_len - half) >= total {
-            total.saturating_sub(window_len)
-        } else {
-            self.selected - half
-        };
-        let end = (start + window_len).min(total);
-
-        let mut rows = Vec::with_capacity(window_len + 3);
-        let mut last_group: Option<&CommandGroup> = None;
-        for idx in start..end {
-            let item = &self.items[idx];
-            if last_group != Some(&item.group) && rows.len() + 1 < max_rows {
-                let first_header = rows.is_empty();
-                let title = if self.prefix == MenuPrefix::Dot && first_header {
-                    "Backmux commands".to_string()
-                } else {
-                    match &item.group {
-                        CommandGroup::Harness(h) => format!("{h} commands"),
-                        CommandGroup::Interface => "Interface commands".to_string(),
-                        CommandGroup::Backmux => "Backmux commands".to_string(),
-                    }
-                };
-                let label = if first_header {
-                    format!("{title} ({}/{total}) · Tab complete · Enter run · Esc close", self.selected + 1)
-                } else {
-                    title
-                };
-                rows.push(MenuRow::Header(label));
-                last_group = Some(&item.group);
-            }
-            if rows.len() < max_rows {
-                rows.push(MenuRow::Item {
-                    index: idx,
-                    selected: idx == self.selected,
-                });
-            }
-        }
-        rows
-    }
 }
 
-enum MenuRow {
-    Header(String),
-    Item { index: usize, selected: bool },
-    Empty(String),
-}
-
-/// Prefix-only matcher: `Some(0)` for exact match (or empty query), `Some(1)`
-/// for prefix match, `None` otherwise. Never matches substrings or descriptions.
+/// Prefix-only matcher: `Some(0)` for an exact match, `Some(1)` for a prefix
+/// match or empty query, `None` otherwise. Never matches substrings or
+/// descriptions.
 fn prefix_rank(name: &str, query_lower: &str) -> Option<u8> {
     if query_lower.is_empty() {
         return Some(1);
@@ -322,110 +311,58 @@ fn prefix_rank(name: &str, query_lower: &str) -> Option<u8> {
     }
 }
 
-/// Renders the `/` or `.` command menu into `area` above the top horizontal rule.
-pub fn render_command_menu(frame: &mut Frame<'_>, area: Rect, menu: &CommandMenu) {
-    if !menu.is_open() || area.height == 0 || area.width == 0 {
-        return;
-    }
-
-    let rows = menu.build_visible_rows(area.height as usize);
-    let mut lines = Vec::with_capacity(rows.len());
-    for row in rows {
-        match row {
-            MenuRow::Header(text) => {
-                lines.push(Line::from(Span::styled(
-                    text,
-                    Style::default()
-                        .fg(Color::DarkGray)
-                        .add_modifier(Modifier::BOLD),
-                )));
-            }
-            MenuRow::Empty(text) => {
-                lines.push(Line::from(Span::styled(
-                    text,
-                    Style::default().fg(Color::DarkGray),
-                )));
-            }
-            MenuRow::Item { index, selected } => {
-                let item = &menu.items[index];
-                let marker = if selected { "▸ " } else { "  " };
-                let name_style = if selected {
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD | Modifier::REVERSED)
-                } else {
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD)
-                };
-                let desc_style = if selected {
-                    Style::default().add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                };
-                let dim = Style::default().fg(Color::DarkGray);
-                let name_col = format!("{:<12}", item.slash_name);
-                let left_w = 2 + name_col.chars().count() + 1;
-                let source_tag = if item.source_label.is_empty() {
-                    String::new()
-                } else {
-                    format!("  [{}]", item.source_label)
-                };
-                let source_w = source_tag.chars().count();
-                let total_w = usize::from(area.width);
-                let mid_budget = total_w.saturating_sub(left_w + source_w);
-
-                let full_mid = if item.usage.is_empty() {
-                    item.description.clone()
-                } else {
-                    format!("{}  {}", item.description, item.usage)
-                };
-                let shown_mid = truncate_chars(&full_mid, mid_budget);
-                let desc_len = item.description.chars().count();
-                let mut spans = vec![
-                    Span::styled(marker, desc_style),
-                    Span::styled(name_col, name_style),
-                    Span::raw(" "),
-                ];
-                if shown_mid.chars().count() <= desc_len {
-                    spans.push(Span::styled(shown_mid.clone(), desc_style));
-                } else {
-                    spans.push(Span::styled(item.description.clone(), desc_style));
-                    let rest: String = shown_mid.chars().skip(desc_len).collect();
-                    spans.push(Span::styled(rest, dim));
-                }
-                if !source_tag.is_empty() {
-                    let pad = mid_budget.saturating_sub(shown_mid.chars().count());
-                    if pad > 0 {
-                        spans.push(Span::raw(" ".repeat(pad)));
-                    }
-                    spans.push(Span::styled(source_tag, dim));
-                }
-                lines.push(Line::from(spans));
-            }
-        }
-    }
-
-    frame.render_widget(Paragraph::new(lines), area);
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        return s.to_string();
-    }
-    if max_chars == 0 {
-        return String::new();
-    }
-    if max_chars == 1 {
-        return "…".to_string();
-    }
-    let head: String = s.chars().take(max_chars - 1).collect();
-    format!("{head}…")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_on_leading_slash_and_filters_as_user_types() {
+        let mut menu = CommandMenu::new();
+        menu.sync_from_input(&["/".to_string()]);
+        assert!(menu.is_open());
+        assert!(!menu.items().is_empty());
+
+        menu.sync_from_input(&["/li".to_string()]);
+        assert!(menu.is_open());
+        assert!(menu.items().iter().any(|i| i.slash_name == "/list"));
+
+        menu.sync_from_input(&["/list all".to_string()]);
+        assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn navigation_wraps_and_tab_completion_adds_space_when_args_required() {
+        let mut menu = CommandMenu::new();
+        menu.sync_from_input(&["/".to_string()]);
+        let len = menu.items().len();
+        assert!(len >= 2);
+        assert_eq!(menu.selected_index(), 0);
+        menu.select_prev();
+        assert_eq!(menu.selected_index(), len - 1);
+        menu.select_next();
+        assert_eq!(menu.selected_index(), 0);
+
+        menu.sync_from_input(&["/attach".to_string()]);
+        let attach = menu.selected_item().expect("attach item");
+        assert_eq!(attach.completion_text(), "/attach ");
+    }
+
+    #[test]
+    fn agent_commands_hide_while_agent_features_are_off() {
+        let mut menu = CommandMenu::new();
+        menu.set_hide_agent_commands(true);
+        menu.sync_from_input(&["/".to_string()]);
+        let slash_names: Vec<_> = menu.items().iter().map(|i| i.name.as_str()).collect();
+        assert!(!slash_names.contains(&"agent"));
+        assert!(!slash_names.contains(&"diff"));
+        assert!(!slash_names.contains(&"clear"));
+
+        menu.sync_from_input(&[".".to_string()]);
+        let dot_names: Vec<_> = menu.items().iter().map(|i| i.name.as_str()).collect();
+        assert!(!dot_names.contains(&"agent"));
+        assert!(!dot_names.contains(&"diff"));
+        assert!(!dot_names.contains(&"clear"));
+    }
 
     #[test]
     fn prefix_only_never_matches_substrings_or_descriptions() {
@@ -438,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn collisions_place_agent_first_and_backmux_second_with_source_labels() {
+    fn collisions_place_agent_first_and_backmux_second_on_exact_and_prefix() {
         let mut menu = CommandMenu::new();
         menu.set_harness_commands(vec![
             HarnessCommand {
@@ -449,19 +386,20 @@ mod tests {
             },
             HarnessCommand {
                 harness: "claude".into(),
-                name: "review".into(),
-                description: "Review diff".into(),
-                usage: "[path]".into(),
+                name: "hello".into(),
+                description: "Say hello".into(),
+                usage: String::new(),
             },
         ]);
         menu.sync_from_input(&["/help".to_string()]);
         assert_eq!(menu.items().len(), 2);
-        assert_eq!(menu.items()[0].slash_name, "/help");
-        assert!(menu.items()[0].is_harness);
-        assert_eq!(menu.items()[0].source_label, "claude");
-        assert_eq!(menu.items()[1].slash_name, "/help");
-        assert!(!menu.items()[1].is_harness);
-        assert_eq!(menu.items()[1].source_label, "Backmux");
+        assert!(menu.items()[0].is_harness && menu.items()[0].source_label == "claude");
+        assert!(!menu.items()[1].is_harness && menu.items()[1].source_label == "Backmux");
+
+        menu.sync_from_input(&["/he".to_string()]);
+        let help_pos = menu.items().iter().position(|i| i.name == "help" && i.is_harness).unwrap();
+        assert_eq!(menu.items()[help_pos + 1].name, "help");
+        assert!(!menu.items()[help_pos + 1].is_harness);
     }
 
     #[test]

@@ -38,6 +38,8 @@ mod registry_security_tests;
 #[cfg(test)]
 mod registry_tests;
 #[cfg(test)]
+mod server_clear_tests;
+#[cfg(test)]
 mod server_edge_tests;
 #[cfg(test)]
 mod server_tests;

@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::agent_pane::AgentPane;
 use super::commands::TranscriptEntry;
-use super::format_ui::parse_backmux_msg;
+use super::format_ui::{parse_backmux_msg, sanitize_agent_text};
 use super::tool_view::{tool_line, wrap};
 use super::tools::{ToolCall, ToolLine};
 use super::wakeup::Wakeup;
@@ -30,7 +30,7 @@ use super::wakeup::Wakeup;
 /// One chronological item in the session's detailed transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailItem {
-    UserPrompt(String),
+    UserPrompt { text: String, from_msg: bool },
     Reasoning(String),
     AgentMessage(String),
     ToolCall {
@@ -64,19 +64,26 @@ impl DetailedTranscript {
     pub fn push_user_prompt(&mut self, text: &str) {
         let trimmed = text.trim_end();
         if !trimmed.is_empty() {
-            self.items.push(DetailItem::UserPrompt(trimmed.to_string()));
+            self.items.push(DetailItem::UserPrompt {
+                text: trimmed.to_string(),
+                from_msg: false,
+            });
         }
     }
 
-    /// Appends a replayed or peer `user_message_chunk`, coalescing consecutive chunks.
-    pub fn append_user_chunk(&mut self, text: &str) {
+    /// Appends a replayed, peer, or `backmux msg` `user_message_chunk`, coalescing consecutive chunks.
+    pub fn append_user_chunk(&mut self, text: &str, from_msg: bool) {
         if text.is_empty() {
             return;
         }
-        if let Some(DetailItem::UserPrompt(prev)) = self.items.last_mut() {
+        if let Some(DetailItem::UserPrompt { text: prev, from_msg: prev_flag }) = self.items.last_mut() {
             prev.push_str(text);
+            *prev_flag |= from_msg;
         } else {
-            self.items.push(DetailItem::UserPrompt(text.to_string()));
+            self.items.push(DetailItem::UserPrompt {
+                text: text.to_string(),
+                from_msg,
+            });
         }
     }
 
@@ -109,13 +116,13 @@ impl DetailedTranscript {
         self.upsert_tool_with_line(call, call.line());
     }
 
-    /// Inserts or updates a tool call using a pre-formatted `ToolLine` (R2 paths).
+    /// Inserts or updates a tool call using a pre-formatted `ToolLine`.
     pub fn upsert_tool_with_line(&mut self, call: &ToolCall, line: ToolLine) {
-        let input = format_tool_input(&call.raw_input);
-        let output = call.output_text();
+        let input = sanitize_agent_text(&format_tool_input(&call.raw_input));
+        let output = sanitize_agent_text(&call.output_text());
         for item in self.items.iter_mut().rev() {
             match item {
-                DetailItem::UserPrompt(_) => break,
+                DetailItem::UserPrompt { .. } => break,
                 DetailItem::ToolCall {
                     id,
                     line: cur_line,
@@ -155,15 +162,16 @@ impl DetailedTranscript {
                 out.push(Line::from(""));
             }
             match item {
-                DetailItem::UserPrompt(text) => {
-                    if let Some((sender, body)) = parse_backmux_msg(text.trim_end()) {
+                DetailItem::UserPrompt { text, from_msg } => {
+                    let clean = sanitize_agent_text(text.trim_end());
+                    if let Some((sender, body)) = (*from_msg).then(|| parse_backmux_msg(&clean)).flatten() {
                         out.push(Line::from(Span::styled(format!("Message from {sender}"), dim)));
                         for part in wrap(body, cols) {
                             out.push(Line::from(part));
                         }
                     } else {
                         let body_w = cols.saturating_sub(2).max(1);
-                        for (i, part) in wrap(text.trim_end(), body_w).into_iter().enumerate() {
+                        for (i, part) in wrap(&clean, body_w).into_iter().enumerate() {
                             let prefix = if i == 0 { "> " } else { "  " };
                             out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
                         }
@@ -172,12 +180,12 @@ impl DetailedTranscript {
                 DetailItem::Reasoning(text) => {
                     out.push(Line::from(Span::styled("Reasoning", label_style)));
                     let body_w = cols.saturating_sub(2).max(1);
-                    for part in wrap(text.trim_end(), body_w) {
+                    for part in wrap(&sanitize_agent_text(text.trim_end()), body_w) {
                         out.push(Line::from(Span::styled(format!("  {part}"), dim)));
                     }
                 }
                 DetailItem::AgentMessage(text) => {
-                    for part in wrap(text.trim_end(), cols) {
+                    for part in wrap(&sanitize_agent_text(text.trim_end()), cols) {
                         out.push(Line::from(part));
                     }
                 }
