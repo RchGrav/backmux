@@ -23,7 +23,9 @@ int backmux_term_input_enter(int fd, enum backmux_term_input_mode mode, struct b
         t.c_cc[VMIN] = 1;
         t.c_cc[VTIME] = 0;
     }
-    if (tcsetattr(fd, TCSAFLUSH, &t) != 0) return -1;
+    /* TCSADRAIN, not TCSAFLUSH: keys typed before the client took the
+     * terminal are kept and reach the program. */
+    if (tcsetattr(fd, TCSADRAIN, &t) != 0) return -1;
     saved->saved = true;
     saved->fd = fd;
     return 0;
