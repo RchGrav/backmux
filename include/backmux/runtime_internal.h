@@ -5,6 +5,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
+#include "backmux/platform.h"
 
 void backmux_report_session_escapees(const struct backmux_run_record *r);
 /* How backmux_signal_one waits. NOW sends and returns, as kill does. GRACE
@@ -65,6 +66,24 @@ bool backmux_call_elsewhere(const struct backmux_run_record *r, const char *curr
 /* Does a Backmux process record this target's exit code? A console broker or a
  * waiter (-w, foreground, --rm, --restart) does; a plain -d process has none. */
 bool backmux_call_records_exit(const struct backmux_run_record *r);
+/* Wakes a wait on a process record when the record folder changes (an exit
+ * stamp, a rewrite, a removal) or when the record's program exits. */
+struct backmux_record_watch {
+    struct backmux_event_watch w;
+    const char *record_dir;
+    pid_t pid;
+    bool armed;
+};
+void backmux_record_watch_init(struct backmux_record_watch *rw, const char *record_dir);
+/* The pid to watch: the record's program when it runs in this PID namespace, else 0. */
+pid_t backmux_record_watch_pid(const struct backmux_run_record *r);
+/* Watches the record folder and pid. True when it armed the watch now: the
+ * caller reads the record again before waiting, so a change between its read
+ * and the watch is not missed. */
+bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid);
+/* Waits up to left_ms (< 0: no limit) for a change. */
+void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms);
+void backmux_record_watch_close(struct backmux_record_watch *rw);
 int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms);
 int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                             const struct backmux_store *system_store, const char *token, long timeout_ms);

@@ -5,8 +5,8 @@
 1915 src/console/broker.c
 1050 src/runtime/start.c
 1288 src/runtime/screen_cmds.c
-859 src/runtime/list.c
-754 src/runtime/signal.c
+834 src/runtime/list.c
+746 src/runtime/signal.c
 783 src/console/attach.c
 760 src/screen/screen.c
 756 src/screen/render.c

@@ -7,11 +7,49 @@
 #include "backmux/store.h"
 #include "backmux/term.h"
 
-/* docker wait for any process (no console needed): poll the record. */
+void backmux_record_watch_init(struct backmux_record_watch *rw, const char *record_dir) {
+    backmux_event_watch_init(&rw->w);
+    rw->record_dir = record_dir;
+    rw->pid = 0;
+    rw->armed = false;
+}
+
+pid_t backmux_record_watch_pid(const struct backmux_run_record *r) {
+    uint64_t here = backmux_current_pid_ns();
+    return r->pid > 0 && (r->pid_ns == 0 || here == 0 || r->pid_ns == here) ? r->pid : 0;
+}
+
+bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid) {
+    if (rw->armed && pid == rw->pid) return false;
+    /* First call, or a restart that runs the program under a new pid. */
+    backmux_event_watch_close(&rw->w);
+    backmux_event_watch_init(&rw->w);
+    (void)backmux_event_watch_add_dir(&rw->w, rw->record_dir);
+    if (pid > 0) (void)backmux_event_watch_add_pid(&rw->w, pid);
+    rw->pid = pid;
+    rw->armed = true;
+    return true;
+}
+
+void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms) {
+    int ms = left_ms < 0 || left_ms > INT_MAX ? -1 : (int)left_ms;
+    /* A record folder the system cannot watch: look again every 100 ms. */
+    if (!rw->w.watching_path && (ms < 0 || ms > 100)) ms = 100;
+    (void)backmux_event_watch_wait(&rw->w, ms);
+}
+
+void backmux_record_watch_close(struct backmux_record_watch *rw) {
+    backmux_event_watch_close(&rw->w);
+    rw->armed = false;
+}
+
+/* docker wait for any process (no console needed): read the record again when
+ * it changes or its program exits. */
 int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms) {
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    struct timespec unstamped_since = {0, 0};
+    int64_t start = backmux_monotonic_ms(), unstamped_since = -1;
+    struct backmux_record_watch rw;
+    backmux_record_watch_init(&rw, store->record_dir);
+    int rc;
     for (;;) {
         struct backmux_run_record cur;
         char path[BACKMUX_PATH_MAX];
@@ -20,55 +58,95 @@ int backmux_wait_record_exit(const struct backmux_store *store, const char *id, 
             int code;
             if (backmux_auto_removed_exit(store, id, &code)) {
                 printf("%d\n", code);
-                return 0;
+                rc = 0;
+                break;
             }
             fprintf(stderr, "backmux: %s was removed while waiting\n", label);
-            return 5;
+            rc = 5;
+            break;
         }
         char boot[128];
         enum run_state st = backmux_eval_state(&cur, backmux_boot_id_or_null(boot));
         bool has = cur.has_exit_code || cur.has_term_signal;
         int code = cur.has_exit_code ? cur.exit_code : 128 + cur.term_signal;
         bool records = backmux_call_records_exit(&cur);
+        pid_t pid = backmux_record_watch_pid(&cur);
         backmux_free_run_record(&cur);
         if (st != STATE_RUNNING && has) {
             printf("%d\n", code);
-            return 0;
+            rc = 0;
+            break;
         }
         if (st == STATE_STALE || st == STATE_FAILED || st == STATE_CREATED) {
             fprintf(stderr, "backmux wait: %s: exit status unavailable\n", label);
-            return 1;
+            rc = 1;
+            break;
         }
         /* A plain -d process leaves nothing behind to record its exit code. */
         if (st == STATE_EXITED && !records) {
             fprintf(stderr, "backmux: %s has ended; started without -w, it records no exit code (start it "
                             "with backmux server -w to record one)\n", label);
-            return 1;
+            rc = 1;
+            break;
         }
         /* A confirmed exit can precede its stamp. An unknown state supplies
          * no such evidence: keep waiting for an exit or the requested timeout. */
+        int64_t now = backmux_monotonic_ms(), left = -1;
         if (st == STATE_EXITED && !has) {
-            struct timespec now;
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            if (unstamped_since.tv_sec == 0) unstamped_since = now;
-            long gone_ms = (now.tv_sec - unstamped_since.tv_sec) * 1000 + (now.tv_nsec - unstamped_since.tv_nsec) / 1000000;
-            if (gone_ms >= 2000) {
+            if (unstamped_since < 0) unstamped_since = now;
+            if (now - unstamped_since >= 2000) {
                 fprintf(stderr, "backmux: %s has ended; its exit code was not recorded within 2 seconds of detecting the exit\n", label);
-                return 1;
+                rc = 1;
+                break;
             }
+            left = 2000 - (now - unstamped_since);
         } else {
-            unstamped_since = (struct timespec){0, 0};
+            unstamped_since = -1;
         }
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        long elapsed = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
-        if (timeout_ms > 0 && elapsed >= timeout_ms) {
-            fprintf(stderr, "backmux: %s: wait timed out\n", label);
-            return 7;
+        if (timeout_ms > 0) {
+            int64_t timeout_left = timeout_ms - (now - start);
+            if (timeout_left <= 0) {
+                fprintf(stderr, "backmux: %s: wait timed out\n", label);
+                rc = 7;
+                break;
+            }
+            if (left < 0 || timeout_left < left) left = timeout_left;
         }
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
-        nanosleep(&sl, NULL);
+        if (backmux_record_watch_arm(&rw, pid)) continue; /* read again with the watch set */
+        backmux_record_watch_wait(&rw, left);
     }
+    backmux_record_watch_close(&rw);
+    return rc;
+}
+
+void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, int timeout_ms) {
+    int64_t until = backmux_monotonic_ms() + timeout_ms;
+    struct backmux_record_watch rw;
+    backmux_record_watch_init(&rw, store->record_dir);
+    for (;;) {
+        struct backmux_run_record r;
+        char path[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) break; /* already gone */
+        char boot[128];
+        const char *boot_id = backmux_boot_id_or_null(boot);
+        bool auto_remove = r.auto_remove, stamped = r.has_exit_code;
+        enum run_state st = backmux_eval_state(&r, boot_id);
+        pid_t pid = backmux_record_watch_pid(&r);
+        backmux_free_run_record(&r);
+        if (!auto_remove) break;
+        int64_t left = until - backmux_monotonic_ms();
+        /* Prefer the reaper's stamp (it carries the exit code into the note);
+         * past the timeout, a dead process is removed without one. */
+        if (st != STATE_RUNNING && (stamped || left <= 0)) {
+            bool removed = false;
+            (void)backmux_prune_one_run(store, id, boot_id, true, &removed);
+            break;
+        }
+        if (left <= 0) break; /* still running: the watcher keeps watching */
+        if (backmux_record_watch_arm(&rw, pid)) continue;
+        backmux_record_watch_wait(&rw, left);
+    }
+    backmux_record_watch_close(&rw);
 }
 
 /* Prints the exit code an --rm process left when it was removed, if it left one. */

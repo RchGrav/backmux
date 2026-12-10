@@ -525,30 +525,6 @@ bool backmux_auto_removed_exit(const struct backmux_store *store, const char *to
     return found;
 }
 
-void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, int timeout_ms) {
-    for (int waited = 0;; waited += 20) {
-        struct backmux_run_record r;
-        char path[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return; /* already gone */
-        char boot[128];
-        const char *boot_id = backmux_boot_id_or_null(boot);
-        bool auto_remove = r.auto_remove, stamped = r.has_exit_code;
-        enum run_state st = backmux_eval_state(&r, boot_id);
-        backmux_free_run_record(&r);
-        if (!auto_remove) return;
-        /* Prefer the reaper's stamp (it carries the exit code into the note);
-         * past the timeout, a dead process is removed without one. */
-        if (st != STATE_RUNNING && (stamped || waited >= timeout_ms)) {
-            bool removed = false;
-            (void)backmux_prune_one_run(store, id, boot_id, true, &removed);
-            return;
-        }
-        if (waited >= timeout_ms) return; /* still running: the watcher keeps watching */
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 20 * 1000000L};
-        nanosleep(&sl, NULL);
-    }
-}
-
 /* Unlink a process's record. A test build fails it on request: the suite
  * cannot make the store refuse an unlink (backmux resets its directory's mode
  * when it starts), and a refused unlink must never read as a removal. */
