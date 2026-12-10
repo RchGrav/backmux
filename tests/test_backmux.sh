@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # Never inherit BACKMUX_* identity from an enclosing process.
-unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT
+unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT BACKMUX_ROLE
 
 # Only -DBACKMUX_TESTING builds honor BACKMUX_TEST_SYSTEM_STATE_DIR.
 BACKMUX_TEST_REAL_BIN="${BACKMUX_TEST_BIN:-./backmux-test}"
