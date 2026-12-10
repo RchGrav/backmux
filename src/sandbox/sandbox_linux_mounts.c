@@ -82,9 +82,9 @@ static int hide_path(const char *path, bool allow_submounts, char *err, size_t e
 }
 
 static int hide_runtime_dirs(char *err, size_t err_cap) {
-    /* If /etc/resolv.conf is a symlink resolving to a regular file under /run
-     * (or /var/run), pin that single file before hiding /run so DNS resolution
-     * keeps working on systemd-resolved hosts without exposing /run sockets. */
+    /* If /etc/resolv.conf is a symlink resolving to a regular file under /run,
+     * /var/run, or /mnt/wsl, pin that single file before hiding those dirs so
+     * DNS resolution keeps working without exposing /run, /mnt/wsl, or /mnt/wslg. */
     int resolv_fd = -1;
     char resolv_real[BACKMUX_PATH_MAX];
     const char *resolv_root = NULL;
@@ -99,6 +99,8 @@ static int hide_runtime_dirs(char *err, size_t err_cap) {
                     resolv_root = "/run";
                 } else if (backmux_sandbox_path_is_under(rp, "/var/run") && strcmp(rp, "/var/run") != 0) {
                     resolv_root = "/var/run";
+                } else if (backmux_sandbox_path_is_under(rp, "/mnt/wsl") && strcmp(rp, "/mnt/wsl") != 0) {
+                    resolv_root = "/mnt/wsl";
                 }
                 if (resolv_root && backmux_checked_snprintf(resolv_real, sizeof(resolv_real), "%s", rp) == 0) {
                     resolv_fd = backmux_sandbox_open_nofollow(resolv_real, false);
@@ -113,8 +115,11 @@ static int hide_runtime_dirs(char *err, size_t err_cap) {
     int rc = 0;
     bool run_allow_sub = (resolv_root && strcmp(resolv_root, "/run") == 0);
     bool var_run_allow_sub = (resolv_root && strcmp(resolv_root, "/var/run") == 0);
+    bool wsl_allow_sub = (resolv_root && strcmp(resolv_root, "/mnt/wsl") == 0);
     if (hide_path("/run", run_allow_sub, err, err_cap) != 0 ||
-        hide_path("/var/run", var_run_allow_sub, err, err_cap) != 0) {
+        hide_path("/var/run", var_run_allow_sub, err, err_cap) != 0 ||
+        hide_path("/mnt/wslg", false, err, err_cap) != 0 ||
+        hide_path("/mnt/wsl", wsl_allow_sub, err, err_cap) != 0) {
         rc = -1;
         goto out;
     }
@@ -161,7 +166,9 @@ static int hide_runtime_dirs(char *err, size_t err_cap) {
     const char *xdg_rt = getenv("XDG_RUNTIME_DIR");
     if (xdg_rt && xdg_rt[0] == '/' &&
         !backmux_sandbox_path_is_under(xdg_rt, "/run") &&
-        !backmux_sandbox_path_is_under(xdg_rt, "/var/run")) {
+        !backmux_sandbox_path_is_under(xdg_rt, "/var/run") &&
+        !backmux_sandbox_path_is_under(xdg_rt, "/mnt/wslg") &&
+        !backmux_sandbox_path_is_under(xdg_rt, "/mnt/wsl")) {
         if (hide_path(xdg_rt, false, err, err_cap) != 0) {
             rc = -1;
             goto out;
@@ -261,6 +268,7 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
         goto cleanup;
     }
     for (int i = 0; i < wsl_count; i++) {
+        if (strcmp(wsl_mps[i], "/mnt/wsl") == 0 || strcmp(wsl_mps[i], "/mnt/wslg") == 0) continue;
         bool allow_sub = has_mount_target_under(cfg, wsl_mps[i]);
         if (hide_path(wsl_mps[i], allow_sub, err, err_cap) != 0) {
             rc = -1;
@@ -358,6 +366,7 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
         }
     }
     for (int i = 0; i < wsl_count; i++) {
+        if (strcmp(wsl_mps[i], "/mnt/wsl") == 0 || strcmp(wsl_mps[i], "/mnt/wslg") == 0) continue;
         if (has_mount_target_under(cfg, wsl_mps[i])) {
             (void)mount(NULL, wsl_mps[i], NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
         }
