@@ -8,8 +8,9 @@ backmux help panes - panes, windows, zones, views and layouts
 A pane shows one attached terminal process; the process runs on whether
 or not a pane shows it. backmux shell starts with panes: a cleared screen,
 your shell in it, chat open, the bar along the bottom. From any attach,
-Ctrl-Space Enter adds a new pane and the Record Manager (Ctrl-Space r)
-attaches another process. Every key is in backmux help keys.
+Ctrl-Space Enter adds a new shell pane, Ctrl-Space / adds a Backmux
+interface pane, and the Record Manager (Ctrl-Space r) attaches another
+process. Every key is in backmux help keys.
 
 THE MAP: ZONES, WINDOWS AND QUADS
 Panes live on one map of nine zones. A zone has nine windows, numbered 1-9
@@ -47,16 +48,18 @@ every quad the same size, and again the divider positions. A layout saves
 the view's size and the divider positions of each view.
 
 NEW PANES AND ATTACHING
-Ctrl-Space Enter opens a new pane (your shell) in the active pane's
-window, at its first free quad in the order A, D, B, C. A, then D, puts
-the second pane on the diagonal, so the window's [|] or [-] decides at
-once whether the two stand side by side or one above the other. With the
-window full, the terminal goes to the next window by number; with the zone
-full, to the next zone that no other terminal shows. An attach or
-launch from the Record Manager takes the active pane's place: a shell
-waiting at its prompt there is ended, a pane already on screen trades
-places with it, and any other pane is detached and keeps running. With no
-pane on screen (an empty window), it goes into that window.
+Ctrl-Space Enter opens a new pane (your shell), and Ctrl-Space / opens a
+new pane running backmux interface. Both start in the active pane's
+working directory and take the active pane's window's first free quad in
+the order A, D, B, C. A, then D, puts the second pane on the diagonal, so
+the window's [|] or [-] decides at once whether the two stand side by side
+or one above the other. With the window full, the new pane goes to the
+next window by number; with the zone full, to the next zone that no other
+terminal shows. An attach or launch from the Record Manager takes the
+active pane's place: a shell waiting at its prompt there is ended, a pane
+already on screen trades places with it, and any other pane is detached
+and keeps running. With no pane on screen (an empty window), it goes into
+that window.
 
 SELECTING AND MOVING PANES
 Alt-arrows select the adjacent pane, also with zoom on.
@@ -116,7 +119,8 @@ the zone on screen boxed in heavy lines. A click on a window shows it,
 empty or not, and a double click also opens the windows panel. Arrows go
 to the zone beside at once; 1-9 goes to that zone and returns the keys to
 the windows panel, as Enter and w do. An empty zone shows empty:
-Ctrl-Space Enter starts a pane there, or [ on the windows panel pastes one.
+Ctrl-Space Enter or Ctrl-Space / starts a pane there, or [ on the windows
+panel pastes one.
 Ctrl-Space w and Ctrl-Space T turn a panel on and off, as its map does.
 A panel opened by a key on the other panel is temporary: its map on the
 bar stays dark, and it closes when the keys go back. A panel already open

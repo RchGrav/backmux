@@ -442,6 +442,7 @@ int mux_record_look(const struct mux *m, const char *id, char *command, size_t n
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
+void mux_new_interface(struct mux *m, int at); /* backmux interface, placed as mux_new_terminal */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
 bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
 /* mux_layout_member.c: one pane of a layout - its process by its saved
