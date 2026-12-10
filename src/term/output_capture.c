@@ -17,16 +17,20 @@ void backmux_output_capture_close(struct backmux_output_capture *capture) {
     close_fd(&capture->index);
     for (int stream = 0; stream < 2; stream++)
         for (int end = 0; end < 2; end++) close_fd(&capture->pipe[stream][end]);
-    for (int i = 0; i < capture->nold_pipes; i++) close_fd(&capture->old_pipes[i].fd);
-    capture->nold_pipes = 0;
-    if (capture->mask_stream) {
-        bm_mask_stream_free(capture->mask_stream);
-        capture->mask_stream = NULL;
+    for (int i = 0; i < capture->nold_pipes; i++) {
+        close_fd(&capture->old_pipes[i].fd);
+        if (capture->old_pipes[i].mask_stream) {
+            bm_mask_stream_free(capture->old_pipes[i].mask_stream);
+            capture->old_pipes[i].mask_stream = NULL;
+        }
     }
-    backmux_output_zero_bytes(capture->held_tags, capture->held_cap);
-    free(capture->held_tags);
-    capture->held_tags = NULL;
-    capture->held_len = capture->held_cap = 0;
+    capture->nold_pipes = 0;
+    for (int i = 0; i < 2; i++) {
+        if (capture->mask_stream[i]) {
+            bm_mask_stream_free(capture->mask_stream[i]);
+            capture->mask_stream[i] = NULL;
+        }
+    }
     backmux_output_live_drop(capture);
     free(capture->live_q);
     capture->live_q = NULL;
@@ -65,7 +69,7 @@ void backmux_output_capture_set_on_exit(struct backmux_output_capture *capture,
 
 int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path) {
     *capture = (struct backmux_output_capture){.log = -1, .index = -1, .pipe = {{-1, -1}, {-1, -1}},
-                                               .live_fd = -1, .stop_fd = -1};
+                                               .run_num = 1, .live_fd = -1, .stop_fd = -1};
     capture->log = backmux_open_append_no_symlink(path);
     if (capture->log < 0) goto fail;
     capture->index = backmux_output_index_for_writer(path, capture->log);
@@ -84,24 +88,46 @@ fail: {
 }
 }
 
-static void adopt_old_pipe(struct backmux_output_capture *capture, int *fdp, unsigned stream) {
-    if (*fdp < 0) return;
+static void adopt_old_pipe(struct backmux_output_capture *capture, int *fdp,
+                           struct bm_mask_stream **msp, unsigned stream) {
+    if (*fdp < 0) {
+        backmux_output_flush_stream(capture, msp, stream);
+        return;
+    }
     int fd = *fdp;
     *fdp = -1;
+    struct bm_mask_stream *ms = *msp;
+    *msp = NULL;
     if (capture->nold_pipes >= BACKMUX_CAPTURE_MAX_OLD_PIPES) {
+        unsigned old_run = capture->old_pipes[0].run_num;
+        unsigned old_stream = capture->old_pipes[0].stream;
+        backmux_output_flush_stream(capture, &capture->old_pipes[0].mask_stream, old_stream);
         close_fd(&capture->old_pipes[0].fd);
         memmove(capture->old_pipes, capture->old_pipes + 1,
                 (size_t)(BACKMUX_CAPTURE_MAX_OLD_PIPES - 1) * sizeof(capture->old_pipes[0]));
         capture->nold_pipes--;
+        char msg[128];
+        int mn = snprintf(msg, sizeof(msg),
+                          "backmux: closing oldest background pipe (run %u %s); limit of %d reached\n",
+                          old_run, old_stream == BACKMUX_OUTPUT_STDERR ? "stderr" : "stdout",
+                          BACKMUX_CAPTURE_MAX_OLD_PIPES);
+        if (mn > 0) {
+            size_t mlen = (size_t)mn < sizeof(msg) ? (size_t)mn : sizeof(msg) - 1;
+            backmux_output_capture_write(capture, BACKMUX_OUTPUT_STDERR, msg, mlen);
+        }
     }
-    capture->old_pipes[capture->nold_pipes++] = (struct backmux_capture_old_pipe){.fd = fd, .stream = stream};
+    capture->old_pipes[capture->nold_pipes++] = (struct backmux_capture_old_pipe){
+        .fd = fd, .stream = stream, .run_num = capture->run_num, .mask_stream = ms,
+    };
 }
 
 int backmux_output_capture_next_worker(struct backmux_output_capture *capture) {
     for (int i = 0; i < 2; i++) {
         close_fd(&capture->pipe[i][1]);
-        adopt_old_pipe(capture, &capture->pipe[i][0], BACKMUX_OUTPUT_STDOUT + (unsigned)i);
+        adopt_old_pipe(capture, &capture->pipe[i][0], &capture->mask_stream[i],
+                       BACKMUX_OUTPUT_STDOUT + (unsigned)i);
     }
+    capture->run_num++;
     for (int i = 0; i < 2; i++)
         if (backmux_cloexec_pipe(capture->pipe[i]) != 0) return -1;
     return 0;
@@ -122,6 +148,7 @@ void backmux_output_capture_finish(struct backmux_output_capture *capture) {
 }
 
 static void close_old_pipe_at(struct backmux_output_capture *capture, int idx) {
+    backmux_output_flush_stream(capture, &capture->old_pipes[idx].mask_stream, capture->old_pipes[idx].stream);
     close_fd(&capture->old_pipes[idx].fd);
     if (idx + 1 < capture->nold_pipes)
         memmove(capture->old_pipes + idx, capture->old_pipes + idx + 1,
@@ -135,15 +162,24 @@ static void read_ready_pipes(struct backmux_output_capture *capture, const struc
         if (cur_idx[i] < 0 || !pfds[cur_idx[i]].revents) continue;
         char buf[16384];
         ssize_t bytes = read(capture->pipe[i][0], buf, sizeof(buf));
-        if (bytes > 0) backmux_output_save(capture, BACKMUX_OUTPUT_STDOUT + (unsigned)i, buf, (size_t)bytes);
-        else if (bytes == 0 || errno != EINTR) close_fd(&capture->pipe[i][0]);
+        unsigned stream = BACKMUX_OUTPUT_STDOUT + (unsigned)i;
+        if (bytes > 0) {
+            backmux_output_save(capture, &capture->mask_stream[i], stream, buf, (size_t)bytes);
+        } else if (bytes == 0 || errno != EINTR) {
+            backmux_output_flush_stream(capture, &capture->mask_stream[i], stream);
+            close_fd(&capture->pipe[i][0]);
+        }
     }
     for (int i = capture->nold_pipes - 1; i >= 0; i--) {
         if (!pfds[old_start + i].revents) continue;
         char buf[16384];
         ssize_t bytes = read(capture->old_pipes[i].fd, buf, sizeof(buf));
-        if (bytes > 0) backmux_output_save(capture, capture->old_pipes[i].stream, buf, (size_t)bytes);
-        else if (bytes == 0 || errno != EINTR) close_old_pipe_at(capture, i);
+        if (bytes > 0) {
+            backmux_output_save(capture, &capture->old_pipes[i].mask_stream,
+                                capture->old_pipes[i].stream, buf, (size_t)bytes);
+        } else if (bytes == 0 || errno != EINTR) {
+            close_old_pipe_at(capture, i);
+        }
     }
 }
 
@@ -289,16 +325,48 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
     }
     backmux_output_flush_mask(capture);
     backmux_output_live_flush(capture);
-    backmux_event_watch_close(&watch);
     while (!ended) {
         if (stop && *stop && !signaled) {
             signaled = true;
             (void)kill(child, SIGTERM);
         }
-        pid_t rc = waitpid(child, status, 0);
-        if (rc == child) break;
-        if (rc < 0 && errno != EINTR) return -1;
+        pid_t rc = waitpid(child, status, WNOHANG);
+        if (rc == child) {
+            ended = true;
+            break;
+        }
+        if (rc < 0 && errno != EINTR) {
+            backmux_event_watch_close(&watch);
+            return -1;
+        }
+        if (rc < 0) continue;
+        struct pollfd pfds[2];
+        nfds_t nfds = 0;
+        int pid_idx = -1, stop_idx = -1;
+        int pid_wfd = watch.watching_pid ? (watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd) : -1;
+        if (pid_wfd >= 0) {
+            pid_idx = (int)nfds;
+            pfds[nfds++] = (struct pollfd){.fd = pid_wfd, .events = POLLIN};
+        }
+        if (!signaled && capture->stop_fd >= 0) {
+            stop_idx = (int)nfds;
+            pfds[nfds++] = (struct pollfd){.fd = capture->stop_fd, .events = POLLIN};
+        }
+        /* Event-driven block (-1) when OS provides pidfd/kqueue exit watch;
+         * 50 ms fallback only on kernels without either. */
+        int timeout = (pid_idx >= 0) ? -1 : 50;
+        int n = poll(pfds, nfds, timeout);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            backmux_event_watch_close(&watch);
+            return -1;
+        }
+        if (stop_idx >= 0 && pfds[stop_idx].revents) {
+            char drain[16];
+            while (read(capture->stop_fd, drain, sizeof(drain)) > 0) continue;
+        }
     }
+    backmux_event_watch_close(&watch);
     if (capture->on_child_exit && !notified) {
         capture->on_child_exit(capture->on_child_exit_ctx, *status);
         backmux_output_live_drop(capture);

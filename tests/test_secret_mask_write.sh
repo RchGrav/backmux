@@ -275,26 +275,14 @@ grep -q 'line=04500 .*\[secret:tok\]' "$stall_log" || fail "fg-stall raw .log mi
 # 9. Background child writing after main program exits gets no SIGPIPE and its output is masked.
 bg_go="$TMP/bg-go.fifo"
 bg_done="$TMP/bg-done.fifo"
-bg_hpid="$TMP/bg-helper.pid"
 mkfifo "$bg_go" "$bg_done"
 "$BM" run -d --name bg-child --secret T=tok -- sh -c "
-printf '%s\n' \"\$PPID\" > \"$bg_hpid\"
 (read x < \"$bg_go\"; printf 'bg=%s\n' \"\$T\"; exec >&- 2>&-; printf 'ok\n' > \"$bg_done\") &
 " >/dev/null
 "$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child main did not exit"
 printf 'go\n' > "$bg_go"
 [ "$(cat "$bg_done")" = "ok" ] || fail "bg-child did not finish cleanly"
-python3 - "$(cat "$bg_hpid")" <<'PY'
-import os, select, sys
-pid = int(sys.argv[1])
-if hasattr(os, "pidfd_open"):
-    try:
-        fd = os.pidfd_open(pid, 0)
-        select.select([fd], [], [], 5.0)
-        os.close(fd)
-    except ProcessLookupError:
-        pass
-PY
+"$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child wait --exit failed"
 bg_log="$(log_path_of bg-child)"
 grep -q 'bg=\[secret:tok\]' "$bg_log" || fail "bg-child raw .log missing bg=[secret:tok]: $(cat "$bg_log")"
 if grep -q "$TOK" "$bg_log"; then fail "bg-child raw .log leaked plain secret!"; fi
@@ -333,19 +321,32 @@ assert "Zq7-p" not in title, f"unmasked secret prefix leaked in truncated title:
 assert title == "A" * 250, f"unexpected truncated title: {title!r}"
 PY
 
-# 12. Secret split across stdout and stderr does not land raw in .log (single merged masker).
-"$BM" run --name split-fds --secret T=tok -- python3 -c '
-import sys
-sys.stdout.write("merge=Zq7-p")
-sys.stdout.flush()
-sys.stderr.write("AFTER\n")
-sys.stderr.flush()
-' >/dev/null 2>&1 || fail "split-fds failed"
-sf_log="$(log_path_of split-fds)"
-if grep -q "$TOK" "$sf_log"; then
-  fail "stdout/stderr split secret leaked raw into .log: $(cat "$sf_log")"
-fi
-grep -q 'merge=\[secret:tok\]' "$sf_log" || fail "stdout/stderr split secret not masked in .log: $(cat "$sf_log")"
+# 12. Interleaved reads between two pipes (stdout+stderr and bg+restart) never defeat per-pipe masking.
+python3 - "$BM" "$TOK" "$TMP" <<'PY' || fail "interleaved-pipe masking failed"
+import os, subprocess, sys
+bm, tok, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+p = subprocess.run([bm, "run", "--name", "interleave-fds", "--secret", "T=tok", "--", "python3", "-c",
+                    'import sys, time; sys.stdout.write("a=Zq7-p"); sys.stdout.flush(); '
+                    'sys.stderr.write("err-mid\\n"); sys.stderr.flush(); time.sleep(0.05); '
+                    'sys.stdout.write("AFTER\\n"); sys.stdout.flush()'],
+                   capture_output=True, text=True, timeout=5)
+assert p.returncode == 0 and p.stdout == "a=[secret:tok]\n" and p.stderr == "err-mid\n", (p.returncode, p.stdout, p.stderr)
+assert tok not in p.stdout and tok not in p.stderr
+# Also verify bg child from run 1 interleaved with run 2 output.
+f1, f2, f3 = os.path.join(tmp, "il-go"), os.path.join(tmp, "il-flag"), os.path.join(tmp, "il-done")
+os.mkfifo(f1)
+os.mkfifo(f3)
+script = (f'if [ ! -f "{f2}" ]; then touch "{f2}"; '
+          f'(printf "bg=Zq7-p"; read x < "{f1}"; printf "AFTER\\n"; exec >&- 2>&-; printf "ok\\n" > "{f3}") & exit 1; fi; '
+          f'printf "run2=ok\\n"; printf "go\\n" > "{f1}"; read d < "{f3}"; exit 0')
+p2 = subprocess.run([bm, "run", "--restart", "on-failure",
+                     "--name", "interleave-bg", "--secret", "T=tok", "--", "sh", "-c", script],
+                    capture_output=True, text=True, timeout=8)
+assert p2.returncode == 0 and tok not in p2.stdout and "run2=ok" in p2.stdout, (p2.returncode, p2.stdout, p2.stderr)
+PY
+il_log="$(log_path_of interleave-bg)"
+if grep -qE "($TOK|Zq7-p|AFTER)" "$il_log"; then fail "interleave-bg leaked secret bytes: $(cat "$il_log")"; fi
+grep -q '\[secret:tok\]' "$il_log" || fail "interleave-bg missing masked bg secret: $(cat "$il_log")"
 
 # 13. K repro: 60,000 lines with viewer SIGSTOPed mid-stream and SIGCONTed after exit;
 # every line appears exactly once in order, END is reached, and zero plain secret appears.
@@ -457,17 +458,26 @@ p2 = subprocess.run([bm, "run", "--name", "y-eof", "--secret", "T=tok", "--", "p
 assert p2.returncode == 0 and p2.stdout == "Zq7-" and p2.stderr == "p", (p2.returncode, p2.stdout, p2.stderr)
 PY
 
-# 18. Foreground run --restart --secret with bg child returns promptly and leaves nothing running.
-fg_m_flag="$TMP/fg-m-flag"
-fg_m_out="$("$BM" run --restart on-failure --name fg-restart-bg --secret T=tok -- sh -c "
-if [ ! -f \"$fg_m_flag\" ]; then touch \"$fg_m_flag\"; (sleep 30) & printf 'fg1=%s\n' \"\$T\"; exit 1; fi
-printf 'fg2=%s\n' \"\$T\"; exit 0
-")"
-case "$fg_m_out" in
-  *"fg1=[secret:tok]"*"fg2=[secret:tok]"*) ;;
-  *) fail "fg-restart-bg missing masked output: $fg_m_out" ;;
-esac
-case "$fg_m_out" in *"$TOK"*) fail "fg-restart-bg leaked plain secret!" ;; esac
+# 18. Foreground run --restart --secret with bg child returns within bound, shows restart line, and cleans up bg child.
+python3 - "$BM" "$TOK" "$TMP" <<'PY' || fail "fg-restart-bg failed"
+import os, signal, subprocess, sys
+bm, tok, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+flag, pidf = os.path.join(tmp, "fg-m-flag"), os.path.join(tmp, "fg-m-bg.pid")
+script = (f'if [ ! -f "{flag}" ]; then touch "{flag}"; sleep 30 & echo $! > "{pidf}"; '
+          f'printf "fg1=%s\\n" "$T"; exit 1; fi; printf "fg2=%s\\n" "$T"; exit 0')
+try:
+    p = subprocess.run([bm, "run", "--restart", "on-failure", "--name", "fg-restart-bg",
+                        "--secret", "T=tok", "--", "sh", "-c", script],
+                       capture_output=True, text=True, timeout=8)
+    assert p.returncode == 0, f"fg-restart-bg exited {p.returncode}: {p.stderr}"
+    assert "fg1=[secret:tok]" in p.stdout and "fg2=[secret:tok]" in p.stdout, f"missing masked output: {p.stdout!r}"
+    assert tok not in p.stdout and tok not in p.stderr, "fg-restart-bg leaked plain secret!"
+    assert "backmux: restarting " in p.stderr, f"missing live restart notice in stderr: {p.stderr!r}"
+finally:
+    if os.path.exists(pidf):
+        try: os.kill(int(open(pidf).read().strip()), signal.SIGTERM)
+        except OSError: pass
+PY
 "$BM" end fg-restart-bg >/dev/null 2>&1 || true
 
 # Remove tok from vault and confirm replay-held's compressed .log was masked on write.

@@ -1,4 +1,4 @@
-/* Merged streaming secret masker and bounded zeroed live-output queue
+/* Per-pipe streaming secret masker and bounded zeroed live-output queue
  * for non-PTY pipe capture (src/term/output_capture.c). */
 #include "backmux/config.h"
 #include "backmux/core.h"
@@ -122,134 +122,47 @@ static void write_output_bytes(struct backmux_output_capture *capture, unsigned 
     }
 }
 
-static bool held_tags_ensure(struct backmux_output_capture *capture, size_t need) {
-    if (need <= capture->held_cap) return true;
-    size_t ncap = capture->held_cap ? capture->held_cap * 2 : 256u;
-    while (ncap < need) ncap *= 2;
-    unsigned char *p = malloc(ncap);
-    if (!p) return false;
-    if (capture->held_len > 0) memcpy(p, capture->held_tags, capture->held_len);
-    backmux_output_zero_bytes(capture->held_tags, capture->held_cap);
-    free(capture->held_tags);
-    capture->held_tags = p;
-    capture->held_cap = ncap;
-    return true;
+void backmux_output_capture_write(struct backmux_output_capture *capture, unsigned stream,
+                                  const char *buf, size_t n) {
+    if (!capture || capture->log < 0 || !buf || n == 0) return;
+    write_output_bytes(capture, stream, buf, n);
 }
 
-static void emit_tagged_runs(struct backmux_output_capture *capture, const uint8_t *out, size_t n,
-                             const unsigned char *tags) {
-    size_t i = 0;
-    while (i < n) {
-        size_t j = i + 1;
-        while (j < n && tags[j] == tags[i]) j++;
-        write_output_bytes(capture, tags[i], (const char *)out + i, j - i);
-        i = j;
-    }
-}
-
-static void emit_cross_stream(struct backmux_output_capture *capture, const uint8_t *prev, size_t prev_len,
-                              const unsigned char *prev_tags, const uint8_t *out, size_t out_len,
-                              unsigned stream) {
-    if (out_len >= prev_len && memcmp(out, prev, prev_len) == 0) {
-        emit_tagged_runs(capture, out, prev_len, prev_tags);
-        if (out_len > prev_len) write_output_bytes(capture, stream, (const char *)out + prev_len, out_len - prev_len);
-        return;
-    }
-    size_t k = 0;
-    while (k < prev_len && k < out_len && out[k] == prev[k]) k++;
-    if (k > 0) emit_tagged_runs(capture, out, k, prev_tags);
-    if (k < out_len && out_len - k >= 8 && memcmp(out + k, "[secret:", 8) == 0) {
-        const uint8_t *close = memchr(out + k + 8, ']', out_len - (k + 8));
-        if (close) {
-            size_t rep_end = (size_t)(close - out) + 1;
-            unsigned start_st = k < prev_len ? prev_tags[k] : stream;
-            write_output_bytes(capture, start_st, (const char *)out + k, rep_end - k);
-            if (out_len > rep_end) write_output_bytes(capture, stream, (const char *)out + rep_end, out_len - rep_end);
-            return;
-        }
-    }
-    size_t rem_prev = prev_len > k ? (out_len - k < prev_len - k ? out_len - k : prev_len - k) : 0;
-    if (rem_prev > 0) emit_tagged_runs(capture, out + k, rem_prev, prev_tags + k);
-    if (out_len > k + rem_prev)
-        write_output_bytes(capture, stream, (const char *)out + k + rem_prev, out_len - (k + rem_prev));
-}
-
-void backmux_output_save(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n) {
+void backmux_output_save(struct backmux_output_capture *capture, struct bm_mask_stream **ms,
+                         unsigned stream, const char *buf, size_t n) {
     if (!capture->masker) {
         write_output_bytes(capture, stream, buf, n);
         return;
     }
     char err[128] = {0};
-    if (!capture->mask_stream) {
-        capture->mask_stream = bm_mask_stream_new(capture->masker, err, sizeof(err));
-        if (!capture->mask_stream) return; /* fail closed: never write raw secret */
+    if (!*ms) {
+        *ms = bm_mask_stream_new(capture->masker, err, sizeof(err));
+        if (!*ms) return; /* fail closed: never write raw secret */
     }
-    const uint8_t *p_ptr = NULL;
-    size_t p_len = 0;
-    bm_mask_stream_pending(capture->mask_stream, &p_ptr, &p_len);
-    if (capture->held_len != p_len) capture->held_len = p_len;
-    bool cross = false;
-    for (size_t i = 0; i < p_len; i++) {
-        if (capture->held_tags[i] != (unsigned char)stream) { cross = true; break; }
-    }
-    uint8_t *prev_copy = NULL;
-    if (cross) {
-        prev_copy = malloc(p_len);
-        if (!prev_copy) return; /* fail closed */
-        memcpy(prev_copy, p_ptr, p_len);
-    }
-    if (!held_tags_ensure(capture, p_len + n)) {
-        backmux_output_zero_bytes(prev_copy, p_len);
-        free(prev_copy);
-        return;
-    }
-    memset(capture->held_tags + p_len, (int)stream, n);
     uint8_t *out = NULL;
     size_t out_len = 0;
-    if (bm_mask_stream_push(capture->mask_stream, (const uint8_t *)buf, n, &out, &out_len, err, sizeof(err)) != BM_OK) {
-        backmux_output_zero_bytes(prev_copy, p_len);
-        free(prev_copy);
+    if (bm_mask_stream_push(*ms, (const uint8_t *)buf, n, &out, &out_len, err, sizeof(err)) != BM_OK)
         return;
-    }
-    if (out_len > 0) {
-        if (cross) emit_cross_stream(capture, prev_copy, p_len, capture->held_tags, out, out_len, stream);
-        else write_output_bytes(capture, stream, (const char *)out, out_len);
-    }
-    backmux_output_zero_bytes(prev_copy, p_len);
-    free(prev_copy);
+    if (out_len > 0) write_output_bytes(capture, stream, (const char *)out, out_len);
     bm_bytes_free(out, out_len);
-    const uint8_t *np = NULL;
-    size_t nlen = 0;
-    bm_mask_stream_pending(capture->mask_stream, &np, &nlen);
-    size_t total = p_len + n;
-    if (nlen > 0 && nlen <= total)
-        memmove(capture->held_tags, capture->held_tags + (total - nlen), nlen);
-    capture->held_len = nlen;
 }
 
-void backmux_output_flush_mask(struct backmux_output_capture *capture) {
-    if (!capture->mask_stream) return;
-    const uint8_t *p_ptr = NULL;
-    size_t p_len = 0;
-    bm_mask_stream_pending(capture->mask_stream, &p_ptr, &p_len);
-    uint8_t *prev_copy = p_len > 0 ? malloc(p_len) : NULL;
-    if (prev_copy) memcpy(prev_copy, p_ptr, p_len);
+void backmux_output_flush_stream(struct backmux_output_capture *capture, struct bm_mask_stream **ms,
+                                 unsigned stream) {
+    if (!ms || !*ms) return;
     uint8_t *out = NULL;
     size_t out_len = 0;
     char err[128] = {0};
-    if (bm_mask_stream_finish(capture->mask_stream, &out, &out_len, err, sizeof(err)) == BM_OK && out_len > 0) {
-        if (prev_copy && capture->held_len == p_len) {
-            unsigned fallback_st = p_len > 0 ? capture->held_tags[p_len - 1] : BACKMUX_OUTPUT_STDOUT;
-            emit_cross_stream(capture, prev_copy, p_len, capture->held_tags, out, out_len, fallback_st);
-        } else {
-            unsigned st = capture->held_len > 0 ? capture->held_tags[0] : BACKMUX_OUTPUT_STDOUT;
-            write_output_bytes(capture, st, (const char *)out, out_len);
-        }
-    }
-    backmux_output_zero_bytes(prev_copy, p_len);
-    free(prev_copy);
+    if (bm_mask_stream_finish(*ms, &out, &out_len, err, sizeof(err)) == BM_OK && out_len > 0)
+        write_output_bytes(capture, stream, (const char *)out, out_len);
     bm_bytes_free(out, out_len);
-    bm_mask_stream_free(capture->mask_stream);
-    capture->mask_stream = NULL;
-    capture->held_len = 0;
+    bm_mask_stream_free(*ms);
+    *ms = NULL;
+}
+
+void backmux_output_flush_mask(struct backmux_output_capture *capture) {
+    for (int i = 0; i < 2; i++)
+        backmux_output_flush_stream(capture, &capture->mask_stream[i], BACKMUX_OUTPUT_STDOUT + (unsigned)i);
+    for (int i = 0; i < capture->nold_pipes; i++)
+        backmux_output_flush_stream(capture, &capture->old_pipes[i].mask_stream, capture->old_pipes[i].stream);
 }
