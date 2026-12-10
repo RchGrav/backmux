@@ -19,6 +19,7 @@ dir ~/go/bin
 dir ~/go/pkg/mod
 dir ~/.pyenv/shims
 dir ~/.pyenv/versions
-dir ~/.local/bin
+# ~/.local/bin is deliberately omitted: it holds mixed user tools and scripts,
+# so runtime path exposure mounts only the specific executable file needed.
 file ~/.gitconfig
 file ~/.config/git/config

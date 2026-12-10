@@ -333,19 +333,19 @@ PY
   end_all
   echo "  PASS: symlinked npx ACP broker starts cleanly and mcp --bridge skips store init"
 
-  # 3g. PATH-resolved tool under $HOME exposes ONLY the resolved file itself,
-  #     NOT sibling files in the same $HOME directory.
-  mkdir -p "$HOME/my-tools/bin"
-  printf '#!/bin/sh\necho UV_OK\n' >"$HOME/my-tools/bin/uv"
-  printf 'SIBLING_SECRET\n' >"$HOME/my-tools/bin/sibling-tool"
-  chmod +x "$HOME/my-tools/bin/uv" "$HOME/my-tools/bin/sibling-tool"
-  sib_out=$(cd "$WORK" && PATH="$HOME/my-tools/bin:$PATH" \
+  # 3g. PATH-resolved tool under $HOME/.local/bin exposes ONLY the resolved file
+  #     itself, NOT sibling files in $HOME/.local/bin.
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho UV_OK\n' >"$HOME/.local/bin/uv"
+  printf 'SIBLING_SECRET\n' >"$HOME/.local/bin/sibling-tool"
+  chmod +x "$HOME/.local/bin/uv" "$HOME/.local/bin/sibling-tool"
+  sib_out=$(cd "$WORK" && PATH="$HOME/.local/bin:$PATH" \
     "$BM" run --sandbox --network none -- /bin/sh -c '
-      uv && test ! -e "'"$HOME/my-tools/bin/sibling-tool"'" && echo SIBLING_HIDDEN_OK
+      uv && test ! -e "'"$HOME/.local/bin/sibling-tool"'" && echo SIBLING_HIDDEN_OK
     ')
   printf '%s' "$sib_out" | grep -q 'UV_OK' && printf '%s' "$sib_out" | grep -q 'SIBLING_HIDDEN_OK' \
-    || fail "HOME tool sibling isolation failed: $sib_out"
-  echo "  PASS: PATH tool under \$HOME exposes only itself, not sibling files"
+    || fail "HOME/.local/bin sibling isolation failed: $sib_out"
+  echo "  PASS: PATH tool under \$HOME/.local/bin exposes only itself, not sibling files"
 
   # 3g2. npm-global layout under $HOME (`~/.npm-global/bin/codex` ->
   #      `../lib/node_modules/@openai/codex/bin/codex.js` reading `vendor/helper.txt`)

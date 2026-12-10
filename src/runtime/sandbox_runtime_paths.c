@@ -72,7 +72,7 @@ static bool is_covered_by_toolchain_dir(const struct backmux_sandbox_cfg *sb, co
     static const char *const rels[] = {
         ".cargo/bin", ".rustup", ".nvm", ".fnm", ".local/share/fnm",
         ".local/share/uv", ".volta", ".bun/bin", "go/bin", "go/pkg/mod",
-        ".pyenv/shims", ".pyenv/versions", ".local/bin"
+        ".pyenv/shims", ".pyenv/versions"
     };
     for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
         char tc[BACKMUX_PATH_MAX];
