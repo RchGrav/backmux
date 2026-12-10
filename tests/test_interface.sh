@@ -295,7 +295,10 @@ grep -q 'Backmux ' <<<"$screen" || fail "bare backmux interface missing welcome 
 screen="$("$BM" peek ui-attach)"
 grep -q '1D' <<<"$screen" || fail "Ctrl-Space / pane did not land in quad 1D: $screen"
 grep -q 'Backmux ' <<<"$screen" || fail "Ctrl-Space / interface missing welcome line: $screen"
-grep -q "$WORK" <<<"$screen" || fail "Ctrl-Space / interface did not inherit cwd $WORK: $screen"
+# The interface prints the resolved folder (/private/var on macOS) and may wrap it.
+work_real="$(cd "$WORK" && pwd -P)"
+flat="${screen//$'\n'/}"; flat="${flat//│/}"; flat="${flat// /}"
+[[ "$flat" == *"$work_real"* ]] || fail "Ctrl-Space / interface did not inherit cwd $work_real: $screen"
 # The new interface pane has focus: /help renders and /exit closes it.
 "$BM" send ui-attach '/help' --enter || fail "send /help to new interface pane failed"
 "$BM" wait ui-attach --match 'Leave the interface' --timeout 5000 >/dev/null \
