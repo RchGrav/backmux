@@ -130,6 +130,12 @@ static void cb_on_close(void *ctx, uint32_t conn_id) {
     (void)enqueue_frame(st, SHIM_TCP_CLOSE, conn_id, NULL, 0);
 }
 
+static void cb_on_complete(void *ctx) {
+    struct shim_oauth_state *st = ctx;
+    unsigned char b = 2;
+    (void)!write(st->wake[1], &b, 1);
+}
+
 void shim_oauth_init(struct shim_oauth *o) {
     memset(o, 0, sizeof(*o));
     struct shim_oauth_state *st = calloc(1, sizeof(*st));
@@ -209,6 +215,7 @@ static void start_relay_and_open(struct shim_oauth *o, struct remote_link *link,
         .on_open = cb_on_open,
         .on_data = cb_on_data,
         .on_close = cb_on_close,
+        .on_complete = cb_on_complete,
     };
     st->relay = bm_oauth_relay_start(url, &cbs, 0, err, sizeof(err));
     if (st->relay) {
@@ -282,6 +289,7 @@ void shim_oauth_on_port(struct shim_oauth *o, struct remote_link *link, uint16_t
         .on_open = cb_on_open,
         .on_data = cb_on_data,
         .on_close = cb_on_close,
+        .on_complete = cb_on_complete,
     };
     st->relay = bm_oauth_relay_start_port(port, &cbs, 0, err, sizeof(err));
 }
@@ -378,6 +386,11 @@ void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link) {
         if (link) (void)remote_link_send(link, cur->type, cur->channel, cur->data, cur->len, NULL, 0);
         free(cur);
     }
+}
+
+int64_t shim_oauth_next_ms(const struct shim_oauth *o) {
+    if (!o || !o->st || !o->st->relay) return -1;
+    return bm_oauth_relay_remaining_ms(o->st->relay);
 }
 
 void shim_oauth_tick(struct shim_oauth *o, struct remote_link *link) {

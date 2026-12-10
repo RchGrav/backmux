@@ -7,14 +7,13 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::sandbox::http::ProxyContext;
+use crate::sandbox::policy_watch::{remaining_poll_ms, PolicySnapshot, EMFILE_FALLBACK_POLL_MS};
 
 const BUF_SIZE: usize = 16 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-const POLL_SLICE_MS: i32 = 250;
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const LINGER_MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -78,12 +77,32 @@ pub fn lingering_close_client(client: &mut UnixStream) {
 /// have been completely forwarded), upstream is NOT half-closed so origin
 /// servers (such as Cloudflare) do not treat client EOF as an aborted request.
 pub fn relay_with_policy(
+    client: UnixStream,
+    upstream: TcpStream,
+    ctx: &ProxyContext,
+    host: &str,
+    policy_snap: PolicySnapshot,
+    allow_client_reads: bool,
+) {
+    relay_with_policy_timeout(
+        client,
+        upstream,
+        ctx,
+        host,
+        policy_snap,
+        allow_client_reads,
+        IDLE_TIMEOUT,
+    );
+}
+
+pub(crate) fn relay_with_policy_timeout(
     mut client: UnixStream,
     mut upstream: TcpStream,
     ctx: &ProxyContext,
     host: &str,
-    mut cur_gen: u64,
+    mut policy_snap: PolicySnapshot,
     allow_client_reads: bool,
+    idle_timeout: Duration,
 ) {
     if client.set_nonblocking(true).is_err() || upstream.set_nonblocking(true).is_err() {
         return;
@@ -103,23 +122,14 @@ pub fn relay_with_policy(
     let mut last_activity = Instant::now();
 
     loop {
-        let latest_gen = ctx.generation.load(Ordering::Acquire);
-        if latest_gen != cur_gen {
-            cur_gen = latest_gen;
-            let still_allowed = ctx
-                .allowlist
-                .read()
-                .map(|al| al.is_allowed(host))
-                .unwrap_or(false);
-            if !still_allowed {
-                let _ = client.shutdown(Shutdown::Both);
-                let _ = upstream.shutdown(Shutdown::Both);
-                return;
-            }
-        }
-        if last_activity.elapsed() >= IDLE_TIMEOUT {
+        if !ctx.policy.recheck(host, &mut policy_snap) {
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = upstream.shutdown(Shutdown::Both);
             return;
         }
+        let Some(timeout_ms) = remaining_poll_ms(last_activity, idle_timeout) else {
+            return;
+        };
         if c_shut_wr && u_shut_wr {
             return;
         }
@@ -142,6 +152,12 @@ pub fn relay_with_policy(
         if ev_c == 0 && ev_u == 0 {
             return;
         }
+        let wake_fd = policy_snap.wake_fd();
+        let poll_ms = if wake_fd >= 0 {
+            timeout_ms
+        } else {
+            timeout_ms.min(EMFILE_FALLBACK_POLL_MS)
+        };
         let mut pfds = [
             libc::pollfd {
                 fd: if ev_c != 0 { c_fd } else { -1 },
@@ -153,10 +169,15 @@ pub fn relay_with_policy(
                 events: ev_u,
                 revents: 0,
             },
+            libc::pollfd {
+                fd: wake_fd,
+                events: if wake_fd >= 0 { libc::POLLIN } else { 0 },
+                revents: 0,
+            },
         ];
 
-        // SAFETY: pfds is a valid 2-element array of libc::pollfd.
-        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, POLL_SLICE_MS) };
+        // SAFETY: pfds is a valid 3-element array of libc::pollfd.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, poll_ms) };
         if rc < 0 {
             let e = io::Error::last_os_error();
             if e.kind() == io::ErrorKind::Interrupted {
@@ -165,6 +186,9 @@ pub fn relay_with_policy(
             return;
         }
         if rc == 0 {
+            continue;
+        }
+        if pfds[2].revents != 0 {
             continue;
         }
 
@@ -251,7 +275,15 @@ pub fn relay_with_policy(
 
 /// Single-threaded non-blocking relay for `-p` published-port connections with
 /// the same 5-minute idle timeout.
-pub fn relay_port_with_idle_timeout(mut host_tcp: TcpStream, mut sb_unix: UnixStream) {
+pub fn relay_port_with_idle_timeout(host_tcp: TcpStream, sb_unix: UnixStream) {
+    relay_port_with_timeout(host_tcp, sb_unix, IDLE_TIMEOUT);
+}
+
+pub(crate) fn relay_port_with_timeout(
+    mut host_tcp: TcpStream,
+    mut sb_unix: UnixStream,
+    idle_timeout: Duration,
+) {
     if host_tcp.set_nonblocking(true).is_err() || sb_unix.set_nonblocking(true).is_err() {
         return;
     }
@@ -266,9 +298,12 @@ pub fn relay_port_with_idle_timeout(mut host_tcp: TcpStream, mut sb_unix: UnixSt
     let mut last_activity = Instant::now();
 
     loop {
-        if last_activity.elapsed() >= IDLE_TIMEOUT || (t_shut_wr && u_shut_wr) {
+        if t_shut_wr && u_shut_wr {
             return;
         }
+        let Some(timeout_ms) = remaining_poll_ms(last_activity, idle_timeout) else {
+            return;
+        };
         let mut ev_t: i16 = 0;
         let mut ev_u: i16 = 0;
         if !t_eof && t2u_len == 0 {
@@ -291,7 +326,7 @@ pub fn relay_port_with_idle_timeout(mut host_tcp: TcpStream, mut sb_unix: UnixSt
             libc::pollfd { fd: if ev_u != 0 { u_fd } else { -1 }, events: ev_u, revents: 0 },
         ];
         // SAFETY: pfds is a valid 2-element array of libc::pollfd.
-        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, 1000) };
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
         if rc < 0 {
             if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                 continue;
@@ -354,3 +389,7 @@ pub fn relay_port_with_idle_timeout(mut host_tcp: TcpStream, mut sb_unix: UnixSt
         }
     }
 }
+
+#[cfg(test)]
+#[path = "relay_tests.rs"]
+mod tests;

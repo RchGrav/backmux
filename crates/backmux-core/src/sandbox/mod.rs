@@ -4,6 +4,7 @@ pub mod allowlist;
 pub mod body;
 pub mod http;
 pub mod http_parse;
+pub mod policy_watch;
 pub mod relay;
 pub mod server;
 pub mod tls_sni;

@@ -300,6 +300,7 @@ impl RelaySession {
 
     pub fn local_port(&self) -> u16 { self.listener.port() }
     pub fn is_expired(&self) -> bool { self.listener.is_expired() }
+    pub fn remaining_ms(&self) -> u64 { self.listener.remaining_ms() }
     pub fn send_remote_data(&self, conn_id: u32, data: &[u8]) -> Result<(), OAuthError> {
         self.listener.send_data(conn_id, data)
     }
@@ -393,6 +394,7 @@ mod tests {
             remote_port: u16,
             session: Mutex<Option<Arc<RelaySession>>>,
             remote_conns: Arc<Mutex<HashMap<u32, TcpStream>>>,
+            done_tx: std::sync::mpsc::SyncSender<()>,
         }
 
         impl TunnelSink for MockBridge {
@@ -430,12 +432,18 @@ mod tests {
             fn on_close(&self, conn_id: u32) {
                 self.remote_conns.lock().unwrap().remove(&conn_id);
             }
+
+            fn on_complete(&self) {
+                let _ = self.done_tx.try_send(());
+            }
         }
 
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
         let bridge = Arc::new(MockBridge {
             remote_port: mock_port,
             session: Mutex::new(None),
             remote_conns: Arc::new(Mutex::new(HashMap::new())),
+            done_tx,
         });
 
         let url = format!(
@@ -463,6 +471,9 @@ mod tests {
         client.read_to_string(&mut response).unwrap();
 
         server_thread.join().unwrap();
+        done_rx.recv_timeout(Duration::from_millis(200)).expect("on_complete must wake promptly");
+        assert!(session.is_expired());
+        assert_eq!(session.remaining_ms(), 0);
         session.shutdown();
 
         assert!(

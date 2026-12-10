@@ -25,12 +25,41 @@
  * (rule 6; console/mux_links.c keeps the place). */
 
 static volatile sig_atomic_t stopping, dropped;
+static int g_sig_pipe_rd = -1;
+static volatile sig_atomic_t g_sig_pipe_wr = -1;
 static void on_signal(int sig) {
     if (sig == SIGHUP) dropped = 1; /* the connection's end */
     else stopping = 1;
+    int fd = (int)g_sig_pipe_wr;
+    if (fd >= 0) {
+        int saved = errno;
+        char c = 1;
+        (void)!write(fd, &c, 1);
+        errno = saved;
+    }
+}
+
+static void drain_sig_pipe(void) {
+    if (g_sig_pipe_rd < 0) return;
+    char buf[64];
+    while (read(g_sig_pipe_rd, buf, sizeof(buf)) > 0) continue;
+}
+
+static void close_sig_pipe(void) {
+    int wr = (int)g_sig_pipe_wr;
+    g_sig_pipe_wr = -1;
+    if (wr >= 0) close(wr);
+    if (g_sig_pipe_rd >= 0) close(g_sig_pipe_rd), g_sig_pipe_rd = -1;
 }
 
 static void catch_signals(void) {
+    int sp[2] = {-1, -1};
+    if (backmux_cloexec_pipe(sp) == 0) {
+        (void)fcntl(sp[0], F_SETFL, O_NONBLOCK);
+        (void)fcntl(sp[1], F_SETFL, O_NONBLOCK);
+        g_sig_pipe_rd = sp[0];
+        g_sig_pipe_wr = sp[1];
+    }
     struct sigaction sa = {.sa_handler = on_signal};
     sigemptyset(&sa.sa_mask);
     (void)sigaction(SIGTERM, &sa, NULL);
@@ -118,11 +147,13 @@ enum ended { BY_BROKER, BY_NETWORK, BY_STOP };
 static enum ended copy_held(int in, int out, int fd, int w) {
     char buf[16384];
     while (!stopping && !dropped) {
-        struct pollfd p[2] = {{.fd = in, .events = POLLIN}, {.fd = fd, .events = POLLIN}};
-        if (poll(p, 2, -1) < 0) {
+        struct pollfd p[3] = {{.fd = in, .events = POLLIN}, {.fd = fd, .events = POLLIN},
+                              {.fd = g_sig_pipe_rd, .events = POLLIN}};
+        if (poll(p, g_sig_pipe_rd >= 0 ? 3 : 2, -1) < 0) {
             if (errno == EINTR) continue;
             return BY_NETWORK;
         }
+        if (g_sig_pipe_rd >= 0 && (p[2].revents & POLLIN)) drain_sig_pipe();
         if (p[1].revents) {
             ssize_t r = read(fd, buf, sizeof(buf));
             if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) return BY_BROKER;
@@ -143,13 +174,17 @@ static enum ended copy_held(int in, int out, int fd, int w) {
 static bool wait_grace(int fd) {
     char buf[16384];
     int64_t until = mono_ms() + linked_grace_ms();
+    drain_sig_pipe();
     while (!stopping) {
         int64_t left = until - mono_ms();
         if (left <= 0) return true;
-        struct pollfd p = {.fd = fd, .events = POLLIN};
-        int ready = poll(&p, 1, (int)(left < 1000 ? left : 1000));
+        int to = left > INT_MAX ? INT_MAX : (int)left;
+        struct pollfd p[2] = {{.fd = fd, .events = POLLIN}, {.fd = g_sig_pipe_rd, .events = POLLIN}};
+        int ready = poll(p, g_sig_pipe_rd >= 0 ? 2 : 1, to);
         if (ready < 0 && errno != EINTR) return true;
         if (ready <= 0) continue;
+        if (g_sig_pipe_rd >= 0 && (p[1].revents & POLLIN)) drain_sig_pipe();
+        if (!p[0].revents) continue;
         ssize_t r = read(fd, buf, sizeof(buf));
         if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) return false;
     }
@@ -164,33 +199,41 @@ static bool is_held_by(const struct backmux_store *store, const char *id, const 
 
 int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen,
                 bool resume, int in, int out) {
+    int rc = 0;
     catch_signals();
-    if (!backmux_valid_alias(by) || !linked_valid_token(gen)) return BACKMUX_EXIT_USAGE;
+    if (!backmux_valid_alias(by) || !linked_valid_token(gen)) {
+        rc = BACKMUX_EXIT_USAGE;
+        goto out;
+    }
     char first[16384];
     ssize_t first_len = 0;
     if (resume) {
         if (!is_held_by(store, id, by, gen)) {
             /* taken here or elsewhere since, or the process ended */
             (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
-            return 3;
+            rc = 3;
+            goto out;
         }
         /* Wait for the resuming client's first bytes before taking over the
          * console or clearing "waiting": a reverse transport that fails before
          * connecting must not disturb the waiting holder. */
         while (!stopping && !dropped) {
-            struct pollfd p = {.fd = in, .events = POLLIN};
-            int ready = poll(&p, 1, -1);
+            struct pollfd p[2] = {{.fd = in, .events = POLLIN}, {.fd = g_sig_pipe_rd, .events = POLLIN}};
+            int ready = poll(p, g_sig_pipe_rd >= 0 ? 2 : 1, -1);
             if (ready < 0 && errno == EINTR) continue;
-            if (ready <= 0) return 1;
+            if (ready <= 0) { rc = 1; goto out; }
+            if (g_sig_pipe_rd >= 0 && (p[1].revents & POLLIN)) drain_sig_pipe();
+            if (!p[0].revents) continue;
             first_len = read(in, first, sizeof(first));
             if (first_len < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-            if (first_len <= 0) return 1;
+            if (first_len <= 0) { rc = 1; goto out; }
             break;
         }
-        if (stopping || dropped) return 1;
+        if (stopping || dropped) { rc = 1; goto out; }
         if (!is_held_by(store, id, by, gen)) {
             (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
-            return 3;
+            rc = 3;
+            goto out;
         }
     }
     /* Marked before the broker lets go of the last client: a terminal
@@ -199,7 +242,8 @@ int linked_hold(const struct backmux_store *store, const char *id, const char *b
     int w = -1, fd = open_console(store, id, &w);
     if (fd < 0) {
         (void)let_go_held(store, id, false);
-        return 1;
+        rc = 1;
+        goto out;
     }
     if (!resume) backmux_console_tell_attached(store, id); /* its pane here leaves the map */
     enum ended e = first_len > 0 && backmux_write_all(w, first, (size_t)first_len) != 0 ? BY_BROKER
@@ -212,5 +256,7 @@ int linked_hold(const struct backmux_store *store, const char *id, const char *b
     if (w != fd) close(w);
     close(fd);
     if (let_go_held(store, id, returns) && returns) backmux_console_tell_return(store, id);
-    return 0;
+out:
+    close_sig_pipe();
+    return rc;
 }

@@ -11,16 +11,15 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::sandbox::http::ProxyContext;
 use crate::sandbox::http_parse::is_tchar;
+use crate::sandbox::policy_watch::{remaining_poll_ms, PolicySnapshot, EMFILE_FALLBACK_POLL_MS};
 use crate::sandbox::relay::lingering_close_client;
 
 const BUF_SIZE: usize = 16 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-const POLL_SLICE_MS: i32 = 250;
 const MAX_CHUNK_LINE: usize = 4096;
 const MAX_TRAILER_BYTES: usize = 16 * 1024;
 
@@ -202,7 +201,7 @@ pub fn forward_request_body(
     framing: BodyFraming,
     ctx: &ProxyContext,
     host: &str,
-    cur_gen: &mut u64,
+    policy_snap: &mut PolicySnapshot,
 ) -> BodyOutcome {
     if client.set_nonblocking(true).is_err() || upstream.set_nonblocking(true).is_err() {
         return BodyOutcome::Closed;
@@ -249,23 +248,14 @@ pub fn forward_request_body(
     let mut tmp = [0u8; BUF_SIZE];
 
     loop {
-        let latest = ctx.generation.load(Ordering::Acquire);
-        if latest != *cur_gen {
-            *cur_gen = latest;
-            let still_ok = ctx
-                .allowlist
-                .read()
-                .map(|al| al.is_allowed(host))
-                .unwrap_or(false);
-            if !still_ok {
-                let _ = client.shutdown(Shutdown::Both);
-                let _ = upstream.shutdown(Shutdown::Both);
-                return BodyOutcome::Closed;
-            }
-        }
-        if last_activity.elapsed() >= IDLE_TIMEOUT {
+        if !ctx.policy.recheck(host, policy_snap) {
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = upstream.shutdown(Shutdown::Both);
             return BodyOutcome::Closed;
         }
+        let Some(timeout_ms) = remaining_poll_ms(last_activity, IDLE_TIMEOUT) else {
+            return BodyOutcome::Closed;
+        };
 
         // Compact consumed prefix in `c2u` and drain any unread bytes buffered
         // in `chunker` whenever `c2u` has pending room (even if the client has
@@ -331,6 +321,12 @@ pub fn forward_request_body(
             return BodyOutcome::Done;
         }
 
+        let wake_fd = policy_snap.wake_fd();
+        let poll_ms = if wake_fd >= 0 {
+            timeout_ms
+        } else {
+            timeout_ms.min(EMFILE_FALLBACK_POLL_MS)
+        };
         let mut pfds = [
             libc::pollfd {
                 fd: if ev_c != 0 { c_fd } else { -1 },
@@ -342,10 +338,15 @@ pub fn forward_request_body(
                 events: ev_u,
                 revents: 0,
             },
+            libc::pollfd {
+                fd: wake_fd,
+                events: if wake_fd >= 0 { libc::POLLIN } else { 0 },
+                revents: 0,
+            },
         ];
 
-        // SAFETY: pfds is a valid 2-element array of libc::pollfd.
-        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, POLL_SLICE_MS) };
+        // SAFETY: pfds is a valid 3-element array of libc::pollfd.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, poll_ms) };
         if rc < 0 {
             if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                 continue;
@@ -353,6 +354,9 @@ pub fn forward_request_body(
             return BodyOutcome::Closed;
         }
         if rc == 0 {
+            continue;
+        }
+        if pfds[2].revents != 0 {
             continue;
         }
 

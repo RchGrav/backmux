@@ -178,13 +178,17 @@ void backmux_term_ask_cursor(unsigned short *row, unsigned short *col) {
     if (backmux_write_all(STDOUT_FILENO, "\033[6n", 4) == 0) {
         char buf[64];
         size_t n = 0;
-        int64_t waited = 0;
-        while (n < sizeof(buf) - 1 && waited < 300) {
+        int64_t until = backmux_monotonic_ms() + 300;
+        while (n < sizeof(buf) - 1) {
+            int64_t left = until - backmux_monotonic_ms();
+            if (left <= 0) break;
             struct pollfd p = {.fd = STDIN_FILENO, .events = POLLIN};
-            if (poll(&p, 1, 50) <= 0) {
-                waited += 50;
-                continue;
+            int ready = poll(&p, 1, (int)left);
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                break;
             }
+            if (ready == 0) break;
             ssize_t k = read(STDIN_FILENO, buf + n, sizeof(buf) - 1 - n);
             if (k <= 0) break;
             n += (size_t)k;

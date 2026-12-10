@@ -5,15 +5,15 @@ use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::sandbox::allowlist::{normalize_host, resolve_and_validate, AllowList, ResolveError};
+use crate::sandbox::allowlist::{normalize_host, resolve_and_validate, ResolveError};
 use crate::sandbox::body::{forward_request_body, BodyFraming, BodyOutcome};
 use crate::sandbox::http_parse::{
     has_strict_crlf, parse_request_line, validate_and_rewrite_headers, ProxyTarget,
 };
+use crate::sandbox::policy_watch::PolicyStore;
 use crate::sandbox::relay::relay_with_policy;
 use crate::sandbox::tls_sni::{parse_client_hello_sni, read_tls_client_hello, SniError};
 
@@ -29,8 +29,7 @@ pub struct BlockedLog {
 
 /// Shared state passed to each proxy client handler thread.
 pub struct ProxyContext {
-    pub allowlist: Arc<RwLock<AllowList>>,
-    pub generation: Arc<AtomicU64>,
+    pub policy: Arc<PolicyStore>,
     pub allow_loopback: bool,
     pub blocked_log: Arc<Mutex<Option<BlockedLog>>>,
 }
@@ -134,19 +133,6 @@ fn connect_any(addrs: &[SocketAddr]) -> io::Result<TcpStream> {
     Err(last_err)
 }
 
-fn recheck_policy(ctx: &ProxyContext, host: &str, cur_gen: &mut u64) -> bool {
-    let latest = ctx.generation.load(Ordering::Acquire);
-    if latest != *cur_gen {
-        *cur_gen = latest;
-        return ctx
-            .allowlist
-            .read()
-            .map(|al| al.is_allowed(host))
-            .unwrap_or(false);
-    }
-    true
-}
-
 /// Handles one client connection on `proxy.sock`.
 pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
     let deadline = Instant::now() + HEADER_DEADLINE;
@@ -195,12 +181,7 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
         return;
     }
 
-    let mut cur_gen = ctx.generation.load(Ordering::Acquire);
-    let (allowed, exact_ip_allowed) = ctx
-        .allowlist
-        .read()
-        .map(|al| (al.is_allowed(host), al.is_exact_ip_allowed(host)))
-        .unwrap_or((false, false));
+    let (mut policy_snap, allowed, exact_ip_allowed) = ctx.policy.check_initial(host);
     if !allowed {
         log_blocked(&ctx, host, "not_in_allowlist");
         send_error(
@@ -272,7 +253,7 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                 }
             }
 
-            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+            if !ctx.policy.recheck(&host, &mut policy_snap) {
                 log_blocked(&ctx, &host, "revoked_before_upstream");
                 return;
             }
@@ -280,14 +261,14 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                 Ok(s) => s,
                 Err(_) => return,
             };
-            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+            if !ctx.policy.recheck(&host, &mut policy_snap) {
                 log_blocked(&ctx, &host, "revoked_before_upstream");
                 return;
             }
             if upstream.write_all(&hello).is_err() || upstream.flush().is_err() {
                 return;
             }
-            relay_with_policy(client, upstream, &ctx, &host, cur_gen, true);
+            relay_with_policy(client, upstream, &ctx, &host, policy_snap, true);
         }
         ProxyTarget::Http {
             method,
@@ -313,7 +294,7 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                     return;
                 }
             }
-            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+            if !ctx.policy.recheck(&host, &mut policy_snap) {
                 log_blocked(&ctx, &host, "revoked_before_upstream");
                 send_error(
                     &mut client,
@@ -337,7 +318,7 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                 req_out.push_str("\r\n");
             }
             req_out.push_str("\r\n");
-            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+            if !ctx.policy.recheck(&host, &mut policy_snap) {
                 log_blocked(&ctx, &host, "revoked_before_upstream");
                 send_error(
                     &mut client,
@@ -359,14 +340,14 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                     validated.body,
                     &ctx,
                     &host,
-                    &mut cur_gen,
+                    &mut policy_snap,
                 );
                 if outcome == BodyOutcome::Closed {
                     return;
                 }
             }
             // Relay response only (do NOT half-close upstream; Connection: close is already set).
-            relay_with_policy(client, upstream, &ctx, &host, cur_gen, false);
+            relay_with_policy(client, upstream, &ctx, &host, policy_snap, false);
         }
     }
 }
