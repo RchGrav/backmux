@@ -173,27 +173,23 @@ fn verify_owned_socket(sock_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Cleans up any short `bmpx.*` socket directory referenced by `path` on
-/// non-Linux platforms before `sandbox_dir` is removed.
-pub fn cleanup_short_sock_target(path: &Path) {
-    #[cfg(not(target_os = "linux"))]
-    {
-        if let Ok(md) = fs::symlink_metadata(path) {
-            if md.is_file() && md.len() < 256 {
-                if let Ok(data) = fs::read(path) {
-                    if let Ok((tp, _, _)) = parse_sock_pointer(&data) {
-                        if let Some(dir) = tp.parent() {
-                            let is_bmpx = dir
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .is_some_and(|n| n.starts_with("bmpx."));
-                            if is_bmpx {
-                                if let Ok(dst) = lstat_path(dir) {
-                                    if (dst.st_mode & libc::S_IFMT) == libc::S_IFDIR
-                                        && dst.st_uid == unsafe { libc::geteuid() }
-                                    {
-                                        let _ = fs::remove_dir_all(dir);
-                                    }
+#[allow(dead_code)]
+fn cleanup_short_sock_pointer_file(path: &Path) {
+    if let Ok(md) = fs::symlink_metadata(path) {
+        if md.is_file() && md.len() < 256 {
+            if let Ok(data) = fs::read(path) {
+                if let Ok((tp, _, _)) = parse_sock_pointer(&data) {
+                    if let Some(dir) = tp.parent() {
+                        let is_bmpx = dir
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("bmpx."));
+                        if is_bmpx {
+                            if let Ok(dst) = lstat_path(dir) {
+                                if (dst.st_mode & libc::S_IFMT) == libc::S_IFDIR
+                                    && dst.st_uid == unsafe { libc::geteuid() }
+                                {
+                                    let _ = fs::remove_dir_all(dir);
                                 }
                             }
                         }
@@ -202,6 +198,13 @@ pub fn cleanup_short_sock_target(path: &Path) {
             }
         }
     }
+}
+
+/// Cleans up any short `bmpx.*` socket directory referenced by `path` on
+/// non-Linux platforms before `sandbox_dir` is removed.
+pub fn cleanup_short_sock_target(path: &Path) {
+    #[cfg(not(target_os = "linux"))]
+    cleanup_short_sock_pointer_file(path);
     #[cfg(target_os = "linux")]
     let _ = path;
 }
@@ -429,5 +432,49 @@ mod tests {
         assert!(verify_short_sock_dir_and_target(&dir, &sock, dev, ino).is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleanup_short_sock_pointer_leaves_zero_bmpx_dirs() {
+        let mut r = [0u8; 8];
+        OsRng.fill_bytes(&mut r);
+        let root = std::env::temp_dir().join(format!(
+            "bm-bmpx-gc-{}-{:016x}",
+            std::process::id(),
+            u64::from_le_bytes(r)
+        ));
+        let user_tmp = root.join("utmp");
+        let sb_dir = root.join("sb");
+        fs::create_dir_all(&user_tmp).unwrap();
+        fs::create_dir_all(sb_dir.join("bridge")).unwrap();
+
+        let count_bmpx = || -> usize {
+            fs::read_dir(&user_tmp)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("bmpx.")))
+                .count()
+        };
+        assert_eq!(count_bmpx(), 0);
+
+        for (name, ptr) in [
+            ("bmpx.proxy1", sb_dir.join("bridge").join("proxy.sock")),
+            ("bmpx.ctl001", sb_dir.join("ctl.sock")),
+        ] {
+            let d = user_tmp.join(name);
+            fs::create_dir_all(&d).unwrap();
+            fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+            let s = d.join("s");
+            let _l = UnixListener::bind(&s).unwrap();
+            let st = lstat_path(&s).unwrap();
+            fs::write(&ptr, format_sock_pointer(&s, st.st_dev as u64, st.st_ino as u64)).unwrap();
+        }
+        assert_eq!(count_bmpx(), 2);
+
+        cleanup_short_sock_pointer_file(&sb_dir.join("bridge").join("proxy.sock"));
+        cleanup_short_sock_pointer_file(&sb_dir.join("ctl.sock"));
+        assert_eq!(count_bmpx(), 0, "expected 0 leftover bmpx.* dirs after cleanup");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

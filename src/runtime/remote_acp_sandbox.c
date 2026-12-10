@@ -71,12 +71,15 @@ static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *pat
         if (sb->hidden_paths[i][0] && path_under(resolved, sb->hidden_paths[i])) return;
     }
     for (int i = 0; i < sb->mount_count; i++) {
-        if (strcmp(sb->mounts[i].target, path) == 0) return;
+        if (strcmp(sb->mounts[i].target, resolved) == 0 ||
+            path_under(resolved, sb->mounts[i].target)) {
+            return;
+        }
     }
     struct backmux_sandbox_mount m;
     memset(&m, 0, sizeof(m));
     if (backmux_checked_snprintf(m.host, sizeof(m.host), "%s", resolved) != 0 ||
-        backmux_checked_snprintf(m.target, sizeof(m.target), "%s", path) != 0) {
+        backmux_checked_snprintf(m.target, sizeof(m.target), "%s", resolved) != 0) {
         return;
     }
     m.read_only = true;

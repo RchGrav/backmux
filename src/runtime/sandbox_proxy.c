@@ -153,65 +153,111 @@ static void gc_stale_sandbox_dirs(const char *store_base) {
 #endif
 
 #ifdef __APPLE__
-static bool path_under_dir(const char *path, const char *root) {
-    if (!path || !root || !root[0]) return false;
-    size_t rlen = strlen(root);
-    while (rlen > 1 && root[rlen - 1] == '/') rlen--;
-    if (strncmp(path, root, rlen) != 0) return false;
-    return path[rlen] == '\0' || path[rlen] == '/';
-}
+static int copy_self_fd_to_private_bin(int sfd, const struct stat *orig,
+                                       const char *store_base,
+                                       char *out_path, size_t out_cap) {
+    struct stat cur;
+    if (fstat(sfd, &cur) != 0 || !S_ISREG(cur.st_mode) ||
+        cur.st_dev != orig->st_dev || cur.st_ino != orig->st_ino ||
+        cur.st_size != orig->st_size ||
+        cur.st_ctimespec.tv_sec != orig->st_ctimespec.tv_sec ||
+        cur.st_ctimespec.tv_nsec != orig->st_ctimespec.tv_nsec) {
+        fprintf(stderr, "backmux: error: the backmux binary changed since this process started\n");
+        return -1;
+    }
 
-static bool path_in_root(const char *cand, const char *cand_res, const char *root) {
-    if (!root || !root[0]) return false;
-    if (path_under_dir(cand, root) || (cand_res[0] && path_under_dir(cand_res, root))) return true;
-    char root_res[PATH_MAX];
-    if (realpath(root, root_res)) {
-        if (path_under_dir(cand, root_res) || (cand_res[0] && path_under_dir(cand_res, root_res))) {
-            return true;
-        }
+    char sb_root[BACKMUX_PATH_MAX], bin_dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(sb_root, sizeof(sb_root), "%s/sandbox", store_base) != 0 ||
+        backmux_checked_snprintf(bin_dir, sizeof(bin_dir), "%s/sandbox/proxy-bin", store_base) != 0) {
+        fprintf(stderr, "backmux: error: sandbox proxy binary cache path too long\n");
+        return -1;
     }
-    return false;
-}
+    if ((mkdir(sb_root, 0700) != 0 && errno != EEXIST) ||
+        (mkdir(bin_dir, 0700) != 0 && errno != EEXIST)) {
+        fprintf(stderr, "backmux: error: cannot create sandbox proxy binary cache '%s': %s\n",
+                bin_dir, strerror(errno));
+        return -1;
+    }
+    struct stat dst_st;
+    if (lstat(bin_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode) || dst_st.st_uid != geteuid()) {
+        fprintf(stderr, "backmux: error: sandbox proxy binary cache '%s' is not an owned directory\n",
+                bin_dir);
+        return -1;
+    }
+    (void)chmod(bin_dir, 0700);
 
-static bool self_bin_is_sandbox_writable(const struct backmux_sandbox_cfg *cfg, const char *self_bin) {
-    char self_res[PATH_MAX] = "";
-    (void)realpath(self_bin, self_res);
-    if (path_in_root(self_bin, self_res, "/tmp") ||
-        path_in_root(self_bin, self_res, "/private/tmp") ||
-        (cfg->sandbox_dir[0] && path_in_root(self_bin, self_res, cfg->sandbox_dir))) {
-        return true;
+    if (backmux_checked_snprintf(out_path, out_cap, "%s/backmux.%llu.%llu.%lld.%lld.%ld",
+                                 bin_dir,
+                                 (unsigned long long)orig->st_dev,
+                                 (unsigned long long)orig->st_ino,
+                                 (long long)orig->st_size,
+                                 (long long)orig->st_ctimespec.tv_sec,
+                                 (long)orig->st_ctimespec.tv_nsec) != 0) {
+        fprintf(stderr, "backmux: error: sandbox proxy binary path too long\n");
+        return -1;
     }
-    if (cfg->cwd[0]) {
-        if (path_in_root(self_bin, self_res, cfg->cwd)) return true;
-        char cur[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(cur, sizeof(cur), "%s", cfg->cwd) == 0) {
-            for (;;) {
-                if (strcmp(cur, "/") == 0 || (cfg->home[0] && strcmp(cur, cfg->home) == 0)) break;
-                char dotgit[BACKMUX_PATH_MAX];
-                struct stat st;
-                if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cur) == 0 &&
-                    lstat(dotgit, &st) == 0 && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
-                    if (path_in_root(self_bin, self_res, cur)) return true;
-                    break;
-                }
-                char *sl = strrchr(cur, '/');
-                if (!sl || sl == cur) break;
-                *sl = '\0';
-            }
+
+    struct stat cached;
+    if (lstat(out_path, &cached) == 0 && S_ISREG(cached.st_mode) &&
+        cached.st_uid == geteuid() && (cached.st_mode & 0777) == 0700 &&
+        cached.st_size == orig->st_size) {
+        return 0;
+    }
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    char tmp[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(tmp, sizeof(tmp), "%s/.tmp.%ld.%lld",
+                                 bin_dir, (long)getpid(),
+                                 (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec) != 0) {
+        fprintf(stderr, "backmux: error: sandbox proxy temp binary path too long\n");
+        return -1;
+    }
+    int dfd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+    if (dfd < 0) {
+        fprintf(stderr, "backmux: error: failed to stage sandbox proxy binary: %s\n", strerror(errno));
+        return -1;
+    }
+    char buf[32768];
+    off_t off = 0;
+    while (off < orig->st_size) {
+        ssize_t n = pread(sfd, buf, sizeof(buf), off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(dfd);
+            (void)unlink(tmp);
+            fprintf(stderr, "backmux: error: failed reading backmux binary: %s\n", strerror(errno));
+            return -1;
         }
-    }
-    for (int i = 0; i < cfg->rw_count; i++) {
-        if (path_in_root(self_bin, self_res, cfg->rw_paths[i])) return true;
-    }
-    for (int i = 0; i < cfg->rw_root_count; i++) {
-        if (path_in_root(self_bin, self_res, cfg->rw_roots[i])) return true;
-    }
-    for (int i = 0; i < cfg->mount_count; i++) {
-        if (!cfg->mounts[i].read_only && path_in_root(self_bin, self_res, cfg->mounts[i].host)) {
-            return true;
+        if (n == 0) break;
+        if (write_all_fd(dfd, buf, (size_t)n) != 0) {
+            close(dfd);
+            (void)unlink(tmp);
+            fprintf(stderr, "backmux: error: failed writing staged proxy binary: %s\n", strerror(errno));
+            return -1;
         }
+        off += n;
     }
-    return false;
+    if (off != orig->st_size || fchmod(dfd, 0700) != 0 || close(dfd) != 0) {
+        (void)unlink(tmp);
+        fprintf(stderr, "backmux: error: failed finalizing staged proxy binary\n");
+        return -1;
+    }
+    if (fstat(sfd, &cur) != 0 ||
+        cur.st_dev != orig->st_dev || cur.st_ino != orig->st_ino ||
+        cur.st_size != orig->st_size ||
+        cur.st_ctimespec.tv_sec != orig->st_ctimespec.tv_sec ||
+        cur.st_ctimespec.tv_nsec != orig->st_ctimespec.tv_nsec) {
+        (void)unlink(tmp);
+        fprintf(stderr, "backmux: error: the backmux binary changed since this process started\n");
+        return -1;
+    }
+    if (rename(tmp, out_path) != 0) {
+        (void)unlink(tmp);
+        fprintf(stderr, "backmux: error: failed installing staged proxy binary: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 #endif
 
@@ -257,15 +303,14 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     char self_bin[BACKMUX_PATH_MAX] = "/proc/self/exe";
 #else
     char self_bin[BACKMUX_PATH_MAX];
-    if (backmux_resolve_self_executable_path(NULL, self_bin, sizeof(self_bin)) != 0) {
-        fprintf(stderr, "backmux: error: could not resolve backmux executable for sandbox proxy\n");
+    struct stat self_orig;
+    int self_fd = backmux_get_self_exe_fd(&self_orig);
+    if (self_fd < 0) {
+        fprintf(stderr, "backmux: error: could not open startup backmux executable for sandbox proxy\n");
         backmux_net_list_free(&list);
         return -1;
     }
-    if (self_bin_is_sandbox_writable(cfg, self_bin)) {
-        fprintf(stderr,
-                "backmux: error: refusing to start sandbox proxy from '%s' inside an agent-writable folder\n",
-                self_bin);
+    if (copy_self_fd_to_private_bin(self_fd, &self_orig, store->base, self_bin, sizeof(self_bin)) != 0) {
         backmux_net_list_free(&list);
         return -1;
     }

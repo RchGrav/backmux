@@ -424,7 +424,7 @@ finally: s.close()"
            [ "$(cat "$GIT_WS/.git/config")" = "$ORIG_CFG" ] && \
            [ "$(cat "$GIT_WS/.git/config.worktree")" = "$ORIG_WT_CFG" ] && \
            [ "$(cat "$GIT_WS/.git/modules/sub/config")" = "$ORIG_SUB_CFG" ] && \
-           [ ! -e "$GIT_WS/.git/hooks/pre-commit" ] && \
+           [ ! -e "$GIT_WS/.git/hooks" ] && \
            [ ! -e "$GIT_WS/.git/commondir" ] && \
            [ -z "$(git -C "$GIT_WS" status --short)" ] && \
            ! grep -q 'sb-tmp' "$GIT_WS/.git/info/exclude" 2>/dev/null; then

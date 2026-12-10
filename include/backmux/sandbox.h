@@ -139,4 +139,9 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
                          const char *exec_path, char *const *argv,
                          char *err, size_t err_cap);
 
+/* Probe whether unprivileged user namespaces (and uid/gid maps) are available
+ * on Linux before detaching a sandboxed broker; returns 0 on success or -1
+ * with err populated (always 0 on non-Linux). */
+int backmux_sandbox_probe_userns(char *err, size_t err_cap);
+
 #endif /* BACKMUX_SANDBOX_H */

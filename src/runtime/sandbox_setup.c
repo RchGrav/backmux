@@ -199,9 +199,8 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
                     "because '%s' is writable by a non-root user (or missing).\n"
                     "Install backmux into a folder only root can write, remove any "
                     "~/.local/bin/backmux copy (or put the root-owned binary first on PATH), "
-                    "and run 'sudo <installed-backmux> sandbox setup' "
-                    "(or fix ownership on '%s' and run 'sudo %s sandbox setup').\n",
-                    bin_path, bad_path, bad_path, bin_path);
+                    "and run 'sudo <installed-backmux> sandbox setup'.\n",
+                    bin_path, bad_path);
         }
         return 1;
     }

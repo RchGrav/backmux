@@ -16,6 +16,7 @@
 #include "run_options.h"
 
 int backmux_cli_main(int argc, char **argv) {
+    backmux_capture_self_exe_fd();
     int bare_rc = 0;
     if (cli_bare_argv(&argc, &argv, &bare_rc)) return bare_rc;
     if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
@@ -239,6 +240,16 @@ int backmux_cli_main(int argc, char **argv) {
         if (owned) free(cmd_argv);
         cli_free_run_options(&run);
         return 3;
+    }
+
+    /* `backmux mcp --bridge <sock>` runs inside a sandbox where HOME and the
+     * user store are read-only or hidden; it only connects over `<sock>` and
+     * must not initialize or touch storage. */
+    if (owned && !strcmp(canon, "mcp") && cmd_argc >= 1 &&
+        (!strcmp(cmd_argv[0], "--bridge") || !strncmp(cmd_argv[0], "--bridge=", 9))) {
+        int brc = backmux_cli_mcp(BACKMUX_BUILD_VERSION, cmd_argc, cmd_argv);
+        free(cmd_argv);
+        return brc;
     }
 
     struct backmux_store user_store;

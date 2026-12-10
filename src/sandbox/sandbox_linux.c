@@ -154,6 +154,59 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     return rc;
 }
 
+int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
+    if (backmux_sandbox_is_root()) {
+        errno = EPERM;
+        backmux_sandbox_set_err(err, err_cap, "running as root; sandboxing refuses root");
+        return -1;
+    }
+#ifdef BACKMUX_TESTING
+    const char *no_userns = getenv("BACKMUX_TEST_NO_USERNS");
+    if (no_userns && no_userns[0]) {
+        errno = EPERM;
+        set_userns_refused(err, err_cap, "unshare failed");
+        return -1;
+    }
+#endif
+    pid_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        uid_t orig_uid = geteuid();
+        gid_t orig_gid = getegid();
+        if (unshare(CLONE_NEWUSER) != 0) {
+            _exit((errno == EPERM || errno == EACCES) ? 2 : 3);
+        }
+        char map_buf[64];
+        if (write_proc_file("/proc/self/setgroups", "deny", true) != 0) {
+            _exit((errno == EPERM || errno == EACCES) ? 4 : 3);
+        }
+        snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_uid, (unsigned)orig_uid);
+        if (write_proc_file("/proc/self/uid_map", map_buf, false) != 0) {
+            _exit((errno == EPERM || errno == EACCES) ? 5 : 3);
+        }
+        snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_gid, (unsigned)orig_gid);
+        if (write_proc_file("/proc/self/gid_map", map_buf, false) != 0) {
+            _exit((errno == EPERM || errno == EACCES) ? 6 : 3);
+        }
+        _exit(0);
+    }
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return 0;
+    int code = WIFEXITED(st) ? WEXITSTATUS(st) : 3;
+    errno = EPERM;
+    if (code == 2) set_userns_refused(err, err_cap, "unshare failed");
+    else if (code == 4) set_userns_refused(err, err_cap, "writing /proc/self/setgroups failed");
+    else if (code == 5) set_userns_refused(err, err_cap, "writing /proc/self/uid_map failed");
+    else if (code == 6) set_userns_refused(err, err_cap, "writing /proc/self/gid_map failed");
+    else backmux_sandbox_set_err(err, err_cap, "sandbox requires user, mount, and PID namespaces");
+    return -1;
+}
+
 #else
-typedef int backmux_sandbox_linux_unused_t;
+int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
+    (void)err;
+    (void)err_cap;
+    return 0;
+}
 #endif /* __linux__ */

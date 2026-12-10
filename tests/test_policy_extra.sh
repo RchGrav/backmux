@@ -107,21 +107,19 @@ if (cd "$WORK" && "$BM" acp --serve --policy badvol --cwd "$WORK" -- "$WORK/badv
 fi
 [ ! -e "$WORK/badvol.ran" ] || fail "badvol fell back and ran probe script unsandboxed"
 
-# Explicit --sandbox refuses kernel unavailability without falling back.
-if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --sandbox --cwd "$WORK" -- python3 "$FAKE" >/dev/null 2>"$TEST_ROOT/expsb.err"); then
-  EXP_BID=$("$BM" list | awk '$3 == "Service" { print $1; exit }')
-  if [ -n "$EXP_BID" ]; then
-    meta=$(broker_meta "$EXP_BID")
-    [ "$meta" = "no-broker" ] || fail "explicit --sandbox fell back instead of failing closed: $meta"
-  fi
+# Explicit --sandbox and implicit policy sandbox both refuse kernel userns
+# unavailability immediately with the setup command (never printing "Started service").
+if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --sandbox --cwd "$WORK" -- python3 "$FAKE" >"$TEST_ROOT/expsb.out" 2>"$TEST_ROOT/expsb.err"); then
+  fail "explicit --sandbox acp --serve should have exited non-zero under BACKMUX_TEST_NO_USERNS=1"
 fi
-end_all
+grep -qE 'sudo /[^ ]+ sandbox setup' "$TEST_ROOT/expsb.err" || fail "explicit --sandbox refusal missing setup command: $(cat "$TEST_ROOT/expsb.err")"
+! grep -q 'Started service' "$TEST_ROOT/expsb.out" || fail "explicit --sandbox printed Started service on refusal"
 
-# Implicit policy sandbox with BACKMUX_TEST_NO_USERNS=1 refuses with setup command (never falls back).
-FB_BID=$(cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --policy okpol --cwd "$WORK" -- python3 "$FAKE")
-"$BM" wait "$FB_BID" --exit --timeout 8000 >/dev/null || true
-[ "$(broker_meta "$FB_BID")" = "no-broker" ] || fail "implicit sandbox kernel refusal fell back instead of refusing"
-grep -qE 'sudo /[^ ]+ sandbox setup' "$STORE/${FB_BID}.log" || fail "implicit sandbox refusal missing setup command: $(cat "$STORE/${FB_BID}.log" 2>/dev/null)"
+if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --policy okpol --cwd "$WORK" -- python3 "$FAKE" >"$TEST_ROOT/impsb.out" 2>"$TEST_ROOT/impsb.err"); then
+  fail "implicit policy acp --serve should have exited non-zero under BACKMUX_TEST_NO_USERNS=1"
+fi
+grep -qE 'sudo /[^ ]+ sandbox setup' "$TEST_ROOT/impsb.err" || fail "implicit sandbox refusal missing setup command: $(cat "$TEST_ROOT/impsb.err")"
+! grep -q 'Started service' "$TEST_ROOT/impsb.out" || fail "implicit sandbox printed Started service on refusal"
 end_all
 echo "  PASS: config errors and kernel userns refusal both refuse launch with setup command"
 
