@@ -13,8 +13,10 @@ TEST_ROOT="$(mktemp -d)"
 HOST_TMP_SENTINEL=""
 HOST_SHM_SENTINEL=""
 DOCKER_SOCK_PID=""
+WSL_SOCK_PID=""
 cleanup() {
     [ -n "$DOCKER_SOCK_PID" ] && kill "$DOCKER_SOCK_PID" 2>/dev/null || true
+    [ -n "$WSL_SOCK_PID" ] && kill "$WSL_SOCK_PID" 2>/dev/null || true
     [ -n "$HOST_TMP_SENTINEL" ] && rm -f "$HOST_TMP_SENTINEL" || true
     [ -n "$HOST_SHM_SENTINEL" ] && rm -f "$HOST_SHM_SENTINEL" || true
     chmod -R u+w "$TEST_ROOT" 2>/dev/null || true
@@ -393,20 +395,9 @@ EOF
     mkdir -p "$HOME/.docker/run"
     DOCKER_TEST_SOCK="$HOME/.docker/run/test.sock"
     if command -v python3 >/dev/null 2>&1; then
-        DOCKER_TEST_SOCK="$DOCKER_TEST_SOCK" python3 -c '
-import os, socket, time
-p = os.environ["DOCKER_TEST_SOCK"]
-if os.path.exists(p): os.unlink(p)
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.bind(p)
-s.listen(4)
-time.sleep(30)
-' &
+        DOCKER_TEST_SOCK="$DOCKER_TEST_SOCK" python3 -c 'import os, socket, time; p = os.environ["DOCKER_TEST_SOCK"]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.listen(4); time.sleep(30)' &
         DOCKER_SOCK_PID=$!
-        for _ in 1 2 3 4 5 6 7 8 9 10; do
-            [ -S "$DOCKER_TEST_SOCK" ] && break
-            sleep 0.05
-        done
+        for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$DOCKER_TEST_SOCK" ] && break; sleep 0.05; done
     fi
 
     out=""
@@ -460,6 +451,40 @@ for p, req in [(\"/run/dbus/system_bus_socket\", '"$HOST_DBUS_SOCK"'), (os.path.
         pass "/run, /var/run, and ~/.docker/run sockets hidden while /etc/resolv.conf stays readable"
     else
         fail "/run and ~/.docker/run isolation (rc=$rc out=$out)"
+    fi
+
+    # 5k. WSLg (/mnt/wslg) and /mnt/wsl hidden; /mnt/wslg/distro store socket escape blocked.
+    if [ -d /mnt/wslg ]; then
+        WSL_SOCK="$HOME/.local/state/backmux/planted.sock"
+        if command -v python3 >/dev/null 2>&1; then
+            WSL_SOCK="$WSL_SOCK" python3 -c 'import os, socket, time; p = os.environ["WSL_SOCK"]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.listen(4); time.sleep(30)' &
+            WSL_SOCK_PID=$!
+            for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$WSL_SOCK" ] && break; sleep 0.05; done
+        fi
+        out=""; rc=0
+        out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
+            set -e
+            test -z "$(ls -A /mnt/wslg)"
+            ! touch /mnt/wslg/sb_probe 2>/dev/null
+            ! test -e "/mnt/wslg/run/user/$(id -u)"
+            ! test -e "/mnt/wslg/distro'"$WSL_SOCK"'"
+            [ ! -d /mnt/wsl ] || ! touch /mnt/wsl/sb_probe 2>/dev/null
+            if command -v python3 >/dev/null 2>&1; then
+                python3 -c "import errno, socket, sys; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try: s.connect(\"/mnt/wslg/distro'"$WSL_SOCK"'\"); sys.exit(1)
+except FileNotFoundError: pass
+except OSError as e: sys.exit(0 if e.errno == errno.ENOENT else 1)
+finally: s.close()"
+            fi
+            [ "'"$HOST_RESOLV_READABLE"'" = "0" ] || { test -r /etc/resolv.conf && cat /etc/resolv.conf >/dev/null; }
+            echo SANDBOX_WSLG_HIDE_OK
+        ' 2>&1)" || rc=$?
+        [ -n "$WSL_SOCK_PID" ] && kill "$WSL_SOCK_PID" 2>/dev/null || true; WSL_SOCK_PID=""
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_WSLG_HIDE_OK"; then
+            pass "/mnt/wslg hidden (/mnt/wslg/distro socket & runtime dir unreachable, /etc/resolv.conf readable)"
+        else
+            fail "/mnt/wslg isolation (rc=$rc out=$out)"
+        fi
     fi
 else
     echo "  SKIP: live namespace isolation tests (unprivileged user namespaces unavailable in this environment)"
