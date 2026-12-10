@@ -251,6 +251,17 @@ backmux-dynamic: $(OBJS) $(CORE_LIB) $(TH_LIB)
 install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
+	@if [ "$$(uname -s)" != "Linux" ]; then \
+		true; \
+	elif [ -n "$(DESTDIR)" ]; then \
+		echo "Skipping AppArmor setup (DESTDIR is set)."; \
+	elif [ "$$(id -u)" != "0" ]; then \
+		echo "Skipping AppArmor setup (not root); run: sudo $(BINDIR)/backmux sandbox setup"; \
+	elif [ ! -d /etc/apparmor.d ]; then \
+		echo "Skipping AppArmor setup (/etc/apparmor.d not present)."; \
+	else \
+		"$(BINDIR)/backmux" sandbox setup || true; \
+	fi
 
 obj-test/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)

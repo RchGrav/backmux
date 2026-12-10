@@ -17,9 +17,8 @@ use crate::acp::broker::mask_agent_line;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
-    backmux_mcp_bridge_config, backmux_mcp_server_config, ClientCapabilities, ClientInfo,
-    InitializeParams, JsonRpcId, JsonRpcRequest, McpServerConfig, SessionNewParams,
-    SessionResumeParams, ACP_MAX_PROTOCOL_VERSION,
+    backmux_mcp_bridge_config, backmux_mcp_server_config, InitializeParams, JsonRpcId,
+    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams, ACP_PROTOCOL_VERSION,
 };
 use crate::acp::transport::resolve_backmux_bin;
 use crate::vault::mask::SecretMasker;
@@ -97,11 +96,19 @@ fn build_mcp_servers(
     configured_bin: Option<&str>,
     host: Option<&str>,
     broker_id: &str,
+    sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
 ) -> Vec<McpServerConfig> {
     match resolve_backmux_bin(configured_bin, host) {
         Some(abs_bin) => match mcp_bridge_sock {
             Some(sock) => vec![backmux_mcp_bridge_config(&abs_bin, sock)],
+            None if sandboxed => {
+                eprintln!(
+                    "backmux: warning: MCP bridge unavailable for sandboxed ACP broker {broker_id}; \
+                     refusing --session fallback"
+                );
+                Vec::new()
+            }
             None => vec![backmux_mcp_server_config(&abs_bin, broker_id)],
         },
         None => {
@@ -144,19 +151,17 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     host: Option<&str>,
     broker_id: &str,
     cwd: &str,
+    sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut next_id: i64 = 1;
 
-    let init_params = InitializeParams {
-        protocol_version: ACP_MAX_PROTOCOL_VERSION,
-        client_capabilities: ClientCapabilities::default(),
-        client_info: Some(ClientInfo {
-            name: "backmux-broker".to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-        }),
-    };
+    let init_params = InitializeParams::new(
+        ACP_PROTOCOL_VERSION,
+        "backmux-broker",
+        env!("CARGO_PKG_VERSION"),
+    );
     let init_result = send_rpc(
         agent_in,
         agent_out,
@@ -176,7 +181,8 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let mcp_servers = build_mcp_servers(configured_bin, host, broker_id, mcp_bridge_sock);
+    let mcp_servers =
+        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock);
     let has_backmux_mcp = !mcp_servers.is_empty();
 
     // Attempt restart recovery if a previous sessionId was recorded.

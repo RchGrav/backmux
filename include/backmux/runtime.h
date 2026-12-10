@@ -225,6 +225,10 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
 int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 /* backmux network ls|create|inspect|rm (src/runtime/network_cmd.c). */
 int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv);
+/* backmux sandbox setup (src/runtime/sandbox_setup.c). */
+int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv);
+/* Internal fresh-process sandbox proxy entry point (src/runtime/sandbox_proxy_main.c). */
+int backmux_cmd_sandbox_proxy_main(int argc, char **argv);
 /* backmux mcp add|ls|rm and broker mode (src/runtime/mcp_cmd.c). */
 int backmux_cmd_mcp_action(int argc, char **argv);
 /* The saved detach-size default: 0 with the size, 1 when unset, -1 (message

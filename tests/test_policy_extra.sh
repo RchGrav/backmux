@@ -107,25 +107,21 @@ if (cd "$WORK" && "$BM" acp --serve --policy badvol --cwd "$WORK" -- "$WORK/badv
 fi
 [ ! -e "$WORK/badvol.ran" ] || fail "badvol fell back and ran probe script unsandboxed"
 
-# Explicit --sandbox refuses kernel unavailability without falling back.
-if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --sandbox --cwd "$WORK" -- python3 "$FAKE" >/dev/null 2>"$TEST_ROOT/expsb.err"); then
-  EXP_BID=$("$BM" list | awk '$3 == "Service" { print $1; exit }')
-  if [ -n "$EXP_BID" ]; then
-    meta=$(broker_meta "$EXP_BID")
-    [ "$meta" = "no-broker" ] || fail "explicit --sandbox fell back instead of failing closed: $meta"
-  fi
+# Explicit --sandbox and implicit policy sandbox both refuse kernel userns
+# unavailability immediately with the setup command (never printing "Started service").
+if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --sandbox --cwd "$WORK" -- python3 "$FAKE" >"$TEST_ROOT/expsb.out" 2>"$TEST_ROOT/expsb.err"); then
+  fail "explicit --sandbox acp --serve should have exited non-zero under BACKMUX_TEST_NO_USERNS=1"
 fi
-end_all
+grep -qE 'sudo /[^ ]+ sandbox setup' "$TEST_ROOT/expsb.err" || fail "explicit --sandbox refusal missing setup command: $(cat "$TEST_ROOT/expsb.err")"
+! grep -q 'Started service' "$TEST_ROOT/expsb.out" || fail "explicit --sandbox printed Started service on refusal"
 
-# Implicit policy sandbox with BACKMUX_TEST_NO_USERNS=1 falls back to Ask.
-FB_BID=$(cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --policy okpol --cwd "$WORK" -- python3 "$FAKE")
-meta=$(broker_meta "$FB_BID")
-case "$meta" in
-  sandboxed=False\ fallback=True\ mode=ask) ;;
-  *) fail "implicit sandbox kernel refusal did not fall back to Ask: $meta" ;;
-esac
+if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --policy okpol --cwd "$WORK" -- python3 "$FAKE" >"$TEST_ROOT/impsb.out" 2>"$TEST_ROOT/impsb.err"); then
+  fail "implicit policy acp --serve should have exited non-zero under BACKMUX_TEST_NO_USERNS=1"
+fi
+grep -qE 'sudo /[^ ]+ sandbox setup' "$TEST_ROOT/impsb.err" || fail "implicit sandbox refusal missing setup command: $(cat "$TEST_ROOT/impsb.err")"
+! grep -q 'Started service' "$TEST_ROOT/impsb.out" || fail "implicit sandbox printed Started service on refusal"
 end_all
-echo "  PASS: config errors refuse launch; implicit kernel refusal falls back to Ask"
+echo "  PASS: config errors and kernel userns refusal both refuse launch with setup command"
 
 # 2. /permissions allow-all applies only to the attached agent (never carries over).
 "$BM" config set wizard skipped >/dev/null
@@ -229,7 +225,7 @@ for line in sys.stdin:
             msg_txt = resps[4]["result"]["content"][0]["text"]
             del_insp = resps[8]["result"]["content"][0]["text"]
             assert "Session ID:" in cat_txt, cat_txt
-            assert "peer-broker" in list_txt, list_txt
+            assert "env-peer" not in list_txt and "peer-broker" not in list_txt, f"list leaked unrelated records: {list_txt}"
             assert '"status": "sent"' in msg_txt or '"status":"sent"' in msg_txt, msg_txt
             assert "error" in resps[5], f"disallowed backmux_call run should error: {resps[5]}"
             assert "error" not in resps[6], f"sandboxed backmux_delegate failed: {resps[6]}"
@@ -421,5 +417,20 @@ EOF
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi
+
+# 4. backmux sandbox setup (--print, non-root-writable refusal, glob refusal, and root-owned install).
+AA_DIR="$TEST_ROOT/apparmor.d"
+mkdir -p "$AA_DIR"
+"$BM" sandbox setup --print | grep -q 'profile backmux ' || fail "sandbox setup --print missing profile header"
+if BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup 2>"$TEST_ROOT/aa_nonroot.err"; then
+  fail "sandbox setup should refuse non-root-owned binary"
+fi
+grep -qE 'sudo /[^ ]+backmux sandbox setup' "$TEST_ROOT/aa_nonroot.err" || fail "non-root refusal missing setup hint: $(cat "$TEST_ROOT/aa_nonroot.err")"
+if "$BM" sandbox setup --print --bin '/usr/bin/backmux*' 2>"$TEST_ROOT/aa_glob.err"; then
+  fail "sandbox setup should refuse AppArmor glob characters"
+fi
+BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup --bin /bin/sh >/dev/null
+grep -q 'userns,' "$AA_DIR/backmux" || fail "sandbox setup did not write AppArmor userns profile"
+echo "  PASS: backmux sandbox setup enforces root-owned path, rejects globs, and writes profile"
 
 echo "test_policy_extra: PASS"

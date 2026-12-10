@@ -269,6 +269,15 @@ int backmux_mark_run_finished(const struct backmux_store *store, const char *id,
         errno = EAGAIN;
         return -1;
     }
+    /* Preserve an explicit unknown-exit ("lost") stamp written by the process
+     * itself (e.g. an ACP broker whose child exit status was unavailable)
+     * rather than overwriting it with a fabricated waiter exit code. */
+    if (status != BACKMUX_STATUS_LOST && r.has_ended_at && !r.has_exit_code &&
+        !r.has_term_signal && r.has_state && strcmp(r.state, "lost") == 0) {
+        backmux_store_unlock(lock_fd);
+        backmux_free_run_record(&r);
+        return 0;
+    }
     apply_exit(&r, status);
     int argc = r.recipe.argc;
     char **argv = r.recipe.argv;

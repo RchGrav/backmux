@@ -851,16 +851,45 @@ The rest of this section is **(filled in)** unless marked.
      standard three and the bridge sockets; Backmux's control variables
      are removed from the environment; each harness gets its own sign-in
      folders mounted (from the harness table); a browser sign-in opens
-     through the broker. **(filled in, 2026-12-09)**
+     through the broker. On Linux, `.git`, each `.git/modules/<sub>`, and
+     each `<common>/worktrees/<n>` are bind-mounted onto themselves so
+     renaming them fails with `EBUSY`. Inside every git dir (including
+     submodules and worktrees), existing `.git/config`, `.git/config.worktree`,
+     `.git/commondir`, `.git/hooks`, `.git/info`, and linked worktree `.git`
+     and `gitdir` files receive private writable copies discarded on exit
+     (Backmux creates empty `hooks/` and `info/` folders in the repository if
+     absent and leaves them in place). Inside the session, `git commit`, in-place `.git/config` edits, session
+     hooks, and `git config --global` (in private HOME) work; `git config --local`
+     and `git remote add` fail with `EBUSY` on Linux because renaming over a
+     file bind-mount is refused by the kernel. A host write of a protected
+     file during a session (`git config`, `git push -u`, `git remote add`,
+     `git branch -u`, `git submodule update`, or the same from another
+     worktree sharing the common dir) replaces the file by rename, which
+     detaches the sandbox's private copy so the agent can then write the real
+     file. Absent `.git/commondir`, `.git/config.worktree`, and
+     `.git/modules/<sub>/commondir` files are not blocked (since `.git` is
+     read-write, an agent can create them and host `git` then reads config
+     and hooks from the folder `commondir` names). A submodule's own `.git`
+     file in the worktree, new `.git/modules/<new>` folders with a gitlink,
+     and nested repositories are also not covered, and a plain `git status`
+     in the parent repository runs their config (`core.fsmonitor`).
+     **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
-     deprecated.
+     deprecated. Seatbelt denies writes to `cwd/.git` and its hooks, config,
+     config.worktree, commondir, info, modules, and worktrees paths (read-only
+     rather than private copies); submodule `.git` files in the worktree and
+     nested repositories are not covered (only `cwd/.git` and below are
+     denied). For allow-list networks, the host proxy
+     binds an unauthenticated loopback TCP port (`127.0.0.1:<port>`) reachable
+     only via Seatbelt's `(remote tcp "localhost:<port>")` rule; any local
+     host process can also connect to that loopback port and use the allow
+     list or consume the 64-connection limit.
 8. When a sandbox with the requested options cannot be made, terminal
-   launches and explicit `--sandbox` or misconfigured policy launches are
-   refused with the reason. For implicit default-sandboxed ACP brokers, a
-   kernel/environment sandbox refusal (missing user namespaces, AppArmor, or
-   running as root) falls back to running unsandboxed with permissions set to
-   `ask` and prints a clear notice. A program never runs unsandboxed, or less
-   sandboxed than asked, without saying so.
+   launches, explicit `--sandbox` launches, misconfigured policy launches, and
+   default-sandboxed ACP brokers are refused with the reason (including the
+   `sudo backmux sandbox setup` command when AppArmor blocks user namespaces).
+   Pass `--no-sandbox` explicitly to run an agent unsandboxed. A program never
+   runs unsandboxed, or less sandboxed than asked, without saying so.
 9. Because agents run with their own checks off, a harness does not build
    its own sandbox inside Backmux's (for example Claude Code's), so nested
    namespaces are not needed.

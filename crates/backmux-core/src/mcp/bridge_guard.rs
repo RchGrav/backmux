@@ -178,7 +178,11 @@ fn inspect_record_id(backmux_bin: &str, token: &str) -> Result<Option<String>, M
     Ok(id)
 }
 
-fn allowed_ids(backmux_bin: &str, session_id: &str, caller: &CallerSandboxPolicy) -> Result<Vec<String>, McpError> {
+pub(crate) fn allowed_ids(
+    backmux_bin: &str,
+    session_id: &str,
+    caller: &CallerSandboxPolicy,
+) -> Result<Vec<String>, McpError> {
     let mut ids = caller.delegated_ids_snapshot();
     if !session_id.is_empty() && session_id != "default" {
         if session_id.len() == 12 && session_id.bytes().all(|b| b.is_ascii_hexdigit()) {

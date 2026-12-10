@@ -88,8 +88,10 @@ struct backmux_sandbox_cfg {
     int exclude_section_count;
     char proxy_bridge_dir[BACKMUX_PATH_MAX]; /* host <store>/sandbox/<sandbox_dir_name>/bridge */
     char sandbox_dir_name[128]; /* per-launch basename stored in run record */
+    uint16_t proxy_port; /* loopback TCP proxy port on macOS; 0 = Unix bridge only */
     int life_fd; /* write end of host proxy lifetime pipe; -1 = none */
     int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
+    char private_self_bin[BACKMUX_PATH_MAX]; /* macOS per-process private backmux copy */
 };
 
 /* Compiled harness writable-paths table (gen/harness_paths.c). */
@@ -137,5 +139,11 @@ int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg,
 int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
                          const char *exec_path, char *const *argv,
                          char *err, size_t err_cap);
+
+/* Probe whether the full Linux sandbox setup (user/mount/PID/net namespaces,
+ * pivot_root, /proc, seccomp) succeeds using the real sandbox start path;
+ * returns 0 on success or -1 with err populated (always 0 on non-Linux). */
+int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap);
 
 #endif /* BACKMUX_SANDBOX_H */

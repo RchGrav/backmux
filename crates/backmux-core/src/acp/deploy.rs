@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::acp::harnesses::find_harness;
+use crate::acp::harnesses::{find_harness, CLAUDE_ACP_VERSION, CODEX_ACP_VERSION};
 
 /// Outcome of `remote_install`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +28,6 @@ pub struct DeployResult {
 }
 
 const AGY_VERSION: &str = "1.5.2";
-const CLAUDE_ACP_VERSION: &str = "0.115.1";
-const CODEX_ACP_VERSION: &str = "2.13.0";
 const OPENCODE_VERSION: &str = "2.4.6";
 const GEMINI_CLI_VERSION: &str = "0.72.1";
 

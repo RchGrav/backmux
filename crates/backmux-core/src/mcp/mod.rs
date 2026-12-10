@@ -6,6 +6,7 @@
 //! secret values in outputs.
 
 pub mod bridge;
+mod bridge_bin;
 mod bridge_guard;
 pub mod discovery;
 pub mod msg_tool;

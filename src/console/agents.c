@@ -10,10 +10,11 @@
  *
  * How a program is named: its executable's file name, without an extension
  * (.js, .py, .exe), or for a script run by an interpreter (node, python,
- * bun, npx, uv ...) the script's - its file name or a directory of its path
- * (node_modules/@github/copilot/index.js is copilot). A known name matches
- * whole, or as the start of a longer one before - or _ (codex-x86_64-linux,
- * gemini-cli, claude-code). */
+ * bun, npx, uv ...) the script's own file name or an explicit known harness
+ * package folder (such as /@github/copilot/ or /@anthropic-ai/claude-code/).
+ * Arbitrary parent directories (such as ~/src/pi/x.py) do not match. A known
+ * name matches whole, or as the start of a longer one before - or _
+ * (codex-x86_64-linux, gemini-cli, claude-code). */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
@@ -116,15 +117,26 @@ bool backmux_agent_name(const char *word, char *out, size_t n) {
     return false;
 }
 
-/* Every directory of a script's path, from the file outwards: a package
- * names its directory, not its entry file (.../@github/copilot/index.js). */
+/* Match the script's own basename or an explicit known harness package folder,
+ * never arbitrary parent directory names (so ~/src/pi/x.py is not a harness). */
 static bool path_names_agent(const char *path, char *out, size_t n) {
     if (backmux_agent_name(path, out, n)) return true;
-    char copy[BACKMUX_PATH_MAX];
-    snprintf(copy, sizeof(copy), "%s", path);
-    for (char *s = strrchr(copy, '/'); s; s = strrchr(copy, '/')) {
-        *s = '\0';
-        if (copy[0] && backmux_agent_name(copy, out, n)) return true;
+    static const struct {
+        const char *pkg;
+        const char *agent;
+    } known_pkgs[] = {
+        {"/@github/copilot/", "copilot"},
+        {"/@anthropic-ai/claude-code/", "claude"},
+        {"/@agentclientprotocol/claude-agent-acp/", "claude"},
+        {"/@openai/codex/", "codex"},
+        {"/@agentclientprotocol/codex-acp/", "codex"},
+        {"/@google/gemini-cli/", "gemini"},
+    };
+    for (size_t i = 0; i < sizeof(known_pkgs) / sizeof(known_pkgs[0]); i++) {
+        if (strstr(path, known_pkgs[i].pkg) != NULL) {
+            if (out) snprintf(out, n, "%s", known_pkgs[i].agent);
+            return true;
+        }
     }
     return false;
 }

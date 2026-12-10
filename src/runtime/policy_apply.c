@@ -190,7 +190,10 @@ int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv,
             fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load policy");
             return BACKMUX_EXIT_USAGE;
         }
-        if (pol->sandbox == 1) merged.sandbox = true;
+        if (bm_policy_wants_local_sandbox(opts->host && opts->host[0] ? 1 : 0,
+                                          merged.sandbox ? 1 : -1, pol)) {
+            merged.sandbox = true;
+        }
         if (!merged.sandbox_read_only && pol->read_only == 1) merged.sandbox_read_only = true;
         if ((!merged.sandbox_network || !merged.sandbox_network[0]) && pol->network && pol->network[0]) {
             merged.sandbox_network = pol->network;

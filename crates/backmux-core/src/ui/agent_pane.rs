@@ -128,9 +128,15 @@ impl AgentPane {
             };
         }
         if args.is_empty() {
-            let live = self.store.as_deref().map(|s| live_brokers(s, &self.cwd)).unwrap_or_default();
-            if let [rec] = live.as_slice() {
-                return self.attach_broker_record(rec.clone());
+            if let Some(s) = self.store.as_deref() {
+                match live_brokers(s, &self.cwd) {
+                    Ok(live) => {
+                        if let [rec] = live.as_slice() {
+                            return self.attach_broker_record(rec.clone());
+                        }
+                    }
+                    Err(msg) => return vec![TranscriptEntry::Notice(msg)],
+                }
             }
         }
         self.pending = Some(PendingTask::spawn_registry(home, args.to_vec(), settings.default_agent, self.wake.clone()));
@@ -142,9 +148,15 @@ impl AgentPane {
     fn complete_registry_command(&mut self, args: &[String], mut loaded: LoadedRegistry) -> Vec<TranscriptEntry> {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         if args.is_empty() {
-            let live = self.store.as_deref().map(|s| live_brokers(s, &self.cwd)).unwrap_or_default();
-            if let [rec] = live.as_slice() {
-                return self.attach_broker_record(rec.clone());
+            if let Some(s) = self.store.as_deref() {
+                match live_brokers(s, &self.cwd) {
+                    Ok(live) => {
+                        if let [rec] = live.as_slice() {
+                            return self.attach_broker_record(rec.clone());
+                        }
+                    }
+                    Err(msg) => return vec![TranscriptEntry::Notice(msg)],
+                }
             }
             self.picker = Some(AgentPicker::new(
                 loaded.entries,
