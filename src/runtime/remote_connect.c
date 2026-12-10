@@ -92,9 +92,11 @@ static int write_fully(int fd, const unsigned char *data, size_t len) {
         ssize_t w = write(fd, data, len);
         if (w > 0) {
             data += w, len -= (size_t)w;
-        } else if (w < 0 && (errno == EAGAIN || errno == EINTR)) {
+        } else if (w < 0 && errno == EINTR) {
+            continue;
+        } else if (w < 0 && errno == EAGAIN) {
             struct pollfd p = {.fd = fd, .events = POLLOUT};
-            (void)poll(&p, 1, 1000);
+            if (poll(&p, 1, -1) < 0 && errno != EINTR) return -1;
         } else {
             return -1;
         }
@@ -129,9 +131,14 @@ int transport_upload(char **command, const char *os, const char *arch, char *why
     t.in = -1;
     char out[256] = "", err[512] = "";
     size_t on = 0, en = 0;
+    int64_t until = backmux_monotonic_ms() + 60000;
     for (int open_fds = 2; open_fds > 0;) {
+        int64_t left = until - backmux_monotonic_ms();
+        if (left <= 0) break;
         struct pollfd p[2] = {{.fd = t.out, .events = POLLIN}, {.fd = t.err, .events = POLLIN}};
-        if (poll(p, 2, 60000) <= 0) break;
+        int ready = poll(p, 2, (int)left);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) break;
         for (int k = 0; k < 2; k++) {
             if (p[k].fd < 0 || !(p[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
             char *dst = k ? err : out;
@@ -161,19 +168,13 @@ int transport_upload(char **command, const char *os, const char *arch, char *why
 
 #define PREAMBLE_MS 30000
 
-static int64_t mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 int transport_preamble(struct transport *t, char *why, size_t wn, char *os, char *arch) {
     char line[512];
     size_t n = 0;
-    int64_t until = mono_ms() + PREAMBLE_MS;
+    int64_t until = backmux_monotonic_ms() + PREAMBLE_MS;
     for (;;) {
         struct pollfd p[2] = {{.fd = t->out, .events = POLLIN}, {.fd = t->err, .events = POLLIN}};
-        int64_t left = until - mono_ms();
+        int64_t left = until - backmux_monotonic_ms();
         if (left <= 0 || poll(p, t->err >= 0 ? 2 : 1, (int)left) <= 0) {
             snprintf(why, wn, "the machine did not answer");
             return -1;

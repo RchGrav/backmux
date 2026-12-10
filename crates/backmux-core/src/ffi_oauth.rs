@@ -26,6 +26,7 @@ pub struct bm_oauth_callbacks_t {
     pub on_data:
         Option<unsafe extern "C" fn(ctx: *mut c_void, conn_id: u32, data: *const u8, len: usize)>,
     pub on_close: Option<unsafe extern "C" fn(ctx: *mut c_void, conn_id: u32)>,
+    pub on_complete: Option<unsafe extern "C" fn(ctx: *mut c_void)>,
 }
 
 /// Opaque C handle to an active OAuth loopback relay session.
@@ -60,6 +61,12 @@ impl TunnelSink for CAbiTunnelSink {
     fn on_close(&self, conn_id: u32) {
         if let Some(f) = self.cb.on_close {
             unsafe { f(self.cb.ctx, conn_id) };
+        }
+    }
+
+    fn on_complete(&self) {
+        if let Some(f) = self.cb.on_complete {
+            unsafe { f(self.cb.ctx) };
         }
     }
 }
@@ -264,6 +271,18 @@ pub unsafe extern "C" fn bm_oauth_relay_is_expired(relay: *const bm_oauth_relay_
 }
 
 /// # Safety
+/// `relay` must be NULL or a live handle returned by `bm_oauth_relay_start`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_oauth_relay_remaining_ms(relay: *const bm_oauth_relay_t) -> i64 {
+    ffi_catch_val(-1, || {
+        if relay.is_null() {
+            return -1;
+        }
+        (*relay).inner.remaining_ms() as i64
+    })
+}
+
+/// # Safety
 /// `relay` must be NULL or a handle returned by `bm_oauth_relay_start`, stopped at most once.
 #[no_mangle]
 pub unsafe extern "C" fn bm_oauth_relay_stop(relay: *mut bm_oauth_relay_t) {
@@ -316,6 +335,7 @@ mod tests {
             on_open: Some(on_open),
             on_data: None,
             on_close: None,
+            on_complete: None,
         };
 
         unsafe {

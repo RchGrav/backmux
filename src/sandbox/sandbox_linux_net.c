@@ -389,7 +389,7 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
             }
         }
 
-        int rc = poll(pfds, nfds, 250);
+        int rc = poll(pfds, nfds, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             break;

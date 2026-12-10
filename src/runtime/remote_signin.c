@@ -38,15 +38,19 @@ bool remote_last_error(int fd, char *line, size_t n) {
     size_t used = 0;
     line[0] = '\0';
     if (fd < 0) return false;
-    for (int waited = 0; waited < 1000 && used < sizeof(buf) - 1;) {
+    int64_t until = backmux_monotonic_ms() + 1000;
+    while (used < sizeof(buf) - 1) {
         ssize_t r = read(fd, buf + used, sizeof(buf) - 1 - used);
         if (r > 0) {
             used += (size_t)r;
         } else if (r == 0) {
             break;
         } else if (errno == EAGAIN) { /* ssh writes its reason as it exits */
+            int64_t left = until - backmux_monotonic_ms();
+            if (left <= 0) break;
             struct pollfd p = {.fd = fd, .events = POLLIN};
-            if (poll(&p, 1, 100) == 0) waited += 100;
+            int ready = poll(&p, 1, (int)left);
+            if (ready == 0 || (ready < 0 && errno != EINTR)) break;
         } else if (errno != EINTR) {
             break;
         }

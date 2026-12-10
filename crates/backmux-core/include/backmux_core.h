@@ -151,6 +151,7 @@ typedef struct {
     void (*on_open)(void *ctx, uint32_t conn_id, uint16_t port);
     void (*on_data)(void *ctx, uint32_t conn_id, const uint8_t *data, size_t len);
     void (*on_close)(void *ctx, uint32_t conn_id);
+    void (*on_complete)(void *ctx);
 } bm_oauth_callbacks_t;
 
 /* Validates an incoming `https://` OAuth URL and extracts its loopback
@@ -198,6 +199,9 @@ void bm_oauth_relay_close_conn(bm_oauth_relay_t *relay, uint32_t conn_id);
 
 /* Returns non-zero if the relay session timeout has elapsed. */
 int bm_oauth_relay_is_expired(const bm_oauth_relay_t *relay);
+
+/* Returns exact milliseconds left until relay expiration (0 if expired, -1 if NULL). */
+int64_t bm_oauth_relay_remaining_ms(const bm_oauth_relay_t *relay);
 
 /* Stops the listener, closes all active connections, joins relay threads, and
  * frees the relay handle. */
