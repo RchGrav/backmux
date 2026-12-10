@@ -5,21 +5,36 @@
 //! §7.2) and never reads harness credential files.
 
 use std::os::unix::io::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::acp::policy::load_policy;
 use crate::acp::probe_io::{
     read_response_for_id, set_nonblock, wait_stdout_eof, write_rpc, ReadErr,
 };
-use crate::acp::probe_proc::spawn_isolated_probe;
+use crate::acp::probe_proc::{spawn_isolated_probe, ProbeGuard};
 use crate::acp::protocol::ERR_UNSUPPORTED_PROTOCOL_VERSION;
+use crate::acp::server_sandbox::{SandboxSpawnError, SandboxSpawnFn};
 
 pub use crate::acp::discover::{
-    discover_and_probe, discover_and_probe_with, DiscoveredHarness, DiscoveryReport,
+    discover_and_probe, discover_and_probe_sandboxed, discover_and_probe_with, DiscoveredHarness,
+    DiscoveryReport,
 };
 pub use crate::acp::probe_io::CancelPipe;
+
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Sandbox settings for ACP probes, matching a default broker launch.
+#[derive(Clone)]
+pub struct ProbeSandbox {
+    pub home: PathBuf,
+    pub policy_name: Option<String>,
+    pub sandbox_mode: Option<bool>,
+    pub spawner: SandboxSpawnFn,
+}
 
 /// Default per-harness ACP probe timeout (override with `BACKMUX_ACP_PROBE_TIMEOUT_MS`).
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -160,15 +175,30 @@ pub fn probe_acp_command(
     timeout: Duration,
     cancel: &CancelPipe,
 ) -> SignInState {
+    probe_acp_command_with_sandbox(argv, env, cwd, timeout, cancel, None)
+}
+
+/// Probes one ACP adapter command inside Backmux's default sandbox when
+/// `sandbox` is provided (matching a default broker launch and falling back to
+/// `spawn_isolated_probe` only when the policy disables sandboxing or the
+/// kernel refuses sandboxing).
+pub fn probe_acp_command_with_sandbox(
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: &Path,
+    timeout: Duration,
+    cancel: &CancelPipe,
+    sandbox: Option<&ProbeSandbox>,
+) -> SignInState {
     if cancel.is_cancelled() {
         return SignInState::Unknown("cancelled".into());
     }
     if argv.is_empty() {
         return SignInState::Unknown("empty command".into());
     }
-    let (_guard, mut stdin, stdout) = match spawn_isolated_probe(argv, env, cwd) {
+    let (_guard, mut stdin, stdout) = match spawn_probe_with_policy(argv, env, cwd, sandbox) {
         Ok(parts) => parts,
-        Err(e) => return SignInState::Unknown(format!("cannot start probe: {e}")),
+        Err(reason) => return SignInState::Unknown(reason),
     };
     let stdout_fd = stdout.as_raw_fd();
     set_nonblock(stdout_fd);
@@ -301,4 +331,46 @@ pub fn probe_acp_command(
     drop(stdin);
     wait_stdout_eof(stdout_fd, (Instant::now() + CLEAN_EXIT_WAIT).min(deadline), cancel);
     outcome
+}
+
+fn spawn_probe_with_policy(
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: &Path,
+    sandbox: Option<&ProbeSandbox>,
+) -> Result<(ProbeGuard, std::fs::File, std::fs::File), String> {
+    if let Some(sb) = sandbox {
+        let pol_name = sb.policy_name.as_deref().unwrap_or("default");
+        let spec = load_policy(&sb.home, pol_name)?;
+        let want_sb = sb.sandbox_mode.unwrap_or(spec.sandbox == Some(true));
+        if want_sb {
+            let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let probe_id = format!("probe-{}-{seq}", std::process::id());
+            let cwd_str = cwd.to_string_lossy();
+            match (sb.spawner)(
+                &probe_id,
+                Some(cwd_str.as_ref()),
+                Some(pol_name),
+                None,
+                argv,
+                env,
+            ) {
+                Ok(child) => {
+                    let guard = ProbeGuard::Sandboxed {
+                        pid: child.pid,
+                        _stderr: child.stderr,
+                        _life_fd: child.life_fd,
+                    };
+                    return Ok((guard, child.stdin, child.stdout));
+                }
+                Err(SandboxSpawnError::Unavailable(_)) => {
+                    if sb.sandbox_mode == Some(true) {
+                        return Err("sandbox unavailable".into());
+                    }
+                }
+                Err(SandboxSpawnError::Fatal(reason)) => return Err(reason),
+            }
+        }
+    }
+    spawn_isolated_probe(argv, env, cwd).map_err(|e| format!("cannot start probe: {e}"))
 }

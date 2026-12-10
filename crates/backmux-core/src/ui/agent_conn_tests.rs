@@ -28,13 +28,15 @@ fn connects_via_fs_event_after_the_socket_appears_and_passes_lines_both_ways() {
     let console = dir.join("console");
     std::fs::create_dir_all(&console).unwrap();
     let sock = console.join("a00000000001.acp.sock");
+    let staging = console.join(".a00000000001.acp.sock.new");
     let wake = Wakeup::new().unwrap();
     let conn =
         Connection::open_with_wake(sock.clone(), Duration::from_secs(5), Some(wake.sender()));
-    // Bind socket on a separate thread after a brief setup so inotify/kqueue wakes the waiter.
+    // Match `sock.rs::bind_unix_socket`: bind + listen on temp name, then rename into place.
     let sock_b = sock.clone();
     let server_th = thread::spawn(move || {
-        let listener = UnixListener::bind(&sock_b).unwrap();
+        let listener = UnixListener::bind(&staging).unwrap();
+        std::fs::rename(&staging, &sock_b).unwrap();
         let (server, _) = listener.accept().unwrap();
         let mut w = server.try_clone().unwrap();
         writeln!(w, "{{\"hello\":1}}").unwrap();
@@ -82,38 +84,6 @@ fn broker_exit_fails_immediately_via_pidfd_without_waiting_full_deadline() {
         "expected immediate wake on broker exit, took {:?}: {seen:?}",
         t0.elapsed()
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn connects_via_bind_listen_rename_and_passes_lines_both_ways() {
-    let dir = std::env::temp_dir().join(format!("bm-conn-rename-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let console = dir.join("console");
-    std::fs::create_dir_all(&console).unwrap();
-    let sock = console.join("a00000000003.acp.sock");
-    let staging = console.join(".a00000000003.acp.sock.new");
-    let wake = Wakeup::new().unwrap();
-    let conn =
-        Connection::open_with_wake(sock.clone(), Duration::from_secs(5), Some(wake.sender()));
-    // Match 03d3973's broker socket order: bind + listen on temp name, then rename into place.
-    let sock_b = sock.clone();
-    let server_th = thread::spawn(move || {
-        let listener = UnixListener::bind(&staging).unwrap();
-        std::fs::rename(&staging, &sock_b).unwrap();
-        let (server, _) = listener.accept().unwrap();
-        let mut w = server.try_clone().unwrap();
-        writeln!(w, "{{\"hello\":2}}").unwrap();
-        let mut got = String::new();
-        BufReader::new(server).read_line(&mut got).unwrap();
-        got
-    });
-    let seen = wait_for(&conn, &wake, |e| matches!(e, ConnEvent::Line(_)));
-    assert_eq!(seen[0], ConnEvent::Connected);
-    assert!(seen.contains(&ConnEvent::Line("{\"hello\":2}".to_string())));
-    conn.send("pong".to_string());
-    assert_eq!(server_th.join().unwrap(), "pong\n");
-    drop(conn);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

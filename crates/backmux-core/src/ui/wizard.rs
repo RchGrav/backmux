@@ -1,6 +1,7 @@
 //! The `/wizard` setup flow's questions, answers, and key handling, without
 //! drawing (`wizard_view.rs` draws it) or saving (`wizard_flow.rs` saves).
 
+use super::format_ui::sanitize_agent_text;
 use super::setup::{chat_name_error, Harness};
 use crate::acp::harnesses::{find_harness, same_harness_or_id};
 
@@ -249,16 +250,16 @@ impl Wizard {
                     } else {
                         "installed"
                     };
-                    out.push(format!("{} ({tag})", a.display_name()));
+                    out.push(format!("{} ({tag})", sanitize_agent_text(a.display_name())));
                 }
                 out.push("None (start idle)".into());
                 for a in &agents[installed_count..] {
-                    out.push(format!("{} (available)", a.display_name()));
+                    out.push(format!("{} (available)", sanitize_agent_text(a.display_name())));
                 }
                 out
             }
             Step::Remote => vec!["Later".into(), "Add one now with backmux connect".into()],
-            Step::Start => vec!["The interface".into(), "The shell (panes)".into()],
+            Step::Start => vec!["The shell (panes)".into(), "The interface".into()],
             Step::ChatName | Step::Address | Step::Summary => Vec::new(),
         }
     }
@@ -368,9 +369,9 @@ impl Wizard {
             }
             Step::Start => {
                 self.answers.start = if self.selected == 0 {
-                    StartWith::Interface
-                } else {
                     StartWith::Shell
+                } else {
+                    StartWith::Interface
                 };
                 Step::Summary
             }
@@ -399,7 +400,7 @@ impl Wizard {
             Step::Usage => usize::from(!self.answers.agents),
             Step::DefaultAgent => self.default_agent_initial_selection(),
             Step::Remote => usize::from(self.answers.connect.is_some()),
-            Step::Start => usize::from(self.answers.start == StartWith::Shell),
+            Step::Start => usize::from(self.answers.start == StartWith::Interface),
             _ => 0,
         };
         self.text = match step {

@@ -175,18 +175,8 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         int unread = m->chat && !chat_visible(m->chat) ? chat_unread(m->chat) : 0;
         if (unread && nf < 4) snprintf(flags[nf++], 40, " chat %d ", unread);
     }
-    char hint_buf[64] = "";
-    const char *note = NULL;
-    if (focus && m->now < m->notice_until) {
-        note = m->notice;
-    } else if (focus && m->first_run_hint) {
-        char key[16];
-        mux_key_label(m->prefix, key);
-        snprintf(hint_buf, sizeof(hint_buf), "%s / : agents and setup", key);
-        note = hint_buf;
-    }
-    bool notice = note != NULL;
-    int need = mux_text_cols(chip) + 1 + (notice ? mux_text_cols(note) + 2 : 0);
+    bool notice = focus && m->now < m->notice_until;
+    int need = mux_text_cols(chip) + 1 + (notice ? mux_text_cols(m->notice) + 2 : 0);
     for (int i = 0; i < nf; i++) need += mux_text_cols(flags[i]) + 1;
     int bx = col + (w - bw) / 2;
     /* A notice that does not fit left of the box moves the box right for
@@ -198,6 +188,23 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         if (most > bx) bx = col + 2 + need < most ? col + 2 + need : most;
     }
     bool give_way = notice && !asking && !editing && col + 2 + need > bx;
+    /* First-start hint: shown only when no notice is up and only if it fits
+     * alongside the pane's [|]/[-], chip, flags, name box, and right-end
+     * state/stats (never triggers give_way or hides pane names or flags). */
+    char hint_buf[64] = "";
+    bool show_hint = false;
+    int win = mux_slot_window(mux_base_slot(m, p));
+    bool has_hv = mux_info_on(m) && marks_window(m, p) && mux_window_hv_matters(m, win);
+    if (!notice && focus && m->first_run_hint && !asking && !editing) {
+        char key[16];
+        mux_key_label(m->prefix, key);
+        snprintf(hint_buf, sizeof(hint_buf), "%s /: agents and setup", key);
+        int hint_need = need + (has_hv ? 6 : 0) + mux_text_cols(hint_buf) + 2;
+        if (col + 2 + hint_need + bw + 18 <= col + w) {
+            show_hint = true;
+            if (col + 2 + hint_need > bx) bx = col + 2 + hint_need;
+        }
+    }
     p->box_col = bx;
     p->box_w = give_way ? 0 : bw; /* 0: nothing there to click */
     const struct comp_style *nst = asking    ? &ST_NOTE
@@ -226,8 +233,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
      * short says nothing. */
     int lx = col + 1, lend = give_way ? col + w - 1 : bx - 1;
     p->mark_col = -1;
-    int win = mux_slot_window(mux_base_slot(m, p));
-    if (mux_info_on(m) && lx + 11 < lend && marks_window(m, p) && mux_window_hv_matters(m, win) && !(notice && lx + 6 + need > lend)) {
+    if (has_hv && lx + 11 < lend && !(notice && lx + 6 + need > lend)) {
         p->mark_col = lx + 1;
         lx += mux_put(m, row, lx, lend - lx, m->wide[win] ? " [-] " : " [|] ", &ST_NB_STAT); /* on the line, not boxed as the label is */
         lx++; /* a piece of the line between: the control is not part of the label */
@@ -242,12 +248,19 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         lx += mux_put(m, row, lx, lend - lx, flags[i], &ST_NB_FLAG);
         lx++;
     }
-    if (notice && lx + 4 < lend) { /* a notice or first-start hint: in the name bar's blank space */
-        int room = lend - lx - 2, nw = mux_text_cols(note);
+    if (notice && lx + 4 < lend) { /* a notice: in the name bar's blank space */
+        int room = lend - lx - 2, nw = mux_text_cols(m->notice);
         lx += mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
-        lx += mux_put(m, row, lx, nw > room ? room - 1 : room, note, &ST_NOTE);
+        lx += mux_put(m, row, lx, nw > room ? room - 1 : room, m->notice, &ST_NOTE);
         if (nw > room) lx += mux_put(m, row, lx, 1, "\xe2\x80\xa6", &ST_NOTE); /* cut, and shown to be */
         mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
+    } else if (show_hint && lx + 4 < lend) {
+        int room = lend - lx - 2, nw = mux_text_cols(hint_buf);
+        if (nw <= room) {
+            lx += mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
+            lx += mux_put(m, row, lx, nw, hint_buf, &ST_NOTE);
+            mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
+        }
     }
     p->close_col = -1;
     if (give_way) return;

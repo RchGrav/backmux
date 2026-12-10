@@ -268,6 +268,10 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
         fprintf(stderr, "backmux: error: cannot save settings: %s\n", strerror(errno));
         return 3;
     }
+    if (set && !clearing && user_store && user_store->base[0] &&
+        (!strcmp(s->name, "wizard") || (!strcmp(s->name, "agent-features") && !strcmp(value, "off")))) {
+        backmux_console_tell_setup_done(user_store);
+    }
     if (renamed == 0 && strcmp(was, value) != 0)
         backmux_sig_note(inv, "Renamed your chat name from %s to %s. Messages to %s still arrive until Backmux restarts.\n",
                          was, value, was);

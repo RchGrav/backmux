@@ -188,13 +188,14 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
         0
     };
     for (idx, choice) in choices.iter().enumerate().skip(start).take(max_choices) {
+        let clean = sanitize_agent_text(choice);
         lines.push(if idx == w.selected() {
             Line::from(Span::styled(
-                format!("▸ {choice}"),
+                format!("▸ {clean}"),
                 Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
             ))
         } else {
-            plain(format!("  {choice}"))
+            plain(format!("  {clean}"))
         });
     }
     if let Some(err) = w.error() {
@@ -320,8 +321,28 @@ mod tests {
         }
         let t = text(&wizard_lines(&w).0);
         assert!(t.contains("Set up Backmux · Step 5 of 5"), "{t}");
-        assert!(t.contains("  The interface"), "{t}");
         assert!(t.contains("▸ The shell (panes)"), "{t}");
+        assert!(t.contains("  The interface"), "{t}");
+        assert!(
+            t.find("The shell (panes)").unwrap() < t.find("The interface").unwrap(),
+            "shell must be listed before interface: {t}"
+        );
+    }
+
+    #[test]
+    fn default_agent_sanitizes_control_sequences_in_registry_names() {
+        use crate::ui::wizard::WizardAgent;
+        let mut w = Wizard::new(Vec::new(), "al".into()).with_registry_agents(vec![WizardAgent {
+            id: "evil-acp".into(),
+            name: "\x1b[31mEvil\x1b]0;TITLE\x07Agent".into(),
+            installed: true,
+            needs_adapter: false,
+        }]);
+        w.handle_key(WizardKey::Enter);
+        w.handle_key(WizardKey::Enter);
+        let t = text(&wizard_lines(&w).0);
+        assert!(!t.contains('\x1b') && !t.contains("TITLE"), "{t}");
+        assert!(t.contains("EvilAgent (installed)"), "{t}");
     }
 
     #[test]

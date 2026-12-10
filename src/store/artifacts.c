@@ -52,8 +52,20 @@ int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *by
     return 0;
 }
 
+static void remove_shim_leaf(const char *dir_path) {
+    char child[BACKMUX_PATH_MAX];
+    static const char *const shims[] = {"xdg-open", "open"};
+    for (size_t i = 0; i < sizeof(shims) / sizeof(shims[0]); i++) {
+        if (backmux_checked_snprintf(child, sizeof(child), "%s/%s", dir_path, shims[i]) == 0)
+            (void)unlink(child);
+    }
+    (void)rmdir(dir_path);
+}
+
 /* Remove stale browser-shim directories left behind by crashed sign-in runs
- * (matching <prefix><pid>-<seq> where <pid> is dead and owned by geteuid()). */
+ * (matching <prefix><pid> or <prefix><pid>-<seq> where <pid> is dead and owned
+ * by geteuid()). Never removes the shared auth-wrap parent so concurrent
+ * interfaces cannot race on create(). */
 static void sweep_wrap_dir(const char *parent, const char *prefix) {
     if (!parent || !*parent) return;
     DIR *dir = opendir(parent);
@@ -68,20 +80,29 @@ static void sweep_wrap_dir(const char *parent, const char *prefix) {
         if (*p < '1' || *p > '9') continue;
         char *end = NULL;
         long pid_val = strtol(p, &end, 10);
-        if (!end || *end != '-' || pid_val <= 0 || pid_val > INT_MAX) continue;
+        if (!end || (*end != '\0' && *end != '-') || pid_val <= 0 || pid_val > INT_MAX) continue;
         pid_t pid = (pid_t)pid_val;
         if (kill(pid, 0) == 0 || errno != ESRCH) continue;
         char path[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", parent, name) != 0) continue;
         struct stat st;
         if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != me) continue;
-        char child[BACKMUX_PATH_MAX];
-        static const char *const shims[] = {"xdg-open", "open"};
-        for (size_t i = 0; i < sizeof(shims) / sizeof(shims[0]); i++) {
-            if (backmux_checked_snprintf(child, sizeof(child), "%s/%s", path, shims[i]) == 0)
-                (void)unlink(child);
+        if (*end == '\0') {
+            DIR *sub = opendir(path);
+            if (sub) {
+                struct dirent *se;
+                while ((se = readdir(sub)) != NULL) {
+                    if (!strcmp(se->d_name, ".") || !strcmp(se->d_name, "..")) continue;
+                    char sp[BACKMUX_PATH_MAX];
+                    struct stat sst;
+                    if (backmux_checked_snprintf(sp, sizeof(sp), "%s/%s", path, se->d_name) == 0 &&
+                        lstat(sp, &sst) == 0 && S_ISDIR(sst.st_mode) && sst.st_uid == me)
+                        remove_shim_leaf(sp);
+                }
+                closedir(sub);
+            }
         }
-        (void)rmdir(path);
+        remove_shim_leaf(path);
     }
     closedir(dir);
 }
@@ -89,10 +110,8 @@ static void sweep_wrap_dir(const char *parent, const char *prefix) {
 void backmux_sweep_auth_wraps(const char *store_base) {
     if (store_base && *store_base) {
         char wrap_root[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(wrap_root, sizeof(wrap_root), "%s/auth-wrap", store_base) == 0) {
+        if (backmux_checked_snprintf(wrap_root, sizeof(wrap_root), "%s/auth-wrap", store_base) == 0)
             sweep_wrap_dir(wrap_root, "");
-            (void)rmdir(wrap_root);
-        }
     }
     const char *tmp = getenv("TMPDIR");
     if (tmp && *tmp) sweep_wrap_dir(tmp, "backmux-auth-wrap-");

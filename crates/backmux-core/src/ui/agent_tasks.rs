@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 
-use super::agent_cmd::{handle_default_cmd, plan, resolve_default_start, running_brokers, AgentPlan};
+use super::agent_cmd::{handle_default_cmd, plan, resolve_default_start, AgentPlan};
 use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
 use super::commands::TranscriptEntry;
 use super::config_picker::PolicyChoice;
@@ -235,16 +235,10 @@ pub enum RegistryResolution {
 pub fn resolve_registry_command(
     args: &[String],
     mut loaded: LoadedRegistry,
-    store: Option<&std::path::Path>,
     home: &std::path::Path,
 ) -> RegistryResolution {
     let reg_ids: Vec<String> = loaded.entries.iter().map(|e| e.agent.id.clone()).collect();
-    let running = if args.is_empty() {
-        store.map(running_brokers).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    match plan(args, &running, &reg_ids) {
+    match plan(args, &[], &reg_ids) {
         Err(msg) => RegistryResolution::Entries(vec![TranscriptEntry::Notice(msg)]),
         Ok(AgentPlan::Default { value }) => {
             RegistryResolution::Entries(handle_default_cmd(value.as_deref(), &UiSettings::load(home)))

@@ -11,8 +11,9 @@ and handle control requests.
 
 `backmux shell` is the exception to "one process, plain attach": it opens on
 a cleared screen of its own (the alternate screen, so the lines from before
-come back on leaving), with the bar, the shell's name bar, and chat up with
-the keyboard left on the shell. Reattaching to a shell brings that back.
+come back on leaving), with the bar and the shell's name bar (press
+Ctrl-Space c to open chat, or Ctrl-Space / to open `backmux interface`).
+Reattaching to a shell brings that back.
 Why: the shell is the one launch meant for a person rather than a script,
 and the bar is how the mouse reaches everything the keys do.
 

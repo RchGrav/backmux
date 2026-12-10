@@ -248,14 +248,7 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
                 let rem = deadline.saturating_duration_since(now);
-                // Linux emits no inotify event when listen() completes after a direct bind();
-                // bound only ECONNREFUSED waits while keeping ENOENT waits purely event-driven.
-                let wait_for = if sock.exists() {
-                    rem.min(Duration::from_millis(15))
-                } else {
-                    rem
-                };
-                let rem_ms = wait_for.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+                let rem_ms = rem.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
                 let mut pfds = [
                     libc::pollfd { fd: stop_r, events: libc::POLLIN, revents: 0 },
                     libc::pollfd { fd: inotify_fd, events: libc::POLLIN, revents: 0 },
@@ -282,7 +275,7 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     } > 0
                     {}
                 }
-                if rc == 0 && Instant::now() >= deadline {
+                if rc == 0 {
                     break connect_unix_socket(sock)
                         .map_err(|err| format!("cannot connect to {}: {err}", sock.display()));
                 }
@@ -365,15 +358,9 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
                 let rem = deadline.saturating_duration_since(now);
-                // macOS emits no EVFILT_VNODE event when listen() completes after a direct bind().
-                let wait_for = if sock.exists() {
-                    rem.min(Duration::from_millis(15))
-                } else {
-                    rem
-                };
                 let ts = libc::timespec {
-                    tv_sec: wait_for.as_secs() as libc::time_t,
-                    tv_nsec: wait_for.subsec_nanos() as libc::c_long,
+                    tv_sec: rem.as_secs() as libc::time_t,
+                    tv_nsec: rem.subsec_nanos() as libc::c_long,
                 };
                 let mut out: libc::kevent = unsafe { std::mem::zeroed() };
                 let rc = unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut out, 1, &ts) };
@@ -384,11 +371,8 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
                 if rc == 0 {
-                    if Instant::now() >= deadline {
-                        break connect_unix_socket(sock)
-                            .map_err(|err| format!("cannot connect to {}: {err}", sock.display()));
-                    }
-                    continue;
+                    break connect_unix_socket(sock)
+                        .map_err(|err| format!("cannot connect to {}: {err}", sock.display()));
                 }
                 if out.filter == libc::EVFILT_READ && out.ident == stop_r as usize {
                     break Err("connection cancelled".to_string());

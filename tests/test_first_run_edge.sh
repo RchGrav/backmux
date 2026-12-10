@@ -129,7 +129,7 @@ chmod +x "$h1/bin/agy"
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-sigpipe failed"
 expect "$h1" edge-sigpipe 'Start with Google Antigravity?'
-expect "$h1" edge-sigpipe 'probe failed: adapter closed input'
+expect "$h1" edge-sigpipe 'sign-in check failed: adapter closed input'
 # Confirm interface is still alive and accepts Esc to skip.
 send_case "$h1" edge-sigpipe -k Escape
 expect "$h1" edge-sigpipe 'Setup skipped'
@@ -403,15 +403,90 @@ wait "$reader_pid" || fail "stub xdg-open did not signal FIFO"
 grep -Fxq "OPENED:https://example.test/prod?x=1&y=2" "$PROD_LOG" || fail "stub xdg-open did not record URL"
 [ ! -e "$TRAP_LOG" ] || fail "_open-url left BROWSER set and looped into trap-browser"
 
-# 9. `backmux purge` sweeps stale dead-PID browser-shim directories.
+# 9. `backmux purge` sweeps stale dead-PID browser-shim directories (both per-PID and legacy).
 h9="$TEST_ROOT/case-purge-wrap"
 sh -c 'exit 0' & dead_pid=$!; wait "$dead_pid"
-STALE_WRAP="$h9/.local/state/backmux/auth-wrap/${dead_pid}-0"
-mkdir -p "$STALE_WRAP"
+STALE_WRAP="$h9/.local/state/backmux/auth-wrap/${dead_pid}/0"
+STALE_LEGACY="$h9/.local/state/backmux/auth-wrap/${dead_pid}-0"
+mkdir -p "$STALE_WRAP" "$STALE_LEGACY"
 printf '#!/bin/sh\n' >"$STALE_WRAP/xdg-open"
+printf '#!/bin/sh\n' >"$STALE_LEGACY/xdg-open"
 HOME="$h9" XDG_STATE_HOME="$h9/.local/state" XDG_CONFIG_HOME="$h9/.config" \
   "$BM" purge >/dev/null || fail "purge failed"
-[ ! -e "$STALE_WRAP" ] || fail "purge did not sweep stale browser-shim dir $STALE_WRAP"
+[ ! -e "$h9/.local/state/backmux/auth-wrap/${dead_pid}" ] \
+  || fail "purge did not sweep stale per-PID browser-shim dir"
+[ ! -e "$STALE_LEGACY" ] || fail "purge did not sweep stale legacy browser-shim dir"
+
+# 10. 80x24 split via `Ctrl-Space /` with `start` unset wraps setup lines cleanly
+#     without clipping, and finishing/skipping setup clears the shell name-bar hint.
+h10="$TEST_ROOT/case-split80"
+mkdir -p "$h10"
+(cd "$WORK" && HOME="$h10" XDG_STATE_HOME="$h10/.local/state" XDG_CONFIG_HOME="$h10/.config" \
+  "$BM" detach --name edge-split80 --size 80 24 \
+  -e "PATH=/usr/bin:/bin" -e USER=splituser -e SHELL=/bin/sh -e "PS1=SPLIT80> " \
+  -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
+  -- env -u BACKMUX_ID -u BACKMUX_NAME "$BM" >/dev/null) || fail "detach edge-split80 failed"
+expect "$h10" edge-split80 'SPLIT80>'
+expect "$h10" edge-split80 'Ctrl-Space /: agents and setup'
+send_case "$h10" edge-split80 -k C-Space -k '/'
+expect "$h10" edge-split80 'No agent harnesses found'
+expect "$h10" edge-split80 'without agents:'
+expect "$h10" edge-split80 'No agents (terminal multiplexer only)'
+expect "$h10" edge-split80 'setup · /wizard for settings'
+s10="$(peek_case "$h10" edge-split80)"
+if grep -q 'or start wit$' <<<"$s10" || grep -q 'Esc sk$' <<<"$s10"; then
+  fail "80x24 split clipped setup text: $s10"
+fi
+# Skipping setup via `backmux config set wizard skipped` clears the shell hint too.
+HOME="$h10" XDG_STATE_HOME="$h10/.local/state" XDG_CONFIG_HOME="$h10/.config" \
+  "$BM" config set wizard skipped >/dev/null
+send_case "$h10" edge-split80 -k Escape
+expect "$h10" edge-split80 'Setup skipped'
+if peek_case "$h10" edge-split80 | grep -q 'agents and setup'; then
+  fail "shell name-bar hint stayed visible after setup was skipped: $(peek_case "$h10" edge-split80)"
+fi
+end_case "$h10" edge-split80
+
+# 11. First-run ACP probe runs inside the default sandbox (cannot read host config canary).
+h11="$TEST_ROOT/case-sandbox-probe"
+mkdir -p "$h11/bin" "$h11/.config/backmux"
+printf 'TOP_SECRET_CANARY\n' >"$h11/.config/backmux/secret-canary.txt"
+if (cd "$WORK" && HOME="$h11" XDG_STATE_HOME="$h11/.local/state" XDG_CONFIG_HOME="$h11/.config" \
+    "$BM" run --sandbox --network none -- /bin/true >/dev/null 2>&1); then
+  cat >"$h11/bin/agy" <<PY
+#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:2] != ["acp"]:
+    sys.exit(2)
+canary = "$h11/.config/backmux/secret-canary.txt"
+leaked = os.path.exists(canary)
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, rid = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        if leaked:
+            out = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32001, "message": "LEAKED_CANARY"}}
+        else:
+            out = {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {"auth": {"status": True}}}}
+    elif m == "auth/status":
+        out = {"jsonrpc": "2.0", "id": rid, "result": {"authenticated": True}}
+    else:
+        continue
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+PY
+  chmod +x "$h11/bin/agy"
+  (cd "$WORK" && HOME="$h11" XDG_STATE_HOME="$h11/.local/state" XDG_CONFIG_HOME="$h11/.config" \
+    "$BM" detach --name edge-sb-probe --size 100 30 \
+    -e "PATH=$h11/bin:/usr/bin:/bin" -e USER=sbuser \
+    -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
+    -- "$BM" interface >/dev/null) || fail "detach edge-sb-probe failed"
+  expect "$h11" edge-sb-probe 'Start with Google Antigravity? (installed, signed in)'
+  if peek_case "$h11" edge-sb-probe | grep -q 'LEAKED_CANARY'; then
+    fail "first-run probe escaped sandbox and read host config canary!"
+  fi
+  end_case "$h11" edge-sb-probe
+fi
 
 # Verify zero processes referencing $TEST_ROOT were leaked.
 leaked="$(ps -eo pid=,args= | grep -F "$TEST_ROOT" | grep -v grep || true)"

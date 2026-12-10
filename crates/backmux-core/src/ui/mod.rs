@@ -45,6 +45,7 @@ pub mod session_stream;
 #[cfg(test)]
 mod session_tests;
 pub mod setup;
+mod setup_save;
 pub mod status;
 pub mod tool_render;
 pub mod tool_view;
@@ -90,9 +91,10 @@ use self::viewport::InlineTerminal;
 use self::wakeup::Wakeup;
 use self::wizard_flow::SetupState;
 use crate::acp::registry::resolve_home_dir;
+use crate::acp::server_sandbox::SandboxSpawnFn;
 
 /// Configuration passed from the CLI to `run`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct InterfaceConfig {
     pub version: String,
     pub cwd: String,
@@ -100,6 +102,23 @@ pub struct InterfaceConfig {
     pub store_dir: Option<PathBuf>,
     /// True when started with `--dangerously-skip-permissions`.
     pub skip_permissions: bool,
+    /// Configured pane prefix key label (e.g. `"Ctrl-Space"`).
+    pub prefix_label: String,
+    /// Optional C sandbox launcher callback used by first-run ACP probes.
+    pub sandbox_spawn: Option<SandboxSpawnFn>,
+}
+
+impl fmt::Debug for InterfaceConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InterfaceConfig")
+            .field("version", &self.version)
+            .field("cwd", &self.cwd)
+            .field("store_dir", &self.store_dir)
+            .field("skip_permissions", &self.skip_permissions)
+            .field("prefix_label", &self.prefix_label)
+            .field("sandbox_spawn", &self.sandbox_spawn.is_some())
+            .finish()
+    }
 }
 
 /// Errors returned by the interface runner.
@@ -219,6 +238,8 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         &settings,
         &cwd_path,
         cfg.store_dir.as_deref(),
+        cfg.prefix_label,
+        cfg.sandbox_spawn,
         Some(wakeup.sender()),
     );
     status.agents_off = settings.agents_off;
@@ -266,6 +287,22 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             if let Some((ready, prev)) = setup.take_ready_harness() {
                 setup.ask_start_with_previous(ready, prev);
             }
+            let mut ctx = ui_ctx!(
+                cwd_path,
+                cfg.store_dir.as_deref(),
+                input,
+                status,
+                menu,
+                complete,
+                setup,
+                agent,
+                diff,
+                history,
+                last_was_sep,
+                last_w,
+                last_h
+            );
+            setup_save::apply_completed_save(&mut ctx, &mut terminal)?;
             dirty = true;
         }
         agent.set_width(last_w);

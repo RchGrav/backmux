@@ -16,7 +16,7 @@ backmux shell --name work zsh -l    # Backmux options precede the shell name
 `backmux` alone, typed on a terminal, shows panes there. By default (when
 `start` is unset or `shell`), it opens your shell prompt with no chat panel
 covering it; on first start (while `wizard` is unset and `agent-features` is
-not `off`), the active pane's name bar shows `Ctrl-Space / : agents and setup`.
+not `off`), the active pane's name bar shows `Ctrl-Space /: agents and setup` (using the configured prefix key).
 Pressing `Ctrl-Space /` opens `backmux interface`, where first-run setup
 chooses the default agent and asks whether bare `backmux` should open the
 interface (`start interface`) or keep opening the shell (`start shell`).

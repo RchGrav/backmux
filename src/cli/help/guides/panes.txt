@@ -7,10 +7,10 @@ backmux help panes - panes, windows, zones, views and layouts
 
 A pane shows one attached terminal process; the process runs on whether
 or not a pane shows it. backmux shell starts with panes: a cleared screen,
-your shell in it, chat open, the bar along the bottom. From any attach,
-Ctrl-Space Enter adds a new shell pane, Ctrl-Space / adds a Backmux
-interface pane, and the Record Manager (Ctrl-Space r) attaches another
-process. Every key is in backmux help keys.
+your shell in it, and the bar along the bottom. From any attach, Ctrl-Space
+Enter adds a new shell pane, Ctrl-Space / adds a Backmux interface pane,
+and the Record Manager (Ctrl-Space r) attaches another process. Every key
+is in backmux help keys.
 
 THE MAP: ZONES, WINDOWS AND QUADS
 Panes live on one map of nine zones. A zone has nine windows, numbered 1-9

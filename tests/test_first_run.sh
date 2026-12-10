@@ -376,7 +376,7 @@ EOF
   expect "$h5" "fr5-$tag" 'Step 6 of 6'
   peek_case "$h5" "fr5-$tag" | grep -q '▸ The shell (panes)' \
     || fail "fr5-$tag step 6 did not default to The shell (panes): $(peek_case "$h5" "fr5-$tag")"
-  send_case "$h5" "fr5-$tag" -k Up -k Enter
+  send_case "$h5" "fr5-$tag" -k Down -k Enter
   expect "$h5" "fr5-$tag" 'Summary'
   send_case "$h5" "fr5-$tag" -k Enter
   expect "$h5" "fr5-$tag" 'Setup saved: agent features on, default agent claude-acp'
@@ -438,7 +438,7 @@ chmod +x "$hb/bin/agy"
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_BIG" \
   -- env -u BACKMUX_ID -u BACKMUX_NAME "$BM" >/dev/null) || fail "detach fr-bare failed"
 expect "$hb" fr-bare 'FIRST_SH>'
-expect "$hb" fr-bare 'Ctrl-Space / : agents and setup'
+expect "$hb" fr-bare 'Ctrl-Space /: agents and setup'
 if peek_case "$hb" fr-bare | grep -q 'chat ->'; then
   fail "bare backmux opened floating chat over the shell: $(peek_case "$hb" fr-bare)"
 fi

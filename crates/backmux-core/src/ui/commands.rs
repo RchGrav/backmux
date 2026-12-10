@@ -183,7 +183,7 @@ pub enum CommandAction {
         cmd: String,
         args: Vec<String>,
     },
-    /// Opens the first-run wizard; holds the submitted line to echo.
+    /// Opens `/wizard` (first-run setup questions); holds the submitted line to echo.
     Wizard(String),
     /// `/agent ARGS`: start or attach an agent; `input` is echoed first.
     Agent { input: String, args: Vec<String> },

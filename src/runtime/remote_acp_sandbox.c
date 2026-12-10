@@ -20,6 +20,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 static void set_err(char *err, size_t cap, const char *msg) {
     if (!err || cap == 0) return;
@@ -290,6 +293,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         return -1;
     }
 
+    pid_t parent_pid = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         int saved = errno;
@@ -305,6 +309,12 @@ int remote_acp_sandbox_spawn(void *vctx,
     }
 
     if (pid == 0) {
+#ifdef __linux__
+        (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent_pid) _exit(1);
+#else
+        (void)parent_pid;
+#endif
         close(in_p[1]);
         close(out_p[0]);
         close(err_p[0]);
@@ -365,6 +375,22 @@ int remote_acp_sandbox_spawn(void *vctx,
     out->life_fd = sb->life_fd;
     free(sb);
     return 0;
+}
+
+int backmux_acp_sandbox_spawn(void *vctx,
+                              const char *id,
+                              const char *cwd,
+                              const char *policy_name,
+                              const char *mcp_bridge_dir,
+                              const char *const *argv,
+                              size_t argc,
+                              const char *const *env_pairs,
+                              size_t env_count,
+                              bm_acp_sandbox_child_t *out,
+                              char *err,
+                              size_t err_cap) {
+    return remote_acp_sandbox_spawn(vctx, id, cwd, policy_name, mcp_bridge_dir,
+                                    argv, argc, env_pairs, env_count, out, err, err_cap);
 }
 
 /* Remove the store-backed MCP bridge directory `<store>/console/<id>.mcp`

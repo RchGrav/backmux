@@ -69,6 +69,38 @@ static bool last_is_linked(const struct mux *m) {
     return false;
 }
 
+static bool should_show_first_run_hint(const char *home, time_t *mtime_out) {
+    if (mtime_out) *mtime_out = 0;
+    if (!home || !*home) return true;
+    char cfg_path[BACKMUX_PATH_MAX];
+    struct stat st;
+    if (backmux_checked_snprintf(cfg_path, sizeof(cfg_path), "%s/.config/backmux/config", home) == 0 &&
+        stat(cfg_path, &st) == 0 && mtime_out) {
+        *mtime_out = st.st_mtime;
+    }
+    char val[32] = "";
+    bool wizard_unset = backmux_settings_get(home, "wizard", val, sizeof(val)) == 1;
+    bool agents_off = backmux_settings_get(home, "agent-features", val, sizeof(val)) == 0 && !strcmp(val, "off");
+    return wizard_unset && !agents_off;
+}
+
+static void refresh_first_run_hint(struct mux *m) {
+    if (!m->first_run_hint) return;
+    const char *home = backmux_console_home();
+    if (!home || !*home) return;
+    char cfg_path[BACKMUX_PATH_MAX];
+    struct stat st;
+    if (backmux_checked_snprintf(cfg_path, sizeof(cfg_path), "%s/.config/backmux/config", home) != 0 ||
+        stat(cfg_path, &st) != 0)
+        return;
+    if (st.st_mtime == m->config_mtime) return;
+    m->config_mtime = st.st_mtime;
+    if (!should_show_first_run_hint(home, &m->config_mtime)) {
+        m->first_run_hint = false;
+        m->dirty = true;
+    }
+}
+
 int backmux_mux_run(const struct backmux_store *store, const char *chat_name, const char *first_sock,
                  unsigned char cmd, const unsigned char *rest, size_t rest_len, char *handback, size_t hn,
                  bool *handed_back) {
@@ -181,12 +213,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     /* First start (wizard unset and agent-features not off): show a single
      * hint in the active pane's name bar without covering the shell. */
     if (m->resident) {
-        const char *home = backmux_console_home();
-        char val[32] = "";
-        bool wizard_unset = !home || !*home || backmux_settings_get(home, "wizard", val, sizeof(val)) == 1;
-        bool agents_off = home && *home && backmux_settings_get(home, "agent-features", val, sizeof(val)) == 0 &&
-                          !strcmp(val, "off");
-        if (wizard_unset && !agents_off) m->first_run_hint = true;
+        m->first_run_hint = should_show_first_run_hint(backmux_console_home(), &m->config_mtime);
     }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) goto detach;
 
@@ -241,6 +268,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_serve_requests(m); /* backmux swap and backmux layout, from anywhere */
         mux_chat_look(m);
         mux_links_follow(m);
+        refresh_first_run_hint(m);
         if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
         int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
         mux_share_sync(m);

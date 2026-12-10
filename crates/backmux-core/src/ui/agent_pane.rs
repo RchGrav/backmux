@@ -7,6 +7,8 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 
 use ratatui::text::Line;
 
@@ -53,6 +55,7 @@ pub struct AgentPane {
     pub(crate) deferred_prompts: VecDeque<String>,
     pub(crate) restored_input: Option<String>,
     pub(crate) pending_first_run_save: Option<PendingFirstRunSave>,
+    pub(crate) pending_save_rx: Option<Receiver<TranscriptEntry>>,
     pub(crate) transcript_view: TranscriptView,
     pub(crate) wake: Option<WakeSender>,
 }
@@ -71,6 +74,7 @@ impl AgentPane {
             deferred_prompts: VecDeque::new(),
             restored_input: None,
             pending_first_run_save: None,
+            pending_save_rx: None,
             transcript_view: TranscriptView::default(),
             wake: None,
         }
@@ -176,6 +180,15 @@ impl AgentPane {
 
     /// Handles pending background tasks and what arrived on the connection.
     pub fn pump(&mut self) -> Option<Vec<TranscriptEntry>> {
+        if let Some(rx) = self.pending_save_rx.take() {
+            match rx.try_recv() {
+                Ok(entry) => {
+                    return Some(vec![entry, TranscriptEntry::Plain(String::new())]);
+                }
+                Err(TryRecvError::Empty) => self.pending_save_rx = Some(rx),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
         if let Some(task) = self.pending.take() {
             match task.poll() {
                 TaskFinished::Pending(t) => self.pending = Some(t),
@@ -189,7 +202,7 @@ impl AgentPane {
                     }
                     return Some(out);
                 }
-                TaskFinished::Start(Ok((target, started, registry_changed))) => {
+                TaskFinished::Start(Ok((target, _started, registry_changed))) => {
                     let mut entries = Vec::new();
                     if registry_changed {
                         entries.push(TranscriptEntry::Notice(
@@ -197,7 +210,7 @@ impl AgentPane {
                         ));
                     }
                     if let Some(store) = self.store.clone() {
-                        entries.extend(self.connect_target(&store, target, started));
+                        entries.extend(self.connect_target(&store, target));
                     }
                     return Some(entries);
                 }
@@ -286,8 +299,16 @@ impl AgentPane {
         let mut extra_notices = Vec::new();
         if !ended && session.is_joined() {
             if let Some(save) = self.pending_first_run_save.take() {
-                extra_notices.push(save.commit());
-                extra_notices.push(TranscriptEntry::Plain(String::new()));
+                let (tx, rx) = mpsc::channel();
+                let wake = self.wake.clone();
+                thread::spawn(move || {
+                    let entry = save.commit();
+                    let _ = tx.send(entry);
+                    if let Some(w) = wake {
+                        w.wake();
+                    }
+                });
+                self.pending_save_rx = Some(rx);
             }
         }
         if !ended && session.is_joined() && !self.deferred_prompts.is_empty() {

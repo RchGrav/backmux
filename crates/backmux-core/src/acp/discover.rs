@@ -9,8 +9,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::acp::harnesses::{all_harnesses, same_harness_or_id};
-use crate::acp::probe::{probe_acp_command, probe_timeout, CancelPipe, SignInState};
+use crate::acp::harnesses::{all_harnesses, find_harness, same_harness_or_id};
+use crate::acp::probe::{
+    probe_acp_command_with_sandbox, probe_timeout, CancelPipe, ProbeSandbox, SignInState,
+};
 use crate::acp::registry::{
     agents_cache_root, detect_registry_agents, find_harness_cli, find_on_path, is_executable,
     load_registry_cached_only, load_registry_cached_only_with, AgentAvailability, AgentEntry,
@@ -28,6 +30,7 @@ pub struct DiscoveredHarness {
     pub adapter_argv: Option<Vec<String>>,
     pub probe_env: Vec<(String, String)>,
     pub sign_in: SignInState,
+    pub login_label: Option<String>,
     pub adapter_install: Option<(RegistryAgent, InstallMethod)>,
     pub allow_local_archive: bool,
 }
@@ -47,6 +50,7 @@ impl fmt::Debug for DiscoveredHarness {
             .field("adapter_argv", &self.adapter_argv)
             .field("probe_env", &masked_env)
             .field("sign_in", &self.sign_in)
+            .field("login_label", &self.login_label)
             .field("adapter_install", &self.adapter_install)
             .field("allow_local_archive", &self.allow_local_archive)
             .finish()
@@ -95,7 +99,20 @@ pub fn discover_and_probe(
     cancel: &Arc<CancelPipe>,
 ) -> DiscoveryReport {
     let reg = load_registry_cached_only(home);
-    discover_and_probe_in(reg, home, path_var, cwd, store_dir, cancel)
+    discover_and_probe_in(reg, home, path_var, cwd, store_dir, None, cancel)
+}
+
+/// Discovery and probing with the default broker's sandbox configuration.
+pub fn discover_and_probe_sandboxed(
+    home: &Path,
+    path_var: &str,
+    cwd: &Path,
+    store_dir: Option<&Path>,
+    sandbox: Option<ProbeSandbox>,
+    cancel: &Arc<CancelPipe>,
+) -> DiscoveryReport {
+    let reg = load_registry_cached_only(home);
+    discover_and_probe_in(reg, home, path_var, cwd, store_dir, sandbox, cancel)
 }
 
 /// Offline discovery entry point accepting an explicit registry file path so
@@ -109,7 +126,49 @@ pub fn discover_and_probe_with(
     cancel: &Arc<CancelPipe>,
 ) -> DiscoveryReport {
     let reg = load_registry_cached_only_with(home, registry_file);
-    discover_and_probe_in(reg, home, path_var, cwd, store_dir, cancel)
+    discover_and_probe_in(reg, home, path_var, cwd, store_dir, None, cancel)
+}
+
+fn compute_login_label(
+    harness_name: &str,
+    cli_path: Option<&Path>,
+    adapter_argv: Option<&[String]>,
+    sign_in: &SignInState,
+    path_var: &str,
+) -> Option<String> {
+    if let SignInState::SignedOut { auth_methods } = sign_in {
+        for m in auth_methods {
+            if m.kind == "terminal" {
+                let env_map: std::collections::BTreeMap<String, String> =
+                    m.env.iter().cloned().collect();
+                if crate::acp::registry::validate_registry_env(&env_map).is_ok() {
+                    if let Some(argv) = adapter_argv.filter(|a| !a.is_empty()) {
+                        let prog = Path::new(&argv[0]);
+                        let bin = prog
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&argv[0]);
+                        let mut parts = vec![bin.to_string()];
+                        if bin == "npx" || bin == "uvx" {
+                            parts.extend(argv[1..].iter().cloned());
+                        }
+                        parts.extend(m.args.iter().cloned());
+                        return Some(parts.join(" "));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(spec) = find_harness(harness_name) {
+        if cli_path.is_some() || find_on_path(path_var, spec.name).is_some() {
+            return if spec.login_args.is_empty() {
+                Some(spec.name.to_string())
+            } else {
+                Some(format!("{} {}", spec.name, spec.login_args.join(" ")))
+            };
+        }
+    }
+    None
 }
 
 fn discover_and_probe_in(
@@ -118,6 +177,7 @@ fn discover_and_probe_in(
     path_var: &str,
     cwd: &Path,
     store_dir: Option<&Path>,
+    sandbox: Option<ProbeSandbox>,
     cancel: &Arc<CancelPipe>,
 ) -> DiscoveryReport {
     let allow_local = reg.source_is_local_file;
@@ -165,6 +225,7 @@ fn discover_and_probe_in(
                             } else {
                                 SignInState::Unknown(String::new())
                             },
+                            login_label: None,
                             adapter_install: None,
                             allow_local_archive: allow_local,
                         },
@@ -183,6 +244,7 @@ fn discover_and_probe_in(
                             adapter_argv: None,
                             probe_env: spec_env,
                             sign_in: SignInState::NeedsAdapter,
+                            login_label: None,
                             adapter_install: Some((e.agent.clone(), method.clone())),
                             allow_local_archive: allow_local,
                         },
@@ -201,6 +263,7 @@ fn discover_and_probe_in(
                             adapter_argv: None,
                             probe_env: spec_env,
                             sign_in: SignInState::NeedsAdapter,
+                            login_label: None,
                             adapter_install: None,
                             allow_local_archive: allow_local,
                         },
@@ -239,6 +302,7 @@ fn discover_and_probe_in(
                     adapter_argv: Some(argv.clone()),
                     probe_env: spec_env.clone(),
                     sign_in: SignInState::Unknown(String::new()),
+                    login_label: None,
                     adapter_install: None,
                     allow_local_archive: allow_local,
                 },
@@ -256,6 +320,7 @@ fn discover_and_probe_in(
                     adapter_argv: None,
                     probe_env: spec_env,
                     sign_in: SignInState::NeedsAdapter,
+                    login_label: None,
                     adapter_install: None,
                     allow_local_archive: allow_local,
                 },
@@ -286,6 +351,7 @@ fn discover_and_probe_in(
                     } else {
                         SignInState::Unknown(String::new())
                     },
+                    login_label: None,
                     adapter_install: None,
                     allow_local_archive: allow_local,
                 },
@@ -295,6 +361,7 @@ fn discover_and_probe_in(
     }
 
     let timeout = probe_timeout();
+    let sandbox_ref = sandbox.as_ref();
     let results: Vec<(usize, DiscoveredHarness)> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates
             .into_iter()
@@ -302,9 +369,22 @@ fn discover_and_probe_in(
                 let cancel_ref = Arc::clone(cancel);
                 scope.spawn(move || {
                     if let Some((argv, env)) = cand.probe {
-                        cand.harness.sign_in =
-                            probe_acp_command(&argv, &env, cwd, timeout, &cancel_ref);
+                        cand.harness.sign_in = probe_acp_command_with_sandbox(
+                            &argv,
+                            &env,
+                            cwd,
+                            timeout,
+                            &cancel_ref,
+                            sandbox_ref,
+                        );
                     }
+                    cand.harness.login_label = compute_login_label(
+                        &cand.harness.harness_name,
+                        cand.harness.cli_path.as_deref(),
+                        cand.harness.adapter_argv.as_deref(),
+                        &cand.harness.sign_in,
+                        path_var,
+                    );
                     (cand.order, cand.harness)
                 })
             })
