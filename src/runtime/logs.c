@@ -55,6 +55,8 @@ static int is_done(void *data, int *deadline_ms) {
     int until_ms = -1;
     if (log->reader.until != UINT64_MAX) {
         uint64_t rem = (log->reader.until - wall_now) / 1000000u + 1u;
+        /* --until is wall-clock time and the wait runs on the monotonic
+         * clock: wake at least once a minute to recheck the wall clock. */
         until_ms = rem > 60000u ? 60000 : (int)rem;
     }
     if (backmux_eval_state(log->record, log->boot) == STATE_RUNNING) {

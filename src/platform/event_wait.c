@@ -217,7 +217,7 @@ unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms)
             errno = EINVAL;
             return BACKMUX_EVENT_ERROR;
         }
-        if (timeout_ms > 0) {
+        if (timeout_ms > 0) { /* nothing to watch: callers reach this only through their documented fallbacks */
             struct timespec sl = {.tv_sec = timeout_ms / 1000, .tv_nsec = (long)(timeout_ms % 1000) * 1000000L};
             if (nanosleep(&sl, NULL) != 0 && errno == EINTR) return BACKMUX_EVENT_SIGNAL;
         }

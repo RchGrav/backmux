@@ -4,9 +4,9 @@ Run a managed host program
 
 Start the program and pass it every argument after the program operand.
 A foreground run prints the program's output and returns its exit status
-as soon as the main command exits, without waiting for background children
-left in its process group. A detached run prints the full Backmux ID and
-retains the program's exit status.
+as soon as the program exits. It does not wait for background processes
+that the program started and left running. A detached run prints the full
+Backmux ID and retains the program's exit status.
 
   -d, --detach       Start in the background.
   -i, --interactive  Keep standard input open.
