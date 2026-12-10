@@ -276,6 +276,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_isolation.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_proxy.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_root.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_harnesses.sh
