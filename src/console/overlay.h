@@ -59,6 +59,7 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
  * character cut in half by what is drawn over it becomes a blank. */
 void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct comp_style *st);
 void comp_fill(struct compositor *c, int row, int col, int n, const struct comp_style *st);
+void comp_mark_blank(struct compositor *c, int row, int col, uint32_t cp, uint8_t attrs);
 /* UTF-8 text clipped to max_cols; returns the columns it took. */
 int comp_text(struct compositor *c, int row, int col, int max_cols, const char *text, size_t len,
               const struct comp_style *st);

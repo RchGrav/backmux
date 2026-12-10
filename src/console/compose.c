@@ -227,6 +227,17 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
     }
 }
 
+/* Put cp on a blank cell in the cell's own colors, adding attrs; a cell
+ * with a character keeps it. Marks a place without hiding text or
+ * changing the colors under it. */
+void comp_mark_blank(struct compositor *c, int row, int col, uint32_t cp, uint8_t attrs) {
+    if (!c->frame || row < 0 || row >= c->rows || col < 0 || col >= c->cols) return;
+    struct backmux_cell *cell = c->frame + (size_t)row * c->cols + col;
+    if (cell->width != 1 || (cell->ch != ' ' && cell->ch != 0)) return;
+    cell->ch = cp;
+    cell->attrs |= attrs;
+}
+
 void comp_fill(struct compositor *c, int row, int col, int n, const struct comp_style *st) {
     for (int i = 0; i < n; i++) comp_put(c, row, col + i, ' ', st);
 }
