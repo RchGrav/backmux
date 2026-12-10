@@ -481,4 +481,4 @@ case "$replay_logs" in
   *"$TOK"*) fail "replay-held compressed .log leaked plain secret!" ;;
 esac
 
-echo "test_secret_mask_write: PASS (all 17 write-time masking, K/L/M/N/J/O/P tests)"
+echo "test_secret_mask_write: PASS (all 18 write-time masking tests)"
