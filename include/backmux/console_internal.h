@@ -107,6 +107,16 @@ static inline void console_store_be16(unsigned char *p, uint16_t v) {
 /* socket.c: the with_console_dir seam (bind/connect via a short relative
  * sun_path from inside the console directory) and peer-uid authn. */
 int backmux_make_console_listener(const char *sock_path, int *fifo_writer);
+/* A broker, before it makes its endpoint: wait until no earlier broker of the
+ * process serves sock_path (a restart reuses the path). */
+void backmux_wait_console_released(const char *sock_path);
+#ifdef BACKMUX_TESTING
+/* Test builds: BACKMUX_TEST_CONSOLE_CLOSE_DELAY_MS holds a broker closing its
+ * console just before and just after it removes its endpoint. */
+void backmux_test_console_close_delay(void);
+#else
+static inline void backmux_test_console_close_delay(void) {}
+#endif
 /* fifo.c: the console over FIFOs where Unix sockets are denied. A channel
  * is a read fd (returned) and a write fd (*output; the same fd for a socket). */
 int backmux_make_fifo_listener(const char *path, int *writer);

@@ -1361,12 +1361,19 @@ static void write_final_screen(struct broker *b) {
 
 /* ---- the one serve loop ------------------------------------------------- */
 
-/* A client that reaches a closed console reads the process's state from its record. */
+/* A client that reaches a closed console reads the process's state from its record. Everything
+ * named after the endpoint is removed here, once: a restart's broker reuses the path (socket.c). */
 static void close_console(struct broker *b) {
-    if (b->sock_path && *b->sock_path) unlink(b->sock_path);
+    backmux_test_console_close_delay();
+    if (b->sock_path && *b->sock_path) {
+        backmux_remove_fifo_exchanges(b->sock_path); /* clients that died mid-handshake */
+        unlink(b->sock_path);
+    }
+    b->sock_path = NULL;
     if (b->listener >= 0) close(b->listener);
     if (b->fifo_writer >= 0) close(b->fifo_writer);
     b->listener = b->fifo_writer = -1;
+    backmux_test_console_close_delay();
 }
 
 static void reap_target(struct broker *b, bool block) {
@@ -1822,6 +1829,7 @@ void backmux_run_console_broker(int parent_pipe,
         backmux_screen_feed(b.screen, at, (size_t)n);
         backmux_screen_discard_output(b.screen);
     }
+    backmux_wait_console_released(sock_path);
     b.listener = backmux_make_console_listener(sock_path, &b.fifo_writer);
     if (b.listener < 0) {
         broker_fail_errno(&b, errno);

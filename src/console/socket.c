@@ -136,6 +136,63 @@ bool backmux_console_fallback_selected(void) {
     return denied;
 }
 
+/* Whether a broker still serves the endpoint at sock_path: a socket that
+ * takes a connection, or a FIFO with a reader. A broker keeps its listener
+ * open until it removes the path; a file left by a broker that was killed has
+ * no listener. */
+static bool console_endpoint_served(const char *sock_path) {
+    struct stat st;
+    if (lstat(sock_path, &st) != 0) return false;
+    int fd = -1;
+    if (S_ISFIFO(st.st_mode)) fd = open(sock_path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    else if (S_ISSOCK(st.st_mode)) fd = console_socket_in_dir(sock_path, false);
+    if (fd < 0) return false;
+    close(fd);
+    return true;
+}
+
+#define CONSOLE_RELEASE_WAIT_MS 5000
+
+/* A restart reuses the process's console path. The previous run's broker
+ * removes that path last, after it records the exit (broker.c), and a restart
+ * can begin as soon as the program has ended. An endpoint made before that
+ * removal is removed with it, and the new run has no console. So the broker
+ * waits, on a watch of the console folder, until no earlier broker serves the
+ * path. The limit bounds a broker that never finishes; its endpoint is then
+ * replaced, as before. */
+void backmux_wait_console_released(const char *sock_path) {
+    struct stat st;
+    if (lstat(sock_path, &st) != 0) return; /* nothing there: no earlier broker to wait for */
+    char dir[BACKMUX_PATH_MAX];
+    const char *slash = strrchr(sock_path, '/');
+    size_t dlen = slash ? (size_t)(slash - sock_path) : 0;
+    if (dlen == 0 || dlen >= sizeof(dir)) return;
+    memcpy(dir, sock_path, dlen);
+    dir[dlen] = '\0';
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
+    (void)backmux_event_watch_add_dir(&w, dir); /* before the check: a removal in between stays queued */
+    int64_t until = backmux_monotonic_ms() + CONSOLE_RELEASE_WAIT_MS;
+    while (console_endpoint_served(sock_path)) {
+        int64_t left = until - backmux_monotonic_ms();
+        if (left <= 0) break;
+        /* A folder the system cannot watch (no inotify or kqueue for it): look again every 100 ms. */
+        int ms = w.watching_path ? (int)left : left < 100 ? (int)left : 100;
+        (void)backmux_event_watch_wait(&w, ms);
+    }
+    backmux_event_watch_close(&w);
+}
+
+#ifdef BACKMUX_TESTING
+void backmux_test_console_close_delay(void) {
+    const char *v = getenv("BACKMUX_TEST_CONSOLE_CLOSE_DELAY_MS");
+    long ms = v ? strtol(v, NULL, 10) : 0;
+    if (ms <= 0 || ms > 10000) return;
+    struct timespec t = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000L};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) continue;
+}
+#endif
+
 /* The broker's endpoint: a Unix socket, or — where sockets are denied, or
  * BACKMUX_CONSOLE_TRANSPORT=fifo asks for it — a FIFO at the same path (see
  * fifo.c). *fifo_writer is -1 for a socket, else the broker's own writer
