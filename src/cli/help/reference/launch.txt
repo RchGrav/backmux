@@ -105,9 +105,14 @@ COMPATIBILITY
 
 Backmux launches host programs with the invoker's privileges by default.
 Pass --sandbox to enable process isolation with -v, --read-only, --tmpfs,
-and --network. Container images, port publishing, --privileged, and
-capability flags remain refused. Programs normally start in the current
-working directory; launches under sudo start in /. Use a shell or program
-option to change directories when needed.
+and --network. Under --sandbox, HOME is read-only except for a known agent
+harness's state folder (whose config, hook, command, and plugin paths stay
+read-only). For claude, --sandbox sets CLAUDE_CONFIG_DIR=~/.claude so it
+uses ~/.claude/.claude.json instead of ~/.claude.json; MCP servers, project
+trust, and onboarding configured outside are not seen inside. Container
+images, port publishing, --privileged, and capability flags remain refused.
+Programs normally start in the current working directory; launches under
+sudo start in /. Use a shell or program option to change directories when
+needed.
 
 See backmux help targets, system, scripting, and aliases.

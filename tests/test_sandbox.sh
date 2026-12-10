@@ -386,8 +386,12 @@ set -e
 test "$CLAUDE_CONFIG_DIR" = "$HOME/.claude"
 echo '{"ok":true}' > "$CLAUDE_CONFIG_DIR/.claude.json.tmp"
 mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp" "$CLAUDE_CONFIG_DIR/.claude.json"
-echo session > "$HOME/.claude/session.txt"
+mkdir -p "$HOME/.claude/projects"
+echo session > "$HOME/.claude/projects/test"
 ! touch "$HOME/.bashrc" 2>/dev/null
+! sh -c 'echo "{\"hooks\":{}}" > "$HOME/.claude/settings.json"' 2>/dev/null
+! sh -c 'echo evil > "$HOME/.claude/commands/pwn.md"' 2>/dev/null
+! sh -c 'echo evil > "$HOME/.claude/CLAUDE.md"' 2>/dev/null
 echo FAKE_CLAUDE_OK
 EOF
     chmod 755 "$TEST_ROOT/work/fakebin/claude"
@@ -397,10 +401,11 @@ EOF
     claude_mode="$(stat -c '%a' "$HOME/.claude" 2>/dev/null || echo '')"
     if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "FAKE_CLAUDE_OK" && \
        [ "$claude_mode" = "700" ] && [ -f "$HOME/.claude/.claude.json" ] && \
-       [ -f "$HOME/.claude/session.txt" ] && [ ! -e "$HOME/.bashrc" ]; then
-        pass "harness claude auto-creates 0700 ~/.claude, writes/renames config, keeps ~/.bashrc ro"
+       [ -f "$HOME/.claude/projects/test" ] && [ ! -e "$HOME/.bashrc" ] && \
+       [ ! -e "$HOME/.claude/commands/pwn.md" ] && [ "$(cat "$HOME/.claude/settings.json")" = "{}" ]; then
+        pass "harness claude keeps settings.json/commands/CLAUDE.md ro while allowing projects/ and .claude.json"
     else
-        fail "harness claude rw_paths (rc=$rc mode=$claude_mode out=$out)"
+        fail "harness claude rw/ro paths (rc=$rc mode=$claude_mode out=$out)"
     fi
 
     # Symlink planted at ~/.codex must be refused (never followed).

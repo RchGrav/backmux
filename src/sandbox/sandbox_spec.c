@@ -175,6 +175,10 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
         backmux_sandbox_set_err(err, err_cap, "too many writable sandbox paths (max %d)", BACKMUX_SANDBOX_MAX_RW);
         return -1;
     }
+    if (cfg->ro_count < 0 || cfg->ro_count > BACKMUX_SANDBOX_MAX_RO) {
+        backmux_sandbox_set_err(err, err_cap, "too many read-only harness paths (max %d)", BACKMUX_SANDBOX_MAX_RO);
+        return -1;
+    }
     if (backmux_sandbox_validate_network(cfg->network, err, err_cap) != 0) return -1;
     if (cfg->cwd[0] && (cfg->cwd[0] != '/' || path_has_dotdot(cfg->cwd))) {
         backmux_sandbox_set_err(err, err_cap, "invalid sandbox cwd '%s'", cfg->cwd);
