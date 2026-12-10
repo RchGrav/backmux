@@ -63,6 +63,7 @@ socket_console_only() {
   [ "${BACKMUX_CONSOLE_TRANSPORT:-}" != fifo ] || { skip "socket console only"; return; }
   [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ] || { skip "Unix sockets are denied in this run"; return; }
 }
+unix_sockets_only() { [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ] || { skip "Unix sockets are denied in this run"; return; }; }
 # An optional program (vim, tmux, ...) is missing: always a plain skip, even
 # under BACKMUX_REQUIRE_ROOT_TESTS=1, which exists to catch skipped root tests.
 skip_tool() { echo "  (skipped: $1)" >&2; return 78; }
@@ -75,6 +76,7 @@ actor_dir() {
   if [ "${USER_ACTOR_NEEDS_SUDO:-0}" -eq 1 ]; then chown "$TEST_UID:$TEST_GID" "$d" || return 1; fi
   printf '%s' "$d"
 }
+actor_chown() { [ "${USER_ACTOR_NEEDS_SUDO:-0}" -eq 1 ] && chown -R "$TEST_UID:$TEST_GID" "$@" || true; }
 
 # Refuse to run vacuously: a missing core tool (e.g. ps from procps) must be a
 # hard, visible failure, never a quietly-green test.
@@ -293,7 +295,7 @@ for name in \
   BACKMUX_TEST_HELP_READER \
   BACKMUX_TEST_RECORD_IDLE_SECONDS \
   BACKMUX_TEST_UNLINK_FAILS BACKMUX_TEST_FOREGROUND_UNREADABLE BACKMUX_TEST_TERM_WRITE_FAILS \
-  TS_RUN_E \
+  TS_RUN_E BACKMUX_TEST_OPENED BACKMUX_TEST_LINK_GRACE_MS FAKE_SSH_DIR FAKE_SSH_NOKEY \
   BACKMUX_CONSOLE_TRANSPORT \
   BACKMUX_ID \
   BACKMUX_NAME \

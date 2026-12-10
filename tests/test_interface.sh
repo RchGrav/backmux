@@ -327,4 +327,11 @@ grep -q 'Apply tmux layout' <<<"$help_screen" || fail "80x24 help overlay clippe
 "$BM" wait ui-mux --match '1B' --timeout 5000 >/dev/null || fail "second Ctrl-Space / did not open 1B: $("$BM" peek ui-mux)"
 "$BM" end ui-mux >/dev/null 2>&1 || true
 
+# Under BACKMUX_CONSOLE_TRANSPORT=fifo, ACP broker commands refuse to start or attach.
+if BACKMUX_CONSOLE_TRANSPORT=fifo "$BM" acp --serve -- /bin/true 2>"$TMP/fifo-acp.err"; then
+  fail "acp --serve succeeded under BACKMUX_CONSOLE_TRANSPORT=fifo"
+fi
+grep -qF 'sockets are unavailable, so no ACP broker can start' "$TMP/fifo-acp.err" \
+  || fail "unexpected acp --serve FIFO error: $(cat "$TMP/fifo-acp.err")"
+
 echo "test_interface: PASS"

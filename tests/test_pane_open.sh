@@ -92,6 +92,7 @@ test_pane_open_machine() {
 pane_open_linked_steps() {
   local d="$TEST_ROOT/there/po dir"
   mkdir -p "$d" || return 1
+  actor_chown "$d"
   link_there -dt --name farsh -- /bin/sh >/dev/null || return 1
   link_there -dt --name porec2 -- sh -c 'echo POREC2-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
@@ -116,6 +117,7 @@ pane_open_linked_steps() {
 }
 
 test_pane_open_linked() {
+  unix_sockets_only || return $?
   link_setup || return 1
   local rc=0
   pane_open_linked_steps || rc=$?

@@ -42,7 +42,7 @@ cd "$home" || exit 255
 exec env HOME="$home" PATH="$d/remote-bin:$PATH" sh -c "$*"
 EOF
   printf '#!/bin/sh\n[ "$1" = -n ] && { echo Lab-Box.example.net; exit 0; }\nexec uname "$@"\n' >"$lab/remote-bin/uname" || return 1
-  sed -i 's|exec uname|exec /bin/uname|' "$lab/remote-bin/uname" && chmod +x "$lab/bin/ssh" "$lab/remote-bin/uname"
+  sed -i 's|exec uname|exec /bin/uname|' "$lab/remote-bin/uname" && chmod +x "$lab/bin/ssh" "$lab/remote-bin/uname" && actor_chown "$lab"
 }
 
 # backmux connect WORDS with the stand-in ssh, and no terminal.
@@ -81,7 +81,7 @@ test_connect_password() {
   out=$(FAKE_SSH_NOKEY=1 connect_here lab.example -k -p secret) || return 1
   echo "$out" | grep -q "Added this machine's key to lab-box's" || { echo "-k added no key: $out" >&2; return 1; }
   [ -e "$HOME/.ssh/id_ed25519" ] || { echo "no key was made" >&2; return 1; }
-  : >"$lab/home/.ssh/authorized_keys" || return 1
+  : >"$lab/home/.ssh/authorized_keys" && actor_chown "$lab/home/.ssh/authorized_keys" || return 1
   "$BACKMUX_TEST_BIN" config unset autokey >/dev/null || return 1
   out=$(FAKE_SSH_NOKEY=1 connect_here lab.example -p secret) || return 1
   echo "$out" | grep -q "Added this machine's key to lab-box's" || { echo "no key by default: $out" >&2; return 1; }

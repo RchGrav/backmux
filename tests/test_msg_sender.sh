@@ -11,7 +11,7 @@
 
 # shared_server SOCK DIR: runs the command in DIR/req.N as DIR/res.N.
 shared_server() {
-  python3 - "$1" "$2" <<'PY' &
+  as_user python3 - "$1" "$2" <<'PY' &
 import os, socket, subprocess, sys, threading, time
 path, d = sys.argv[1], sys.argv[2]
 s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(8)
@@ -39,10 +39,13 @@ serve() {
 }
 
 test_msg_sender_shared_program() {
+  unix_sockets_only || return $?
   [ -d /proc/self/fd ] || { skip "no /proc"; return; }
   command -v python3 >/dev/null || { skip "no python3"; return; }
-  local d="$TEST_ROOT/shared" sock="$TEST_ROOT/shared.sock" ida out n
-  mkdir -p "$d"
+  local adir
+  adir=$(actor_dir) || return 1
+  local d="$adir/shared" sock="$adir/shared.sock" ida out n
+  mkdir -p "$d" && actor_chown "$d"
   shared_server "$sock" "$d"
   for n in $(seq 1 50); do [ -S "$sock" ] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" -dt --name rcv -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
@@ -52,26 +55,26 @@ test_msg_sender_shared_program() {
   "$BACKMUX_TEST_BIN" wait pa --match UP --timeout 5000 >/dev/null || return 1
   ida=$(printf '%s\n' "$ida" | sed -n '/^[0-9a-f]\{12\}$/p')
   # one pane connected: the message is from it, whatever BACKMUX_ID says
-  out=$(serve "$d" 0 "BACKMUX_ID=000000000000 '$BACKMUX_TEST_BIN' msg rcv one")
+  out=$(serve "$d" 0 "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv one")
   case "$out" in rc=0*) ;; *) echo "msg from the shared program failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pa to rcv; reply: backmux msg --as rcv pa "\.\.\."\] one$' --timeout 5000 >/dev/null ||
     { echo "not sent as pa" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name pb -- python3 -c "$client" "$sock" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pb --match UP --timeout 5000 >/dev/null || return 1
   # two: refused, naming both, even with the first pane's BACKMUX_ID
-  out=$(serve "$d" 1 "BACKMUX_ID=$ida '$BACKMUX_TEST_BIN' msg rcv two")
+  out=$(serve "$d" 1 "BACKMUX_ID=$ida '$BACKMUX_TEST_REAL_BIN' msg rcv two")
   case "$out" in rc=1*"several panes share (pa, pb)"*|rc=1*"several panes share (pb, pa)"*) ;;
     *) echo "two panes sharing a program were not refused: $out" >&2; return 1 ;; esac
   # --as picks one of them, and only one of them
-  out=$(serve "$d" 2 "BACKMUX_ID=$ida '$BACKMUX_TEST_BIN' msg --as pb rcv three")
+  out=$(serve "$d" 2 "BACKMUX_ID=$ida '$BACKMUX_TEST_REAL_BIN' msg --as pb rcv three")
   case "$out" in rc=0*) ;; *) echo "msg --as pb failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pb to rcv; reply: backmux msg --as rcv pb "\.\.\."\] three$' --timeout 5000 >/dev/null ||
     { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
-  out=$(serve "$d" 3 "'$BACKMUX_TEST_BIN' msg --as rcv rcv four")
+  out=$(serve "$d" 3 "'$BACKMUX_TEST_REAL_BIN' msg --as rcv rcv four")
   case "$out" in rc=1*"is not a pane this command runs for"*) ;; *) echo "msg --as a pane it does not run for was sent: $out" >&2; return 1 ;; esac
   # with no pane claimed (no BACKMUX_ID), nothing is traced: the sender is
   # outside backmux, as for a shell under ssh or tmux outside every pane
-  out=$(serve "$d" 4 "env -u BACKMUX_ID -u BACKMUX_NAME '$BACKMUX_TEST_BIN' msg rcv five")
+  out=$(serve "$d" 4 "env -u BACKMUX_ID -u BACKMUX_NAME '$BACKMUX_TEST_REAL_BIN' msg rcv five")
   case "$out" in rc=0*) ;; *) echo "msg with no pane claimed failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from [a-z0-9_-]+ to rcv; .*\] five$' --timeout 5000 >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" peek rcv | grep -Eq 'msg from (pa|pb) to rcv; .*five'; then echo "traced with no pane claimed" >&2; return 1; fi
@@ -85,7 +88,8 @@ test_msg_sender_inside_a_pane() {
   [ -d /proc/self/fd ] || { skip "no /proc"; return; }
   "$BACKMUX_TEST_BIN" -dt --name rcv2 -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait rcv2 --match ready --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" -dw --name inner -- sh -c "BACKMUX_ID=000000000000 '$BACKMUX_TEST_BIN' msg rcv2 hi; '$BACKMUX_TEST_BIN' msg --as rcv2 rcv2 no; echo rc=\$?" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name inner -- /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send inner --text "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv2 hi; '$BACKMUX_TEST_REAL_BIN' msg --as rcv2 rcv2 no; exit" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait inner --timeout 5000 >/dev/null 2>&1
   "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; reply: backmux msg --as rcv2 inner "\.\.\."\] hi$' --timeout 5000 >/dev/null ||
     { echo "not sent as inner" >&2; "$BACKMUX_TEST_BIN" peek rcv2 >&2; return 1; }
