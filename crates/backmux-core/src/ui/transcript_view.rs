@@ -1,0 +1,344 @@
+//! Full detailed transcript view opened by `Ctrl-O`.
+//!
+//! Records every user prompt, full agent reasoning, full agent message, and
+//! every tool call's full input and output in chronological order for the
+//! session (both live and replayed). When opened with `Ctrl-O`, renders a
+//! scrollable full-height view above the footer and returns cleanly on
+//! `Ctrl-O` or `Esc`.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use serde_json::Value;
+
+use super::tool_view::{tool_line, wrap};
+use super::tools::{ToolCall, ToolLine};
+
+/// One chronological item in the session's detailed transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailItem {
+    UserPrompt(String),
+    Reasoning(String),
+    AgentMessage(String),
+    ToolCall {
+        id: String,
+        line: ToolLine,
+        input: String,
+        output: String,
+    },
+}
+
+/// Chronological full-detail record of an agent session (live and replayed).
+#[derive(Debug, Default, Clone)]
+pub struct DetailedTranscript {
+    items: Vec<DetailItem>,
+}
+
+impl DetailedTranscript {
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn items(&self) -> &[DetailItem] {
+        &self.items
+    }
+
+    /// Records a prompt submitted by this pane.
+    pub fn push_user_prompt(&mut self, text: &str) {
+        let trimmed = text.trim_end();
+        if !trimmed.is_empty() {
+            self.items.push(DetailItem::UserPrompt(trimmed.to_string()));
+        }
+    }
+
+    /// Appends a replayed or peer `user_message_chunk`, coalescing consecutive chunks.
+    pub fn append_user_chunk(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(DetailItem::UserPrompt(prev)) = self.items.last_mut() {
+            prev.push_str(text);
+        } else {
+            self.items.push(DetailItem::UserPrompt(text.to_string()));
+        }
+    }
+
+    /// Appends full reasoning text (`agent_thought_chunk`), coalescing consecutive chunks.
+    pub fn append_thought_chunk(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(DetailItem::Reasoning(prev)) = self.items.last_mut() {
+            prev.push_str(text);
+        } else {
+            self.items.push(DetailItem::Reasoning(text.to_string()));
+        }
+    }
+
+    /// Appends full agent message text (`agent_message_chunk`), coalescing consecutive chunks.
+    pub fn append_agent_chunk(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(DetailItem::AgentMessage(prev)) = self.items.last_mut() {
+            prev.push_str(text);
+        } else {
+            self.items.push(DetailItem::AgentMessage(text.to_string()));
+        }
+    }
+
+    /// Inserts or updates a tool call with its latest line, full input, and full output.
+    pub fn upsert_tool(&mut self, call: &ToolCall) {
+        let line = call.line();
+        let input = format_tool_input(&call.raw_input);
+        let output = call.output_text();
+        for item in self.items.iter_mut().rev() {
+            match item {
+                DetailItem::UserPrompt(_) => break,
+                DetailItem::ToolCall {
+                    id,
+                    line: cur_line,
+                    input: cur_input,
+                    output: cur_output,
+                } if !call.id.is_empty() && id == &call.id => {
+                    *cur_line = line;
+                    if !input.is_empty() {
+                        *cur_input = input;
+                    }
+                    if !output.is_empty() {
+                        *cur_output = output;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.items.push(DetailItem::ToolCall {
+            id: call.id.clone(),
+            line,
+            input,
+            output,
+        });
+    }
+
+    /// Renders every session item in order, wrapped to `width` columns.
+    pub fn render_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let cols = width.max(10);
+        let dim = Style::default().fg(Color::DarkGray);
+        let prompt_style = Style::default().add_modifier(Modifier::BOLD);
+        let label_style = Style::default().fg(Color::Cyan);
+        let mut out = Vec::new();
+
+        for (idx, item) in self.items.iter().enumerate() {
+            if idx > 0 {
+                out.push(Line::from(""));
+            }
+            match item {
+                DetailItem::UserPrompt(text) => {
+                    let body_w = cols.saturating_sub(2).max(1);
+                    for (i, part) in wrap(text.trim_end(), body_w).into_iter().enumerate() {
+                        let prefix = if i == 0 { "> " } else { "  " };
+                        out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
+                    }
+                }
+                DetailItem::Reasoning(text) => {
+                    out.push(Line::from(Span::styled("Reasoning", label_style)));
+                    let body_w = cols.saturating_sub(2).max(1);
+                    for part in wrap(text.trim_end(), body_w) {
+                        out.push(Line::from(Span::styled(format!("  {part}"), dim)));
+                    }
+                }
+                DetailItem::AgentMessage(text) => {
+                    for part in wrap(text.trim_end(), cols) {
+                        out.push(Line::from(part));
+                    }
+                }
+                DetailItem::ToolCall {
+                    line,
+                    input,
+                    output,
+                    ..
+                } => {
+                    out.push(tool_line(line));
+                    if !input.is_empty() {
+                        out.push(Line::from(Span::styled("  input:", label_style)));
+                        let body_w = cols.saturating_sub(4).max(1);
+                        for part in wrap(input, body_w) {
+                            out.push(Line::from(Span::styled(format!("    {part}"), dim)));
+                        }
+                    }
+                    if !output.is_empty() {
+                        out.push(Line::from(Span::styled("  output:", label_style)));
+                        let body_w = cols.saturating_sub(4).max(1);
+                        for part in wrap(output, body_w) {
+                            out.push(Line::from(Span::styled(format!("    {part}"), dim)));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+fn format_tool_input(raw: &Value) -> String {
+    match raw {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Object(map) if map.is_empty() => String::new(),
+        Value::Object(map) if map.len() == 1 && map.contains_key("command") => match &map["command"] {
+            Value::String(s) => s.clone(),
+            Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        },
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
+}
+
+/// Interactive scroll state for the `Ctrl-O` detailed transcript overlay.
+#[derive(Debug, Default)]
+pub struct TranscriptView {
+    open: bool,
+    /// Top row offset; `None` means pinned to the bottom (newest lines).
+    scroll: Option<usize>,
+}
+
+impl TranscriptView {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+        self.scroll = None;
+    }
+
+    pub fn close(&mut self) -> bool {
+        self.scroll = None;
+        std::mem::replace(&mut self.open, false)
+    }
+
+    /// Handles navigation and close keys while the detailed transcript is open.
+    pub fn handle_key(&mut self, key: KeyEvent, total_lines: usize, visible_rows: usize) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let page = visible_rows.saturating_sub(1).max(1);
+        let max_scroll = total_lines.saturating_sub(visible_rows);
+        let current = self.scroll.map_or(max_scroll, |s| s.min(max_scroll));
+        match key.code {
+            KeyCode::Esc => {
+                self.close();
+            }
+            KeyCode::Char('o') if ctrl => {
+                self.close();
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.scroll = Some(current.saturating_sub(1));
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let next = (current + 1).min(max_scroll);
+                self.scroll = (next < max_scroll).then_some(next);
+            }
+            KeyCode::PageUp => {
+                self.scroll = Some(current.saturating_sub(page));
+            }
+            KeyCode::PageDown => {
+                let next = (current + page).min(max_scroll);
+                self.scroll = (next < max_scroll).then_some(next);
+            }
+            KeyCode::Home => {
+                self.scroll = Some(0);
+            }
+            KeyCode::End => {
+                self.scroll = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Renders the header and visible slice of `transcript` into at most `max_rows`.
+    pub fn panel_lines(
+        &self,
+        transcript: &DetailedTranscript,
+        width: u16,
+        max_rows: usize,
+    ) -> Vec<Line<'static>> {
+        if max_rows == 0 {
+            return Vec::new();
+        }
+        let cols = usize::from(width.max(10));
+        let body = transcript.render_lines(cols);
+        let total = body.len();
+        let body_budget = max_rows.saturating_sub(1);
+        let max_scroll = total.saturating_sub(body_budget);
+        let top = self.scroll.map_or(max_scroll, |s| s.min(max_scroll));
+        let end = (top + body_budget).min(total);
+        let range = if total == 0 {
+            "0/0".to_string()
+        } else {
+            format!("{}-{end}/{total}", top + 1)
+        };
+        let header_style = Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD);
+        let header = format!(
+            "Detailed transcript ({range}) · Up/Down/PgUp/PgDn · Ctrl-O/Esc close"
+        );
+        let mut rows = Vec::with_capacity(1 + body_budget);
+        rows.push(Line::from(Span::styled(header, header_style)));
+        rows.extend(body.into_iter().skip(top).take(body_budget));
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn detailed_transcript_keeps_all_items_in_order_and_scrolls() {
+        let mut dt = DetailedTranscript::default();
+        dt.push_user_prompt("check the build");
+        dt.append_thought_chunk("First reasoning block ");
+        dt.append_thought_chunk("with full detail.");
+        let mut t1 = ToolCall::from_update(&json!({
+            "toolCallId": "t1", "title": "README.md", "kind": "read", "status": "in_progress",
+            "rawInput": {"path": "README.md"}
+        }));
+        dt.upsert_tool(&t1);
+        t1.apply(&json!({
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "line 1\nline 2\nline 3"}}]
+        }));
+        dt.upsert_tool(&t1);
+        let t2 = ToolCall::from_update(&json!({
+            "toolCallId": "t2", "title": "make test", "kind": "execute", "status": "completed",
+            "rawInput": {"command": "make test"},
+            "content": [{"type": "content", "content": {"type": "text", "text": "all ok"}}]
+        }));
+        dt.upsert_tool(&t2);
+        dt.append_agent_chunk("All checks passed.");
+
+        let all: Vec<String> = dt.render_lines(80).iter().map(ToString::to_string).collect();
+        let joined = all.join("\n");
+        assert!(joined.contains("> check the build"));
+        assert!(joined.contains("First reasoning block with full detail."));
+        assert!(joined.contains("README.md") && joined.contains("line 3"));
+        assert!(joined.contains("make test") && joined.contains("all ok"));
+        assert!(joined.contains("All checks passed."));
+
+        let mut view = TranscriptView::default();
+        view.open();
+        let total = all.len();
+        let tail: Vec<String> = view.panel_lines(&dt, 80, 6).iter().map(ToString::to_string).collect();
+        assert!(tail[0].contains("Detailed transcript"));
+        assert!(tail.iter().any(|l| l.contains("All checks passed.")));
+
+        view.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), total, 5);
+        let head: Vec<String> = view.panel_lines(&dt, 80, 6).iter().map(ToString::to_string).collect();
+        assert!(head.iter().any(|l| l.contains("> check the build")), "{head:?}");
+
+        view.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), total, 5);
+        assert!(!view.is_open());
+    }
+}

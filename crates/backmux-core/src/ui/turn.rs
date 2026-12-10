@@ -100,6 +100,11 @@ impl Turn {
         self.boxes.front()
     }
 
+    /// Number of open permission requests queued for this pane.
+    pub fn permission_count(&self) -> usize {
+        self.boxes.len()
+    }
+
     /// A broker event about permission requests (live or replayed). A live
     /// answer by another client (not `me`) prints who answered and how.
     pub fn broker_event(&mut self, event: &Value, replayed: bool, me: Option<u64>) -> Vec<TranscriptEntry> {
@@ -156,8 +161,7 @@ impl Turn {
 }
 
 fn answer_effects(b: &PermissionBox, answer: &Answer) -> Vec<Effect> {
-    let text = format!("Permission for {}: {}.", b.tool.title, answer.describe());
-    vec![Effect::Send(b.response(answer)), Effect::Print(vec![TranscriptEntry::Dim(text)])]
+    vec![Effect::Send(b.response(answer))]
 }
 
 #[cfg(test)]
@@ -181,11 +185,10 @@ mod tests {
         assert_eq!(b.tool.subject().as_deref(), Some("rm -rf build"));
         assert!(t.key(PermKey::Number(3)).is_empty());
         let effects = t.key(PermKey::Number(2));
+        assert_eq!(effects.len(), 1);
         let Effect::Send(resp) = &effects[0] else { panic!("no response: {effects:?}") };
         assert_eq!(resp["id"], 9);
         assert_eq!(resp["result"]["outcome"]["optionId"], "no");
-        let printed = vec![TranscriptEntry::Dim("Permission for Remove the build folder: Reject.".into())];
-        assert_eq!(effects[1], Effect::Print(printed));
         assert!(t.permission_box().is_none());
     }
 
@@ -195,8 +198,8 @@ mod tests {
         ask(&mut t, 1);
         ask(&mut t, 2);
         let effects = t.cancel();
-        assert_eq!(effects.len(), 4);
-        let Effect::Send(resp) = &effects[2] else { panic!("no response: {effects:?}") };
+        assert_eq!(effects.len(), 2);
+        let Effect::Send(resp) = &effects[1] else { panic!("no response: {effects:?}") };
         assert_eq!(resp["id"], 2);
         assert_eq!(resp["result"]["outcome"]["outcome"], "cancelled");
         assert!(t.permission_box().is_none());

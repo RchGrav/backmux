@@ -69,7 +69,7 @@ fn joined_v1() -> Session {
     assert_eq!(retry[0]["params"]["protocolVersion"], 1);
     let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"protocolVersion": 1,
         "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 3}}}}));
-    assert!(matches!(&printed(&init_done)[0], TranscriptEntry::Notice(t) if t.contains("This pane controls it")));
+    assert_eq!(printed(&init_done)[0], TranscriptEntry::Dim("fake · ready".into()));
     let join = sends(&init_done);
     assert_eq!(join[0]["method"], "session/load");
     assert_eq!(join[0]["params"]["sessionId"], "s1");
@@ -137,7 +137,7 @@ fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
     assert_eq!(next[0]["params"]["prompt"][0]["text"], "next");
     assert_eq!(s.state(), SessionState::Running { controlling: true });
     let end2 = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "cancelled"}})));
-    assert!(end2.contains(&TranscriptEntry::Notice("The turn ended: cancelled.".into())));
+    assert!(end2.contains(&TranscriptEntry::Notice("Interrupted.".into())));
     assert_eq!(s.state(), SessionState::Idle { controlling: true });
 }
 
@@ -214,7 +214,7 @@ fn permission_requests_open_the_box_and_other_requests_are_refused() {
     let eff = feed(&mut s, json!({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
         "params": {"sessionId": "s1", "toolCall": {"title": "Run tests"}, "options": []}}));
     assert!(sends(&eff).is_empty());
-    assert!(s.state() == SessionState::WaitingForUser { controlling: true });
+    assert!(s.state() == SessionState::WaitingForUser { controlling: true, count: 1 });
     let eff = feed(&mut s, json!({"jsonrpc": "2.0", "id": 8, "method": "fs/read_text_file", "params": {}}));
     assert_eq!(sends(&eff)[0]["error"]["code"], -32601);
 }
@@ -246,12 +246,15 @@ fn a_turn_shows_tool_calls_the_plan_and_answers_a_permission_request() {
         "content": [{"type": "content", "content": {"type": "text", "text": "one\ntwo"}}]}))));
     assert!(matches!(&done[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::Completed && l.verb == "Read"));
     assert_eq!(done[1], TranscriptEntry::Dim("  ⎿ 2 lines · one".into()));
+    assert_eq!(done[2], TranscriptEntry::Dim("  … (1 more line; press Ctrl-O to expand)".into()));
+    let rendered = s.detailed_transcript().render_lines(80).iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    assert!(rendered.contains("README.md") && rendered.contains("two"));
     let plan = json!({"entries": [{"content": "a", "status": "completed"}, {"content": "b", "status": "pending"}]});
     assert!(printed(&feed(&mut s, tool_update("plan", plan))).is_empty());
     assert_eq!(s.turn().plan().entries().len(), 2);
 
     feed(&mut s, ask_permission(40));
-    assert_eq!(s.state(), SessionState::WaitingForUser { controlling: true });
+    assert_eq!(s.state(), SessionState::WaitingForUser { controlling: true, count: 1 });
     assert!(s.permission_key(PermKey::Number(5)).is_empty());
     let answer = sends(&s.permission_key(PermKey::Number(2)));
     assert_eq!(answer[0], json!({"jsonrpc": "2.0", "id": 40,

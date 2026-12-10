@@ -22,6 +22,7 @@ src/app.py and +3 -0 for notes.md.
 """
 import json
 import sys
+import threading
 import time
 
 OPTIONS = [
@@ -37,11 +38,14 @@ SLOW_SECONDS = 3
 PERMISSION_ID = 900
 ANSWERS = sys.argv[sys.argv.index("--answers") + 1] if "--answers" in sys.argv else None
 waiting = {}  # the "tools" prompt waiting for its permission answer: {"id": ...}
+slow_cancel = threading.Event()
+SEND_LOCK = threading.Lock()
 
 
 def send(msg):
-    sys.stdout.write(json.dumps(msg) + "\n")
-    sys.stdout.flush()
+    with SEND_LOCK:
+        sys.stdout.write(json.dumps(msg) + "\n")
+        sys.stdout.flush()
 
 
 def update(session_update, **fields):
@@ -100,6 +104,55 @@ def run_edits(rid):
     send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 
 
+LONG_PARAGRAPH = (
+    "This paragraph is deliberately long so that it wraps across several rows of the "
+    "terminal at both eighty and one hundred twenty columns, which is how a real agent "
+    "explanation reads when describing a change, its reasons, and every check run after "
+    "it, without hard line breaks of its own."
+)
+
+
+def run_long(rid):
+    update("agent_thought_chunk", content=text("Analyzing the full details before replying."))
+    body = (
+        "## Summary\n\n"
+        + LONG_PARAGRAPH
+        + "\n\n"
+        + "\n".join(
+            f"- Detail line {n:03d}: the answer keeps going so the transcript must scroll."
+            for n in range(1, 46)
+        )
+        + "\n\nThat is everything.\n"
+    )
+    for i in range(0, len(body), 32):
+        update("agent_message_chunk", content=text(body[i:i + 32]))
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+
+
+def run_work(rid):
+    update("agent_thought_chunk", content=text("Checking files and running the build."))
+    update("tool_call", toolCallId="w1", title="src/foo.c", kind="read", status="in_progress",
+           locations=[{"path": "src/foo.c", "line": 10}])
+    time.sleep(1.3)
+    many_lines = "\n".join(f"build output line {i:02d}" for i in range(1, 21))
+    update("tool_call_update", toolCallId="w1", status="completed",
+           content=[{"type": "content", "content": text(many_lines)}])
+    update("tool_call", toolCallId="w2", title="make test", kind="execute", status="in_progress",
+           rawInput={"command": "make test"})
+    time.sleep(1.3)
+    update("tool_call_update", toolCallId="w2", status="completed",
+           content=[{"type": "content", "content": text("all tests passed")}])
+    update("agent_message_chunk", content=text("Work turn complete.\n"))
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+
+
+def run_delayed_perm(rid):
+    def worker():
+        time.sleep(0.8)
+        start_tools(rid)
+    threading.Thread(target=worker, daemon=True).start()
+
+
 def finish_tools(outcome):
     if ANSWERS:
         with open(ANSWERS, "a") as f:
@@ -133,6 +186,7 @@ for line in sys.stdin:
     elif method is None and rid == PERMISSION_ID:
         finish_tools((msg.get("result") or {}).get("outcome") or {})
     elif method == "session/cancel":
+        slow_cancel.set()
         if "id" in waiting:
             finish_tools({"outcome": "cancelled"})
     elif method == "session/prompt":
@@ -143,9 +197,27 @@ for line in sys.stdin:
         if asked == "edit":
             run_edits(rid)
             continue
+        if asked == "long":
+            run_long(rid)
+            continue
+        if asked == "work":
+            run_work(rid)
+            continue
+        if asked == "delayed-perm":
+            run_delayed_perm(rid)
+            continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
         if "slow" in asked:
-            time.sleep(SLOW_SECONDS)
+            slow_cancel.clear()
+            def finish_slow(req_id=rid, prompt_text=asked):
+                if slow_cancel.wait(SLOW_SECONDS):
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+                    return
+                update("agent_message_chunk", content=text("Fake reply to "))
+                update("agent_message_chunk", content=text(prompt_text + ".\n"))
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            threading.Thread(target=finish_slow, daemon=True).start()
+            continue
         update("agent_message_chunk", content=text("Fake reply to "))
         update("agent_message_chunk", content=text(asked + ".\n"))
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})

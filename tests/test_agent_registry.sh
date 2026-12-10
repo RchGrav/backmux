@@ -178,7 +178,7 @@ expect ui-reg 'Available to install'
 "$BM" send ui-reg -k Down -k Enter || fail "select reg-demo (2) failed"
 expect ui-reg 'no digest in the registry'
 "$BM" send ui-reg --text 'y' || fail "confirm install failed"
-expect ui-reg 'This pane controls it'
+expect ui-reg 'idle · controller'
 [ -x "$HOME/.cache/backmux/agents/reg-demo/0.1.0/bin/reg-demo-acp" ] \
   || fail "installed binary missing from ~/.cache/backmux/agents/reg-demo/0.1.0"
 
@@ -206,7 +206,7 @@ done
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface >/dev/null) || fail "detach ui-auto-start failed"
-expect ui-auto-start 'This pane controls it'
+expect ui-auto-start 'idle · controller'
 "$BM" send ui-auto-start '/exit' --enter || fail "exit ui-auto-start failed"
 "$BM" wait ui-auto-start --exit --timeout 5000 >/dev/null || fail "ui-auto-start did not exit"
 
@@ -306,7 +306,7 @@ if grep -q 'antigravity-acp' <<<"$screen"; then
   fail "picker leaked raw antigravity-acp id: $screen"
 fi
 "$BM" send ui-agy -k Enter || fail "select Google Antigravity failed"
-expect ui-agy 'This pane controls it'
+expect ui-agy 'idle · controller'
 "$BM" send ui-agy 'hello agy' --enter || fail "send prompt to agy failed"
 expect ui-agy 'Fake reply to hello agy.'
 "$BM" send ui-agy '/exit' --enter || fail "exit ui-agy failed"

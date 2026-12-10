@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget, Wrap};
+use ratatui::widgets::{Paragraph, Widget};
 use ratatui::Frame;
 
 use super::agent_picker::{
@@ -16,12 +16,13 @@ use super::diff_files::SessionDiffs;
 use super::diff_panel::DiffPanel;
 use super::diff_view::render_diff_panel;
 use super::input::InputState;
+use super::input_wrap::{max_input_rows, wrap_input, wrap_styled_lines};
 use super::menu::{render_command_menu, CommandMenu};
 use super::status::{render_status_line, StatusState};
 use super::wizard::Wizard;
 use super::wizard_view::{render_offer, render_wizard, wizard_height};
 
-/// Optional inline popup rendered above the top horizontal input rule.
+/// Optional inline popup rendered above the working status line and input chrome.
 pub enum InlinePopup<'a> {
     None,
     CommandMenu(&'a CommandMenu),
@@ -31,8 +32,8 @@ pub enum InlinePopup<'a> {
     Wizard(&'a Wizard),
     AgentPicker(&'a AgentPicker),
     InstallPrompt(&'a InstallPrompt),
-    /// Rows that each fit the width: the agent's text still arriving, or
-    /// the reasoning panel.
+    /// Rows that each fit the width: the agent's text still arriving, the plan,
+    /// or the Ctrl-O panel.
     Lines(Vec<Line<'static>>),
     /// The diff panel and the rows it needs.
     Diff(&'a DiffPanel, &'a SessionDiffs, usize),
@@ -52,6 +53,16 @@ impl InlinePopup<'_> {
             InlinePopup::Diff(_, _, rows) => (*rows).min(max_rows as usize) as u16,
         }
     }
+}
+
+/// Everything needed to size and render the inline chrome at the bottom of the
+/// primary screen.
+pub struct ChromeView<'a> {
+    pub input: &'a InputState,
+    pub status: &'a StatusState,
+    pub popup: &'a InlinePopup<'a>,
+    pub working: Option<&'a Line<'static>>,
+    pub term_height: u16,
 }
 
 /// Welcome banner details printed on startup.
@@ -142,71 +153,68 @@ pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
     lines
 }
 
-/// Computes how many visual rows `lines` occupy when wrapped to `width` columns.
-pub fn wrapped_row_count(lines: &[Line<'_>], width: u16) -> u16 {
-    let w = width.max(1) as usize;
-    let mut total: usize = 0;
-    for line in lines {
-        let line_width = line.width();
-        let rows = if line_width == 0 {
-            1
-        } else {
-            line_width.div_ceil(w)
-        };
-        total = total.saturating_add(rows);
-    }
-    total.min(u16::MAX as usize) as u16
+/// Pre-wraps `lines` to exact `width` display columns so buffer height matches
+/// rendered rows 1-to-1 and no agent message or replay tail is ever clipped.
+pub fn prepare_transcript_lines(lines: &[Line<'static>], width: u16) -> Vec<Line<'static>> {
+    wrap_styled_lines(lines, width)
 }
 
-/// Renders `lines` into a `Buffer` (used inside `Terminal::insert_before`).
+/// Renders pre-wrapped `lines` into a `Buffer` (used inside `insert_before`).
 pub fn render_lines_into_buffer(lines: Vec<Line<'static>>, buf: &mut Buffer) {
     let area = buf.area;
-    Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .render(area, buf);
+    Paragraph::new(lines).render(area, buf);
 }
 
-/// Computes the inline viewport height needed for any active popup, rules,
-/// input area, and status line.
-pub fn desired_viewport_height(
-    input: &InputState,
-    popup: &InlinePopup<'_>,
-    term_height: u16,
-) -> u16 {
-    let max_input = term_height.saturating_sub(4).clamp(1, 8) as usize;
-    let input_rows = input.line_count().clamp(1, max_input) as u16;
-    // top rule (1) + input rows + bottom rule (1) + status line (1)
-    let base_rows = input_rows.saturating_add(3);
-    // The diff panel may take the pane above the input but 2 rows; other
-    // popups take at most 12 rows.
-    let max_popup = match popup {
-        InlinePopup::Diff(..) => term_height.saturating_sub(base_rows + 2),
-        _ => term_height.saturating_sub(base_rows).min(12),
+fn input_rows_for(input: &InputState, term_width: u16, term_height: u16) -> u16 {
+    let inner_w = usize::from(term_width).saturating_sub(2).max(1);
+    let max_rows = max_input_rows(term_height);
+    input.wrapped_row_count(inner_w).clamp(1, max_rows) as u16
+}
+
+/// Computes the inline viewport height needed for any active popup, working
+/// status line, rules, wrapped input, and bottom status line.
+pub fn desired_viewport_height(chrome: &ChromeView<'_>, term_width: u16) -> u16 {
+    let term_h = chrome.term_height.max(1);
+    let working_rows = u16::from(chrome.working.is_some());
+    let input_rows = input_rows_for(chrome.input, term_width, term_h);
+    // working (0..1) + top rule (1) + input_rows + bottom rule (1) + status (1)
+    let base_rows = working_rows.saturating_add(input_rows).saturating_add(3);
+    let max_popup = match chrome.popup {
+        InlinePopup::Diff(..) => term_h.saturating_sub(base_rows.saturating_add(2)),
+        InlinePopup::Lines(_) => term_h.saturating_sub(base_rows),
+        _ => term_h.saturating_sub(base_rows).min(12),
     };
-    let popup_rows = popup.desired_height(max_popup);
-    base_rows.saturating_add(popup_rows).min(term_height.max(1))
+    let popup_rows = chrome.popup.desired_height(max_popup);
+    base_rows.saturating_add(popup_rows).min(term_h)
 }
 
-/// Renders the inline chrome: optional popup, top rule, multi-line input,
-/// bottom rule, and status line.
-pub fn render_inline_chrome(
-    frame: &mut Frame<'_>,
-    input: &InputState,
-    status: &StatusState,
-    popup: &InlinePopup<'_>,
-) {
+/// Renders the inline chrome: optional popup, optional working status line,
+/// top rule, wrapped multi-line input, bottom rule, and bottom status line.
+pub fn render_inline_chrome(frame: &mut Frame<'_>, chrome: &ChromeView<'_>) {
     let area = frame.area();
     if area.height == 0 || area.width == 0 {
         return;
     }
 
-    let popup_rows = popup.desired_height(area.height.saturating_sub(4));
-    let chrome_height = area.height.saturating_sub(popup_rows);
-    let input_rows = chrome_height.saturating_sub(3).max(1);
+    let want_input = input_rows_for(chrome.input, area.width, chrome.term_height);
+    let input_rows = want_input.min(area.height.saturating_sub(3).max(1));
+    let working_rows = u16::from(
+        chrome.working.is_some() && area.height > input_rows.saturating_add(3),
+    );
+    let popup_budget = area
+        .height
+        .saturating_sub(input_rows.saturating_add(3).saturating_add(working_rows));
+    let popup_rows = chrome.popup.desired_height(popup_budget);
+    let chrome_height = area
+        .height
+        .saturating_sub(popup_rows)
+        .saturating_sub(working_rows);
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(popup_rows),
+            Constraint::Length(working_rows),
             Constraint::Length(1),
             Constraint::Length(input_rows),
             Constraint::Length(1),
@@ -214,74 +222,97 @@ pub fn render_inline_chrome(
         ])
         .split(area);
 
-    let mut popup_cursor = None;
-    if popup_rows > 0 {
-        match popup {
-            InlinePopup::None => {}
-            InlinePopup::CommandMenu(menu) => render_command_menu(frame, chunks[0], menu),
-            InlinePopup::FileComplete(comp) => render_file_complete(frame, chunks[0], comp),
-            InlinePopup::Offer => render_offer(frame, chunks[0]),
-            InlinePopup::Wizard(w) => popup_cursor = render_wizard(frame, chunks[0], w),
-            InlinePopup::AgentPicker(p) => render_agent_picker(frame, chunks[0], p),
-            InlinePopup::InstallPrompt(p) => render_install_prompt(frame, chunks[0], p),
-            InlinePopup::Diff(panel, diffs, _) => render_diff_panel(frame, chunks[0], panel, diffs),
-            InlinePopup::Lines(lines) => {
-                let skip = lines.len().saturating_sub(chunks[0].height as usize);
-                let shown: Vec<Line<'static>> = lines.iter().skip(skip).cloned().collect();
-                frame.render_widget(Paragraph::new(shown), chunks[0]);
-            }
-        }
+    let popup_cursor = if popup_rows > 0 {
+        render_popup(frame, chunks[0], chrome.popup)
+    } else {
+        None
+    };
+    if let Some(wline) = chrome.working.filter(|_| working_rows > 0) {
+        frame.render_widget(Paragraph::new(wline.clone()), chunks[1]);
     }
 
     let rule = "─".repeat(area.width as usize);
     let rule_style = Style::default().fg(Color::DarkGray);
-    frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[1]);
-    render_input_area(frame, chunks[2], input);
+    frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[2]);
+    render_input_area(frame, chunks[3], chrome.input);
     if let Some(pos) = popup_cursor {
         frame.set_cursor_position(pos);
     }
     if chrome_height >= 3 {
-        frame.render_widget(Paragraph::new(rule).style(rule_style), chunks[3]);
+        frame.render_widget(Paragraph::new(rule).style(rule_style), chunks[4]);
     }
     if chrome_height >= 4 {
-        render_status_line(frame, chunks[4], status);
+        render_status_line(frame, chunks[5], chrome.status);
+    }
+}
+
+fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> Option<Position> {
+    match popup {
+        InlinePopup::None => None,
+        InlinePopup::CommandMenu(menu) => {
+            render_command_menu(frame, area, menu);
+            None
+        }
+        InlinePopup::FileComplete(comp) => {
+            render_file_complete(frame, area, comp);
+            None
+        }
+        InlinePopup::Offer => {
+            render_offer(frame, area);
+            None
+        }
+        InlinePopup::Wizard(w) => render_wizard(frame, area, w),
+        InlinePopup::AgentPicker(p) => {
+            render_agent_picker(frame, area, p);
+            None
+        }
+        InlinePopup::InstallPrompt(p) => {
+            render_install_prompt(frame, area, p);
+            None
+        }
+        InlinePopup::Diff(panel, diffs, _) => {
+            render_diff_panel(frame, area, panel, diffs);
+            None
+        }
+        InlinePopup::Lines(lines) => {
+            let skip = lines.len().saturating_sub(area.height as usize);
+            let shown: Vec<Line<'static>> = lines.iter().skip(skip).cloned().collect();
+            frame.render_widget(Paragraph::new(shown), area);
+            None
+        }
     }
 }
 
 fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
     let visible_rows = area.height as usize;
-    let (cursor_row, _) = input.cursor();
-    let scroll_top = if cursor_row >= visible_rows {
-        cursor_row + 1 - visible_rows
-    } else {
-        0
-    };
+    let inner_w = usize::from(area.width).saturating_sub(2).max(1);
+    let (cursor_row, cursor_byte) = input.cursor();
+    let wrapped = wrap_input(input.lines(), cursor_row, cursor_byte, inner_w);
+    let scroll_top = input.adjust_scroll(wrapped.cursor_vrow, visible_rows, wrapped.rows.len());
 
     let prompt_style = Style::default()
         .fg(Color::Green)
         .add_modifier(Modifier::BOLD);
     let mut rendered = Vec::with_capacity(visible_rows);
-    for (idx, line) in input
-        .lines()
-        .iter()
-        .enumerate()
-        .skip(scroll_top)
-        .take(visible_rows)
-    {
-        let prefix = if idx == 0 { "> " } else { "  " };
+    for vrow in wrapped.rows.iter().skip(scroll_top).take(visible_rows) {
+        let prefix = if vrow.is_first { "> " } else { "  " };
+        let seg = &input.lines()[vrow.logical_row][vrow.start_byte..vrow.end_byte];
         rendered.push(Line::from(vec![
             Span::styled(prefix, prompt_style),
-            Span::raw(line.clone()),
+            Span::raw(seg.to_string()),
         ]));
     }
     frame.render_widget(Paragraph::new(rendered), area);
 
-    let cursor_y = area.y + (cursor_row.saturating_sub(scroll_top) as u16);
+    let cursor_y = area.y + (wrapped.cursor_vrow.saturating_sub(scroll_top) as u16);
     let prefix_len: u16 = 2;
     let cursor_x = area
         .x
         .saturating_add(prefix_len)
-        .saturating_add(input.cursor_char_col() as u16)
+        .saturating_add(wrapped.cursor_vcol as u16)
         .min(area.x + area.width.saturating_sub(1));
     frame.set_cursor_position(Position::new(cursor_x, cursor_y));
 }
@@ -319,15 +350,18 @@ mod tests {
             input.insert_char(c);
         }
         let status = StatusState::default();
+        let chrome = ChromeView {
+            input: &input,
+            status: &status,
+            popup: &InlinePopup::None,
+            working: None,
+            term_height: 24,
+        };
 
-        terminal
-            .draw(|f| render_inline_chrome(f, &input, &status, &InlinePopup::None))
-            .unwrap();
+        terminal.draw(|f| render_inline_chrome(f, &chrome)).unwrap();
 
         let buf = terminal.backend().buffer();
-        let row_str = |y: u16| -> String {
-            (0..40).map(|x| buf[(x, y)].symbol()).collect::<String>()
-        };
+        let row_str = |y: u16| -> String { (0..40).map(|x| buf[(x, y)].symbol()).collect() };
         assert!(row_str(0).starts_with("────"));
         assert!(row_str(1).starts_with("> hi"));
         assert!(row_str(2).starts_with("────"));

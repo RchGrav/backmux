@@ -47,6 +47,66 @@ PY
   "$BACKMUX_TEST_BIN" kill mcp1 >/dev/null 2>&1 || true
 }
 
+# backmux help run via `backmux mcp` walks past `backmux mcp` to detect a
+# harness ancestor (such as claude), serving agent help instead of the human
+# overview, while still stopping at any other `backmux` process (a broker).
+test_mcp_help_reader() {
+  local dir="$TEST_ROOT/mcp-help" out
+  mkdir -p "$dir/bin" || return 1
+  cp "$BACKMUX_TEST_REAL_BIN" "$dir/bin/backmux" || return 1
+  chmod 755 "$dir/bin/backmux" || return 1
+  cat >"$dir/claude" <<'PY' || return 1
+#!/usr/bin/env python3
+import json, subprocess, sys
+calls = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude", "version": "1"}}},
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "help", "arguments": {}}},
+]
+inp = "".join(json.dumps(c) + "\n" for c in calls).encode()
+done = subprocess.run([sys.argv[1], "mcp"], input=inp, capture_output=True, timeout=30)
+for line in done.stdout.decode().splitlines():
+    m = json.loads(line)
+    if m.get("id") == 2:
+        print(m["result"]["content"][0]["text"])
+PY
+  chmod 755 "$dir/claude" || return 1
+  out=$(env -u BACKMUX_TEST_HELP_READER -u BACKMUX_ID -u BACKMUX_NAME "$dir/claude" "$dir/bin/backmux") || return 1
+  [[ $out == *"outside Backmux"*"Orchestrating Agents"*"backmux monitor"* ]] || {
+    echo "backmux mcp help under claude did not serve agent help: $out" >&2
+    return 1
+  }
+  [[ $out != *"LAUNCH PROGRAMS"* ]] || {
+    echo "backmux mcp help under claude served human overview: $out" >&2
+    return 1
+  }
+  # Without a harness ancestor, `backmux mcp` calling help serves the person overview.
+  cat >"$dir/plain" <<'PY' || return 1
+#!/usr/bin/env python3
+import json, subprocess, sys
+calls = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "plain", "version": "1"}}},
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "help", "arguments": {}}},
+]
+inp = "".join(json.dumps(c) + "\n" for c in calls).encode()
+done = subprocess.run([sys.argv[1], "mcp"], input=inp, capture_output=True, timeout=30)
+for line in done.stdout.decode().splitlines():
+    m = json.loads(line)
+    if m.get("id") == 2:
+        print(m["result"]["content"][0]["text"])
+PY
+  chmod 755 "$dir/plain" || return 1
+  # Run inside a brokered process named `backmux` so any harness above this shell is cut off at the broker.
+  out=$(env -u BACKMUX_TEST_HELP_READER -u BACKMUX_ID -u BACKMUX_NAME "$dir/bin/backmux" run -- "$dir/plain" "$dir/bin/backmux") || return 1
+  [[ $out == *"LAUNCH PROGRAMS"* && $out != *"Orchestrating Agents"* ]] || {
+    echo "backmux mcp help inside plain broker did not serve person overview: $out" >&2
+    return 1
+  }
+}
+
 # backmux acp (section 13, rule 6): the harness runs on the remote machine
 # in its home folder. initialize offers none of the editor's files or
 # terminals, --cwd names the folder there in session/new, a message too
@@ -95,4 +155,5 @@ test_acp() {
 register_mcp_tests() {
   run_test "backmux acp: the harness runs on the remote machine; initialize offers none of the editor's files or terminals, --cwd names the folder there, the rest passes as it came, and the exit status comes back" test_acp
   run_test "backmux mcp: the commands that need no terminal are tools; a call passes stdin, returns the output and exit code, and stops at timeout_ms" test_mcp_tools
+  run_test "backmux mcp: help walks past backmux mcp to detect a harness ancestor and still stops at a broker" test_mcp_help_reader
 }

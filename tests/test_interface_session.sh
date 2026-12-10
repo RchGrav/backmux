@@ -62,7 +62,7 @@ grep -q 'acp --serve' "$TMP/serve.err" || fail "acp --serve usage missing: $(cat
 "$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
 expect ui-a 'idle · no agent'
 "$BM" send ui-a "/agent fake -- python3 $FAKE" --enter || fail "send /agent failed"
-expect ui-a 'This pane controls it'
+expect ui-a 'idle · controller'
 expect ui-a 'fake · opus · thinking: high'
 "$BM" list | grep -q 'Service.*Running' || fail "the broker is not a running server record: $("$BM" list)"
 
@@ -82,9 +82,10 @@ expect ui-a '/fake:review'
 "$BM" send ui-a '/fake:review src' --enter || fail "send /fake:review failed"
 expect ui-a 'Fake reply to /review src.'
 
-# 5. Ctrl-O opens the reasoning, Esc closes it; Shift-Tab sets the next mode.
+# 5. Ctrl-O opens the detailed transcript with full reasoning, Esc closes it; Shift-Tab sets the next mode.
 "$BM" send ui-a -k C-o || fail "send C-o failed"
-expect ui-a 'Reasoning · Ctrl-O or Esc to close'
+expect ui-a 'Detailed transcript'
+expect ui-a 'Weighing the question before answering it'
 "$BM" send ui-a -k Escape || fail "send Esc failed"
 "$BM" send ui-a -k S-Tab || fail "send S-Tab failed"
 expect ui-a 'Mode: Plan'

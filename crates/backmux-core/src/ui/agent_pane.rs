@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::Line;
 
 use super::agent_cmd::{
@@ -19,11 +19,13 @@ use super::agent_tasks::{LoadedRegistry, PendingTask, TaskFinished};
 use super::commands::TranscriptEntry;
 use super::diff_files::SessionDiffs;
 use super::menu::CommandMenu;
-use super::permission::PermKey;
+use super::permission::{PermKey, PermissionBox};
 use super::session::{Effect, Session, SessionTarget};
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
-use super::tool_view::{agent_panel_lines, fold};
+use super::tool_view::{agent_panel_lines, working_status_line};
+use super::transcript_view::TranscriptView;
+use super::wakeup::WakeSender;
 use crate::acp::harnesses::same_harness_or_id;
 use crate::acp::install::InstallOutcome;
 use crate::acp::registry::AgentAvailability;
@@ -49,52 +51,32 @@ pub struct AgentPane {
     pending: Option<PendingTask>,
     picker: Option<AgentPicker>,
     install_prompt: Option<InstallPrompt>,
-    reasoning_open: bool,
+    transcript_view: TranscriptView,
+    wake: Option<WakeSender>,
 }
 
 impl AgentPane {
     pub fn new(store: Option<PathBuf>, cwd: &Path) -> Self {
-        Self {
-            store,
-            cwd: cwd.to_path_buf(),
-            attached: None,
-            pending: None,
-            picker: None,
-            install_prompt: None,
-            reasoning_open: false,
-        }
+        Self { store, cwd: cwd.to_path_buf(), attached: None, pending: None, picker: None, install_prompt: None, transcript_view: TranscriptView::default(), wake: None }
     }
 
-    pub fn is_attached(&self) -> bool {
-        self.attached.is_some()
+    pub fn with_wake(mut self, wake: WakeSender) -> Self {
+        self.wake = Some(wake);
+        self
     }
 
-    pub fn picker(&self) -> Option<&AgentPicker> {
-        self.picker.as_ref()
-    }
-
-    pub fn install_prompt(&self) -> Option<&InstallPrompt> {
-        self.install_prompt.as_ref()
-    }
+    pub fn is_attached(&self) -> bool { self.attached.is_some() }
+    pub fn picker(&self) -> Option<&AgentPicker> { self.picker.as_ref() }
+    pub fn install_prompt(&self) -> Option<&InstallPrompt> { self.install_prompt.as_ref() }
 
     /// Starts or attaches to `default_agent` in the background on interface open.
     /// Pressing Esc cancels startup and leaves the interface idle.
     pub fn auto_start_default(&mut self, default_agent: &str) -> Vec<TranscriptEntry> {
-        let Some(store) = self.store.clone() else {
-            return Vec::new();
-        };
+        let Some(store) = self.store.clone() else { return Vec::new() };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        self.pending = Some(PendingTask::spawn_start(
-            store,
-            home,
-            self.cwd.clone(),
-            default_agent.to_string(),
-            cname,
-        ));
-        vec![TranscriptEntry::Notice(format!(
-            "Starting default agent {default_agent}… (Esc to cancel)"
-        ))]
+        self.pending = Some(PendingTask::spawn_start(store, home, self.cwd.clone(), default_agent.to_string(), cname, self.wake.clone()));
+        vec![TranscriptEntry::Notice(format!("Starting default agent {default_agent}… (Esc to cancel)"))]
     }
 
     /// `/agent ARGS`: handles immediate commands or loads the registry on a
@@ -123,11 +105,7 @@ impl AgentPane {
                 return self.attach_broker(one);
             }
         }
-        self.pending = Some(PendingTask::spawn_registry(
-            home,
-            args.to_vec(),
-            settings.default_agent,
-        ));
+        self.pending = Some(PendingTask::spawn_registry(home, args.to_vec(), settings.default_agent, self.wake.clone()));
         vec![TranscriptEntry::Notice(
             "Loading ACP agent registry… (Esc to cancel)".into(),
         )]
@@ -223,7 +201,7 @@ impl AgentPane {
             PickerAction::InstallBackground(prompt) => {
                 let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
                 let agent_id = prompt.agent.id.clone();
-                self.pending = Some(PendingTask::spawn_install(home, *prompt));
+                self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
                 vec![TranscriptEntry::Notice(format!(
                     "Installing {agent_id}… (Esc to cancel)"
                 ))]
@@ -279,19 +257,14 @@ impl AgentPane {
         self.connect_target(&store, target, false)
     }
 
-    fn connect_target(&mut self, store: &Path, target: SessionTarget, started: bool) -> Vec<TranscriptEntry> {
+    fn connect_target(&mut self, store: &Path, target: SessionTarget, _started: bool) -> Vec<TranscriptEntry> {
         let sock = match broker_socket_path(store, &target.broker_id) {
             Ok(p) => p,
             Err(e) => return vec![TranscriptEntry::Notice(e.to_string())],
         };
-        let text = if started {
-            format!("Starting {} as agent {}.", target.harness, target.broker_id)
-        } else {
-            format!("Attaching to agent {}.", target.broker_id)
-        };
-        self.reasoning_open = false;
-        self.attached = Some((Session::new(target), Connection::open(sock, CONNECT_WAIT)));
-        vec![TranscriptEntry::Notice(text)]
+        self.transcript_view.close();
+        self.attached = Some((Session::new(target), Connection::open_with_wake(sock, CONNECT_WAIT, self.wake.clone())));
+        Vec::new()
     }
 
     fn cwd_text(&self) -> String {
@@ -361,7 +334,7 @@ impl AgentPane {
         let out = self.apply(effects);
         if ended {
             self.attached = None;
-            self.reasoning_open = false;
+            self.transcript_view.close();
         }
         Some(out)
     }
@@ -408,7 +381,7 @@ impl AgentPane {
         }
         if self.attached.as_ref().is_some_and(|(s, _)| s.state() == SessionState::Connecting) {
             self.attached = None;
-            self.reasoning_open = false;
+            self.transcript_view.close();
             return Some(vec![TranscriptEntry::Notice("Agent startup cancelled.".into())]);
         }
         let running = self.attached.as_ref().is_some_and(|(s, _)| s.is_running() && s.controlling());
@@ -422,31 +395,45 @@ impl AgentPane {
 
     /// True while a permission box waits for this pane's answer.
     pub fn permission_open(&self) -> bool {
-        self.attached.as_ref().is_some_and(|(s, _)| s.turn().permission_box().is_some())
+        self.permission_box().is_some()
     }
 
-    /// A key for the permission box.
-    pub fn permission_key(&mut self, key: PermKey) -> Vec<TranscriptEntry> {
-        self.with_session(|s| s.permission_key(key))
+    /// The open permission request box, if any.
+    pub fn permission_box(&self) -> Option<&PermissionBox> {
+        self.attached.as_ref().and_then(|(s, _)| s.turn().permission_box())
     }
 
-    /// Ctrl-O: opens or closes the panel with the newest of the latest tool
-    /// output and the latest reasoning.
-    pub fn toggle_reasoning(&mut self) -> Vec<TranscriptEntry> {
-        if self.reasoning_open {
-            self.reasoning_open = false;
+    pub fn is_transcript_open(&self) -> bool { self.transcript_view.is_open() }
+    pub fn turn_running(&self) -> bool { self.attached.as_ref().is_some_and(|(s, _)| s.is_turn_running()) }
+    pub fn working_line(&self, width: u16) -> Option<Line<'static>> { self.attached.as_ref().and_then(|(s, _)| working_status_line(s, width)) }
+    pub fn permission_key(&mut self, key: PermKey) -> Vec<TranscriptEntry> { self.with_session(|s| s.permission_key(key)) }
+    pub fn close_panel(&mut self) -> bool { self.transcript_view.close() }
+
+    /// Milliseconds until the next whole-second display clock tick while a turn
+    /// is actively running; `None` when idle (zero timer wakeups).
+    pub fn next_clock_tick_ms(&self) -> Option<i32> {
+        let elapsed = self.attached.as_ref()?.0.turn_elapsed()?;
+        Some(1000u128.saturating_sub(elapsed.as_millis() % 1000).clamp(1, 1000) as i32)
+    }
+
+    /// Ctrl-O: opens or closes the full detailed transcript view.
+    pub fn toggle_transcript(&mut self) -> Vec<TranscriptEntry> {
+        if self.transcript_view.is_open() {
+            self.transcript_view.close();
             return Vec::new();
         }
-        if self.attached.as_ref().and_then(|(s, _)| fold(s)).is_none() {
-            return vec![TranscriptEntry::Notice("No tool output or reasoning to show.".into())];
+        if !self.attached.as_ref().is_some_and(|(s, _)| !s.detailed_transcript().is_empty()) {
+            return vec![TranscriptEntry::Notice("No transcript details yet.".into())];
         }
-        self.reasoning_open = true;
+        self.transcript_view.open();
         Vec::new()
     }
 
-    /// Esc: closes the Ctrl-O panel; false when it was not open.
-    pub fn close_panel(&mut self) -> bool {
-        std::mem::replace(&mut self.reasoning_open, false)
+    /// Handles a key while the Ctrl-O detailed transcript view is open.
+    pub fn transcript_key(&mut self, key: KeyEvent, width: u16, max_rows: usize) {
+        let Some((session, _)) = &self.attached else { self.transcript_view.close(); return; };
+        let total = session.detailed_transcript().render_lines(usize::from(width.max(10))).len();
+        self.transcript_view.handle_key(key, total, max_rows.saturating_sub(1).max(1));
     }
 
     /// Copies the session's state into the status line and its commands into
@@ -473,12 +460,16 @@ impl AgentPane {
         }
     }
 
-    /// The rows above the input: the Ctrl-O panel when open; else the plan,
-    /// the running tool calls, the text still arriving, and the permission
-    /// box. Each row fits `width`.
-    pub fn panel_lines(&self, width: u16) -> Vec<Line<'static>> {
+    /// The rows above the working status line / input: Ctrl-O detailed
+    /// transcript when open, else running tool calls, plan, streaming text,
+    /// and any open permission box.
+    pub fn panel_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
         match &self.attached {
-            Some((session, _)) => agent_panel_lines(session, self.reasoning_open, width),
+            Some((session, _)) if self.transcript_view.is_open() => {
+                self.transcript_view
+                    .panel_lines(session.detailed_transcript(), width, max_rows)
+            }
+            Some((session, _)) => agent_panel_lines(session, width),
             None => Vec::new(),
         }
     }
