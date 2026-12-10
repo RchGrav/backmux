@@ -134,6 +134,19 @@ fn connect_any(addrs: &[SocketAddr]) -> io::Result<TcpStream> {
     Err(last_err)
 }
 
+fn recheck_policy(ctx: &ProxyContext, host: &str, cur_gen: &mut u64) -> bool {
+    let latest = ctx.generation.load(Ordering::Acquire);
+    if latest != *cur_gen {
+        *cur_gen = latest;
+        return ctx
+            .allowlist
+            .read()
+            .map(|al| al.is_allowed(host))
+            .unwrap_or(false);
+    }
+    true
+}
+
 /// Handles one client connection on `proxy.sock`.
 pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
     let deadline = Instant::now() + HEADER_DEADLINE;
@@ -259,10 +272,18 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                 }
             }
 
+            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+                log_blocked(&ctx, &host, "revoked_before_upstream");
+                return;
+            }
             let mut upstream = match connect_any(&addrs) {
                 Ok(s) => s,
                 Err(_) => return,
             };
+            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+                log_blocked(&ctx, &host, "revoked_before_upstream");
+                return;
+            }
             if upstream.write_all(&hello).is_err() || upstream.flush().is_err() {
                 return;
             }
@@ -292,6 +313,17 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                     return;
                 }
             }
+            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+                log_blocked(&ctx, &host, "revoked_before_upstream");
+                send_error(
+                    &mut client,
+                    403,
+                    "Forbidden",
+                    Some(&host),
+                    &format!("Blocked by Backmux sandbox network policy: {}\n", sanitize_header_value(&host)),
+                );
+                return;
+            }
             let mut upstream = match connect_any(&addrs) {
                 Ok(s) => s,
                 Err(_) => {
@@ -305,6 +337,17 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                 req_out.push_str("\r\n");
             }
             req_out.push_str("\r\n");
+            if !recheck_policy(&ctx, &host, &mut cur_gen) {
+                log_blocked(&ctx, &host, "revoked_before_upstream");
+                send_error(
+                    &mut client,
+                    403,
+                    "Forbidden",
+                    Some(&host),
+                    &format!("Blocked by Backmux sandbox network policy: {}\n", sanitize_header_value(&host)),
+                );
+                return;
+            }
             if upstream.write_all(req_out.as_bytes()).is_err() || upstream.flush().is_err() {
                 return;
             }

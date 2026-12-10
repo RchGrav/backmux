@@ -74,9 +74,16 @@ impl ChunkParser {
 
     /// Consumes available bytes from `in_buf` and appends validated chunk bytes
     /// to `out`. Returns `Ok(true)` when the terminal chunk+trailers finished,
-    /// `Ok(false)` when more client input is needed, or `Err(())` on invalid framing.
-    fn step(&mut self, out: &mut Vec<u8>) -> Result<bool, ()> {
+    /// `Ok(false)` when more client input is needed or `out` reached `BUF_SIZE`
+    /// pending bytes, or `Err(())` on invalid framing.
+    fn step(&mut self, out: &mut Vec<u8>, out_off: usize) -> Result<bool, ()> {
         loop {
+            if matches!(self.state, ChunkState::Finished) {
+                return Ok(true);
+            }
+            if out.len().saturating_sub(out_off) >= BUF_SIZE {
+                return Ok(false);
+            }
             match self.state {
                 ChunkState::Finished => return Ok(true),
                 ChunkState::ReadSize => {
@@ -103,7 +110,8 @@ impl ChunkParser {
                     if avail == 0 {
                         return Ok(false);
                     }
-                    let take = (rem as usize).min(avail);
+                    let room = BUF_SIZE.saturating_sub(out.len().saturating_sub(out_off)).max(1);
+                    let take = (rem as usize).min(avail).min(room);
                     out.extend_from_slice(&self.in_buf[self.in_pos..self.in_pos + take]);
                     self.in_pos += take;
                     if (take as u64) == rem {
@@ -111,7 +119,7 @@ impl ChunkParser {
                     } else {
                         self.state = ChunkState::ReadData(rem - take as u64);
                     }
-                    if out.len() >= BUF_SIZE {
+                    if out.len().saturating_sub(out_off) >= BUF_SIZE {
                         return Ok(false);
                     }
                 }
@@ -219,7 +227,7 @@ pub fn forward_request_body(
         }
         BodyFraming::Chunked => {
             let mut p = ChunkParser::new(leftover);
-            match p.step(&mut c2u) {
+            match p.step(&mut c2u, c2u_off) {
                 Ok(true) => {
                     body_parsed_done = true;
                     // Drop any trailing bytes after terminal chunk; never forward them.
@@ -258,19 +266,49 @@ pub fn forward_request_body(
             return BodyOutcome::Closed;
         }
 
-        // Upload finished (or upstream closed early) and all queued bytes flushed:
-        if ((body_parsed_done && c2u_off >= c2u.len()) || u_write_closed) && u2c_len == 0 {
-            if u_eof {
-                let _ = client.shutdown(Shutdown::Write);
-                return BodyOutcome::Closed;
+        // Compact consumed prefix in `c2u` and drain any unread bytes buffered
+        // in `chunker` whenever `c2u` has pending room (even if the client has
+        // stopped sending).
+        if c2u_off > 0 && (c2u_off >= c2u.len() || c2u.len() >= BUF_SIZE) {
+            c2u.drain(..c2u_off);
+            c2u_off = 0;
+        }
+        if !body_parsed_done && !u_write_closed && !u_eof && (c2u.len() - c2u_off) < BUF_SIZE {
+            if let Some(p) = chunker.as_mut() {
+                if !p.unread().is_empty() {
+                    match p.step(&mut c2u, c2u_off) {
+                        Ok(true) => {
+                            body_parsed_done = true;
+                            chunker = None;
+                        }
+                        Ok(false) => {}
+                        Err(()) => return BodyOutcome::Closed,
+                    }
+                }
             }
+        }
+
+        // Upstream closed and all buffered response bytes have been flushed to client:
+        // end the connection immediately so we do not wait for more client body bytes.
+        if u_eof && u2c_len == 0 {
+            let _ = client.shutdown(Shutdown::Write);
+            return BodyOutcome::Closed;
+        }
+
+        // Upload finished (or upstream stopped accepting writes) and all queued bytes flushed:
+        if ((body_parsed_done && c2u_off >= c2u.len()) || u_write_closed) && u2c_len == 0 {
             return BodyOutcome::Done;
         }
 
-        let need_client_in = !body_parsed_done && !u_write_closed && (c2u.len() - c2u_off) < BUF_SIZE;
+        let chunker_has_room = chunker
+            .as_ref()
+            .map(|p| p.unread().len() < BUF_SIZE)
+            .unwrap_or(true);
+        let need_client_in =
+            !body_parsed_done && !u_write_closed && !u_eof && (c2u.len() - c2u_off) < BUF_SIZE && chunker_has_room;
         let need_client_out = u2c_len > 0;
         let need_up_in = !u_eof && u2c_len == 0;
-        let need_up_out = !u_write_closed && c2u_off < c2u.len();
+        let need_up_out = !u_write_closed && !u_eof && c2u_off < c2u.len();
 
         let mut ev_c: i16 = 0;
         if need_client_in {
@@ -382,7 +420,7 @@ pub fn forward_request_body(
                     if let Some(p) = chunker.as_mut() {
                         p.compact();
                         p.in_buf.extend_from_slice(&tmp[..n]);
-                        match p.step(&mut c2u) {
+                        match p.step(&mut c2u, c2u_off) {
                             Ok(true) => {
                                 body_parsed_done = true;
                                 chunker = None;

@@ -97,7 +97,7 @@ static void gc_stale_sandbox_dirs(const char *store_base) {
         }
         struct stat st;
         if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        if (now > 0 && st.st_mtime <= now && (now - st.st_mtime) < 60) continue;
+        if (now > 0 && (st.st_mtime > now || (now - st.st_mtime) < 60)) continue;
         int lfd = open(lock_path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
         if (lfd < 0) continue;
         if (flock(lfd, LOCK_EX | LOCK_NB) == 0) {

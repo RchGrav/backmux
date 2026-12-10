@@ -44,9 +44,9 @@ port 443 and verify that the TLS ClientHello SNI matches the allowed host
 without TLS interception. Domain fronting inside an encrypted TLS session
 remains possible without TLS interception. DNS64-only networks are not
 supported because 64:ff9b::/96 is blocked unconditionally. On disconnect,
-open tunnels and in-flight uploads are cut on the next poll round (<= 250 ms),
-though at most one in-flight ClientHello or one buffered chunk (~16-64 KiB)
-may still reach upstream as disconnect applies.
+pending handshakes and request heads are rechecked before writing upstream,
+and open tunnels or in-flight uploads are cut on the next poll round
+(<= 250 ms; at most one buffered write up to ~16-64 KiB may still flush).
 
 Example: backmux network create ci --from default --allow api.example.com
 [agent]

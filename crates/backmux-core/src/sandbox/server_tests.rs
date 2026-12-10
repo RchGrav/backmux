@@ -346,3 +346,81 @@ fn proxy_relays_early_401_response_during_large_upload() {
     server_thread.join().unwrap();
     assert!(!dir.exists());
 }
+
+#[test]
+fn connect_revoked_before_client_hello_sends_zero_bytes_upstream() {
+    let srv = TcpListener::bind("127.0.0.1:0").unwrap();
+    let srv_port = srv.local_addr().unwrap().port();
+    let upstream_bytes = Arc::new(AtomicUsize::new(0));
+    let ub_clone = Arc::clone(&upstream_bytes);
+    thread::spawn(move || {
+        for mut s in srv.incoming().flatten() {
+            let ub = Arc::clone(&ub_clone);
+            thread::spawn(move || {
+                let mut buf = [0u8; 512];
+                if let Ok(n) = s.read(&mut buf) {
+                    ub.fetch_add(n, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+
+    let dir = temp_dir("bm-proxy-revoke-hello");
+    let mut ready_pipe = [-1i32; 2];
+    let mut life_pipe = [-1i32; 2];
+    unsafe {
+        assert_eq!(libc::pipe(ready_pipe.as_mut_ptr()), 0);
+        assert_eq!(libc::pipe(life_pipe.as_mut_ptr()), 0);
+    }
+    let dir_clone = dir.clone();
+    let server_thread = thread::spawn(move || {
+        run_proxy_server(ProxyServerConfig {
+            sandbox_dir: dir_clone,
+            network_name: "testallow".to_string(),
+            allow_hosts: vec!["localhost".to_string()],
+            ports: vec![],
+            allow_loopback: true,
+            ready_fd: ready_pipe[1],
+            life_fd: life_pipe[0],
+        })
+        .unwrap();
+    });
+    let mut b = [0u8; 1];
+    unsafe {
+        assert_eq!(libc::read(ready_pipe[0], b.as_mut_ptr().cast(), 1), 1);
+        libc::close(ready_pipe[0]);
+    }
+    assert_eq!(b[0], b'R');
+
+    let proxy_sock = dir.join("bridge/proxy.sock");
+    let ctl_sock = dir.join("ctl.sock");
+
+    let mut s = connect_unix_nofollow(&proxy_sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let req = format!("CONNECT localhost:{srv_port} HTTP/1.1\r\nHost: localhost:{srv_port}\r\n\r\n");
+    s.write_all(req.as_bytes()).unwrap();
+    let mut head = [0u8; 64];
+    let n = s.read(&mut head).unwrap();
+    assert!(std::str::from_utf8(&head[..n]).unwrap().starts_with("HTTP/1.1 200"));
+
+    // Disconnect BEFORE sending ClientHello.
+    reload_proxy(&ctl_sock, "none", &[]).unwrap();
+
+    // Now send a valid ClientHello; proxy must recheck policy and close without touching upstream.
+    let _ = s.write_all(&build_test_client_hello(Some("localhost")));
+    let mut resp = [0u8; 64];
+    let r = s.read(&mut resp);
+    assert!(matches!(r, Ok(0) | Err(_)), "revoked CONNECT must close, got {r:?}");
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        upstream_bytes.load(Ordering::Relaxed),
+        0,
+        "zero bytes may reach upstream after disconnect"
+    );
+
+    unsafe {
+        libc::close(life_pipe[1]);
+    }
+    server_thread.join().unwrap();
+    assert!(!dir.exists());
+}
