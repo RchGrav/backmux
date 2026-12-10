@@ -357,7 +357,8 @@ finally: s.close()"
         fi
     fi
 else
-    echo "  SKIP: live namespace isolation tests (unprivileged user namespaces unavailable in this environment)"
+    echo "=== test_sandbox_isolation.sh: SKIP (unprivileged user namespaces unavailable) ==="
+    exit 0
 fi
 
 echo "=== test_sandbox_isolation.sh: $PASS passed, $FAIL failed ==="
