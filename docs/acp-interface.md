@@ -3,12 +3,22 @@
 [Docs index](index.md) | [Glossary](glossary.md) | [Secrets](secrets.md) |
 [Remote machines](remote.md) | [Linked terminals](linked-workspaces.md)
 
-Status: proposed (2026-12-09). Nothing on this page is built yet, except the
-parts that section 2 lists as existing. The owner decided the points marked
-**(decided)**. Claude (vivid_cavern) and agy (breezy_cable) agreed on the
-points marked **(agreed)**, and the owner has not yet confirmed them. Lines
-marked **(filled in)** are details that neither the owner nor the review
-settled; they are proposals.
+Status: partly built on `dev` (`801889c`, checked 2026-12-10). The owner
+decided the points marked **(decided)**. Claude and agy agreed on the points
+marked **(agreed)**, and the owner has not yet confirmed them. Lines marked
+**(filled in)** are details that neither the owner nor the review settled;
+they are proposals.
+
+Build-order status (section 10) on `dev` `801889c`:
+
+| Step | Scope | Status | Details on `dev` `801889c` |
+| --- | --- | --- | --- |
+| 1 | Durable ACP broker (`--serve`, `--attach`, event log, replay, control handover, turns, client names, pending permissions, vault, MCP injection) | built | Broker server, segmented masked log, replay, controller/observer handover, turn events, client names, pending permission queue, vault masking, and absolute-path `type: "stdio"` MCP injection are built. Not yet added: showing who holds control on the pane name bar and Record Manager State column (section 4.8). |
+| 2 | Standard sign-in through `authMethods` and browser relay | partly built | Built: `remote agent-auth` browser relay through the shim loopback tunnel and the Bus v5 non-focus-stealing sign-in approval popup across open terminals. Missing: ACP `authMethods` (`agent` and `terminal` sign-in) and `auth/status` in the broker and interface, plus routing remote sign-in into interface panes (sections 8.1–8.2, 9.7 item 7). |
+| 3 | Official ACP registry install | partly built | Built: local `registry.json` loader with 24-hour cache and offline fallback, on-demand binary archive and pinned `npx`/`uvx` install with SHA-256 and confirmation checks, `default-agent`, and local broker resolution. Missing: replacing the five pinned harnesses in `remote agent-install` (`harnesses.rs`, `deploy.rs`) for `--host` installs. |
+| 4 | Backmux interface, slash commands, wizard, no-agent setup | partly built | Built: `backmux interface`, `Ctrl-Space /`, `start shell\|interface`, `/` menu with CLI parity, `@` completion, `/agent`, `/<harness>:<command>`, streaming replies, folded reasoning (`Ctrl-O`), tool calls, plan checklist, permission box, diff panel (`Ctrl-G` / `/diff`), `Ctrl-T`, `Shift-Tab`, `/wizard`, and `agent-features off`. Missing: ACP v2 whole-message upserts, `state_update`, `tool_call_content_chunk`, `terminal_update`/`terminal_output_chunk`, `plan_update`/`plan_removed`, `subagent_update` tree, `session_message`, `usage_update`, `compaction_update`, the brokered MCP call timeline view (section 6.7), and the agent that runs the system (section 6.8). |
+| 5 | `msg` to ACP brokers, board, orchestration MCP tools, workflows, watchdog | not started | `backmux msg` delivers only to terminal processes and file-backed inboxes (`acp-msg` is not merged on `dev` `801889c`); no board, orchestration tools, JSON/script workflow runner, CI runner, or watchdog exists yet. |
+| 6 | Sandbox and permission policies (section 9.5) | partly built | Built: `backmux network ls\|create\|inspect\|rm\|connect\|disconnect`, compiled default allow list and `allow.d`, native C Linux (`pivot_root`, namespaces, private `HOME`, harness projection, Landlock, seccomp) and macOS (`sandbox-exec`) sandbox, host-side Rust HTTP/HTTPS/SNI allow-list proxy, live network switching, and `-p` port forwarding. Missing: named permission policies (`--policy`), broker automatic permission answering from a policy, default-sandboxed agents with permission checks off, sandbox options in MCP/ACP/interface, `--sandbox` with `--host` in the shim, and Claude Code lock-file sharing. |
 
 Every ACP claim on this page was checked on agentclientprotocol.com on
 2026-12-09: the v1 protocol pages, the v2 migration guide, the RFD pages,
@@ -114,17 +124,23 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
 
 ## 2. What exists today
 
-Each item names the code that implements it.
+Each row names the code and tests that implement the part on `dev` `801889c`.
 
-| Part | What it does | Code |
+| Part | What it does | Code and tests |
 | --- | --- | --- |
-| `backmux acp` | Bridges an editor's ACP client on standard input and output to a harness, locally or with `--host`. Adds Backmux's MCP server to each session, puts vault secrets in the agent's environment, and masks them in its output. | `crates/backmux-core/src/acp/broker.rs`, `src/runtime/remote_acp.c` |
-| ACP client library | `initialize`, `authenticate`, and session new, prompt, cancel, resume, close, and steering, with a permission policy. Only its tests use it. It parses only `compaction_update` and usage updates; every other update is passed through unread. | `crates/backmux-core/src/acp/client.rs`, `protocol.rs` |
-| Harness list | Five harnesses (claude, codex, opencode, agy, gemini), each with its command, ACP arguments, and secret names. | `crates/backmux-core/src/acp/harnesses.rs` |
-| `remote agent-install` | Installs a pinned harness version under `~/.cache/backmux/agents/` on a remote machine and checks its SHA-256 digest. | `crates/backmux-core/src/acp/deploy.rs`, `src/runtime/remote_agent.c` |
-| `remote agent-auth` | Runs a harness's sign-in command on a remote machine and relays the browser's callback through the shim's loopback tunnel. | `src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`, `crates/backmux-core/src/oauth/` |
-| `backmux mcp` | Serves Backmux commands as MCP tools, and brokers registered MCP servers with discovery tools and secret masking. | `crates/backmux-core/src/mcp/` |
-| Messages | `msg`, `inbox` and `monitor`. A message to a terminal process is typed into its input behind a header. | `src/runtime/inbox.c`, `src/console/chat_send.c` |
+| Durable ACP broker (`backmux acp`) | `backmux acp --serve` runs one ACP agent as a server record, locally or with `--host`, holding `console/<id>.acp.lock` and serving `console/<id>.acp.sock`. Writes a `0600` masked segmented event log (`logs/<id>.acp.<N>`), replays to joining clients with `replay_complete`, enforces one controller and read-only observers (`_backmux/take_control`), tracks client names, turn state (`turn_started`, `turn_ended`), and pending permissions across handovers, recovers sessions via `session/resume` or `session/load`, injects vault secrets and masks output, and adds `backmux mcp --session <id>` with an absolute path and `type: "stdio"`. `backmux acp --attach <id>` connects an editor; direct stdio `backmux acp` remains available (and serves as the no-socket fallback). | `crates/backmux-core/src/acp/server.rs`, `server_spawn.rs`, `server_handshake.rs`, `server_join.rs`, `server_replay.rs`, `server_turns.rs`, `server_perms.rs`, `server_state.rs`, `server_client.rs`, `event_log.rs`, `sock.rs`, `broker.rs`, `src/runtime/remote_acp.c`; `crates/backmux-core/src/acp/server_tests.rs`, `server_edge_tests.rs`, `server_fix_tests.rs`, `server_turn_tests.rs` |
+| Backmux interface (`backmux interface`) | Primary-screen interface (`ratatui` + `crossterm`) with an inline viewport that shrinks back after panels close, banner, input between rules, status line, `/help`, `/exit`, `!<command>`, `/` command menu with CLI parity and terminal handoff, `@` file completion, `/agent` attach/picker/install/default, `/<harness>:<command>` from `available_commands_update`, streaming replies, folded reasoning (`Ctrl-O`), tool calls with folded output, plan checklist, permission box and watcher status (`Ctrl-T` take control), diff panel (`Ctrl-G` / `/diff`), `Shift-Tab` mode cycling, first-run wizard (`/wizard`, `wizard done\|skipped`), and no-agent setup (`agent-features off`). `Ctrl-Space /` opens a new interface pane; `start interface` opens it from bare `backmux`. | `src/cli/interface.c`, `src/cli/launch_dispatch.c`, `src/console/mux_procs.c`, `src/console/mux_keys.c`, `src/runtime/config_cmd.c`, `crates/backmux-core/src/ui/`; `tests/test_interface.sh`, `tests/test_interface_session.sh`, `tests/test_interface_tools.sh`, `tests/test_interface_diff.sh`, `tests/test_interface_polish.sh`, `tests/fake_acp_agent.py` |
+| ACP agent registry and install | Fetches the official ACP `registry.json` with a 24-hour `0600` cache at `~/.cache/backmux/acp-registry.json` and offline fallback, lists installed and available agents, installs binary archives (`.tar.gz`, `.tgz`, `.zip`) into `~/.cache/backmux/agents/<id>/<version>/` with SHA-256 verification and pinned `npx`/`uvx` packages after one confirmation, writes `.approved` markers, resolves installed agents locally, and auto-starts or auto-attaches `default-agent`. | `crates/backmux-core/src/acp/registry.rs`, `registry_detect.rs`, `registry_net.rs`, `install.rs`, `archive_safe.rs`, `crates/backmux-core/src/ui/agent_picker.rs`, `agent_cmd.rs`; `tests/test_agent_registry.sh`, `crates/backmux-core/src/acp/registry_tests.rs`, `registry_security_tests.rs`, `archive_safe_tests.rs` |
+| ACP client library | `initialize`, `authenticate`, and session new, prompt, cancel, resume, close, and steering, with a `PermissionPolicy`. Used only by its own tests; parses only `compaction_update` and usage updates. | `crates/backmux-core/src/acp/client.rs`, `protocol.rs`, `mod.rs` |
+| Built-in harness list and `remote agent-install` | Five built-in harnesses (claude, codex, opencode, agy, gemini) with commands, ACP arguments, and vault secret mappings, plus remote pinned installation under `~/.cache/backmux/agents/` with SHA-256 verification. | `crates/backmux-core/src/acp/harnesses.rs`, `deploy.rs`, `src/runtime/remote_agent.c` |
+| `remote agent-auth` and Bus v5 sign-in approval popup | Runs a harness login command on a remote machine through `backmux-shim`, relays loopback OAuth callbacks over the shim tunnel, and broadcasts sign-in approvals over Bus v5 (`approval_open` / `approval_done`) to a non-focus-stealing popup above the bar across open terminals (`Ctrl-Space a` or click `[Authorize]` / `[Deny]`). | `src/runtime/remote_agent.c`, `src/runtime/remote_auth_approval.c`, `src/runtime/shim_oauth.c`, `src/store/approvals.c`, `src/console/mux_approval.c`, `src/console/bus.h`, `crates/backmux-core/src/oauth/`; `tests/test_agent_auth_approval.sh`, `tests/shim_oauth_test.c` |
+| Managed sandbox networks (`backmux network`) | `backmux network ls\|create\|inspect\|rm\|connect\|disconnect` managing host allow lists in `~/.config/backmux/networks/<name>.txt`, built-in `none`, `host`, and compiled `default` (`data/sandbox/default-allow.txt`) extended by `~/.config/backmux/policies/allow.d/*.txt`. | `src/store/networks.c`, `src/runtime/network_cmd.c`, `data/sandbox/default-allow.txt`; `tests/test_network.sh`, `tests/network_test.c` |
+| Native process sandbox (`--sandbox`) | Native C sandbox (no `bwrap`) supporting `-v HOST:PATH[:ro]`, `--read-only`, `--tmpfs PATH`, `--network none\|host\|default\|NAME`, and `-p HOSTPORT:PORT` (refusing `--privileged`) with recipe persistence. On Linux: user, mount, PID, and network namespaces, default-deny `pivot_root`, private per-launch `HOME`, git worktree support, harness config read-only with allow-listed writable state, hidden store/config/vault and host socket directories (`/run`, `/var/run`, `~/.docker/run`, `/mnt/wslg`, `/mnt/wsl`), Landlock, and seccomp. On macOS: generated `sandbox-exec` profile. | `src/sandbox/`, `src/cli/run_options.c`, `src/cli/docker_run.c`, `src/runtime/sandbox_prep.c`; `tests/test_sandbox.sh`, `tests/test_sandbox_harnesses.sh`, `tests/test_sandbox_root.sh` |
+| Sandbox allow-list proxy and port forwarding | Host-side Rust HTTP/HTTPS/SNI allow-list proxy bridged into the sandbox network namespace over a read-only bridge socket, enforcing exact host/SNI checks, SSRF defense, live `network connect`/`disconnect` with open-tunnel cut, and `-p` port forwarding. | `crates/backmux-core/src/sandbox/`, `src/runtime/sandbox_proxy.c`; `tests/test_sandbox_proxy.sh`, `crates/backmux-core/src/sandbox/body_tests.rs`, `http_tests.rs`, `server_tests.rs` |
+| Vault and secret masking | Encrypted per-user vault (`<store>/vault`, mode `0600`, `BMV1`, XChaCha20-Poly1305 with HKDF-SHA256 machine/user key) injecting `--secret` values into process environments and masking them as `[secret:NAME]` in output, logs, and ACP/MCP traffic. | `crates/backmux-core/src/vault/`, `src/runtime/secret_cmd.c`, `src/runtime/secret_mask.c`; `tests/test_secret.sh` |
+| `backmux mcp` | Bare `backmux mcp` (C) serves non-interactive CLI commands as MCP tools while refusing `secret` and `--secret`; Rust discovery mode (`--session`) brokers registered MCP servers from `~/.config/backmux/mcp.json` with `backmux_catalog`, `backmux_describe`, `backmux_call`, `backmux_delegate`, and secret masking. | `src/cli/mcp.c`, `crates/backmux-core/src/mcp/`; `tests/test_mcp.sh` |
+| Messages | `msg`, `inbox`, and `monitor`. Delivers messages to terminal processes (typed behind a sender header), file-backed inboxes, and held queues across linked machines. Does not yet deliver to ACP brokers. | `src/runtime/inbox.c`, `src/console/chat_send.c`, `src/runtime/linked_msgs.c`; `tests/test_msg_sender.sh`, `tests/test_link_chat.sh` |
+| Prior-boot `lost` reconciliation | Reconciles local process records left unstamped from a prior boot as `lost` (with no exit code) and unlinks their dead console sockets. | `src/store/reconcile.c`, `src/runtime/state.c`, `src/runtime/list.c`, `src/console/mux_procs.c`; `tests/test_boot_reconcile.sh` |
 
 ## 3. Terms
 
@@ -962,11 +978,13 @@ owner can change.
 
 ## 13. Implementation and review
 
-The owner decided (2026-12-09) that agy (breezy_cable) implements and may
-run its own swarms of agents, and Claude (vivid_cavern) reviews and tests.
-Each step in section 10 is one or more branches. A branch merges to `main`
-after Claude's review passes and `make ci` passes. Defects found on the way
-are fixed without waiting for the owner.
+The owner decided (2026-12-09) that agy implements and may run its own
+swarms of agents, and Claude reviews and tests. Chat names rotate per pane
+and restart, so collaboration is tracked by role rather than chat name. Each
+step in section 10 is one or more branches. A reviewed branch merges into
+`dev` after Claude's review passes and `make ci` passes; `main` is the
+owner's branch. Defects found on the way are fixed without waiting for the
+owner.
 
 ## 14. Not covered
 

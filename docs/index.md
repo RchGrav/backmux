@@ -55,7 +55,7 @@ is available without a network connection or separate documentation files.
 - [Remote machines](remote.md): processes started on other computers with `--host`, the shim, and its protocol.
 - [Linked terminals](linked-workspaces.md): one map shared by a machine's terminals, linked machines, and the MCP and ACP adapters.
 - [The view redesign](view-redesign.md): one new-pane key, a keyboard-driven windows panel, views of any size, the fill rule, and divider positions kept for each view.
-- [ACP agents and the Backmux interface](acp-interface.md): the design for brokered ACP agents, the Backmux interface, the first-run wizard, workflows, CI, and sandboxes (proposed).
+- [ACP agents and the Backmux interface](acp-interface.md): the design and build status for brokered ACP agents, the Backmux interface, the first-run wizard, workflows, CI, and sandboxes (partly built on `dev`).
 - [Events, not polling](events-not-polling.md): the places where code still wakes on a timer or sleeps and retries, and the order in which to replace them with events (proposed).
 - [Backmux interface plan](backmux-interface-plan.md): how the interface looks (transcript, input between rules, status line, diff panel), its keys and commands, and its build branches.
 - [Secrets](secrets.md): an encrypted vault bound to the machine and the person, secrets given to programs at launch, and masking.
