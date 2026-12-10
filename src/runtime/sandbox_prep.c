@@ -149,6 +149,12 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         }
     }
 
+    if (backmux_sandbox_apply_harness_paths(cfg, opts->argc, opts->argv, err, sizeof(err)) != 0) {
+        fprintf(stderr, "backmux: error: %s\n", err);
+        free(cfg);
+        return BACKMUX_EXIT_USAGE;
+    }
+
     if (backmux_sandbox_validate_cfg(cfg, err, sizeof(err)) != 0) {
         fprintf(stderr, "backmux: error: %s\n", err);
         free(cfg);

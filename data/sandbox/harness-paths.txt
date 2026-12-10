@@ -1,0 +1,115 @@
+# Backmux sandbox: per-harness writable sign-in, config, and state paths.
+# Format:
+#   [harness:NAME]           Matches executable basename NAME, NAME-*, or NAME_*.
+#   dir ~/PATH               Writable directory inside read-only HOME (created 0700 if absent).
+#   env KEY=VALUE            Default env var set inside sandbox when not overridden by -e (~ expands to HOME).
+#
+# Every entry keeps the rest of HOME (~/.bashrc, ~/.config/systemd/user, etc.) read-only.
+
+[harness:claude]
+# Claude Code and claude-agent-acp (Anthropic).
+# source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR redirects .claude.json into ~/.claude)
+# source: crates/backmux-core/src/acp/harnesses.rs
+dir ~/.claude
+env CLAUDE_CONFIG_DIR=~/.claude
+
+[harness:codex]
+# Codex CLI and codex-acp (OpenAI).
+# source: https://github.com/openai/codex (CODEX_HOME defaults to ~/.codex)
+# source: crates/backmux-core/src/acp/harnesses.rs
+dir ~/.codex
+
+[harness:gemini]
+# Gemini CLI (Google).
+# source: https://github.com/google-gemini/gemini-cli (~/.gemini settings, OAuth creds, sessions)
+# source: crates/backmux-core/src/acp/harnesses.rs
+dir ~/.gemini
+dir ~/.config/gemini
+
+[harness:agy]
+# Antigravity agy and agy-acp-server (Google).
+# source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs and state)
+# source: crates/backmux-core/src/acp/harnesses.rs
+dir ~/.gemini
+dir ~/.config/agy
+dir ~/.local/share/agy
+dir ~/.cache/agy
+
+[harness:antigravity]
+# Antigravity CLI alias.
+# source: src/console/agents.c
+dir ~/.gemini
+dir ~/.config/agy
+dir ~/.local/share/agy
+dir ~/.cache/agy
+
+[harness:opencode]
+# opencode and opencode-acp.
+# source: https://github.com/anomalyco/opencode (XDG config/data/cache under opencode)
+# source: crates/backmux-core/src/acp/harnesses.rs
+dir ~/.config/opencode
+dir ~/.local/share/opencode
+dir ~/.cache/opencode
+
+[harness:goose]
+# goose (Block).
+# source: https://github.com/block/goose (XDG config/data/cache under goose)
+# source: data/sandbox/default-allow.txt
+dir ~/.config/goose
+dir ~/.local/share/goose
+dir ~/.cache/goose
+
+[harness:qwen]
+# Qwen Code CLI.
+# source: https://github.com/QwenLM/qwen-code (~/.qwen config and auth state)
+dir ~/.qwen
+
+[harness:copilot]
+# GitHub Copilot CLI.
+# source: https://docs.github.com/en/copilot (~/.config/github-copilot, ~/.copilot)
+# source: src/console/agents.c
+dir ~/.config/github-copilot
+dir ~/.copilot
+
+[harness:cursor]
+# Cursor Agent CLI (cursor-agent).
+# source: data/sandbox/default-allow.txt
+dir ~/.cursor
+dir ~/.config/cursor
+
+[harness:aider]
+# aider.
+# source: https://github.com/Aider-AI/aider (~/.aider, ~/.config/aider)
+# source: src/console/agents.c
+dir ~/.aider
+dir ~/.config/aider
+
+[harness:pi]
+# pi coding agent.
+# source: src/console/agents.c
+dir ~/.pi
+dir ~/.config/pi
+
+[harness:crush]
+# crush coding agent.
+# source: src/console/agents.c
+dir ~/.config/crush
+dir ~/.local/share/crush
+
+[harness:hermes]
+# hermes agent.
+# source: src/console/agents.c
+dir ~/.hermes
+dir ~/.config/hermes
+
+[harness:kiro]
+# Kiro CLI (ACP registry).
+# source: data/sandbox/default-allow.txt ([registry:acp])
+dir ~/.kiro
+dir ~/.config/kiro
+
+[harness:devin]
+# Devin CLI (ACP registry).
+# source: data/sandbox/default-allow.txt ([registry:acp])
+dir ~/.devin
+dir ~/.config/devin

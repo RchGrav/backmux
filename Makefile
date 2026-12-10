@@ -75,6 +75,8 @@ HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
 DEFAULT_ALLOW_TXT := data/sandbox/default-allow.txt
 DEFAULT_ALLOW_GEN := gen/default_allow.c
+HARNESS_PATHS_TXT := data/sandbox/harness-paths.txt
+HARNESS_PATHS_GEN := gen/harness_paths.c
 # The shims a --host launch copies to a remote machine, embedded: the one
 # built here, and those for other systems and processors in remote-builds/
 # (scripts/build_remote_builds.sh makes them). The shim built here is named
@@ -96,9 +98,9 @@ endif
 REMOTE_GEN := gen/remote_embed.c
 STRIP ?= strip
 
-OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/remote_embed.o $(VTERM_OBJS)
-SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/harness_paths.o obj/gen/remote_embed.o $(VTERM_OBJS)
+SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) obj/gen/harness_paths.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/harness_paths.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -175,6 +177,18 @@ obj/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
 	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
 obj-test/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(HARNESS_PATHS_GEN): $(HARNESS_PATHS_TXT) scripts/gen_harness_paths.sh
+	@mkdir -p $(dir $@)
+	sh scripts/gen_harness_paths.sh $(HARNESS_PATHS_TXT) > $@.tmp && mv $@.tmp $@
+
+obj/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj-test/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 

@@ -20,6 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+export REAL_HOME="${HOME:-}"
 export HOME="$TEST_ROOT/home"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_STATE_HOME="$HOME/.local/state"
@@ -362,6 +363,77 @@ EOF
         pass "recall preserves sandbox settings on relaunch"
     else
         fail "recall persisted sandbox (out=$recall_out)"
+    fi
+
+    # 5j. Harness writable-paths table: non-harness stays ro; harness auto-creates 0700 dir, supports atomic config rename, rejects symlink.
+    if [ ! -e "$HOME/.claude" ]; then
+        out=""
+        rc=0
+        out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
+            ! mkdir "$HOME/.claude" 2>/dev/null && echo NON_HARNESS_RO_OK
+        ' 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "NON_HARNESS_RO_OK" && [ ! -e "$HOME/.claude" ]; then
+            pass "non-harness command does not create or unlock ~/.claude"
+        else
+            fail "non-harness ~/.claude isolation (rc=$rc out=$out)"
+        fi
+    fi
+
+    mkdir -p "$TEST_ROOT/work/fakebin"
+    cat > "$TEST_ROOT/work/fakebin/claude" <<'EOF'
+#!/bin/sh
+set -e
+test "$CLAUDE_CONFIG_DIR" = "$HOME/.claude"
+echo '{"ok":true}' > "$CLAUDE_CONFIG_DIR/.claude.json.tmp"
+mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp" "$CLAUDE_CONFIG_DIR/.claude.json"
+echo session > "$HOME/.claude/session.txt"
+! touch "$HOME/.bashrc" 2>/dev/null
+echo FAKE_CLAUDE_OK
+EOF
+    chmod 755 "$TEST_ROOT/work/fakebin/claude"
+    out=""
+    rc=0
+    out="$(PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --read-only --network none -- claude 2>&1)" || rc=$?
+    claude_mode="$(stat -c '%a' "$HOME/.claude" 2>/dev/null || echo '')"
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "FAKE_CLAUDE_OK" && \
+       [ "$claude_mode" = "700" ] && [ -f "$HOME/.claude/.claude.json" ] && \
+       [ -f "$HOME/.claude/session.txt" ] && [ ! -e "$HOME/.bashrc" ]; then
+        pass "harness claude auto-creates 0700 ~/.claude, writes/renames config, keeps ~/.bashrc ro"
+    else
+        fail "harness claude rw_paths (rc=$rc mode=$claude_mode out=$out)"
+    fi
+
+    # Symlink planted at ~/.codex must be refused (never followed).
+    ln -s "$TEST_ROOT/outside" "$HOME/.codex"
+    cat > "$TEST_ROOT/work/fakebin/codex" <<'EOF'
+#!/bin/sh
+echo CODEX_RAN
+EOF
+    chmod 755 "$TEST_ROOT/work/fakebin/codex"
+    expect_fail_grep "symlinked harness dir ~/.codex is refused" \
+        "refused|symlink|not a directory" \
+        env PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- codex
+
+    # Real claude binary test (when installed on host, using an isolated scratch HOME).
+    REAL_CLAUDE=""
+    for cand in "$(command -v claude 2>/dev/null || true)" "${REAL_HOME:+$REAL_HOME/.local/bin/claude}"; do
+        if [ -n "$cand" ] && [ -x "$cand" ]; then REAL_CLAUDE="$cand"; break; fi
+    done
+    if [ -n "$REAL_CLAUDE" ]; then
+        CLAUDE_HOME="$TEST_ROOT/claude_home"
+        mkdir -p "$CLAUDE_HOME/.config/backmux" "$CLAUDE_HOME/.local/state/backmux"
+        out=""
+        rc=0
+        out="$(HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
+            "$BIN" run --sandbox --network none -- "$REAL_CLAUDE" --version 2>&1)" || rc=$?
+        rc2=0
+        HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
+            "$BIN" run --sandbox --network none -- "$REAL_CLAUDE" mcp list >/dev/null 2>&1 || rc2=$?
+        if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ -f "$CLAUDE_HOME/.claude/.claude.json" ]; then
+            pass "real claude --version and config write succeed inside --sandbox with scratch HOME"
+        else
+            fail "real claude inside --sandbox (rc=$rc rc2=$rc2 out=$out)"
+        fi
     fi
 
     # Corrupt sandbox_read_only to a non-boolean and verify record load refuses it.

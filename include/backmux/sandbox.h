@@ -12,6 +12,12 @@
 #define BACKMUX_SANDBOX_MAX_HIDDEN    16
 #define BACKMUX_SANDBOX_MAX_RW        16
 #define BACKMUX_SANDBOX_MAX_ALLOW_ENV 64
+#define BACKMUX_SANDBOX_MAX_SET_ENV   8
+
+struct backmux_sandbox_set_env {
+    char key[64];
+    char val[BACKMUX_PATH_MAX];
+};
 
 struct backmux_sandbox_mount {
     char host[BACKMUX_PATH_MAX];
@@ -35,8 +41,20 @@ struct backmux_sandbox_cfg {
     int rw_count;
     char allow_env[BACKMUX_SANDBOX_MAX_ALLOW_ENV][128];
     int allow_env_count;
+    struct backmux_sandbox_set_env set_env[BACKMUX_SANDBOX_MAX_SET_ENV];
+    int set_env_count;
     int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
 };
+
+/* Compiled harness writable-paths table (gen/harness_paths.c). */
+extern const char *const backmux_harness_paths_lines[];
+
+/* Match launched program against data/sandbox/harness-paths.txt, safely create
+ * absent 0700 harness directories under HOME (never following symlinks), and
+ * populate cfg->rw_paths and cfg->set_env. */
+int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
+                                        int argc, char *const *argv,
+                                        char *err, size_t err_cap);
 
 /* Parse HOST:PATH[:ro|:rw] into *out. Returns 0 on success, -1 with err set. */
 int backmux_sandbox_parse_mount(const char *spec, struct backmux_sandbox_mount *out,
