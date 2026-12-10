@@ -89,6 +89,16 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    agents without permission prompts (section 9.5), so a protection that
    fails silently puts that person's work at risk.
 
+   The protection layer is thin and stays out of the way. **(decided,
+   the owner, 2026-12-10)** It asks no questions while an agent works,
+   and it adds little time to a launch. On 2026-12-10, `--sandbox` added
+   2 ms to starting a program with `--network none`, and 19 ms with the
+   allow-list proxy. Unwanted changes do not outlast the launch. After a
+   sandboxed program ends, only its changes in these places remain: the
+   working folder, writable `-v` folders, and the harness folders that the
+   sandbox shares with the person's own harness. Everything else that the
+   program wrote is discarded, including its private home and its `/tmp`.
+
 ## 2. What exists today
 
 Each item names the code that implements it.
