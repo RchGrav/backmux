@@ -648,7 +648,7 @@ static bool thread_alive(const struct chat *c, const struct chat_thread *t) {
     if (!c->host.store) return true;
     bool listed = false; /* a machine whose link is down: messages to it are held */
     if (t->kind == TH_OPERATOR && strchr(t->key, '@'))
-        return link_lists_running(c->host.store, backmux_console_home(), t->key, &listed) || !listed;
+        return t->unread > 0 || link_lists_running(c->host.store, backmux_console_home(), t->key, &listed) || !listed;
     if (t->kind == TH_OPERATOR) return backmux_inbox_live(c->host.store, t->key);
     if (t->kind == TH_OUTSIDE) return t->unread > 0; /* no reply address: gone once read */
     struct backmux_run_record r;

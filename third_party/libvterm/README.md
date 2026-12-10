@@ -39,3 +39,9 @@ replace these files from a new release tarball and rerun `make check`.
   Backmux parses OSC 8 through the state's fallback and keeps the addresses
   (`src/screen/links.c`). Marked `backmux patch` in `include/vterm.h`,
   `src/vterm_internal.h`, `src/pen.c`, `src/screen.c`, and `src/vterm.c`.
+- Multi-byte UTF-8 sequences that follow ASCII in one `vterm_input_write`
+  and split across calls stay in `state->encoding_utf8` instead of starting
+  in `state->encoding[gl_set]` and resuming in `state->encoding_utf8` (which
+  emitted stray U+FFFD cells and shifted subsequent text right on the next
+  ASCII byte). `vterm_state_reset` also resets `state->encoding_utf8`.
+  Marked `backmux patch` in `src/state.c`.
