@@ -256,32 +256,31 @@ impl MaskStream {
 
         self.pending.extend_from_slice(chunk);
         let spans = self.masker.merged_matches(&self.pending);
-        let max_len = self.masker.max_pattern_len;
-        let full_safe = self.pending.len().saturating_sub(max_len.saturating_sub(1));
+        let tail_prefix_len = self.masker.longest_prefix_suffix(&self.pending);
+        let tail_prefix_start = if tail_prefix_len > 0 {
+            Some(self.pending.len() - tail_prefix_len)
+        } else {
+            None
+        };
 
         let mut out = Vec::new();
         let mut cursor = 0;
         let mut held_start: Option<usize> = None;
 
         for (start, end, pat) in spans {
-            // A match that ends near the buffer tail could still be extended by
-            // a longer or overlapping secret once more bytes arrive.
-            let suffix_after = &self.pending[start..];
-            let could_extend = start >= full_safe
-                && self
-                    .masker
-                    .patterns
-                    .iter()
-                    .any(|p| p.len() > suffix_after.len() && p.starts_with(suffix_after));
-            let suffix_len = if end > full_safe {
-                self.masker.longest_prefix_suffix(&self.pending[start + 1..])
-            } else {
-                0
-            };
-            let could_overlap_tail = suffix_len > 0 && self.pending.len() - suffix_len < end;
-            if could_extend || could_overlap_tail {
-                held_start = Some(start);
-                break;
+            // Leftmost-longest: if an incomplete longer secret starts at or
+            // before `start`, hold back from that earlier start; if one starts
+            // inside `(start..end)`, hold back from `start` so overlapping
+            // matches can still merge once more bytes arrive.
+            if let Some(tps) = tail_prefix_start {
+                if tps <= start {
+                    held_start = Some(tps);
+                    break;
+                }
+                if tps < end {
+                    held_start = Some(start);
+                    break;
+                }
             }
             out.extend_from_slice(&self.pending[cursor..start]);
             out.extend_from_slice(&self.masker.replacements[pat]);
@@ -440,5 +439,30 @@ mod tests {
         }
         actual.extend_from_slice(&stream.finish());
         assert_eq!(actual, b"before [secret:PEM] after");
+    }
+
+    #[test]
+    fn streaming_nested_secrets_leftmost_longest() {
+        let masker = Arc::new(
+            SecretMasker::from_pairs([
+                ("PW", "hunter22hunter"),
+                ("URL", "postgres://u:hunter22hunter@db/x"),
+            ])
+            .unwrap(),
+        );
+        // Completing the outer URL secret across a chunk boundary masks the whole URL.
+        let mut s = MaskStream::new(Arc::clone(&masker));
+        let out1 = s.push(b"dsn=postgres://u:hunter22hunter@d");
+        assert_eq!(out1, b"dsn=");
+        let out2 = s.push(b"b/x ok");
+        assert_eq!(out2, b"[secret:URL] ok");
+        assert!(s.finish().is_empty());
+
+        // If the outer URL does not complete, the inner PW is still masked.
+        let mut s2 = MaskStream::new(Arc::clone(&masker));
+        let mut got = s2.push(b"dsn=postgres://u:hunter22hunter@d");
+        got.extend_from_slice(&s2.push(b"_other"));
+        got.extend_from_slice(&s2.finish());
+        assert_eq!(got, b"dsn=postgres://u:[secret:PW]@d_other");
     }
 }

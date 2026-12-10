@@ -152,13 +152,13 @@ tokens, and gives them to the programs that use them.
    hard line breaks, TUI-wrapped rows (where the program positions the cursor
    rather than soft-wrapping), or values that have scrolled partly off screen.
    What each view shows:
-   - Foreground `run` output, `logs`, `logs -f`, `backmux --tail`, and `peek`
-     show masked output; held prefix bytes appear once the next bytes arrive
-     or the stream ends.
+   - Foreground `run` (without `-i` or `-t`), `logs`, `logs -f`,
+     `backmux --tail`, and `peek` show masked output; held prefix bytes appear
+     once the next bytes arrive or the stream ends.
    - A `-t` attach and a workspace pane show the live terminal screen unmasked.
    - A pipe-mode client (`run -i` / `-di` without `-t`) first replays the
      masked `.log` (plus any currently held prefix) for output printed before
-     it connected, then receives live output.
+     it connected, then receives live raw (unmasked) output.
    Detached `-d --secret` launches keep a background helper process to record
    the exit status and mask saved output on write.
    If a vault file exists on disk but cannot be opened or decrypted, Backmux

@@ -674,9 +674,9 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
         };
         end = backmux_client_run(&c);
         run_errno = errno;
-        /* On live overflow ('R'), EOF while running (e.g. waiter SIGKILLed),
-         * or any unread tail past live_dec.log_pos, seamlessly catch up from
-         * the store .log/.output using file-watch mode (record_dir + pidfd). */
+        /* On live overflow ('R'), EOF while running (e.g. output-capture helper
+         * SIGKILLed), or any unread tail past live_dec.log_pos, seamlessly catch
+         * up from the store .log/.output using file-watch mode (record_dir + pidfd). */
         if (!f.detached && (f.live_dec.resumed || end == BACKMUX_CLIENT_OUTPUT_ENDED)) {
             int fb_notify = f.live_dec.resumed ? notify_fd : -1;
             end = follow_file_from(&f, store, r, fb_notify, keyboard, &keys,
