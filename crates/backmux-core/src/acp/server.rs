@@ -294,6 +294,7 @@ where
                 let _ = w.try_push(notice.clone());
             }
             stopping.store(true, Ordering::SeqCst);
+            pre.fail_startup(&e);
             flush_and_join_all(pre.clients.into_values().collect(), CLIENT_WRITE_TIMEOUT);
             let _ = connect_unix_socket(&socket_path);
             let _ = accept_thread.join();

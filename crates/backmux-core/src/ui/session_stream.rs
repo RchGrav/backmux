@@ -12,8 +12,38 @@ use ratatui::text::Line;
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
+use super::config_picker::PolicyChoice;
 use super::format_ui::{parse_backmux_msg, sanitize_agent_text, AgentTextSanitizer};
 use super::markdown::MarkdownStream;
+
+/// What a session call asks the caller to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Send this JSON-RPC message to the broker.
+    Send(Value),
+    /// Print these entries in the transcript.
+    Print(Vec<TranscriptEntry>),
+}
+
+/// Where the session is attached and how this pane joins it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTarget {
+    /// The broker's record ID.
+    pub broker_id: String,
+    /// The harness name: the status line's first item and the prefix of
+    /// the harness's commands.
+    pub harness: String,
+    /// The machine the harness runs on, when it is not this one.
+    pub machine: Option<String>,
+    /// The folder named in `session/resume` or `session/load`.
+    pub cwd: String,
+    /// Ask for control when joining (`_meta.backmux.role`).
+    pub want_control: bool,
+    /// The name other clients' notices use (`_meta.backmux.client.name`).
+    pub client_name: String,
+    /// Optional policy the interface applies automatically upon holding control.
+    pub desired_policy: Option<PolicyChoice>,
+}
 
 /// Longest folded reasoning line, in characters after "Thinking… ".
 const FOLD_CHARS: usize = 60;

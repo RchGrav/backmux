@@ -84,46 +84,72 @@ exit status appears as a notice.
 !<command> runs with $SHELL -c, or /bin/sh -c when SHELL is unset. Its
 standard input is /dev/null, and its output appears in the transcript.
 
-First-run wizard: when the wizard setting is unset, the interface starts with
-the line "First run: set up Backmux? Enter to start, Esc to skip". Esc saves
-wizard skipped, and the offer does not return. Leaving the wizard that the
-offer opened also saves wizard skipped. /wizard runs the wizard at any time.
+First-run setup: bare backmux opens a shell prompt by default; while wizard is
+unset and agent-features is not off, the shell's name bar shows a hint for
+Ctrl-Space / to open backmux interface. When backmux interface opens with
+wizard unset (and agent-features on), it checks installed built-in harnesses
+and cached ACP registry agents on PATH and in ~/.cache/backmux/agents without
+touching the network, and probes sign-in state over ACP without reading
+credential files.
+- With a harness that is signed in, needs its adapter downloaded, or did not
+  answer/failed with no signed-out option, Backmux asks "Start with <Name>?"
+  with its status and lists other detected harnesses below it.
+- With installed harnesses that are signed out (and none signed in or awaiting
+  adapter download), Backmux offers each signed-out harness with its sign-in
+  command, runs sign-in on the terminal, re-probes in the background (Esc
+  cancels), and keeps timed-out or failed harnesses visible.
+- With no harnesses installed, Backmux offers the five built-in harnesses to
+  install plus "No agents (terminal multiplexer only)" (which saves
+  agent-features off, start shell, and wizard done).
+Before starting the chosen agent, a final step asks whether bare backmux
+should keep opening the shell (default, start shell) or open the interface
+(start interface). Defaults (default-agent, chat-name from $USER when valid,
+start, and wizard done) are saved once the agent session joins. Esc skips
+setup and saves wizard skipped. Typing /wizard opens the full setup questions
+directly, and /wizard runs them again at any time.
 
-The wizard asks one question at a time above the input. Up and Down select a
+/wizard asks one question at a time above the input. Up and Down select a
 choice, Enter chooses it, and Esc goes back one step or, on the first step,
-closes the wizard. The steps:
-  1. Agent harnesses: lists the harnesses whose program is on PATH or in
-     ~/.cache/backmux/agents. It starts no harness and checks no sign-in.
+closes the wizard. The steps (numbered sequentially):
+  1. Agent harnesses: lists installed harnesses and how many more are in
+     /agent. Sign-in is checked when an agent starts.
   2. Use: with agents, or terminal multiplexer only (agent-features off).
-  3. Chat name: proposes your saved chat name or $USER.
-  4. Remote machines: later, or an address for backmux connect.
-  5. Start with: the shell (panes) or the interface for bare backmux.
+  3. Default agent (when agents are on): installed harnesses first (never
+     preselecting None when an agent is installed), then None and available.
+  4. Chat name: proposes your saved chat name or $USER.
+  5. Remote machines: later, or an address for backmux connect.
+  6. Start with: the shell (panes) (default when unset or with no agents) or
+     the interface for bare backmux.
 The summary saves the answers with backmux config set, so the values are
 checked as that command checks them, and creates
 ~/.config/backmux/policies/default.txt if it does not already exist. A
 refused value, such as a chat name that is taken, stays on the summary with
 the error. After a save, backmux connect runs on the terminal when you gave
-an address. backmux help config describes the agent-features, start, and
-wizard settings.
+an address; otherwise, when agents are on and a default agent is set, the
+interface starts it. backmux help config describes the agent-features,
+default-agent, start, and wizard settings.
 
 Agents: /agent opens the ACP registry selector when no single broker runs,
-listing agents as Installed, Available to install, or Unsupported (use
-/agent list to open it at any time). Choosing an available agent installs
-it into ~/.cache/backmux/agents/<id>/<version>/ (prompting once when no
-SHA-256 digest is listed, and refusing any mismatched digest) and starts
-its ACP broker. /agent default [<id>|none] shows, sets, or clears the
-default-agent setting. With agent-features on and default-agent set,
-backmux interface attaches to a running broker of that agent in the
-current directory or starts one (Esc cancels startup and leaves it idle).
-/agent <harness> -- <command> runs <command> as the agent, and /agent <id>
-attaches to a running broker. Agents started with /agent or default-agent run
-sandboxed under the default policy unless --no-sandbox or a policy with
-sandbox off is given. Policy or sandbox configuration errors refuse the
-launch. If the kernel or environment refuses the sandbox (missing user
-namespaces, AppArmor, or root), the agent runs unsandboxed and permissions
-fall back to ask (or allow-all with --dangerously-skip-permissions). The
-broker is a server record: it keeps running after the interface exits, and
-backmux end <id> stops it.
+listing agents as Installed (including built-in CLIs on PATH whose ACP
+adapter downloads when started), Available to install, or Unsupported (use
+/agent list to open it at any time). Choosing an available agent or an
+installed CLI without a cached adapter installs the adapter into
+~/.cache/backmux/agents/<id>/<version>/ (prompting once when no SHA-256
+digest is listed, and refusing any mismatched digest) and starts its ACP
+broker. /agent default [<id>|none] shows, sets, or clears the default-agent
+setting. With agent-features on and default-agent set, backmux interface
+attaches to a running broker of that agent in the current directory or
+starts one (Esc cancels startup and leaves it idle). While idle with
+default-agent set, submitting a prompt starts the default agent and sends
+that prompt to it. /agent <harness> -- <command> runs <command> as the
+agent, and /agent <id> attaches to a running broker. Agents started with
+/agent or default-agent run sandboxed under the default policy unless
+--no-sandbox or a policy with sandbox off is given. Policy or sandbox
+configuration errors refuse the launch. If the kernel or environment refuses
+the sandbox (missing user namespaces, AppArmor, or root), the agent runs
+unsandboxed and permissions fall back to ask (or allow-all with
+--dangerously-skip-permissions). The broker is a server record: it keeps
+running after the interface exits, and backmux end <id> stops it.
 
 When this pane attaches, the broker replays the session's agent messages,
 reasoning, and tool calls. Enter sends the input as a prompt. The agent's
@@ -203,5 +229,6 @@ With agent-features off, the menu leaves out /agent, /model, /mode, /options,
 /permissions, /diff, /clear, /mcp, and /acp, the status line says "no agents",
 and plain text or an agent command prints a notice.
 
-Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
-text prints a notice instead of sending input to an agent.
+Ctrl-Space remains the Backmux pane prefix. When no agent is attached and
+default-agent is unset, plain text prints a notice instead of sending input
+to an agent.

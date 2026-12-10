@@ -331,6 +331,7 @@ void mux_new_terminal(struct mux *m, int at) {
  * the active pane's working directory and placed the same way as prefix
  * Enter (mux_new_terminal). */
 void mux_new_interface(struct mux *m, int at) {
+    m->first_run_hint = false;
     if (mux_pane_total(m) >= MUX_MAX_PANES) {
         mux_notice(m, MUX_PANES_FULL);
         return;

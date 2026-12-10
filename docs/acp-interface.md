@@ -405,9 +405,14 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 
 ## 7. The first-run wizard and the no-agent setup
 
-1. The first time `backmux` runs, the Backmux interface prints the Backmux
-   name, looks like an agent harness, and offers the first-run wizard. The
-   wizard can be run again later with a slash command. **(decided)**
+1. Bare `backmux` on a terminal opens a shell prompt by default (with no chat
+   panel covering it). While `wizard` is unset (and `agent-features` is not
+   `off`), the active pane's name bar shows `Ctrl-Space / : agents and setup`.
+   Pressing `Ctrl-Space /` opens `backmux interface`, where first-run setup
+   chooses the default agent and finishes by asking whether bare `backmux`
+   should open the interface (`start interface`) or keep opening the shell
+   (`start shell`). `/wizard` runs the full setup questions again at any time.
+   **(decided)**
 2. Before it asks anything, the wizard looks for harnesses that are already
    installed and signed in. When it finds one, it offers that harness as
    the agent that runs the system, and the person can set Backmux up by

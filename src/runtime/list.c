@@ -829,6 +829,7 @@ int backmux_cmd_purge_action(const struct backmux_invocation *inv, const struct 
     const struct backmux_store *store = system_scope ? system_store : user_store;
     struct prune_sweep_stats stats;
     int rc = cmd_prune_store_all(store, lost, &stats);
+    backmux_sweep_auth_wraps(store->base);
     if (rc == 0)
         backmux_sig_note(inv, "Removed %d %s, unsaved process%s.\n", stats.removed, lost == 2 ? "lost" : "ended",
                       stats.removed == 1 ? "" : "es");

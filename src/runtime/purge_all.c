@@ -178,6 +178,7 @@ int backmux_cmd_purge_all_action(const struct backmux_invocation *inv,
     if (collected)
         backmux_sig_note(inv, "Removed %d log or recording file%s that %s not kept.\n", collected, collected == 1 ? "" : "s",
                       collected == 1 ? "was" : "were");
+    backmux_sweep_auth_wraps(store->base);
 out:
     free(w.ids);
     free(w.live);

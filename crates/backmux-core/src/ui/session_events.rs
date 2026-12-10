@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::commands::TranscriptEntry;
 use super::session::{blank, notice, Effect, Pending, Session};
+use super::session_errors::format_agent_error_entries;
 use super::session_stream::{content_text, msg_queued_notice};
 use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
@@ -267,6 +268,13 @@ impl Session {
                 }
             }
             "msg_queued" if !replayed => entries = msg_queued_notice(event),
+            "startup_error" => {
+                self.startup_error_shown = true;
+                let code = event["code"].as_i64();
+                let message = event["message"].as_str().unwrap_or("startup failed");
+                entries = self.stream.close();
+                entries.extend(format_agent_error_entries(&self.target.harness, code, message));
+            }
             _ => {}
         }
         if entries.is_empty() {
@@ -332,9 +340,9 @@ impl Session {
     }
 
     pub(super) fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
-        let code = err["code"].as_i64().unwrap_or(0);
+        let code = err.get("code").and_then(Value::as_i64);
         let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
-        if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
+        if kind == Pending::Initialize && code == Some(ERR_UNSUPPORTED_PROTOCOL_VERSION) {
             if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
                 self.protocol = v;
                 return self.start();
@@ -351,11 +359,16 @@ impl Session {
         if kind == Pending::Prompt {
             out.extend(self.turn_ended("error"));
         }
-        if code == ERR_READ_ONLY_OBSERVER {
+        if code == Some(ERR_READ_ONLY_OBSERVER) {
             self.controlling = false;
             out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
         } else {
-            out.push(notice(format!("The agent returned an error: {message} ({code}).")));
+            if matches!(kind, Pending::Initialize | Pending::Join) {
+                self.startup_error_shown = true;
+            }
+            let mut entries = format_agent_error_entries(&self.target.harness, code, &message);
+            entries.push(blank());
+            out.push(Effect::Print(entries));
         }
         out
     }

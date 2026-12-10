@@ -13,21 +13,24 @@ backmux shell                       # $SHELL, login shell, or /bin/sh
 backmux shell --name work zsh -l    # Backmux options precede the shell name
 ```
 
-`backmux` alone, typed on a terminal, shows panes there as above, with your
-own shell. Why: typing a mux's name puts you in it (tmux, zellij and screen
-all do), and the terminal, not a command table, is what a person came
-for. Where there is no terminal it prints help, so a script or an agent
-that runs the bare command still gets help. Inside a backmux process it
-prints help too, because a terminal opened in a pane of another would
-nest.
+`backmux` alone, typed on a terminal, shows panes there. By default (when
+`start` is unset or `shell`), it opens your shell prompt with no chat panel
+covering it; on first start (while `wizard` is unset and `agent-features` is
+not `off`), the active pane's name bar shows `Ctrl-Space / : agents and setup`.
+Pressing `Ctrl-Space /` opens `backmux interface`, where first-run setup
+chooses the default agent and asks whether bare `backmux` should open the
+interface (`start interface`) or keep opening the shell (`start shell`).
+Where there is no terminal it prints help, so a script or an agent that runs
+the bare command still gets help. Inside a backmux process it prints help
+too, because a terminal opened in a pane of another would nest.
 
 A shell opens on a cleared screen of its own - the alternate screen, so the
 person's lines from before come back when they leave - with the bar along the
-bottom, the shell's name bar, and chat up but the keyboard on the shell
-([Interactive controls](backmux.md)). Every other launch starts inline,
-where the cursor is. Why: the shell is the person's own screen from here,
-and chat is what they open it to reach; it is the one launch meant for a
-person rather than a script.
+bottom and the shell's name bar ([Interactive controls](backmux.md)). The
+floating chat window stays hidden until you press `Ctrl-Space c` or click
+your chat name on the bar. Every other launch starts inline, where the cursor
+is. Why: the shell is the person's own screen from here; it is the one launch
+meant for a person rather than a script.
 
 The default shell selection checks for an executable absolute path in
 `$SHELL`, then the account's login shell, then `/bin/sh`. An explicit shell

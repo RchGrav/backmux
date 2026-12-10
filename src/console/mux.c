@@ -172,15 +172,22 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         }
     }
     if (cmd == BACKMUX_MUX_CMD_SCROLLBACK) mux_scroll_enter(m, -1); /* handed over by Shift-PgUp or the prefix then PgUp */
-    else if (mux_command(m, cmd) == 1) goto detach;
+    else if (cmd && mux_command(m, cmd) == 1) goto detach;
     /* A terminal starts with its own shell. Only the machine's first
      * terminal loads into each zone the layout last loaded or saved there;
      * its shell joins the one in its zone. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
-    /* backmux shell starts with chat up but the keyboard on the shell: it is
-     * the person's shell they came to type in */
-    if (m->resident && m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    /* First start (wizard unset and agent-features not off): show a single
+     * hint in the active pane's name bar without covering the shell. */
+    if (m->resident) {
+        const char *home = backmux_console_home();
+        char val[32] = "";
+        bool wizard_unset = !home || !*home || backmux_settings_get(home, "wizard", val, sizeof(val)) == 1;
+        bool agents_off = home && *home && backmux_settings_get(home, "agent-features", val, sizeof(val)) == 0 &&
+                          !strcmp(val, "off");
+        if (wizard_unset && !agents_off) m->first_run_hint = true;
+    }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) goto detach;
 
     for (;;) {

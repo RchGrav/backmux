@@ -6744,7 +6744,7 @@ test_nested_attach_detaches_innermost_first() {
     # shellcheck disable=SC2086
     "$BACKMUX_TEST_BIN" -dt --size 100 24 --name "term-$t" -- "$BACKMUX_TEST_REAL_BIN" $launch </dev/null >/dev/null || return 1
     wait_call "around-$t" || return 1
-    if [ "$t" = sh ]; then put_chat_away "term-$t" || return 1; fi
+    if [ "$t" = sh ]; then "$BACKMUX_TEST_BIN" wait "term-$t" --match ' Info ' --timeout 5000 >/dev/null || return 1; fi
     "$BACKMUX_TEST_BIN" send "term-$t" 'echo READY' -k Enter || return 1
     "$BACKMUX_TEST_BIN" wait "term-$t" --regex '^READY$' --timeout 8000 || { "$BACKMUX_TEST_BIN" peek "term-$t" >&2; return 1; }
     "$BACKMUX_TEST_BIN" send "term-$t" "\"$BACKMUX_TEST_REAL_BIN\" attach inner" -k Enter || return 1

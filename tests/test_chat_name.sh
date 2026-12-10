@@ -44,7 +44,8 @@ test_chat_name_rename() {
   rc=0; "$BACKMUX_TEST_BIN" config set chat-name cshell >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 11 ] || { echo "a process's name was not refused: exit $rc" >&2; return 1; }
   out_has '^thirdme$' "$BACKMUX_TEST_BIN" config get chat-name || return 1
-  # chat (up since backmux shell opened) says the new name too
+  # open chat and confirm it shows the new name too
+  "$BACKMUX_TEST_BIN" send cterm -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait cterm --match 'thirdme chat' --timeout 5000 >/dev/null || { echo "chat's title kept the old name" >&2; "$BACKMUX_TEST_BIN" peek cterm >&2; return 1; }
   # messages to both old names and the new one arrive: three new in chat
   for i in firstme newme thirdme; do
@@ -87,6 +88,8 @@ test_chat_stays_up_without_active() {
   local act="$HOME/.local/state/backmux/chat/upme.active"
   "$BACKMUX_TEST_BIN" config set chat-name upme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name uw -- "$BACKMUX_TEST_REAL_BIN" shell --name ush /bin/sh </dev/null >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait uw --match 'upme' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek uw >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send uw -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait uw --match 'upme chat' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek uw >&2; return 1; }
   [ -s "$act" ] || { echo "chat is up, and $act names no one" >&2; return 1; }
   mv "$act" "$act.away" || return 1

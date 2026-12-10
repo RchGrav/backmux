@@ -175,8 +175,18 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         int unread = m->chat && !chat_visible(m->chat) ? chat_unread(m->chat) : 0;
         if (unread && nf < 4) snprintf(flags[nf++], 40, " chat %d ", unread);
     }
-    bool notice = focus && m->now < m->notice_until;
-    int need = mux_text_cols(chip) + 1 + (notice ? mux_text_cols(m->notice) + 2 : 0);
+    char hint_buf[64] = "";
+    const char *note = NULL;
+    if (focus && m->now < m->notice_until) {
+        note = m->notice;
+    } else if (focus && m->first_run_hint) {
+        char key[16];
+        mux_key_label(m->prefix, key);
+        snprintf(hint_buf, sizeof(hint_buf), "%s / : agents and setup", key);
+        note = hint_buf;
+    }
+    bool notice = note != NULL;
+    int need = mux_text_cols(chip) + 1 + (notice ? mux_text_cols(note) + 2 : 0);
     for (int i = 0; i < nf; i++) need += mux_text_cols(flags[i]) + 1;
     int bx = col + (w - bw) / 2;
     /* A notice that does not fit left of the box moves the box right for
@@ -232,10 +242,10 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
         lx += mux_put(m, row, lx, lend - lx, flags[i], &ST_NB_FLAG);
         lx++;
     }
-    if (notice && lx + 4 < lend) { /* a notice: in the name bar's blank space */
-        int room = lend - lx - 2, nw = mux_text_cols(m->notice);
+    if (notice && lx + 4 < lend) { /* a notice or first-start hint: in the name bar's blank space */
+        int room = lend - lx - 2, nw = mux_text_cols(note);
         lx += mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
-        lx += mux_put(m, row, lx, nw > room ? room - 1 : room, m->notice, &ST_NOTE);
+        lx += mux_put(m, row, lx, nw > room ? room - 1 : room, note, &ST_NOTE);
         if (nw > room) lx += mux_put(m, row, lx, 1, "\xe2\x80\xa6", &ST_NOTE); /* cut, and shown to be */
         mux_put(m, row, lx, lend - lx, " ", &ST_NOTE);
     }

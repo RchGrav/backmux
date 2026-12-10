@@ -3,7 +3,10 @@
 pub mod agent_cmd;
 pub mod agent_conn;
 pub mod agent_pane;
+mod agent_pane_setup;
 pub mod agent_picker;
+#[cfg(test)]
+mod agent_picker_tests;
 mod agent_popups;
 mod agent_tasks;
 pub mod commands;
@@ -15,7 +18,11 @@ pub mod diff;
 pub mod diff_files;
 pub mod diff_panel;
 pub mod diff_view;
+mod dispatch;
 pub mod exec;
+pub mod first_run;
+mod first_run_flow;
+mod first_run_view;
 pub mod format_ui;
 pub mod handoff;
 pub mod input;
@@ -31,6 +38,7 @@ pub mod registry;
 pub mod screen;
 pub mod session;
 pub mod session_config;
+mod session_errors;
 mod session_events;
 mod session_policy;
 pub mod session_stream;
@@ -49,6 +57,8 @@ mod viewport_tests;
 mod wakeup;
 pub mod wizard;
 pub mod wizard_flow;
+#[cfg(test)]
+mod wizard_tests;
 pub mod wizard_view;
 
 use std::fmt;
@@ -67,6 +77,7 @@ use self::agent_pane::AgentPane;
 use self::commands::TranscriptEntry;
 use self::complete::FileComplete;
 use self::diff_panel::DiffPanel;
+use self::dispatch::{run_in_terminal, submit_input, submit_input_with, toggle_diff};
 use self::input::InputState;
 use self::menu::CommandMenu;
 use self::screen::{
@@ -78,6 +89,7 @@ use self::status::StatusState;
 use self::viewport::InlineTerminal;
 use self::wakeup::Wakeup;
 use self::wizard_flow::SetupState;
+use crate::acp::registry::resolve_home_dir;
 
 /// Configuration passed from the CLI to `run`.
 #[derive(Debug, Clone)]
@@ -133,6 +145,7 @@ impl Drop for RawModeGuard {
 
 struct UiContext<'a> {
     cwd: &'a Path,
+    store_dir: Option<&'a Path>,
     input: &'a mut InputState,
     status: &'a mut StatusState,
     menu: &'a mut CommandMenu,
@@ -146,14 +159,47 @@ struct UiContext<'a> {
     term_height: u16,
 }
 
+macro_rules! ui_ctx {
+    ($cwd:expr, $sd:expr, $in:expr, $st:expr, $mn:expr, $cp:expr, $su:expr, $ag:expr, $df:expr, $hi:expr, $ls:expr, $w:expr, $h:expr) => {
+        UiContext {
+            cwd: &$cwd,
+            store_dir: $sd,
+            input: &mut $in,
+            status: &mut $st,
+            menu: &mut $mn,
+            complete: &mut $cp,
+            setup: &mut $su,
+            agent: &mut $ag,
+            diff: &mut $df,
+            history: &mut $hi,
+            last_was_sep: &mut $ls,
+            term_width: $w,
+            term_height: $h,
+        }
+    };
+}
+
+struct AuthWrapCleanupGuard(Option<PathBuf>);
+impl Drop for AuthWrapCleanupGuard {
+    fn drop(&mut self) {
+        handoff::cleanup_stale_browser_wraps(self.0.as_deref());
+    }
+}
+
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
 /// on an empty input.
 pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     if !io::stdin().is_tty() || !io::stdout().is_tty() {
         return Err(UiError::NotATty);
     }
+    // Broken pipes when probing or talking to an ACP child must surface as
+    // `ErrorKind::BrokenPipe` rather than killing the interface with SIGPIPE.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
 
     let _raw_guard = RawModeGuard::enter()?;
+    let _wrap_cleanup = AuthWrapCleanupGuard(cfg.store_dir.clone());
     let _ = event::poll(Duration::ZERO);
     let wakeup = Wakeup::new()?;
 
@@ -165,10 +211,16 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut history: Vec<Line<'static>> = Vec::new();
     let mut last_was_sep = true;
 
-    let settings = std::env::var_os("HOME")
-        .map(|h| UiSettings::load(Path::new(&h)))
+    let settings = resolve_home_dir()
+        .map(|h| UiSettings::load(&h))
         .unwrap_or_default();
-    let mut setup = SetupState::new(&settings).with_wake(wakeup.sender());
+    let cwd_path = PathBuf::from(&cfg.cwd);
+    let mut setup = SetupState::new(
+        &settings,
+        &cwd_path,
+        cfg.store_dir.as_deref(),
+        Some(wakeup.sender()),
+    );
     status.agents_off = settings.agents_off;
     menu.set_hide_agent_commands(settings.agents_off);
 
@@ -183,7 +235,6 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let initial_height = desired_viewport_height(&init_chrome, last_w);
     let mut terminal = InlineTerminal::new_stdout(initial_height, last_w, last_h)?;
 
-    let cwd_path = PathBuf::from(&cfg.cwd);
     let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
         .with_wake(wakeup.sender());
     let welcome = WelcomeInfo {
@@ -191,7 +242,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         cwd: cfg.cwd,
     };
     insert_lines(&mut terminal, &mut history, welcome_lines(&welcome))?;
-    if !settings.agents_off && !setup.offer {
+    if !settings.agents_off && !setup.is_first_run_active() {
         if let Some(default_id) = settings.default_agent.as_deref() {
             let entries = agent.auto_start_default(default_id);
             print_entries(&mut terminal, &mut history, &mut last_was_sep, &entries)?;
@@ -212,6 +263,9 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             continue;
         }
         if setup.pump() {
+            if let Some((ready, prev)) = setup.take_ready_harness() {
+                setup.ask_start_with_previous(ready, prev);
+            }
             dirty = true;
         }
         agent.set_width(last_w);
@@ -224,6 +278,12 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             last_w = cur_w;
             last_h = cur_h;
             resized = true;
+            dirty = true;
+        }
+        if let Some(restored) = agent.take_restored_input() {
+            if input.is_empty() {
+                input.set_text(&restored);
+            }
             dirty = true;
         }
         if dirty {
@@ -260,39 +320,13 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        let mut ctx = UiContext {
-                            cwd: &cwd_path,
-                            input: &mut input,
-                            status: &mut status,
-                            menu: &mut menu,
-                            complete: &mut complete,
-                            setup: &mut setup,
-                            agent: &mut agent,
-                            diff: &mut diff,
-                            history: &mut history,
-                            last_was_sep: &mut last_was_sep,
-                            term_width: last_w,
-                            term_height: last_h,
-                        };
+                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, history, last_was_sep, last_w, last_h);
                         if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                             break 'main;
                         }
                     }
                     Event::Paste(text) => {
-                        let mut ctx = UiContext {
-                            cwd: &cwd_path,
-                            input: &mut input,
-                            status: &mut status,
-                            menu: &mut menu,
-                            complete: &mut complete,
-                            setup: &mut setup,
-                            agent: &mut agent,
-                            diff: &mut diff,
-                            history: &mut history,
-                            last_was_sep: &mut last_was_sep,
-                            term_width: last_w,
-                            term_height: last_h,
-                        };
+                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, history, last_was_sep, last_w, last_h);
                         keys::handle_paste_event(&text, &mut ctx);
                     }
                     Event::Resize(w, h) if w != last_w || h != last_h => {
@@ -324,8 +358,8 @@ fn active_popup<'a>(
     let diffs = agent.diffs().filter(|d| diff.is_open() && !d.is_empty());
     if let Some(wizard) = &setup.wizard {
         InlinePopup::Wizard(wizard)
-    } else if setup.offer {
-        InlinePopup::Offer
+    } else if let Some(fr) = &setup.first_run {
+        InlinePopup::Lines(fr.render_lines(width))
     } else if let Some(prompt) = agent.install_prompt() {
         InlinePopup::InstallPrompt(prompt)
     } else if let Some(picker) = agent.picker() {
@@ -386,26 +420,4 @@ fn insert_lines(
     }
     history.extend(lines.iter().cloned());
     terminal.append_transcript(&lines, history)
-}
-
-/// Echoes `input`, runs `backmux <cmd> <args>` on the real terminal, and
-/// restores the bottom-pinned viewport below its output.
-fn run_in_terminal(
-    ctx: &mut UiContext<'_>,
-    terminal: &mut InlineTerminal,
-    input: String,
-    cmd: &str,
-    args: &[String],
-) -> io::Result<()> {
-    print_entries(
-        terminal,
-        ctx.history,
-        ctx.last_was_sep,
-        &[TranscriptEntry::UserMessage(input)],
-    )?;
-    let height = terminal.get_frame().area().height;
-    let entries = handoff::run_on_terminal(terminal.inner_mut(), cmd, args, ctx.cwd)?;
-    let (term_w, term_h) = terminal::size()?;
-    terminal.replace_stdout(height, term_w, term_h)?;
-    print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)
 }

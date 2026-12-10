@@ -10,11 +10,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Setting that records that the first-run offer was answered: `done` after
-/// the wizard saves, `skipped` after the person declines.
+/// Setting that records that first-run setup was answered: `done` after
+/// saving, `skipped` after the person declines.
 pub const WIZARD_KEY: &str = "wizard";
 /// Setting that turns the agent features on or off (`on` unless set `off`).
-/// `agents` already holds the list of extra harness program names.
+/// `agents` already holds the list of extra terminal chat harness program names.
 pub const AGENT_FEATURES_KEY: &str = "agent-features";
 pub const DEFAULT_AGENT_KEY: &str = "default-agent";
 pub const CHAT_NAME_KEY: &str = "chat-name";

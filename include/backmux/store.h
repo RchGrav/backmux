@@ -76,6 +76,7 @@ void backmux_free_run_record(struct backmux_run_record *r);
 /* Initialize launch history from borrowed launch arguments and settings. */
 void backmux_record_initial_launch(struct backmux_run_record *r, int argc, char **argv, const char *cwd);
 void backmux_unlink_log_artifacts(const char *log_path);
+void backmux_sweep_auth_wraps(const char *store_base);
 struct backmux_history {
     char name[ALIAS_MAX_LEN + 1];
     int64_t created_ns;
