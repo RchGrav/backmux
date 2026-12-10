@@ -54,8 +54,11 @@ struct backmux_console_options {
      * rebuilds a shell's workload inside the shell. */
     const char *initial_input;
     const struct backmux_sandbox_cfg *sandbox;
-    /* Write-time secret masker for --secret launches (owned by broker once started). */
+    /* Write-time secret masker for --secret launches (owned by broker once started),
+     * plus the ENV=NAME specs so the broker unsets them from its own environ after spawn. */
     struct bm_masker *secret_masker;
+    char *const *secret_specs;
+    int secret_spec_count;
 };
 /* The detach sequence (--detach-keys, otherwise Ctrl-Space ]): copies up to
  * cap bytes and returns the full sequence length. */

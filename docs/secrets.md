@@ -110,7 +110,9 @@ tokens, and gives them to the programs that use them.
 1. **Environment.** Just before a launch, Backmux decrypts the secrets the
    launch names and puts them into the new program's environment only. Its
    own environment, other panes, and the shell that ran the command do not
-   receive them. The buffers are zeroed once the program has started.
+   receive them. The child environment buffers are zeroed once the program
+   has started; the broker or waiter masker holds the vault values as of
+   launch until the program ends and zeroes them on exit.
 2. **Standard output.** `backmux secret get NAME` (rule 3.4).
 3. **Remote machines.** The vault stays on the person's machine. For a
    launch on a remote machine, Backmux sends the values through the
@@ -123,8 +125,12 @@ tokens, and gives them to the programs that use them.
 
 ## 7. Masking
 
-1. Backmux replaces every active vault secret value (8 bytes or longer) with
-   `[secret:NAME]` in:
+1. What Backmux saves is masked on write; what the person watches live
+   (an attached terminal or foreground run) is the program's output as it
+   arrives, with zero holdback. Backmux replaces every active vault secret
+   value (8 bytes or longer) with `[secret:NAME]` (or `*` per cell in saved
+   screen snapshots, preserving cell attributes, colors, wide characters,
+   and combining marks) in:
    - persisted process logs (`<id>.log`), screen snapshots (`<id>.screen`,
      `<id>.altscreen`), and console message history (`<id>.msgs`) on write for
      processes launched with `--secret` (streaming across chunk boundaries),
@@ -133,6 +139,13 @@ tokens, and gives them to the programs that use them.
    - ACP broker agent stdout, stderr, event logs (`logs/<id>.acp.<N>`), and
      `.msgs` history,
    - MCP broker tool output, `tools/list`, and upstream error messages.
+   Write-time masking uses the vault as of launch (same as read-time masking):
+   values added with `secret set` during a run are not masked on write.
+   Because `logs -f` reads the store, it shows masked text and may lag on a
+   held prefix until more bytes arrive or the stream ends. When stdout and
+   stderr are interleaved around a held prefix, their relative order in the
+   stored log is not guaranteed. Detached `-d --secret` launches run with a
+   waiter (recording an exit code) so saved output is masked on write.
    If a vault file exists on disk but cannot be opened or decrypted, Backmux
    emits a warning on stderr: a process launched with `--secret` fails closed
    (refusing to print unmasked `peek` or `logs` output), while a process
@@ -141,7 +154,7 @@ tokens, and gives them to the programs that use them.
    are not masked (to avoid garbling normal output). Base64-encoded,
    URL-encoded, or ANSI-escape-split copies of a secret are not covered.
 3. Not yet masked in this phase: `logs --view` interactive viewer, recordings
-   and exports (`.thst`/`.th5`), chat/inbox/msg transcripts, and rendered
+   and exports (`.thst`/`.th5`), chat and inbox transcripts, and rendered
    `peek --image` PNG files. These surfaces operate on archived or binary
    streams outside the text-output path and are planned for a follow-up pass.
 4. Masking covers what passes through Backmux. It does not cover output

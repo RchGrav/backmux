@@ -26,8 +26,20 @@ pub struct SecretMasker {
 
 impl Drop for SecretMasker {
     fn drop(&mut self) {
+        self.ac = None;
         for pat in &mut self.patterns {
-            pat.zeroize();
+            let cap = pat.capacity();
+            if cap > 0 {
+                pat.resize(cap, 0);
+                pat.zeroize();
+            }
+        }
+        for rep in &mut self.replacements {
+            let cap = rep.capacity();
+            if cap > 0 {
+                rep.resize(cap, 0);
+                rep.zeroize();
+            }
         }
     }
 }
@@ -107,6 +119,18 @@ impl SecretMasker {
             merged.push((start, end, pat));
         }
         merged
+    }
+
+    /// Returns sorted disjoint `(start, end)` byte ranges of all matched
+    /// secrets in `input` (overlapping matches merged).
+    pub fn match_ranges(&self, input: &[u8]) -> Vec<(usize, usize)> {
+        if self.ac.is_none() || input.is_empty() {
+            return Vec::new();
+        }
+        self.merged_matches(input)
+            .into_iter()
+            .map(|(start, end, _)| (start, end))
+            .collect()
     }
 
     /// Masks all occurrences of active secrets in `input`.
@@ -192,6 +216,12 @@ impl MaskStream {
             masker,
             pending: Vec::new(),
         }
+    }
+
+    /// Returns the bytes currently held back because they match a proper
+    /// prefix of a registered secret (or a tail-extending match).
+    pub fn pending(&self) -> &[u8] {
+        &self.pending
     }
 
     /// Appends `chunk` and returns all bytes guaranteed not to be part of a
@@ -354,5 +384,20 @@ mod tests {
             out.extend_from_slice(&s.finish());
             assert_eq!(out, expected, "mismatch at split {split}");
         }
+    }
+
+    #[test]
+    fn pending_exposes_held_prefix_and_match_ranges_finds_spans() {
+        let masker = Arc::new(SecretMasker::from_pairs([("TOK", "Zq7-pAFTER")]).unwrap());
+        let mut stream = MaskStream::new(Arc::clone(&masker));
+        let out1 = stream.push(b"before Zq7-p");
+        assert_eq!(out1, b"before ");
+        assert_eq!(stream.pending(), b"Zq7-p");
+        let out2 = stream.push(b"AFTER(hello)");
+        assert_eq!(out2, b"[secret:TOK](hello)");
+        assert!(stream.pending().is_empty());
+
+        let ranges = masker.match_ranges(b"x Zq7-pAFTER y Zq7-pAFTER z");
+        assert_eq!(ranges, vec![(2, 12), (15, 25)]);
     }
 }

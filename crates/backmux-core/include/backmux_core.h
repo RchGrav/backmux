@@ -112,6 +112,20 @@ int bm_masker_apply(const bm_masker_t *masker,
                     char *err,
                     size_t err_cap);
 
+/* Returns sorted disjoint (start, end) byte ranges of matched secrets in
+ * `input[0..input_len]` as `2 * (*out_pair_count)` elements in `*out_ranges`.
+ * Free with `bm_ranges_free`. */
+int bm_masker_match_ranges(const bm_masker_t *masker,
+                           const uint8_t *input,
+                           size_t input_len,
+                           size_t **out_ranges,
+                           size_t *out_pair_count,
+                           char *err,
+                           size_t err_cap);
+
+/* Frees a range array returned by `bm_masker_match_ranges`. */
+void bm_ranges_free(size_t *ranges, size_t pair_count);
+
 /* Creates a streaming masker that handles secrets split across chunk boundaries. */
 bm_mask_stream_t *bm_mask_stream_new(const bm_masker_t *masker,
                                      char *err,
@@ -134,6 +148,13 @@ int bm_mask_stream_finish(bm_mask_stream_t *stream,
                           size_t *out_len,
                           char *err,
                           size_t err_cap);
+
+/* Exposes the bytes currently held back in `stream` (e.g. a partial secret
+ * prefix). The returned pointer borrows internal state until the next
+ * mutating call on `stream`. */
+void bm_mask_stream_pending(const bm_mask_stream_t *stream,
+                            const uint8_t **out_ptr,
+                            size_t *out_len);
 
 /* Zeroes any buffered state and frees a streaming masker. */
 void bm_mask_stream_free(bm_mask_stream_t *stream);

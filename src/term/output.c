@@ -173,8 +173,14 @@ void backmux_output_capture_set_masker(struct backmux_output_capture *capture, s
     if (capture) capture->masker = masker;
 }
 
+void backmux_output_capture_set_live(struct backmux_output_capture *capture, int fd, bool framed) {
+    if (!capture) return;
+    capture->live_fd = fd;
+    capture->live_framed = framed;
+}
+
 int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path) {
-    *capture = (struct backmux_output_capture){.log = -1, .index = -1, .pipe = {{-1, -1}, {-1, -1}}};
+    *capture = (struct backmux_output_capture){.log = -1, .index = -1, .pipe = {{-1, -1}, {-1, -1}}, .live_fd = -1};
     capture->log = backmux_open_append_no_symlink(path);
     if (capture->log < 0) goto fail;
     capture->index = backmux_output_index_for_writer(path, capture->log);
@@ -213,7 +219,27 @@ static void write_output_bytes(struct backmux_output_capture *capture, unsigned 
     capture->end += (off_t)n;
 }
 
+static void write_live_output(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n) {
+    if (capture->live_fd < 0 || n == 0) return;
+    if (!capture->live_framed) {
+        if (backmux_write_all(capture->live_fd, buf, n) != 0) capture->live_fd = -1;
+        return;
+    }
+    unsigned char tag = (stream == BACKMUX_OUTPUT_STDERR) ? 'E' : 'O';
+    for (size_t off = 0; off < n; off += 65535u) {
+        size_t chunk = n - off;
+        if (chunk > 65535u) chunk = 65535u;
+        unsigned char hdr[3] = {tag, (unsigned char)(chunk >> 8), (unsigned char)(chunk & 0xffu)};
+        if (backmux_write_all(capture->live_fd, hdr, sizeof(hdr)) != 0 ||
+            backmux_write_all(capture->live_fd, buf + off, chunk) != 0) {
+            capture->live_fd = -1;
+            return;
+        }
+    }
+}
+
 static void save_output(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n) {
+    write_live_output(capture, stream, buf, n);
     if (!capture->masker) {
         write_output_bytes(capture, stream, buf, n);
         return;
