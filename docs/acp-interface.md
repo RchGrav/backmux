@@ -65,6 +65,26 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    **(decided)**
 6. Backmux works across several machines that people use, not only one
    (section 9.7). **(decided)**
+7. Backmux gives agents tools that protect their work and the person's
+   work. Its sandbox and secret handling exist to prevent leaks, not to
+   confine agents. **(decided, the owner, 2026-12-10)** An agent that runs
+   as the person can reach the person's sign-ins if it is determined to,
+   and no design prevents that. A design can reduce two other risks:
+   accidents, and an agent that follows instructions planted in a page or
+   file that it reads. Backmux reduces these risks in three ways:
+   - It keeps secrets out of an agent's context. A program receives vault
+     values in its environment, the broker masks secret values in
+     everything it forwards and logs, and the MCP bridge, which runs
+     outside the sandbox, holds the vault.
+   - It limits where data can go. A sandbox shows a program only the
+     folders that its work needs, and the program reaches only the hosts
+     on its network's allow list.
+   - It records what happened, in the event log and the recordings.
+
+   Each sandbox option and secret feature is judged by the leaks that it
+   prevents and the work that it lets agents do. An option that makes an
+   agent's work harder without preventing a leak does not belong in
+   Backmux.
 
 ## 2. What exists today
 
@@ -607,6 +627,12 @@ or ACP, for example debugging full-screen terminal programs.
   the same options are reachable through MCP, ACP, and the Backmux
   interface.
 - Agents can be launched directly, as well as from workflows.
+- A sandbox is a tool that keeps work and secrets from leaking, not a
+  prison (section 1.1, principle 7). For example, the sandbox gives a
+  sandboxed Claude Code the person's own sign-in file and Claude Code's
+  lock files, so the sandboxed agent and the person's own Claude Code do
+  not sign each other out. **(decided, the owner, 2026-12-10)** The sign-in
+  file is passed in today; sharing the lock files is in progress.
 
 The rest of this section is **(filled in)** unless marked.
 
