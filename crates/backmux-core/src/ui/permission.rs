@@ -75,7 +75,7 @@ impl PermissionBox {
             .flatten()
             .map(|o| PermOption {
                 id: o["optionId"].as_str().unwrap_or_default().to_string(),
-                name: o["name"].as_str().unwrap_or_default().to_string(),
+                name: super::format_ui::sanitize_agent_text(o["name"].as_str().unwrap_or_default()),
                 kind: o["kind"].as_str().unwrap_or_default().to_string(),
             })
             .collect();

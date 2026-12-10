@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::exec::{run_backmux_cli, run_shell_command, split_command_args};
-use super::registry::{find_backmux_command, needs_terminal};
+use super::registry::{find_backmux_command, needs_terminal, HarnessCommand};
 use super::status::AgentStatus;
 
 /// One row in the `/help` key reference table.
@@ -29,7 +29,11 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "/ (at start)",
-        action: "Open command menu, filtered as you type",
+        action: "Open command menu, filtered by name prefix",
+    },
+    KeyHelpRow {
+        key: ". (at start)",
+        action: "Open Backmux-only command menu, filtered by prefix",
     },
     KeyHelpRow {
         key: "@",
@@ -53,7 +57,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Ctrl-O",
-        action: "Open or close the detailed transcript (Up/Down/PgUp/PgDn)",
+        action: "Open or close the full detailed transcript",
     },
     KeyHelpRow {
         key: "Ctrl-G",
@@ -106,12 +110,16 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show the files the agent changed in this session",
     },
     CommandHelpRow {
-        name: "/<harness>:<command>",
-        description: "Run the attached agent's own command",
+        name: "/clear",
+        description: "Start a new session with the attached agent",
     },
     CommandHelpRow {
         name: "/<command> [args]",
-        description: "Run any Backmux CLI command (type / for the menu)",
+        description: "Run an agent or Backmux command (agent wins on ties)",
+    },
+    CommandHelpRow {
+        name: ".<command> [args]",
+        description: "Run a Backmux command (skips agent commands)",
     },
     CommandHelpRow {
         name: "/wizard",
@@ -136,10 +144,15 @@ pub enum TranscriptEntry {
     Plain(String),
     /// One line of the agent's message text.
     Agent(String),
+    /// Pre-styled line (rendered Markdown, inline diff, etc.).
+    Styled(ratatui::text::Line<'static>),
     /// Dimmed text, such as folded reasoning.
     Dim(String),
     /// A tool call's line: status mark, verb, title, location.
     Tool(super::tools::ToolLine),
+    /// An inter-block blank separator line (deduplicated at block boundaries,
+    /// unlike `Plain("")` or `Styled` content lines which are always preserved).
+    Separator,
 }
 
 /// Result of handling one submitted line from the input box.
@@ -162,6 +175,8 @@ pub enum CommandAction {
     Prompt(String),
     /// `/diff`: opens or closes the diff panel; holds the submitted line.
     Diff(String),
+    /// `/clear`: starts a fresh ACP session with the same attached agent.
+    Clear(String),
 }
 
 /// Handles one submitted input string in the current session context.
@@ -169,20 +184,43 @@ pub fn handle_submission(
     input: &str,
     cwd: &Path,
     attached_agent: Option<&AgentStatus>,
+    harness_commands: &[HarnessCommand],
+    force_backmux: bool,
+    term_width: u16,
 ) -> CommandAction {
     let trimmed = input.trim();
     if let Some(rest) = trimmed.strip_prefix('!') {
-        return CommandAction::Append(run_shell_command(trimmed, rest.trim(), cwd));
+        return CommandAction::Append(run_shell_command(trimmed, rest.trim(), cwd, term_width));
     }
 
-    if let Some(agent) = attached_agent {
-        if let Some(rest) = trimmed.strip_prefix(&format!("/{}:", agent.harness)) {
-            return CommandAction::Prompt(format!("/{rest}"));
+    if let Some(rest) = trimmed.strip_prefix('.') {
+        // ". ps" (dot followed by space) is always plain text, never a command.
+        if !rest.starts_with(char::is_whitespace) {
+            let mut parts = rest.split_whitespace();
+            let first_word = parts.next().unwrap_or("");
+            let has_args = parts.next().is_some();
+            if !first_word.is_empty() && find_backmux_command(first_word).is_some() {
+                let zero_arg_only = matches!(
+                    first_word,
+                    "exit" | "quit" | "clear" | "diff" | "wizard"
+                );
+                if !(zero_arg_only && has_args) {
+                    let as_slash = format!("/{rest}");
+                    return handle_slash_command(&as_slash, trimmed, cwd, term_width);
+                }
+            }
         }
     }
 
-    if trimmed.starts_with('/') {
-        return handle_slash_command(trimmed, cwd);
+    if let Some(rest) = trimmed.strip_prefix('/') {
+        let first_word = rest.split_whitespace().next().unwrap_or("");
+        if !force_backmux
+            && attached_agent.is_some()
+            && harness_commands.iter().any(|c| c.name == first_word)
+        {
+            return CommandAction::Prompt(trimmed.to_string());
+        }
+        return handle_slash_command(trimmed, trimmed, cwd, term_width);
     }
 
     if attached_agent.is_none() {
@@ -198,12 +236,17 @@ pub fn handle_submission(
     CommandAction::Prompt(input.trim_end().to_string())
 }
 
-fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
-    let tokens = match split_command_args(trimmed) {
+fn handle_slash_command(
+    parse_text: &str,
+    echo_text: &str,
+    cwd: &Path,
+    term_width: u16,
+) -> CommandAction {
+    let tokens = match split_command_args(parse_text) {
         Ok(t) => t,
         Err(msg) => {
             return CommandAction::Append(vec![
-                TranscriptEntry::UserMessage(trimmed.to_string()),
+                TranscriptEntry::UserMessage(echo_text.to_string()),
                 TranscriptEntry::Notice(format!("Invalid command syntax: {msg}")),
             ]);
         }
@@ -217,11 +260,12 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
     match cmd {
         "exit" | "quit" => return CommandAction::Exit,
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
-        "wizard" if args.is_empty() => return CommandAction::Wizard(trimmed.to_string()),
-        "diff" => return CommandAction::Diff(trimmed.to_string()),
+        "wizard" if args.is_empty() => return CommandAction::Wizard(echo_text.to_string()),
+        "diff" => return CommandAction::Diff(echo_text.to_string()),
+        "clear" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
         "agent" => {
             return CommandAction::Agent {
-                input: trimmed.to_string(),
+                input: echo_text.to_string(),
                 args: args.to_vec(),
             }
         }
@@ -230,7 +274,7 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
 
     if find_backmux_command(cmd).is_none() {
         return CommandAction::Append(vec![
-            TranscriptEntry::UserMessage(trimmed.to_string()),
+            TranscriptEntry::UserMessage(echo_text.to_string()),
             TranscriptEntry::Notice(format!(
                 "Unknown command '/{cmd}'. Type / to browse commands or run /help."
             )),
@@ -239,20 +283,20 @@ fn handle_slash_command(trimmed: &str, cwd: &Path) -> CommandAction {
 
     if let Some(guidance) = protocol_command_guidance(cmd, args) {
         return CommandAction::Append(vec![
-            TranscriptEntry::UserMessage(trimmed.to_string()),
+            TranscriptEntry::UserMessage(echo_text.to_string()),
             TranscriptEntry::Notice(guidance.to_string()),
         ]);
     }
 
     if needs_terminal(cmd, args) {
         return CommandAction::RunInTerminal {
-            input: trimmed.to_string(),
+            input: echo_text.to_string(),
             cmd: cmd.to_string(),
             args: args.to_vec(),
         };
     }
 
-    CommandAction::Append(run_backmux_cli(trimmed, cmd, args, cwd))
+    CommandAction::Append(run_backmux_cli(echo_text, cmd, args, cwd, term_width))
 }
 
 fn wants_help(args: &[String]) -> bool {
@@ -305,13 +349,17 @@ mod tests {
         std::env::temp_dir()
     }
 
+    fn submit(input: &str, cwd: &Path, agent: Option<&AgentStatus>, cmds: &[HarnessCommand], force: bool) -> CommandAction {
+        handle_submission(input, cwd, agent, cmds, force, 80)
+    }
+
     #[test]
     fn exit_and_quit_return_exit() {
         let cwd = test_cwd();
-        assert_eq!(handle_submission("/exit", &cwd, None), CommandAction::Exit);
-        assert_eq!(handle_submission("/quit", &cwd, None), CommandAction::Exit);
+        assert_eq!(submit("/exit", &cwd, None, &[], false), CommandAction::Exit);
+        assert_eq!(submit("/quit", &cwd, None, &[], false), CommandAction::Exit);
         assert_eq!(
-            handle_submission("  /exit  ", &cwd, None),
+            submit("  /exit  ", &cwd, None, &[], false),
             CommandAction::Exit
         );
     }
@@ -319,7 +367,7 @@ mod tests {
     #[test]
     fn help_lists_keys_and_commands() {
         let cwd = test_cwd();
-        let CommandAction::Append(entries) = handle_submission("/help", &cwd, None) else {
+        let CommandAction::Append(entries) = submit("/help", &cwd, None, &[], false) else {
             panic!("expected Append for /help");
         };
         let joined: String = entries
@@ -330,8 +378,10 @@ mod tests {
                 | TranscriptEntry::Notice(s)
                 | TranscriptEntry::UserMessage(s)
                 | TranscriptEntry::Agent(s)
-                | TranscriptEntry::Dim(s) => s.as_str(),
-                TranscriptEntry::Tool(t) => t.title.as_str(),
+                | TranscriptEntry::Dim(s) => s.clone(),
+                TranscriptEntry::Styled(l) => l.to_string(),
+                TranscriptEntry::Tool(t) => t.title.clone(),
+                TranscriptEntry::Separator => String::new(),
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -339,8 +389,10 @@ mod tests {
         assert!(joined.contains("Ctrl-J"));
         assert!(joined.contains("Esc Esc"));
         assert!(joined.contains("/ (at start)"));
+        assert!(joined.contains(". (at start)"));
         assert!(joined.contains("Tab"));
         assert!(joined.contains("/help"));
+        assert!(joined.contains("/clear"));
         assert!(joined.contains("/exit"));
         assert!(joined.contains("!<command>"));
     }
@@ -349,7 +401,7 @@ mod tests {
     fn protocol_commands_print_guidance_without_hanging() {
         let cwd = test_cwd();
         for cmd in ["/acp", "/mcp"] {
-            let CommandAction::Append(entries) = handle_submission(cmd, &cwd, None) else {
+            let CommandAction::Append(entries) = submit(cmd, &cwd, None, &[], false) else {
                 panic!("expected Append for {cmd}");
             };
             assert!(
@@ -365,14 +417,14 @@ mod tests {
         for line in ["/shell", "/attach foo", "/console foo", "/manager", "/tail foo"] {
             assert!(
                 matches!(
-                    handle_submission(line, &cwd, None),
+                    submit(line, &cwd, None, &[], false),
                     CommandAction::RunInTerminal { .. }
                 ),
                 "expected RunInTerminal for {line}"
             );
         }
         assert_eq!(
-            handle_submission("/attach 'my pane'", &cwd, None),
+            submit("/attach 'my pane'", &cwd, None, &[], false),
             CommandAction::RunInTerminal {
                 input: "/attach 'my pane'".to_string(),
                 cmd: "attach".to_string(),
@@ -385,10 +437,10 @@ mod tests {
     fn wizard_opens_the_wizard_and_help_lists_it() {
         let cwd = test_cwd();
         assert_eq!(
-            handle_submission(" /wizard ", &cwd, None),
+            submit(" /wizard ", &cwd, None, &[], false),
             CommandAction::Wizard("/wizard".to_string())
         );
-        let CommandAction::Append(help) = handle_submission("/help", &cwd, None) else {
+        let CommandAction::Append(help) = submit("/help", &cwd, None, &[], false) else {
             panic!("expected Append for /help");
         };
         assert!(help.iter().any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("/wizard"))));
@@ -397,7 +449,7 @@ mod tests {
     #[test]
     fn plain_text_without_agent_returns_notice() {
         let cwd = test_cwd();
-        let CommandAction::Append(entries) = handle_submission("hello world", &cwd, None) else {
+        let CommandAction::Append(entries) = submit("hello world", &cwd, None, &[], false) else {
             panic!("expected Append for plain text");
         };
         assert_eq!(
@@ -411,25 +463,33 @@ mod tests {
     }
 
     #[test]
-    fn agent_commands_and_prompts_route_to_the_agent() {
+    fn agent_commands_collisions_and_dot_commands_route_correctly() {
         let cwd = test_cwd();
-        assert_eq!(
-            handle_submission("/agent claude", &cwd, None),
-            CommandAction::Agent { input: "/agent claude".into(), args: vec!["claude".into()] }
-        );
         let fake = AgentStatus { harness: "fake".into(), model: None, thinking: None, machine: None };
-        assert_eq!(handle_submission("hi there ", &cwd, Some(&fake)), CommandAction::Prompt("hi there".into()));
-        assert_eq!(
-            handle_submission("/fake:review src", &cwd, Some(&fake)),
-            CommandAction::Prompt("/review src".into())
-        );
-        assert!(matches!(handle_submission("/list", &cwd, Some(&fake)), CommandAction::Append(_)));
+        let cmds = vec![
+            HarnessCommand { harness: "fake".into(), name: "help".into(), description: "Agent help".into(), usage: String::new() },
+            HarnessCommand { harness: "fake".into(), name: "review".into(), description: "Review".into(), usage: String::new() },
+        ];
+        assert_eq!(submit("hi there ", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt("hi there".into()));
+        assert_eq!(submit("/review src", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt("/review src".into()));
+        assert_eq!(submit("/help", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt("/help".into()));
+        assert!(matches!(submit("/help", &cwd, Some(&fake), &cmds, true), CommandAction::Append(_)));
+        assert!(matches!(submit(".help", &cwd, Some(&fake), &cmds, false), CommandAction::Append(_)));
+        assert!(matches!(submit(".ps", &cwd, Some(&fake), &cmds, false), CommandAction::Append(_)));
+        assert_eq!(submit("./configure fails", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt("./configure fails".into()));
+        assert_eq!(submit(".env is missing", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".env is missing".into()));
+        assert_eq!(submit(".config/backmux is wrong", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".config/backmux is wrong".into()));
+        assert_eq!(submit(".exit code 2 from make", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".exit code 2 from make".into()));
+        assert_eq!(submit(".clear the cache", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(".clear the cache".into()));
+        assert_eq!(submit(". ps", &cwd, Some(&fake), &cmds, false), CommandAction::Prompt(". ps".into()));
+        assert_eq!(submit(".exit", &cwd, Some(&fake), &cmds, false), CommandAction::Exit);
+        assert_eq!(submit("/clear", &cwd, Some(&fake), &cmds, false), CommandAction::Clear("/clear".into()));
     }
 
     #[test]
     fn unknown_slash_command_reports_error() {
         let cwd = test_cwd();
-        let CommandAction::Append(entries) = handle_submission("/bogus", &cwd, None) else {
+        let CommandAction::Append(entries) = submit("/bogus", &cwd, None, &[], false) else {
             panic!("expected Append");
         };
         assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("/bogus")));

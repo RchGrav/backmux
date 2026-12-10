@@ -188,7 +188,7 @@ PY
   expect "$pane" 'Running: make test' 6000
   snap "$pane" "${tag}_3b_working_run"
   grep -Eq '[0-9]+s · Esc to interrupt' "$SNAP_FILE" || fail "($tag) elapsed seconds missing during make test: $(cat "$SNAP_FILE")"
-  grep -q 'more lines' "$SNAP_FILE" || fail "($tag) folded tool output missing visible hidden-line count: $(cat "$SNAP_FILE")"
+  grep -Eq '… \+[0-9]+ lines \(Ctrl-O\)' "$SNAP_FILE" || fail "($tag) folded tool output missing visible hidden-line count: $(cat "$SNAP_FILE")"
   grep -q 'Work turn complete.' "$SNAP_FILE" || expect "$pane" 'Work turn complete.' 8000
   expect "$pane" 'idle · controller' 5000
   snap "$pane" "${tag}_3c_work_done"

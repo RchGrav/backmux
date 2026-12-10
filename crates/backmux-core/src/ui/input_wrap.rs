@@ -212,41 +212,61 @@ pub fn wrap_styled_lines(lines: &[Line<'static>], width: u16) -> Vec<Line<'stati
 }
 
 fn wrap_one_styled_line(line: &Line<'static>, max_w: usize, out: &mut Vec<Line<'static>>) {
-    // Flatten styled characters (expanding tabs to 4 spaces for deterministic width).
+    // Flatten styled characters (expanding tabs to 4 spaces, and treating
+    // emoji + U+FE0F variation selector as a width-2 cluster).
     let mut chars: Vec<(char, usize, Style)> = Vec::new();
     for span in &line.spans {
         let style = line.style.patch(span.style);
-        for ch in span.content.chars() {
+        let mut iter = span.content.chars().peekable();
+        while let Some(ch) = iter.next() {
             if ch == '\t' {
                 for _ in 0..4 {
                     chars.push((' ', 1, style));
                 }
+            } else if iter.peek() == Some(&'\u{fe0f}') {
+                iter.next();
+                let mut cluster = String::with_capacity(8);
+                cluster.push(ch);
+                cluster.push('\u{fe0f}');
+                let w = display_width(&cluster).max(2);
+                chars.push((ch, w, style));
+                chars.push(('\u{fe0f}', 0, style));
             } else {
                 chars.push((ch, char_display_width(ch), style));
             }
         }
     }
     if chars.is_empty() {
-        out.push(Line::from(""));
+        out.push(Line::from("").style(line.style));
         return;
     }
 
+    let hang = list_hanging_indent(&chars).min(max_w / 2);
     let mut start = 0usize;
+    let mut row_idx = 0usize;
     while start < chars.len() {
+        let indent = if row_idx == 0 { 0 } else { hang };
+        let budget = max_w.saturating_sub(indent).max(1);
         let mut cur_w = 0usize;
         let mut last_space: Option<usize> = None;
+        let mut last_slash: Option<usize> = None;
         let mut end = chars.len();
         for (i, &(ch, cw, _)) in chars.iter().enumerate().skip(start) {
-            if cur_w > 0 && cur_w + cw > max_w {
+            if cur_w > 0 && cur_w + cw > budget {
                 end = match last_space {
                     Some(sp) if sp > start => sp,
-                    _ => i,
+                    _ => match last_slash {
+                        Some(sl) if sl > start => sl,
+                        _ => i,
+                    },
                 };
                 break;
             }
             cur_w += cw;
             if ch == ' ' {
                 last_space = Some(i + 1);
+            } else if ch == '/' {
+                last_slash = Some(i + 1);
             }
         }
         if end == start {
@@ -258,16 +278,57 @@ fn wrap_one_styled_line(line: &Line<'static>, max_w: usize, out: &mut Vec<Line<'
         } else {
             end
         };
-        out.push(build_styled_line(&chars[start..emit_end]));
+        let mut built = build_styled_line(&chars[start..emit_end], indent, line.style);
+        built = built.style(line.style);
+        out.push(built);
         start = end;
+        row_idx += 1;
     }
 }
 
-fn build_styled_line(slice: &[(char, usize, Style)]) -> Line<'static> {
-    if slice.is_empty() {
-        return Line::from("");
+/// Detects a Markdown bullet (`- `, `* `), numbered (`1. `), or user prompt
+/// (`> `) prefix and returns its hanging-indent width in display columns.
+fn list_hanging_indent(chars: &[(char, usize, Style)]) -> usize {
+    if chars.len() >= 2 && chars[0].0 == '>' && chars[1].0 == ' ' {
+        return 2;
+    }
+    let mut i = 0usize;
+    while i < chars.len() && chars[i].0 == ' ' {
+        i += 1;
+    }
+    if i >= chars.len() {
+        return 0;
+    }
+    // Bullet list: `- ` or `* `
+    if matches!(chars[i].0, '-' | '*') && i + 1 < chars.len() && chars[i + 1].0 == ' ' {
+        return i + 2;
+    }
+    // Numbered list: `1. ` or `12. `
+    let mut j = i;
+    while j < chars.len() && chars[j].0.is_ascii_digit() {
+        j += 1;
+    }
+    if j > i && j + 1 < chars.len() && chars[j].0 == '.' && chars[j + 1].0 == ' ' {
+        return j + 2;
+    }
+    0
+}
+
+fn build_styled_line(
+    slice: &[(char, usize, Style)],
+    indent: usize,
+    base_style: Style,
+) -> Line<'static> {
+    if slice.is_empty() && indent == 0 {
+        return Line::from("").style(base_style);
     }
     let mut spans = Vec::new();
+    if indent > 0 {
+        spans.push(Span::styled(" ".repeat(indent), base_style));
+    }
+    if slice.is_empty() {
+        return Line::from(spans);
+    }
     let mut cur_style = slice[0].2;
     let mut buf = String::new();
     for &(ch, _, style) in slice {

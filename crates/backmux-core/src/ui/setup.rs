@@ -217,7 +217,7 @@ pub fn default_chat_name(saved: Option<&str>, user: Option<&str>) -> String {
 /// Commands that exist only for agents: hidden from the menu, and answered
 /// with a notice, while agent features are off.
 pub fn is_agent_command(name: &str) -> bool {
-    matches!(name, "mcp" | "acp" | "agent" | "diff")
+    matches!(name, "mcp" | "acp" | "agent" | "diff" | "clear")
 }
 
 #[cfg(test)]

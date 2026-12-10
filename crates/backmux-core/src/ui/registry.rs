@@ -1,10 +1,16 @@
 //! Registry of Backmux slash commands and harness command descriptors.
 
-/// Origin group for a slash command shown in the `/` command menu.
+/// Origin group for a command shown in the `/` or `.` command menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandGroup {
-    Backmux,
     Harness(String),
+    Interface,
+    Backmux,
+}
+
+/// True for the interface's own built-in commands (listed before Backmux CLI commands).
+pub fn is_interface_command(name: &str) -> bool {
+    matches!(name, "help" | "agent" | "diff" | "clear" | "wizard" | "exit" | "quit")
 }
 
 /// Static definition of a Backmux built-in or CLI-backed slash command.
@@ -45,19 +51,28 @@ impl HarnessCommand {
         let items = list.as_array().into_iter().flatten();
         items
             .filter_map(|c| {
+                let raw_name = c.get("name")?.as_str()?;
+                let name = super::format_ui::sanitize_agent_text(raw_name);
+                if name.is_empty() {
+                    return None;
+                }
                 Some(Self {
                     harness: harness.to_string(),
-                    name: c.get("name")?.as_str()?.to_string(),
-                    description: c["description"].as_str().unwrap_or_default().to_string(),
-                    usage: c["input"]["hint"].as_str().unwrap_or_default().to_string(),
+                    name,
+                    description: super::format_ui::sanitize_agent_text(
+                        c["description"].as_str().unwrap_or_default(),
+                    ),
+                    usage: super::format_ui::sanitize_agent_text(
+                        c["input"]["hint"].as_str().unwrap_or_default(),
+                    ),
                 })
             })
             .collect()
     }
 
-    /// Returns the qualified slash command name (`/<harness>:<name>`).
-    pub fn qualified_slash_name(&self) -> String {
-        format!("/{}:{}", self.harness, self.name)
+    /// Returns the plain slash command name (`/<name>`).
+    pub fn slash_name(&self) -> String {
+        format!("/{}", self.name)
     }
 }
 
@@ -94,11 +109,12 @@ const fn tty(
 pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Interface built-ins
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
-    cmd("exit", "Leave the interface", "", false),
-    cmd("quit", "Leave the interface (alias for /exit)", "", false),
-    cmd("wizard", "Set up Backmux: agents, chat name, remote", "", false),
     cmd("agent", "Start an agent, or attach to a running one", "[harness | id]", false),
     cmd("diff", "Show the files the agent changed in this session", "", false),
+    cmd("clear", "Start a new session with the attached agent", "", false),
+    cmd("wizard", "Set up Backmux: agents, chat name, remote", "", false),
+    cmd("exit", "Leave the interface", "", false),
+    cmd("quit", "Leave the interface (alias for /exit)", "", false),
     // Watch and inspect
     cmd("list", "List processes", "[all] [name]", false),
     cmd("ps", "List managed processes", "[options]", false),

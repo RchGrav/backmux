@@ -44,6 +44,11 @@ impl PendingA2cQueue {
         }
     }
 
+    /// Drops all pending agent-to-client requests (used when replacing a session).
+    pub fn clear(&mut self) {
+        self.items.clear();
+    }
+
     /// Assigns fresh broker request IDs for every queued `a2c` request not yet
     /// sent to `controller_id`, returning the JSON-RPC requests to transmit.
     pub fn prepare_for_controller(

@@ -40,6 +40,7 @@ pub enum Effect {
 enum Pending {
     Initialize,
     Join,
+    NewSession,
     Prompt,
     TakeControl,
     /// `session/set_config_option` for the option with this ID.
@@ -67,9 +68,9 @@ pub struct SessionTarget {
 /// One attached ACP broker session.
 #[derive(Debug)]
 pub struct Session {
-    target: SessionTarget,
-    protocol: u64,
-    session_id: String,
+    pub(super) target: SessionTarget,
+    pub(super) protocol: u64,
+    pub(super) session_id: String,
     pub(super) client_id: Option<u64>,
     pub(super) controlling: bool,
     joined: bool,
@@ -77,17 +78,19 @@ pub struct Session {
     pending: HashMap<u64, Pending>,
     pub(super) prompts_running: usize,
     pub(super) agent_turn: bool,
+    pub(super) cancelling: bool,
     pub(super) turn_started_at: Option<Instant>,
-    queued: VecDeque<String>,
+    pub(super) queued: VecDeque<String>,
     pub(super) turn: Turn,
     pub(super) config: ConfigOptions,
-    commands: Option<Vec<HarnessCommand>>,
+    pub(super) commands: Option<Vec<HarnessCommand>>,
+    pub(super) pending_commands: HashMap<String, Vec<HarnessCommand>>,
     pub(super) stream: Stream,
     pub(super) transcript: DetailedTranscript,
 }
 
 pub(super) fn blank() -> TranscriptEntry {
-    TranscriptEntry::Plain(String::new())
+    TranscriptEntry::Separator
 }
 
 /// A notice and the blank line after it.
@@ -97,6 +100,13 @@ fn notice(text: impl Into<String>) -> Effect {
 
 impl Session {
     pub fn new(target: SessionTarget) -> Self {
+        let mut turn = Turn::default();
+        if !target.cwd.is_empty() {
+            turn.set_paths(
+                std::path::PathBuf::from(&target.cwd),
+                std::env::var_os("HOME").map(std::path::PathBuf::from),
+            );
+        }
         Self {
             target,
             protocol: 2,
@@ -108,11 +118,13 @@ impl Session {
             pending: HashMap::new(),
             prompts_running: 0,
             agent_turn: false,
+            cancelling: false,
             turn_started_at: None,
             queued: VecDeque::new(),
-            turn: Turn::default(),
+            turn,
             config: ConfigOptions::default(),
             commands: None,
+            pending_commands: HashMap::new(),
             stream: Stream::default(),
             transcript: DetailedTranscript::default(),
         }
@@ -130,6 +142,11 @@ impl Session {
         self.controlling
     }
 
+    /// True while an `Esc` interrupt is waiting for the agent's prompt response.
+    pub fn is_cancelling(&self) -> bool {
+        self.cancelling && self.prompts_running > 0
+    }
+
     /// True while a prompt that this pane sent has no response yet.
     pub fn is_running(&self) -> bool {
         self.prompts_running > 0
@@ -138,6 +155,11 @@ impl Session {
     /// True while any turn (this pane's or another controller's) is running.
     pub fn is_turn_running(&self) -> bool {
         self.prompts_running > 0 || self.agent_turn
+    }
+
+    /// Prompts queued while a v1 turn is running (shown dim in live area until sent).
+    pub fn queued(&self) -> &VecDeque<String> {
+        &self.queued
     }
 
     /// Elapsed duration of the active turn, or `None` when idle.
@@ -157,6 +179,8 @@ impl Session {
             }
         } else if let Some(who) = self.turn.waiting_for().filter(|_| !controlling) {
             SessionState::WaitingForController { who }
+        } else if self.cancelling && self.prompts_running > 0 {
+            SessionState::Stopping { controlling }
         } else if self.prompts_running > 0 || self.agent_turn {
             SessionState::Running { controlling }
         } else {
@@ -179,6 +203,7 @@ impl Session {
         self.commands.take()
     }
 
+    pub fn set_width(&mut self, w: u16) { self.stream.set_width(w); }
     pub fn live(&self) -> Option<Live> {
         self.stream.live()
     }
@@ -241,22 +266,42 @@ impl Session {
         if !self.controlling {
             return refused("This pane is watching, so the message was not sent. Ctrl-T to take control.");
         }
+        if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
+            self.queued.push_back(text.to_string());
+            return Vec::new();
+        }
         let mut entries = self.stream.close();
         entries.push(user.clone());
-        if self.prompts_running > 0 && self.protocol < 2 {
-            self.queued.push_back(text.to_string());
-            entries.push(TranscriptEntry::Notice(
-                "The agent is busy. The message is queued and is sent when the turn ends.".to_string(),
-            ));
-            entries.push(blank());
-            return vec![Effect::Print(entries)];
-        }
         self.transcript.push_user_prompt(text);
         entries.push(blank());
+        self.stream.note_blank_emitted();
         vec![Effect::Print(entries), self.send_prompt(text)]
     }
 
-    fn send_prompt(&mut self, text: &str) -> Effect {
+    /// `/clear`: requests a fresh ACP session (`session/new`) with the same agent.
+    /// Refuses while a turn is running so in-flight prompts and queues stay intact.
+    pub fn clear_session(&mut self) -> Vec<Effect> {
+        if !self.joined {
+            return vec![notice("The agent is still connecting.")];
+        }
+        if !self.controlling {
+            return vec![notice("This pane is watching. Ctrl-T to take control.")];
+        }
+        if self.is_clearing() {
+            return vec![notice("Already starting a new session…")];
+        }
+        if self.is_turn_running() {
+            return vec![notice("A turn is running; press Esc first.")];
+        }
+        let params = json!({
+            "cwd": self.target.cwd,
+            "mcpServers": [],
+            "_meta": {"backmux": {"replace": true, "client": {"name": self.target.client_name}}},
+        });
+        vec![self.request("session/new", params, Pending::NewSession)]
+    }
+
+    pub(super) fn send_prompt(&mut self, text: &str) -> Effect {
         if self.prompts_running == 0 && !self.agent_turn {
             self.turn_started_at = Some(Instant::now());
         }
@@ -265,15 +310,24 @@ impl Session {
         self.request("session/prompt", params, Pending::Prompt)
     }
 
-    /// Esc: `session/cancel` while this pane's turn runs; an open permission
-    /// box is answered cancelled first.
+    /// Esc: `session/cancel` while this pane's turn runs; idempotent when
+    /// already cancelling. Marks open tool calls cancelled immediately, prints
+    /// `Interrupted.` below the turn, and sets `cancelling` so the status line
+    /// shows `stopping` until the agent answers.
     pub fn cancel(&mut self) -> Vec<Effect> {
-        if !self.controlling || self.prompts_running == 0 {
+        if !self.controlling || self.prompts_running == 0 || self.cancelling {
             return Vec::new();
         }
+        self.cancelling = true;
+        let mut entries = self.stream.end_turn();
+        entries.extend(self.turn.cancel_tools());
         let mut out = self.turn.cancel();
         let msg = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}});
         out.push(Effect::Send(msg));
+        entries.push(TranscriptEntry::Notice("Interrupted.".into()));
+        entries.push(blank());
+        self.stream.note_blank_emitted();
+        out.push(Effect::Print(entries));
         out
     }
 
@@ -301,8 +355,9 @@ impl Session {
     pub fn closed(&mut self, why: &str) -> Vec<Effect> {
         self.prompts_running = 0;
         self.agent_turn = false;
+        self.cancelling = false;
         self.turn_started_at = None;
-        let mut entries = self.stream.close();
+        let mut entries = self.stream.end_turn();
         entries.push(TranscriptEntry::Notice(format!(
             "The connection to agent {} ended: {why}",
             self.target.broker_id
@@ -332,8 +387,14 @@ impl Session {
     /// box; other requests name capabilities this client did not offer.
     fn agent_request(&mut self, method: &str, id: Value, msg: &Value) -> Vec<Effect> {
         if method == "session/request_permission" {
+            let mut entries = self.stream.close();
+            let flushed = self.turn.flush_group();
+            if !flushed.is_empty() {
+                self.stream.note_tool_printed();
+                entries.extend(flushed);
+            }
             self.turn.request(id, &msg["params"]);
-            return vec![Effect::Print(self.stream.close())];
+            return vec![Effect::Print(entries)];
         }
         let err = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "method not found"}});
         vec![Effect::Send(err)]
@@ -379,6 +440,7 @@ impl Session {
                 }
                 vec![Effect::Print(self.stream.close())]
             }
+            Pending::NewSession => self.on_new_session_reply(result, meta),
             Pending::Prompt => self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn")),
             Pending::TakeControl => {
                 // The broker's controller_changed event, sent first, usually said so.
@@ -399,7 +461,7 @@ impl Session {
 
     fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
         let code = err["code"].as_i64().unwrap_or(0);
-        let message = err["message"].as_str().unwrap_or("error");
+        let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
         if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
             if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
                 self.protocol = v;
@@ -407,6 +469,13 @@ impl Session {
             }
         }
         let mut out = Vec::new();
+        if kind == Pending::NewSession {
+            out.push(notice(format!(
+                "Could not start a new session: {message}. The current session continues."
+            )));
+            self.flush_queued_prompts(&mut out);
+            return out;
+        }
         if kind == Pending::Prompt {
             out.extend(self.turn_ended("error"));
         }
@@ -419,32 +488,8 @@ impl Session {
         out
     }
 
-    fn turn_ended(&mut self, stop_reason: &str) -> Vec<Effect> {
-        self.prompts_running = self.prompts_running.saturating_sub(1);
-        if !self.is_turn_running() {
-            self.turn_started_at = None;
-        }
-        let mut entries = self.stream.close();
-        entries.extend(self.turn.end());
-        match stop_reason {
-            "end_turn" | "error" => {}
-            "cancelled" => entries.push(TranscriptEntry::Notice("Interrupted.".to_string())),
-            other => entries.push(TranscriptEntry::Notice(format!("The turn ended: {other}."))),
-        }
-        entries.push(blank());
-        let mut out = vec![Effect::Print(entries)];
-        if self.prompts_running == 0 {
-            if let Some(next) = self.queued.pop_front() {
-                self.transcript.push_user_prompt(&next);
-                out.push(Effect::Print(vec![
-                    TranscriptEntry::Notice("Sending the queued message.".to_string()),
-                    TranscriptEntry::UserMessage(next.clone()),
-                    blank(),
-                ]));
-                out.push(self.send_prompt(&next));
-            }
-        }
-        out
+    pub(super) fn is_clearing(&self) -> bool {
+        self.pending.values().any(|p| matches!(p, Pending::NewSession))
     }
 
     pub(super) fn set_commands(&mut self, list: &Value) {

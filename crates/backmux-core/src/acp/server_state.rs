@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 use crate::acp::agent_writer::{AgentWriteReq, AgentWriteTx};
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog, EventRecord};
-use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
+use crate::acp::protocol::{
+    JsonRpcId, JsonRpcResponse, McpServerConfig, ERR_READ_ONLY_OBSERVER,
+};
 use crate::acp::queue::{now_ms, FileStamp, QueuedMsg};
 use crate::acp::server_client::{
     flush_and_join_all, ClientHandle, ClientRole, ClientWriter, PushError, CLIENT_WRITE_TIMEOUT,
@@ -55,9 +57,13 @@ pub struct BrokerState {
     pub(crate) running_prompts: HashSet<i64>,
     /// The `turn_started` record of the running turn.
     pub(crate) turn_record: Option<EventRecord>,
+    /// Agent request ID of an in-flight controller `/clear` `session/new` request.
+    pub(crate) pending_new_session: Option<i64>,
     pub(crate) store_dir: PathBuf,
     pub(crate) broker_id: String,
     pub(crate) has_backmux_mcp: bool,
+    pub(crate) session_cwd: String,
+    pub(crate) mcp_servers: Vec<McpServerConfig>,
     pub(crate) agent_exited: bool,
     pub(crate) writer_dead: bool,
     pub(crate) writer_backpressured: bool,
@@ -83,6 +89,8 @@ impl BrokerState {
         store_dir: PathBuf,
         broker_id: String,
         has_backmux_mcp: bool,
+        session_cwd: String,
+        mcp_servers: Vec<McpServerConfig>,
         msg_sent_at: VecDeque<Instant>,
         warned_malformed: bool,
         delivered_keys: HashMap<String, String>,
@@ -105,9 +113,12 @@ impl BrokerState {
             pending_a2c: PendingA2cQueue::default(),
             running_prompts: HashSet::new(),
             turn_record: None,
+            pending_new_session: None,
             store_dir,
             broker_id,
             has_backmux_mcp,
+            session_cwd,
+            mcp_servers,
             agent_exited: false,
             writer_dead: false,
             writer_backpressured: false,
@@ -285,13 +296,14 @@ impl BrokerState {
                     .unwrap_or_else(|| err.to_string())
             });
             self.confirm_in_flight_msg(agent_num, agent_err.as_deref());
+            let replaced = self.finish_new_session(agent_num, &msg);
             let turn_ended = self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
                 let mut resp = msg;
                 resp["id"] = serde_json::to_value(orig_id).unwrap_or(Value::Null);
                 self.send_json_to(client_id, &resp);
             }
-            if turn_ended {
+            if turn_ended || replaced {
                 self.try_start_next_drain();
             }
         }
@@ -304,6 +316,7 @@ impl BrokerState {
             self.send_json_to(client_id, &resp);
             return Ok(());
         }
+        if self.reject_if_replacing(client_id, method, id.as_ref()) { return Ok(()); }
 
         let mut agent_id = None;
         if let Some(orig_id) = id {

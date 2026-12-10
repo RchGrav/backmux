@@ -65,6 +65,9 @@ pub struct ChromeView<'a> {
     pub term_height: u16,
 }
 
+/// Subtle background tint setting the user prompt band apart from transcript lines.
+pub const PROMPT_BG: Color = Color::Rgb(35, 38, 46);
+
 /// Welcome banner details printed on startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WelcomeInfo {
@@ -89,7 +92,7 @@ pub fn welcome_lines(info: &WelcomeInfo) -> Vec<Line<'static>> {
             Style::default().fg(Color::Cyan),
         )),
         Line::from(Span::styled(
-            "/ for commands · ! to run a shell command · /exit to quit",
+            "/ for commands · . for Backmux commands · ! to run a shell command",
             Style::default().fg(Color::DarkGray),
         )),
         Line::from(""),
@@ -97,58 +100,94 @@ pub fn welcome_lines(info: &WelcomeInfo) -> Vec<Line<'static>> {
 }
 
 /// Converts transcript entries into styled ratatui lines for `insert_before`,
-/// with a blank line after them.
+/// with a trailing inter-block separator blank line.
 pub fn entries_to_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
-    let mut lines = session_lines(entries);
-    if !lines.is_empty() {
-        lines.push(Line::from(""));
-    }
-    lines
+    let mut last_sep = false;
+    render_entries(entries, true, &mut last_sep)
 }
 
 /// Converts transcript entries into styled lines with nothing added: the
 /// agent's session prints its text as it arrives.
 pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
+    let mut last_sep = false;
+    render_entries(entries, false, &mut last_sep)
+}
+
+/// Renders transcript entries into styled lines while collapsing only explicit
+/// `TranscriptEntry::Separator` boundaries tracked by `last_was_sep`. Content
+/// blank lines (`Plain("")`, `Styled("  ")`) are always preserved verbatim.
+pub fn render_entries(
+    entries: &[TranscriptEntry],
+    trailing_sep: bool,
+    last_was_sep: &mut bool,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for entry in entries {
         match entry {
+            TranscriptEntry::Separator => {
+                if !*last_was_sep {
+                    lines.push(Line::from(""));
+                    *last_was_sep = true;
+                }
+            }
             TranscriptEntry::UserMessage(text) => {
+                *last_was_sep = false;
+                let bg = Style::default().bg(PROMPT_BG);
                 for (idx, part) in text.split('\n').enumerate() {
                     let prefix = if idx == 0 { "> " } else { "  " };
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            prefix,
-                            Style::default()
-                                .fg(Color::Green)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::raw(part.to_string()),
-                    ]));
+                    lines.push(
+                        Line::from(vec![
+                            Span::styled(
+                                prefix,
+                                Style::default()
+                                    .fg(Color::Green)
+                                    .bg(PROMPT_BG)
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(part.to_string(), bg),
+                        ])
+                        .style(bg),
+                    );
                 }
             }
             TranscriptEntry::Notice(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     text.clone(),
                     Style::default().fg(Color::Yellow),
                 )));
             }
             TranscriptEntry::Heading(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     text.clone(),
                     Style::default().add_modifier(Modifier::BOLD),
                 )));
             }
             TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(text.clone()));
             }
-            TranscriptEntry::Tool(tool) => lines.push(super::tool_view::tool_line(tool)),
+            TranscriptEntry::Styled(line) => {
+                *last_was_sep = false;
+                lines.push(line.clone());
+            }
+            TranscriptEntry::Tool(tool) => {
+                *last_was_sep = false;
+                lines.push(super::tool_view::tool_line(tool));
+            }
             TranscriptEntry::Dim(text) => {
+                *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     text.clone(),
                     Style::default().fg(Color::DarkGray),
                 )));
             }
         }
+    }
+    if trailing_sep && !entries.is_empty() && !*last_was_sep {
+        lines.push(Line::from(""));
+        *last_was_sep = true;
     }
     lines
 }
@@ -293,19 +332,24 @@ fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState) {
     let wrapped = wrap_input(input.lines(), cursor_row, cursor_byte, inner_w);
     let scroll_top = input.adjust_scroll(wrapped.cursor_vrow, visible_rows, wrapped.rows.len());
 
+    let bg = Style::default().bg(PROMPT_BG);
     let prompt_style = Style::default()
         .fg(Color::Green)
+        .bg(PROMPT_BG)
         .add_modifier(Modifier::BOLD);
     let mut rendered = Vec::with_capacity(visible_rows);
     for vrow in wrapped.rows.iter().skip(scroll_top).take(visible_rows) {
         let prefix = if vrow.is_first { "> " } else { "  " };
         let seg = &input.lines()[vrow.logical_row][vrow.start_byte..vrow.end_byte];
-        rendered.push(Line::from(vec![
-            Span::styled(prefix, prompt_style),
-            Span::raw(seg.to_string()),
-        ]));
+        rendered.push(
+            Line::from(vec![
+                Span::styled(prefix, prompt_style),
+                Span::styled(seg.to_string(), bg),
+            ])
+            .style(bg),
+        );
     }
-    frame.render_widget(Paragraph::new(rendered), area);
+    frame.render_widget(Paragraph::new(rendered).style(bg), area);
 
     let cursor_y = area.y + (wrapped.cursor_vrow.saturating_sub(scroll_top) as u16);
     let prefix_len: u16 = 2;
@@ -337,8 +381,8 @@ mod tests {
         assert!(text.contains("Backmux 0.9.0"));
         assert!(text.contains("/tmp/proj"));
         assert!(text.contains("/ for commands"));
+        assert!(text.contains(". for Backmux commands"));
         assert!(text.contains("! to run a shell command"));
-        assert!(text.contains("/exit to quit"));
     }
 
     #[test]
