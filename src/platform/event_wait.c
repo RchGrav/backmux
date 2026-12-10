@@ -1,5 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/core.h"
 #include "backmux/platform.h"
 
 #ifdef __linux__
@@ -112,6 +113,54 @@ bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_
 #endif
 }
 
+bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const char *dir_path) {
+    if (!w || !dir_path || !dir_path[0]) return false;
+#ifdef __linux__
+    int ifd = ensure_watch_fd(w);
+    if (ifd < 0) return false;
+    if (inotify_add_watch(ifd, dir_path, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_DELETE) < 0) return false;
+    w->watching_path = true;
+    return true;
+#elif defined(__APPLE__)
+    return add_vnode_watch(w, -1, dir_path, NOTE_WRITE | NOTE_RENAME | NOTE_DELETE);
+#else
+    return false;
+#endif
+}
+
+bool backmux_event_watch_add_dir_subdirs(struct backmux_event_watch *w, const char *dir_path,
+                                         const char *target_subdir) {
+    if (!w || !dir_path || !dir_path[0]) return false;
+#ifdef __linux__
+    int ifd = ensure_watch_fd(w);
+    if (ifd < 0) return false;
+    if (inotify_add_watch(ifd, dir_path, IN_CREATE | IN_MOVED_TO) < 0) return false;
+    if (target_subdir && target_subdir[0]) {
+        snprintf(w->subdir_name, sizeof(w->subdir_name), "%s", target_subdir);
+    } else {
+        w->subdir_name[0] = '\0';
+    }
+    w->watching_path = true;
+    return true;
+#elif defined(__APPLE__)
+    if (!add_vnode_watch(w, -1, dir_path, NOTE_WRITE | NOTE_RENAME)) return false;
+    if (target_subdir && target_subdir[0]) {
+        snprintf(w->subdir_name, sizeof(w->subdir_name), "%s", target_subdir);
+        if (backmux_checked_snprintf(w->subdir_path, sizeof(w->subdir_path), "%s/%s",
+                                     dir_path, target_subdir) != 0) {
+            w->subdir_path[0] = '\0';
+        }
+    } else {
+        w->subdir_name[0] = '\0';
+        w->subdir_path[0] = '\0';
+    }
+    return true;
+#else
+    (void)target_subdir;
+    return false;
+#endif
+}
+
 bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid) {
     if (!w || pid <= 1) return false;
 #if defined(__linux__) && defined(SYS_pidfd_open)
@@ -141,11 +190,32 @@ bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid) {
 static unsigned drain_watch_fd(struct backmux_event_watch *w) {
     unsigned got = BACKMUX_EVENT_NONE;
 #ifdef __linux__
-    uint64_t buf[512];
+    _Alignas(struct inotify_event) char buf[4096];
     for (;;) {
         ssize_t n = read(w->watch_fd, buf, sizeof(buf));
         if (n > 0) {
-            got |= BACKMUX_EVENT_PATH;
+            if (!w->subdir_name[0]) {
+                got |= BACKMUX_EVENT_PATH;
+                continue;
+            }
+            size_t off = 0;
+            while (off + sizeof(struct inotify_event) <= (size_t)n) {
+                struct inotify_event ev;
+                memcpy(&ev, buf + off, sizeof(ev));
+                size_t step = sizeof(struct inotify_event) + ev.len;
+                if (off + step > (size_t)n) break;
+                if ((ev.mask & IN_Q_OVERFLOW) != 0) {
+                    got |= BACKMUX_EVENT_PATH;
+                } else if ((ev.mask & IN_ISDIR) != 0 && ev.len > 0) {
+                    const char *name = buf + off + sizeof(struct inotify_event);
+                    if (strncmp(name, w->subdir_name, ev.len) == 0 &&
+                        strlen(w->subdir_name) < ev.len &&
+                        name[strlen(w->subdir_name)] == '\0') {
+                        got |= BACKMUX_EVENT_PATH;
+                    }
+                }
+                off += step;
+            }
             continue;
         }
         if (n < 0 && errno == EINTR) continue;
@@ -174,6 +244,12 @@ static unsigned drain_watch_fd(struct backmux_event_watch *w) {
             if (evs[i].filter == EVFILT_PROC) {
                 w->watching_pid = false;
                 got |= BACKMUX_EVENT_PID;
+            } else if (w->subdir_name[0] && w->subdir_path[0]) {
+                /* Filter parent-dir kqueue wakeups to creation of target_subdir only. */
+                struct stat st;
+                if (lstat(w->subdir_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                    got |= BACKMUX_EVENT_PATH;
+                }
             } else {
                 got |= BACKMUX_EVENT_PATH;
             }
@@ -244,6 +320,11 @@ unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms)
         }
     }
     return mask;
+}
+
+unsigned backmux_event_watch_drain(struct backmux_event_watch *w) {
+    if (!w || w->watch_fd < 0) return BACKMUX_EVENT_NONE;
+    return drain_watch_fd(w);
 }
 
 void backmux_event_watch_close(struct backmux_event_watch *w) {

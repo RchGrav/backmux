@@ -1,64 +1,228 @@
-//! Connects the first-run offer and the wizard to the interface: key
-//! routing, saving the answers, and the replies while agent features are off.
+//! Connects first-run setup and `/wizard` to the interface: key routing,
+//! saving answers, and the replies while agent features are off.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::commands::TranscriptEntry;
-use super::exec::split_command_args;
+use super::first_run::FirstRun;
+use super::first_run_flow::{
+    format_reprobe_failure, handle_first_run_key, spawn_discovery, spawn_reprobe,
+    PendingDiscovery, PendingReprobe,
+};
+use super::format_ui::sanitize_agent_text;
 use super::screen::entries_to_lines;
-use super::setup::{
-    default_chat_name, detect_harnesses, is_agent_command, save_setting, setting_in, settings_path,
-    unset_setting, UiSettings, AGENT_FEATURES_KEY, CHAT_NAME_KEY, DEFAULT_AGENT_KEY, WIZARD_KEY,
+pub use super::setup::agents_off_reply;
+use super::setup::{default_chat_name, detect_harnesses, setting_in, settings_path, UiSettings};
+use super::setup_save::{
+    spawn_no_agents_save, spawn_skip_save, spawn_wizard_save, PendingSave, SaveOutcome,
 };
 use super::viewport::InlineTerminal;
 use super::wakeup::WakeSender;
 use super::wizard::{Outcome, StartWith, Wizard, WizardAgent, WizardKey};
-use super::{insert_lines, run_in_terminal, UiContext};
-use crate::acp::registry::{detect_registry_agents, load_registry_env_cancellable, Platform};
+use super::{insert_lines, UiContext};
+use crate::acp::probe::{DiscoveredHarness, SignInState};
+use crate::acp::registry::{
+    detect_registry_agents, load_registry_env_cancellable, resolve_home_dir, Platform,
+};
+use crate::acp::server_sandbox::SandboxSpawnFn;
 
 const START_KEY: &str = "start";
 
-/// Whether the first-run offer or the wizard is open.
-#[derive(Debug, Default)]
+/// Whether the first-run flow or the `/wizard` setup is open.
+#[derive(Default)]
 pub struct SetupState {
-    pub offer: bool,
+    pub first_run: Option<FirstRun>,
     pub wizard: Option<Wizard>,
-    /// The wizard was opened from the first-run offer: leaving it records
-    /// `wizard skipped`, so the offer does not return.
-    from_offer: bool,
+    prefix_label: String,
+    sandbox_spawn: Option<SandboxSpawnFn>,
+    pending_discovery: Option<PendingDiscovery>,
+    pub(super) pending_reprobe: Option<PendingReprobe>,
     pending_registry: Option<(Receiver<Vec<WizardAgent>>, Arc<AtomicBool>)>,
+    pending_save: Option<PendingSave>,
+    completed_save: Option<SaveOutcome>,
+    ready_after_reprobe: Option<(DiscoveredHarness, FirstRun)>,
+    draining_handles: Vec<JoinHandle<()>>,
     wake: Option<WakeSender>,
 }
 
+impl Drop for SetupState {
+    fn drop(&mut self) {
+        self.cancel_discovery();
+        self.cancel_reprobe();
+        self.cancel_registry_load();
+        if let Some(save) = self.pending_save.take() {
+            save.join();
+        }
+        for handle in self.draining_handles.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
 impl SetupState {
-    /// Offers the wizard when the `wizard` setting is unset.
-    pub fn new(settings: &UiSettings) -> Self {
-        Self {
-            offer: settings.wizard.is_none(),
-            ..Self::default()
+    /// Starts first-run discovery and ACP probing when `wizard` is unset and
+    /// agent features are enabled.
+    pub fn new(
+        settings: &UiSettings,
+        cwd: &Path,
+        store_dir: Option<&Path>,
+        prefix_label: String,
+        sandbox_spawn: Option<SandboxSpawnFn>,
+        wake: Option<WakeSender>,
+    ) -> Self {
+        let prefix = if prefix_label.is_empty() {
+            "Ctrl-Space".to_string()
+        } else {
+            prefix_label
+        };
+        let mut state = Self::default();
+        state.prefix_label = prefix.clone();
+        state.sandbox_spawn = sandbox_spawn.clone();
+        state.wake = wake.clone();
+        if settings.wizard.is_some()
+            || settings.agents_off
+            || settings.default_agent.as_deref().is_some_and(|a| !a.is_empty() && a != "none")
+        {
+            return state;
+        }
+        match spawn_discovery(
+            cwd.to_path_buf(),
+            store_dir.map(Path::to_path_buf),
+            sandbox_spawn,
+            wake,
+        ) {
+            Ok(pending) => {
+                state.first_run = Some(FirstRun::probing().with_prefix_label(prefix));
+                state.pending_discovery = Some(pending);
+            }
+            Err(e) => {
+                state.first_run = Some(
+                    FirstRun::probe_failed(format!("Could not start agent discovery: {e}"))
+                        .with_prefix_label(prefix),
+                );
+            }
+        }
+        state
+    }
+
+    pub fn is_first_run_active(&self) -> bool {
+        self.first_run.is_some()
+    }
+
+    pub(super) fn is_save_pending(&self) -> bool {
+        self.pending_save.is_some()
+    }
+
+    pub(super) fn start_skip_save(&mut self) {
+        if let Some(prev) = self.pending_save.take() {
+            prev.join();
+        }
+        self.pending_save = Some(spawn_skip_save(self.wake.clone()));
+    }
+
+    pub(super) fn start_no_agents_save(&mut self) {
+        if let Some(prev) = self.pending_save.take() {
+            prev.join();
+        }
+        self.pending_save = Some(spawn_no_agents_save(self.wake.clone()));
+    }
+
+    /// Takes a harness whose background post-sign-in re-probe succeeded along
+    /// with the screen it came from.
+    pub fn take_ready_harness(&mut self) -> Option<(DiscoveredHarness, FirstRun)> {
+        self.ready_after_reprobe.take()
+    }
+
+    /// Transitions first-run setup to the final `AskStartWith` screen for a
+    /// verified harness.
+    pub fn ask_start_with_harness(&mut self, harness: DiscoveredHarness) {
+        let prev = self
+            .first_run
+            .take()
+            .unwrap_or_else(|| FirstRun::probing().with_prefix_label(self.prefix_label.clone()));
+        self.first_run = Some(
+            FirstRun::ask_start_with(harness, prev).with_prefix_label(self.prefix_label.clone()),
+        );
+    }
+
+    /// Transitions first-run setup to `AskStartWith` preserving `previous`.
+    pub fn ask_start_with_previous(&mut self, harness: DiscoveredHarness, previous: FirstRun) {
+        self.first_run = Some(
+            FirstRun::ask_start_with(harness, previous)
+                .with_prefix_label(self.prefix_label.clone()),
+        );
+    }
+
+    pub(super) fn start_reprobe(
+        &mut self,
+        harness: DiscoveredHarness,
+        previous_screen: FirstRun,
+        argv: Vec<String>,
+        cwd: std::path::PathBuf,
+    ) -> Result<(), (Box<FirstRun>, io::Error)> {
+        self.cancel_reprobe();
+        let display_name = harness.display_name.clone();
+        match spawn_reprobe(
+            harness,
+            previous_screen.clone(),
+            argv,
+            cwd,
+            self.sandbox_spawn.clone(),
+            self.wake.clone(),
+        ) {
+            Ok(pending) => {
+                self.first_run = Some(
+                    FirstRun::reprobing(display_name).with_prefix_label(self.prefix_label.clone()),
+                );
+                self.pending_reprobe = Some(pending);
+                Ok(())
+            }
+            Err(e) => Err((Box::new(previous_screen), e)),
         }
     }
 
-    pub fn with_wake(mut self, wake: WakeSender) -> Self {
-        self.wake = Some(wake);
-        self
+    pub(super) fn cancel_reprobe(&mut self) {
+        if let Some(mut p) = self.pending_reprobe.take() {
+            p.cancel.cancel();
+            if let Some(h) = p.handle.take() {
+                self.draining_handles.push(h);
+            }
+        }
     }
 
-    /// Opens the wizard immediately and loads the ACP registry on a background thread.
-    pub fn open_wizard(&mut self, from_offer: bool) {
-        let home = home();
+    pub(super) fn cancel_reprobe_to_screen(&mut self, error: Option<String>) {
+        if let Some(mut p) = self.pending_reprobe.take() {
+            p.cancel.cancel();
+            if let Some(h) = p.handle.take() {
+                self.draining_handles.push(h);
+            }
+            let mut prev = p.previous_screen;
+            prev.clear_transient_input();
+            if let Some(msg) = error {
+                prev.set_error(msg);
+            }
+            self.first_run = Some(prev);
+        }
+    }
+
+    /// Opens `/wizard` immediately and loads the ACP registry on a background thread.
+    pub fn open_wizard(&mut self) {
+        let Ok(home) = resolve_home_dir() else {
+            return;
+        };
         let settings = UiSettings::load(&home);
         let path = std::env::var("PATH").unwrap_or_default();
         let user = std::env::var("USER").ok();
-        self.offer = false;
-        self.from_offer = from_offer;
+        self.cancel_discovery();
+        self.cancel_reprobe();
+        self.first_run = None;
         let start = saved_start(&home);
         self.wizard = Some(
             Wizard::new(
@@ -84,7 +248,8 @@ impl SetupState {
                     .filter(|e| e.is_installed() || e.is_available())
                     .map(|e| WizardAgent {
                         installed: e.is_installed(),
-                        name: e.agent.display_name().to_string(),
+                        needs_adapter: e.needs_adapter(),
+                        name: e.display_name().to_string(),
                         id: e.agent.id,
                     })
                     .collect();
@@ -96,28 +261,120 @@ impl SetupState {
         self.pending_registry = Some((rx, cancel));
     }
 
-    /// Polls the background wizard registry load; returns true when updated.
+    /// Checks background discovery, saves, and wizard registry loads; returns true when updated.
     pub fn pump(&mut self) -> bool {
-        let Some((rx, cancel)) = self.pending_registry.take() else {
-            return false;
-        };
-        match rx.try_recv() {
-            Ok(agents) => {
-                if let Some(w) = self.wizard.as_mut() {
-                    w.set_registry_agents(agents);
-                    return true;
+        let mut updated = false;
+        self.draining_handles.retain(|h| !h.is_finished());
+        if let Some(mut d) = self.pending_discovery.take() {
+            match d.rx.try_recv() {
+                Ok(report) => {
+                    if let Some(h) = d.handle.take() {
+                        let _ = h.join();
+                    }
+                    if self.first_run.is_some() {
+                        self.first_run = Some(
+                            FirstRun::from_report(report)
+                                .with_prefix_label(self.prefix_label.clone()),
+                        );
+                        updated = true;
+                    }
                 }
-                false
+                Err(TryRecvError::Empty) => {
+                    self.pending_discovery = Some(d);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if let Some(h) = d.handle.take() {
+                        let _ = h.join();
+                    }
+                    if self.first_run.is_some() {
+                        self.first_run = Some(
+                            FirstRun::probe_failed(
+                                "Agent discovery stopped unexpectedly.".to_string(),
+                            )
+                            .with_prefix_label(self.prefix_label.clone()),
+                        );
+                        updated = true;
+                    }
+                }
             }
-            Err(TryRecvError::Empty) => {
-                self.pending_registry = Some((rx, cancel));
-                false
+        }
+        if let Some(mut p) = self.pending_reprobe.take() {
+            match p.rx.try_recv() {
+                Ok(SignInState::SignedIn) => {
+                    if let Some(h) = p.handle.take() {
+                        let _ = h.join();
+                    }
+                    let mut ready = p.harness;
+                    ready.sign_in = SignInState::SignedIn;
+                    self.first_run = None;
+                    self.ready_after_reprobe = Some((ready, p.previous_screen));
+                    updated = true;
+                }
+                Ok(other) => {
+                    if let Some(h) = p.handle.take() {
+                        let _ = h.join();
+                    }
+                    let mut prev = p.previous_screen;
+                    prev.set_error(format_reprobe_failure(&p.harness.display_name, &other));
+                    self.first_run = Some(prev);
+                    updated = true;
+                }
+                Err(TryRecvError::Empty) => {
+                    self.pending_reprobe = Some(p);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if let Some(h) = p.handle.take() {
+                        let _ = h.join();
+                    }
+                    let mut prev = p.previous_screen;
+                    prev.set_error(format!(
+                        "Sign-in check for {} stopped unexpectedly. Try again or press Esc to skip.",
+                        sanitize_agent_text(&p.harness.display_name)
+                    ));
+                    self.first_run = Some(prev);
+                    updated = true;
+                }
             }
-            Err(TryRecvError::Disconnected) => false,
+        }
+        if let Some((rx, cancel)) = self.pending_registry.take() {
+            match rx.try_recv() {
+                Ok(agents) => {
+                    if let Some(w) = self.wizard.as_mut() {
+                        w.set_registry_agents(agents);
+                        updated = true;
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    self.pending_registry = Some((rx, cancel));
+                }
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(mut save) = self.pending_save.take() {
+            if let Some(outcome) = save.try_take() {
+                self.completed_save = Some(outcome);
+                updated = true;
+            } else {
+                self.pending_save = Some(save);
+            }
+        }
+        updated
+    }
+
+    pub(super) fn take_completed_save(&mut self) -> Option<SaveOutcome> {
+        self.completed_save.take()
+    }
+
+    pub(super) fn cancel_discovery(&mut self) {
+        if let Some(mut d) = self.pending_discovery.take() {
+            d.cancel.cancel();
+            if let Some(h) = d.handle.take() {
+                self.draining_handles.push(h);
+            }
         }
     }
 
-    fn cancel_registry_load(&mut self) {
+    pub(super) fn cancel_registry_load(&mut self) {
         if let Some((_, cancel)) = self.pending_registry.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -133,38 +390,24 @@ fn saved_start(home: &std::path::Path) -> StartWith {
     }
 }
 
-fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
-}
-
 type Term = InlineTerminal;
 
-/// Handles `key` while the offer or the wizard is open. Returns `None` when
-/// neither is open or the key goes to the interface (Ctrl keys during the
-/// offer), and `Some(())` when the key was used.
+/// Handles `key` while first-run setup or `/wizard` is open. Returns `None`
+/// when neither is open or the key passes through to the interface, and
+/// `Some(())` when the key was handled.
 pub(super) fn handle_setup_key(
     key: KeyEvent,
     ctx: &mut UiContext<'_>,
     terminal: &mut Term,
 ) -> io::Result<Option<()>> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    if ctx.setup.offer {
-        match key.code {
-            _ if ctrl => return Ok(None),
-            KeyCode::Enter => ctx.setup.open_wizard(true),
-            KeyCode::Esc => {
-                ctx.setup.offer = false;
-                let msg = match save_setting(WIZARD_KEY, "skipped") {
-                    Ok(()) => "Setup skipped. /wizard runs it at any time.".to_string(),
-                    Err(e) => format!("Setup skipped, but the choice was not saved: {e}"),
-                };
-                insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(msg)]))?;
-            }
-            _ => {}
-        }
+    if ctx.setup.first_run.is_some() {
+        return handle_first_run_key(key, ctx, terminal);
+    }
+    if ctx.setup.is_save_pending() && ctx.setup.wizard.is_some() {
         return Ok(Some(()));
     }
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
     let Some(wizard) = ctx.setup.wizard.as_mut() else {
         return Ok(None);
     };
@@ -191,69 +434,17 @@ pub(super) fn handle_setup_key(
 fn leave(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
     ctx.setup.cancel_registry_load();
     ctx.setup.wizard = None;
-    let mut msg = "Setup closed; your answers were not saved. /wizard runs it again.".to_string();
-    if std::mem::take(&mut ctx.setup.from_offer) {
-        msg = match save_setting(WIZARD_KEY, "skipped") {
-            Ok(()) => "Setup closed; your answers were not saved, and the first-run offer \
-                       will not return. /wizard runs it again."
-                .to_string(),
-            Err(e) => format!("Setup closed; the first-run offer returns next time: {e}"),
-        };
-    }
+    let msg = "Setup closed; your answers were not saved. /wizard runs it again.".to_string();
     insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(msg)]))
 }
 
-/// Saves the answers with `backmux config set`, the chat name first because
-/// it is the one most likely to be refused (a taken name), and `wizard done`
-/// last. A refusal stays on the summary with the error.
-fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
-    let Some(wizard) = ctx.setup.wizard.as_mut() else {
+/// Starts saving `/wizard` answers on a background thread.
+fn save(ctx: &mut UiContext<'_>, _terminal: &mut Term) -> io::Result<()> {
+    let Some(wizard) = ctx.setup.wizard.as_ref() else {
         return Ok(());
     };
     let a = wizard.answers().clone();
-    let prev = UiSettings::load(&home());
-    let mut writes = Vec::new();
-    if prev.chat_name.as_deref() != Some(a.chat_name.as_str()) {
-        writes.push((CHAT_NAME_KEY, a.chat_name.as_str()));
-    }
-    writes.push((AGENT_FEATURES_KEY, if a.agents { "on" } else { "off" }));
-    if a.agents {
-        if let Some(id) = a.default_agent.as_deref() {
-            writes.push((DEFAULT_AGENT_KEY, id));
-        }
-    }
-    writes.push((START_KEY, a.start.value()));
-    writes.push((WIZARD_KEY, "done"));
-    for (key, value) in writes {
-        if let Err(e) = save_setting(key, value) {
-            wizard.set_error(format!("Not saved: {e}"));
-            return Ok(());
-        }
-    }
-    if (!a.agents || a.default_agent.is_none()) && prev.default_agent.is_some() {
-        if let Err(e) = unset_setting(DEFAULT_AGENT_KEY) {
-            wizard.set_error(format!("Not saved: {e}"));
-            return Ok(());
-        }
-    }
-    if let Err(e) = crate::acp::policy::ensure_default_policy(&home()) {
-        wizard.set_error(format!("Not saved: {e}"));
-        return Ok(());
-    }
-    ctx.setup.cancel_registry_load();
-    ctx.setup.wizard = None;
-    ctx.setup.from_offer = false;
-    set_agent_features(ctx, a.agents);
-    let summary = format!(
-        "Setup saved: agent features {}, chat name {}, start {}.",
-        if a.agents { "on" } else { "off" },
-        a.chat_name,
-        a.start.value()
-    );
-    insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(summary)]))?;
-    if let Some(addr) = a.connect {
-        run_in_terminal(ctx, terminal, format!("/connect {addr}"), "connect", &[addr])?;
-    }
+    ctx.setup.pending_save = Some(spawn_wizard_save(a, ctx.setup.wake.clone()));
     Ok(())
 }
 
@@ -261,76 +452,4 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
 pub(super) fn set_agent_features(ctx: &mut UiContext<'_>, on: bool) {
     ctx.status.agents_off = !on;
     ctx.menu.set_hide_agent_commands(!on);
-}
-
-/// The reply to a submission while agent features are off: plain text and
-/// agent-only commands get a notice instead of running. `None` lets the
-/// submission run as usual.
-pub fn agents_off_reply(input: &str) -> Option<Vec<TranscriptEntry>> {
-    let trimmed = input.trim();
-    if trimmed.starts_with('!') || trimmed.is_empty() {
-        return None;
-    }
-    let msg = if let Some(rest) = trimmed.strip_prefix('/') {
-        let words = split_command_args(rest).ok()?;
-        let cmd = words.first()?;
-        if !is_agent_command(cmd) || words.iter().any(|w| w == "-h" || w == "--help") {
-            return None;
-        }
-        format!("/{cmd} is an agent command, and agent features are off.")
-    } else if let Some(rest) = trimmed.strip_prefix('.') {
-        let mut dot_agent_cmd = None;
-        if !rest.starts_with(char::is_whitespace) {
-            if let Ok(words) = split_command_args(rest) {
-                if let Some(cmd) = words.first() {
-                    if super::registry::find_backmux_command(cmd).is_some() {
-                        if !is_agent_command(cmd) || words.iter().any(|w| w == "-h" || w == "--help")
-                        {
-                            return None;
-                        }
-                        dot_agent_cmd = Some(cmd.clone());
-                    }
-                }
-            }
-        }
-        match dot_agent_cmd {
-            Some(cmd) => format!(".{cmd} is an agent command, and agent features are off."),
-            None => "Agent features are off. Type / for commands, !<command> for a shell command, or /exit to quit.".to_string(),
-        }
-    } else {
-        "Agent features are off. Type / for commands, !<command> for a shell command, or /exit to quit."
-            .to_string()
-    };
-    Some(vec![
-        TranscriptEntry::UserMessage(input.to_string()),
-        TranscriptEntry::Notice(msg),
-        TranscriptEntry::Notice(
-            "To turn them on, run /wizard or /config set agent-features on.".to_string(),
-        ),
-    ])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn agents_off_reply_covers_plain_text_and_agent_commands_only() {
-        assert!(agents_off_reply("hello").is_some());
-        assert!(agents_off_reply("/mcp ls").is_some());
-        assert!(agents_off_reply("/acp").is_some());
-        assert!(agents_off_reply("/mcp --help").is_none());
-        assert!(agents_off_reply("/list").is_none());
-        assert!(agents_off_reply("/wizard").is_none());
-        assert!(agents_off_reply("!echo hi").is_none());
-        let entries = agents_off_reply("/mcp ls").unwrap();
-        assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("agent features are off")));
-    }
-
-    #[test]
-    fn offer_shows_only_while_the_wizard_setting_is_unset() {
-        assert!(SetupState::new(&UiSettings::default()).offer);
-        let answered = UiSettings { wizard: Some("skipped".into()), ..UiSettings::default() };
-        assert!(!SetupState::new(&answered).offer);
-    }
 }

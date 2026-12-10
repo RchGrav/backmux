@@ -5,6 +5,7 @@
 #include "backmux/core.h"
 #include "backmux/store.h"
 #include "backmux/console.h"
+#include "backmux/access.h"
 
 /* User defaults are validated before store/settings.c writes them. */
 
@@ -167,7 +168,7 @@ static const struct setting {
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
     {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
-    {"wizard", parse_wizard_value, "wizard is unset: backmux interface offers the first-run wizard"},
+    {"wizard", parse_wizard_value, "wizard is unset: backmux interface runs first-run setup (unless agent-features is off)"},
     {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},
 };
 
@@ -179,16 +180,14 @@ static const struct setting *find_setting(const char *name) {
 }
 
 /* Whose settings: the person at the keyboard - under sudo the invoking user
- * (read only: see backmux_cmd_config_action). */
-static const char *settings_home(const struct backmux_invocation *inv) {
-    if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0]) return inv->invoking_home;
-    return getenv("HOME");
+ * (read only: see backmux_cmd_config_action), using the unified HOME rule. */
+static const char *settings_home(const struct backmux_invocation *inv, char buf[BACKMUX_PATH_MAX]) {
+    return backmux_resolve_home(inv, buf, BACKMUX_PATH_MAX) == 0 ? buf : NULL;
 }
 
-
-
 int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, int *rows) {
-    const char *home = settings_home(inv);
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = settings_home(inv, home_buf);
     char value[64], why[160];
     if (!home || !*home) return 1;
     int rc = backmux_settings_get(home, "detach-size", value, sizeof(value));
@@ -223,9 +222,10 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
     }
     const struct setting *s = find_setting(argv[1]);
     if (!s) return 1;
-    const char *home = settings_home(inv);
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = settings_home(inv, home_buf);
     if (!home || !*home) {
-        fprintf(stderr, "backmux: error: HOME is not set\n");
+        fprintf(stderr, "backmux: error: HOME is not a valid absolute path\n");
         return 3;
     }
     char value[128];
@@ -267,6 +267,11 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
     if (backmux_settings_put(home, s->name, clearing ? NULL : value) != 0) {
         fprintf(stderr, "backmux: error: cannot save settings: %s\n", strerror(errno));
         return 3;
+    }
+    if (set && !clearing && user_store && user_store->base[0] &&
+        (!strcmp(s->name, "wizard") || (!strcmp(s->name, "agent-features") && !strcmp(value, "off")) ||
+         (!strcmp(s->name, "default-agent") && strcmp(value, "none") != 0))) {
+        backmux_console_tell_setup_done(user_store);
     }
     if (renamed == 0 && strcmp(was, value) != 0)
         backmux_sig_note(inv, "Renamed your chat name from %s to %s. Messages to %s still arrive until Backmux restarts.\n",

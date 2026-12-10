@@ -5,14 +5,29 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/sandbox.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void pol_err(char *err_out, size_t err_cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    if (err_out && err_cap > 0) {
+        (void)vsnprintf(err_out, err_cap, fmt, ap);
+    } else {
+        fputs("backmux: error: ", stderr);
+        (void)vfprintf(stderr, fmt, ap);
+        fputc('\n', stderr);
+    }
+    va_end(ap);
+}
 
 void backmux_policy_plan_free(struct backmux_policy_plan *plan) {
     if (!plan) return;
@@ -49,29 +64,30 @@ static char **merge_str_lists(char *const *a, size_t na, char *const *b, int nb,
     return merged;
 }
 
-static int reject_sandbox_opts_without_sandbox(const struct backmux_start_options *opts) {
+static int reject_sandbox_opts_without_sandbox(const struct backmux_start_options *opts,
+                                               char *err_out, size_t err_cap) {
     if (opts->sandbox_mountc > 0) {
-        fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not mount or remap volumes; "
-                "pass host paths directly or use --sandbox to enable isolation\n");
+        pol_err(err_out, err_cap,
+                "Backmux is not containerized and does not mount or remap volumes; "
+                "pass host paths directly or use --sandbox to enable isolation");
         return BACKMUX_EXIT_USAGE;
     }
     if (opts->sandbox_read_only) {
-        fprintf(stderr, "backmux: error: --read-only requires --sandbox; use --sandbox to enable isolation\n");
+        pol_err(err_out, err_cap, "--read-only requires --sandbox; use --sandbox to enable isolation");
         return BACKMUX_EXIT_USAGE;
     }
     if (opts->sandbox_tmpfsc > 0) {
-        fprintf(stderr, "backmux: error: --tmpfs requires --sandbox; use --sandbox to enable isolation\n");
+        pol_err(err_out, err_cap, "--tmpfs requires --sandbox; use --sandbox to enable isolation");
         return BACKMUX_EXIT_USAGE;
     }
     if (opts->sandbox_network && opts->sandbox_network[0]) {
-        fprintf(stderr, "backmux: error: --network requires --sandbox; use --sandbox to enable isolation\n");
+        pol_err(err_out, err_cap, "--network requires --sandbox; use --sandbox to enable isolation");
         return BACKMUX_EXIT_USAGE;
     }
     if (opts->sandbox_portc > 0) {
-        fprintf(stderr,
-                "backmux: error: Backmux is not containerized and does not publish or forward ports; "
-                "listening ports are observed automatically and shown in `backmux ps` (use --sandbox to enable isolation)\n");
+        pol_err(err_out, err_cap,
+                "Backmux is not containerized and does not publish or forward ports; "
+                "listening ports are observed automatically and shown in `backmux ps` (use --sandbox to enable isolation)");
         return BACKMUX_EXIT_USAGE;
     }
     return 0;
@@ -161,7 +177,9 @@ int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv,
                                    const struct backmux_start_options *opts,
                                    const char *cwd,
                                    bool *allow_skip_perms_out,
-                                   struct backmux_sandbox_cfg **sandbox_out) {
+                                   struct backmux_sandbox_cfg **sandbox_out,
+                                   char *err_out,
+                                   size_t err_cap) {
     *sandbox_out = NULL;
     if (allow_skip_perms_out) *allow_skip_perms_out = true;
     if (!opts) return 0;
@@ -174,20 +192,18 @@ int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv,
 
     if (opts->policy) {
         if (!opts->policy[0]) {
-            fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
+            pol_err(err_out, err_cap, "--policy requires a non-empty policy name");
             return BACKMUX_EXIT_USAGE;
         }
         if (opts->host && opts->host[0]) {
-            fprintf(stderr, "backmux: error: --policy cannot be combined with --host yet\n");
+            pol_err(err_out, err_cap, "--policy cannot be combined with --host yet");
             return BACKMUX_EXIT_USAGE;
         }
-        const char *home = (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0])
-                               ? inv->invoking_home
-                               : getenv("HOME");
-        if (!home) home = "";
+        char home_buf[BACKMUX_PATH_MAX] = "";
+        const char *home = backmux_resolve_home(inv, home_buf, sizeof(home_buf)) == 0 ? home_buf : "";
         char err[256] = {0};
         if (bm_policy_load(home, opts->policy, &pol, err, sizeof(err)) != BM_OK) {
-            fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load policy");
+            pol_err(err_out, err_cap, "%s", err[0] ? err : "failed to load policy");
             return BACKMUX_EXIT_USAGE;
         }
         if (bm_policy_wants_local_sandbox(opts->host && opts->host[0] ? 1 : 0,
@@ -228,11 +244,11 @@ int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv,
     }
 
     if (!merged.sandbox) {
-        rc = reject_sandbox_opts_without_sandbox(&merged);
+        rc = reject_sandbox_opts_without_sandbox(&merged, err_out, err_cap);
         goto out;
     }
 
-    rc = backmux_sandbox_prepare(inv, store, &merged, cwd, sandbox_out);
+    rc = backmux_sandbox_prepare(inv, store, &merged, cwd, sandbox_out, err_out, err_cap);
 
 out:
     backmux_free_argv_alloc(m_mounts, n_mounts);
@@ -253,7 +269,7 @@ int backmux_policy_apply(const struct backmux_invocation *inv,
     if (!opts) return 0;
 
     bool allow_skip_perms = true;
-    int rc = backmux_policy_prepare_sandbox(inv, store, opts, cwd, &allow_skip_perms, sandbox_out);
+    int rc = backmux_policy_prepare_sandbox(inv, store, opts, cwd, &allow_skip_perms, sandbox_out, NULL, 0);
     if (rc != 0 || !*sandbox_out) return rc;
 
     if (allow_skip_perms) {

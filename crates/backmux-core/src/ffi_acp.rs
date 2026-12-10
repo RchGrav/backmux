@@ -274,9 +274,13 @@ pub unsafe extern "C" fn bm_acp_serve(
         };
         let policy = match policy_name.as_deref() {
             Some(name) => {
-                let home = std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_default();
+                let home = match crate::acp::registry::resolve_home_dir() {
+                    Ok(h) => h,
+                    Err(e) => {
+                        write_error(err, err_cap, &e);
+                        return BM_ERR_INVALID_ARG;
+                    }
+                };
                 match load_policy(&home, name) {
                     Ok(spec) => BrokerPolicy::Named(spec),
                     Err(e) => {

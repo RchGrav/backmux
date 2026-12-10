@@ -280,7 +280,7 @@ static bool collect(const struct link_row *row, void *v) {
 static void prune(const struct backmux_store *store, const char *dir, const char *machine) {
     char list[BACKMUX_PATH_MAX];
     struct stat st;
-    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    const char *home = backmux_console_home();
     if (backmux_checked_snprintf(list, sizeof(list), "%s/links/%s.list", store->base, machine) != 0 || stat(list, &st) != 0)
         return;
     struct listed_ids w = {.machine = machine};

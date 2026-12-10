@@ -21,6 +21,10 @@ int backmux_cli_main(int argc, char **argv) {
     if (cli_bare_argv(&argc, &argv, &bare_rc)) return bare_rc;
     if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
     if (argc >= 2 && !strcmp(argv[1], "_sandbox-proxy")) return backmux_cmd_sandbox_proxy_main(argc - 2, argv + 2);
+    if (argc == 3 && !strcmp(argv[1], "_open-url")) {
+        unsetenv("BROWSER");
+        return backmux_open_url(argv[2]) == 0 ? 0 : 1;
+    }
     const char *workdir = NULL;
     bool create = !strcmp(argv[1], "create"), docker = create || !strcmp(argv[1], "run");
     if (docker) {

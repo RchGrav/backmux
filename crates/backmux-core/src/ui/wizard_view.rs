@@ -1,5 +1,5 @@
-//! Draws the first-run offer and the wizard in the area above the input
-//! rules, as the command menu is drawn.
+//! Draws the `/wizard` setup screens in the area above the input rules,
+//! as the command menu is drawn.
 
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -7,11 +7,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use super::format_ui::sanitize_agent_text;
 use super::setup::{Found, Harness};
-use super::wizard::{Step, Wizard, QUESTION_COUNT};
-
-/// The one-line first-run offer.
-pub const OFFER_TEXT: &str = "First run: set up Backmux? Enter to start, Esc to skip";
+use super::wizard::{Step, Wizard};
+use crate::acp::harnesses::{find_harness, same_harness_or_id};
 
 const LABEL_WIDTH: usize = 17;
 
@@ -62,7 +61,7 @@ fn name_rows(lines: &mut Vec<Line<'static>>, label: &str, hs: &[&Harness]) {
 /// text cursor on a text step.
 pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
     let progress = match w.progress() {
-        Some(n) => format!("{n}/{QUESTION_COUNT}"),
+        Some((n, total)) => format!("Step {n} of {total}"),
         None => "Summary".to_string(),
     };
     let mut lines = vec![Line::from(vec![
@@ -82,27 +81,53 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
     match w.step() {
         Step::Harnesses => {
             lines.push(plain("Agent harnesses on PATH or in ~/.cache/backmux/agents:"));
-            let (found, missing): (Vec<_>, Vec<_>) =
-                w.harnesses().iter().partition(|h| h.found.is_some());
-            name_rows(&mut lines, "Installed", &found);
-            let avail: Vec<&str> = w
-                .registry_agents()
+            let selectable = w.selectable_agents();
+            let mut installed_names: Vec<String> = selectable
                 .iter()
-                .filter(|a| !a.installed)
-                .map(|a| a.display_name())
+                .filter(|a| a.installed)
+                .map(|a| sanitize_agent_text(a.display_name()))
                 .collect();
-            if !avail.is_empty() {
-                name_list_rows(&mut lines, "Available", &avail);
+            for h in w.harnesses().iter().filter(|h| h.found.is_some()) {
+                if !selectable.iter().any(|a| a.installed && same_harness_or_id(&a.id, h.name))
+                    && !installed_names.iter().any(|n| n.eq_ignore_ascii_case(h.name))
+                {
+                    installed_names.push(h.name.to_string());
+                }
             }
-            name_rows(&mut lines, "Not found", &missing);
-            if found.iter().any(|h| matches!(h.found, Some(Found::Cache(_)))) {
+            let installed_refs: Vec<&str> = installed_names.iter().map(String::as_str).collect();
+            name_list_rows(&mut lines, "Installed", &installed_refs);
+            let more_count = w.registry_agents().iter().filter(|a| !a.installed).count();
+            if more_count > 0 {
+                lines.push(row("Available", format!("{more_count} more in /agent")));
+            }
+            let missing: Vec<&Harness> = w
+                .harnesses()
+                .iter()
+                .filter(|h| {
+                    h.found.is_none()
+                        && find_harness(h.name).is_some()
+                        && !selectable.iter().any(|a| a.installed && same_harness_or_id(&a.id, h.name))
+                })
+                .collect();
+            if !missing.is_empty() {
+                name_rows(&mut lines, "Not found", &missing);
+            }
+            if w.harnesses().iter().any(|h| matches!(h.found, Some(Found::Cache(_)))) {
                 lines.push(note("  Some are installed by Backmux in ~/.cache/backmux/agents."));
             }
-            lines.push(note("  Installed only: this step starts no harness and checks no sign-in."));
+            lines.push(note("  Sign-in is checked when an agent starts."));
         }
         Step::Usage => {
             lines.push(plain("How will you use Backmux?"));
-            lines.push(note("  No agents: the interface hides agent commands. /wizard changes it."));
+            if w.selected() == 0 {
+                lines.push(note(
+                    "  With agents: chat, ACP agents, and /agent stay on. /wizard changes it.",
+                ));
+            } else {
+                lines.push(note(
+                    "  No agents: hides agent commands; panes work as usual. /wizard changes it.",
+                ));
+            }
         }
         Step::DefaultAgent => {
             lines.push(plain("Default agent: started or attached when backmux interface opens."));
@@ -163,13 +188,14 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
         0
     };
     for (idx, choice) in choices.iter().enumerate().skip(start).take(max_choices) {
+        let clean = sanitize_agent_text(choice);
         lines.push(if idx == w.selected() {
             Line::from(Span::styled(
-                format!("▸ {choice}"),
+                format!("▸ {clean}"),
                 Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
             ))
         } else {
-            plain(format!("  {choice}"))
+            plain(format!("  {clean}"))
         });
     }
     if let Some(err) = w.error() {
@@ -204,12 +230,6 @@ pub fn render_wizard(frame: &mut Frame<'_>, area: Rect, w: &Wizard) -> Option<Po
     Some(Position::new(x, y))
 }
 
-/// Draws the one-line first-run offer.
-pub fn render_offer(frame: &mut Frame<'_>, area: Rect) {
-    let line = Line::from(Span::styled(OFFER_TEXT, Style::default().fg(Color::Yellow)));
-    frame.render_widget(Paragraph::new(line), area);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,9 +248,9 @@ mod tests {
         let w = Wizard::new(hs, "alice".into());
         let (lines, cursor) = wizard_lines(&w);
         let t = text(&lines);
-        assert!(t.contains("Set up Backmux · 1/5"));
-        assert!(t.contains("Installed        claude"));
-        assert!(t.contains("Not found        codex"));
+        assert!(t.contains("Set up Backmux · Step 1 of 6"), "{t}");
+        assert!(t.contains("Installed        Claude Code"), "{t}");
+        assert!(t.contains("Not found        codex"), "{t}");
         assert!(t.contains("▸ Continue"));
         assert!(t.contains("Enter continue · Esc leave"));
         assert!(cursor.is_none());
@@ -246,7 +266,18 @@ mod tests {
         assert!(lines.iter().all(|l| l.width() <= 80), "{lines:?}");
         let t = text(&lines);
         assert!(t.contains("Installed        none"));
-        assert!(t.contains("aider"));
+    }
+
+    #[test]
+    fn usage_step_explanation_tracks_selected_option() {
+        let mut w = Wizard::new(Vec::new(), "al".into());
+        w.handle_key(WizardKey::Enter);
+        assert_eq!(w.step(), Step::Usage);
+        let t0 = text(&wizard_lines(&w).0);
+        assert!(t0.contains("With agents:"), "selected=0 should describe with-agents: {t0}");
+        w.handle_key(WizardKey::Down);
+        let t1 = text(&wizard_lines(&w).0);
+        assert!(t1.contains("No agents:"), "selected=1 should describe no-agents: {t1}");
     }
 
     #[test]
@@ -269,7 +300,6 @@ mod tests {
             WizardKey::Enter,
             WizardKey::Enter,
             WizardKey::Enter,
-            WizardKey::Down,
             WizardKey::Enter,
         ] {
             w.handle_key(k);
@@ -278,47 +308,68 @@ mod tests {
         assert!(t.contains("Summary"));
         assert!(t.contains("off (no agents)"));
         assert!(t.contains("Chat name        al"));
-        assert!(t.contains("Start with       the interface"));
+        assert!(t.contains("Start with       the shell (panes)"));
         assert!(t.contains("~/.config/backmux/policies/default.txt"));
         assert!(t.contains("Enter save · Esc back"));
     }
 
     #[test]
-    fn start_step_shows_choices_and_progress() {
+    fn start_step_defaults_to_shell_and_shows_progress() {
         let mut w = Wizard::new(Vec::new(), "al".into());
         for _ in 0..4 {
             w.handle_key(WizardKey::Enter);
         }
         let t = text(&wizard_lines(&w).0);
-        assert!(t.contains("Set up Backmux · 5/5"));
-        assert!(t.contains("▸ The shell (panes)"));
-        assert!(t.contains("  The interface"));
+        assert!(t.contains("Set up Backmux · Step 5 of 5"), "{t}");
+        assert!(t.contains("▸ The shell (panes)"), "{t}");
+        assert!(t.contains("  The interface"), "{t}");
+        assert!(
+            t.find("The shell (panes)").unwrap() < t.find("The interface").unwrap(),
+            "shell must be listed before interface: {t}"
+        );
     }
 
     #[test]
-    fn default_agent_step_selects_and_summarizes() {
+    fn default_agent_sanitizes_control_sequences_in_registry_names() {
+        use crate::ui::wizard::WizardAgent;
+        let mut w = Wizard::new(Vec::new(), "al".into()).with_registry_agents(vec![WizardAgent {
+            id: "evil-acp".into(),
+            name: "\x1b[31mEvil\x1b]0;TITLE\x07Agent".into(),
+            installed: true,
+            needs_adapter: false,
+        }]);
+        w.handle_key(WizardKey::Enter);
+        w.handle_key(WizardKey::Enter);
+        let t = text(&wizard_lines(&w).0);
+        assert!(!t.contains('\x1b') && !t.contains("TITLE"), "{t}");
+        assert!(t.contains("EvilAgent (installed)"), "{t}");
+    }
+
+    #[test]
+    fn default_agent_step_summarizes_available_count_and_preselects_installed() {
         use crate::ui::wizard::WizardAgent;
         let mut w = Wizard::new(Vec::new(), "al".into())
             .with_default_agent(Some("agy".into()))
             .with_registry_agents(vec![
-                WizardAgent { id: "claude-acp".into(), name: "Claude Agent".into(), installed: false },
-                WizardAgent { id: "antigravity-acp".into(), name: "Google Antigravity".into(), installed: true },
-                WizardAgent { id: "plain-id".into(), name: String::new(), installed: false },
+                WizardAgent { id: "claude-acp".into(), name: "Claude Agent".into(), installed: false, needs_adapter: false },
+                WizardAgent { id: "antigravity-acp".into(), name: "Google Antigravity".into(), installed: true, needs_adapter: false },
+                WizardAgent { id: "plain-id".into(), name: String::new(), installed: false, needs_adapter: false },
             ]);
         let step1 = text(&wizard_lines(&w).0);
-        assert!(step1.contains("Available        Claude Agent, plain-id"));
-        assert!(!step1.contains("claude-acp"));
+        assert!(step1.contains("Installed        Google Antigravity"), "{step1}");
+        assert!(step1.contains("Available        2 more in /agent"), "{step1}");
+        assert!(!step1.contains("Claude Agent"), "must not show full available wall: {step1}");
         w.handle_key(WizardKey::Enter);
         w.handle_key(WizardKey::Enter);
         assert_eq!(w.step(), Step::DefaultAgent);
-        // Saved `default-agent agy` preselects `Google Antigravity` (index 1).
-        assert_eq!(w.selected(), 1);
+        // Saved `default-agent agy` preselects `Google Antigravity` (index 0).
+        assert_eq!(w.selected(), 0);
         let t = text(&wizard_lines(&w).0);
-        assert!(t.contains("None (start idle)"));
+        assert!(t.contains("Step 3 of 6"), "{t}");
         assert!(t.contains("Google Antigravity (installed)"));
+        assert!(t.contains("None (start idle)"));
         assert!(t.contains("Claude Agent (available)"));
         assert!(t.contains("plain-id (available)"));
-        assert!(!t.contains("antigravity-acp ("));
         for k in [
             WizardKey::Enter,
             WizardKey::Enter,

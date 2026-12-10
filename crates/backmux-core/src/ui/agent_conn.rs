@@ -44,7 +44,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Starts connecting to `sock`, trying until `wait` has passed.
+    /// Starts connecting to `sock`, waiting up to `wait` via OS events.
     pub fn open(sock: PathBuf, wait: Duration) -> Self {
         Self::open_with_wake(sock, wait, None)
     }
@@ -242,16 +242,14 @@ fn wait_connect(
                 if now >= deadline {
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
-                let rem_ms = deadline
-                    .saturating_duration_since(now)
-                    .as_millis()
-                    .min(i32::MAX as u128) as libc::c_int;
+                let rem = deadline.saturating_duration_since(now);
+                let rem_ms = rem.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
                 let mut pfds = [
                     libc::pollfd { fd: stop_r, events: libc::POLLIN, revents: 0 },
                     libc::pollfd { fd: inotify_fd, events: libc::POLLIN, revents: 0 },
                     libc::pollfd { fd: pidfd, events: libc::POLLIN, revents: 0 },
                 ];
-                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, rem_ms.max(1)) };
+                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, rem_ms) };
                 if rc < 0 {
                     if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                         continue;
@@ -463,3 +461,6 @@ fn read_lines(stream: UnixStream, events: &Sender<ConnEvent>, wake: Option<&Wake
         }
     }
 }
+#[cfg(test)]
+#[path = "agent_conn_tests.rs"]
+mod tests;

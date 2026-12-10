@@ -2,8 +2,6 @@
 //! `session/set_mode`) and broker permission policy state (`_backmux/set_policy`,
 //! `policy_changed` and `sandboxed`).
 
-use std::path::PathBuf;
-
 use serde_json::{json, Value};
 
 use super::commands::TranscriptEntry;
@@ -12,6 +10,7 @@ use super::session::{Effect, Pending, Session};
 use super::session_config::ConfigOptions;
 use super::status::StatusPolicy;
 use crate::acp::policy::load_policy;
+use crate::acp::registry::resolve_home_dir;
 
 pub(crate) fn parse_policy_meta(meta: &Value) -> PolicyChoice {
     match meta["policyMode"].as_str() {
@@ -191,10 +190,10 @@ impl Session {
             }
             PolicyChoice::Named(name) if self.sandboxed => format!("Permissions: policy {name}."),
             PolicyChoice::Named(name) => {
-                let home = std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_default();
-                let allows_any = load_policy(&home, &name).is_ok_and(|s| s.allows_any_tool());
+                let allows_any = resolve_home_dir()
+                    .ok()
+                    .and_then(|home| load_policy(&home, &name).ok())
+                    .is_some_and(|s| s.allows_any_tool());
                 if allows_any {
                     format!(
                         "Permissions: policy {name}. Warning: this agent is not sandboxed; allow rules ask instead and sandbox settings do not apply."

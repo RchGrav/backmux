@@ -206,7 +206,8 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         return remote_acp_serve(store, argc - 1, argv + 1);
     }
     const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL, *policy = NULL, *role = NULL;
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     bool use_vault = false, serve = false;
     int sandbox_mode = -1;
     int at = 0;

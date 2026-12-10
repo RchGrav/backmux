@@ -34,8 +34,7 @@ use crate::acp::sock::{bind_unix_socket, broker_socket_path};
 use crate::vault::mask::SecretMasker;
 
 fn os_pipe_files() -> (File, File) {
-    let mut fds = [-1 as libc::c_int; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let fds = crate::acp::probe_io::pipe_cloexec().expect("pipe_cloexec");
     unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) }
 }
 

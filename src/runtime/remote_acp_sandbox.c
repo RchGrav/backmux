@@ -21,6 +21,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 static void set_err(char *err, size_t cap, const char *msg) {
     if (!err || cap == 0) return;
@@ -109,8 +112,8 @@ static void maybe_expose_backmux_bin(struct backmux_sandbox_cfg *sb, const char 
  * or a standalone ACP binary outside system dirs read-only so sandboxed agents can exec. */
 static void maybe_expose_acp_target(struct backmux_sandbox_cfg *sb, const char *exec_path) {
     if (!sb || !exec_path || exec_path[0] != '/') return;
-    const char *home = getenv("HOME");
-    if (home && home[0] == '/') {
+    char home[BACKMUX_PATH_MAX] = "";
+    if (backmux_resolve_env_or_passwd_home(home, sizeof(home)) == 0 && home[0] == '/') {
         char root[BACKMUX_PATH_MAX], root_res[PATH_MAX], exec_res[PATH_MAX];
         if (backmux_checked_snprintf(root, sizeof(root), "%s/.cache/backmux/agents", home) == 0 &&
             realpath(root, root_res) && realpath(exec_path, exec_res) && path_under(exec_res, root_res)) {
@@ -210,7 +213,7 @@ int remote_acp_sandbox_spawn(void *vctx,
                              bm_acp_sandbox_child_t *out,
                              char *err,
                              size_t err_cap) {
-    struct remote_acp_sandbox_ctx *ctx = (struct remote_acp_sandbox_ctx *)vctx;
+    struct backmux_acp_sandbox_ctx *ctx = (struct backmux_acp_sandbox_ctx *)vctx;
     if (!ctx || !ctx->store || !id || !*id || !argv || argc == 0 || !argv[0] || !out) {
         set_err(err, err_cap, "invalid arguments for ACP sandbox launch");
         return -1;
@@ -252,11 +255,13 @@ int remote_acp_sandbox_spawn(void *vctx,
     opts.envc = (int)env_count;
 
     struct backmux_sandbox_cfg *sb = NULL;
-    int prep_rc = backmux_policy_prepare_sandbox(NULL, ctx->store, &opts, cwd, NULL, &sb);
+    char prep_err[512] = {0};
+    int prep_rc = backmux_policy_prepare_sandbox(NULL, ctx->store, &opts, cwd, NULL, &sb,
+                                                 prep_err, sizeof(prep_err));
     free(env_copy);
     if (prep_rc != 0 || !sb) {
         free(argv_copy);
-        set_err(err, err_cap, "sandbox configuration failed");
+        set_err(err, err_cap, prep_err[0] ? prep_err : "sandbox configuration failed");
         return -1;
     }
     if (!validate_user_mounts(sb, err, err_cap)) {
@@ -269,10 +274,11 @@ int remote_acp_sandbox_spawn(void *vctx,
     maybe_expose_acp_target(sb, exec_path);
     maybe_expose_mcp_bridge(sb, mcp_bridge_dir);
 
-    if (backmux_sandbox_proxy_start(ctx->store, id, sb) != 0) {
+    char proxy_err[512] = {0};
+    if (backmux_sandbox_proxy_start(ctx->store, id, sb, proxy_err, sizeof(proxy_err)) != 0) {
         free(argv_copy);
         free(sb);
-        set_err(err, err_cap, "sandbox network proxy failed to start");
+        set_err(err, err_cap, proxy_err[0] ? proxy_err : "sandbox network proxy failed to start");
         return -1;
     }
 
@@ -291,6 +297,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         return -1;
     }
 
+    pid_t parent_pid = getpid();
     backmux_fork_lock();
     pid_t pid = fork();
     if (pid != 0) backmux_fork_unlock();
@@ -309,6 +316,24 @@ int remote_acp_sandbox_spawn(void *vctx,
 
     if (pid == 0) {
         backmux_fork_reset_child();
+        signal(SIGPIPE, SIG_DFL);
+#ifdef __linux__
+        /* Block SIGUSR2 and SIGTERM before PR_SET_PDEATHSIG until
+         * sandbox_linux_pid_exec installs handlers and forks PID 1, so parent
+         * death in that window never kills the supervisor before cleanup. */
+        sigset_t block_set;
+        sigemptyset(&block_set);
+        sigaddset(&block_set, SIGUSR2);
+        sigaddset(&block_set, SIGTERM);
+        (void)sigprocmask(SIG_BLOCK, &block_set, NULL);
+        (void)prctl(PR_SET_PDEATHSIG, SIGUSR2);
+        if (getppid() != parent_pid) _exit(1);
+#else
+        (void)parent_pid;
+#ifdef __APPLE__
+        if (ctx->new_pgrp) (void)setpgid(0, 0);
+#endif
+#endif
         close(in_p[1]);
         close(out_p[0]);
         close(err_p[0]);
@@ -369,6 +394,22 @@ int remote_acp_sandbox_spawn(void *vctx,
     out->life_fd = sb->life_fd;
     free(sb);
     return 0;
+}
+
+int backmux_acp_sandbox_spawn(void *vctx,
+                              const char *id,
+                              const char *cwd,
+                              const char *policy_name,
+                              const char *mcp_bridge_dir,
+                              const char *const *argv,
+                              size_t argc,
+                              const char *const *env_pairs,
+                              size_t env_count,
+                              bm_acp_sandbox_child_t *out,
+                              char *err,
+                              size_t err_cap) {
+    return remote_acp_sandbox_spawn(vctx, id, cwd, policy_name, mcp_bridge_dir,
+                                    argv, argc, env_pairs, env_count, out, err, err_cap);
 }
 
 /* Remove the store-backed MCP bridge directory `<store>/console/<id>.mcp`

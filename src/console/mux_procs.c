@@ -342,11 +342,16 @@ void mux_new_interface(struct mux *m, int at) {
     }
     char cwd[BACKMUX_PATH_MAX];
     mux_active_cwd(m, cwd, sizeof(cwd));
+    char key[16], prefix_env[36];
+    mux_key_label(m->prefix, key);
+    snprintf(prefix_env, sizeof(prefix_env), "BACKMUX_PREFIX_KEY=%s", key);
     char err[200], id[ID_STR_LEN + 8];
-    char *args[8];
+    char *args[10];
     int n = 0;
     args[n++] = "-dt";
     if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
+    args[n++] = "-e";
+    args[n++] = prefix_env;
     args[n++] = "--";
     args[n++] = self;
     args[n++] = "interface";

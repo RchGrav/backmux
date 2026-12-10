@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/store.h"
@@ -147,7 +148,8 @@ static int relaunch(const struct backmux_invocation *inv, const struct backmux_s
             backmux_free_run_record(&origin);
         }
     }
-    const char *use = home[0] ? home : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *use = home[0] ? home : backmux_home_dir(home_buf, sizeof(home_buf));
     int rc = launch && r.recipe.allow_multi ? backmux_launch_copy(inv, store, &r, use)
                                             : backmux_start_retained_home(inv, store, &r, use, launch);
     backmux_free_run_record(&r);
@@ -192,7 +194,8 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
     snprintf(scoped_id, sizeof(scoped_id), "%s:%s", system_scope ? "system" : "user", selection.id);
     const char *verb = argv[0];
     if (!strcmp(verb, "runs") || !strcmp(verb, "export") || !strcmp(verb, "play")) {
-        const char *home = inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+        char home_buf[BACKMUX_PATH_MAX];
+        const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
         return backmux_manager_recording(&selection, store, home, argc, argv, json);
     }
     if (argc == 2 && !strcmp(verb, "show")) {
@@ -206,7 +209,8 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
     if (argc == 2 && !strcmp(verb, "unsave")) {
         /* the layouts that show it keep a copy of its record again (store/layout_records.c) */
         int rc = change_protection(store, selection.id, NULL, true, false);
-        const char *home = inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+        char home_buf[BACKMUX_PATH_MAX];
+        const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
         if (rc == 0) backmux_layouts_put_record(home, store->record_dir, selection.id);
         return rc;
     }

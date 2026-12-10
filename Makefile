@@ -305,10 +305,14 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_usability.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_render.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_launch.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_extra.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_bridge.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_registry.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_acp_msg.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_edge.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_sandbox.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
 	@$(MAKE) shim-oauth-test

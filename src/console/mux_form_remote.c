@@ -39,7 +39,7 @@ static void next(struct mux *m, int f, char *value) {
 
 static bool check(struct mux *m, int f, char *why, size_t n) {
     struct mux_manager *g = m->manager;
-    const char *value = g->form_value[f], *home = getenv("HOME");
+    const char *value = g->form_value[f], *home = backmux_console_home();
     struct backmux_remote other;
     char **words = NULL, path[BACKMUX_PATH_MAX];
     int nw = 0;
@@ -111,7 +111,7 @@ const struct page_def mux_page_remote = {"remote machine", count, label, kind, N
 void mux_form_remote_open(struct mux *m, bool new_machine) {
     struct mux_manager *g = m->manager;
     struct backmux_remote r, list[BACKMUX_REMOTE_MAX];
-    const char *home = getenv("HOME");
+    const char *home = backmux_console_home();
     memset(g->form_value, 0, sizeof(g->form_value));
     g->page_fixed = false;
     int color = 0;

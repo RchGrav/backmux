@@ -143,7 +143,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     char self[BACKMUX_PATH_MAX] = "backmux";
 #ifdef __APPLE__
     if (!host && sandbox_mode != 0 && store->base[0]) {
-        if (backmux_sandbox_get_private_self_bin(store->base, self, sizeof(self)) != 0) {
+        if (backmux_sandbox_get_private_self_bin(store->base, self, sizeof(self), NULL, 0) != 0) {
             return 1;
         }
     } else {
@@ -158,9 +158,10 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         (use_vault || backmux_path_exists(vp)))
         snprintf(vault_path, sizeof(vault_path), "%s", vp);
 
-    struct remote_acp_sandbox_ctx sb_ctx = {
+    struct backmux_acp_sandbox_ctx sb_ctx = {
         .store = store,
         .backmux_bin = self,
+        .new_pgrp = false,
     };
     bm_acp_serve_cfg_t cfg = {
         .id = id,
@@ -204,7 +205,8 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         return 1;
     }
     bool want_sandbox = false;
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX] = "";
+    const char *home = backmux_resolve_env_or_passwd_home(home_buf, sizeof(home_buf)) == 0 ? home_buf : "";
     bm_policy_t *pol = NULL;
     if (policy) {
         if (!policy[0]) {
@@ -212,7 +214,7 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
             return BACKMUX_EXIT_USAGE;
         }
         char perr[256] = {0};
-        if (bm_policy_load(home ? home : "", policy, &pol, perr, sizeof(perr)) != BM_OK) {
+        if (bm_policy_load(home, policy, &pol, perr, sizeof(perr)) != BM_OK) {
             fprintf(stderr, "backmux: error: %s\n", perr[0] ? perr : "failed to load policy");
             return BACKMUX_EXIT_USAGE;
         }
@@ -245,7 +247,7 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         const char *eff_cwd = cwd;
         if (!eff_cwd || !eff_cwd[0]) eff_cwd = getcwd(cwd_buf, sizeof(cwd_buf));
         struct backmux_sandbox_cfg *sb = NULL;
-        int vrc = backmux_policy_prepare_sandbox(NULL, store, &vopts, eff_cwd, NULL, &sb);
+        int vrc = backmux_policy_prepare_sandbox(NULL, store, &vopts, eff_cwd, NULL, &sb, NULL, 0);
         if (vrc != 0 || !sb) {
             free(sb);
             return vrc ? vrc : 1;

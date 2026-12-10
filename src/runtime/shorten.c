@@ -57,7 +57,8 @@ int backmux_shorten_word(const char *word, bool lone, const char *const *verbs, 
     memset(&user_store, 0, sizeof(user_store));
     memset(&system_store, 0, sizeof(system_store));
     (void)backmux_init_system_store(&system_store);
-    const char *home = inv.euid_root && inv.have_sudo_user && inv.invoking_home[0] ? inv.invoking_home : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_inv_home(&inv, home_buf, sizeof(home_buf));
     if (home && *home) (void)backmux_init_user_store_from_home(home, &user_store);
 
     /* What already has a meaning keeps it. */

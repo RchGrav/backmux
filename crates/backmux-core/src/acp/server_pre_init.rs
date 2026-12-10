@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::acp::client::AcpError;
 use crate::acp::msg_client::{
     is_valid_idempotency_key, is_valid_msg_id, validate_from_id_opt, validate_prompt_line_size,
     validate_sender_opt,
@@ -186,6 +187,50 @@ impl PreInitState {
         }
         self.deferred = kept;
         self.deferred_bytes = bytes;
+    }
+
+    /// Notifies every connected pre-init client of a startup/handshake error
+    /// before the broker closes its sockets: answers deferred requests that
+    /// carry a JSON-RPC `id` with an error response, and sends a
+    /// `_backmux/event` (`startup_error`) to clients without a deferred request.
+    pub fn fail_startup(&mut self, err: &AcpError) {
+        let (code, message) = match err {
+            AcpError::Rpc { code, message } => (*code, message.clone()),
+            other => (-32603, other.to_string()),
+        };
+        let mut notified = HashSet::new();
+        for (cid, line) in self.deferred.drain(..) {
+            let id = serde_json::from_str::<Value>(line.trim())
+                .ok()
+                .and_then(|v| v.get("id").cloned())
+                .and_then(|v| serde_json::from_value::<JsonRpcId>(v).ok());
+            if let Some(req_id) = id {
+                push_writer_json(
+                    &mut self.clients,
+                    cid,
+                    &JsonRpcResponse::err(req_id, code, message.clone()),
+                );
+                notified.insert(cid);
+            }
+        }
+        self.deferred_bytes = 0;
+        let event_line = json!({
+            "jsonrpc": "2.0",
+            "method": "_backmux/event",
+            "params": {
+                "event": {
+                    "type": "startup_error",
+                    "code": code,
+                    "message": message,
+                }
+            }
+        })
+        .to_string();
+        for (&cid, writer) in &self.clients {
+            if !notified.contains(&cid) {
+                let _ = writer.try_push(event_line.clone());
+            }
+        }
     }
 }
 

@@ -137,7 +137,8 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     memset(view, 0, sizeof(*view));
     view->full = full;
     if (full) return;
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     const char *id = getenv("BACKMUX_ID"), *env_name = getenv("BACKMUX_NAME");
     const char *role = getenv("BACKMUX_ROLE");
     view->inside = (id && *id) || (env_name && *env_name);
