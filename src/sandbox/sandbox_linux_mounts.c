@@ -81,6 +81,102 @@ static int hide_path(const char *path, bool allow_submounts, char *err, size_t e
     return 0;
 }
 
+static int hide_runtime_dirs(char *err, size_t err_cap) {
+    /* If /etc/resolv.conf is a symlink resolving to a regular file under /run
+     * (or /var/run), pin that single file before hiding /run so DNS resolution
+     * keeps working on systemd-resolved hosts without exposing /run sockets. */
+    int resolv_fd = -1;
+    char resolv_real[BACKMUX_PATH_MAX];
+    const char *resolv_root = NULL;
+    resolv_real[0] = '\0';
+    struct stat rst;
+    if (lstat("/etc/resolv.conf", &rst) == 0 && S_ISLNK(rst.st_mode)) {
+        char rp[PATH_MAX];
+        if (realpath("/etc/resolv.conf", rp) != NULL) {
+            struct stat tst;
+            if (lstat(rp, &tst) == 0 && S_ISREG(tst.st_mode)) {
+                if (backmux_sandbox_path_is_under(rp, "/run") && strcmp(rp, "/run") != 0) {
+                    resolv_root = "/run";
+                } else if (backmux_sandbox_path_is_under(rp, "/var/run") && strcmp(rp, "/var/run") != 0) {
+                    resolv_root = "/var/run";
+                }
+                if (resolv_root && backmux_checked_snprintf(resolv_real, sizeof(resolv_real), "%s", rp) == 0) {
+                    resolv_fd = backmux_sandbox_open_nofollow(resolv_real, false);
+                    if (resolv_fd < 0) resolv_root = NULL;
+                } else {
+                    resolv_root = NULL;
+                }
+            }
+        }
+    }
+
+    int rc = 0;
+    bool run_allow_sub = (resolv_root && strcmp(resolv_root, "/run") == 0);
+    bool var_run_allow_sub = (resolv_root && strcmp(resolv_root, "/var/run") == 0);
+    if (hide_path("/run", run_allow_sub, err, err_cap) != 0 ||
+        hide_path("/var/run", var_run_allow_sub, err, err_cap) != 0) {
+        rc = -1;
+        goto out;
+    }
+
+    if (resolv_fd >= 0 && resolv_root) {
+        char parent[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(parent, sizeof(parent), "%s", resolv_real) != 0) {
+            errno = ENAMETOOLONG;
+            backmux_sandbox_set_err(err, err_cap, "resolv.conf target path too long");
+            rc = -1;
+            goto out;
+        }
+        char *slash = strrchr(parent, '/');
+        if (slash && slash > parent) {
+            *slash = '\0';
+            if (backmux_sandbox_mkdir_p_tmpfs(parent, 0755) != 0) {
+                backmux_sandbox_set_err(err, err_cap, "failed to create resolv.conf dir '%s': %s",
+                                        parent, strerror(errno));
+                rc = -1;
+                goto out;
+            }
+        }
+        int mfd = open(resolv_real, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0444);
+        if (mfd < 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to create resolv.conf mount point '%s': %s",
+                                    resolv_real, strerror(errno));
+            rc = -1;
+            goto out;
+        }
+        close(mfd);
+        char fd_path[64];
+        snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", resolv_fd);
+        if (mount(fd_path, resolv_real, NULL, MS_BIND, NULL) != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to bind-mount resolv.conf '%s': %s",
+                                    resolv_real, strerror(errno));
+            rc = -1;
+            goto out;
+        }
+        unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(resolv_real);
+        (void)mount(NULL, resolv_real, NULL, rf, NULL);
+        (void)mount(NULL, resolv_root, NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+    }
+
+    const char *xdg_rt = getenv("XDG_RUNTIME_DIR");
+    if (xdg_rt && xdg_rt[0] == '/' &&
+        !backmux_sandbox_path_is_under(xdg_rt, "/run") &&
+        !backmux_sandbox_path_is_under(xdg_rt, "/var/run")) {
+        if (hide_path(xdg_rt, false, err, err_cap) != 0) {
+            rc = -1;
+            goto out;
+        }
+    }
+
+out:
+    if (resolv_fd >= 0) {
+        int saved = errno;
+        close(resolv_fd);
+        errno = saved;
+    }
+    return rc;
+}
+
 static bool has_mount_target_under(const struct backmux_sandbox_cfg *cfg, const char *prefix) {
     for (int i = 0; i < cfg->mount_count; i++) {
         if (backmux_sandbox_path_is_under(cfg->mounts[i].target, prefix)) return true;
@@ -159,18 +255,10 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
         }
     }
 
-    /* 2. Hide WSL interop (/run/WSL + all 9p/drvfs mounts) and D-Bus runtime dirs (/run/user + XDG_RUNTIME_DIR). */
-    if (hide_path("/run/WSL", false, err, err_cap) != 0 ||
-        hide_path("/run/user", false, err, err_cap) != 0) {
+    /* 2. Hide /run (and /var/run if real dir), XDG_RUNTIME_DIR, and WSL 9p/drvfs mounts. */
+    if (hide_runtime_dirs(err, err_cap) != 0) {
         rc = -1;
         goto cleanup;
-    }
-    const char *xdg_rt = getenv("XDG_RUNTIME_DIR");
-    if (xdg_rt && xdg_rt[0] == '/' && !backmux_sandbox_path_is_under(xdg_rt, "/run/user")) {
-        if (hide_path(xdg_rt, false, err, err_cap) != 0) {
-            rc = -1;
-            goto cleanup;
-        }
     }
     for (int i = 0; i < wsl_count; i++) {
         bool allow_sub = has_mount_target_under(cfg, wsl_mps[i]);
@@ -218,11 +306,20 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
         }
     }
 
-    /* 4. Hide store, config, and vault paths. */
+    /* 4. Hide store, config, vault, and user Docker socket dirs. */
     for (int i = 0; i < cfg->hidden_count; i++) {
         if (hide_path(cfg->hidden_paths[i], false, err, err_cap) != 0) {
             rc = -1;
             goto cleanup;
+        }
+    }
+    if (cfg->home[0] && strcmp(cfg->home, "/") != 0) {
+        char docker_run[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(docker_run, sizeof(docker_run), "%s/.docker/run", cfg->home) == 0) {
+            if (hide_path(docker_run, false, err, err_cap) != 0) {
+                rc = -1;
+                goto cleanup;
+            }
         }
     }
 

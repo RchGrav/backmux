@@ -12,7 +12,9 @@ BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 TEST_ROOT="$(mktemp -d)"
 HOST_TMP_SENTINEL=""
 HOST_SHM_SENTINEL=""
+DOCKER_SOCK_PID=""
 cleanup() {
+    [ -n "$DOCKER_SOCK_PID" ] && kill "$DOCKER_SOCK_PID" 2>/dev/null || true
     [ -n "$HOST_TMP_SENTINEL" ] && rm -f "$HOST_TMP_SENTINEL" || true
     [ -n "$HOST_SHM_SENTINEL" ] && rm -f "$HOST_SHM_SENTINEL" || true
     chmod -R u+w "$TEST_ROOT" 2>/dev/null || true
@@ -374,6 +376,90 @@ EOF
         pass "malformed non-boolean sandbox_read_only in record JSON is refused"
     else
         fail "malformed sandbox_read_only JSON unexpectedly succeeded (out=$out)"
+    fi
+
+    # 5j. /run, /var/run, and ~/.docker/run host sockets hidden; /etc/resolv.conf preserved.
+    HOST_RESOLV_READABLE=0
+    [ -r /etc/resolv.conf ] && HOST_RESOLV_READABLE=1
+    HOST_RESOLV_IN_RUN=0
+    if [ -L /etc/resolv.conf ]; then
+        case "$(readlink -f /etc/resolv.conf 2>/dev/null || true)" in
+            /run/*|/var/run/*) HOST_RESOLV_IN_RUN=1 ;;
+        esac
+    fi
+    HOST_DBUS_SOCK=0
+    [ -S /run/dbus/system_bus_socket ] && HOST_DBUS_SOCK=1
+
+    mkdir -p "$HOME/.docker/run"
+    DOCKER_TEST_SOCK="$HOME/.docker/run/test.sock"
+    if command -v python3 >/dev/null 2>&1; then
+        DOCKER_TEST_SOCK="$DOCKER_TEST_SOCK" python3 -c '
+import os, socket, time
+p = os.environ["DOCKER_TEST_SOCK"]
+if os.path.exists(p): os.unlink(p)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(p)
+s.listen(4)
+time.sleep(30)
+' &
+        DOCKER_SOCK_PID=$!
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -S "$DOCKER_TEST_SOCK" ] && break
+            sleep 0.05
+        done
+    fi
+
+    out=""
+    rc=0
+    out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
+        set -e
+        # /run and /var/run have no host sockets and are read-only
+        test -z "$(find /run -type s 2>/dev/null)"
+        test -z "$(find /var/run/ -type s 2>/dev/null)"
+        ! test -e /run/dbus/system_bus_socket
+        ! test -e /run/docker.sock
+        ! test -e /var/run/docker.sock
+        ! touch /run/sb_probe 2>/dev/null
+        if [ "'"$HOST_RESOLV_IN_RUN"'" = "0" ]; then
+            test -z "$(ls -A /run)"
+        fi
+        # ~/.docker/run is hidden and read-only
+        test -z "$(ls -A "$HOME/.docker/run")"
+        ! touch "$HOME/.docker/run/sb_probe" 2>/dev/null
+        if command -v python3 >/dev/null 2>&1; then
+            python3 -c "
+import errno, os, socket, sys
+for p, req in [(\"/run/dbus/system_bus_socket\", '"$HOST_DBUS_SOCK"'), (os.path.expanduser(\"~/.docker/run/test.sock\"), 1)]:
+    if not req:
+        continue
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(p)
+        sys.stderr.write(\"UNEXPECTED_CONNECT:\" + p + \"\n\")
+        sys.exit(1)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        if e.errno != errno.ENOENT:
+            sys.stderr.write(\"WRONG_ERRNO:\" + p + \":\" + str(e) + \"\n\")
+            sys.exit(1)
+    finally:
+        s.close()
+"
+        fi
+        # Positive: /etc/resolv.conf remains readable when present on host
+        if [ "'"$HOST_RESOLV_READABLE"'" = "1" ]; then
+            test -r /etc/resolv.conf
+            cat /etc/resolv.conf >/dev/null
+        fi
+        echo SANDBOX_RUN_HIDE_OK
+    ' 2>&1)" || rc=$?
+    [ -n "$DOCKER_SOCK_PID" ] && kill "$DOCKER_SOCK_PID" 2>/dev/null || true
+    DOCKER_SOCK_PID=""
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_RUN_HIDE_OK"; then
+        pass "/run, /var/run, and ~/.docker/run sockets hidden while /etc/resolv.conf stays readable"
+    else
+        fail "/run and ~/.docker/run isolation (rc=$rc out=$out)"
     fi
 else
     echo "  SKIP: live namespace isolation tests (unprivileged user namespaces unavailable in this environment)"
