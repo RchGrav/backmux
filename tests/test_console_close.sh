@@ -45,3 +45,24 @@ test_send_wait_lets_go_when_the_terminal_closes() {
     "$BACKMUX_TEST_BIN" kill "cw$mode" >/dev/null 2>&1 || true
   done
 }
+
+# A restart reuses the process's console path, and the previous run's broker
+# removes that path after it records the exit. The new run's console is not
+# removed with it: with the old broker held there 300 ms (a test build's
+# hook), each restarted process still takes requests, in both console modes.
+test_restart_keeps_its_console() {
+  local mode i
+  for mode in socket fifo; do
+    export BACKMUX_CONSOLE_TRANSPORT=$mode BACKMUX_TEST_CONSOLE_CLOSE_DELAY_MS=300
+    "$BACKMUX_TEST_BIN" -dt --name "rc$mode" -- sh -c 'echo "UP $$"; exec cat' >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" wait "rc$mode" --match UP --timeout 5000 >/dev/null || return 1
+    for i in 1 2 3; do
+      "$BACKMUX_TEST_BIN" restart "rc$mode" >/dev/null || return 1
+      sleep 0.6 # past the old broker's hold: without the wait, it has now removed the new console
+      "$BACKMUX_TEST_BIN" send "rc$mode" --text "again-$i" -k Enter >/dev/null 2>"$TEST_ROOT/rc.err" ||
+        { echo "$mode: restart $i lost its console" >&2; cat "$TEST_ROOT/rc.err" >&2; return 1; }
+      "$BACKMUX_TEST_BIN" wait "rc$mode" --match "again-$i" --timeout 5000 >/dev/null || return 1
+    done
+    "$BACKMUX_TEST_BIN" end "rc$mode" >/dev/null || return 1
+  done
+}
