@@ -379,33 +379,38 @@ EOF
         fi
     fi
 
+    # Pre-seed host files inside ~/.claude to prove the harness root stays read-only.
+    mkdir -p "$HOME/.claude/output-styles"
+    printf '#!/bin/sh\necho ok\n' > "$HOME/.claude/statusline.sh"
+    printf 'style\n' > "$HOME/.claude/output-styles/x.md"
+
     mkdir -p "$TEST_ROOT/work/fakebin"
     cat > "$TEST_ROOT/work/fakebin/claude" <<'EOF'
 #!/bin/sh
 set -e
-test "$CLAUDE_CONFIG_DIR" = "$HOME/.claude"
+test "$CLAUDE_CONFIG_DIR" = "$HOME/.claude/sandbox-state"
 echo '{"ok":true}' > "$CLAUDE_CONFIG_DIR/.claude.json.tmp"
 mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp" "$CLAUDE_CONFIG_DIR/.claude.json"
-mkdir -p "$HOME/.claude/projects"
 echo session > "$HOME/.claude/projects/test"
+echo '{"ts":1}' >> "$HOME/.claude/history.jsonl"
 ! touch "$HOME/.bashrc" 2>/dev/null
-! sh -c 'echo "{\"hooks\":{}}" > "$HOME/.claude/settings.json"' 2>/dev/null
-! sh -c 'echo evil > "$HOME/.claude/commands/pwn.md"' 2>/dev/null
-! sh -c 'echo evil > "$HOME/.claude/CLAUDE.md"' 2>/dev/null
+! sh -c 'echo pwn >> "$HOME/.claude/statusline.sh"' 2>/dev/null
+! sh -c 'echo pwn > "$HOME/.claude/output-styles/x.md"' 2>/dev/null
+! sh -c 'echo pwn > "$HOME/.claude/newfile"' 2>/dev/null
 echo FAKE_CLAUDE_OK
 EOF
     chmod 755 "$TEST_ROOT/work/fakebin/claude"
     out=""
     rc=0
     out="$(PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --read-only --network none -- claude 2>&1)" || rc=$?
-    claude_mode="$(stat -c '%a' "$HOME/.claude" 2>/dev/null || echo '')"
+    state_mode="$(stat -c '%a' "$HOME/.claude/projects" 2>/dev/null || echo '')"
     if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "FAKE_CLAUDE_OK" && \
-       [ "$claude_mode" = "700" ] && [ -f "$HOME/.claude/.claude.json" ] && \
+       [ "$state_mode" = "700" ] && [ -f "$HOME/.claude/sandbox-state/.claude.json" ] && \
        [ -f "$HOME/.claude/projects/test" ] && [ ! -e "$HOME/.bashrc" ] && \
-       [ ! -e "$HOME/.claude/commands/pwn.md" ] && [ "$(cat "$HOME/.claude/settings.json")" = "{}" ]; then
-        pass "harness claude keeps settings.json/commands/CLAUDE.md ro while allowing projects/ and .claude.json"
+       [ ! -e "$HOME/.claude/newfile" ] && [ "$(cat "$HOME/.claude/output-styles/x.md")" = "style" ]; then
+        pass "harness claude keeps ~/.claude (statusline.sh, output-styles, newfile) ro; state allow-list rw"
     else
-        fail "harness claude rw/ro paths (rc=$rc mode=$claude_mode out=$out)"
+        fail "harness claude state allow-list (rc=$rc mode=$state_mode out=$out)"
     fi
 
     # Symlink planted at ~/.codex must be refused (never followed).
@@ -434,7 +439,7 @@ EOF
         rc2=0
         HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
             "$BIN" run --sandbox --network none -- "$REAL_CLAUDE" mcp list >/dev/null 2>&1 || rc2=$?
-        if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ -f "$CLAUDE_HOME/.claude/.claude.json" ]; then
+        if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ -f "$CLAUDE_HOME/.claude/sandbox-state/.claude.json" ]; then
             pass "real claude --version and config write succeed inside --sandbox with scratch HOME"
         else
             fail "real claude inside --sandbox (rc=$rc rc2=$rc2 out=$out)"
