@@ -18,7 +18,7 @@ static void write_compressed_chunked(int logfd, int output_index, uint64_t *log_
 
 void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
                               struct bm_masker *masker, struct bm_mask_stream **stream,
-                              unsigned channel, const char *buf, size_t len) {
+                              unsigned *last_channel, unsigned channel, const char *buf, size_t len) {
     if (len == 0) return;
     if (!masker) {
         (void)backmux_output_write_compressed(logfd, output_index, log_offset, channel, buf, len);
@@ -29,6 +29,7 @@ void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
         *stream = bm_mask_stream_new(masker, err, sizeof(err));
         if (!*stream) return; /* fail closed: never write raw secret */
     }
+    if (last_channel) *last_channel = channel;
     uint8_t *out = NULL;
     size_t out_len = 0;
     if (bm_mask_stream_push(*stream, (const uint8_t *)buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
@@ -50,26 +51,14 @@ void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
     *stream = NULL;
 }
 
-void backmux_broker_log_flush_all(int logfd, int output_index, uint64_t *log_offset,
-                                  struct bm_mask_stream *streams[2], bool pty) {
-    backmux_broker_log_flush(logfd, output_index, log_offset, &streams[0],
-                             pty ? BACKMUX_OUTPUT_TERMINAL : BACKMUX_OUTPUT_STDOUT);
-    backmux_broker_log_flush(logfd, output_index, log_offset, &streams[1], BACKMUX_OUTPUT_STDERR);
-}
-
-int backmux_broker_replay_pending(int output, bool split_output, bool pty,
-                                  struct bm_mask_stream *streams[2]) {
-    for (int i = 0; i < 2; i++) {
-        if (!streams[i]) continue;
-        const uint8_t *ptr = NULL;
-        size_t len = 0;
-        bm_mask_stream_pending(streams[i], &ptr, &len);
-        if (ptr && len > 0) {
-            unsigned channel = pty ? BACKMUX_OUTPUT_TERMINAL : BACKMUX_OUTPUT_STDOUT + (unsigned)i;
-            if (backmux_console_emit_output(output, split_output, channel, (const char *)ptr, len) != 0)
-                return -1;
-        }
-    }
+int backmux_broker_replay_pending(int output, bool split_output, struct bm_mask_stream *stream,
+                                  unsigned channel) {
+    if (!stream) return 0;
+    const uint8_t *ptr = NULL;
+    size_t len = 0;
+    bm_mask_stream_pending(stream, &ptr, &len);
+    if (ptr && len > 0)
+        return backmux_console_emit_output(output, split_output, channel, (const char *)ptr, len);
     return 0;
 }
 
@@ -77,9 +66,9 @@ int backmux_broker_replay_pending(int output, bool split_output, bool pty,
  * maps UTF-8 byte offsets of the joined text back to cell indices and replaces
  * ONLY cells covered by a matched secret with '*', preserving every cell's
  * attributes/colors and leaving wide chars, combining marks, and other cells
- * untouched. */
-static void mask_snapshot_group(struct backmux_snapshot *snap, struct bm_masker *masker,
-                                size_t r_start, size_t r_end) {
+ * untouched. Returns -1 on allocation or masker error (fail closed). */
+static int mask_snapshot_group(struct backmux_snapshot *snap, struct bm_masker *masker,
+                               size_t r_start, size_t r_end) {
     size_t cols = snap->cols;
     size_t total_cells = (size_t)snap->rows * cols;
     size_t group_cells = (r_end - r_start + 1) * cols;
@@ -89,7 +78,7 @@ static void mask_snapshot_group(struct backmux_snapshot *snap, struct bm_masker 
     if (!line || !byte_to_cell) {
         free(line);
         free(byte_to_cell);
-        return;
+        return -1;
     }
     size_t len = 0;
     size_t last_nonblank = 0;
@@ -116,63 +105,85 @@ static void mask_snapshot_group(struct backmux_snapshot *snap, struct bm_masker 
     if (len == 0) {
         free(line);
         free(byte_to_cell);
-        return;
+        return 0;
     }
     size_t *ranges = NULL;
     size_t npairs = 0;
     char err[128] = {0};
-    if (bm_masker_match_ranges(masker, (const uint8_t *)line, len, &ranges, &npairs, err, sizeof(err)) == BM_OK) {
-        for (size_t p = 0; p < npairs; p++) {
-            size_t start = ranges[2 * p];
-            size_t end = ranges[2 * p + 1];
-            for (size_t b = start; b < end && b < len; b++) {
-                size_t ci = byte_to_cell[b];
-                struct backmux_cell *cell = &snap->cells[ci];
-                if (cell->width == 2 && ci + 1 < total_cells && snap->cells[ci + 1].width == 0) {
-                    snap->cells[ci + 1].ch = '*';
-                    snap->cells[ci + 1].marks = 0;
-                    snap->cells[ci + 1].width = 1;
-                }
-                cell->ch = '*';
-                cell->marks = 0;
-                cell->width = 1;
-            }
-        }
-        bm_ranges_free(ranges, npairs);
+    if (bm_masker_match_ranges(masker, (const uint8_t *)line, len, &ranges, &npairs, err, sizeof(err)) != BM_OK) {
+        free(line);
+        free(byte_to_cell);
+        return -1;
     }
+    for (size_t p = 0; p < npairs; p++) {
+        size_t start = ranges[2 * p];
+        size_t end = ranges[2 * p + 1];
+        for (size_t b = start; b < end && b < len; b++) {
+            size_t ci = byte_to_cell[b];
+            struct backmux_cell *cell = &snap->cells[ci];
+            if (cell->width == 2 && ci + 1 < total_cells && snap->cells[ci + 1].width == 0) {
+                snap->cells[ci + 1].ch = '*';
+                snap->cells[ci + 1].marks = 0;
+                snap->cells[ci + 1].width = 1;
+            }
+            cell->ch = '*';
+            cell->marks = 0;
+            cell->width = 1;
+        }
+    }
+    bm_ranges_free(ranges, npairs);
     free(line);
     free(byte_to_cell);
+    return 0;
 }
 
-static void mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker) {
-    if (!snap || !masker) return;
+static int mask_snapshot_title(struct backmux_snapshot *snap, struct bm_masker *masker) {
     size_t title_len = strnlen(snap->title, sizeof(snap->title) - 1);
-    if (title_len > 0) {
-        uint8_t *out = NULL;
-        size_t out_len = 0;
-        char err[128] = {0};
-        if (bm_masker_apply(masker, (const uint8_t *)snap->title, title_len, &out, &out_len, err, sizeof(err)) == BM_OK) {
-            size_t copy = out_len < sizeof(snap->title) - 1 ? out_len : sizeof(snap->title) - 1;
-            memcpy(snap->title, out, copy);
-            snap->title[copy] = '\0';
-            bm_bytes_free(out, out_len);
-        }
+    if (title_len == 0) return 0;
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    char err[128] = {0};
+    if (title_len == sizeof(snap->title) - 1) {
+        /* Title hit the 255-byte cap and may have been cut mid-secret: use
+         * MaskStream::push without finish so any trailing partial secret prefix
+         * is stripped instead of persisted unmasked. */
+        bm_mask_stream_t *s = bm_mask_stream_new(masker, err, sizeof(err));
+        if (!s) return -1;
+        int rc = bm_mask_stream_push(s, (const uint8_t *)snap->title, title_len, &out, &out_len, err, sizeof(err));
+        bm_mask_stream_free(s);
+        if (rc != BM_OK) return -1;
+    } else if (bm_masker_apply(masker, (const uint8_t *)snap->title, title_len, &out, &out_len, err, sizeof(err)) != BM_OK) {
+        return -1;
     }
-    if (!snap->cells || snap->rows == 0 || snap->cols == 0) return;
+    size_t copy = out_len < sizeof(snap->title) - 1 ? out_len : sizeof(snap->title) - 1;
+    memcpy(snap->title, out, copy);
+    snap->title[copy] = '\0';
+    bm_bytes_free(out, out_len);
+    return 0;
+}
+
+static int mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker) {
+    if (!snap || !masker) return 0;
+    if (mask_snapshot_title(snap, masker) != 0) return -1;
+    if (!snap->cells || snap->rows == 0 || snap->cols == 0) return 0;
     size_t r = 0;
     while (r < snap->rows) {
         size_t r_end = r;
         while (r_end + 1 < snap->rows &&
                (snap->cells[(r_end + 1) * snap->cols].flags & BACKMUX_CELL_WRAPPED) != 0)
             r_end++;
-        mask_snapshot_group(snap, masker, r, r_end);
+        if (mask_snapshot_group(snap, masker, r, r_end) != 0) return -1;
         r = r_end + 1;
     }
+    return 0;
 }
 
 int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker,
                                       unsigned char **blob, size_t *len) {
-    if (masker) mask_snapshot(snap, masker);
+    if (masker && mask_snapshot(snap, masker) != 0) {
+        backmux_snapshot_free(snap);
+        return -1;
+    }
     int rc = backmux_snapshot_serialize(snap, blob, len);
     backmux_snapshot_free(snap);
     return rc;
@@ -188,10 +199,10 @@ char *backmux_broker_format_msg_line(struct bm_masker *masker, const char *id, b
     size_t mlen = 0;
     if (masker && len > 0) {
         char err[128] = {0};
-        if (bm_masker_apply(masker, (const uint8_t *)text, len, &masked, &mlen, err, sizeof(err)) == BM_OK) {
-            text = (const char *)masked;
-            len = mlen;
-        }
+        if (bm_masker_apply(masker, (const uint8_t *)text, len, &masked, &mlen, err, sizeof(err)) != BM_OK)
+            return NULL; /* fail closed: never persist raw unmasked message */
+        text = (const char *)masked;
+        len = mlen;
     }
     char *line = malloc((size_t)hn + 2 * len + 2);
     if (!line) {
@@ -211,6 +222,15 @@ char *backmux_broker_format_msg_line(struct bm_masker *masker, const char *id, b
     return line;
 }
 
+int backmux_broker_child_clear_masker(void *ctx) {
+    struct bm_masker **mp = ctx;
+    if (mp && *mp) {
+        bm_masker_free(*mp);
+        *mp = NULL;
+    }
+    return 0;
+}
+
 void backmux_broker_unset_secret_env(const struct backmux_console_options *options) {
     if (!options || !options->secret_specs || options->secret_spec_count <= 0) return;
     for (int i = 0; i < options->secret_spec_count; i++) {
@@ -224,12 +244,10 @@ void backmux_broker_unset_secret_env(const struct backmux_console_options *optio
     }
 }
 
-void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2]) {
-    for (int i = 0; i < 2; i++) {
-        if (streams[i]) {
-            bm_mask_stream_free(streams[i]);
-            streams[i] = NULL;
-        }
+void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream **stream) {
+    if (stream && *stream) {
+        bm_mask_stream_free(*stream);
+        *stream = NULL;
     }
     if (masker && *masker) {
         bm_masker_free(*masker);

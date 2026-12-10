@@ -116,12 +116,13 @@ struct broker {
     const char *initial_input;  /* recall's input for a rebuilt shell, until typed */
     int64_t initial_due_ms;     /* typed by then even if the terminal stays canonical */
     struct bm_masker *secret_masker;
-    struct bm_mask_stream *log_mask[2];
+    struct bm_mask_stream *log_mask;
+    unsigned log_mask_channel;
 };
 
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
-    backmux_broker_log_flush_all(b->logfd, b->output_index, &b->log_offset, b->log_mask, b->ep.pty);
-    backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
+    backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask, b->log_mask_channel ? b->log_mask_channel : BACKMUX_OUTPUT_STDOUT);
+    backmux_broker_mask_cleanup(&b->secret_masker, &b->log_mask);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     backmux_shell_exec_free(b->shell_exec);
     if (b->target > 0) {
@@ -523,7 +524,7 @@ static int replay_attach(struct broker *b, struct attach_client *c) {
     if (b->replayed) return 0;
     b->replayed = true;
     if (backmux_console_replay_output(c->output, c->split_output, b->log_path, b->log_start) != 0) return -1;
-    return backmux_broker_replay_pending(c->output, c->split_output, b->ep.pty, b->log_mask);
+    return backmux_broker_replay_pending(c->output, c->split_output, b->log_mask, b->log_mask_channel ? b->log_mask_channel : BACKMUX_OUTPUT_STDOUT);
 }
 
 /* The screen as a repaint for a raw attach client. */
@@ -1649,7 +1650,7 @@ static void broker_serve(struct broker *b) {
                                                        b->eof_echo ? strip_eof_echo : NULL, b);
             if (n > 0) {
                 backmux_broker_log_write(b->logfd, b->output_index, &b->log_offset, b->secret_masker,
-                                         &b->log_mask[stream], channel, buf, (size_t)n);
+                                         &b->log_mask, &b->log_mask_channel, channel, buf, (size_t)n);
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
                 backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
@@ -1676,12 +1677,14 @@ static void broker_serve(struct broker *b) {
                     }
                 }
             } else if (n == 0) {
-                backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask[stream], channel);
                 if (!b->ep.pty) {
                     close(pfds[stream].fd);
                     *(stream ? &b->ep.err_fd : &b->ep.out_fd) = -1;
                 }
-                if (b->ep.pty || (b->ep.out_fd < 0 && b->ep.err_fd < 0)) b->eof_ms = now_ms();
+                if (b->ep.pty || (b->ep.out_fd < 0 && b->ep.err_fd < 0)) {
+                    backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask, b->log_mask_channel ? b->log_mask_channel : channel);
+                    b->eof_ms = now_ms();
+                }
             }
         }
 
@@ -1735,7 +1738,7 @@ static void broker_serve(struct broker *b) {
 
     reap_target(b, true);
     write_final_screen(b);
-    backmux_broker_log_flush_all(b->logfd, b->output_index, &b->log_offset, b->log_mask, b->ep.pty);
+    backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask, b->log_mask_channel ? b->log_mask_channel : BACKMUX_OUTPUT_STDOUT);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     close(b->output_index);
     b->output_index = -1;
@@ -1834,6 +1837,7 @@ void backmux_run_console_broker(int parent_pipe,
     /* The spawn handshake sends setup and execution errors to the launcher. */
     char sb_err[512] = {0};
     struct backmux_term_spawn spawn = {
+        .prepare_child = backmux_broker_child_clear_masker, .context = &b.secret_masker,
         .argv = argv, .exec_path = exec_path, .rows = init_rows, .cols = init_cols,
         .sandbox = options ? options->sandbox : NULL, .sandbox_err = sb_err, .sandbox_err_cap = sizeof(sb_err),
     };

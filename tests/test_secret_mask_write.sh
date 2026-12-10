@@ -57,19 +57,18 @@ case "$attach_out" in
 esac
 "$BM" wait replay-held --exit --timeout 5000 >/dev/null || true
 
-# 2. Foreground non-PTY prompt with held prefix is shown immediately (zero holdback).
-go_file="$TMP/fg-go"
-python3 - "$BM" "$go_file" <<'PY' || fail "foreground non-PTY held prefix blocked or leaked"
+# 2. Foreground non-PTY prompt with held prefix is shown immediately (zero holdback, FIFO sync).
+go_fifo="$TMP/fg-go.fifo"
+mkfifo "$go_fifo"
+python3 - "$BM" "$go_fifo" <<'PY' || fail "foreground non-PTY held prefix blocked or leaked"
 import os, select, subprocess, sys, time
-bm, go_file = sys.argv[1], sys.argv[2]
+bm, go_fifo = sys.argv[1], sys.argv[2]
 script = f"""
-import os, sys, time
+import sys
 sys.stdout.write("PROMPT:Zq7-p")
 sys.stdout.flush()
-deadline = time.time() + 5.0
-while not os.path.exists({go_file!r}):
-    assert time.time() < deadline, "timed out waiting for go_file"
-    time.sleep(0.02)
+with open({go_fifo!r}, "r") as f:
+    f.read(1)
 sys.stdout.write("AFTER\\n")
 sys.stdout.flush()
 """
@@ -85,7 +84,8 @@ while b"PROMPT:Zq7-p" not in buf:
         chunk = os.read(p.stdout.fileno(), 4096)
         assert chunk, f"unexpected EOF before prompt: {buf!r}"
         buf += chunk
-open(go_file, "w").close()
+with open(go_fifo, "w") as f:
+    f.write("1")
 rest, err = p.communicate(timeout=5)
 full = (buf + rest).decode()
 assert p.returncode == 0, f"fg-held exited {p.returncode}: {err.decode()}"
@@ -231,6 +231,110 @@ assert "hi [secret:tok] end" in decoded, f"expected masked msg in .msgs, got: {d
 assert tok not in decoded, f"plain secret decoded from .msgs: {decoded!r}"
 PY
 
+# 8. Stopped viewer (full pipe + bounded queue overflow) does not stall program or .log,
+# and viewer catches up cleanly with no lost or doubled lines.
+stall_fifo="$TMP/stall-done.fifo"
+mkfifo "$stall_fifo"
+python3 - "$BM" "$stall_fifo" <<'PY' || fail "stopped viewer stalled program or lost/doubled lines"
+import os, select, subprocess, sys, time
+bm, fifo = sys.argv[1], sys.argv[2]
+N = 9000
+script = f"""
+import os, sys
+s = os.environ["T"]
+for i in range({N}):
+    sys.stdout.write(f"line={{i:05d}} pad=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx {{s if i == 4500 else 'ok'}}\\n")
+sys.stdout.flush()
+with open({fifo!r}, "w") as f:
+    f.write("DONE")
+"""
+p = subprocess.Popen([bm, "run", "--name", "fg-stall", "--secret", "T=tok", "--", "python3", "-c", script],
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+# Do NOT read p.stdout until the child signals DONE on the FIFO (proving zero stall!).
+fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+r, _, _ = select.select([fd], [], [], 10.0)
+assert r, "program stalled because viewer was not reading stdout!"
+done_msg = os.read(fd, 16)
+os.close(fd)
+assert done_msg == b"DONE", f"unexpected fifo msg: {done_msg!r}"
+out, err = p.communicate(timeout=10)
+assert p.returncode == 0, f"fg-stall exited {p.returncode}: {err.decode()}"
+lines = out.decode().splitlines()
+assert len(lines) == N, f"expected {N} lines, got {len(lines)}"
+for i, ln in enumerate(lines):
+    assert ln.startswith(f"line={i:05d} "), f"order/duplication error at {i}: {ln!r}"
+PY
+stall_log="$(log_path_of fg-stall)"
+if grep -q "$TOK" "$stall_log"; then
+  fail "fg-stall raw .log leaked plain secret!"
+fi
+grep -q 'line=04500 .*\[secret:tok\]' "$stall_log" || fail "fg-stall raw .log missing masked line 4500"
+
+# 9. Background child writing after main program exits gets no SIGPIPE and its output is masked.
+bg_go="$TMP/bg-go.fifo"
+bg_done="$TMP/bg-done.fifo"
+mkfifo "$bg_go" "$bg_done"
+"$BM" run -d --name bg-child --secret T=tok -- sh -c "
+(read x < \"$bg_go\"; printf 'bg=%s\n' \"\$T\"; printf 'ok\n' > \"$bg_done\") &
+" >/dev/null
+"$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child main did not exit"
+printf 'go\n' > "$bg_go"
+bg_sig="$(cat "$bg_done")"
+[ "$bg_sig" = "ok" ] || fail "bg-child did not finish cleanly: $bg_sig"
+bg_log="$(log_path_of bg-child)"
+grep -q 'bg=\[secret:tok\]' "$bg_log" || fail "bg-child raw .log missing bg=[secret:tok]: $(cat "$bg_log")"
+if grep -q "$TOK" "$bg_log"; then
+  fail "bg-child raw .log leaked plain secret!"
+fi
+
+# 10. Multi-line secret over PTY (\r\n) is masked on write.
+ML_VAL="$(printf '%s\n%s\n%s' '-----BEGIN KEY-----' 'ML-SECRET-LINE-99' '-----END KEY-----')"
+printf '%s' "$ML_VAL" | "$BM" secret set mlkey || fail "secret set mlkey failed"
+"$BM" detach --name pty-multiline --secret K=mlkey -- sh -c 'printf "%s\n" "$K"' >/dev/null
+"$BM" wait pty-multiline --exit --timeout 5000 >/dev/null || true
+"$BM" secret rm mlkey || fail "secret rm mlkey failed"
+ml_logs="$("$BM" logs pty-multiline)"
+case "$ml_logs" in
+  *"[secret:mlkey]"*) ;;
+  *) fail "multi-line PTY secret not masked on write: $ml_logs" ;;
+esac
+case "$ml_logs" in
+  *"ML-SECRET-LINE-99"*) fail "multi-line PTY secret leaked raw value!" ;;
+esac
+
+# 11. Truncated 255-byte OSC title ending in partial secret prefix strips the prefix (fail closed).
+"$BM" detach --name title-trunc --secret T=tok -- python3 -c '
+import sys
+# 250 As + 5-byte prefix "Zq7-p" = 255 bytes; libvterm truncates at 255.
+sys.stdout.write("\x1b]0;" + ("A" * 250) + "Zq7-pAFTER\x07hi\n")
+sys.stdout.flush()
+' >/dev/null
+"$BM" wait title-trunc --exit --timeout 5000 >/dev/null || true
+tt_log="$(log_path_of title-trunc)"
+tt_screen="${tt_log%.log}.screen"
+python3 - "$tt_screen" <<'PY' || fail "truncated title leaked unmasked secret prefix!"
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+title_len = struct.unpack_from("<H", data, 39)[0]
+title = data[41:41 + title_len].decode("utf-8", errors="replace")
+assert "Zq7-p" not in title, f"unmasked secret prefix leaked in truncated title: {title!r}"
+assert title == "A" * 250, f"unexpected truncated title: {title!r}"
+PY
+
+# 12. Secret split across stdout and stderr does not land raw in .log (single merged masker).
+"$BM" run --name split-fds --secret T=tok -- python3 -c '
+import sys
+sys.stdout.write("merge=Zq7-p")
+sys.stdout.flush()
+sys.stderr.write("AFTER\n")
+sys.stderr.flush()
+' >/dev/null 2>&1 || fail "split-fds failed"
+sf_log="$(log_path_of split-fds)"
+if grep -q "$TOK" "$sf_log"; then
+  fail "stdout/stderr split secret leaked raw into .log: $(cat "$sf_log")"
+fi
+grep -q 'merge=\[secret:tok\]' "$sf_log" || fail "stdout/stderr split secret not masked in .log: $(cat "$sf_log")"
+
 # Remove tok from vault and confirm replay-held's compressed .log was masked on write.
 "$BM" secret rm tok || fail "secret rm tok failed"
 replay_logs="$("$BM" logs replay-held)"
@@ -242,4 +346,4 @@ case "$replay_logs" in
   *"$TOK"*) fail "replay-held compressed .log leaked plain secret!" ;;
 esac
 
-echo "test_secret_mask_write: PASS (replay held-prefix, fg zero-holdback, in-place CJK/combining/color .screen, wrap, .altscreen/title, --restart, .msgs)"
+echo "test_secret_mask_write: PASS (replay held-prefix, fg zero-holdback, stopped-viewer catchup, bg-child no-SIGPIPE, multiline PTY, truncated title, stdout/stderr split, in-place CJK/combining/color .screen, wrap, .altscreen/title, --restart, .msgs)"

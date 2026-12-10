@@ -163,6 +163,8 @@ int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const st
         fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to open vault");
         return -1;
     }
+    const char *names[CHILD_SECRETS_MAX];
+    const char *values[CHILD_SECRETS_MAX];
     for (int i = 0; i < secretc; i++) {
         const char *spec = secrets[i];
         char key[256];
@@ -182,10 +184,12 @@ int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const st
         }
         snprintf(g_child_secrets[g_child_secret_count].key, sizeof(g_child_secrets[0].key), "%s", key);
         g_child_secrets[g_child_secret_count].value = val;
+        names[g_child_secret_count] = name;
+        values[g_child_secret_count] = val;
         g_child_secret_count++;
     }
     if (out_masker) {
-        bm_masker_t *masker = bm_masker_new(v, err, sizeof(err));
+        bm_masker_t *masker = bm_masker_new_from_pairs(names, values, (size_t)g_child_secret_count, err, sizeof(err));
         if (!masker) {
             fprintf(stderr, "backmux: error: failed to build secret masker: %s\n",
                     err[0] ? err : "unknown error");
