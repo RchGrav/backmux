@@ -1,0 +1,211 @@
+#include "backmux/config.h"
+#include "backmux/core.h"
+#include "sandbox_internal.h"
+
+/* Normalize a command word to its lowercase basename without script extensions. */
+static void normalize_prog_name(const char *word, char *out, size_t cap) {
+    if (!word || !cap) {
+        if (cap) out[0] = '\0';
+        return;
+    }
+    const char *slash = strrchr(word, '/');
+    const char *base = slash ? slash + 1 : word;
+    size_t k = 0;
+    for (size_t i = 0; base[i] && k + 1 < cap; i++) {
+        out[k++] = (char)tolower((unsigned char)base[i]);
+    }
+    out[k] = '\0';
+    static const char *const exts[] = {".js", ".mjs", ".cjs", ".ts", ".py", ".exe", ".sh", ".cmd"};
+    for (size_t e = 0; e < sizeof(exts) / sizeof(exts[0]); e++) {
+        size_t el = strlen(exts[e]);
+        if (k > el && strcmp(out + k - el, exts[e]) == 0) {
+            out[k - el] = '\0';
+            break;
+        }
+    }
+}
+
+static bool is_runner_prog(const char *name) {
+    static const char *const runners[] = {"npx", "node", "uvx", "python", "python3", "bun", "deno"};
+    for (size_t i = 0; i < sizeof(runners) / sizeof(runners[0]); i++) {
+        if (strcmp(name, runners[i]) == 0) return true;
+    }
+    return false;
+}
+
+static bool harness_name_matches(const char *prog, const char *harness) {
+    size_t l = strlen(harness);
+    return l > 0 && strncmp(prog, harness, l) == 0 &&
+           (prog[l] == '\0' || prog[l] == '-' || prog[l] == '_');
+}
+
+/* Safely open HOME and create rel_path components with mode 0700 without ever
+ * following a symlink. Fails closed if any component is a symlink or file. */
+static int ensure_home_dir_0700(const char *home, const char *rel_path,
+                                char *err, size_t err_cap) {
+#ifdef __linux__
+    int cur = backmux_sandbox_open_nofollow(home, true);
+#else
+    int cur = open(home, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#endif
+    if (cur < 0) {
+        backmux_sandbox_set_err(err, err_cap, "cannot open HOME '%s' safely: %s", home, strerror(errno));
+        return -1;
+    }
+    const char *p = rel_path;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *end = p;
+        while (*end && *end != '/') end++;
+        size_t clen = (size_t)(end - p);
+        if (clen == 0 || clen >= NAME_MAX + 1 ||
+            (clen == 2 && p[0] == '.' && p[1] == '.') ||
+            (clen == 1 && p[0] == '.')) {
+            close(cur);
+            errno = EINVAL;
+            backmux_sandbox_set_err(err, err_cap, "invalid harness relative path '%s'", rel_path);
+            return -1;
+        }
+        char comp[NAME_MAX + 1];
+        memcpy(comp, p, clen);
+        comp[clen] = '\0';
+        int open_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#ifdef O_PATH
+        open_flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+        int next = openat(cur, comp, open_flags);
+        if (next < 0 && errno == ENOENT) {
+            if (mkdirat(cur, comp, 0700) != 0 && errno != EEXIST) {
+                int saved = errno;
+                close(cur);
+                errno = saved;
+                backmux_sandbox_set_err(err, err_cap, "failed to create harness directory '%s/%s': %s",
+                                        home, rel_path, strerror(saved));
+                return -1;
+            }
+            next = openat(cur, comp, open_flags);
+        }
+        if (next < 0) {
+            int saved = errno;
+            close(cur);
+            errno = saved;
+            backmux_sandbox_set_err(err, err_cap, "sandbox harness path '%s/%s' refused (symlink or non-directory): %s",
+                                    home, rel_path, strerror(saved));
+            return -1;
+        }
+        close(cur);
+        cur = next;
+        p = end;
+    }
+    close(cur);
+    return 0;
+}
+
+static void add_rw_path(struct backmux_sandbox_cfg *cfg, const char *path) {
+    if (!cfg || !path || !path[0] || cfg->rw_count >= BACKMUX_SANDBOX_MAX_RW) return;
+    for (int i = 0; i < cfg->rw_count; i++) {
+        if (strcmp(cfg->rw_paths[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(cfg->rw_paths[cfg->rw_count], sizeof(cfg->rw_paths[0]), "%s", path) == 0) {
+        cfg->rw_count++;
+    }
+}
+
+static void add_set_env(struct backmux_sandbox_cfg *cfg, const char *key, const char *val) {
+    if (!cfg || !key || !key[0] || !val) return;
+    if (cfg->allow_env_count < BACKMUX_SANDBOX_MAX_ALLOW_ENV) {
+        bool have = false;
+        for (int i = 0; i < cfg->allow_env_count; i++) {
+            if (strcmp(cfg->allow_env[i], key) == 0) { have = true; break; }
+        }
+        if (!have && strlen(key) < sizeof(cfg->allow_env[0])) {
+            snprintf(cfg->allow_env[cfg->allow_env_count++], sizeof(cfg->allow_env[0]), "%s", key);
+        }
+    }
+    if (cfg->set_env_count >= BACKMUX_SANDBOX_MAX_SET_ENV) return;
+    for (int i = 0; i < cfg->set_env_count; i++) {
+        if (strcmp(cfg->set_env[i].key, key) == 0) return;
+    }
+    if (strlen(key) < sizeof(cfg->set_env[0].key) && strlen(val) < sizeof(cfg->set_env[0].val)) {
+        snprintf(cfg->set_env[cfg->set_env_count].key, sizeof(cfg->set_env[0].key), "%s", key);
+        snprintf(cfg->set_env[cfg->set_env_count].val, sizeof(cfg->set_env[0].val), "%s", val);
+        cfg->set_env_count++;
+    }
+}
+
+int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
+                                        int argc, char *const *argv,
+                                        char *err, size_t err_cap) {
+    if (!cfg || !cfg->enabled || !cfg->home[0] || argc <= 0 || !argv || !argv[0]) return 0;
+
+    char candidates[2][128];
+    int nc = 0;
+    normalize_prog_name(argv[0], candidates[nc], sizeof(candidates[0]));
+    if (candidates[nc][0]) nc++;
+    if (nc > 0 && is_runner_prog(candidates[0])) {
+        for (int i = 1; i < argc; i++) {
+            if (!argv[i] || !argv[i][0] || argv[i][0] == '-') continue;
+            normalize_prog_name(argv[i], candidates[nc], sizeof(candidates[0]));
+            if (candidates[nc][0]) nc++;
+            break;
+        }
+    }
+    if (nc == 0) return 0;
+
+    bool active = false;
+    for (size_t i = 0; backmux_harness_paths_lines[i]; i++) {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s", backmux_harness_paths_lines[i]);
+        char *hash = strchr(buf, '#');
+        if (hash) *hash = '\0';
+        char *p = buf;
+        while (*p && isspace((unsigned char)*p)) p++;
+        size_t len = strlen(p);
+        while (len > 0 && isspace((unsigned char)p[len - 1])) p[--len] = '\0';
+        if (len == 0) continue;
+
+        if (p[0] == '[' && p[len - 1] == ']') {
+            active = false;
+            if (strncmp(p, "[harness:", 9) == 0 && len > 10) {
+                char section[64];
+                size_t slen = len - 10;
+                if (slen < sizeof(section)) {
+                    memcpy(section, p + 9, slen);
+                    section[slen] = '\0';
+                    for (int c = 0; c < nc; c++) {
+                        if (harness_name_matches(candidates[c], section)) {
+                            active = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if (!active) continue;
+
+        if (strncmp(p, "dir ~/", 6) == 0 && p[6]) {
+            const char *rel = p + 6;
+            if (ensure_home_dir_0700(cfg->home, rel, err, err_cap) != 0) return -1;
+            char full[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
+                add_rw_path(cfg, full);
+            }
+        } else if (strncmp(p, "env ", 4) == 0) {
+            char *eq = strchr(p + 4, '=');
+            if (!eq || eq == p + 4) continue;
+            *eq = '\0';
+            const char *key = p + 4;
+            const char *raw_val = eq + 1;
+            char val[BACKMUX_PATH_MAX];
+            if (strncmp(raw_val, "~/", 2) == 0) {
+                if (backmux_checked_snprintf(val, sizeof(val), "%s/%s", cfg->home, raw_val + 2) != 0) continue;
+            } else {
+                if (backmux_checked_snprintf(val, sizeof(val), "%s", raw_val) != 0) continue;
+            }
+            add_set_env(cfg, key, val);
+        }
+    }
+    return 0;
+}

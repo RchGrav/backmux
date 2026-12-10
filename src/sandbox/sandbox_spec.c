@@ -236,6 +236,14 @@ void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg) {
         }
         if (!removed) break;
     }
+    if (cfg) {
+        for (int i = 0; i < cfg->set_env_count; i++) {
+            if (cfg->set_env[i].key[0]) {
+                /* overwrite=0: explicit -e KEY=VAL from the user takes precedence. */
+                (void)setenv(cfg->set_env[i].key, cfg->set_env[i].val, 0);
+            }
+        }
+    }
 }
 
 void backmux_sandbox_filter_env(void) {
