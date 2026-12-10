@@ -11,6 +11,7 @@ pub mod harnesses;
 pub mod install;
 pub mod msg_client;
 pub mod msgs_log;
+pub mod operator;
 pub mod protocol;
 pub mod queue;
 pub(crate) mod queue_watch;

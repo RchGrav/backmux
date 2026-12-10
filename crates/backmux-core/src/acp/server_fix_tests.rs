@@ -286,6 +286,7 @@ fn server_config(store: &Path, command: &str) -> crate::acp::server::AcpServerCo
         host: None,
         cwd: None,
         harness: None,
+        role: None,
         command: vec![command.to_string()],
     }
 }

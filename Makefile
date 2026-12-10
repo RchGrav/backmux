@@ -285,6 +285,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@$(MAKE) network-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_operator_context.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_tools.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_diff.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_polish.sh

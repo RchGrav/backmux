@@ -46,6 +46,7 @@ sending either byte to the program.
 | Show a window | Ctrl-Space 1–9 | Show that window of the zone on screen, if it has panes. |
 | Select a zone | Ctrl-Space T | Open or close the terminal panel; arrows go to the zone beside, and 1–9 to that zone. A click on a window shows it. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
+| Open a pane | `backmux open [--name N] [--cwd DIR] CMD` or `backmux open TARGET` | Launch a terminal process or attach/relaunch an existing terminal record into the next free pane slot of the active terminal (works outside a pane too, targeting the only or primary terminal). |
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the windows panel move panes on the screen. |
 | Zoom | Ctrl-Space z | Toggle zoom: the active pane alone on the screen (its name bar shows ZOOM), and back to the view. Selecting another pane zooms that pane, and moving a pane keeps it on. Zoom turns off when one pane is left. |
 | View size | Ctrl-Space Z | Open or close the zoom bar, a small floating window in the lower right: Left and Right change the view's width, Up and Down its height, each 1 to 6 quads; Esc closes it, and a drag on its title bar moves it. A change of size ends zoom. A terminal too small for the size chosen shows the largest view that fits and says "room for W×H at most". The bar's size box shows the size, such as ` 2x2 `. |

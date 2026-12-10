@@ -139,8 +139,11 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     if (full) return;
     const char *home = getenv("HOME");
     const char *id = getenv("BACKMUX_ID"), *env_name = getenv("BACKMUX_NAME");
+    const char *role = getenv("BACKMUX_ROLE");
     view->inside = (id && *id) || (env_name && *env_name);
-    view->agent = reader_is_agent(home);
+    view->operator_role = role && !strcmp(role, "operator");
+    /* Operator agents read full command and pane help, never worker stubs. */
+    view->agent = view->operator_role ? false : reader_is_agent(home);
     name[0] = parent[0] = from[0] = at[0] = inbox[0] = chat[0] = '\0';
     struct backmux_store s;
     bool have_store = home && *home && backmux_init_user_store_from_home(home, &s) == 0;

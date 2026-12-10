@@ -68,6 +68,9 @@ pub struct BrokerState {
     pub(crate) delivered_keys: HashMap<String, String>,
     pub(crate) delivered_ids: HashSet<String>,
     pub(crate) msg_sent_at: VecDeque<Instant>,
+    pub(crate) role: Option<String>,
+    pub(crate) cwd: String,
+    pub(crate) operator_primer_pending: bool,
 }
 
 impl BrokerState {
@@ -118,6 +121,9 @@ impl BrokerState {
             delivered_keys,
             delivered_ids,
             msg_sent_at,
+            role: None,
+            cwd: String::new(),
+            operator_primer_pending: false,
         }
     }
 
@@ -314,7 +320,8 @@ impl BrokerState {
         }
         // Write to the bounded agent queue BEFORE logging so a refused prompt
         // is never recorded in the event log or broadcast as sent.
-        if let Err(e) = self.write_agent_json(&val) {
+        let (send_val, injected) = self.prepare_agent_forward(method, &val);
+        if let Err(e) = self.write_agent_json(&send_val) {
             if matches!(e, AcpError::Closed) {
                 self.mark_writer_dead();
             }
@@ -326,6 +333,7 @@ impl BrokerState {
             }
             return Ok(());
         }
+        if injected { self.operator_primer_pending = false; }
         let rec = match self.event_log.append(EventDir::C2a, val.clone()) {
             Ok(r) => r,
             Err(e) => {

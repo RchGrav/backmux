@@ -96,8 +96,13 @@ default-agent setting. With agent-features on and default-agent set,
 backmux interface attaches to a running broker of that agent in the
 current directory or starts one (Esc cancels startup and leaves it idle).
 /agent <harness> -- <command> runs <command> as the agent, and /agent <id>
-attaches to a running broker. The broker is a server record: it keeps
-running after the interface exits, and backmux end <id> stops it.
+attaches to a running broker. Brokers started by the interface run with
+--role operator: the agent and its backmux mcp server receive
+BACKMUX_ROLE=operator (so backmux help shows full pane and command help), and
+the broker prepends a compact operator context block to the first prompt of a
+new session (hidden from the transcript and replay). The broker is a server
+record: it keeps running after the interface exits, and backmux end <id>
+stops it.
 
 When this pane attaches, the broker replays the session's agent messages,
 reasoning, and tool calls. Enter sends the input as a prompt. The agent's
