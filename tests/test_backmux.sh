@@ -3870,16 +3870,23 @@ test_docker_tty_foreground_attaches_and_detaches() {
   local id rc
   cat >"$TEST_ROOT/docker-tty-child.sh" <<'EOF'
 #!/bin/sh
+echo ready >"$1"
 IFS= read line
 printf 'tty:%s\n' "$line"
 sleep 30
 EOF
   chmod +x "$TEST_ROOT/docker-tty-child.sh"
+  mkfifo "$TEST_ROOT/docker-tty-ready" || return 1
   set +e
-  python3 - <<'PY' | pty_run "$BACKMUX_TEST_BIN -it $TEST_ROOT/docker-tty-child.sh" >"$TEST_ROOT/docker-tty.out" 2>"$TEST_ROOT/docker-tty.err"
-import sys, time
+  python3 - "$TEST_ROOT/docker-tty-ready" <<'PY' | pty_run "$BACKMUX_TEST_BIN -it $TEST_ROOT/docker-tty-child.sh $TEST_ROOT/docker-tty-ready" >"$TEST_ROOT/docker-tty.out" 2>"$TEST_ROOT/docker-tty.err"
+import signal, sys, time
 out = sys.stdout.buffer
-time.sleep(0.5)
+# Type once the program runs, whether or not the attach has taken the
+# terminal yet: a line typed then must reach the program.
+signal.alarm(10)
+with open(sys.argv[1]) as ready:
+    ready.read()
+signal.alarm(0)
 out.write(b"hello-tty\n")
 out.flush()
 time.sleep(0.5)

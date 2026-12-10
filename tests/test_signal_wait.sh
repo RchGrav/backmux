@@ -27,7 +27,7 @@ PY
 # backmux wait --exit for a terminal process and for an --rm process (removed
 # once its exit is stamped): it prints the exit code once the program exits,
 # 2.5 s after it starts, and while it waits it wakes only for events. A 100 ms
-# timer made it switch at least 25 times.
+# timer made it switch at least 25 times; events, 2 to 13 times (as root).
 test_wait_exit_waits_on_events() {
   [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux getrusage"
   command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
@@ -44,7 +44,7 @@ for name, mode, want in (("slowexit", "-dt", "3"), ("slowrm", "-d", "4")):
     took = time.monotonic() - start
     switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
     print(f"{name}: printed={p.stdout.strip()!r} rc={p.returncode} took={took:.2f}s switches={switches} {p.stderr.strip()}")
-    if p.stdout.strip() != want or p.returncode != 0 or not 1.5 <= took < 7 or switches > 12:
+    if p.stdout.strip() != want or p.returncode != 0 or not 1.5 <= took < 7 or switches > 18:
         bad = 1
 sys.exit(bad)
 PY
