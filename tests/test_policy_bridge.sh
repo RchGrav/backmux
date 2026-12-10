@@ -295,7 +295,6 @@ EOF
   chmod +x "$TEST_ROOT/nvm-target/bin/npx"
   ln -s "$TEST_ROOT/nvm-target/bin/npx" "$TEST_ROOT/ro-sysbin/npx"
   SYM_BID=$(cd "$WORK" && "$BM" acp --serve --cwd "$WORK" -- "$TEST_ROOT/ro-sysbin/npx")
-  "$BM" wait "$SYM_BID" --match 'broker ready' --timeout 8000 >/dev/null 2>&1 || sleep 0.5
   sym_meta=$(broker_meta "$SYM_BID")
   printf '%s' "$sym_meta" | grep -q 'sandboxed=True' || fail "symlinked npx ACP broker failed: $sym_meta ($(cat "$STORE/${SYM_BID}.log" 2>/dev/null))"
   BRIDGE_SOCK="$STORE/console/${SYM_BID}.mcp/mcp.sock"
@@ -306,6 +305,41 @@ EOF
   printf '%s' "$mcp_out" | grep -q 'backmux_call' || fail "mcp --bridge failed with unwritable HOME/store: $mcp_out"
   end_all
   echo "  PASS: symlinked npx ACP broker starts cleanly and mcp --bridge skips store init"
+
+  # 3f. Stale sandbox GC follows valid short-socket pointers (bmpx.* 0700 +
+  #     matching dev/ino) and refuses non-bmpx, wrong-mode, and mismatched-ino targets.
+  GC_TMP="$TEST_ROOT/gc_tmp"
+  mkdir -p "$GC_TMP" "$STORE/sandbox"
+  python3 - "$GC_TMP" "$STORE/sandbox" <<'PY'
+import os, socket, sys, time
+gc_tmp, sb = sys.argv[1], sys.argv[2]
+old = time.time() - 120
+def make_case(sb_name, dir_name, mode, ino_xor=0):
+    d = os.path.join(gc_tmp, dir_name)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, mode)
+    sp = os.path.join(d, "s")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(sp)
+    sock.close()
+    st = os.lstat(sp)
+    sd = os.path.join(sb, sb_name)
+    os.makedirs(os.path.join(sd, "bridge"), mode=0o700, exist_ok=True)
+    open(os.path.join(sd, "lock"), "w").close()
+    with open(os.path.join(sd, "ctl.sock"), "w") as f:
+        f.write(f"{sp}\n{st.st_dev}\n{st.st_ino ^ ino_xor}\n")
+    os.utime(sd, (old, old))
+make_case("stale-ok.99991.1", "bmpx.valid1", 0o700, 0)
+make_case("stale-name.99992.1", "other.dir1", 0o700, 0)
+make_case("stale-mode.99993.1", "bmpx.mode755", 0o755, 0)
+make_case("stale-ino.99994.1", "bmpx.badino", 0o700, 1)
+PY
+  (cd "$WORK" && "$BM" run --sandbox --network default -- /bin/true >/dev/null)
+  [ ! -e "$GC_TMP/bmpx.valid1" ] || fail "stale GC did not remove valid bmpx.valid1 dir"
+  [ -d "$GC_TMP/other.dir1" ] || fail "stale GC removed non-bmpx dir!"
+  [ -d "$GC_TMP/bmpx.mode755" ] || fail "stale GC removed 0755 bmpx dir!"
+  [ -d "$GC_TMP/bmpx.badino" ] || fail "stale GC removed mismatched-inode bmpx dir!"
+  echo "  PASS: stale GC removes valid bmpx.* pointer targets and refuses invalid ones"
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi

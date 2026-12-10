@@ -154,6 +154,11 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     return rc;
 }
 
+struct probe_result {
+    int step;
+    int errnum;
+};
+
 int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
     if (backmux_sandbox_is_root()) {
         errno = EPERM;
@@ -168,38 +173,78 @@ int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
         return -1;
     }
 #endif
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC) != 0) return 0;
     pid_t pid = fork();
-    if (pid < 0) return 0;
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return 0;
+    }
     if (pid == 0) {
+        close(pfd[0]);
+        struct probe_result res = {0, 0};
         uid_t orig_uid = geteuid();
         gid_t orig_gid = getegid();
-        if (unshare(CLONE_NEWUSER) != 0) {
-            _exit((errno == EPERM || errno == EACCES) ? 2 : 3);
+        if (unshare(CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWNET) != 0) {
+            res.step = 1;
+            res.errnum = errno;
+        } else {
+            char map_buf[64];
+            if (write_proc_file("/proc/self/setgroups", "deny", true) != 0) {
+                res.step = 2;
+                res.errnum = errno;
+            } else {
+                snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_uid, (unsigned)orig_uid);
+                if (write_proc_file("/proc/self/uid_map", map_buf, false) != 0) {
+                    res.step = 3;
+                    res.errnum = errno;
+                } else {
+                    snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_gid, (unsigned)orig_gid);
+                    if (write_proc_file("/proc/self/gid_map", map_buf, false) != 0) {
+                        res.step = 4;
+                        res.errnum = errno;
+                    } else if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+                        res.step = 5;
+                        res.errnum = errno;
+                    } else if (mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "size=1m") != 0) {
+                        res.step = 6;
+                        res.errnum = errno;
+                    }
+                }
+            }
         }
-        char map_buf[64];
-        if (write_proc_file("/proc/self/setgroups", "deny", true) != 0) {
-            _exit((errno == EPERM || errno == EACCES) ? 4 : 3);
-        }
-        snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_uid, (unsigned)orig_uid);
-        if (write_proc_file("/proc/self/uid_map", map_buf, false) != 0) {
-            _exit((errno == EPERM || errno == EACCES) ? 5 : 3);
-        }
-        snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_gid, (unsigned)orig_gid);
-        if (write_proc_file("/proc/self/gid_map", map_buf, false) != 0) {
-            _exit((errno == EPERM || errno == EACCES) ? 6 : 3);
-        }
-        _exit(0);
+        ssize_t w = write(pfd[1], &res, sizeof(res));
+        (void)w;
+        close(pfd[1]);
+        _exit(res.step == 0 ? 0 : 1);
     }
+    close(pfd[1]);
+    struct probe_result res = {0, 0};
+    ssize_t n = read(pfd[0], &res, sizeof(res));
+    close(pfd[0]);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
-    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return 0;
-    int code = WIFEXITED(st) ? WEXITSTATUS(st) : 3;
-    errno = EPERM;
-    if (code == 2) set_userns_refused(err, err_cap, "unshare failed");
-    else if (code == 4) set_userns_refused(err, err_cap, "writing /proc/self/setgroups failed");
-    else if (code == 5) set_userns_refused(err, err_cap, "writing /proc/self/uid_map failed");
-    else if (code == 6) set_userns_refused(err, err_cap, "writing /proc/self/gid_map failed");
-    else backmux_sandbox_set_err(err, err_cap, "sandbox requires user, mount, and PID namespaces");
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && n == (ssize_t)sizeof(res) && res.step == 0) {
+        return 0;
+    }
+    int e = (n == (ssize_t)sizeof(res) && res.errnum > 0) ? res.errnum : EPERM;
+    errno = e;
+    if ((e == EPERM || e == EACCES) && res.step >= 1 && res.step <= 4) {
+        static const char *const steps[] = {
+            "", "unshare failed", "writing /proc/self/setgroups failed",
+            "writing /proc/self/uid_map failed", "writing /proc/self/gid_map failed"
+        };
+        set_userns_refused(err, err_cap, steps[res.step]);
+    } else if (res.step == 5) {
+        backmux_sandbox_set_err(err, err_cap, "sandbox private mount probe failed: %s", strerror(e));
+    } else if (res.step == 6) {
+        backmux_sandbox_set_err(err, err_cap, "sandbox tmpfs mount probe failed: %s", strerror(e));
+    } else {
+        backmux_sandbox_set_err(err, err_cap,
+                                "sandbox requires user, mount, PID, and network namespaces (unshare failed: %s)",
+                                strerror(e));
+    }
     return -1;
 }
 

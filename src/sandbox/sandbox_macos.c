@@ -132,52 +132,6 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
                     "  (global-name \"com.apple.system.opendirectoryd.libinfo\"))\n");
     sbpl_append(&b, "(allow file-read*)\n");
 
-    /* Hide store, config, and vault paths. */
-    for (int i = 0; i < cfg->hidden_count; i++) {
-        if (!cfg->hidden_paths[i][0]) continue;
-        sbpl_append(&b, "(deny file-read* file-write* (subpath ");
-        sbpl_append_escaped(&b, cfg->hidden_paths[i]);
-        sbpl_append(&b, "))\n");
-    }
-
-    /* Internal broker mounts (MCP bridge socket dir, runtime RO paths):
-     * Seatbelt evaluates last-match-wins, so allowing the private MCP bridge
-     * dir here exposes only that socket dir while the rest of the store stays
-     * hidden. */
-    for (int i = 0; i < cfg->mount_count; i++) {
-        const struct backmux_sandbox_mount *m = &cfg->mounts[i];
-        if (!m->internal || !m->host[0]) continue;
-        if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) {
-            /* Read and connect only, as on Linux, where the folder is mounted read-only. */
-            sbpl_append(&b, "(allow file-read* (subpath ");
-            sbpl_append_escaped(&b, m->host);
-            sbpl_append(&b, "))\n(allow network-outbound (remote unix-socket (subpath ");
-            sbpl_append_escaped(&b, m->host);
-            sbpl_append(&b, ")))\n");
-        } else {
-            sbpl_append(&b, "(allow file-read* (subpath ");
-            sbpl_append_escaped(&b, m->host);
-            sbpl_append(&b, "))\n");
-        }
-    }
-
-    /* After the store's deny, so this one folder in it is writable. npm also
-     * reads the metadata of each folder above its cache: the store and its
-     * sandbox folder, which stay unlistable. */
-    sbpl_append(&b, "(allow file-read* file-write* (subpath ");
-    sbpl_append_escaped(&b, npm_cache);
-    sbpl_append(&b, "))\n(allow file-read-metadata (literal ");
-    sbpl_append_escaped(&b, cfg->sandbox_dir);
-    char store[BACKMUX_PATH_MAX];
-    snprintf(store, sizeof(store), "%s", cfg->sandbox_dir);
-    char *slash = strrchr(store, '/');
-    if (slash && slash != store) {
-        *slash = '\0';
-        sbpl_append(&b, ") (literal ");
-        sbpl_append_escaped(&b, store);
-    }
-    sbpl_append(&b, "))\n");
-
     /* Default HOME read-only; allow writes to cwd, /tmp, rw_paths, and stdio devices. */
     static const char *const rw_devs[] = {"/dev/null", "/dev/zero", "/dev/tty", "/dev/ptmx"};
     for (size_t i = 0; i < sizeof(rw_devs) / sizeof(rw_devs[0]); i++) {
@@ -203,16 +157,58 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         sbpl_append_escaped(&b, cfg->rw_roots[i]);
         sbpl_append(&b, "))\n");
     }
-    /* Last-match-wins: keep internal RO mounts (such as harness binary dirs)
-     * and .git/hooks, .git/config, .git/info read-only under writable roots. */
-    for (int i = 0; i < cfg->mount_count; i++) {
-        const struct backmux_sandbox_mount *m = &cfg->mounts[i];
-        if (!m->internal || !m->read_only || !m->host[0]) continue;
-        if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) continue;
-        sbpl_append(&b, "(deny file-write* (subpath ");
-        sbpl_append_escaped(&b, m->host);
+
+    /* Hide store, config, and vault paths AFTER all write allows (including
+     * /tmp and /private/tmp) so Seatbelt's last-match-wins never reopens a
+     * store located under /tmp. */
+    for (int i = 0; i < cfg->hidden_count; i++) {
+        if (!cfg->hidden_paths[i][0]) continue;
+        sbpl_append(&b, "(deny file-read* file-write* (subpath ");
+        sbpl_append_escaped(&b, cfg->hidden_paths[i]);
         sbpl_append(&b, "))\n");
     }
+
+    /* Internal broker mounts (MCP bridge socket dir, runtime RO paths):
+     * after the store deny so only the private MCP bridge socket dir is
+     * readable/connectable while the rest of the store stays hidden. */
+    for (int i = 0; i < cfg->mount_count; i++) {
+        const struct backmux_sandbox_mount *m = &cfg->mounts[i];
+        if (!m->internal || !m->host[0]) continue;
+        if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) {
+            /* Read and connect only, as on Linux, where the folder is mounted read-only. */
+            sbpl_append(&b, "(allow file-read* (subpath ");
+            sbpl_append_escaped(&b, m->host);
+            sbpl_append(&b, "))\n(allow network-outbound (remote unix-socket (subpath ");
+            sbpl_append_escaped(&b, m->host);
+            sbpl_append(&b, ")))\n");
+        } else {
+            sbpl_append(&b, "(allow file-read* (subpath ");
+            sbpl_append_escaped(&b, m->host);
+            sbpl_append(&b, "))\n");
+            if (m->read_only) {
+                sbpl_append(&b, "(deny file-write* (subpath ");
+                sbpl_append_escaped(&b, m->host);
+                sbpl_append(&b, "))\n");
+            }
+        }
+    }
+
+    /* After the store's deny, so this one folder in it is writable. npm also
+     * reads the metadata of each folder above its cache: the store and its
+     * sandbox folder, which stay unlistable. */
+    sbpl_append(&b, "(allow file-read* file-write* (subpath ");
+    sbpl_append_escaped(&b, npm_cache);
+    sbpl_append(&b, "))\n(allow file-read-metadata (literal ");
+    sbpl_append_escaped(&b, cfg->sandbox_dir);
+    char store[BACKMUX_PATH_MAX];
+    snprintf(store, sizeof(store), "%s", cfg->sandbox_dir);
+    char *slash = strrchr(store, '/');
+    if (slash && slash != store) {
+        *slash = '\0';
+        sbpl_append(&b, ") (literal ");
+        sbpl_append_escaped(&b, store);
+    }
+    sbpl_append(&b, "))\n");
     if (cfg->cwd[0]) {
         /* Deny writes to .git itself (blocking mv .git .gitx) and sensitive git metadata. */
         char dotgit[BACKMUX_PATH_MAX];

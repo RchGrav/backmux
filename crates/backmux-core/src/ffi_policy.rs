@@ -84,6 +84,39 @@ unsafe fn free_string_list(ptr: *mut *mut c_char, len: usize) {
     }
 }
 
+/// Returns 1 if a local ACP broker with `(has_host, sandbox_mode, policy)` should
+/// run sandboxed, 0 otherwise. Uses the same `policy_wants_local_sandbox` logic
+/// as the Rust broker (`sandbox_mode`: 1 = `--sandbox`, 0 = `--no-sandbox`, -1 = unset).
+///
+/// # Safety
+/// `policy` may be null; if non-null, it must point to a valid `bm_policy_t`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_policy_wants_local_sandbox(
+    has_host: c_int,
+    sandbox_mode: c_int,
+    policy: *const bm_policy_t,
+) -> c_int {
+    let explicit = match sandbox_mode {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    };
+    let policy_sandbox = if policy.is_null() {
+        None
+    } else {
+        match (*policy).sandbox {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    };
+    c_int::from(crate::acp::policy::policy_wants_local_sandbox(
+        has_host != 0,
+        explicit,
+        policy_sandbox,
+    ))
+}
+
 /// Loads policy `name` from `<home>/.config/backmux/policies/<name>.txt` (or
 /// returns the compiled-in `default` policy when `default.txt` is absent).
 /// Caller frees `*out` with `bm_policy_free`.

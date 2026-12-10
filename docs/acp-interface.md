@@ -856,8 +856,9 @@ The rest of this section is **(filled in)** unless marked.
      renaming them fails with `EBUSY`. Inside every git dir (including
      submodules and worktrees), existing `.git/config`, `.git/config.worktree`,
      `.git/commondir`, `.git/hooks`, `.git/info`, and linked worktree `.git`
-     and `gitdir` files receive private writable copies discarded on exit.
-     Inside the session, `git commit`, in-place `.git/config` edits, session
+     and `gitdir` files receive private writable copies discarded on exit
+     (Backmux creates empty `hooks/` and `info/` folders in the repository if
+     absent and leaves them in place). Inside the session, `git commit`, in-place `.git/config` edits, session
      hooks, and `git config --global` (in private HOME) work; `git config --local`
      and `git remote add` fail with `EBUSY` on Linux because renaming over a
      file bind-mount is refused by the kernel. A host write of a protected

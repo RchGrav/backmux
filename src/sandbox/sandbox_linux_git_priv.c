@@ -165,20 +165,6 @@ int backmux_sandbox_git_mount_private_file(const char *stage_dir, int *counter,
     return backmux_sandbox_bind_mount_path(sfile, dst, false, err, err_cap);
 }
 
-static void record_created_git_dir(const char *newroot, const char *host_path) {
-    char manifest[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(manifest, sizeof(manifest), "%s.gitdirs", newroot) != 0) return;
-    int fd = open(manifest, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) return;
-    char line[BACKMUX_PATH_MAX + 2];
-    int n = snprintf(line, sizeof(line), "%s\n", host_path);
-    if (n > 0 && (size_t)n < sizeof(line)) {
-        ssize_t w = write(fd, line, (size_t)n);
-        (void)w;
-    }
-    close(fd);
-}
-
 int backmux_sandbox_git_mount_private_dir(const char *host_path, const char *newroot,
                                           char *err, size_t err_cap) {
     struct stat st;
@@ -191,11 +177,10 @@ int backmux_sandbox_git_mount_private_dir(const char *host_path, const char *new
             return -1;
         }
         /* Create an empty directory so a missing host hooks/info dir gets an
-         * isolated tmpfs mount and the agent cannot create host hooks. Record
-         * it outside newroot so backmux_sandbox_home_cleanup rmdirs it on exit. */
-        if (mkdir(host_path, 0700) == 0) {
-            record_created_git_dir(newroot, host_path);
-        } else if (errno != EEXIST) {
+         * isolated tmpfs mount and the agent cannot create host hooks. Leave
+         * the empty directory in place so a concurrent sandbox's mount is
+         * never detached when another sandbox exits. */
+        if (mkdir(host_path, 0700) != 0 && errno != EEXIST) {
             if (errno == EROFS || errno == EACCES) return 0;
             backmux_sandbox_set_err(err, err_cap, "failed to create '%s': %s",
                                     host_path, strerror(errno));

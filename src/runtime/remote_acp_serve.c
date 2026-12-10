@@ -173,35 +173,29 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
         return 1;
     }
-    bool policy_sandbox_on = true;
+    bool want_sandbox = false;
     const char *home = getenv("HOME");
+    bm_policy_t *pol = NULL;
     if (policy) {
         if (!policy[0]) {
             fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
             return BACKMUX_EXIT_USAGE;
         }
-        bm_policy_t *pol = NULL;
         char perr[256] = {0};
         if (bm_policy_load(home ? home : "", policy, &pol, perr, sizeof(perr)) != BM_OK) {
             fprintf(stderr, "backmux: error: %s\n", perr[0] ? perr : "failed to load policy");
             return BACKMUX_EXIT_USAGE;
         }
-        policy_sandbox_on = (pol->sandbox == 1);
-        bm_policy_free(pol);
-        if (host && host[0] && policy_sandbox_on && sandbox_mode != 0) {
+        if (host && host[0] && pol->sandbox == 1 && sandbox_mode != 0) {
+            bm_policy_free(pol);
             fprintf(stderr, "backmux: error: policy '%s' requires --sandbox, which cannot be combined with --host yet\n",
                     policy);
             return BACKMUX_EXIT_USAGE;
         }
-    } else if (home && home[0]) {
-        bm_policy_t *pol = NULL;
-        char perr[256] = {0};
-        if (bm_policy_load(home, "default", &pol, perr, sizeof(perr)) == BM_OK) {
-            policy_sandbox_on = (pol->sandbox != 0);
-            bm_policy_free(pol);
-        }
     }
-    if (store && !host && (sandbox_mode == 1 || (sandbox_mode != 0 && policy_sandbox_on))) {
+    want_sandbox = bm_policy_wants_local_sandbox(host && host[0] ? 1 : 0, sandbox_mode, pol) != 0;
+    if (pol) bm_policy_free(pol);
+    if (store && want_sandbox) {
         bool is_root = (geteuid() == 0);
 #ifdef BACKMUX_TESTING
         const char *fake_root = getenv("BACKMUX_TEST_FAKE_ROOT");
