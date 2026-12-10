@@ -155,7 +155,7 @@ tokens, and gives them to the programs that use them.
    - Foreground `run` (without `-i` or `-t`), `logs`, `logs -f`,
      `backmux --tail`, and `peek` show masked output; held prefix bytes appear
      once the next bytes arrive. A stream ending with the first 4 or more
-     characters of a secret shows its `[secret:NAME]` label (for example,
+     bytes of a secret shows its `[secret:NAME]` label (for example,
      output ending in `"https"` against a URL secret becomes the label), while
      1–3 trailing prefix bytes appear as written.
    - A `-t` attach and a workspace pane show the live terminal screen unmasked.
@@ -163,8 +163,8 @@ tokens, and gives them to the programs that use them.
      masked `.log` (plus any currently held prefix) for output printed before
      it connected, then receives live raw (unmasked) output.
    Detached `-d --secret` launches keep a background helper process to record
-   the exit status and mask saved output on write. With `--restart` and active
-   output capture pipes (for example `--restart --secret`), the Backmux process
+   the exit status and mask saved output on write. With `--restart` and
+   `--secret`, or a Docker-style launch without a terminal, the Backmux process
    that restarts the program keeps reading output from background children of
    earlier runs (up to 32 open pipes); once that process ends or the 32-pipe
    limit closes an old pipe, background children still holding those pipes open

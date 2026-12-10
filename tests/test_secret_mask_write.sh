@@ -284,14 +284,21 @@ printf '%s\n' \"\$PPID\" > \"$bg_hpid\"
 "$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child main did not exit"
 printf 'go\n' > "$bg_go"
 [ "$(cat "$bg_done")" = "ok" ] || fail "bg-child did not finish cleanly"
-python3 - "$(cat "$bg_hpid")" <<'PY' || fail "bg-child helper did not exit within 5s"
+# Exit 3: this system gives no process-exit event to wait on, so the .log check is skipped.
+bg_wait=0
+python3 - "$(cat "$bg_hpid")" <<'PY' || bg_wait=$?
 import errno, os, select, sys
 pid = int(sys.argv[1])
+fd = None
 if hasattr(os, "pidfd_open"):
     try:
         fd = os.pidfd_open(pid, 0)
     except ProcessLookupError:
         sys.exit(0)
+    except OSError as e:
+        if e.errno not in (errno.ENOSYS, errno.EPERM):
+            raise
+if fd is not None:
     try:
         assert select.select([fd], [], [], 5.0)[0], "timed out waiting for helper pidfd"
     finally:
@@ -309,11 +316,19 @@ elif hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_PROC"):
                 raise
     finally:
         kq.close()
+else:
+    sys.exit(3)
 PY
-bg_log="$(log_path_of bg-child)"
-bg_text="$(cat "$bg_log")"
-case "$bg_text" in *"bg=[secret:tok]"*) ;; *) fail "bg-child raw .log missing bg=[secret:tok]: $bg_text" ;; esac
-case "$bg_text" in *"$TOK"*) fail "bg-child raw .log leaked plain secret!" ;; esac
+if [ "$bg_wait" -eq 3 ]; then
+  echo "  note: test 9's .log check skipped: no process-exit event on this system"
+elif [ "$bg_wait" -ne 0 ]; then
+  fail "bg-child helper did not exit within 5s"
+else
+  bg_log="$(log_path_of bg-child)"
+  bg_text="$(cat "$bg_log")"
+  case "$bg_text" in *"bg=[secret:tok]"*) ;; *) fail "bg-child raw .log missing bg=[secret:tok]: $bg_text" ;; esac
+  case "$bg_text" in *"$TOK"*) fail "bg-child raw .log leaked plain secret!" ;; esac
+fi
 
 # 10. Multi-line secret over PTY (\r\n) is masked on write.
 ML_VAL="$(printf '%s\n%s\n%s' '-----BEGIN KEY-----' 'ML-SECRET-LINE-99' '-----END KEY-----')"
