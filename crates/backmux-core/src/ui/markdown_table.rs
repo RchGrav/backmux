@@ -1,5 +1,5 @@
-//! Box-drawn Markdown table rendering with column-width shrinking for narrow
-//! terminals.
+//! Streaming box-drawn Markdown table rendering with column-width shrinking
+//! for narrow terminals.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -37,59 +37,96 @@ fn split_table_cells(line: &str) -> Vec<String> {
     t.split('|').map(|c| c.trim().to_string()).collect()
 }
 
-/// Renders a validated Markdown table (`raw[0]` header, `raw[1]` separator,
-/// `raw[2..]` body rows) using box-drawing rules, shrinking widest columns
-/// when needed to fit within `max_width` display columns.
-pub(super) fn render_table(raw: &[String], max_width: usize) -> Vec<Line<'static>> {
-    let header = split_table_cells(&raw[0]);
-    let body: Vec<Vec<String>> = raw[2..].iter().map(|r| split_table_cells(r)).collect();
-    let cols = header
-        .len()
-        .max(body.iter().map(Vec::len).max().unwrap_or(0));
-    if cols == 0 {
-        return Vec::new();
-    }
+/// Active streaming table whose column widths are locked once the header,
+/// separator, and first body row (or end-of-table) are known.
+#[derive(Debug)]
+pub(super) struct StreamingTable {
+    widths: Vec<usize>,
+}
 
-    let mut widths = vec![1usize; cols];
-    for (i, cell) in header.iter().enumerate() {
-        widths[i] = widths[i].max(strip_inline_width(cell));
-    }
-    for row in &body {
-        for (i, cell) in row.iter().enumerate() {
+impl StreamingTable {
+    /// Starts a streaming table from `header`, `sep`, and an optional first
+    /// body row, returning `(table, initial_lines)` to emit immediately.
+    pub(super) fn start(
+        header_raw: &str,
+        sep_raw: &str,
+        first_body_raw: Option<&str>,
+        max_width: usize,
+    ) -> (Self, Vec<Line<'static>>) {
+        let header = split_table_cells(header_raw);
+        let sep = split_table_cells(sep_raw);
+        let first_body = first_body_raw.map(split_table_cells);
+        let cols = header
+            .len()
+            .max(sep.len())
+            .max(first_body.as_ref().map_or(0, Vec::len));
+        if cols == 0 {
+            return (Self { widths: Vec::new() }, Vec::new());
+        }
+
+        let mut widths = vec![1usize; cols];
+        for (i, cell) in header.iter().enumerate() {
             widths[i] = widths[i].max(strip_inline_width(cell));
         }
-    }
-    // Shrink widest columns when the table would overflow `max_width` so box
-    // rules never wrap into broken fragments on narrow terminals.
-    let chrome = cols * 3 + 1;
-    let content_budget = max_width.saturating_sub(chrome).max(cols);
-    while widths.iter().sum::<usize>() > content_budget {
-        if let Some((idx, &max_w)) = widths.iter().enumerate().max_by_key(|&(_, w)| *w) {
-            if max_w <= 1 {
+        for (i, cell) in sep.iter().enumerate() {
+            widths[i] = widths[i].max(cell.chars().filter(|&c| c == '-').count());
+        }
+        if let Some(row) = &first_body {
+            for (i, cell) in row.iter().enumerate() {
+                widths[i] = widths[i].max(strip_inline_width(cell));
+            }
+        }
+        let chrome = cols * 3 + 1;
+        let content_budget = max_width.saturating_sub(chrome).max(cols);
+        while widths.iter().sum::<usize>() > content_budget {
+            if let Some((idx, &max_w)) = widths.iter().enumerate().max_by_key(|&(_, w)| *w) {
+                if max_w <= 1 {
+                    break;
+                }
+                widths[idx] -= 1;
+            } else {
                 break;
             }
-            widths[idx] -= 1;
-        } else {
-            break;
         }
+
+        let table = Self { widths };
+        let mut out = Vec::with_capacity(4);
+        out.push(table.rule("┌", "┬", "┐"));
+        out.push(table.render_cells(&header, Style::default().add_modifier(Modifier::BOLD)));
+        out.push(table.rule("├", "┼", "┤"));
+        if let Some(row) = &first_body {
+            out.push(table.render_cells(row, Style::default()));
+        }
+        (table, out)
     }
 
-    let rule_style = Style::default().fg(RULE_COLOR);
-    let make_rule = |left: &str, mid: &str, right: &str| -> Line<'static> {
+    /// Renders one subsequent body row immediately.
+    pub(super) fn push_row(&self, raw: &str) -> Line<'static> {
+        let cells = split_table_cells(raw);
+        self.render_cells(&cells, Style::default())
+    }
+
+    /// Renders the closing bottom border rule.
+    pub(super) fn finish(&self) -> Line<'static> {
+        self.rule("└", "┴", "┘")
+    }
+
+    fn rule(&self, left: &str, mid: &str, right: &str) -> Line<'static> {
         let mut s = String::from(left);
-        for (i, &w) in widths.iter().enumerate() {
+        for (i, &w) in self.widths.iter().enumerate() {
             if i > 0 {
                 s.push_str(mid);
             }
             s.push_str(&"─".repeat(w + 2));
         }
         s.push_str(right);
-        Line::from(Span::styled(s, rule_style))
-    };
+        Line::from(Span::styled(s, Style::default().fg(RULE_COLOR)))
+    }
 
-    let make_row = |cells: &[String], base: Style| -> Line<'static> {
+    fn render_cells(&self, cells: &[String], base: Style) -> Line<'static> {
+        let rule_style = Style::default().fg(RULE_COLOR);
         let mut spans = vec![Span::styled("│", rule_style)];
-        for (i, &w) in widths.iter().enumerate() {
+        for (i, &w) in self.widths.iter().enumerate() {
             let cell = cells.get(i).map(String::as_str).unwrap_or("");
             let cell_spans = fit_cell_spans(render_inline(cell, base), w, base);
             let used: usize = cell_spans.iter().map(|s| display_width(&s.content)).sum();
@@ -100,17 +137,7 @@ pub(super) fn render_table(raw: &[String], max_width: usize) -> Vec<Line<'static
             spans.push(Span::styled("│", rule_style));
         }
         Line::from(spans)
-    };
-
-    let mut out = Vec::with_capacity(body.len() + 4);
-    out.push(make_rule("┌", "┬", "┐"));
-    out.push(make_row(&header, Style::default().add_modifier(Modifier::BOLD)));
-    out.push(make_rule("├", "┼", "┤"));
-    for row in &body {
-        out.push(make_row(row, Style::default()));
     }
-    out.push(make_rule("└", "┴", "┘"));
-    out
 }
 
 fn fit_cell_spans(spans: Vec<Span<'static>>, max_w: usize, base: Style) -> Vec<Span<'static>> {

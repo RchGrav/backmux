@@ -358,27 +358,27 @@ fn is_blank_line(line: &Line<'_>) -> bool {
 fn insert_lines(
     terminal: &mut InlineTerminal,
     history: &mut Vec<Line<'static>>,
-    lines: Vec<Line<'static>>,
+    mut lines: Vec<Line<'static>>,
 ) -> io::Result<()> {
-    let mut normalized = Vec::with_capacity(lines.len());
-    let mut prev_blank = history.last().is_none_or(is_blank_line);
-    for line in lines {
-        if is_blank_line(&line) {
-            if prev_blank {
-                continue;
-            }
-            normalized.push(Line::from(""));
-            prev_blank = true;
-        } else {
-            normalized.push(line);
-            prev_blank = false;
+    // Collapse only inter-block boundary blanks, never blank lines inside
+    // a code block, agent message body, or `!` command output.
+    if history.last().is_none_or(is_blank_line) {
+        let skip = lines.iter().take_while(|l| is_blank_line(l)).count();
+        if skip > 0 {
+            lines.drain(..skip);
         }
     }
-    if normalized.is_empty() {
+    while lines.len() >= 2
+        && is_blank_line(&lines[lines.len() - 1])
+        && is_blank_line(&lines[lines.len() - 2])
+    {
+        lines.pop();
+    }
+    if lines.is_empty() {
         return Ok(());
     }
-    history.extend(normalized.iter().cloned());
-    terminal.append_transcript(&normalized, history)
+    history.extend(lines.iter().cloned());
+    terminal.append_transcript(&lines, history)
 }
 
 fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::Result<bool> {

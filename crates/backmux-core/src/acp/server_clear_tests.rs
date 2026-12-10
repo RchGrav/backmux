@@ -3,9 +3,13 @@
 //! - Writes `session_replaced` into the new event-log segment so restart resumes it
 //! - Broadcasts `session_replaced` to watchers as well as controller
 //! - Refuses `/clear` while a turn is running (`-32002`)
+//! - Refuses client prompts and holds queued `backmux msg` while `/clear` is pending
 //! - Cancels and clears stale `pending_a2c` requests on `/clear`
 
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -21,9 +25,27 @@ fn empty_masker() -> Arc<SecretMasker> {
     Arc::new(SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap())
 }
 
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn new(tag: &str) -> Self {
+        Self(temp_store(tag))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() {
-    let store = temp_store("clear-replace");
+    let store = TempDirGuard::new("clear-replace");
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
     let seen_new_params = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -53,11 +75,11 @@ fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() 
         }
     });
 
-    let log_base = store.join("logs").join("clr.acp");
+    let log_base = store.path().join("logs").join("clr.acp");
     let broker = spawn_broker_on_streams(
         BufReader::new(a2b_r),
         b2a_w,
-        store.join("console").join("clr.acp.sock"),
+        store.path().join("console").join("clr.acp.sock"),
         log_base.clone(),
         empty_masker(),
         Some("/bin/true".to_string()),
@@ -66,7 +88,6 @@ fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() 
     )
     .unwrap();
 
-    // Controller + observer both join.
     let mut ctrl = TestClient::connect(&broker.socket_path);
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-1"}}));
     let _ = ctrl.recv_until_id(1);
@@ -75,7 +96,6 @@ fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() 
     obs.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-1"}}));
     let _ = obs.recv_until_id(1);
 
-    // Controller sends /clear with spoofed cwd and empty mcpServers.
     ctrl.send(&json!({
         "jsonrpc": "2.0",
         "id": 2,
@@ -89,7 +109,6 @@ fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() 
     let (_, cleared) = ctrl.recv_until_id(2);
     assert_eq!(cleared["result"]["sessionId"], "s-2");
 
-    // Observer receives _backmux/event session_replaced with the new sessionId.
     let mut saw_replaced = false;
     for _ in 0..8 {
         let msg = obs.recv();
@@ -103,7 +122,6 @@ fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() 
     }
     assert!(saw_replaced, "observer did not receive session_replaced event");
 
-    // Agent's second session/new received broker's cwd and mcpServers, NOT spoofed ones.
     let params = seen_new_params.lock().unwrap();
     assert_eq!(params.len(), 2);
     assert_eq!(params[0]["cwd"], "/broker/cwd");
@@ -117,16 +135,17 @@ fn clear_preserves_broker_cwd_mcp_broadcasts_replaced_and_records_new_segment() 
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();
 
-    // Event log on disk records s-2 as the latest session for restart resume.
     let reopened = EventLog::open_latest_segment(&log_base, empty_masker()).unwrap();
     assert_eq!(EventLog::last_session_info(reopened.path()).unwrap().as_deref(), Some("s-2"));
 }
 
 #[test]
 fn clear_is_refused_while_prompt_is_running() {
-    let store = temp_store("clear-busy");
+    let store = TempDirGuard::new("clear-busy");
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
+    let (prompt_seen_tx, prompt_seen_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
 
     let agent = thread::spawn(move || {
         let mut reader = BufReader::new(b2a_r);
@@ -142,8 +161,8 @@ fn clear_is_refused_while_prompt_is_running() {
                     let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-busy"}}));
                 }
                 Some("session/prompt") => {
-                    // Hold the prompt open briefly so /clear arrives mid-turn.
-                    thread::sleep(Duration::from_millis(120));
+                    let _ = prompt_seen_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
                     let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}}));
                 }
                 _ => {}
@@ -154,8 +173,8 @@ fn clear_is_refused_while_prompt_is_running() {
     let broker = spawn_broker_on_streams(
         BufReader::new(a2b_r),
         b2a_w,
-        store.join("console").join("busy.acp.sock"),
-        store.join("logs").join("busy.acp"),
+        store.path().join("console").join("busy.acp.sock"),
+        store.path().join("logs").join("busy.acp"),
         empty_masker(),
         None,
         "busy".to_string(),
@@ -168,12 +187,13 @@ fn clear_is_refused_while_prompt_is_running() {
     let _ = ctrl.recv_until_id(1);
 
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "s-busy", "prompt": [{"type": "text", "text": "work"}]}}));
-    thread::sleep(Duration::from_millis(20));
-    ctrl.send(&json!({"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"_meta": {"backmux": {"replace": true}}}}));
+    prompt_seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
+    ctrl.send(&json!({"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"_meta": {"backmux": {"replace": true}}}}));
     let (_, clear_resp) = ctrl.recv_until_id(3);
     assert_eq!(clear_resp["error"]["code"], -32002);
 
+    let _ = release_tx.send(());
     let (_, prompt_resp) = ctrl.recv_until_id(2);
     assert_eq!(prompt_resp["result"]["stopReason"], "end_turn");
 
@@ -183,12 +203,101 @@ fn clear_is_refused_while_prompt_is_running() {
 }
 
 #[test]
-fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
-    let store = temp_store("clear-perms");
+fn pending_clear_refuses_client_prompt_and_holds_msg_drain_until_new_session() {
+    let store = TempDirGuard::new("clear-pending-hold");
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
-    let perm_answer = Arc::new(Mutex::new(None::<Value>));
-    let perm_clone = Arc::clone(&perm_answer);
+    let (clear_seen_tx, clear_seen_rx) = mpsc::channel();
+    let (release_clear_tx, release_clear_rx) = mpsc::channel();
+    let (drained_sid_tx, drained_sid_rx) = mpsc::channel();
+
+    let agent = thread::spawn(move || {
+        let mut reader = BufReader::new(b2a_r);
+        let mut line = String::new();
+        let mut new_count = 0usize;
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            let m: Value = serde_json::from_str(line.trim()).unwrap();
+            line.clear();
+            match m["method"].as_str() {
+                Some("initialize") => {
+                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}}));
+                }
+                Some("session/new") => {
+                    new_count += 1;
+                    if new_count == 1 {
+                        let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-1"}}));
+                    } else {
+                        let _ = clear_seen_tx.send(());
+                        let _ = release_clear_rx.recv_timeout(Duration::from_secs(5));
+                        let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-2"}}));
+                    }
+                }
+                Some("session/prompt") => {
+                    let sid = m["params"]["sessionId"].as_str().unwrap_or("").to_string();
+                    let _ = drained_sid_tx.send(sid);
+                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}}));
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let broker = spawn_broker_on_streams(
+        BufReader::new(a2b_r),
+        b2a_w,
+        store.path().join("console").join("hold.acp.sock"),
+        store.path().join("logs").join("hold.acp"),
+        empty_masker(),
+        None,
+        "hold".to_string(),
+        "/tmp".to_string(),
+    )
+    .unwrap();
+
+    let mut ctrl = TestClient::connect(&broker.socket_path);
+    ctrl.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-1"}}));
+    let _ = ctrl.recv_until_id(1);
+
+    // Start /clear and wait until the agent has received the second session/new.
+    ctrl.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"_meta": {"backmux": {"replace": true}}}}));
+    clear_seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    // While /clear is pending, client session/prompt is refused with -32002.
+    ctrl.send(&json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "s-1", "prompt": [{"type": "text", "text": "too early"}]}}));
+    let (_, prompt_err) = ctrl.recv_until_id(3);
+    assert_eq!(prompt_err["error"]["code"], -32002);
+
+    // Send a backmux msg while /clear is pending; broker queues it and must NOT drain to s-1.
+    let mut sender = TestClient::connect(&broker.socket_path);
+    sender.send(&json!({
+        "jsonrpc": "2.0", "id": 10, "method": "_backmux/msg",
+        "params": {"from": "alice", "text": "after clear"}
+    }));
+    let (_, msg_resp) = sender.recv_until_id(10);
+    assert_eq!(msg_resp["result"]["status"], "queued");
+    assert!(
+        drained_sid_rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        "queued msg must not drain while /clear is pending"
+    );
+
+    // Finish /clear -> queued msg drains immediately to s-2!
+    let _ = release_clear_tx.send(());
+    let (_, cleared) = ctrl.recv_until_id(2);
+    assert_eq!(cleared["result"]["sessionId"], "s-2");
+    let drained_sid = drained_sid_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(drained_sid, "s-2");
+
+    drop(ctrl);
+    broker.shutdown_and_join().unwrap();
+    let _ = agent.join();
+}
+
+#[test]
+fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
+    let store = TempDirGuard::new("clear-perms");
+    let (b2a_r, b2a_w) = pipe_pair();
+    let (a2b_r, mut a2b_w) = pipe_pair();
+    let (perm_ans_tx, perm_ans_rx) = mpsc::channel();
 
     let agent = thread::spawn(move || {
         let mut reader = BufReader::new(b2a_r);
@@ -198,7 +307,7 @@ fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
             let m: Value = serde_json::from_str(line.trim()).unwrap();
             line.clear();
             if m.get("method").is_none() && m["id"] == 701 {
-                *perm_clone.lock().unwrap() = Some(m);
+                let _ = perm_ans_tx.send(m);
                 continue;
             }
             match m["method"].as_str() {
@@ -210,7 +319,6 @@ fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
                     let sid = if new_count == 1 { "s-1" } else { "s-2" };
                     let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": sid}}));
                     if new_count == 1 {
-                        // Emit a permission request on s-1 that nobody answers.
                         let _ = writeln!(a2b_w, "{}", json!({
                             "jsonrpc": "2.0", "id": 701, "method": "session/request_permission",
                             "params": {"sessionId": "s-1", "toolCall": {"title": "old perm"}, "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}
@@ -225,8 +333,8 @@ fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
     let broker = spawn_broker_on_streams(
         BufReader::new(a2b_r),
         b2a_w,
-        store.join("console").join("prm.acp.sock"),
-        store.join("logs").join("prm.acp"),
+        store.path().join("console").join("prm.acp.sock"),
+        store.path().join("logs").join("prm.acp"),
         empty_masker(),
         None,
         "prm".to_string(),
@@ -244,12 +352,9 @@ fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
     assert_eq!(cleared["result"]["sessionId"], "s-2");
     drop(c1);
 
-    // Agent must have received a cancelled outcome for the stale permission 701.
-    thread::sleep(Duration::from_millis(30));
-    let ans = perm_answer.lock().unwrap().clone().expect("expected cancelled answer for 701");
+    let ans = perm_ans_rx.recv_timeout(Duration::from_secs(5)).expect("expected cancelled answer for 701");
     assert_eq!(ans["result"]["outcome"]["outcome"], "cancelled");
 
-    // New controller joins s-2 and must NOT receive the stale s-1 permission.
     let mut c2 = TestClient::connect(&broker.socket_path);
     c2.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-2"}}));
     let (_, joined) = c2.recv_until_id(1);

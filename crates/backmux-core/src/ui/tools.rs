@@ -168,8 +168,10 @@ impl ToolCall {
     /// first location.
     pub fn subject(&self) -> Option<String> {
         let command = match &self.raw_input["command"] {
-            Value::String(s) => Some(s.clone()),
-            Value::Array(parts) => Some(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
+            Value::String(s) => Some(sanitize_agent_text(s)),
+            Value::Array(parts) => Some(sanitize_agent_text(
+                &parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+            )),
             _ => None,
         };
         command.filter(|c| !c.is_empty()).or_else(|| self.locations.first().cloned())

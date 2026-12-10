@@ -95,6 +95,7 @@ pub fn resolve_user_shell(env_shell: Option<&str>) -> String {
 }
 
 /// Runs a Backmux CLI subcommand directly via `current_exe()` without a shell.
+#[cfg(not(test))]
 pub fn run_backmux_cli(
     raw_input: &str,
     cmd: &str,
@@ -134,6 +135,27 @@ pub fn run_backmux_cli(
     append_output_lines(&mut entries, &output.stderr);
     append_exit_status(&mut entries, output.status);
     entries
+}
+
+/// Unit-test stub so tests never recursively execute `current_exe()` (the Rust
+/// test harness binary) when submitting a Backmux command.
+#[cfg(test)]
+pub fn run_backmux_cli(
+    raw_input: &str,
+    cmd: &str,
+    args: &[String],
+    _cwd: &Path,
+    _term_width: u16,
+) -> Vec<TranscriptEntry> {
+    let suffix = if args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", args.join(" "))
+    };
+    vec![
+        TranscriptEntry::UserMessage(raw_input.to_string()),
+        TranscriptEntry::Plain(format!("[stub backmux {cmd}{suffix}]")),
+    ]
 }
 
 /// Runs a `!CMD` shell command via `$SHELL -c` (or `/bin/sh -c`) in `cwd`

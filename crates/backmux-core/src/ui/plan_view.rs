@@ -40,7 +40,9 @@ impl Plan {
             .into_iter()
             .flatten()
             .map(|e| PlanEntry {
-                content: e["content"].as_str().unwrap_or_default().to_string(),
+                content: super::format_ui::sanitize_agent_text(
+                    e["content"].as_str().unwrap_or_default(),
+                ),
                 status: e["status"].as_str().unwrap_or("pending").to_string(),
             })
             .collect();

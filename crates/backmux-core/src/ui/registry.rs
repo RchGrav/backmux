@@ -51,11 +51,20 @@ impl HarnessCommand {
         let items = list.as_array().into_iter().flatten();
         items
             .filter_map(|c| {
+                let raw_name = c.get("name")?.as_str()?;
+                let name = super::format_ui::sanitize_agent_text(raw_name);
+                if name.is_empty() {
+                    return None;
+                }
                 Some(Self {
                     harness: harness.to_string(),
-                    name: c.get("name")?.as_str()?.to_string(),
-                    description: c["description"].as_str().unwrap_or_default().to_string(),
-                    usage: c["input"]["hint"].as_str().unwrap_or_default().to_string(),
+                    name,
+                    description: super::format_ui::sanitize_agent_text(
+                        c["description"].as_str().unwrap_or_default(),
+                    ),
+                    usage: super::format_ui::sanitize_agent_text(
+                        c["input"]["hint"].as_str().unwrap_or_default(),
+                    ),
                 })
             })
             .collect()

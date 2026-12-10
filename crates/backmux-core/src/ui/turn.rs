@@ -57,18 +57,22 @@ impl Turn {
         &self.diffs
     }
 
+    /// Configures the working directory and home directory used to shorten tool paths.
     pub fn set_paths(&mut self, cwd: std::path::PathBuf, home: Option<std::path::PathBuf>) {
         self.tools.set_paths(cwd, home);
     }
 
+    /// Commits any pending consecutive completed `read`/`search` tool group.
     pub fn flush_group(&mut self) -> Vec<TranscriptEntry> {
         self.tools.flush_group()
     }
 
+    /// Marks every currently running tool call as cancelled and commits it once.
     pub fn cancel_tools(&mut self) -> Vec<TranscriptEntry> {
         self.tools.cancel_running()
     }
 
+    /// Resets turn state for a fresh session while preserving configured paths.
     pub fn reset(&mut self) {
         let cwd = self.tools.cwd().map(std::path::Path::to_path_buf);
         let home = self.tools.home().map(std::path::Path::to_path_buf);

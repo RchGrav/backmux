@@ -296,14 +296,14 @@ impl BrokerState {
                     .unwrap_or_else(|| err.to_string())
             });
             self.confirm_in_flight_msg(agent_num, agent_err.as_deref());
-            self.finish_new_session(agent_num, &msg);
+            let replaced = self.finish_new_session(agent_num, &msg);
             let turn_ended = self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
                 let mut resp = msg;
                 resp["id"] = serde_json::to_value(orig_id).unwrap_or(Value::Null);
                 self.send_json_to(client_id, &resp);
             }
-            if turn_ended {
+            if turn_ended || replaced {
                 self.try_start_next_drain();
             }
         }
@@ -316,6 +316,7 @@ impl BrokerState {
             self.send_json_to(client_id, &resp);
             return Ok(());
         }
+        if self.reject_if_replacing(client_id, method, id.as_ref()) { return Ok(()); }
 
         let mut agent_id = None;
         if let Some(orig_id) = id {

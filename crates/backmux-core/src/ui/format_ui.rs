@@ -8,66 +8,130 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-/// Strips ANSI/VT escape sequences (CSI, OSC, DCS, 2-byte ESC) and C0/C1
-/// control characters (except `\n`), expanding `\t` to 4 spaces. Applied at
-/// every boundary where agent-supplied text enters the terminal UI.
-pub fn sanitize_agent_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            match chars.peek().copied() {
-                // CSI: ESC [ ... final byte 0x40..=0x7E
-                Some('[') => {
-                    chars.next();
-                    for c in chars.by_ref() {
-                        if ('@'..='~').contains(&c) {
-                            break;
-                        }
-                    }
-                }
-                // OSC: ESC ] ... BEL or ST (ESC \)
-                Some(']') => {
-                    chars.next();
-                    while let Some(c) = chars.next() {
-                        if c == '\x07' {
-                            break;
-                        }
-                        if c == '\x1b' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                // DCS / SOS / PM / APC: ESC P/X/^/_ ... ST (ESC \)
-                Some('P' | 'X' | '^' | '_') => {
-                    chars.next();
-                    while let Some(c) = chars.next() {
-                        if c == '\x1b' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                // Two-byte escape sequence
-                Some(_) => {
-                    chars.next();
-                }
-                None => {}
-            }
-            continue;
-        }
-        if ch == '\t' {
-            out.push_str("    ");
-        } else if ch == '\n' {
-            out.push('\n');
-        } else if ch == '\r' || ch.is_control() {
-            // Drop C0/C1 control characters (including BEL, BS, CR, DEL, 0x80..=0x9F).
-        } else {
-            out.push(ch);
-        }
+const MAX_ESC_STRING_LEN: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SanState {
+    #[default]
+    Normal,
+    AfterEsc,
+    InCsi,
+    InOsc { len: usize, saw_esc: bool },
+    InString { len: usize, saw_esc: bool },
+    SkipOne,
+}
+
+/// Stateful streaming sanitizer for untrusted agent text.
+///
+/// Strips ANSI/VT escape sequences (including sequences split across chunks and
+/// C1 introducers such as `U+009B` / `U+009D`), bounds unterminated OSC/DCS
+/// strings at newline or 4096 chars, drops C0/C1 controls except `\n`, and
+/// expands `\t` to 4 spaces.
+#[derive(Debug, Clone, Default)]
+pub struct AgentTextSanitizer {
+    state: SanState,
+}
+
+impl AgentTextSanitizer {
+    /// Resets parser state between turns or sessions.
+    pub fn reset(&mut self) {
+        self.state = SanState::Normal;
     }
-    out
+
+    /// Sanitizes the next chunk, preserving escape-sequence state across calls.
+    pub fn push(&mut self, s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match self.state {
+                SanState::Normal => match ch {
+                    '\x1b' => self.state = SanState::AfterEsc,
+                    '\u{009B}' => self.state = SanState::InCsi,
+                    '\u{009D}' => self.state = SanState::InOsc { len: 0, saw_esc: false },
+                    '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
+                        self.state = SanState::InString { len: 0, saw_esc: false };
+                    }
+                    '\t' => out.push_str("    "),
+                    '\n' => out.push('\n'),
+                    '\r' => {}
+                    c if c.is_control() => {}
+                    c => out.push(c),
+                },
+                SanState::AfterEsc => match ch {
+                    '[' => self.state = SanState::InCsi,
+                    ']' => self.state = SanState::InOsc { len: 0, saw_esc: false },
+                    'P' | 'X' | '^' | '_' => {
+                        self.state = SanState::InString { len: 0, saw_esc: false };
+                    }
+                    '(' | ')' | '*' | '+' => self.state = SanState::SkipOne,
+                    '\n' => {
+                        self.state = SanState::Normal;
+                        out.push('\n');
+                    }
+                    _ => self.state = SanState::Normal,
+                },
+                SanState::SkipOne => {
+                    self.state = SanState::Normal;
+                    if ch == '\n' {
+                        out.push('\n');
+                    }
+                }
+                SanState::InCsi => {
+                    if ('@'..='~').contains(&ch) {
+                        self.state = SanState::Normal;
+                    } else if ch == '\n' {
+                        self.state = SanState::Normal;
+                        out.push('\n');
+                    }
+                }
+                SanState::InOsc { len, saw_esc } => {
+                    if saw_esc {
+                        self.state = SanState::Normal;
+                        if ch == '\n' {
+                            out.push('\n');
+                        }
+                    } else if ch == '\x07' || ch == '\u{009C}' {
+                        self.state = SanState::Normal;
+                    } else if ch == '\x1b' {
+                        self.state = SanState::InOsc { len: len + 1, saw_esc: true };
+                    } else if ch == '\n' {
+                        self.state = SanState::Normal;
+                        out.push('\n');
+                    } else if len + 1 >= MAX_ESC_STRING_LEN {
+                        self.state = SanState::Normal;
+                    } else {
+                        self.state = SanState::InOsc { len: len + 1, saw_esc: false };
+                    }
+                }
+                SanState::InString { len, saw_esc } => {
+                    if saw_esc {
+                        self.state = SanState::Normal;
+                        if ch == '\n' {
+                            out.push('\n');
+                        }
+                    } else if ch == '\u{009C}' {
+                        self.state = SanState::Normal;
+                    } else if ch == '\x1b' {
+                        self.state = SanState::InString { len: len + 1, saw_esc: true };
+                    } else if ch == '\n' {
+                        self.state = SanState::Normal;
+                        out.push('\n');
+                    } else if len + 1 >= MAX_ESC_STRING_LEN {
+                        self.state = SanState::Normal;
+                    } else {
+                        self.state = SanState::InString { len: len + 1, saw_esc: false };
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Strips ANSI/VT escape sequences (CSI, OSC, DCS, C1 introducers, 2-byte ESC)
+/// and C0/C1 control characters (except `\n`), expanding `\t` to 4 spaces.
+/// Applied at every boundary where agent-supplied text enters the terminal UI.
+pub fn sanitize_agent_text(s: &str) -> String {
+    AgentTextSanitizer::default().push(s)
 }
 
 /// Parses a broker-delivered `backmux msg` header:
@@ -140,10 +204,10 @@ pub fn format_display_path(raw: &str, cwd: &Path, home: Option<&Path>) -> String
 }
 
 /// Replaces `../...` or absolute path tokens inside file-oriented tool titles
-/// (`read`, `edit`, `delete`, `move`, `search`) with their clean display form.
-/// Never rewrites `execute` command text so shell commands stay verbatim.
+/// (`read`, `edit`, `delete`, `move`) with their clean display form. Never
+/// rewrites `execute` or `search` titles so shell/grep patterns stay verbatim.
 pub fn format_title_paths(kind: &str, title: &str, cwd: &Path, home: Option<&Path>) -> String {
-    if !matches!(kind, "read" | "edit" | "delete" | "move" | "search") {
+    if !matches!(kind, "read" | "edit" | "delete" | "move") {
         return title.to_string();
     }
     let mut out = String::with_capacity(title.len());
@@ -270,6 +334,74 @@ mod tests {
             format_title_paths("execute", "grep -rn /TODO/ src", cwd, home),
             "grep -rn /TODO/ src"
         );
+        assert_eq!(
+            format_title_paths("search", "grep -rn /TODO/ src", cwd, home),
+            "grep -rn /TODO/ src"
+        );
+    }
+
+    #[test]
+    fn stateful_sanitizer_handles_split_chunks_c1_and_unterminated_osc() {
+        let mut san = AgentTextSanitizer::default();
+        assert_eq!(san.push("hi \x1b["), "hi ");
+        assert_eq!(san.push("1mRED"), "RED");
+        assert_eq!(san.push("\u{009B}31mCLEAN"), "CLEAN");
+        assert_eq!(san.push("\x1b]0;PWNED\nkept"), "\nkept");
+    }
+
+    #[test]
+    fn all_agent_text_surfaces_strip_esc_bel_and_c1_csi() {
+        use serde_json::json;
+        let poison = "\x1b]0;PWNED\x07\x1b[31m\u{009B}32mok";
+        let check = |s: &str| {
+            assert!(!s.contains('\x1b') && !s.contains('\x07') && !s.contains('\u{009B}'), "leaked control in {s:?}");
+            assert!(s.contains("ok"), "lost text in {s:?}");
+        };
+
+        // 1. Plan entries
+        let mut plan = super::super::plan_view::Plan::default();
+        plan.replace(&json!({"entries": [{"content": poison, "status": "in_progress"}]}));
+        check(&plan.entries()[0].content);
+
+        // 2. Tool rawInput.command
+        let tc = super::super::tools::ToolCall::from_update(&json!({
+            "toolCallId": "t1", "kind": "execute", "rawInput": {"command": poison}
+        }));
+        check(tc.subject().as_deref().unwrap());
+
+        // 3. Permission option names
+        let pb = super::super::permission::PermissionBox::new(
+            json!(1),
+            &json!({"toolCall": {"title": poison}, "options": [{"optionId": "a", "name": poison, "kind": "allow_once"}]}),
+            None,
+        );
+        check(&pb.options[0].name);
+
+        // 4. Harness command names, descriptions, hints
+        let cmds = super::super::registry::HarnessCommand::parse_list(
+            "fake",
+            &json!([{"name": poison, "description": poison, "input": {"hint": poison}}]),
+        );
+        check(&cmds[0].name);
+        check(&cmds[0].description);
+        check(&cmds[0].usage);
+
+        // 5. Diff panel paths and lines
+        let mut diffs = super::super::diff_files::SessionDiffs::default();
+        diffs.note(&json!({"content": [{"type": "diff", "path": poison, "oldText": "a\n", "newText": format!("{poison}\n")}]}));
+        check(&diffs.files()[0].path);
+        let rendered_diff: String = super::super::diff_view::diff_lines(&diffs.files()[0].diff)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        check(&rendered_diff);
+
+        // 6. Session config option names and values
+        let mut cfg = super::super::session_config::ConfigOptions::default();
+        cfg.replace(Some(&json!([{"id": "m", "name": poison, "category": "model", "currentValue": "v", "options": [{"value": "v", "name": poison}]}])));
+        check(&cfg.option_name("m"));
+        check(cfg.current_name("model").as_deref().unwrap());
+        check(cfg.current_name_of("m").as_deref().unwrap());
     }
 
     #[test]
