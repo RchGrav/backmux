@@ -174,6 +174,15 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "host-sh"]}}},
             {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "backmux_delegate", "arguments": {"agent": "my-worker", "message": "hi", "harness": "claude"}}},
             {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "my-worker"]}}},
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["peek", "--image", "$WORK/pwned.png", "my-worker"]}}},
+            {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["peek", "-o", "$WORK/pwned2.png", "my-worker"]}}},
+            {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["wait", "host-sh", "--match", "SHELL"]}}},
+            {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["msg", "host-sh", "--received"]}}},
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["inbox", "other-user"]}}},
+            {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["resize", "host-sh", "80", "24"]}}},
+            {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "bob@remote", "text": "hi"}}},
+            {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "backmux_delegate", "arguments": {"agent": "host-sh", "message": "hi", "harness": "claude"}}},
+            {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "host-sh"]}}},
         ]
         resps = {}
         for r in reqs:
@@ -189,6 +198,15 @@ for line in sys.stdin:
         assert "error" in resps[4], f"logs on unrelated host-sh should be refused: {resps[4]}"
         assert "error" not in resps[5], f"delegate failed: {resps[5]}"
         assert "error" not in resps[6], f"logs on delegated worker should succeed: {resps[6]}"
+        assert "error" in resps[7], f"peek --image should be refused: {resps[7]}"
+        assert "error" in resps[8], f"peek -o should be refused: {resps[8]}"
+        assert "error" in resps[9], f"wait on unrelated host-sh should be refused: {resps[9]}"
+        assert "error" in resps[10], f"msg --received on unrelated host-sh should be refused: {resps[10]}"
+        assert "error" in resps[11], f"inbox on other-user should be refused: {resps[11]}"
+        assert "error" in resps[12], f"resize on unrelated host-sh should be refused: {resps[12]}"
+        assert "error" in resps[13], f"linked target msg should be refused: {resps[13]}"
+        assert resps[14].get("result", {}).get("isError") or "error" in resps[14], f"duplicate delegate should fail: {resps[14]}"
+        assert "error" in resps[15], f"failed delegate must not mark host-sh delegated: {resps[15]}"
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/guard_agent.py"
@@ -214,11 +232,27 @@ PY
   "$BM" send host-sh "echo SHELL_ALIVE" --enter
   "$BM" wait host-sh --match 'SHELL_ALIVE' --timeout 5000 >/dev/null
   [ ! -e "$TOUCH_TARGET" ] || fail "backmux_msg typed into host-sh PTY and created $TOUCH_TARGET!"
+  [ ! -e "$WORK/pwned.png" ] && [ ! -e "$WORK/pwned2.png" ] || fail "peek --image/-o wrote host file!"
   "$BM" msg host-sh --received | grep -q 'touch' || fail "message was not recorded in host-sh inbox (--received)"
   end_all
-  echo "  PASS: bridge msg routes non-harness pane to inbox; peek/logs scoped to own+delegated"
+  echo "  PASS: bridge msg routes non-harness pane to inbox; peek/logs/wait/inbox/resize/image/linked guarded"
 
-  # 3c. Fake harness with `#!/usr/bin/env mynode` where `mynode` lives under
+  # 3c. Isolated per-sandbox npm cache (host ~/.npm/_npx never modified even on
+  #     normal and --read-only runs) AND explicit -e PATH= preserved.
+  mkdir -p "$HOME/.npm/_npx"
+  printf 'host-original\n' >"$HOME/.npm/_npx/host-marker"
+  (
+    cd "$WORK"
+    "$BM" run --sandbox --network none /bin/sh -c 'mkdir -p "$npm_config_cache" && echo agent > "$npm_config_cache/agent-write"'
+    "$BM" run --sandbox --read-only --network none /bin/sh -c 'mkdir -p "$npm_config_cache" && echo ro > "$npm_config_cache/ro-write"'
+    pout=$("$BM" run --sandbox --network none -e PATH=/custom/bin:/usr/bin:/bin /bin/sh -c 'echo "$PATH"')
+    printf '%s\n' "$pout" | grep -q '/custom/bin' || fail "explicit -e PATH= was clobbered: $pout"
+  )
+  [ ! -e "$HOME/.npm/_npx/agent-write" ] && [ ! -e "$HOME/.npm/_npx/ro-write" ] || fail "sandbox wrote into host ~/.npm/_npx!"
+  [ "$(cat "$HOME/.npm/_npx/host-marker")" = "host-original" ] || fail "host ~/.npm/_npx/host-marker altered!"
+  echo "  PASS: isolated npm_config_cache leaves host ~/.npm/_npx untouched and -e PATH= preserved"
+
+  # 3d. Fake harness with `#!/usr/bin/env mynode` where `mynode` lives under
   #     `$HOME/fake-fnm/bin/` runs cleanly inside `--sandbox` (RO mount).
   mkdir -p "$HOME/fake-fnm/bin" "$HOME/fake-harness/bin"
   cat >"$HOME/fake-fnm/bin/mynode" <<'EOF'

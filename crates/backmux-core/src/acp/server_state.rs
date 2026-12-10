@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
-use crate::acp::agent_writer::{AgentWriteReq, AgentWriteTx};
+use crate::acp::agent_writer::AgentWriteTx;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog, EventRecord};
 use crate::acp::policy::BrokerPolicy;
@@ -464,50 +464,5 @@ impl BrokerState {
         let id = self.next_agent_req_id;
         self.next_agent_req_id += 1;
         id
-    }
-
-    /// Queues `msg` for one client. Returns false if the client is gone or
-    /// was dropped because the push failed.
-    pub(crate) fn send_json_to<T: serde::Serialize>(&mut self, client_id: ClientId, msg: &T) -> bool {
-        let Ok(line) = serde_json::to_string(msg) else {
-            return true;
-        };
-        let Some(pushed) = self.clients.get(&client_id).map(|c| c.writer.try_push(line)) else {
-            return false;
-        };
-        match pushed {
-            Ok(()) => true,
-            Err(e) => {
-                self.drop_client(client_id, e);
-                false
-            }
-        }
-    }
-
-    fn broadcast_to_joined(&mut self, msg: &Value) {
-        let Ok(line) = serde_json::to_string(msg) else {
-            return;
-        };
-        let failed: Vec<(ClientId, PushError)> = self
-            .clients
-            .iter()
-            .filter(|(_, c)| c.joined)
-            .filter_map(|(&cid, c)| c.writer.try_push(line.clone()).err().map(|e| (cid, e)))
-            .collect();
-        for (cid, e) in failed {
-            self.drop_client(cid, e);
-        }
-    }
-
-    pub(crate) fn send_agent_raw<T: serde::Serialize>(&mut self, msg: &T) -> Result<u64, AcpError> {
-        let line = serde_json::to_string(msg).map_err(|e| AcpError::Json(e.to_string()))?;
-        let write_id = self.next_write_id;
-        self.next_write_id += 1;
-        self.agent_tx.try_send(AgentWriteReq { write_id, line })?;
-        Ok(write_id)
-    }
-
-    pub(crate) fn write_agent_json<T: serde::Serialize>(&mut self, msg: &T) -> Result<(), AcpError> {
-        self.send_agent_raw(msg).map(|_| ())
     }
 }

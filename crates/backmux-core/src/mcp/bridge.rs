@@ -11,7 +11,6 @@
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -37,27 +36,27 @@ pub struct CallerSandboxPolicy {
     pub launch_policy_name: Option<String>,
     pub live_policy: Option<Arc<Mutex<BrokerPolicy>>>,
     pub cwd: Option<PathBuf>,
-    pub delegated_targets: Arc<Mutex<Vec<String>>>,
+    /// Canonical 12-hex record IDs successfully started by this broker via `backmux_delegate`.
+    pub delegated_ids: Arc<Mutex<Vec<String>>>,
 }
 
 impl CallerSandboxPolicy {
-    pub fn record_delegated(&self, name: &str, id: Option<&str>) {
+    /// Records a canonical 12-hex ID of a child record started by this broker.
+    pub fn record_delegated_id(&self, id: &str) {
+        if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return;
+        }
         let mut list = self
-            .delegated_targets
+            .delegated_ids
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if !name.is_empty() && !list.iter().any(|x| x == name) {
-            list.push(name.to_string());
-        }
-        if let Some(id_val) = id {
-            if !id_val.is_empty() && !list.iter().any(|x| x == id_val) {
-                list.push(id_val.to_string());
-            }
+        if !list.iter().any(|x| x == id) {
+            list.push(id.to_string());
         }
     }
 
-    pub fn delegated_snapshot(&self) -> Vec<String> {
-        self.delegated_targets
+    pub fn delegated_ids_snapshot(&self) -> Vec<String> {
+        self.delegated_ids
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -82,12 +81,10 @@ impl CallerSandboxPolicy {
     }
 }
 
-/// Mount point inside the sandbox holding only `mcp.sock`.
+/// Mount point inside the Linux sandbox holding only `mcp.sock`.
 pub const SANDBOX_MCP_BRIDGE_DIR: &str = "/tmp/.backmux-mcp";
-/// Socket path inside the sandbox passed to `backmux mcp --bridge`.
+/// Socket path inside the Linux sandbox passed to `backmux mcp --bridge`.
 pub const SANDBOX_MCP_BRIDGE_SOCK: &str = "/tmp/.backmux-mcp/mcp.sock";
-
-static BRIDGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Live host-side MCP bridge listener; stops and removes its private directory on drop.
 pub struct McpBridgeHandle {
@@ -99,17 +96,19 @@ pub struct McpBridgeHandle {
 }
 
 impl McpBridgeHandle {
-    /// Creates a private `0700` host directory, binds `mcp.sock` (`0600`), and
-    /// spawns an event-driven accept loop serving host-side `McpServer` sessions.
+    /// Creates a private `0700` bridge directory `<store>/console/<id>.mcp`,
+    /// binds `mcp.sock` (`0600`), and spawns an event-driven accept loop serving
+    /// host-side `McpServer` sessions.
     #[cfg(unix)]
     pub fn start(
+        store_dir: &Path,
         broker_id: &str,
         backmux_bin: String,
         registry_path: PathBuf,
         vault_path: Option<PathBuf>,
         caller_sandbox: CallerSandboxPolicy,
     ) -> Result<Self, AcpError> {
-        let host_dir = create_private_bridge_dir(broker_id)?;
+        let host_dir = create_private_bridge_dir(store_dir, broker_id)?;
         let sock_path = host_dir.join("mcp.sock");
         let listener = match bind_unix_socket(&sock_path) {
             Ok(l) => l,
@@ -192,6 +191,7 @@ impl McpBridgeHandle {
 
     #[cfg(not(unix))]
     pub fn start(
+        _store_dir: &Path,
         _broker_id: &str,
         _backmux_bin: String,
         _registry_path: PathBuf,
@@ -205,7 +205,6 @@ impl McpBridgeHandle {
         &self.host_dir
     }
 
-    #[cfg(test)]
     pub fn sock_path(&self) -> &Path {
         &self.sock_path
     }
@@ -228,76 +227,63 @@ impl Drop for McpBridgeHandle {
 }
 
 #[cfg(unix)]
-fn sweep_stale_bridge_dirs(base: &Path) {
-    use std::os::unix::fs::MetadataExt;
-    let uid = unsafe { libc::geteuid() };
-    let Ok(entries) = fs::read_dir(base) else {
-        return;
-    };
-    for ent in entries.flatten() {
-        let name = ent.file_name();
-        let Some(s) = name.to_str() else { continue };
-        let Some(rest) = s.strip_prefix("bm-mcp-") else { continue };
-        let Some((pid_str, _)) = rest.split_once('-') else { continue };
-        let Ok(pid) = pid_str.parse::<i32>() else { continue };
-        if pid <= 0 {
-            continue;
-        }
-        let dead = unsafe { libc::kill(pid as libc::pid_t, 0) } < 0
-            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if !dead {
-            continue;
-        }
-        let p = ent.path();
-        if let Ok(md) = fs::symlink_metadata(&p) {
-            if md.file_type().is_dir() && md.uid() == uid {
-                let _ = fs::remove_file(p.join("mcp.sock"));
-                let _ = fs::remove_dir(&p);
-            }
-        }
-    }
-}
+fn create_private_bridge_dir(store_dir: &Path, broker_id: &str) -> Result<PathBuf, AcpError> {
+    let console_dir = store_dir.join("console");
+    let mut cb = fs::DirBuilder::new();
+    cb.recursive(true).mode(0o700);
+    cb.create(&console_dir)
+        .map_err(|e| AcpError::Io(format!("create console dir: {e}")))?;
 
-#[cfg(unix)]
-fn create_private_bridge_dir(broker_id: &str) -> Result<PathBuf, AcpError> {
-    let base = std::env::temp_dir();
-    sweep_stale_bridge_dirs(&base);
-    let pid = std::process::id();
-    let prefix: String = broker_id
+    let safe_id: String = broker_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(12)
+        .take(32)
         .collect();
-    let tag = if prefix.is_empty() { "agent" } else { prefix.as_str() };
-    for _ in 0..32 {
-        let seq = BRIDGE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = base.join(format!("bm-mcp-{pid}-{tag}-{seq}"));
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(0o700);
-        match builder.create(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(AcpError::Io(format!("create mcp bridge dir: {e}"))),
+    let tag = if safe_id.is_empty() { "agent" } else { safe_id.as_str() };
+    let dir = console_dir.join(format!("{tag}.mcp"));
+    if let Ok(md) = fs::symlink_metadata(&dir) {
+        if md.file_type().is_dir() {
+            let _ = fs::remove_file(dir.join("mcp.sock"));
+            let _ = fs::remove_dir(&dir);
+        } else {
+            return Err(AcpError::Io(format!(
+                "refusing non-directory bridge path {}",
+                dir.display()
+            )));
         }
     }
-    Err(AcpError::Io("failed to allocate unique mcp bridge dir".into()))
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder
+        .create(&dir)
+        .map_err(|e| AcpError::Io(format!("create mcp bridge dir: {e}")))?;
+    Ok(dir)
 }
 
 #[cfg(unix)]
 fn cloexec_pipe() -> io::Result<(fs::File, fs::File)> {
     use std::os::unix::io::FromRawFd;
     let mut fds = [-1 as libc::c_int; 2];
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
+    #[cfg(target_os = "linux")]
+    {
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
-    for fd in fds {
-        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-            let err = io::Error::last_os_error();
-            unsafe {
-                libc::close(fds[0]);
-                libc::close(fds[1]);
+    #[cfg(not(target_os = "linux"))]
+    {
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for fd in fds {
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+                let err = io::Error::last_os_error();
+                unsafe {
+                    libc::close(fds[0]);
+                    libc::close(fds[1]);
+                }
+                return Err(err);
             }
-            return Err(err);
         }
     }
     Ok(unsafe { (fs::File::from_raw_fd(fds[0]), fs::File::from_raw_fd(fds[1])) })
@@ -391,6 +377,7 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let reg = dir.join("mcp.json");
         let handle = McpBridgeHandle::start(
+            &dir,
             "sess42",
             "backmux".into(),
             reg,

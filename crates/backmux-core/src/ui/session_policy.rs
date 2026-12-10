@@ -231,3 +231,62 @@ impl Session {
         vec![TranscriptEntry::Notice(msg)]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::ui::session::{Effect, Session, SessionTarget};
+
+    fn sends(effects: &[Effect]) -> Vec<Value> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Send(v) => Some(v.clone()),
+                Effect::Print(_) => None,
+            })
+            .collect()
+    }
+
+    fn feed(s: &mut Session, msg: Value) -> Vec<Effect> {
+        s.handle_line(&msg.to_string())
+    }
+
+    #[test]
+    fn set_policy_ask_clears_desired_policy_so_take_control_does_not_revert_to_allow_all() {
+        let target = SessionTarget {
+            broker_id: "b1".into(),
+            harness: "fake".into(),
+            machine: None,
+            cwd: "/tmp".into(),
+            want_control: true,
+            client_name: "interface".into(),
+            desired_policy: Some(PolicyChoice::AllowAll),
+        };
+        let mut s = Session::new(target);
+        let _ = s.start();
+        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": 2, "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 1, "sandboxed": false}}
+        }}));
+        let on_join = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {
+            "sessionId": "s1", "_meta": {"backmux": {"role": "controller", "policyMode": "ask", "sandboxed": false}}
+        }}));
+        assert!(sends(&on_join).iter().any(|m| m["method"] == "_backmux/set_policy" && m["params"]["mode"] == "allow_all"));
+        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"mode": "allow_all", "policyName": "allow-all", "sandboxed": false}}));
+
+        let _ = s.set_policy(&PolicyChoice::Ask);
+        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"mode": "ask", "policyName": null, "sandboxed": false}}));
+
+        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {
+            "sessionId": "s1", "replayed": false, "event": {"type": "controller_changed", "controller": 9, "controllerName": "bob"}
+        }}));
+        let _ = s.take_control();
+        let after_tc = feed(&mut s, json!({"jsonrpc": "2.0", "id": 5, "result": {"role": "controller", "sessionId": "s1"}}));
+        assert!(
+            !sends(&after_tc).iter().any(|m| m["method"] == "_backmux/set_policy"),
+            "Ctrl-T must not revert ask back to allow_all: {:?}",
+            sends(&after_tc)
+        );
+    }
+}

@@ -13,6 +13,7 @@ terminal's scrollback keeps the transcript; Backmux does not switch to the
 alternate screen. In a Backmux terminal, Ctrl-Space / opens a new pane
 running backmux interface in the active pane's working directory.
 
+Options:
   --dangerously-skip-permissions
                           Use allow-all permission mode for agents this
                           interface starts or controls (status line shows

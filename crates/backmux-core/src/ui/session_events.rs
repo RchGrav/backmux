@@ -3,8 +3,9 @@
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
-use super::session::{blank, Effect, Session};
+use super::session::{blank, notice, Effect, Pending, Session};
 use super::session_stream::{content_text, msg_queued_notice};
+use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
 impl Session {
     pub(super) fn on_update(&mut self, params: &Value) -> Vec<Effect> {
@@ -222,6 +223,9 @@ impl Session {
             }
             "agent_exited" if !replayed => {
                 entries = self.stream.close();
+                if event["code"].as_i64() == Some(0) {
+                    self.clean_exit = true;
+                }
                 let code = event["code"]
                     .as_i64()
                     .map_or_else(|| "unknown".to_string(), |c| c.to_string());
@@ -325,5 +329,34 @@ impl Session {
                 break;
             }
         }
+    }
+
+    pub(super) fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
+        let code = err["code"].as_i64().unwrap_or(0);
+        let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
+        if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
+            if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
+                self.protocol = v;
+                return self.start();
+            }
+        }
+        let mut out = Vec::new();
+        if kind == Pending::NewSession {
+            out.push(notice(format!(
+                "Could not start a new session: {message}. The current session continues."
+            )));
+            self.flush_queued_prompts(&mut out);
+            return out;
+        }
+        if kind == Pending::Prompt {
+            out.extend(self.turn_ended("error"));
+        }
+        if code == ERR_READ_ONLY_OBSERVER {
+            self.controlling = false;
+            out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
+        } else {
+            out.push(notice(format!("The agent returned an error: {message} ({code}).")));
+        }
+        out
     }
 }

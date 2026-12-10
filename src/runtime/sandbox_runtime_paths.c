@@ -83,6 +83,27 @@ static bool is_covered_by_toolchain_dir(const struct backmux_sandbox_cfg *sb, co
     return false;
 }
 
+static bool is_writable_sandbox_source(const struct backmux_sandbox_cfg *sb, const char *resolved) {
+    if (!sb || !resolved || !resolved[0]) return false;
+    if (sb->cwd[0] && path_under(resolved, sb->cwd)) return true;
+    for (int i = 0; i < sb->rw_count; i++) {
+        if (sb->rw_paths[i][0] && path_under(resolved, sb->rw_paths[i])) return true;
+    }
+    for (int i = 0; i < sb->rw_root_count; i++) {
+        if (sb->rw_roots[i][0] && path_under(resolved, sb->rw_roots[i])) return true;
+    }
+    for (int i = 0; i < sb->rw_entry_count; i++) {
+        if (sb->rw_entries[i][0] && path_under(resolved, sb->rw_entries[i])) return true;
+    }
+    for (int i = 0; i < sb->mount_count; i++) {
+        if (!sb->mounts[i].read_only && sb->mounts[i].host[0] &&
+            path_under(resolved, sb->mounts[i].host)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void add_ro_mount(struct backmux_sandbox_cfg *sb, const char *target, bool want_dir) {
     if (!sb || !target || target[0] != '/' || sb->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) return;
     char resolved[PATH_MAX];
@@ -94,6 +115,7 @@ static void add_ro_mount(struct backmux_sandbox_cfg *sb, const char *target, boo
     if (is_ro_system_mount(target)) return;
     if (is_covered_by_toolchain_dir(sb, target)) return;
     if (want_dir && (is_broad_dir(sb, target) || is_broad_dir(sb, resolved))) return;
+    if (is_writable_sandbox_source(sb, resolved)) return;
     if (conflicts_with_hidden_or_cwd(sb, target, want_dir) ||
         conflicts_with_hidden_or_cwd(sb, resolved, want_dir)) {
         return;
@@ -109,6 +131,7 @@ static void add_ro_mount(struct backmux_sandbox_cfg *sb, const char *target, boo
         return;
     }
     m.read_only = true;
+    m.internal = true;
     sb->mounts[sb->mount_count++] = m;
 }
 
@@ -139,24 +162,13 @@ static bool path_list_contains(const char *path_val, const char *dir) {
 
 static void prepend_sandbox_path(struct backmux_sandbox_cfg *sb, const char *dir) {
     if (!sb || !dir || dir[0] != '/') return;
-    int idx = -1;
-    for (int i = 0; i < sb->set_env_count; i++) {
-        if (strcmp(sb->set_env[i].key, "PATH") == 0) {
-            idx = i;
-            break;
-        }
-    }
-    const char *cur = idx >= 0 ? sb->set_env[idx].val : getenv("PATH");
-    if (!cur || !cur[0]) cur = "/usr/local/bin:/usr/bin:/bin";
-    if (path_list_contains(cur, dir)) return;
-    if (idx < 0) {
-        if (sb->set_env_count >= BACKMUX_SANDBOX_MAX_SET_ENV) return;
-        idx = sb->set_env_count++;
-        snprintf(sb->set_env[idx].key, sizeof(sb->set_env[idx].key), "PATH");
-    }
+    if (path_list_contains(sb->extra_path, dir)) return;
     char next[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(next, sizeof(next), "%s:%s", dir, cur) == 0) {
-        snprintf(sb->set_env[idx].val, sizeof(sb->set_env[idx].val), "%s", next);
+    int rc = sb->extra_path[0]
+        ? backmux_checked_snprintf(next, sizeof(next), "%s:%s", sb->extra_path, dir)
+        : backmux_checked_snprintf(next, sizeof(next), "%s", dir);
+    if (rc == 0) {
+        snprintf(sb->extra_path, sizeof(sb->extra_path), "%s", next);
     }
 }
 
@@ -257,27 +269,41 @@ static void expose_shebang_interpreter_ro(struct backmux_sandbox_cfg *sb, const 
     }
 }
 
-static void maybe_share_npx_cache(struct backmux_sandbox_cfg *sb) {
-    if (!sb || !sb->home[0]) return;
-    static const char *const rels[] = {".npm/_npx", ".cache/npm"};
-    uid_t uid = geteuid();
-    for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
-        if (sb->rw_count >= BACKMUX_SANDBOX_MAX_RW) break;
-        char full[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", sb->home, rels[i]) != 0) continue;
-        struct stat st;
-        if (lstat(full, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != uid) continue;
-        if (conflicts_with_hidden_or_cwd(sb, full, true)) continue;
-        bool dup = false;
-        for (int j = 0; j < sb->rw_count; j++) {
-            if (strcmp(sb->rw_paths[j], full) == 0) {
-                dup = true;
+/* Give each sandboxed process its own isolated writable npm cache inside the
+ * sandbox's private HOME (or private /tmp under --read-only / macOS), NEVER
+ * sharing the host's ~/.npm/_npx or ~/.cache/npm read-write. */
+static void configure_isolated_npm_cache(struct backmux_sandbox_cfg *sb) {
+    if (!sb) return;
+    char cache_dir[BACKMUX_PATH_MAX];
+#ifdef __APPLE__
+    snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
+#else
+    if (sb->read_only || !sb->home[0]) {
+        snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
+    } else if (backmux_checked_snprintf(cache_dir, sizeof(cache_dir), "%s/.cache/backmux-npm", sb->home) != 0) {
+        snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
+    }
+#endif
+    static const char key[] = "npm_config_cache";
+    if (sb->allow_env_count < BACKMUX_SANDBOX_MAX_ALLOW_ENV) {
+        bool have = false;
+        for (int i = 0; i < sb->allow_env_count; i++) {
+            if (strcmp(sb->allow_env[i], key) == 0) {
+                have = true;
                 break;
             }
         }
-        if (!dup) {
-            snprintf(sb->rw_paths[sb->rw_count++], sizeof(sb->rw_paths[0]), "%s", full);
+        if (!have) {
+            snprintf(sb->allow_env[sb->allow_env_count++], sizeof(sb->allow_env[0]), "%s", key);
         }
+    }
+    for (int i = 0; i < sb->set_env_count; i++) {
+        if (strcmp(sb->set_env[i].key, key) == 0) return;
+    }
+    if (sb->set_env_count < BACKMUX_SANDBOX_MAX_SET_ENV) {
+        snprintf(sb->set_env[sb->set_env_count].key, sizeof(sb->set_env[0].key), "%s", key);
+        snprintf(sb->set_env[sb->set_env_count].val, sizeof(sb->set_env[0].val), "%s", cache_dir);
+        sb->set_env_count++;
     }
 }
 
@@ -297,5 +323,5 @@ void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int ar
             expose_program_dir_ro(sb, found, true);
         }
     }
-    maybe_share_npx_cache(sb);
+    configure_isolated_npm_cache(sb);
 }

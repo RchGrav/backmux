@@ -47,11 +47,19 @@ static int validate_macos_support(const struct backmux_sandbox_cfg *cfg,
         backmux_sandbox_set_err(err, err_cap, "--sandbox cannot be used as root");
         return -1;
     }
-    if (cfg->mount_count > 0 || cfg->tmpfs_count > 0 || cfg->read_only) {
+    if (cfg->tmpfs_count > 0 || cfg->read_only) {
         errno = ENOTSUP;
         backmux_sandbox_set_err(err, err_cap,
                                 "macOS Seatbelt sandbox does not support -v, --tmpfs, or --read-only");
         return -1;
+    }
+    for (int i = 0; i < cfg->mount_count; i++) {
+        if (!cfg->mounts[i].internal) {
+            errno = ENOTSUP;
+            backmux_sandbox_set_err(err, err_cap,
+                                    "macOS Seatbelt sandbox does not support -v, --tmpfs, or --read-only");
+            return -1;
+        }
     }
     return 0;
 }
@@ -75,6 +83,26 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg,
         sbpl_append(&b, "(deny file-read* file-write* (subpath ");
         sbpl_append_escaped(&b, cfg->hidden_paths[i]);
         sbpl_append(&b, "))\n");
+    }
+
+    /* Internal broker mounts (MCP bridge socket dir, runtime RO paths):
+     * Seatbelt evaluates last-match-wins, so allowing the private MCP bridge
+     * dir here exposes only that socket dir while the rest of the store stays
+     * hidden. */
+    for (int i = 0; i < cfg->mount_count; i++) {
+        const struct backmux_sandbox_mount *m = &cfg->mounts[i];
+        if (!m->internal || !m->host[0]) continue;
+        if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) {
+            sbpl_append(&b, "(allow file-read* file-write* (subpath ");
+            sbpl_append_escaped(&b, m->host);
+            sbpl_append(&b, "))\n(allow network-outbound (remote unix-socket (subpath ");
+            sbpl_append_escaped(&b, m->host);
+            sbpl_append(&b, ")))\n");
+        } else {
+            sbpl_append(&b, "(allow file-read* (subpath ");
+            sbpl_append_escaped(&b, m->host);
+            sbpl_append(&b, "))\n");
+        }
     }
 
     /* Default HOME read-only; allow writes to cwd, /tmp, rw_paths, and stdio devices. */

@@ -27,6 +27,10 @@ static void set_err(char *err, size_t cap, const char *msg) {
 }
 
 static int cloexec_pipe(int p[2]) {
+#ifdef __linux__
+    if (pipe2(p, O_CLOEXEC) != 0) return -1;
+    return 0;
+#else
     if (pipe(p) != 0) return -1;
     if (fcntl(p[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(p[1], F_SETFD, FD_CLOEXEC) != 0) {
         int saved = errno;
@@ -37,6 +41,7 @@ static int cloexec_pipe(int p[2]) {
         return -1;
     }
     return 0;
+#endif
 }
 
 static bool path_under(const char *path, const char *root) {
@@ -88,6 +93,7 @@ static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *pat
         return;
     }
     m.read_only = true;
+    m.internal = true;
     sb->mounts[sb->mount_count++] = m;
 }
 
@@ -157,6 +163,7 @@ static void maybe_expose_mcp_bridge(struct backmux_sandbox_cfg *sb, const char *
         return;
     }
     m.read_only = true;
+    m.internal = true;
     sb->mounts[sb->mount_count++] = m;
 }
 
@@ -360,33 +367,16 @@ int remote_acp_sandbox_spawn(void *vctx,
     return 0;
 }
 
-/* Remove leftover host-side MCP bridge directories in TMPDIR (or /tmp) whose
- * broker matches `id` (or whose owning PID is no longer alive). Safe against
- * symlinks and other users' files: inspects lstat(), uid, and removes only
- * mcp.sock + rmdir(). */
-void backmux_cleanup_mcp_bridge_dir(const char *id) {
-    const char *base = getenv("TMPDIR");
-    if (!base || !base[0]) base = "/tmp";
-    (void)id;
-    DIR *d = opendir(base);
-    if (!d) return;
-    uid_t uid = geteuid();
-    const struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        if (strncmp(e->d_name, "bm-mcp-", 7) != 0) continue;
-        const char *p = e->d_name + 7;
-        char *end = NULL;
-        long pid_val = strtol(p, &end, 10);
-        if (!end || *end != '-' || pid_val <= 0) continue;
-        /* Never remove a directory belonging to a live broker process. */
-        if (!(kill((pid_t)pid_val, 0) < 0 && errno == ESRCH)) continue;
-        char dir_path[BACKMUX_PATH_MAX], sock_path[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(dir_path, sizeof(dir_path), "%s/%s", base, e->d_name) != 0) continue;
-        struct stat st;
-        if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != uid) continue;
-        if (backmux_checked_snprintf(sock_path, sizeof(sock_path), "%s/mcp.sock", dir_path) == 0)
-            (void)unlink(sock_path);
-        (void)rmdir(dir_path);
-    }
-    closedir(d);
+/* Remove the store-backed MCP bridge directory `<store>/console/<id>.mcp`
+ * (and `mcp.sock` inside it) for broker `id`. Safe against symlinks and other
+ * users' files: inspects lstat(), uid, and removes only `mcp.sock` + rmdir(). */
+void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id) {
+    if (!store || !store->console_dir[0] || !id || !id[0]) return;
+    char dir_path[BACKMUX_PATH_MAX], sock_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir_path, sizeof(dir_path), "%s/%s.mcp", store->console_dir, id) != 0) return;
+    struct stat st;
+    if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return;
+    if (backmux_checked_snprintf(sock_path, sizeof(sock_path), "%s/mcp.sock", dir_path) == 0)
+        (void)unlink(sock_path);
+    (void)rmdir(dir_path);
 }

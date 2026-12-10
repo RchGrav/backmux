@@ -282,6 +282,12 @@ pub fn handle_delegate(
             "agent must be non-empty and must not start with '-'".to_string(),
         ));
     }
+    if caller_sandbox.sandboxed && agent.contains('@') {
+        return Err(McpError::InvalidArg(
+            "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
+                .to_string(),
+        ));
+    }
     if let Some(h) = harness {
         if !h.trim().is_empty() {
             let spec = crate::acp::harnesses::find_harness(h).ok_or_else(|| {
@@ -298,12 +304,16 @@ pub fn handle_delegate(
                 DEFAULT_CALL_TIMEOUT,
                 caller_sandbox,
             )?;
+            if launch_res.get("isError").and_then(Value::as_bool) == Some(true) {
+                return Ok(launch_res);
+            }
             let out_txt = launch_res
                 .pointer("/content/0/text")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let started_id = crate::mcp::bridge_guard::parse_started_id(out_txt);
-            caller_sandbox.record_delegated(agent, started_id.as_deref());
+            if let Some(started_id) = crate::mcp::bridge_guard::parse_started_id(out_txt) {
+                caller_sandbox.record_delegated_id(&started_id);
+            }
         }
     }
     let msg_args = vec![

@@ -64,7 +64,7 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
         launch_policy_name: Some("default".into()),
         live_policy: None,
         cwd: None,
-        delegated_targets: Default::default(),
+        delegated_ids: Default::default(),
     };
     assert_eq!(
         build_delegate_launch_args("w1", "claude", &sb),
@@ -82,7 +82,7 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
             crate::acp::policy::BrokerPolicy::Named(deny_spec),
         ))),
         cwd: None,
-        delegated_targets: Default::default(),
+        delegated_ids: Default::default(),
     };
     let err3 = handle_delegate("w2", "hi", Some("claude"), "backmux", "s1", &masker, &deny_sb)
         .unwrap_err();
