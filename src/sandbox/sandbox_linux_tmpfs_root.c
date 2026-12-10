@@ -30,6 +30,13 @@ static bool is_ephemeral_exact(const struct backmux_sandbox_cfg *cfg, const char
     return false;
 }
 
+static bool is_seed_dst_exact(const struct backmux_sandbox_cfg *cfg, const char *p) {
+    for (int i = 0; i < cfg->seed_count; i++) {
+        if (strcmp(cfg->seed_files[i].dst, p) == 0) return true;
+    }
+    return false;
+}
+
 enum proj_kind { PROJ_REG, PROJ_DIR, PROJ_SYMLINK };
 
 struct root_proj_entry {
@@ -170,7 +177,7 @@ static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const cha
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         char full[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", root, de->d_name) != 0) continue;
-        if (is_ephemeral_exact(cfg, full)) continue; /* leave absent in tmpfs so writes are ephemeral */
+        if (is_ephemeral_exact(cfg, full) || is_seed_dst_exact(cfg, full)) continue;
 
         struct stat st;
         if (fstatat(dir_fd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;

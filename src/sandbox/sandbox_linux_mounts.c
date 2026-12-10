@@ -64,7 +64,7 @@ static int hide_path(const char *path, bool allow_submounts, char *err, size_t e
     struct stat st;
     if (lstat(path, &st) != 0) return 0;
     if (S_ISDIR(st.st_mode)) {
-        const char *opts = allow_submounts ? "size=64k,mode=0755" : "size=4k,nr_inodes=1,mode=000";
+        const char *opts = allow_submounts ? "size=64k,mode=0755" : "size=4k,nr_inodes=1,mode=0555";
         unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC | (allow_submounts ? 0UL : MS_RDONLY);
         if (mount("tmpfs", path, "tmpfs", flags, opts) != 0) {
             backmux_sandbox_set_err(err, err_cap, "failed to hide directory '%s': %s", path, strerror(errno));

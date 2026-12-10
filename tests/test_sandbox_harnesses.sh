@@ -16,7 +16,13 @@ if [ "$(uname -s)" != "Linux" ] || ! unshare -Umr true 2>/dev/null; then
 fi
 
 TEST_ROOT="$(mktemp -d)"
+ACTIVE_CLAUDE_HOME=""
 cleanup() {
+    if [ -n "$ACTIVE_CLAUDE_HOME" ]; then
+        HOME="$ACTIVE_CLAUDE_HOME" XDG_CONFIG_HOME="$ACTIVE_CLAUDE_HOME/.config" \
+            XDG_STATE_HOME="$ACTIVE_CLAUDE_HOME/.local/state" \
+            "$BIN" kill sb_claude_pty >/dev/null 2>&1 || true
+    fi
     chmod -R u+w "$TEST_ROOT" 2>/dev/null || true
     rm -rf "$TEST_ROOT"
 }
@@ -57,6 +63,7 @@ printf 'host-backup\n' > "$HOME/.claude/backups/old.json"
 printf 'dotfiles-instructions\n' > "$HOME/dotfiles_claude.md"
 ln -s "$HOME/dotfiles_claude.md" "$HOME/.claude/CLAUDE.md"
 printf '{"hasCompletedOnboarding":true,"seedMarker":"from-host"}\n' > "$HOME/.claude.json"
+printf '{"staleHost":true}\n' > "$HOME/.claude/.claude.json"
 
 cat > "$TEST_ROOT/work/fakebin/claude" <<'EOF'
 #!/bin/sh
@@ -93,7 +100,7 @@ out="$(PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --read-only --n
 if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "FAKE_CLAUDE_OK" && \
    [ -f "$HOME/.claude/projects/test" ] && [ -f "$HOME/.claude/sessions/s1" ] && \
    [ ! -e "$HOME/.claude/.credentials.json" ] && [ ! -e "$HOME/.claude/newfile" ] && \
-   [ ! -e "$HOME/.claude/.claude.json" ] && [ ! -e "$HOME/.claude/backups/new.json" ] && \
+   [ "$(cat "$HOME/.claude/.claude.json")" = '{"staleHost":true}' ] && [ ! -e "$HOME/.claude/backups/new.json" ] && \
    grep -q "from-host" "$HOME/.claude.json" && ! grep -q "mutated" "$HOME/.claude.json" && \
    [ "$(cat "$HOME/.claude/output-styles/x.md")" = "style" ]; then
     pass "claude tmpfs_root: seed_file, ephemeral backups, top-level symlink, ro configs, rw state"
@@ -146,23 +153,38 @@ if [ -n "$REAL_CLAUDE" ]; then
     fi
 
     # Launch real claude in a backmux PTY pane inside --sandbox --network none.
+    ACTIVE_CLAUDE_HOME="$CLAUDE_HOME"
     pty_rc=0
     HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
         "$BIN" detach --sandbox --network none --name sb_claude_pty --size 120 35 -- "$REAL_CLAUDE" >/dev/null 2>&1 || pty_rc=$?
     if [ "$pty_rc" -eq 0 ]; then
-        HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
-            "$BIN" wait sb_claude_pty --idle 1500 --timeout 10000 >/dev/null 2>&1 || true
-        screen="$(HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
-            "$BIN" peek sb_claude_pty 2>&1 || true)"
+        screen=""
+        saw_prompt=0
+        saw_error=0
+        for _i in $(seq 1 30); do
+            sleep 1
+            screen="$(HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
+                "$BIN" peek sb_claude_pty 2>&1 || true)"
+            if printf '%s\n' "$screen" | grep -qE "Settings Error|Welcome to Claude Code"; then
+                saw_error=1
+                break
+            fi
+            if printf '%s\n' "$screen" | grep -q "❯"; then
+                saw_prompt=1
+                break
+            fi
+        done
         HOME="$CLAUDE_HOME" XDG_CONFIG_HOME="$CLAUDE_HOME/.config" XDG_STATE_HOME="$CLAUDE_HOME/.local/state" \
             "$BIN" kill sb_claude_pty >/dev/null 2>&1 || true
-        if ! printf '%s\n' "$screen" | grep -q "Welcome to Claude Code" && \
+        ACTIVE_CLAUDE_HOME=""
+        if [ "$saw_prompt" -eq 1 ] && [ "$saw_error" -eq 0 ] && \
            cmp -s "$TEST_ROOT/claude_json_before" "$CLAUDE_HOME/.claude.json"; then
-            pass "real claude PTY launch skips onboarding with seeded ~/.claude.json and leaves host untouched"
+            pass "real claude PTY launch reaches prompt without Settings Error/onboarding and leaves host untouched"
         else
-            fail "real claude PTY launch showed onboarding or modified host ~/.claude.json (screen=$screen)"
+            fail "real claude PTY launch failed (saw_prompt=$saw_prompt saw_error=$saw_error screen=$screen)"
         fi
     else
+        ACTIVE_CLAUDE_HOME=""
         fail "real claude PTY launch failed to start (rc=$pty_rc)"
     fi
 fi
