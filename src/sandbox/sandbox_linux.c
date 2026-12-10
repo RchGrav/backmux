@@ -6,10 +6,25 @@
 #include <sched.h>
 #include <sys/mount.h>
 
-static const char *userns_apparmor_msg(void) {
-    return "sandbox requires unprivileged user namespaces (unshare failed: Permission denied). "
-           "On Ubuntu 24.04+, kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged "
-           "user namespaces; install the Backmux AppArmor profile to allow userns for backmux";
+/* `step` is the refused call: unshare itself, or (Ubuntu's AppArmor restriction,
+ * which creates the namespace without capabilities) the ID-map write after it. */
+static void set_userns_refused(char *err, size_t err_cap, const char *step) {
+    backmux_sandbox_set_err(err, err_cap,
+                            "sandbox requires unprivileged user namespaces (%s: Permission denied). "
+                            "On Ubuntu 24.04+, kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged "
+                            "user namespaces; install the Backmux AppArmor profile to allow userns for backmux",
+                            step);
+}
+
+static int set_map_err(char *err, size_t err_cap, const char *path) {
+    if (errno == EPERM || errno == EACCES) {
+        char step[64];
+        snprintf(step, sizeof(step), "writing %s failed", path);
+        set_userns_refused(err, err_cap, step);
+    } else {
+        backmux_sandbox_set_err(err, err_cap, "failed to write %s: %s", path, strerror(errno));
+    }
+    return -1;
 }
 
 static int write_proc_file(const char *path, const char *data, bool ignore_enoent) {
@@ -46,7 +61,7 @@ static int enter_user_ns(const struct backmux_sandbox_cfg *cfg, int extra_flags,
     const char *no_userns = getenv("BACKMUX_TEST_NO_USERNS");
     if (no_userns && no_userns[0]) {
         errno = EPERM;
-        backmux_sandbox_set_err(err, err_cap, "%s", userns_apparmor_msg());
+        set_userns_refused(err, err_cap, "unshare failed");
         return -1;
     }
 #endif
@@ -57,7 +72,7 @@ static int enter_user_ns(const struct backmux_sandbox_cfg *cfg, int extra_flags,
     if (unshare(CLONE_NEWUSER | extra_flags) != 0) {
         int saved = errno;
         if (saved == EPERM || saved == EACCES) {
-            backmux_sandbox_set_err(err, err_cap, "%s", userns_apparmor_msg());
+            set_userns_refused(err, err_cap, "unshare failed");
         } else {
             backmux_sandbox_set_err(err, err_cap,
                                     "sandbox requires user, mount, and PID namespaces (unshare failed: %s)",
@@ -68,20 +83,11 @@ static int enter_user_ns(const struct backmux_sandbox_cfg *cfg, int extra_flags,
     }
 
     char map_buf[64];
-    if (write_proc_file("/proc/self/setgroups", "deny", true) != 0) {
-        backmux_sandbox_set_err(err, err_cap, "failed to write /proc/self/setgroups: %s", strerror(errno));
-        return -1;
-    }
+    if (write_proc_file("/proc/self/setgroups", "deny", true) != 0) return set_map_err(err, err_cap, "/proc/self/setgroups");
     snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_uid, (unsigned)orig_uid);
-    if (write_proc_file("/proc/self/uid_map", map_buf, false) != 0) {
-        backmux_sandbox_set_err(err, err_cap, "failed to write /proc/self/uid_map: %s", strerror(errno));
-        return -1;
-    }
+    if (write_proc_file("/proc/self/uid_map", map_buf, false) != 0) return set_map_err(err, err_cap, "/proc/self/uid_map");
     snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_gid, (unsigned)orig_gid);
-    if (write_proc_file("/proc/self/gid_map", map_buf, false) != 0) {
-        backmux_sandbox_set_err(err, err_cap, "failed to write /proc/self/gid_map: %s", strerror(errno));
-        return -1;
-    }
+    if (write_proc_file("/proc/self/gid_map", map_buf, false) != 0) return set_map_err(err, err_cap, "/proc/self/gid_map");
     return 0;
 }
 
