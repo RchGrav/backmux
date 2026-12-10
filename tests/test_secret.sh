@@ -80,18 +80,18 @@ if "$BM" secret rm zebra-key >/dev/null 2>&1; then
 fi
 
 # 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference,
-# and write-time masking keeps the raw secret out of <id>.log on disk.
+# foreground live stdout shows raw output, and write-time masking keeps the raw secret out of <id>.log.
 printf 'super-secret-launch-val-999' | "$BM" secret set demo || fail "secret set demo failed"
-launch_file="$TMP/launch-secret.out"
-launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$launch_file\"; printf '%s' \"\$MY_API_KEY\"")"
-[ "$(cat "$launch_file")" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $(cat "$launch_file")"
-[ "$launch_out" = "[secret:demo]" ] || fail "expected masked run output '[secret:demo]', got: $launch_out"
+launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c 'printf "%s" "$MY_API_KEY"')"
+[ "$launch_out" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $launch_out"
 rec_file="$(grep -rl 'secret-launch-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$rec_file" ] || fail "missing process record json"
 grep -q 'MY_API_KEY=demo' "$rec_file" || fail "record missing secret reference MY_API_KEY=demo"
 if grep -q 'super-secret-launch-val-999' "$rec_file"; then
   fail "record leaked raw secret value!"
 fi
+rec_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$rec_file")"
+[ "$(cat "$rec_log")" = "[secret:demo]" ] || fail "raw .log not masked on write: $(cat "$rec_log")"
 
 # 11. backmux logs and backmux peek mask active vault secrets as [secret:NAME].
 logs_out="$("$BM" logs secret-launch-test)"
@@ -246,11 +246,12 @@ f3_pty_screen="${f3_pty_log%.log}.screen"
 if grep -aq "$f3_val" "$f3_pty_log"; then
   fail "raw pty .log leaked plain secret value!"
 fi
-# Parse raw HSNAP3 .screen directly from disk and verify cells are masked.
+# Parse raw HSNAP3 .screen directly from disk and verify cells are masked in-place with '*'.
 python3 - "$f3_pty_screen" "$f3_val" <<'PY' || fail "raw .screen leaked plain secret value or missed masking!"
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 val = sys.argv[2]
+stars = "*" * len(val)
 assert data[:8] == b"HSNAP3\x00\x00", "bad HSNAP3 magic"
 rows, cols = struct.unpack_from("<HH", data, 8)
 title_len = struct.unpack_from("<H", data, 39)[0]
@@ -265,8 +266,8 @@ for _ in range(rows * cols):
     chars.append(chr(ch) if ch else " ")
 text = "".join(chars)
 assert val not in text, f"plain secret found in raw .screen cells: {text!r}"
-assert "pty=[secret:f3key]" in text, f"missing pty=[secret:f3key] in raw .screen: {text!r}"
-assert "ptysplit=[secret:f3key]" in text, f"missing ptysplit=[secret:f3key] in raw .screen: {text!r}"
+assert f"pty={stars}" in text, f"missing pty={stars} in raw .screen: {text!r}"
+assert f"ptysplit={stars}" in text, f"missing ptysplit={stars} in raw .screen: {text!r}"
 PY
 
 # Remove f3key from vault so read-time masking cannot hide an unmasked disk artifact.
@@ -280,8 +281,9 @@ case "$pty_logs_after_rm" in
   *"$f3_val"*) fail "compressed pty .log leaked plain secret after vault rm!" ;;
 esac
 pty_peek_after_rm="$("$BM" peek f3-pty-test)"
+stars="$(python3 -c 'import sys; print("*" * len(sys.argv[1]))' "$f3_val")"
 case "$pty_peek_after_rm" in
-  *"pty=[secret:f3key]"*"ptysplit=[secret:f3key]"*) ;;
+  *"pty=$stars"*"ptysplit=$stars"*) ;;
   *) fail "pty .screen was not masked on write: $pty_peek_after_rm" ;;
 esac
 case "$pty_peek_after_rm" in

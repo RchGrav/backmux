@@ -228,10 +228,13 @@ void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
                               struct bm_mask_stream **stream, unsigned channel);
 void backmux_broker_log_flush_all(int logfd, int output_index, uint64_t *log_offset,
                                   struct bm_mask_stream *streams[2], bool pty);
+int backmux_broker_replay_pending(int output, bool split_output, bool pty,
+                                  struct bm_mask_stream *streams[2]);
 int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker,
                                       unsigned char **blob, size_t *len);
 char *backmux_broker_format_msg_line(struct bm_masker *masker, const char *id, bool from_call,
                                      const char *label, const char *text, size_t len, size_t *out_len);
+void backmux_broker_unset_secret_env(const struct backmux_console_options *options);
 void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2]);
 
 #endif /* BACKMUX_CONSOLE_INTERNAL_H */

@@ -86,7 +86,7 @@ int backmux_follow_indexed_log(const struct backmux_store *store, const struct b
  * foreground: Ctrl-C goes to the program, Ctrl-Space ] leaves it running.
  * notify_fd (>= 0) is the waiter-done pipe closed after drain and stamp. */
 int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                 const struct backmux_run_record *r, const char *label, int notify_fd);
+                                 const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd);
 void backmux_rollback_spawned_group(pid_t pid, pid_t pgid);
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms);
 const char *backmux_state_str(enum run_state s);

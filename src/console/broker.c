@@ -522,7 +522,8 @@ static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
 static int replay_attach(struct broker *b, struct attach_client *c) {
     if (b->replayed) return 0;
     b->replayed = true;
-    return backmux_console_replay_output(c->output, c->split_output, b->log_path, b->log_start);
+    if (backmux_console_replay_output(c->output, c->split_output, b->log_path, b->log_start) != 0) return -1;
+    return backmux_broker_replay_pending(c->output, c->split_output, b->ep.pty, b->log_mask);
 }
 
 /* The screen as a repaint for a raw attach client. */
@@ -1856,6 +1857,7 @@ void backmux_run_console_broker(int parent_pipe,
         b.ep = (struct program_endpoint){.in_fd = master, .out_fd = master, .err_fd = -1, .pty = true};
         if ((!options || !options->chat) && set_fd_nonblocking(master) != 0) broker_fail_errno(&b, errno);
     }
+    backmux_broker_unset_secret_env(options);
     if (options && options->chat) {
         struct chat_host host = {
             .screen = b.screen,
