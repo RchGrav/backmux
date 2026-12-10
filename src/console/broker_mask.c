@@ -16,26 +16,9 @@ static void write_compressed_chunked(int logfd, int output_index, uint64_t *log_
     }
 }
 
-static void zero_bytes(void *p, size_t n) {
-    if (!p || !n) return;
-    volatile unsigned char *v = p;
-    while (n--) *v++ = 0;
-}
-
-static size_t split_cross_channel(const uint8_t *prev, size_t prev_len, const uint8_t *out, size_t out_len) {
-    if (out_len >= prev_len && memcmp(out, prev, prev_len) == 0) return prev_len;
-    size_t k = 0;
-    while (k < prev_len && k < out_len && out[k] == prev[k]) k++;
-    if (k < out_len && out_len - k >= 8 && memcmp(out + k, "[secret:", 8) == 0) {
-        const uint8_t *close = memchr(out + k + 8, ']', out_len - (k + 8));
-        if (close) return (size_t)(close - out) + 1;
-    }
-    return out_len < prev_len ? out_len : prev_len;
-}
-
 void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
                               struct bm_masker *masker, struct bm_mask_stream **stream,
-                              unsigned *last_channel, unsigned channel, const char *buf, size_t len) {
+                              unsigned channel, const char *buf, size_t len) {
     if (len == 0) return;
     if (!masker) {
         (void)backmux_output_write_compressed(logfd, output_index, log_offset, channel, buf, len);
@@ -46,42 +29,12 @@ void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
         *stream = bm_mask_stream_new(masker, err, sizeof(err));
         if (!*stream) return; /* fail closed: never write raw secret */
     }
-    const uint8_t *p_ptr = NULL;
-    size_t p_len = 0;
-    bm_mask_stream_pending(*stream, &p_ptr, &p_len);
-    unsigned prev_ch = (p_len > 0 && last_channel && *last_channel) ? *last_channel : channel;
-    uint8_t *prev_copy = NULL;
-    if (p_len > 0 && prev_ch != channel) {
-        prev_copy = malloc(p_len);
-        if (!prev_copy) return; /* fail closed */
-        memcpy(prev_copy, p_ptr, p_len);
-    }
     uint8_t *out = NULL;
     size_t out_len = 0;
-    if (bm_mask_stream_push(*stream, (const uint8_t *)buf, len, &out, &out_len, err, sizeof(err)) != BM_OK) {
-        zero_bytes(prev_copy, p_len);
-        free(prev_copy);
+    if (bm_mask_stream_push(*stream, (const uint8_t *)buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
         return;
-    }
-    if (out_len > 0) {
-        if (prev_copy) {
-            size_t split = split_cross_channel(prev_copy, p_len, out, out_len);
-            if (split > 0) write_compressed_chunked(logfd, output_index, log_offset, prev_ch, out, split);
-            if (out_len > split) write_compressed_chunked(logfd, output_index, log_offset, channel, out + split, out_len - split);
-        } else {
-            write_compressed_chunked(logfd, output_index, log_offset, channel, out, out_len);
-        }
-    }
-    zero_bytes(prev_copy, p_len);
-    free(prev_copy);
+    if (out_len > 0) write_compressed_chunked(logfd, output_index, log_offset, channel, out, out_len);
     bm_bytes_free(out, out_len);
-    if (last_channel) {
-        const uint8_t *np = NULL;
-        size_t nlen = 0;
-        bm_mask_stream_pending(*stream, &np, &nlen);
-        if (nlen == 0) *last_channel = 0;
-        else if (p_len == 0 || nlen <= len) *last_channel = channel;
-    }
 }
 
 void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
@@ -97,14 +50,25 @@ void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
     *stream = NULL;
 }
 
-int backmux_broker_replay_pending(int output, bool split_output, struct bm_mask_stream *stream,
-                                  unsigned channel) {
-    if (!stream) return 0;
-    const uint8_t *ptr = NULL;
-    size_t len = 0;
-    bm_mask_stream_pending(stream, &ptr, &len);
-    if (ptr && len > 0)
-        return backmux_console_emit_output(output, split_output, channel, (const char *)ptr, len);
+void backmux_broker_log_flush_all(int logfd, int output_index, uint64_t *log_offset,
+                                  struct bm_mask_stream *streams[2], bool pty) {
+    backmux_broker_log_flush(logfd, output_index, log_offset, &streams[0],
+                             pty ? BACKMUX_OUTPUT_TERMINAL : BACKMUX_OUTPUT_STDOUT);
+    backmux_broker_log_flush(logfd, output_index, log_offset, &streams[1], BACKMUX_OUTPUT_STDERR);
+}
+
+int backmux_broker_replay_pending(int output, bool split_output,
+                                  struct bm_mask_stream *const streams[2], bool pty) {
+    const unsigned ch[2] = {pty ? BACKMUX_OUTPUT_TERMINAL : BACKMUX_OUTPUT_STDOUT, BACKMUX_OUTPUT_STDERR};
+    for (int i = 0; i < 2; i++) {
+        if (!streams[i]) continue;
+        const uint8_t *ptr = NULL;
+        size_t len = 0;
+        bm_mask_stream_pending(streams[i], &ptr, &len);
+        if (ptr && len > 0 &&
+            backmux_console_emit_output(output, split_output, ch[i], (const char *)ptr, len) != 0)
+            return -1;
+    }
     return 0;
 }
 
@@ -290,10 +254,12 @@ void backmux_broker_unset_secret_env(const struct backmux_console_options *optio
     }
 }
 
-void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream **stream) {
-    if (stream && *stream) {
-        bm_mask_stream_free(*stream);
-        *stream = NULL;
+void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2]) {
+    for (int i = 0; i < 2; i++) {
+        if (streams && streams[i]) {
+            bm_mask_stream_free(streams[i]);
+            streams[i] = NULL;
+        }
     }
     if (masker && *masker) {
         bm_masker_free(*masker);
