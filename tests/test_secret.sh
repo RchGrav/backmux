@@ -79,10 +79,13 @@ if "$BM" secret rm zebra-key >/dev/null 2>&1; then
   fail "secret rm succeeded on missing key"
 fi
 
-# 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference.
+# 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference,
+# and write-time masking keeps the raw secret out of <id>.log on disk.
 printf 'super-secret-launch-val-999' | "$BM" secret set demo || fail "secret set demo failed"
-launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c 'printf "%s" "$MY_API_KEY"')"
-[ "$launch_out" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $launch_out"
+launch_file="$TMP/launch-secret.out"
+launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$launch_file\"; printf '%s' \"\$MY_API_KEY\"")"
+[ "$(cat "$launch_file")" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $(cat "$launch_file")"
+[ "$launch_out" = "[secret:demo]" ] || fail "expected masked run output '[secret:demo]', got: $launch_out"
 rec_file="$(grep -rl 'secret-launch-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$rec_file" ] || fail "missing process record json"
 grep -q 'MY_API_KEY=demo' "$rec_file" || fail "record missing secret reference MY_API_KEY=demo"
@@ -176,4 +179,113 @@ assert answers[4]["error"]["code"] == -32602, f"--secret arg not refused: {answe
 assert answers[5]["error"]["code"] == -32602, f"--secret= arg not refused: {answers[5]}"
 PY
 
-echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/peek/wrap masking, mcp secret refusal)"
+# 16. F3: Write-time masking on <id>.log (single-write and chunk-split) for non-PTY run,
+# detached non-PTY (-d), and PTY detach (<id>.log + <id>.screen).
+f3_val='f3-top-secret-value-987654321'
+printf '%s' "$f3_val" | "$BM" secret set f3key || fail "secret set f3key failed"
+
+"$BM" run --name f3-run-test --secret F3=f3key -- python3 -c '
+import os, sys, time
+s = os.environ["F3"]
+sys.stdout.write("single=" + s + "\n")
+sys.stdout.flush()
+half = len(s) // 2
+sys.stdout.write("split=" + s[:half])
+sys.stdout.flush()
+time.sleep(0.05)
+sys.stdout.write(s[half:] + "\n")
+sys.stdout.flush()
+' >/dev/null || fail "f3-run-test failed"
+
+f3_rec="$(grep -rl 'f3-run-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+[ -f "$f3_rec" ] || fail "missing f3-run-test record"
+f3_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$f3_rec")"
+f3_output="${f3_log%.log}.output"
+[ -f "$f3_log" ] || fail "missing raw log $f3_log"
+grep -q 'single=\[secret:f3key\]' "$f3_log" || fail "raw .log missing single=[secret:f3key]: $(cat "$f3_log")"
+grep -q 'split=\[secret:f3key\]' "$f3_log" || fail "raw .log missing split=[secret:f3key]: $(cat "$f3_log")"
+if grep -q "$f3_val" "$f3_log"; then
+  fail "raw .log leaked plain secret value!"
+fi
+if [ -f "$f3_output" ] && grep -aq "$f3_val" "$f3_output"; then
+  fail "raw .output leaked plain secret value!"
+fi
+
+# Detached non-PTY (-d --secret) must also mask raw <id>.log on disk.
+"$BM" -d --quiet --name f3-det-test --secret F3=f3key -- sh -c 'printf "det=%s\n" "$F3"' >/dev/null
+"$BM" wait f3-det-test --exit --timeout 5000 >/dev/null || true
+f3_det_rec="$(grep -rl 'f3-det-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+[ -f "$f3_det_rec" ] || fail "missing f3-det-test record"
+f3_det_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$f3_det_rec")"
+[ -f "$f3_det_log" ] || fail "missing raw detached log $f3_det_log"
+grep -q 'det=\[secret:f3key\]' "$f3_det_log" || fail "raw detached .log missing det=[secret:f3key]: $(cat "$f3_det_log")"
+if grep -q "$f3_val" "$f3_det_log"; then
+  fail "raw detached .log leaked plain secret value!"
+fi
+
+# PTY detach: both compressed <id>.log and HSNAP3 <id>.screen must be masked on disk.
+"$BM" detach --name f3-pty-test --secret F3=f3key -- python3 -c '
+import os, sys, time
+s = os.environ["F3"]
+sys.stdout.write("pty=" + s + "\n")
+sys.stdout.flush()
+half = len(s) // 2
+sys.stdout.write("ptysplit=" + s[:half])
+sys.stdout.flush()
+time.sleep(0.05)
+sys.stdout.write(s[half:] + "\n")
+sys.stdout.flush()
+' >/dev/null
+"$BM" wait f3-pty-test --exit --timeout 5000 >/dev/null || true
+f3_pty_rec="$(grep -rl 'f3-pty-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
+[ -f "$f3_pty_rec" ] || fail "missing f3-pty-test record"
+f3_pty_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$f3_pty_rec")"
+f3_pty_screen="${f3_pty_log%.log}.screen"
+[ -f "$f3_pty_log" ] || fail "missing raw pty log $f3_pty_log"
+[ -f "$f3_pty_screen" ] || fail "missing raw pty screen $f3_pty_screen"
+if grep -aq "$f3_val" "$f3_pty_log"; then
+  fail "raw pty .log leaked plain secret value!"
+fi
+# Parse raw HSNAP3 .screen directly from disk and verify cells are masked.
+python3 - "$f3_pty_screen" "$f3_val" <<'PY' || fail "raw .screen leaked plain secret value or missed masking!"
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+val = sys.argv[2]
+assert data[:8] == b"HSNAP3\x00\x00", "bad HSNAP3 magic"
+rows, cols = struct.unpack_from("<HH", data, 8)
+title_len = struct.unpack_from("<H", data, 39)[0]
+title = data[41:41 + title_len].decode("utf-8", errors="replace")
+assert val not in title, "plain secret found in .screen title"
+pos = 41 + title_len
+chars = []
+for _ in range(rows * cols):
+    ch = struct.unpack_from("<I", data, pos)[0]
+    mcount = data[pos + 15]
+    pos += 16 + 4 * mcount
+    chars.append(chr(ch) if ch else " ")
+text = "".join(chars)
+assert val not in text, f"plain secret found in raw .screen cells: {text!r}"
+assert "pty=[secret:f3key]" in text, f"missing pty=[secret:f3key] in raw .screen: {text!r}"
+assert "ptysplit=[secret:f3key]" in text, f"missing ptysplit=[secret:f3key] in raw .screen: {text!r}"
+PY
+
+# Remove f3key from vault so read-time masking cannot hide an unmasked disk artifact.
+"$BM" secret rm f3key || fail "secret rm f3key failed"
+pty_logs_after_rm="$("$BM" logs f3-pty-test)"
+case "$pty_logs_after_rm" in
+  *"pty=[secret:f3key]"*"ptysplit=[secret:f3key]"*) ;;
+  *) fail "compressed pty .log was not masked on write: $pty_logs_after_rm" ;;
+esac
+case "$pty_logs_after_rm" in
+  *"$f3_val"*) fail "compressed pty .log leaked plain secret after vault rm!" ;;
+esac
+pty_peek_after_rm="$("$BM" peek f3-pty-test)"
+case "$pty_peek_after_rm" in
+  *"pty=[secret:f3key]"*"ptysplit=[secret:f3key]"*) ;;
+  *) fail "pty .screen was not masked on write: $pty_peek_after_rm" ;;
+esac
+case "$pty_peek_after_rm" in
+  *"$f3_val"*) fail "pty .screen leaked plain secret after vault rm!" ;;
+esac
+
+echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/peek/wrap masking, write-time .log/.screen masking, mcp secret refusal)"

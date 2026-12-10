@@ -27,6 +27,7 @@ int backmux_console_set_detach_keys(const unsigned char *keys, size_t len);
  * what detach does; q, the key before, reads as quit. */
 #define BACKMUX_DETACH_KEY_DEFAULT ']'
 #define BACKMUX_CHAT_KEY_DEFAULT 'c'    /* the prefix then c: chat */
+struct bm_masker;
 struct backmux_console_options {
     unsigned short rows, cols;
     /* A fresh launch on the person's terminal starts inline: the screen
@@ -53,6 +54,8 @@ struct backmux_console_options {
      * rebuilds a shell's workload inside the shell. */
     const char *initial_input;
     const struct backmux_sandbox_cfg *sandbox;
+    /* Write-time secret masker for --secret launches (owned by broker once started). */
+    struct bm_masker *secret_masker;
 };
 /* The detach sequence (--detach-keys, otherwise Ctrl-Space ]): copies up to
  * cap bytes and returns the full sequence length. */

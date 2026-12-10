@@ -14,10 +14,15 @@ struct backmux_output_event {
     bool compressed;
 };
 
+struct bm_masker;
+struct bm_mask_stream;
+
 struct backmux_output_capture {
     int log, index;
     int pipe[2][2];
     off_t end;
+    struct bm_masker *masker; /* borrowed; caller frees */
+    struct bm_mask_stream *mask_stream[2];
 };
 
 int backmux_output_index_path(const char *log, char *out, size_t n);
@@ -30,6 +35,7 @@ bool backmux_output_event_decode(const unsigned char bytes[BACKMUX_OUTPUT_EVENT_
 int backmux_output_write_compressed(int log, int index, uint64_t *offset, uint32_t stream, const char *bytes, size_t size);
 int backmux_output_read_compressed(int fd, const struct backmux_output_event *event, char bytes[BACKMUX_OUTPUT_BLOCK_SIZE], size_t *size);
 int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path);
+void backmux_output_capture_set_masker(struct backmux_output_capture *capture, struct bm_masker *masker);
 int backmux_output_capture_child(struct backmux_output_capture *capture);
 int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status,
                               volatile sig_atomic_t *stop);

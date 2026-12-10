@@ -3,6 +3,7 @@
 #include "backmux/core.h"
 #include "backmux/output.h"
 #include "backmux/term.h"
+#include "backmux_core.h"
 #include "th.h"
 
 #define COMPRESSED_FLAG UINT32_C(0x80000000)
@@ -158,8 +159,18 @@ static void close_fd(int *fd) {
 void backmux_output_capture_close(struct backmux_output_capture *capture) {
     close_fd(&capture->log);
     close_fd(&capture->index);
-    for (int stream = 0; stream < 2; stream++)
+    for (int stream = 0; stream < 2; stream++) {
         for (int end = 0; end < 2; end++) close_fd(&capture->pipe[stream][end]);
+        if (capture->mask_stream[stream]) {
+            bm_mask_stream_free(capture->mask_stream[stream]);
+            capture->mask_stream[stream] = NULL;
+        }
+    }
+    capture->masker = NULL;
+}
+
+void backmux_output_capture_set_masker(struct backmux_output_capture *capture, struct bm_masker *masker) {
+    if (capture) capture->masker = masker;
 }
 
 int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path) {
@@ -190,7 +201,8 @@ int backmux_output_capture_child(struct backmux_output_capture *capture) {
     return 0;
 }
 
-static void save_output(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n) {
+static void write_output_bytes(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n) {
+    if (n == 0) return;
     if (backmux_write_all(capture->log, buf, n) != 0) {
         close_fd(&capture->index);
         return;
@@ -199,6 +211,37 @@ static void save_output(struct backmux_output_capture *capture, unsigned stream,
         backmux_output_index_append(capture->index, (uint64_t)capture->end, stream, (uint32_t)n) != 0)
         close_fd(&capture->index);
     capture->end += (off_t)n;
+}
+
+static void save_output(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n) {
+    if (!capture->masker) {
+        write_output_bytes(capture, stream, buf, n);
+        return;
+    }
+    int idx = (stream == BACKMUX_OUTPUT_STDERR) ? 1 : 0;
+    char err[128] = {0};
+    if (!capture->mask_stream[idx]) {
+        capture->mask_stream[idx] = bm_mask_stream_new(capture->masker, err, sizeof(err));
+        if (!capture->mask_stream[idx]) return; /* fail closed: never write raw secret */
+    }
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    if (bm_mask_stream_push(capture->mask_stream[idx], (const uint8_t *)buf, n, &out, &out_len, err, sizeof(err)) != BM_OK)
+        return;
+    if (out_len > 0) write_output_bytes(capture, stream, (const char *)out, out_len);
+    bm_bytes_free(out, out_len);
+}
+
+static void flush_output_stream(struct backmux_output_capture *capture, int idx) {
+    if (!capture->mask_stream[idx]) return;
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    char err[128] = {0};
+    if (bm_mask_stream_finish(capture->mask_stream[idx], &out, &out_len, err, sizeof(err)) == BM_OK && out_len > 0)
+        write_output_bytes(capture, BACKMUX_OUTPUT_STDOUT + (unsigned)idx, (const char *)out, out_len);
+    bm_bytes_free(out, out_len);
+    bm_mask_stream_free(capture->mask_stream[idx]);
+    capture->mask_stream[idx] = NULL;
 }
 
 int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status,
@@ -229,9 +272,14 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
             char buf[16384];
             ssize_t bytes = read(ready[i].fd, buf, sizeof(buf));
             if (bytes > 0) save_output(capture, BACKMUX_OUTPUT_STDOUT + (unsigned)i, buf, (size_t)bytes);
-            else if (bytes == 0 || errno != EINTR) close_fd(&capture->pipe[i][0]);
+            else if (bytes == 0 || errno != EINTR) {
+                flush_output_stream(capture, i);
+                close_fd(&capture->pipe[i][0]);
+            }
         }
     }
+    flush_output_stream(capture, 0);
+    flush_output_stream(capture, 1);
     while (!ended) {
         if (stop && *stop && !signaled) {
             signaled = true;
