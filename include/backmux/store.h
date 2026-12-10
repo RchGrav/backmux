@@ -231,6 +231,11 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
 typedef int (*backmux_inbox_fn)(time_t at, const char *from, const char *text, size_t len, void *ctx);
 int backmux_inbox_dir(const struct backmux_store *s, char *out, size_t n);
 bool backmux_inbox_live(const struct backmux_store *s, const char *name);
+/* Seconds until name stops being live by the clock, 0 if it is not live now.
+ * Expiry is a time, not an event: a waiter bounds its wait by this. */
+long backmux_inbox_live_left_s(const struct backmux_store *s, const char *name);
+/* The path of name's message file, which may not exist yet. */
+int backmux_inbox_msgs_path(const struct backmux_store *s, const char *name, char *out, size_t n);
 void backmux_inbox_touch(const struct backmux_store *s, const char *name);
 int backmux_inbox_find(const struct backmux_store *s, const char *key, char *name, size_t n);
 int backmux_inbox_owner(const struct backmux_store *s, const char *name, char *program, size_t n);

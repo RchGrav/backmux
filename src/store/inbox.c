@@ -50,12 +50,23 @@ static bool fresh(const struct stat *st) {
 /* A name a rename gave up lives only while a terminal reads it (four times
  * a second): once none does - it ended, crashed, or the rename came from the
  * command line with no terminal open - it takes no more messages. */
-bool backmux_inbox_live(const struct backmux_store *s, const char *name) {
+long backmux_inbox_live_left_s(const struct backmux_store *s, const char *name) {
     char path[BACKMUX_PATH_MAX];
     struct stat st;
-    if (inbox_path(s, name, ".who", path, sizeof(path)) != 0) return false;
-    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
-    return fresh(&st) && (time(NULL) - st.st_mtime <= 10 || !backmux_inbox_renamed(s, name));
+    if (inbox_path(s, name, ".who", path, sizeof(path)) != 0) return 0;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    long age = (long)(time(NULL) - st.st_mtime);
+    long left = BACKMUX_INBOX_TTL_S - age + 1;
+    if (left > 0 && backmux_inbox_renamed(s, name) && 11 - age < left) left = 11 - age;
+    return left > 0 ? left : 0;
+}
+
+bool backmux_inbox_live(const struct backmux_store *s, const char *name) {
+    return backmux_inbox_live_left_s(s, name) > 0;
+}
+
+int backmux_inbox_msgs_path(const struct backmux_store *s, const char *name, char *out, size_t n) {
+    return inbox_path(s, name, ".msgs", out, n);
 }
 
 void backmux_inbox_touch(const struct backmux_store *s, const char *name) {
