@@ -38,11 +38,18 @@ directory is `/`. Use `--workdir` to select another directory explicitly.
 | `--rm` | Remove the process and its output artifacts at exit. |
 | `--restart POLICY` | Use `no`, `always`, `unless-stopped`, or `on-failure[:N]` on a nonterminal process. |
 | `--detach-keys KEYS` | Set the attachment's detach sequence. |
+| `--sandbox` | Run the program in a sandbox that hides the store, config, and vault, mounts a private `/tmp`, and drops `BACKMUX_*` environment variables. |
+| `-v`, `--volume HOST:PATH[:ro]` | With `--sandbox`, bind-mount `HOST` at `PATH`, read-only with `:ro`. |
+| `--read-only` | With `--sandbox`, keep the filesystem read-only except the working directory, `/tmp`, writable `-v` targets, and `--tmpfs` paths. |
+| `--tmpfs PATH` | With `--sandbox`, mount a private writable `tmpfs` at `PATH`. |
+| `--network MODE` | With `--sandbox`, select network isolation: `none` (default) or `host`. |
 
 Missing programs return 127. Programs that cannot execute due to access or
 format errors return 126. The `run` and `create` parsers report Docker-style
-option errors with status 125. Options that configure containers, including
-mounts, published ports, and capabilities, produce an error.
+option errors with status 125. Without `--sandbox`, isolation options (`-v`,
+`--read-only`, `--tmpfs`, `--network`) are refused with a hint to pass
+`--sandbox`. Port publishing (`-p`), `--privileged`, and capability flags
+(`--cap-add`, `--cap-drop`) remain refused.
 
 `start -a` follows the execution's output. `start -i` also connects input
 where the process supports it. `stop` and `restart` send SIGTERM by default.

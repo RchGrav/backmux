@@ -66,6 +66,15 @@ PROGRAM SETTINGS
                    set a fixed delay for an active restart policy; 0 means
                    no delay. Default: 1 s, doubling to 30 s; reset after
                    a run lasting at least 10 s.
+  --sandbox        run the program in an isolated sandbox (hides the store,
+                   config, and vault; private /tmp; strips BACKMUX_* env)
+  -v, --volume HOST:PATH[:ro]
+                   with --sandbox, bind-mount HOST at PATH (:ro read-only)
+  --read-only      with --sandbox, keep filesystem read-only except cwd,
+                   /tmp, writable -v targets, and --tmpfs paths
+  --tmpfs PATH     with --sandbox, mount a private writable tmpfs at PATH
+  --network MODE   with --sandbox, select network isolation: none (default)
+                   or host
 
 ATTACHMENT AND LOGS
   Ctrl-Space ]     detach the active pane; its process keeps running
@@ -94,10 +103,17 @@ COMPATIBILITY
   --console        start a detached terminal process (equivalent to -dt).
                    The console command is a separate alias for attach.
 
-Backmux launches host programs with the invoker's privileges. It does not
-provide container images, port publishing, volume mounts, or capability
-management. Programs normally start in the current working directory;
-launches under sudo start in /. Use a shell or program option to change
-directories when needed.
+Backmux launches host programs with the invoker's privileges by default.
+Pass --sandbox to enable process isolation with -v, --read-only, --tmpfs,
+and --network. Under --sandbox, HOME and harness config/hook files stay
+read-only; only each harness's state allow-list (sessions, logs, existing
+credentials) is writable. For claude, --sandbox overlays ~/.claude with a
+private tmpfs (CLAUDE_CONFIG_DIR=~/.claude) and seeds ~/.claude/.claude.json
+from host ~/.claude.json so sign-in, settings, trust, and MCP config carry
+in while sandbox edits never persist to host ~/.claude.json. Container
+images, port publishing, --privileged, and capability flags remain refused.
+Programs normally start in the current working directory; launches under
+sudo start in /. Use a shell or program option to change directories when
+needed.
 
 See backmux help targets, system, scripting, and aliases.

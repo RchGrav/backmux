@@ -12,7 +12,8 @@ viol() {
     fail=1
   fi
 }
-viol "src/core include/backmux/core.h"                                          'platform|store|term|console|access|runtime|cli'
+viol "src/core include/backmux/core.h"                                          'platform|store|term|console|access|runtime|cli|sandbox'
+viol "src/sandbox include/backmux/sandbox.h"                                    'platform|store|term|console|access|runtime|cli'
 viol "src/screen include/backmux/screen.h"                                      'platform|store|term|console|access|runtime|cli'
 viol "src/viewer include/backmux/log_viewer.h"                                  'platform|store|term|console|access|runtime|cli'
 viol "src/link include/backmux/link.h"                                          'platform|store|term|console|access|runtime|cli|shim'

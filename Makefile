@@ -38,6 +38,7 @@ endif
 # under src/; the layers live in src/<layer>/.
 SRCS := $(wildcard src/*.c) \
         $(wildcard src/core/*.c) \
+        $(wildcard src/sandbox/*.c) \
         $(wildcard src/link/*.c) \
         $(wildcard src/platform/*.c) \
         $(wildcard src/store/*.c) \
@@ -52,7 +53,7 @@ SRCS := $(wildcard src/*.c) \
 # The shim: the program a --host launch copies to a remote machine to run a
 # process there (src/shim). It has its own main, and only what it uses:
 # the terminal's model, the PTY, and the recorder. No store, no CLI.
-SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) \
+SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) $(wildcard src/sandbox/*.c) \
              src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/term/spawn.c \
              $(wildcard src/console/record*.c)
 # No player and no help: help.c reads the pages compiled into backmux alone.
@@ -74,6 +75,8 @@ HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := gen/help_text.c
 DEFAULT_ALLOW_TXT := data/sandbox/default-allow.txt
 DEFAULT_ALLOW_GEN := gen/default_allow.c
+HARNESS_PATHS_TXT := data/sandbox/harness-paths.txt
+HARNESS_PATHS_GEN := gen/harness_paths.c
 # The shims a --host launch copies to a remote machine, embedded: the one
 # built here, and those for other systems and processors in remote-builds/
 # (scripts/build_remote_builds.sh makes them). The shim built here is named
@@ -95,9 +98,9 @@ endif
 REMOTE_GEN := gen/remote_embed.c
 STRIP ?= strip
 
-OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/remote_embed.o $(VTERM_OBJS)
-SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/harness_paths.o obj/gen/remote_embed.o $(VTERM_OBJS)
+SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) obj/gen/harness_paths.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/harness_paths.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -177,6 +180,18 @@ obj-test/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
+$(HARNESS_PATHS_GEN): $(HARNESS_PATHS_TXT) scripts/gen_harness_paths.sh
+	@mkdir -p $(dir $@)
+	sh scripts/gen_harness_paths.sh $(HARNESS_PATHS_TXT) > $@.tmp && mv $@.tmp $@
+
+obj/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj-test/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
 backmux-shim: $(SHIM_OBJS) $(TH_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(SHIM_OBJS) $(TH_LIBS)
 
@@ -244,6 +259,8 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_harnesses.sh
 	@$(MAKE) network-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh

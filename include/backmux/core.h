@@ -29,6 +29,8 @@ int backmux_format_argv_human(char *dst, size_t n, int argc, char **argv);
  * with EINVAL for an unclosed quote. */
 int backmux_split_words(const char *line, char ***argv, int *argc);
 int backmux_read_exec_handshake(int fd, int *child_errno);
+int backmux_read_exec_handshake_msg(int fd, int *child_errno, char *msg, size_t msg_cap);
+void backmux_write_exec_handshake_msg(int fd, int err_no, const char *msg);
 void backmux_format_rfc3339_utc_from_ns(int64_t unix_ns, char *out, size_t n);
 void backmux_format_duration_human(int64_t seconds, char *out, size_t n);
 bool backmux_parse_rfc3339_utc_to_ns(const char *s, int64_t *out_ns);
@@ -101,6 +103,7 @@ int backmux_json_get_argv_display(const char *j, char *out, size_t n);
 int backmux_json_get_argv_alloc(const char *j, char ***argv_out, int *argc_out);
 int backmux_json_get_env_alloc(const char *j, char ***env_out, int *envc_out);
 int backmux_json_get_secrets_alloc(const char *j, char ***out, int *count_out);
+int backmux_json_get_str_array_alloc(const char *j, const char *key, char ***out, int *count_out);
 void backmux_free_argv_alloc(char **argv, int argc);
 
 #endif /* BACKMUX_CORE_H */

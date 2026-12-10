@@ -201,4 +201,15 @@ int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, co
 int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd);
 void backmux_secret_masker_close(struct backmux_secret_masker *m);
 
+/* Sandbox launch preparation and recipe persistence (runtime/sandbox_prep.c). */
+struct backmux_sandbox_cfg;
+int backmux_sandbox_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
+                            const struct backmux_start_options *opts, const char *cwd,
+                            struct backmux_sandbox_cfg **out);
+void backmux_sandbox_exec_or_fail(const struct backmux_sandbox_cfg *cfg, int handshake_fd,
+                                  const char *exec_path, char *const *argv);
+int backmux_recipe_copy_sandbox(struct backmux_recipe *dst, const struct backmux_start_options *opts);
+void backmux_recipe_free_launch_lists(struct backmux_recipe *r);
+int backmux_report_start_failure(const char *name, int err_no, const char *detail);
+
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */
