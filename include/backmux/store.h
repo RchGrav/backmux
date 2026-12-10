@@ -149,6 +149,8 @@ int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *
 int backmux_settings_path(const char *home, char *out, size_t n);
 int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
 int backmux_settings_put(const char *home, const char *name, const char *value);
+/* Whether HTML and MP4 exports use the CRT view (true unless export-crt is "off"). */
+bool backmux_export_crt_default(const char *home);
 /* True when s is a valid ACP registry agent ID: [a-z0-9][a-z0-9-]*, 1..=64 chars. */
 bool backmux_valid_agent_id(const char *s);
 /* The folder of the saved layouts: layouts beside the settings file

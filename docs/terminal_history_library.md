@@ -29,10 +29,22 @@ the active pane. Drag on the progress bar to seek to a point in the recording.
 The HTML export embeds the selected range: the screens as recorded, and the
 lines of text a program wrote outside a screen. The browser applies recorded
 changes as you play or seek. Lines of text fill the player edge to edge at
-the font size chosen beside Speed (14 at first, 10 to 28), and reflow when
-the window or the font size changes. A screen keeps its recorded terminal
-size and scales to fit, so the font size is greyed out while the player
-shows one.
+the font size chosen beside Speed, starting at `14` with fixed choices from
+`10` to `96` plus `Fit`. `Fit` scales the terminal width in effect at the
+current playback time, including terminal resizes, to the player's width
+between 8 px and 96 px. When no terminal width is stored, `Fit` uses the
+widest line in the recording. Lines reflow when the window, playback width,
+or font size changes. A screen keeps its recorded terminal size and scales
+to fit, so the font size is greyed out while the player shows one.
+
+Both HTML and MP4 exports enable the CRT (cathode-ray tube) view by default,
+controlled by `backmux config set export-crt on|off`. HTML exports open with
+the CRT checkbox checked so browsers with WebGL turn the curved tube on at
+load; browsers without WebGL keep the plain view. MP4 exports render the
+same curved tube, scanlines, phosphor glow, RGB color fringes, vignette, and
+rounded dark bezel in C before encoding. Pass `--crt` or `--no-crt` to
+`backmux manager export` to override the setting for one export; `--crt`
+with `--no-crt` is refused with a usage error.
 
 A standalone HTML player fills the browser window and keeps the seek slider
 at the bottom. The screen scales to fit when the recording changes terminal

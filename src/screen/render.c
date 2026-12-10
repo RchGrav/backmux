@@ -2,6 +2,7 @@
 #include "backmux/screen.h"
 
 #include "font_data.h"
+#include "render_png.h"
 
 /* Snapshot -> PNG. A framebuffer of 8x16-pixel cells (times scale), an
  * optional coordinate ruler around it, a cursor ring and a mouse reticle on
@@ -12,7 +13,7 @@ typedef struct {
 } rgb;
 
 static const rgb THEME_FG = {0xd8, 0xda, 0xdf};
-static const rgb THEME_BG = {0x16, 0x18, 0x1d};
+static const rgb THEME_BG = {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
 static const rgb RULER_BG = {0x2a, 0x2e, 0x37};
 static const rgb RULER_FG = {0xf2, 0xf2, 0xf2};
 static const rgb CURSOR_MARK = {0xff, 0x3b, 0x30}; /* red: the cursor's row/column */
@@ -20,12 +21,13 @@ static const rgb MOUSE_MARK = {0x00, 0xe5, 0xff};  /* cyan: the last mouse event
 
 struct fb {
     int w, h;
-    uint8_t *px; /* PNG scanlines: per row, one filter byte then w RGB pixels */
+    size_t stride, row_off;
+    uint8_t *px; /* row-major RGB; row_off == 1 reserves a leading PNG filter byte */
 };
 
-/* Row y's first pixel; the byte before it is the row's PNG filter type. */
+/* Row y's first pixel. */
 static inline uint8_t *fb_row(const struct fb *fb, int y) {
-    return fb->px + (size_t)y * ((size_t)fb->w * 3 + 1) + 1;
+    return fb->px + (size_t)y * fb->stride + fb->row_off;
 }
 
 static void put(struct fb *fb, int x, int y, rgb c) {
@@ -474,201 +476,6 @@ static void draw_ruler(struct fb *fb, const struct backmux_snapshot *snap, int l
     }
 }
 
-/* ---- PNG encoding ------------------------------------------------------------ */
-
-static uint32_t crc_table[256];
-
-static void crc_init(void) {
-    if (crc_table[1]) return;
-    for (uint32_t n = 0; n < 256; n++) {
-        uint32_t c = n;
-        for (int k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
-        crc_table[n] = c;
-    }
-}
-
-static uint32_t crc_update(uint32_t crc, const uint8_t *buf, size_t n) {
-    for (size_t i = 0; i < n; i++) crc = crc_table[(crc ^ buf[i]) & 0xff] ^ (crc >> 8);
-    return crc;
-}
-
-struct bitw {
-    uint8_t *out;
-    size_t len, cap;
-    uint32_t acc;
-    int nbits;
-    bool oom;
-};
-
-static void bw_byte(struct bitw *w, uint8_t b) {
-    if (w->len == w->cap) {
-        size_t cap = w->cap ? w->cap * 2 : 65536;
-        uint8_t *p = realloc(w->out, cap);
-        if (!p) {
-            w->oom = true;
-            return;
-        }
-        w->out = p;
-        w->cap = cap;
-    }
-    w->out[w->len++] = b;
-}
-
-static void bw_bits(struct bitw *w, uint32_t v, int n) { /* LSB-first */
-    w->acc |= v << w->nbits;
-    w->nbits += n;
-    while (w->nbits >= 8) {
-        bw_byte(w, (uint8_t)w->acc);
-        w->acc >>= 8;
-        w->nbits -= 8;
-    }
-}
-
-static void bw_huff(struct bitw *w, uint32_t code, int n) { /* Huffman codes go MSB-first */
-    uint32_t rev = 0;
-    for (int i = 0; i < n; i++) rev |= ((code >> i) & 1) << (n - 1 - i);
-    bw_bits(w, rev, n);
-}
-
-static void emit_literal(struct bitw *w, int sym) {
-    if (sym < 144) bw_huff(w, 0x30 + sym, 8);
-    else if (sym < 256) bw_huff(w, 0x190 + sym - 144, 9);
-    else if (sym < 280) bw_huff(w, sym - 256, 7);
-    else bw_huff(w, 0xc0 + sym - 280, 8);
-}
-
-static const uint16_t len_base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-                                      35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-static const uint8_t len_extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-static const uint16_t dist_base[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
-                                       257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-static const uint8_t dist_extra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
-
-static void emit_match(struct bitw *w, int len, int dist) {
-    int li = 28;
-    while (len_base[li] > len) li--;
-    emit_literal(w, 257 + li);
-    bw_bits(w, (uint32_t)(len - len_base[li]), len_extra[li]);
-    int di = 29;
-    while (dist_base[di] > dist) di--;
-    bw_huff(w, (uint32_t)di, 5);
-    bw_bits(w, (uint32_t)(dist - dist_base[di]), dist_extra[di]);
-}
-
-/* The largest framebuffer backmux will render: 1 GiB of RGB. */
-#define PNG_MAX_FB_BYTES ((uint64_t)1 << 30)
-
-#define HASH_BITS 15
-#define WINDOW 32768
-#define MAX_CHAIN 48
-
-/* zlib stream: one final fixed-Huffman block with greedy LZ77 matching. */
-static int zlib_compress(const uint8_t *in, size_t n, uint8_t **out, size_t *out_len) {
-    if (n > INT32_MAX) return -1; /* positions are kept as int32_t */
-    struct bitw w = {0};
-    int32_t *head = malloc(sizeof(int32_t) << HASH_BITS);
-    int32_t *prev = malloc(sizeof(int32_t) * WINDOW);
-    if (!head || !prev) {
-        free(head);
-        free(prev);
-        return -1;
-    }
-    for (size_t i = 0; i < (1u << HASH_BITS); i++) head[i] = -1;
-    bw_byte(&w, 0x78);
-    bw_byte(&w, 0x01);
-    bw_bits(&w, 1, 1); /* BFINAL */
-    bw_bits(&w, 1, 2); /* fixed Huffman */
-    size_t i = 0;
-    while (i < n) {
-        int best_len = 0, best_dist = 0;
-        if (i + 3 <= n) {
-            uint32_t h = ((uint32_t)in[i] << 10 ^ (uint32_t)in[i + 1] << 5 ^ in[i + 2]) & ((1u << HASH_BITS) - 1);
-            int32_t cand = head[h];
-            int chain = MAX_CHAIN;
-            while (cand >= 0 && chain-- > 0 && i - (size_t)cand <= WINDOW - 1) {
-                size_t max = n - i < 258 ? n - i : 258;
-                size_t l = 0;
-                while (l < max && in[cand + l] == in[i + l]) l++;
-                if ((int)l > best_len) {
-                    best_len = (int)l;
-                    best_dist = (int)(i - (size_t)cand);
-                    if (l == max) break;
-                }
-                cand = prev[cand % WINDOW];
-            }
-            prev[i % WINDOW] = head[h];
-            head[h] = (int32_t)i;
-        }
-        if (best_len >= 3) {
-            emit_match(&w, best_len, best_dist);
-            for (size_t k = 1; k < (size_t)best_len && i + k + 3 <= n; k++) {
-                size_t p = i + k;
-                uint32_t h = ((uint32_t)in[p] << 10 ^ (uint32_t)in[p + 1] << 5 ^ in[p + 2]) & ((1u << HASH_BITS) - 1);
-                prev[p % WINDOW] = head[h];
-                head[h] = (int32_t)p;
-            }
-            i += (size_t)best_len;
-        } else {
-            emit_literal(&w, in[i]);
-            i++;
-        }
-    }
-    emit_literal(&w, 256);
-    if (w.nbits) bw_bits(&w, 0, 8 - w.nbits);
-    uint32_t a = 1, b = 0;
-    for (size_t k = 0; k < n; k++) {
-        a = (a + in[k]) % 65521;
-        b = (b + a) % 65521;
-    }
-    uint32_t adler = b << 16 | a;
-    for (int k = 3; k >= 0; k--) bw_byte(&w, (uint8_t)(adler >> (8 * k)));
-    free(head);
-    free(prev);
-    if (w.oom) {
-        free(w.out);
-        return -1;
-    }
-    *out = w.out;
-    *out_len = w.len;
-    return 0;
-}
-
-static int write_chunk(FILE *f, const char *type, const uint8_t *data, size_t n) {
-    uint8_t hdr[8] = {(uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n,
-                      (uint8_t)type[0], (uint8_t)type[1], (uint8_t)type[2], (uint8_t)type[3]};
-    uint32_t crc = crc_update(0xffffffffu, hdr + 4, 4);
-    crc = crc_update(crc, data, n) ^ 0xffffffffu;
-    uint8_t tail[4] = {(uint8_t)(crc >> 24), (uint8_t)(crc >> 16), (uint8_t)(crc >> 8), (uint8_t)crc};
-    if (fwrite(hdr, 1, 8, f) != 8 || (n && fwrite(data, 1, n, f) != n) || fwrite(tail, 1, 4, f) != 4) return -1;
-    return 0;
-}
-
-/* Filters the framebuffer in place (it is laid out as PNG scanlines), so the
- * image is held once, not twice: a 1000x1000 screen is 384 MB of pixels. */
-static int write_png(struct fb *fb, FILE *f) {
-    crc_init();
-    size_t stride = (size_t)fb->w * 3 + 1;
-    for (int y = 0; y < fb->h; y++) {
-        uint8_t *row = fb_row(fb, y);
-        row[-1] = 1; /* Sub filter: flat runs become zeros; right to left keeps the left neighbor intact */
-        for (size_t i = (size_t)fb->w * 3; i-- > 3;) row[i] = (uint8_t)(row[i] - row[i - 3]);
-    }
-    uint8_t *z = NULL;
-    size_t zn = 0;
-    int rc = zlib_compress(fb->px, stride * fb->h, &z, &zn);
-    if (rc != 0) return -1;
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    uint8_t ihdr[13] = {(uint8_t)(fb->w >> 24), (uint8_t)(fb->w >> 16), (uint8_t)(fb->w >> 8), (uint8_t)fb->w,
-                        (uint8_t)(fb->h >> 24), (uint8_t)(fb->h >> 16), (uint8_t)(fb->h >> 8), (uint8_t)fb->h,
-                        8, 2, 0, 0, 0};
-    rc = (fwrite(sig, 1, 8, f) == 8 && write_chunk(f, "IHDR", ihdr, 13) == 0 && write_chunk(f, "IDAT", z, zn) == 0 &&
-          write_chunk(f, "IEND", NULL, 0) == 0)
-             ? 0
-             : -1;
-    free(z);
-    return rc;
-}
-
 /* ---- entry point --------------------------------------------------------------- */
 
 void backmux_render_options_init(struct backmux_render_options *o) {
@@ -679,7 +486,8 @@ void backmux_render_options_init(struct backmux_render_options *o) {
     o->scale = 0;
 }
 
-int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct backmux_render_options *o, FILE *f) {
+static int render_snapshot(const struct backmux_snapshot *snap, const struct backmux_render_options *o,
+                           bool png_scanlines, struct fb *out) {
     int s = o->scale >= 1 && o->scale <= 4 ? o->scale : (snap->cols <= 100 ? 2 : 1);
     int cw = 8 * s, ch = 16 * s;
     int lm = 0, tm = 0;
@@ -720,15 +528,17 @@ int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct
     int foot_w = foot_chars * cw;
     int view_w = lm + snap->cols * cw;
     /* footer: a one-cell blank gutter, then its lines */
-    struct fb fb = {view_w > lm + foot_w ? view_w : lm + foot_w, tm + snap->rows * ch + (o->footer ? (1 + lines) * ch : 0),
-                    NULL};
+    int w = view_w > lm + foot_w ? view_w : lm + foot_w;
+    int h = tm + snap->rows * ch + (o->footer ? (1 + lines) * ch : 0);
+    size_t row_off = png_scanlines ? 1 : 0;
+    size_t stride = (size_t)w * 3 + row_off;
     /* Bound the framebuffer and compressor positions. */
-    uint64_t fb_bytes = ((uint64_t)fb.w * 3 + 1) * (uint64_t)fb.h;
-    if (fb.w <= 0 || fb.h <= 0 || fb_bytes > PNG_MAX_FB_BYTES || fb_bytes > SIZE_MAX) {
+    uint64_t fb_bytes = (uint64_t)stride * (uint64_t)h;
+    if (w <= 0 || h <= 0 || fb_bytes > PNG_MAX_FB_BYTES || fb_bytes > SIZE_MAX) {
         errno = EFBIG;
         return -1;
     }
-    fb.px = malloc((size_t)fb_bytes);
+    struct fb fb = {w, h, stride, row_off, malloc((size_t)fb_bytes)};
     if (!fb.px) return -1;
     fill(&fb, 0, 0, fb.w, fb.h, THEME_BG);
     bool show_cursor = snap->modes.cursor_visible;
@@ -749,7 +559,24 @@ int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct
     for (int i = 0; i < nseg; i++)
         draw_text(&fb, lm + seg_col[i] * cw, tm + snap->rows * ch + (1 + seg_line[i]) * ch, s, seg[i],
                   i == 2 ? MOUSE_MARK : RULER_FG);
-    int rc = write_png(&fb, f);
+    *out = fb;
+    return 0;
+}
+
+int backmux_snapshot_render_rgb(const struct backmux_snapshot *snap, const struct backmux_render_options *o,
+                                uint8_t **rgb_out, int *w_out, int *h_out) {
+    struct fb fb;
+    if (render_snapshot(snap, o, false, &fb) != 0) return -1;
+    *rgb_out = fb.px;
+    *w_out = fb.w;
+    *h_out = fb.h;
+    return 0;
+}
+
+int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct backmux_render_options *o, FILE *f) {
+    struct fb fb;
+    if (render_snapshot(snap, o, true, &fb) != 0) return -1;
+    int rc = backmux_render_write_png_scanlines(fb.px, fb.w, fb.h, f);
     free(fb.px);
     return rc;
 }

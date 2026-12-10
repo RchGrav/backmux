@@ -201,6 +201,12 @@ int backmux_autoload_set(const char *home, const char *name, int zone) {
     return backmux_settings_put(home, key, name);
 }
 
+bool backmux_export_crt_default(const char *home) {
+    char value[32];
+    if (!home || !*home) return true;
+    return !(backmux_settings_get(home, "export-crt", value, sizeof(value)) == 0 && !strcmp(value, "off"));
+}
+
 bool backmux_valid_agent_id(const char *s) {
     if (!s || !*s) return false;
     size_t len = 0;
