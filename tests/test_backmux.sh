@@ -6401,6 +6401,8 @@ test_lead_key_commands_and_cancel() {
 test_shell_is_a_call() {
   local rc args i
   "$BACKMUX_TEST_BIN" -dt --size 80 24 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name work --size 70 20 /bin/sh -c 'echo "ARGS:$0:$1:$2"; while IFS= read -r l; do echo "typed:$l"; done' zero --name -d </dev/null >/dev/null || return 1
+  # work is created by the shell inside term: wait on term's screen until its pane shows, then on work
+  "$BACKMUX_TEST_BIN" wait term --match 'ARGS:zero:--name:-d' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait work --match 'ARGS:zero:--name:-d' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek work >&2; return 1; }
   out_has '"shell": true' "$BACKMUX_TEST_BIN" inspect work || { "$BACKMUX_TEST_BIN" inspect work >&2; return 1; }
   if "$BACKMUX_TEST_BIN" inspect work | grep -q '"chat": true'; then echo "a shell carries chat" >&2; return 1; fi
