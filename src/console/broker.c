@@ -1252,7 +1252,7 @@ static void deliver_initial_input(struct broker *b, int64_t now) {
     if (program_write(b, b->initial_input, strlen(b->initial_input)) != 0) {
         char message[256];
         snprintf(message, sizeof(message), "Backmux could not submit terminal restoration input. %s\n", strerror(errno));
-        (void)backmux_output_write_compressed(b->logfd, b->output_index, &b->log_offset, BACKMUX_OUTPUT_STDERR, message, strlen(message));
+        backmux_broker_log_write(b->logfd, b->output_index, &b->log_offset, b->secret_masker, &b->log_mask, &b->log_mask_channel, BACKMUX_OUTPUT_STDERR, message, strlen(message));
     }
     b->initial_input = NULL;
 }

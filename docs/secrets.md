@@ -110,14 +110,14 @@ tokens, and gives them to the programs that use them.
 1. **Environment.** Just before a launch, Backmux decrypts the secrets the
    launch names and puts them into the new program's environment only. Its
    own environment, other panes, and the shell that ran the command do not
-   receive them. The launcher and waiter clear their child-secret buffers
-   after fork, and the broker unsets injected secret variables from its
-   `environ` after spawning the child (the C library may retain the freed
-   `setenv` allocation until the broker exits). The broker or waiter masker
-   holds only the launch's `--secret` values until the program ends and
-   zeroes its stored pattern and pending buffers on exit (the compiled
-   Aho-Corasick automaton and any reallocated temporary buffers are freed
-   without explicit zeroing).
+   receive them. The launcher and output-capture helper clear their
+   child-secret buffers after fork, and the broker unsets injected secret
+   variables from its `environ` after spawning the child (the C library may
+   retain the freed `setenv` allocation until the broker exits). The broker
+   or output-capture masker holds only the launch's `--secret` values until
+   the program ends and zeroes its stored pattern and pending buffers on exit
+   (the compiled Aho-Corasick automaton and any reallocated temporary buffers
+   are freed without explicit zeroing).
 2. **Standard output.** `backmux secret get NAME` (rule 3.4).
 3. **Remote machines.** The vault stays on the person's machine. For a
    launch on a remote machine, Backmux sends the values through the
@@ -148,20 +148,19 @@ tokens, and gives them to the programs that use them.
    - MCP broker tool output, `tools/list`, and upstream error messages.
    Write-time masking uses only the launch's `--secret` values as of launch:
    values added with `secret set` during a run are not masked on write.
-   Saved `.screen` and `.altscreen` snapshots cannot mask secrets split across
+   Saved `.screen` and `.altscreen` snapshots do not mask secrets split across
    hard line breaks, TUI-wrapped rows (where the program positions the cursor
    rather than soft-wrapping), or values that have scrolled partly off screen.
-   Foreground non-PTY `--secret` runs stream raw output live with zero
-   holdback (falling back to the masked `.log` if the viewer stalls behind the
-   bounded live queue). A pipe-mode client (`run -i` / `-di` without `-t`)
-   first replays the masked `.log` (plus any currently held prefix) for output
-   printed before it connected, then receives live raw output. `logs -f` and
-   `backmux --tail` (after detaching) read the stored `.log`, so they show
-   masked text and may lag on a held prefix until more bytes arrive or the
-   stream ends. When stdout and stderr are interleaved around a held prefix,
-   their relative order in the stored log is not guaranteed. Detached
-   `-d --secret` launches run with a waiter (recording an exit code) so saved
-   output is masked on write.
+   What each view shows:
+   - Foreground `run` output, `logs`, `logs -f`, `backmux --tail`, and `peek`
+     show masked output; held prefix bytes appear once the next bytes arrive
+     or the stream ends.
+   - A `-t` attach and a workspace pane show the live terminal screen unmasked.
+   - A pipe-mode client (`run -i` / `-di` without `-t`) first replays the
+     masked `.log` (plus any currently held prefix) for output printed before
+     it connected, then receives live output.
+   Detached `-d --secret` launches keep a background helper process to record
+   the exit status and mask saved output on write.
    If a vault file exists on disk but cannot be opened or decrypted, Backmux
    emits a warning on stderr: a process launched with `--secret` fails closed
    (refusing to print unmasked `peek` or `logs` output), while a process

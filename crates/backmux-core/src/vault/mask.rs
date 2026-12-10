@@ -273,8 +273,12 @@ impl MaskStream {
                     .patterns
                     .iter()
                     .any(|p| p.len() > suffix_after.len() && p.starts_with(suffix_after));
-            let could_overlap_tail = end > full_safe
-                && self.masker.longest_prefix_suffix(&self.pending[start + 1..]) > 0;
+            let suffix_len = if end > full_safe {
+                self.masker.longest_prefix_suffix(&self.pending[start + 1..])
+            } else {
+                0
+            };
+            let could_overlap_tail = suffix_len > 0 && self.pending.len() - suffix_len < end;
             if could_extend || could_overlap_tail {
                 held_start = Some(start);
                 break;

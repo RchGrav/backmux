@@ -521,7 +521,7 @@ struct live_stream_decoder {
     size_t used, remaining;
     int fd;
     bool split_output;
-    uint64_t log_pos, idx_pos;
+    uint64_t log_pos;
     bool have_pos, resumed;
 };
 
@@ -556,21 +556,24 @@ static int follow_live_output(void *ctx, const char *buf, size_t size) {
             d->used = 0;
             unsigned char tag = d->hdr[0];
             size_t plen = ((size_t)d->hdr[1] << 8) | d->hdr[2];
-            uint64_t log_end = unpack_be64(d->hdr + 3);
-            uint64_t idx_end = unpack_be64(d->hdr + 11);
-            d->log_pos = log_end;
-            d->idx_pos = idx_end;
-            d->have_pos = true;
+            uint64_t log_start = unpack_be64(d->hdr + 3);
             if (tag == 'R') {
+                if (!d->have_pos) {
+                    d->log_pos = log_start;
+                    d->have_pos = true;
+                }
                 d->resumed = true;
                 return 1; /* switch to .log catch-up */
             }
+            d->log_pos = log_start;
+            d->have_pos = true;
             d->fd = (tag == 'E' && d->split_output) ? STDERR_FILENO : STDOUT_FILENO;
             d->remaining = plen;
             continue;
         }
         size_t take = size - pos < d->remaining ? size - pos : d->remaining;
         if (backmux_write_all(d->fd, buf + pos, take) != 0) return -1;
+        d->log_pos += take;
         pos += take;
         d->remaining -= take;
     }
@@ -594,13 +597,11 @@ static int follow_detach(void *ctx) {
 static enum backmux_client_end follow_file_from(struct launch_follow *f, const struct backmux_store *store,
                                               const struct backmux_run_record *r, int notify_fd,
                                               bool keyboard, struct backmux_term_detach *keys,
-                                              bool have_resume, uint64_t log_pos, uint64_t idx_pos,
-                                              int *run_errno_out) {
+                                              bool have_resume, uint64_t log_pos, int *run_errno_out) {
     off_t start_log = have_resume ? (off_t)log_pos : (off_t)r->log_start;
     bool indexed = (r->recipe.split_output || r->recipe.compressed_output) &&
                    backmux_indexed_log_open(&f->indexed, r->log_path, start_log) == 0;
     f->indexed.compressed = r->recipe.compressed_output;
-    if (indexed && have_resume) (void)lseek(f->indexed.index, (off_t)idx_pos, SEEK_SET);
     int fd = indexed ? f->indexed.index : r->recipe.compressed_output ? -1 :
                                        backmux_open_owned_file_no_symlink(r->log_path, NULL);
     if (fd < 0) backmux_die_errno("backmux: failed to open process output");
@@ -679,10 +680,10 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
         if (!f.detached && (f.live_dec.resumed || end == BACKMUX_CLIENT_OUTPUT_ENDED)) {
             int fb_notify = f.live_dec.resumed ? notify_fd : -1;
             end = follow_file_from(&f, store, r, fb_notify, keyboard, &keys,
-                                   f.live_dec.have_pos, f.live_dec.log_pos, f.live_dec.idx_pos, &run_errno);
+                                   f.live_dec.have_pos, f.live_dec.log_pos, &run_errno);
         }
     } else {
-        end = follow_file_from(&f, store, r, notify_fd, keyboard, &keys, false, 0, 0, &run_errno);
+        end = follow_file_from(&f, store, r, notify_fd, keyboard, &keys, false, 0, &run_errno);
     }
     backmux_term_input_restore(&saved);
     if (end == BACKMUX_CLIENT_SIGNALED) backmux_term_reraise_stop();

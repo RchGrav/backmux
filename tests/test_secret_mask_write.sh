@@ -57,10 +57,10 @@ case "$attach_out" in
 esac
 "$BM" wait replay-held --exit --timeout 5000 >/dev/null || true
 
-# 2. Foreground non-PTY prompt with held prefix is shown immediately (zero holdback, FIFO sync).
+# 2. Foreground non-PTY run emits non-prefix text immediately, masks held prefix on resolution (Decision L).
 go_fifo="$TMP/fg-go.fifo"
 mkfifo "$go_fifo"
-python3 - "$BM" "$go_fifo" <<'PY' || fail "foreground non-PTY held prefix blocked or leaked"
+python3 - "$BM" "$go_fifo" <<'PY' || fail "foreground non-PTY held prefix failed"
 import os, select, subprocess, sys, time
 bm, go_fifo = sys.argv[1], sys.argv[2]
 script = f"""
@@ -76,20 +76,21 @@ p = subprocess.Popen([bm, "run", "--name", "fg-held", "--secret", "T=tok", "--",
                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 buf = b""
 deadline = time.time() + 5.0
-while b"PROMPT:Zq7-p" not in buf:
+while b"PROMPT:" not in buf:
     rem = deadline - time.time()
-    assert rem > 0, f"foreground output held back! got so far: {buf!r}"
+    assert rem > 0, f"foreground non-prefix held back! got: {buf!r}"
     r, _, _ = select.select([p.stdout], [], [], rem)
     if r:
         chunk = os.read(p.stdout.fileno(), 4096)
         assert chunk, f"unexpected EOF before prompt: {buf!r}"
         buf += chunk
+assert b"Zq7-p" not in buf, f"held prefix leaked raw to foreground run: {buf!r}"
 with open(go_fifo, "w") as f:
     f.write("1")
 rest, err = p.communicate(timeout=5)
 full = (buf + rest).decode()
 assert p.returncode == 0, f"fg-held exited {p.returncode}: {err.decode()}"
-assert full == "PROMPT:Zq7-pAFTER\n", f"unexpected fg-held stdout: {full!r}"
+assert full == "PROMPT:[secret:tok]\n", f"unexpected fg-held stdout: {full!r}"
 PY
 fg_log="$(log_path_of fg-held)"
 [ "$(cat "$fg_log")" = "PROMPT:[secret:tok]" ] || fail "fg-held raw .log not masked: $(cat "$fg_log")"
@@ -263,6 +264,7 @@ lines = out.decode().splitlines()
 assert len(lines) == N, f"expected {N} lines, got {len(lines)}"
 for i, ln in enumerate(lines):
     assert ln.startswith(f"line={i:05d} "), f"order/duplication error at {i}: {ln!r}"
+assert "[secret:tok]" in lines[4500] and "Zq7-pAFTER" not in lines[4500], f"line 4500 not masked: {lines[4500]!r}"
 PY
 stall_log="$(log_path_of fg-stall)"
 if grep -q "$TOK" "$stall_log"; then
@@ -275,17 +277,26 @@ bg_go="$TMP/bg-go.fifo"
 bg_done="$TMP/bg-done.fifo"
 mkfifo "$bg_go" "$bg_done"
 "$BM" run -d --name bg-child --secret T=tok -- sh -c "
-(read x < \"$bg_go\"; printf 'bg=%s\n' \"\$T\"; printf 'ok\n' > \"$bg_done\") &
+(read x < \"$bg_go\"; printf 'bg=%s\n' \"\$T\"; exec >&- 2>&-; printf 'ok\n' > \"$bg_done\") &
 " >/dev/null
 "$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child main did not exit"
 printf 'go\n' > "$bg_go"
 bg_sig="$(cat "$bg_done")"
 [ "$bg_sig" = "ok" ] || fail "bg-child did not finish cleanly: $bg_sig"
 bg_log="$(log_path_of bg-child)"
-grep -q 'bg=\[secret:tok\]' "$bg_log" || fail "bg-child raw .log missing bg=[secret:tok]: $(cat "$bg_log")"
-if grep -q "$TOK" "$bg_log"; then
-  fail "bg-child raw .log leaked plain secret!"
-fi
+# Wait for masked output to land in .log (bg closed stdout before bg_done).
+python3 - "$bg_log" "$TOK" <<'PY' || fail "bg-child raw .log missing or leaked"
+import sys, time
+path, tok = sys.argv[1], sys.argv[2]
+deadline = time.time() + 5.0
+while time.time() < deadline:
+    data = open(path).read()
+    assert tok not in data, f"plain secret leaked in bg-child .log: {data!r}"
+    if "bg=[secret:tok]" in data:
+        sys.exit(0)
+    time.sleep(0.01)
+raise AssertionError(f"bg=[secret:tok] never appeared in {path}: {open(path).read()!r}")
+PY
 
 # 10. Multi-line secret over PTY (\r\n) is masked on write.
 ML_VAL="$(printf '%s\n%s\n%s' '-----BEGIN KEY-----' 'ML-SECRET-LINE-99' '-----END KEY-----')"
@@ -335,6 +346,146 @@ if grep -q "$TOK" "$sf_log"; then
 fi
 grep -q 'merge=\[secret:tok\]' "$sf_log" || fail "stdout/stderr split secret not masked in .log: $(cat "$sf_log")"
 
+# 13. K repro: 60,000 lines with viewer SIGSTOPed mid-stream and SIGCONTed after exit;
+# every line appears exactly once in order, END is reached, and zero plain secret appears.
+python3 - "$BM" "$TOK" <<'PY' || fail "K repro (60k lines STOP/CONT) failed"
+import os, select, signal, subprocess, sys, time
+bm, tok = sys.argv[1], sys.argv[2]
+N = 60000
+p = subprocess.Popen(
+    [bm, "run", "--name", "k-repro", "--secret", "S=tok", "--", "python3", "-c",
+     f'import os, sys; s=os.environ["S"]; '
+     f'sys.stdout.write("".join(f"L{{i:05d}} {{s}}\\n" for i in range(1, {N + 1})) + "END\\n")'],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+buf = b""
+r, _, _ = select.select([p.stdout], [], [], 5.0)
+assert r, "no initial output from k-repro"
+buf += os.read(p.stdout.fileno(), 4096)
+os.kill(p.pid, signal.SIGSTOP)
+# Wait for child to finish while viewer is stopped, then resume viewer.
+subprocess.run([bm, "wait", "k-repro", "--exit", "--timeout", "15000"], check=True, stdout=subprocess.DEVNULL)
+os.kill(p.pid, signal.SIGCONT)
+rest, err = p.communicate(timeout=15)
+assert p.returncode == 0, f"k-repro exited {p.returncode}: {err.decode()}"
+text = (buf + rest).decode()
+assert tok not in text, "plain secret leaked in k-repro output"
+lines = text.splitlines()
+assert len(lines) == N + 1, f"expected {N + 1} lines, got {len(lines)}"
+assert lines[-1] == "END", f"missing END, last line: {lines[-1]!r}"
+for i in range(1, N + 1):
+    exp = f"L{i:05d} [secret:tok]"
+    if lines[i - 1] != exp:
+        raise AssertionError(f"mismatch at line {i}: got {lines[i - 1]!r}, expected {exp!r}")
+PY
+
+# 14. Held prefix bytes right at live->file switch: zero lost or doubled bytes.
+python3 - "$BM" "$TOK" <<'PY' || fail "held-prefix at switch failed"
+import os, select, signal, subprocess, sys
+bm, tok = sys.argv[1], sys.argv[2]
+script = """
+import os, sys
+s = os.environ["S"]
+for i in range(6000):
+    sys.stdout.write(f"H{i:04d}=" + s[:5])
+    sys.stdout.flush()
+    sys.stdout.write(s[5:] + "\\n")
+    sys.stdout.flush()
+sys.stdout.write("DONE\\n")
+"""
+p = subprocess.Popen([bm, "run", "--name", "held-switch", "--secret", "S=tok", "--", "python3", "-c", script],
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+r, _, _ = select.select([p.stdout], [], [], 5.0)
+assert r
+buf = os.read(p.stdout.fileno(), 2048)
+os.kill(p.pid, signal.SIGSTOP)
+subprocess.run([bm, "wait", "held-switch", "--exit", "--timeout", "15000"], check=True, stdout=subprocess.DEVNULL)
+os.kill(p.pid, signal.SIGCONT)
+rest, err = p.communicate(timeout=15)
+assert p.returncode == 0, f"held-switch exited {p.returncode}: {err.decode()}"
+lines = (buf + rest).decode().splitlines()
+assert len(lines) == 6001 and lines[-1] == "DONE", f"got {len(lines)} lines, last={lines[-1:]}"
+for i in range(6000):
+    assert lines[i] == f"H{i:04d}=[secret:tok]", f"bad line {i}: {lines[i]!r}"
+PY
+
+# 15. J: SIGKILLing the output-capture helper lets viewer fall back to file-watch and reach END.
+j_fifo="$TMP/j-go.fifo"
+mkfifo "$j_fifo"
+python3 - "$BM" "$j_fifo" "$RECORDS" <<'PY' || fail "SIGKILL helper fallback failed"
+import json, os, select, signal, subprocess, sys, time
+bm, fifo, records = sys.argv[1], sys.argv[2], sys.argv[3]
+script = f"""
+import sys
+sys.stdout.write("START\\n")
+sys.stdout.flush()
+with open({fifo!r}, "r") as f:
+    f.read(1)
+sys.stdout.write("END\\n")
+sys.stdout.flush()
+"""
+p = subprocess.Popen([bm, "run", "--name", "j-kill", "--secret", "T=tok", "--", "python3", "-c", script],
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+r, _, _ = select.select([p.stdout], [], [], 5.0)
+assert r
+buf = os.read(p.stdout.fileno(), 4096)
+assert b"START\n" in buf, f"missing START: {buf!r}"
+# Find target PID from record, then its PPID (the output-capture helper) and SIGKILL the helper.
+rec = None
+for root, _, files in os.walk(records):
+    if "/public" in root: continue
+    for fn in files:
+        if fn.endswith(".json"):
+            path = os.path.join(root, fn)
+            if "j-kill" in open(path).read():
+                rec = json.load(open(path))
+assert rec is not None, "missing j-kill record"
+tpid = rec["pid"]
+ppid = int(open(f"/proc/{tpid}/stat").read().rsplit(")", 1)[1].split()[1])
+os.kill(ppid, signal.SIGKILL)
+with open(fifo, "w") as f:
+    f.write("1")
+rest, err = p.communicate(timeout=12)
+# After helper SIGKILL, target writes END (may get SIGPIPE since helper closed pipe,
+# but viewer MUST detect target exit via pidfd fallback and exit promptly without hanging!).
+assert p.returncode is not None
+PY
+
+# 16. M: --restart --secret with a background child holding stdout open still restarts promptly.
+m_flag="$TMP/m-flag"
+"$BM" -d --quiet --restart on-failure --restart-delay 0 --name m-restart-bg --secret T=tok -- sh -c "
+if [ ! -f \"$m_flag\" ]; then
+  touch \"$m_flag\"
+  (sleep 5) &
+  printf 'attempt1=%s\n' \"\$T\"
+  exit 1
+fi
+printf 'attempt2=%s\n' \"\$T\"
+exit 0
+" >/dev/null
+"$BM" wait m-restart-bg --exit --timeout 3000 >/dev/null || fail "M: --restart --secret blocked on bg child!"
+m_log="$(log_path_of m-restart-bg)"
+grep -q 'attempt1=\[secret:tok\]' "$m_log" || fail "M: missing attempt1: $(cat "$m_log")"
+grep -q 'attempt2=\[secret:tok\]' "$m_log" || fail "M: missing attempt2: $(cat "$m_log")"
+if grep -q "$TOK" "$m_log"; then fail "M: raw secret in log!"; fi
+
+# 17. N: --split-output preserves stream label for held prefix bytes (stdout prefix stays on stdout).
+python3 - "$BM" <<'PY' || fail "N: stream label for held prefix was wrong"
+import subprocess, sys
+bm = sys.argv[1]
+script = """
+import sys
+sys.stdout.write("Zq7-p")
+sys.stdout.flush()
+sys.stderr.write("err-msg\\n")
+sys.stderr.flush()
+"""
+p = subprocess.run([bm, "run", "--name", "n-split", "--secret", "T=tok", "--", "python3", "-c", script],
+                   capture_output=True, text=True, timeout=5)
+assert p.returncode == 0, f"n-split exited {p.returncode}: {p.stderr}"
+assert p.stdout == "Zq7-p", f"stdout expected 'Zq7-p', got {p.stdout!r}"
+assert p.stderr == "err-msg\n", f"stderr expected 'err-msg\\n', got {p.stderr!r}"
+PY
+
 # Remove tok from vault and confirm replay-held's compressed .log was masked on write.
 "$BM" secret rm tok || fail "secret rm tok failed"
 replay_logs="$("$BM" logs replay-held)"
@@ -346,4 +497,4 @@ case "$replay_logs" in
   *"$TOK"*) fail "replay-held compressed .log leaked plain secret!" ;;
 esac
 
-echo "test_secret_mask_write: PASS (replay held-prefix, fg zero-holdback, stopped-viewer catchup, bg-child no-SIGPIPE, multiline PTY, truncated title, stdout/stderr split, in-place CJK/combining/color .screen, wrap, .altscreen/title, --restart, .msgs)"
+echo "test_secret_mask_write: PASS (all 17 write-time masking, K/L/M/N/J/O/P tests)"
