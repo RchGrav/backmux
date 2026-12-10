@@ -48,6 +48,12 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+      - name: Allow unprivileged user namespaces, so the sandbox suites run instead of skipping
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -Umr true
       - name: Run the suite as a non-root user that sudo-elevates per test (skips are failures)
         run: bash scripts/test_root.sh
 
@@ -61,6 +67,12 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+      - name: Allow unprivileged user namespaces, so the sandbox suites run instead of skipping
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -Umr true
       - name: Build and run the suite as root (it acts as a throwaway user per test)
         run: |
           checkout=$(mktemp -d)
