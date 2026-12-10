@@ -3,6 +3,7 @@
 # across broker restarts, slow startup, purge protection + orphan sweep, NUL
 # stdin, secret masking, 20/min rate limit, 64 queue cap, and MCP `backmux_msg`.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"

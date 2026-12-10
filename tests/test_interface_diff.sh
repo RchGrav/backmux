@@ -5,6 +5,7 @@
 # created. Ctrl-G opens the panel at 120x30 (list beside the diff) and at
 # 80x24 (list above the diff); Esc closes it. No real agent starts.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_interface_diff: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"

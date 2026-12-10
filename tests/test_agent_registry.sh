@@ -4,6 +4,7 @@
 # and wizard default-agent selection. Uses local registry.json and fake
 # .tar.gz archives; never touches the network.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_agent_registry: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"

@@ -2,6 +2,7 @@
 # Integration test for inline viewport shrink/reposition polish in
 # `backmux interface` at both 80x24 and 120x30 terminal sizes.
 set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
 
 if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
   echo "test_interface_polish: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"
