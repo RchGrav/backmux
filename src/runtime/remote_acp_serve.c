@@ -82,6 +82,18 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             }
             continue;
         }
+        if (!strncmp(argv[at], "--role=", 7)) {
+            role = argv[at] + 7;
+            if (strcmp(role, "operator") != 0) {
+                fprintf(stderr, "backmux: error: unknown role '%s' (supported: operator)\n", role);
+                return BACKMUX_EXIT_USAGE;
+            }
+            continue;
+        }
+        if (!strcmp(argv[at], "--role") && at + 1 >= argc) {
+            fprintf(stderr, "backmux: error: --role requires a value (supported: operator)\n");
+            return BACKMUX_EXIT_USAGE;
+        }
         if ((!strcmp(argv[at], "--id") || !strcmp(argv[at], "--host") ||
              !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
              !strcmp(argv[at], "--policy") || !strcmp(argv[at], "--role")) &&
@@ -90,8 +102,13 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             if (!strcmp(flag, "--id")) id = argv[at];
             else if (!strcmp(flag, "--host")) host = argv[at];
             else if (!strcmp(flag, "--cwd")) cwd = argv[at];
-            else if (!strcmp(flag, "--role")) role = argv[at];
-            else if (!strcmp(flag, "--policy")) {
+            else if (!strcmp(flag, "--role")) {
+                role = argv[at];
+                if (strcmp(role, "operator") != 0) {
+                    fprintf(stderr, "backmux: error: unknown role '%s' (supported: operator)\n", role);
+                    return BACKMUX_EXIT_USAGE;
+                }
+            } else if (!strcmp(flag, "--policy")) {
                 policy = argv[at];
                 if (!policy[0]) {
                     fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
