@@ -143,8 +143,10 @@ test_remote_recording() {
   b=$("$THST_TEXT" "$f" --size 60x10 --when second-line) || { echo "second-line is never on the recorded screen" >&2; return 1; }
   awk -v a="$a" -v b="$b" 'BEGIN { exit !(b - a >= 2.0) }' || { echo "second-line at $b s is not 2 s after first-line at $a s" >&2; return 1; }
   # a full-screen program: its screens come here as chunks
-  "$BACKMUX_TEST_BIN" send rrec "printf '\\033[?1049h\\033[2J'; for i in 1 2 3 4 5; do printf '\\033[5;10HTICK-%s' \$i; sleep 0.2; done; printf '\\033[?1049l'" -k Enter || return 1
+  # It keeps the last screen until the test has seen it, then returns to the shell.
+  "$BACKMUX_TEST_BIN" send rrec "printf '\\033[?1049h\\033[2J'; for i in 1 2 3 4 5; do printf '\\033[5;10HTICK-%s' \$i; sleep 0.2; done; read x; printf '\\033[?1049l'" -k Enter || return 1
   wait_screen rrec TICK-5 || return 1
+  "$BACKMUX_TEST_BIN" send rrec -k Enter || return 1
   "$BACKMUX_TEST_BIN" end rrec >/dev/null || return 1
   wait_status rrec 'Exited' || return 1
   size=$(wc -c <"${f%.thst}.th5")
