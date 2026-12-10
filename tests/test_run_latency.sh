@@ -135,7 +135,9 @@ else
 fi
 
 # 6. Sandboxed run returns promptly without leaking done_pipe/record_ready into sandbox.
-if [ "$(uname -s)" = "Linux" ] && unshare -Umr true 2>/dev/null; then
+if [ "$(id -u)" -eq 0 ]; then
+    printf '  SKIP: --sandbox refuses to run as root\n'
+elif [ "$(uname -s)" = "Linux" ] && unshare -Umr true 2>/dev/null; then
     if python3 - "$BIN" <<'PY'
 import subprocess, sys, time
 
