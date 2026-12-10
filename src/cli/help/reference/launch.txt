@@ -129,9 +129,10 @@ read-write (~/.claude or CLAUDE_CONFIG_DIR, ~/.codex or CODEX_HOME,
 coordinate with host runs. Every existing entry outside the harness write
 allow-list (and read-only placeholders for absent config paths) stays
 read-only, while script, daemon, control, and cache folders use private
-tmpfs and ~/.claude.json is seeded in private HOME. Limit: claude
-projects/*/memory, codex memories databases, and the working directory's
-own .claude/ or AGENTS.md remain writable.
+tmpfs and ~/.claude.json is seeded in private HOME. Limit: a sandboxed
+agent can still write claude projects/*/memory, codex memories databases,
+new files at the top of those folders, and the working directory's own
+.claude/ or AGENTS.md, and the person's own agents read them later.
 
 Because host HOME is hidden, ~/bin, dangling symlinks in ~/.local/bin (such
 as uv or pipx tools pointing into ~/.local/share), host credentials (~/.ssh,
