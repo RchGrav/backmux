@@ -292,6 +292,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     if (!panels && m->fl == FL_NONE && m->prompt == PROMPT_NONE && m->chat) {
                         if ((mb & 96) == 0 && !release && chat_covers(m->chat, my - 1, mx - 1))
                             m->pn.chat_top = true, m->pn.keys = PANEL_NONE;
+                        if ((mb & 99) == 0 && !release) mux_chat_click(m, my - 1, mx - 1); /* a left press: chat steps aside, or comes back */
                         chat_input(m->chat, s, k, m->now);
                     } else {
                         mux_handle_mouse(m, mb, mx, my, release);

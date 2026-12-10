@@ -162,6 +162,13 @@ void chat_show_call(struct chat *c, const char *call_id, const char *label);
  * the window; a drag that started on the window is under way. */
 bool chat_has_keyboard(const struct chat *c);
 bool chat_covers(const struct chat *c, int row, int col);
+/* The window off the pane a click went to, and back (chat_window.c). */
+void chat_rect(const struct chat *c, int *x, int *y, int *w, int *h);
+void chat_start_place(const struct chat *c, int *x, int *y, int *w, int *h);
+void chat_step_aside(struct chat *c, int x, int y, int w, int h, int64_t now);
+void chat_come_back(struct chat *c, int64_t now);
+bool chat_is_aside(const struct chat *c);
+bool chat_moving(const struct chat *c);
 bool chat_dragging(const struct chat *c);
 /* A message sent from this chat, as it went out: for the conversation log. */
 void chat_set_on_sent(struct chat *c, void (*fn)(void *app, const char *label, const char *text, size_t len));

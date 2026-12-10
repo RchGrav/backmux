@@ -265,7 +265,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         nf += (nfds_t)snf;
         int bidx = (int)nf, bnf = bus_poll_fds(m->bus, pfds + nf, BUS_POLL_FDS);
         nf += (nfds_t)bnf;
-        int timeout = m->dirty || mux_play_moving(m) || mux_manager_moving(m) ? MUX_FRAME_MS : MUX_LOOK_MS;
+        int timeout = m->dirty || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat)) ? MUX_FRAME_MS : MUX_LOOK_MS;
         int64_t bar = mux_scroll_due(m); /* the scrollback's bar hides then */
         if (bar >= 0 && bar < timeout) timeout = (int)bar + 1;
         int64_t waits = mux_link_wait_due(m); /* attaches waiting for another machine's stream */

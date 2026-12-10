@@ -18,133 +18,7 @@
  * the chat window; only forwarded keyboard and mouse input reaches the
  * underlying program. */
 
-#define CHAT_MAX_THREADS 24
-#define CHAT_MAX_MSGS 300 /* per conversation; the oldest fall off */
-#define CHAT_MAX_INPUT (64 * 1024)
-#define CHAT_MAX_INBOUND (256 * 1024)
-#define CHAT_MIN_W 28
-#define CHAT_MIN_H 6
-#define CHAT_INPUT_ROWS 3
-#define CHAT_ESC_MS 40        /* an Esc with nothing after it is the Esc key */
-#define CHAT_NOTICE_MS 5000
-#define CHAT_SEND_LIMIT_MS 90000
-#define CHAT_PICK_REFRESH_MS 1000
-#define CHAT_MOUSE_TAIL_MS 300 /* reports still in flight after reporting is turned off */
-#define CHAT_MAX_PICK 64
-/* A conversation's key (the process's id) and its title. */
-#define CHAT_KEY_LEN BACKMUX_AT_MACHINE_MAX
-#define CHAT_LABEL_LEN (ALIAS_MAX_LEN + ID_STR_LEN + 16)
-
-/* TH_OPERATOR: an agent outside any process; its replies go to its inbox under
- * that name (store/inbox.c), not to a broker. */
-enum thread_kind { TH_CALL, TH_OPERATOR, TH_OUTSIDE };
-enum msg_state { MSG_IN, MSG_SENDING, MSG_SENT, MSG_FAILED };
-
-struct chat_msg {
-    enum msg_state state;
-    time_t at;
-    char *text;
-    size_t len;
-    uint32_t serial;
-    bool with_assist; /* sent with the Assist request (the box ticked) */
-    char note[128]; /* why it failed */
-    int wrap_width; /* text_lines is for this width; 0 = not counted yet */
-    int text_lines;
-};
-
-struct chat_thread {
-    enum thread_kind kind;
-    char key[CHAT_KEY_LEN];
-    char label[CHAT_LABEL_LEN];
-    struct chat_msg *msgs;
-    int count, cap;
-    int unread;
-    int scroll; /* lines up from the newest */
-    char agent[AGENT_NAME_MAX]; /* the harness it runs (claude, codex), "" if not known */
-    int64_t active_ms;
-};
-
-struct pick_entry {
-    enum thread_kind kind;
-    char key[CHAT_KEY_LEN];
-    char label[CHAT_LABEL_LEN];
-    bool running;
-    int unread;
-    char agent[AGENT_NAME_MAX];
-};
-
-struct outbound {
-    pid_t pid; /* 0 = free slot */
-    int fd;    /* -1 once the result is in */
-    struct chat_thread *thread;
-    uint32_t serial;
-    char result[CHAT_SEND_RESULT_MAX];
-    size_t len;
-    int64_t started_ms;
-};
-
-enum grab { GRAB_NONE, GRAB_APP, GRAB_MOVE, GRAB_RESIZE, GRAB_CLOSE, GRAB_HELD };
-
-struct chat {
-    struct chat_host host;
-    /* This process's name, as agents see it and reply to it: the label on your
-     * own messages. Looked up when the window opens (the record is written
-     * after the broker starts, and a rename changes it). */
-    char self[CHAT_LABEL_LEN];
-    struct compositor *comp;
-    bool attached;
-    int trows, tcols; /* the attached terminal */
-
-    bool visible, focused, placed;
-    int ux, uy, uw, uh; /* the window where the person put it, in terminal cells */
-    int x, y, w, h;     /* ... and as it fits on the terminal right now */
-
-    struct chat_thread *threads[CHAT_MAX_THREADS];
-    int nthreads;
-    struct chat_thread *current;
-
-    char *input; /* the message being written, UTF-8 */
-    size_t in_len, in_cap, in_cur;
-    bool assist; /* the Assist box: the next message asks for help with the app on screen */
-
-    bool picking; /* recipient picker is open */
-    char filter[ALIAS_MAX_LEN + 1];
-    size_t filter_len;
-    int pick_sel;
-    struct pick_entry picks[CHAT_MAX_PICK];
-    int npicks;
-    int pick_first; /* the first entry the last frame listed */
-    int64_t picks_ms;
-    int64_t prune_ms; /* when ended conversations were last dropped */
-
-    enum grab grab;
-    int grab_dx, grab_dy;
-
-    unsigned char pend[64]; /* an escape sequence or character still arriving */
-    size_t pend_len;
-    int64_t pend_ms;
-    bool pasting;
-    bool lead_pending; /* the lead key was pressed; the next key says what it meant */
-    bool want_detach;
-    int64_t input_ms;
-    bool mouse_on; /* the terminal was asked to report the mouse */
-    int64_t mouse_off_ms;
-
-    char notice[160]; /* a line in the window: why something did not happen, or a tip */
-    bool notice_tip;
-    int64_t notice_until_ms;
-
-    struct outbound out[CHAT_MAX_OUTBOUND];
-    uint32_t serial;
-
-    bool dirty, screen_dirty;
-    void (*on_sent)(void *app, const char *label, const char *text, size_t len);
-    char screen_name[ALIAS_MAX_LEN + 1]; /* the process Assist asks about (hosted: the app pane last in focus) */
-    int cur_row, cur_col; /* where the chat's own cursor was last drawn */
-    int badge_col;        /* the corner badge's first column, -1 = none shown */
-    int body_rows;        /* of the last frame, for paging */
-    int64_t now;
-};
+#include "chat_impl.h"
 
 /* ---- looks ----------------------------------------------------------------- */
 
@@ -371,39 +245,7 @@ static int msg_lines(struct chat_msg *m, int width) {
            (m->state == MSG_FAILED ? count_lines(m->note, strlen(m->note), width - 1, true) : 0);
 }
 
-/* ---- geometry ------------------------------------------------------------------ */
-
-/* The window as it fits on the terminal: where and as large as the person
- * left it when there is room, smaller and nudged inward when there is not
- * (and back again when the terminal grows). */
-static void refit(struct chat *c) {
-    int minw = CHAT_MIN_W < c->tcols ? CHAT_MIN_W : c->tcols, minh = CHAT_MIN_H < c->trows ? CHAT_MIN_H : c->trows;
-    c->x = c->ux;
-    c->y = c->uy;
-    c->w = c->uw;
-    c->h = c->uh;
-    if (c->w > c->tcols) c->w = c->tcols;
-    if (c->h > c->trows) c->h = c->trows;
-    if (c->w < minw) c->w = minw;
-    if (c->h < minh) c->h = minh;
-    /* The whole window stays on the terminal, so its title bar and close
-     * control are always within reach. */
-    if (c->x > c->tcols - c->w) c->x = c->tcols - c->w;
-    if (c->y > c->trows - c->h) c->y = c->trows - c->h;
-    if (c->x < 0) c->x = 0;
-    if (c->y < 0) c->y = 0;
-}
-
-static void place(struct chat *c) {
-    if (!c->placed) {
-        c->uw = c->tcols - 2 < 50 ? c->tcols - 2 : 50;
-        c->uh = c->trows - 2 < 16 ? c->trows - 2 : 16;
-        c->ux = c->tcols - c->uw - 1;
-        c->uy = 1;
-        c->placed = true;
-    }
-    refit(c);
-}
+/* ---- geometry: chat_window.c ---------------------------------------------------- */
 
 struct layout {
     int body_top, body_rows;
@@ -1003,6 +845,7 @@ void chat_inbound(struct chat *c, const char *sender_id, const char *label, bool
 
 static void hide(struct chat *c) {
     c->visible = c->focused = false;
+    chat_stop_aside(c);
     c->picking = false;
     c->notice[0] = '\0';
     set_tip(c, "chat hidden", "open chat");
@@ -1034,7 +877,7 @@ static void open_chat(struct chat *c) {
     prune_threads(c); /* history replayed from the log may name processes long gone */
     c->visible = c->focused = true;
     self_label(c, c->self, sizeof(c->self));
-    place(c);
+    chat_place(c);
     if (c->current) show_thread(c, c->current);
     else {
         /* Straight to the conversation that has something new, if any. */
@@ -1210,6 +1053,7 @@ static void chat_mouse(struct chat *c, int b, int x, int y, bool release) {
         if (ev == BACKMUX_MOUSE_MOTION && (c->grab == GRAB_MOVE || c->grab == GRAB_RESIZE)) {
             /* The person is placing the window: where it lands (within the
              * terminal) is where it now belongs, at the size it has. */
+            chat_stop_aside(c);
             c->uw = c->w;
             c->uh = c->h;
             if (c->grab == GRAB_MOVE) {
@@ -1221,7 +1065,7 @@ static void chat_mouse(struct chat *c, int b, int x, int y, bool release) {
                 c->uw = col - c->x + 1;
                 c->uh = row - c->y + 1;
             }
-            refit(c);
+            chat_refit(c);
             c->ux = c->x;
             c->uy = c->y;
             c->uw = c->w;
@@ -1776,7 +1620,7 @@ int chat_render(struct chat *c, int64_t now, char **buf, size_t *len, size_t *ca
     if (backmux_screen_snapshot(c->host.screen, &snap) != 0) return -1;
     comp_begin(c->comp, &snap);
     if (c->visible) {
-        refit(c);
+        chat_move_step(c, now);
         draw_window(c);
         c->badge_col = -1;
     } else {
@@ -1851,7 +1695,8 @@ void chat_terminal_resized(struct chat *c, int rows, int cols) {
     c->trows = rows;
     c->tcols = cols;
     (void)comp_set_size(c->comp, rows, cols);
-    if (c->placed) refit(c);
+    chat_stop_aside(c);
+    if (c->placed) chat_refit(c);
     c->dirty = true;
 }
 
@@ -1976,7 +1821,7 @@ void chat_draw(struct chat *c, struct compositor *comp, int64_t now, struct comp
      * its own, and hands the rest back */
     c->mouse_on = true;
     if (c->visible) {
-        refit(c);
+        chat_move_step(c, now);
         draw_window(c);
         c->badge_col = -1;
     } else if (c->host.app_pointer) {
