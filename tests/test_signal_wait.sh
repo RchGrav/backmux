@@ -50,3 +50,48 @@ sys.exit(bad)
 PY
   if out_has slowrm "$BACKMUX_TEST_BIN" ps -a; then echo "the --rm process was not removed" >&2; return 1; fi
 }
+
+# inbox --wait sleeps on events: with nothing unread it wakes at its deadline,
+# not on a timer, and a reply ends it at once. Every msg and inbox call runs
+# from one python process, since the operator inbox name follows the sender.
+test_inbox_wait_on_events() {
+  cat > "$TEST_ROOT/inev.sh" <<SH
+#!/bin/sh
+echo ready
+while IFS= read -r line; do
+  who=\$(printf '%s' "\$line" | sed -n 's/^\[msg from \([a-z0-9_-]*\) to .*/\1/p')
+  [ -n "\$who" ] && "$BACKMUX_TEST_REAL_BIN" msg "\$who" "pong" >/dev/null 2>&1
+done
+SH
+  chmod 755 "$TEST_ROOT/inev.sh"
+  "$BACKMUX_TEST_BIN" -dt --name inev -- "$TEST_ROOT/inev.sh" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait inev --match ready --timeout 8000 >/dev/null || return 1
+  python3 - "$BACKMUX_TEST_BIN" <<'PY' || { "$BACKMUX_TEST_BIN" end inev >/dev/null 2>&1; return 1; }
+import os, resource, subprocess, sys, time
+bm = sys.argv[1]
+env = dict(os.environ, BACKMUX_ID="", BACKMUX_NAME="")
+def run(*args, timeout=15):
+    return subprocess.run([bm, *args], env=env, capture_output=True, text=True, timeout=timeout)
+r = run("msg", "inev", "hello")
+assert r.returncode == 0 and "outside any managed process" in r.stderr, r
+r = run("inbox", "--wait", "--timeout", "8000")
+assert r.returncode == 0 and "pong" in r.stdout, r
+before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
+t0 = time.monotonic()
+r = run("inbox", "--wait", "--timeout", "5000")
+took = time.monotonic() - t0
+switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
+assert r.returncode == 7, r
+assert 4.5 <= took < 9, f"the empty wait took {took:.2f} s"
+# events: a few switches; a 200 ms timer makes 25 in 5 s
+assert switches <= 18, f"{switches} voluntary context switches in a 5 s wait with nothing to read"
+p = subprocess.Popen([bm, "inbox", "--wait", "--timeout", "10000"], env=env, stdout=subprocess.PIPE, text=True)
+t0 = time.monotonic()
+assert run("msg", "inev", "again").returncode == 0
+out, _ = p.communicate(timeout=15)
+took = time.monotonic() - t0
+assert p.returncode == 0 and "pong" in out, (p.returncode, out)
+assert took < 3, f"the reply took {took:.2f} s to end the wait"
+PY
+  "$BACKMUX_TEST_BIN" end inev >/dev/null 2>&1 || true
+}
