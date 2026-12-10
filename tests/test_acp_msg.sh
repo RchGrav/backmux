@@ -5,6 +5,11 @@
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 
+if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
+  echo "test_acp_msg: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"
+  exit 0
+fi
+
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"
 if [ ! -x "$BM" ]; then
@@ -37,34 +42,27 @@ fail() {
 }
 
 wait_sock() {
-  local id="$1" i
-  for i in $(seq 1 120); do
-    [ -S "$STORE/console/$id.acp.sock" ] && return 0
-    sleep 0.05
-  done
-  fail "broker socket $id.acp.sock never appeared"
+  local id="$1"
+  python3 "$AGENT" --wait-sock "$STORE/console/$id.acp.sock" 15 \
+    || fail "broker socket $id.acp.sock never appeared"
+}
+
+wait_broker_ready() {
+  local id="$1" log="$2" count="$3"
+  python3 "$AGENT" --wait-ready "$STORE/console/$id.acp.sock" "$log" "$count" 15 \
+    || fail "broker $id never finished session setup"
 }
 
 wait_broker_down() {
-  local id="$1" i
-  for i in $(seq 1 120); do
-    if ! "$BM" list 2>/dev/null | grep -q "$id.*Running"; then
-      return 0
-    fi
-    sleep 0.05
-  done
-  fail "broker $id did not exit in time"
+  local id="$1"
+  python3 "$AGENT" --wait-exit "$STORE/$id.json" 15 \
+    || fail "broker $id did not exit in time"
 }
 
 wait_log_lines() {
-  local log="$1" want="$2" tries="${3:-150}" i n
-  for i in $(seq 1 "$tries"); do
-    n=0
-    [ -f "$log" ] && n=$(wc -l <"$log")
-    [ "$n" -ge "$want" ] && return 0
-    sleep 0.05
-  done
-  fail "$log only reached ${n:-0} lines (wanted $want)"
+  local log="$1" want="$2" timeout="${3:-15}"
+  python3 "$AGENT" --wait-prompts "$log" "$want" "$timeout" \
+    || fail "$log never reached $want session/prompt lines"
 }
 
 is_hex6() {
@@ -78,7 +76,7 @@ EXIT1="$TEST_ROOT/exit1"
 ID1="$(FAKE_ACP_PROTO=1 FAKE_ACP_LOG="$LOG1" FAKE_ACP_GATE="$GATE1" FAKE_ACP_EXIT_GATE="$EXIT1" \
   "$BM" acp --serve --name alpha -- python3 "$AGENT")"
 [ -n "$ID1" ] || fail "acp --serve printed no ID"
-wait_sock "$ID1"
+wait_broker_ready "$ID1" "$LOG1" 1
 grep -q '"acp_broker": true' "$STORE/$ID1.json" || fail "acp_broker flag missing from record"
 
 rc=0
@@ -92,7 +90,8 @@ is_hex6 "$MID1" || fail "idle msg ID not 6-hex: '$MID1'"
 wait_log_lines "$LOG1" 1
 python3 - "$LOG1" "$MID1" <<'PY' || fail "idle prompt verification failed"
 import json, sys
-msg = json.loads(open(sys.argv[1]).readline())
+prompts = [m for m in (json.loads(l) for l in open(sys.argv[1])) if m.get("method") == "session/prompt"]
+msg = prompts[0]
 mid = sys.argv[2]
 assert msg["method"] == "session/prompt", msg
 text = msg["params"]["prompt"][0]["text"]
@@ -110,7 +109,7 @@ is_hex6 "$MID_NUL" || fail "NUL stdin msg ID bad: '$MID_NUL'"
 wait_log_lines "$LOG1" 2
 python3 - "$LOG1" <<'PY' || fail "embedded NUL stdin truncated"
 import json, sys
-lines = [json.loads(l) for l in open(sys.argv[1])]
+lines = [m for m in (json.loads(l) for l in open(sys.argv[1])) if m.get("method") == "session/prompt"]
 text = lines[1]["params"]["prompt"][0]["text"]
 assert text.endswith("] before\x00after"), repr(text)
 PY
@@ -137,16 +136,13 @@ touch "$GATE1"
 wait_log_lines "$LOG1" 5
 python3 - "$LOG1" <<'PY' || fail "queued drain order failed"
 import json, sys
-lines = [json.loads(l) for l in open(sys.argv[1])]
+lines = [m for m in (json.loads(l) for l in open(sys.argv[1])) if m.get("method") == "session/prompt"]
 texts = [m["params"]["prompt"][0]["text"] for m in lines]
 assert texts[3].endswith("] queued one"), texts
 assert texts[4].endswith("] queued two"), texts
 PY
-for i in $(seq 1 60); do
-  [ ! -f "$STORE/$ID1.acp.queue" ] && break
-  sleep 0.05
-done
-[ ! -f "$STORE/$ID1.acp.queue" ] || fail "queue file should be removed when drained"
+python3 "$AGENT" --wait-gone "$STORE/$ID1.acp.queue" 10 \
+  || fail "queue file should be removed when drained"
 
 # ---- 3. Agent exits right after turn with queued msg -> restart delivers ---
 "$BM" msg alpha "EXIT_AFTER_TURN now" >/dev/null 2>&1
@@ -197,11 +193,11 @@ echo "$PURGE_OUT" | grep -q 'Kept 1 ended ACP broker with queued messages' ||
 rm -f "$EXIT1"
 FAKE_ACP_PROTO=1 FAKE_ACP_LOG="$LOG1" FAKE_ACP_GATE="$GATE1" FAKE_ACP_EXIT_GATE="$EXIT1" \
   "$BM" recall alpha >/dev/null || fail "recall alpha failed"
-wait_sock "$ID1"
+wait_broker_ready "$ID1" "$LOG1" 2
 wait_log_lines "$LOG1" 9
 python3 - "$LOG1" <<'PY' || fail "restart delivery order failed"
 import json, sys
-lines = [json.loads(l) for l in open(sys.argv[1])]
+lines = [m for m in (json.loads(l) for l in open(sys.argv[1])) if m.get("method") == "session/prompt"]
 texts = [m["params"]["prompt"][0]["text"] for m in lines]
 assert texts[6].endswith("] survive-exit-1"), texts[6:]
 assert texts[7].endswith("] survive-exit-2"), texts[6:]
@@ -212,14 +208,12 @@ PY
 LOG2="$TEST_ROOT/agent2.jsonl"
 GATE2="$TEST_ROOT/gate2"
 ID2="$(FAKE_ACP_PROTO=1 FAKE_ACP_LOG="$LOG2" FAKE_ACP_GATE="$GATE2" "$BM" acp --serve --name beta -- python3 "$AGENT")"
-wait_sock "$ID2"
+wait_broker_ready "$ID2" "$LOG2" 1
 MCP_FILE="$TEST_ROOT/mcp.out"
 "$BM" msg alpha "RUN_MCP_TEST beta $MCP_FILE" >/dev/null 2>&1
 wait_log_lines "$LOG2" 1
-for i in $(seq 1 100); do
-  [ -s "$MCP_FILE" ] && break
-  sleep 0.05
-done
+python3 "$AGENT" --wait-nonempty "$MCP_FILE" 15 \
+  || fail "MCP_FILE never written"
 python3 - "$MCP_FILE" "$LOG2" <<'PY' || fail "MCP backmux_msg verification failed"
 import json, sys
 resps = [json.loads(l) for l in open(sys.argv[1]).read().strip().splitlines()]
@@ -233,7 +227,8 @@ assert r3["isError"] is False, r3
 p3 = json.loads(r3["content"][0]["text"])
 assert p3["status"] == "queued" and p3["position"] == 1 and len(p3["id"]) == 6, p3
 assert "error" in resps[3], resps[3]
-prompt = json.loads(open(sys.argv[2]).readline())
+prompts = [m for m in (json.loads(l) for l in open(sys.argv[2])) if m.get("method") == "session/prompt"]
+prompt = prompts[0]
 text = prompt["params"]["prompt"][0]["text"]
 assert "[msg from alpha to beta; reply with the backmux_msg tool to alpha] HOLD from mcp tool" == text, text
 PY
@@ -301,11 +296,12 @@ is_hex6 "$MID_SLOW" || fail "slow-init msg ID bad: '$MID_SLOW'"
 grep -q 'queued for gamma (position 1)' "$TEST_ROOT/slow.err" ||
   fail "slow-init stderr mismatch: $(cat "$TEST_ROOT/slow.err")"
 
-# Wait up to 22s for initialize (14s) to finish and queued message to drain.
-wait_log_lines "$LOG3" 1 440
+# Wait up to 25s for initialize (14s) to finish and queued message to drain.
+wait_log_lines "$LOG3" 1 25
 python3 - "$LOG3" "$MID_SLOW" <<'PY' || fail "slow-init drain + v2 idempotencyKey failed"
 import json, re, sys
-msg = json.loads(open(sys.argv[1]).readline())
+prompts = [m for m in (json.loads(l) for l in open(sys.argv[1])) if m.get("method") == "session/prompt"]
+msg = prompts[0]
 mid = sys.argv[2]
 assert msg["params"]["prompt"][0]["text"].endswith("] during-slow-init"), msg
 key = msg["params"].get("idempotencyKey", "")

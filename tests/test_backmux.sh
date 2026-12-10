@@ -5690,11 +5690,11 @@ test_size_flag_sets_first_size() {
   "$BACKMUX_TEST_BIN" resize s1 100 30 || return 1
   out_has '"cols": 100,' "$BACKMUX_TEST_BIN" peek s1 --json || { echo "--size locked the size" >&2; return 1; }
   # Redialed (detached again), the recipe's size comes back with it.
-  "$BACKMUX_TEST_BIN" kill s2 >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" kill s2 >/dev/null 2>&1 || return 1; "$BACKMUX_TEST_BIN" wait s2 --exit --timeout 8000 >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" -dt s2 </dev/null >/dev/null || { echo "redial failed" >&2; return 1; }
   out_has '"cols": 90,' "$BACKMUX_TEST_BIN" peek s2 --json || { echo "redial did not replay --size" >&2; return 1; }
   out_has '"rows": 20,' "$BACKMUX_TEST_BIN" peek s2 --json || return 1
-  "$BACKMUX_TEST_BIN" kill s2 >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" kill s2 >/dev/null 2>&1 || return 1; "$BACKMUX_TEST_BIN" wait s2 --exit --timeout 8000 >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" -dt --size 50 10 s2 </dev/null >/dev/null || return 1
   out_has '"cols": 50,' "$BACKMUX_TEST_BIN" peek s2 --json || { echo "--size on a redial did not override the recipe" >&2; return 1; }
 }

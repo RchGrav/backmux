@@ -115,6 +115,20 @@ pub fn running_brokers(store: &Path) -> Vec<String> {
     ids
 }
 
+/// Inspects candidate running brokers, keeping only those that are still live
+/// ACP brokers. Brokers that ended or vanished between socket discovery and
+/// inspection are dropped rather than reported as missing names.
+pub fn live_brokers(store: &Path, cwd: &Path) -> Vec<BrokerRecord> {
+    live_brokers_from(&running_brokers(store), |id| inspect_broker(id, cwd))
+}
+
+fn live_brokers_from<F>(ids: &[String], mut inspect: F) -> Vec<BrokerRecord>
+where
+    F: FnMut(&str) -> Result<BrokerRecord, String>,
+{
+    ids.iter().filter_map(|id| inspect(id).ok()).collect()
+}
+
 /// Runs `backmux <args>` in `cwd` and returns its standard output, or the
 /// first line of its standard error on failure.
 fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
@@ -366,5 +380,27 @@ mod tests {
         let cmd_only = json!({"id": "d", "argv": ["backmux", "acp", "_serve", "--", "/x/fake.py"]});
         assert_eq!(broker_record(&cmd_only).unwrap().harness, "fake.py");
         assert_eq!(broker_record(&json!({"id": "e", "argv": ["/bin/sleep", "5"]})), None);
+    }
+
+    #[test]
+    fn live_brokers_drops_vanished_and_keeps_running() {
+        let ids = vec!["gone1".into(), "live1".into(), "stopped2".into()];
+        let live = live_brokers_from(&ids, |id| match id {
+            "live1" => Ok(BrokerRecord {
+                id: "live1".into(),
+                harness: "fake".into(),
+                host: None,
+                cwd: Some("/tmp".into()),
+            }),
+            "stopped2" => Err("Agent stopped2 is not running.".into()),
+            _ => Err(format!("No harness or agent is named {id}: no process matches '{id}'")),
+        });
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].id, "live1");
+
+        // When every candidate has vanished, live_brokers_from yields empty so
+        // bare `/agent` falls through to the picker instead of printing an error.
+        let none = live_brokers_from(&["gone1".into()], |_| Err("no process matches".into()));
+        assert!(none.is_empty());
     }
 }
