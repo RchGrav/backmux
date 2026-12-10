@@ -99,7 +99,7 @@ int backmux_person_chat_rename(const struct backmux_store *store, const char *to
     char key[64];
     backmux_inbox_person_key(key, sizeof(key));
     int lock = backmux_store_lock(store->record_dir);
-    if (lock < 0) return -1;
+    if (lock < 0) return errno == ENOENT ? 1 : -1; /* no store yet (root's personal one): no inbox to rename */
     int rc = backmux_inbox_find(store, key, from, n);
     if (rc == 0 && strcmp(from, to) != 0) rc = backmux_inbox_rename(store, from, to, key);
     for (int i = 0; rc == 0 && i < 2 && strcmp(from, to) != 0; i++) {

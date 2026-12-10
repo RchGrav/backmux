@@ -2,6 +2,7 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/access.h"
+#include "backmux/platform.h"
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
 
@@ -36,8 +37,20 @@ static int clear_process_environment(void) {
 #endif
 }
 
-/* Capture the launch relationship before fork. Apply these values after
- * recipe environment overrides. */
+/* A program started on a clean base still gets HOME: the account's home folder,
+ * looked up before fork. Without it, programs build paths such as
+ * ".cache/..." relative to their working folder. */
+static char g_account_home[BACKMUX_PATH_MAX];
+
+static void account_home_prepare(void) {
+    struct backmux_passwd_entry pw;
+    g_account_home[0] = '\0';
+    if (backmux_lookup_passwd_by_uid(geteuid(), &pw) == 0 && pw.home[0] == '/')
+        snprintf(g_account_home, sizeof(g_account_home), "%s", pw.home);
+}
+
+/* Capture the launch relationship before fork, with the account home for a
+ * clean base. Apply these values after recipe environment overrides. */
 static struct {
     char id[ID_STR_LEN];
     char name[ALIAS_MAX_LEN + 1];
@@ -56,7 +69,29 @@ void backmux_child_identity_prepare(const char *id, const char *name, bool tty) 
         snprintf(g_child_identity.parent, sizeof(g_child_identity.parent), "%s", parent);
     g_child_identity.set = g_child_identity.id[0] != '\0';
     g_child_identity.tty = tty;
+    account_home_prepare();
 }
+
+#ifdef BACKMUX_TESTING
+/* Test builds keep BACKMUX_TEST_* across a clean base: those variables point
+ * the program under test at the same test store as its launcher. */
+static char g_test_env[8][512];
+
+static void keep_test_env(void) {
+    int n = 0;
+    for (char **e = environ; e && *e && n < 8; e++)
+        if (!strncmp(*e, "BACKMUX_TEST_", 13) && strlen(*e) < sizeof(g_test_env[0]))
+            snprintf(g_test_env[n++], sizeof(g_test_env[0]), "%s", *e);
+    if (n < 8) g_test_env[n][0] = '\0';
+}
+
+static int restore_test_env(void) {
+    char key[256];
+    for (int i = 0; i < 8 && g_test_env[i][0]; i++)
+        if (env_entry_key(g_test_env[i], key) != 0 || setenv(key, strchr(g_test_env[i], '=') + 1, 1) != 0) return -1;
+    return 0;
+}
+#endif
 
 /* Set the PTY's terminal type before applying recipe environment overrides.
  * Multiplexer variables can make a program open panes in the parent terminal. */
@@ -150,8 +185,15 @@ int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const st
 
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *child_home) {
     if (clean_base) {
+#ifdef BACKMUX_TESTING
+        keep_test_env();
+#endif
         if (clear_process_environment() != 0) return -1;
         if (setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1) != 0) return -1;
+#ifdef BACKMUX_TESTING
+        if (restore_test_env() != 0) return -1;
+#endif
+        if (!child_home && g_account_home[0]) child_home = g_account_home;
     }
     if (child_home && setenv("HOME", child_home, 1) != 0) return -1;
     if (apply_default_term() != 0) return -1;
