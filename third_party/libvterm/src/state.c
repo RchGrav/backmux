@@ -286,6 +286,11 @@ static int on_text(const char bytes[], size_t len, void *user)
     !(bytes[eaten] & 0x80) ? &state->encoding[state->gl_set] :
     state->vt->mode.utf8   ? &state->encoding_utf8 :
                              &state->encoding[state->gr_set];
+  /* backmux patch: a UTF-8 sequence after ASCII in one write and split across
+   * writes must stay in encoding_utf8, not start in encoding[gl_set] and
+   * resume in encoding_utf8. */
+  if(encoding->enc == state->encoding_utf8.enc)
+    encoding = &state->encoding_utf8;
 
   (*encoding->enc->decode)(encoding->enc, encoding->data,
       codepoints, &npoints, state->gsingle_set ? 1 : maxpoints,
@@ -2114,6 +2119,9 @@ void vterm_state_reset(VTermState *state, int hard)
     if(default_enc->init)
       (*default_enc->init)(default_enc, state->encoding[i].data);
   }
+  /* backmux patch: clear any partial UTF-8 decoder state on reset. */
+  if(state->encoding_utf8.enc && state->encoding_utf8.enc->init)
+    (*state->encoding_utf8.enc->init)(state->encoding_utf8.enc, state->encoding_utf8.data);
 
   state->gl_set = 0;
   state->gr_set = 1;

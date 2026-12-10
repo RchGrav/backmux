@@ -51,6 +51,9 @@ static void test_text_and_cursor(void) {
     CHECK(r->ch == 'r' && (r->attrs & BACKMUX_ATTR_BOLD) && !(r->flags & BACKMUX_CELL_FG_DEFAULT), "red cell attrs");
     CHECK(r->fg[0] > 150 && r->fg[1] < 100, "red fg %u,%u,%u", r->fg[0], r->fg[1], r->fg[2]);
     CHECK(snap.cells[1 * 20 + 9].width == 2 && snap.cells[1 * 20 + 10].width == 0, "wide char cells");
+    feed(s, "\033[3;1H \xe2"); feed(s, "\x96\xa1\033[3;3H q4");
+    row_text(s, 2, line, sizeof(line));
+    CHECK(!strcmp(line, " \xe2\x96\xa1 q4"), "split utf8 after ascii '%s'", line);
     backmux_snapshot_free(&snap);
     backmux_screen_free(s);
 }

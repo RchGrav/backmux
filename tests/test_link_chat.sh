@@ -50,14 +50,14 @@ link_chat_steps() {
   link_there detach --size 120 30 --name pctws -- "$BACKMUX_TEST_REAL_BIN" shell --name pctsh /bin/sh >/dev/null || return 1
   link_there wait pctws --match 'groupme' --timeout 5000 >/dev/null || { link_there peek pctws >&2; return 1; }
   link_there send pctws -k C-Space -k c || return 1
-  for i in $(seq 1 100); do link_there peek pctws | grep -q 'UNSENT-WORDS' && break; sleep 0.1; done
-  link_there peek pctws | grep -q 'UNSENT-WORDS' || { echo "the unsent text did not move there" >&2; link_there peek pctws >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
-  link_there peek pctws | grep -q -- '-> agentp ' || { echo "chat there is not on agentp" >&2; link_there peek pctws >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek pcws | grep -q 'UNSENT-WORDS'; then echo "chat here still shows the text" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; fi
+  for i in $(seq 1 100); do out_has 'UNSENT-WORDS' link_there peek pctws && break; sleep 0.1; done
+  out_has 'UNSENT-WORDS' link_there peek pctws || { echo "the unsent text did not move there" >&2; link_there peek pctws >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
+  out_has '-> agentp ' link_there peek pctws || { echo "chat there is not on agentp" >&2; link_there peek pctws >&2; return 1; }
+  wait_gone pcws 'UNSENT-WORDS' || { echo "chat here still shows the text" >&2; return 1; }
   # and back: opened here again, chat leaves there
   "$BACKMUX_TEST_BIN" send pcws -k C-Space -k c || return 1
-  for i in $(seq 1 100); do link_there peek pctws | grep -q 'UNSENT-WORDS' || break; sleep 0.1; done
-  if link_there peek pctws | grep -q 'UNSENT-WORDS'; then echo "chat there stayed open" >&2; link_there peek pctws >&2; return 1; fi
+  for i in $(seq 1 100); do out_has 'UNSENT-WORDS' link_there peek pctws || break; sleep 0.1; done
+  if out_has 'UNSENT-WORDS' link_there peek pctws; then echo "chat there stayed open" >&2; link_there peek pctws >&2; return 1; fi
   wait_screen pcws 'UNSENT-WORDS' || return 1
 }
 

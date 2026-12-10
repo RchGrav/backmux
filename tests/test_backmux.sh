@@ -6085,17 +6085,18 @@ test_kill_9_gives_the_terminal_back() {
 
 # Place panes by name and select a pane in window 1.
 arrange_panes() {
-  local term="$1" last="" n k
+  local term="$1" last="" n k i
   shift
   while [ $# -ge 2 ]; do "$BACKMUX_TEST_BIN" swap "$1" "$2" 2>/dev/null || return 1; last="$1"; shift 2; done
   "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k 1 || return 1
-  sleep 0.3
+  for i in $(seq 1 30); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   # the last pane named is made the active one (Ctrl-Space g lists panes by address)
   n=$(mux_slots | tr ' ' '\n' | grep -n ":$last\$" | cut -d: -f1)
   "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k g || return 1
+  "$BACKMUX_TEST_BIN" wait "$term" --match 'Go to pane' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
   for ((k = 1; k < ${n:-1}; k++)); do "$BACKMUX_TEST_BIN" send "$term" -k Down || return 1; done
   "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
-  sleep 0.4
+  wait_gone "$term" 'Go to pane' || return 1
 }
 test_panes_attach_beside_and_hand_back() {
   local p1col p2col
@@ -6219,6 +6220,7 @@ test_panes_windows_and_swap() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k g || return 1
   "$BACKMUX_TEST_BIN" wait term --regex ' 1A +q5 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
+  wait_gone term 'Go to pane' || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 0 ] || { echo "jumping by name did not go to window 1" >&2; return 1; }
   # z: the active pane fills the screen, and back
