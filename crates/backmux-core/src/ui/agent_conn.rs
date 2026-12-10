@@ -423,6 +423,12 @@ fn read_lines(stream: UnixStream, events: &Sender<ConnEvent>, wake: Option<&Wake
                 notify();
             }
             Err(e) => {
+                // Deliver any bytes already read into the line/buffer before
+                // reporting the connection error so a refusal is never lost.
+                if !line.trim().is_empty() {
+                    let _ = events.send(ConnEvent::Line(line.trim_end().to_string()));
+                    notify();
+                }
                 let _ = events.send(ConnEvent::Closed(e.to_string()));
                 notify();
                 return;

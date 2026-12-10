@@ -180,8 +180,9 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
         fprintf(stderr,
                 "backmux: error: refusing to install an AppArmor userns profile for '%s' "
                 "because '%s' is writable by a non-root user (or missing).\n"
-                "Install backmux into a root-owned path first:\n"
-                "  sudo make install PREFIX=/usr/local\n",
+                "Install backmux into a folder only root can write, remove any "
+                "~/.local/bin/backmux copy (or put the root-owned binary first on PATH), "
+                "and run:\n  sudo /abs/path/backmux sandbox setup\n",
                 bin_path, bad_path);
         return 1;
     }

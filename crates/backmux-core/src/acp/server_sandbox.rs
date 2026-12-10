@@ -142,6 +142,57 @@ pub(crate) fn want_local_sandbox(config: &AcpServerConfig) -> bool {
     matches!(&config.policy, BrokerPolicy::Named(spec) if spec.sandbox == Some(true))
 }
 
+/// Delivers a startup refusal cleanly to any client already queued on
+/// `listener`, shuts down the write half, and drains pending client input for
+/// a short bounded window so closing the socket never sends `ECONNRESET`.
+pub(crate) fn reject_pending_clients(
+    listener: &std::os::unix::net::UnixListener,
+    err_msg: &str,
+) {
+    use std::io::{Read, Write};
+    use std::net::Shutdown;
+    let _ = listener.set_nonblocking(true);
+    for _ in 0..16 {
+        let Ok((mut stream, _)) = listener.accept() else {
+            break;
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+        let mut req_buf = [0u8; 4096];
+        let mut req_id = serde_json::json!(1);
+        if let Ok(n) = stream.read(&mut req_buf) {
+            if let Ok(text) = std::str::from_utf8(&req_buf[..n]) {
+                if let Some(first) = text.lines().next() {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(first) {
+                        if let Some(id) = val.get("id") {
+                            req_id = id.clone();
+                        }
+                    }
+                }
+            }
+        }
+        let line = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": { "code": -32000, "message": err_msg }
+        })
+        .to_string();
+        let _ = stream.write_all(line.as_bytes());
+        let _ = stream.write_all(b"\n");
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Write);
+        let deadline = std::time::Instant::now() + Duration::from_millis(150);
+        let mut sink = [0u8; 1024];
+        while std::time::Instant::now() < deadline {
+            match stream.read(&mut sink) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
 /// Spawns the ACP harness child (sandboxed when enabled; refuses on sandbox
 /// unavailability rather than falling back to unsandboxed execution).
 pub(crate) fn spawn_agent_process(

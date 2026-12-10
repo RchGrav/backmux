@@ -62,17 +62,14 @@ fn update_for(session_id: &str, kind: &str, text: &str) -> Value {
         "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}})
 }
 
-/// Joins a v1 broker as controller (client 3), after a protocol retry.
+/// Joins a v1 broker directly as controller (client 3) with no retry round trip.
 fn joined_v1() -> Session {
     let mut s = Session::new(target(true));
     let init = sends(&s.start());
     assert_eq!(init[0]["method"], "initialize");
-    assert_eq!(init[0]["params"]["protocolVersion"], 2);
+    assert_eq!(init[0]["params"]["protocolVersion"], 1);
     assert_eq!(init[0]["params"]["_meta"]["backmux"]["role"], "controller");
-    let retry = sends(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 1,
-        "error": {"code": -32022, "message": "unsupported", "data": {"supported": 1}}})));
-    assert_eq!(retry[0]["params"]["protocolVersion"], 1);
-    let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"protocolVersion": 1,
+    let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1,
         "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 3}}}}));
     assert_eq!(printed(&init_done)[0], TranscriptEntry::Dim("fake · ready".into()));
     let join = sends(&init_done);
@@ -89,7 +86,7 @@ fn joined_v1() -> Session {
     let done = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event",
         "params": {"sessionId": "s1", "event": {"type": "replay_complete", "last_seq": 9}}})));
     assert!(matches!(&done[0], TranscriptEntry::Styled(l) if l.to_string() == "earlier reply"));
-    feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"sessionId": "s1",
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
         "configOptions": options(), "_meta": {"backmux": {"role": "controller"}}}}));
     s
 }
@@ -141,11 +138,11 @@ fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
     assert!(cancel_lines.contains(&TranscriptEntry::Notice("Interrupted.".into())));
     assert_eq!(s.state(), SessionState::Stopping { controlling: true });
 
-    let end = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}}));
+    let end = feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}}));
     let next = sends(&end);
     assert_eq!(next[0]["params"]["prompt"][0]["text"], "next");
     assert_eq!(s.state(), SessionState::Running { controlling: true });
-    let end2 = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "cancelled"}})));
+    let end2 = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "cancelled"}})));
     assert!(end2.contains(&TranscriptEntry::Notice("Interrupted.".into())));
     assert_eq!(s.state(), SessionState::Idle { controlling: true });
 }
@@ -276,7 +273,7 @@ fn a_turn_shows_tool_calls_the_plan_and_answers_a_permission_request() {
     assert_eq!(cancel[1]["method"], "session/cancel");
     assert!(s.turn().permission_box().is_none());
 
-    let end = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "cancelled"}})));
+    let end = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "cancelled"}})));
     assert!(end.contains(&TranscriptEntry::Plain("  ☐ b".into())));
     assert!(s.turn().plan().entries().is_empty());
 }
