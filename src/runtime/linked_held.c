@@ -156,16 +156,42 @@ static bool wait_grace(int fd) {
     return false;
 }
 
+static bool is_held_by(const struct backmux_store *store, const char *id, const char *by, const char *gen) {
+    struct held h;
+    return read_held(store, id, &h) && !strcmp(h.by, by) && !strcmp(h.gen, gen) && h.pid > 1 &&
+           !(kill(h.pid, 0) != 0 && errno == ESRCH);
+}
+
 int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen,
                 bool resume, int in, int out) {
     catch_signals();
     if (!backmux_valid_alias(by) || !linked_valid_token(gen)) return BACKMUX_EXIT_USAGE;
-    struct held h;
-    if (resume && !(read_held(store, id, &h) && !strcmp(h.by, by) && !strcmp(h.gen, gen) && h.pid > 1 &&
-                    !(kill(h.pid, 0) != 0 && errno == ESRCH))) {
-        /* taken here or elsewhere since, or the process ended */
-        (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
-        return 3;
+    char first[16384];
+    ssize_t first_len = 0;
+    if (resume) {
+        if (!is_held_by(store, id, by, gen)) {
+            /* taken here or elsewhere since, or the process ended */
+            (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
+            return 3;
+        }
+        /* Wait for the resuming client's first bytes before taking over the
+         * console or clearing "waiting": a reverse transport that fails before
+         * connecting must not disturb the waiting holder. */
+        while (!stopping && !dropped) {
+            struct pollfd p = {.fd = in, .events = POLLIN};
+            int ready = poll(&p, 1, -1);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) return 1;
+            first_len = read(in, first, sizeof(first));
+            if (first_len < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (first_len <= 0) return 1;
+            break;
+        }
+        if (stopping || dropped) return 1;
+        if (!is_held_by(store, id, by, gen)) {
+            (void)backmux_write_all(out, LINKED_REFUSAL, sizeof(LINKED_REFUSAL) - 1);
+            return 3;
+        }
     }
     /* Marked before the broker lets go of the last client: a terminal
      * here that loses the console sees who took it and keeps its place. */
@@ -176,7 +202,8 @@ int linked_hold(const struct backmux_store *store, const char *id, const char *b
         return 1;
     }
     if (!resume) backmux_console_tell_attached(store, id); /* its pane here leaves the map */
-    enum ended e = copy_held(in, out, fd, w);
+    enum ended e = first_len > 0 && backmux_write_all(w, first, (size_t)first_len) != 0 ? BY_BROKER
+                                                                                        : copy_held(in, out, fd, w);
     bool returns = false;
     if (e == BY_NETWORK) {
         write_held(store, id, by, addr, gen, true);

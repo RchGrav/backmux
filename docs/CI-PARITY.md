@@ -61,11 +61,28 @@ no invoking user, so it cannot test provenance.
 
 The build, sanitizer, cppcheck, and lint jobs share their check commands
 with `scripts/ci.sh`; they do not invoke that script. The version-sync
-check is included in the local script, not the CI workflow. Root-runner,
-FIFO, and macOS checks are separate lanes and are not included in `make ci`.
+check is included in the local script, not the CI workflow.
 
-The workflow runs on pushes and pull requests targeting `main`, and on
-manual dispatch.
+The workflow runs on pushes and pull requests targeting `main` or `dev`, and
+on manual dispatch.
+
+## Parity gaps between `make ci` and GitHub CI
+
+A passing local `make ci` run does not cover every GitHub CI job:
+
+- **Compiler coverage:** `scripts/ci.sh` builds with one compiler (`CC`,
+  defaulting to `cc`). On a Linux host without `clang`, `make ci` tests GCC
+  only and misses Clang-only `-Werror` diagnostics.
+- **Operating system coverage:** `scripts/ci.sh` tests only the host
+  operating system. A Linux run misses macOS arm64 and x86_64 builds and
+  platform `#ifdef` paths.
+- **Privilege and transport lanes:** `make ci` does not run
+  `privilege-delegation-test`, `root-runner` (`sudo env -u SUDO_* make test`),
+  or `fifo-console` (`BACKMUX_CONSOLE_TRANSPORT=fifo` and `socket-ban.so`).
+- **Static analysis versions:** Local `cppcheck` can be older than the
+  version on GitHub Actions `ubuntu-latest`. For example, Ubuntu 24.04 ships
+  `cppcheck` 2.13.0, while `ubuntu-latest` on Ubuntu 26.04 ships 2.19.0, which
+  reports stricter null-pointer and uninitialized-variable warnings.
 
 ## Release gate (`.github/workflows/release.yml`)
 
