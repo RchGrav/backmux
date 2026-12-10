@@ -65,6 +65,9 @@ pub struct ChromeView<'a> {
     pub term_height: u16,
 }
 
+/// Subtle background tint setting the user prompt band apart from transcript lines.
+pub const PROMPT_BG: Color = Color::Rgb(35, 38, 46);
+
 /// Welcome banner details printed on startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WelcomeInfo {
@@ -89,7 +92,7 @@ pub fn welcome_lines(info: &WelcomeInfo) -> Vec<Line<'static>> {
             Style::default().fg(Color::Cyan),
         )),
         Line::from(Span::styled(
-            "/ for commands · ! to run a shell command · /exit to quit",
+            "/ for commands · . for Backmux commands · ! to run a shell command",
             Style::default().fg(Color::DarkGray),
         )),
         Line::from(""),
@@ -113,17 +116,22 @@ pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
     for entry in entries {
         match entry {
             TranscriptEntry::UserMessage(text) => {
+                let bg = Style::default().bg(PROMPT_BG);
                 for (idx, part) in text.split('\n').enumerate() {
                     let prefix = if idx == 0 { "> " } else { "  " };
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            prefix,
-                            Style::default()
-                                .fg(Color::Green)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::raw(part.to_string()),
-                    ]));
+                    lines.push(
+                        Line::from(vec![
+                            Span::styled(
+                                prefix,
+                                Style::default()
+                                    .fg(Color::Green)
+                                    .bg(PROMPT_BG)
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(part.to_string(), bg),
+                        ])
+                        .style(bg),
+                    );
                 }
             }
             TranscriptEntry::Notice(text) => {
@@ -140,6 +148,9 @@ pub fn session_lines(entries: &[TranscriptEntry]) -> Vec<Line<'static>> {
             }
             TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
                 lines.push(Line::from(text.clone()));
+            }
+            TranscriptEntry::Styled(line) => {
+                lines.push(line.clone());
             }
             TranscriptEntry::Tool(tool) => lines.push(super::tool_view::tool_line(tool)),
             TranscriptEntry::Dim(text) => {
@@ -293,19 +304,24 @@ fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState) {
     let wrapped = wrap_input(input.lines(), cursor_row, cursor_byte, inner_w);
     let scroll_top = input.adjust_scroll(wrapped.cursor_vrow, visible_rows, wrapped.rows.len());
 
+    let bg = Style::default().bg(PROMPT_BG);
     let prompt_style = Style::default()
         .fg(Color::Green)
+        .bg(PROMPT_BG)
         .add_modifier(Modifier::BOLD);
     let mut rendered = Vec::with_capacity(visible_rows);
     for vrow in wrapped.rows.iter().skip(scroll_top).take(visible_rows) {
         let prefix = if vrow.is_first { "> " } else { "  " };
         let seg = &input.lines()[vrow.logical_row][vrow.start_byte..vrow.end_byte];
-        rendered.push(Line::from(vec![
-            Span::styled(prefix, prompt_style),
-            Span::raw(seg.to_string()),
-        ]));
+        rendered.push(
+            Line::from(vec![
+                Span::styled(prefix, prompt_style),
+                Span::styled(seg.to_string(), bg),
+            ])
+            .style(bg),
+        );
     }
-    frame.render_widget(Paragraph::new(rendered), area);
+    frame.render_widget(Paragraph::new(rendered).style(bg), area);
 
     let cursor_y = area.y + (wrapped.cursor_vrow.saturating_sub(scroll_top) as u16);
     let prefix_len: u16 = 2;
@@ -337,8 +353,8 @@ mod tests {
         assert!(text.contains("Backmux 0.9.0"));
         assert!(text.contains("/tmp/proj"));
         assert!(text.contains("/ for commands"));
+        assert!(text.contains(". for Backmux commands"));
         assert!(text.contains("! to run a shell command"));
-        assert!(text.contains("/exit to quit"));
     }
 
     #[test]

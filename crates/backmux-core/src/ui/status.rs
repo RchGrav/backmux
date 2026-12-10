@@ -40,6 +40,7 @@ pub enum SessionState {
     Connecting,
     Idle { controlling: bool },
     Running { controlling: bool },
+    Stopping { controlling: bool },
     WaitingForUser { controlling: bool, count: usize },
     /// A watching pane: the agent waits for the controller (`who`) to
     /// answer a permission request.
@@ -77,6 +78,9 @@ impl StatusState {
             }
             SessionState::Running { controlling } => {
                 format!("running · {}", role_label(controlling))
+            }
+            SessionState::Stopping { controlling } => {
+                format!("stopping · {}", role_label(controlling))
             }
             SessionState::WaitingForUser { controlling, count } => {
                 format!("waiting for you ({count}) · {}", role_label(controlling))

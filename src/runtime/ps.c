@@ -142,8 +142,23 @@ static int format_row(FILE *out, const char *format, const char *const cols[NCOL
     return 0;
 }
 
+static size_t env_columns(void) {
+    const char *s = getenv("COLUMNS");
+    if (!s || !*s) return 0;
+    char *end = NULL;
+    unsigned long v = strtoul(s, &end, 10);
+    return (end && !*end && v >= 40 && v <= 4096) ? (size_t)v : 0;
+}
+
 static void table_row(const char *const cols[NCOLS], const size_t widths[NCOLS]) {
-    for (int i = 0; i < NCOLS - 1; i++) printf("%-*s  ", (int)widths[i], cols[i]);
+    for (int i = 0; i < NCOLS - 1; i++) {
+        size_t len = strlen(cols[i]);
+        if (len > widths[i] && widths[i] >= 4) {
+            printf("%.*s...  ", (int)(widths[i] - 3), cols[i]);
+        } else {
+            printf("%-*.*s  ", (int)widths[i], (int)widths[i], cols[i]);
+        }
+    }
     puts(cols[NAMES][0] ? cols[NAMES] : "-");
 }
 
@@ -169,6 +184,16 @@ int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_opti
             for (int c = 0; c < NCOLS; c++)
                 if (strlen(cols[c]) > widths[c]) widths[c] = strlen(cols[c]);
             free(full);
+        }
+        size_t max_cols = opts->full ? 0 : env_columns();
+        if (max_cols > 0) {
+            size_t total = (NCOLS - 1) * 2;
+            for (int c = 0; c < NCOLS; c++) total += widths[c];
+            if (total > max_cols && widths[COMMAND] > 10) {
+                size_t cut = total - max_cols;
+                size_t room = widths[COMMAND] - 10;
+                widths[COMMAND] -= cut < room ? cut : room;
+            }
         }
         table_row(labels, widths);
     }

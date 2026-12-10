@@ -75,12 +75,12 @@ grep -q '> What is two plus two?' <<<"$screen" || fail "prompt echo missing: $sc
 grep -q 'Thinking… Weighing the question' <<<"$screen" || fail "folded reasoning missing: $screen"
 grep -q 'idle · controller' <<<"$screen" || fail "status left missing: $screen"
 
-# 4. The agent's command is in the menu, and choosing it sends /review.
-"$BM" send ui-a --text '/fa' || fail "send /fa failed"
-expect ui-a '/fake:review'
+# 4. The agent's command is in the menu by plain name, and choosing it sends /review.
+"$BM" send ui-a --text '/re' || fail "send /re failed"
+expect ui-a '/review'
 "$BM" peek ui-a | grep -q 'Review the changes' || fail "command description missing: $("$BM" peek ui-a)"
 "$BM" send ui-a -k C-u || fail "send C-u failed"
-"$BM" send ui-a '/fake:review src' --enter || fail "send /fake:review failed"
+"$BM" send ui-a '/review src' --enter || fail "send /review failed"
 expect ui-a 'Fake reply to /review src.'
 
 # 5. Ctrl-O opens the detailed transcript with full reasoning, Esc closes it; Shift-Tab sets the next mode.

@@ -8,6 +8,7 @@
 //! the session waits for the controller.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -32,6 +33,8 @@ pub struct Turn {
     plan: Plan,
     /// Requests sent to this pane, oldest first; the first is shown.
     boxes: VecDeque<PermissionBox>,
+    /// When the front permission request opened (for `"Waiting for permission · <t>"`).
+    perm_opened_at: Option<Instant>,
     /// Requests that the broker says are open, for any client.
     open_requests: usize,
     /// The controller's name when the last request was made.
@@ -52,6 +55,27 @@ impl Turn {
 
     pub fn diffs(&self) -> &SessionDiffs {
         &self.diffs
+    }
+
+    pub fn set_paths(&mut self, cwd: std::path::PathBuf, home: Option<std::path::PathBuf>) {
+        self.tools.set_paths(cwd, home);
+    }
+
+    pub fn flush_group(&mut self) -> Vec<TranscriptEntry> {
+        self.tools.flush_group()
+    }
+
+    pub fn cancel_tools(&mut self) -> Vec<TranscriptEntry> {
+        self.tools.cancel_running()
+    }
+
+    pub fn reset(&mut self) {
+        let cwd = self.tools.cwd().map(std::path::Path::to_path_buf);
+        let home = self.tools.home().map(std::path::Path::to_path_buf);
+        *self = Self::default();
+        if let Some(c) = cwd {
+            self.tools.set_paths(c, home);
+        }
     }
 
     pub fn tool_call(&mut self, update: &Value) -> Vec<TranscriptEntry> {
@@ -92,7 +116,15 @@ impl Turn {
     pub fn request(&mut self, id: Value, params: &Value) {
         let known = params["toolCall"]["toolCallId"].as_str().and_then(|id| self.tools.get(id));
         let b = PermissionBox::new(id, params, known);
+        if self.boxes.is_empty() {
+            self.perm_opened_at = Some(Instant::now());
+        }
         self.boxes.push_back(b);
+    }
+
+    /// Elapsed duration since the active permission request opened.
+    pub fn permission_elapsed(&self) -> Option<Duration> {
+        (!self.boxes.is_empty()).then(|| self.perm_opened_at.map_or(Duration::ZERO, |t| t.elapsed()))
     }
 
     /// The box shown above the input, if any.
@@ -135,11 +167,14 @@ impl Turn {
         let Some(answer) = self.boxes.front_mut().and_then(|b| b.key(key)) else {
             return Vec::new();
         };
-        self.boxes.pop_front().map(|b| answer_effects(&b, &answer)).unwrap_or_default()
+        let popped = self.boxes.pop_front();
+        self.perm_opened_at = (!self.boxes.is_empty()).then(Instant::now);
+        popped.map(|b| answer_effects(&b, &answer)).unwrap_or_default()
     }
 
     /// The turn is being cancelled: answers every open box cancelled.
     pub fn cancel(&mut self) -> Vec<Effect> {
+        self.perm_opened_at = None;
         let boxes = std::mem::take(&mut self.boxes);
         boxes.iter().flat_map(|b| answer_effects(b, &Answer::Cancelled)).collect()
     }
@@ -147,12 +182,14 @@ impl Turn {
     /// This pane lost control: the broker sends the open requests to the
     /// new controller, so this pane's boxes close unanswered.
     pub fn lost_control(&mut self) {
+        self.perm_opened_at = None;
         self.boxes.clear();
     }
 
     /// The turn ended: prints the tool calls still running and the plan,
     /// and closes any box left open.
     pub fn end(&mut self) -> Vec<TranscriptEntry> {
+        self.perm_opened_at = None;
         self.boxes.clear();
         let mut out = self.tools.flush();
         out.extend(self.plan.take_entries());

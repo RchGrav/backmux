@@ -24,7 +24,8 @@ Keys:
   Enter                   Send the input (or run/complete menu item)
   Ctrl-J / Shift-Enter    New line in the input
   Up / Down               Previous/next input or menu item
-  / (at start)            Open command menu, filtered as you type
+  / (at start)            Open command menu, filtered by name prefix
+  . (at start)            Open Backmux-only command menu, filtered by prefix
   @                       Complete a file name from the working folder
   Tab                     Accept a completion
   Esc                     Interrupt the turn, close a panel, or step back
@@ -50,8 +51,9 @@ Commands:
   /agent [list|default|id]
                           Browse, install, set default, or attach an agent
   /diff                   Show the files the agent changed in this session
-  /<harness>:<command>    Run the attached agent's own command
-  /<command> [args]       Run any Backmux CLI command (type / for the menu)
+  /clear                  Start a new session with the attached agent
+  /<command> [args]       Run an agent or Backmux command (agent wins ties)
+  .<command> [args]       Run a Backmux command directly (skips agent cmds)
   /wizard                 Set up Backmux: agents, chat name, remote machine
   /exit, /quit            Restore the terminal and exit
   !<command>              Run a command with $SHELL in the working directory
@@ -111,12 +113,15 @@ pane sends nothing.
 
 Tool calls: running tool calls update in place in the live area above the
 input (○ pending, ◐ in progress) and commit once to the transcript when they
-finish (✓ completed, ✗ failed), with the tool kind as a verb (Read, Edit, Run,
-Search, Fetch, Think), the title, and the first location, dimmed. While a turn
-runs, a live working status line above the input shows the current activity,
-elapsed time, and Esc to interrupt. Multi-line tool output folds with a
-visible hidden-line count; Ctrl-O opens a scrollable detailed transcript of
-every prompt, reasoning block, tool input/output, and agent message.
+finish (✓ completed, ✗ failed, ⊘ cancelled), with the tool kind as a verb
+(Read, Edit, Run, Search, Fetch, Think), the title, and the first location,
+dimmed. Consecutive completed calls of the same kind fold into one summary
+line (such as "Read 30 files"). Running commands show their last 5 output
+lines live above the input and collapse to the first 3 lines plus
+"… +N lines (Ctrl-O)" on completion. Edit diffs render up to 12 lines inline
+with line numbers and color, followed by "… +N lines (Ctrl-G)" when longer.
+Ctrl-O opens a scrollable detailed transcript of every prompt, reasoning
+block, tool input/output, and agent message.
 
 Diff panel: Ctrl-G or /diff opens a panel above the input with every file
 that the session's ACP diff content changed, live or replayed. Each file
@@ -143,13 +148,19 @@ never answer it. The answer goes to the agent through the broker, and the tool
 call commits with its final status. A watching pane shows no box; its status
 line says "waiting for <controller>", and it shows who answered.
 
-The agent's own commands are in the menu after Backmux's, as
-/<harness>:<command>; the interface sends /<command> to the agent as a
-prompt.
+Commands with / and .: both menus match command names by prefix only, with
+exact matches first. When an agent is attached, / lists the agent's commands
+first by plain name (no harness prefix), followed by interface commands and
+Backmux CLI commands. When the agent and Backmux share a command name such as
+help, both appear together labeled by source and the agent's entry comes
+first; press Down then Enter to run Backmux's, or use .help. A leading .
+followed by a Backmux command name runs that Backmux command directly; any
+other text starting with . (such as ./configure or .env) is sent unchanged to
+the agent. /clear starts a fresh session with the same attached agent.
 
-With agent-features off, the menu leaves out /agent, /diff, /mcp, and /acp,
-the status line says "no agents", and plain text or an agent command prints
-a notice.
+With agent-features off, the menu leaves out /agent, /diff, /clear, /mcp, and
+/acp, the status line says "no agents", and plain text or an agent command
+prints a notice.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
 text prints a notice instead of sending input to an agent.

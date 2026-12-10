@@ -14,7 +14,7 @@ use super::permission::PermKey;
 use super::screen::entries_to_lines;
 use super::viewport::InlineTerminal;
 use super::wizard_flow::handle_setup_key;
-use super::{insert_lines, print_session, submit_input, sync_popups, UiContext};
+use super::{insert_lines, print_session, submit_input, submit_input_with, sync_popups, UiContext};
 
 /// Processes a bracketed paste event (`Event::Paste`).
 pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
@@ -143,7 +143,7 @@ pub(super) fn handle_key_event(
                         return Ok(false);
                     }
                     ctx.input.set_text(&item.slash_name);
-                    return submit_input(ctx, terminal);
+                    return submit_input_with(ctx, terminal, !item.is_harness);
                 }
             }
             KeyCode::Esc => {

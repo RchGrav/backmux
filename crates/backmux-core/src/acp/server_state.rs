@@ -55,6 +55,7 @@ pub struct BrokerState {
     pub(crate) running_prompts: HashSet<i64>,
     /// The `turn_started` record of the running turn.
     pub(crate) turn_record: Option<EventRecord>,
+    pub(crate) pending_new_session: Option<i64>,
     pub(crate) store_dir: PathBuf,
     pub(crate) broker_id: String,
     pub(crate) has_backmux_mcp: bool,
@@ -105,6 +106,7 @@ impl BrokerState {
             pending_a2c: PendingA2cQueue::default(),
             running_prompts: HashSet::new(),
             turn_record: None,
+            pending_new_session: None,
             store_dir,
             broker_id,
             has_backmux_mcp,
@@ -285,6 +287,7 @@ impl BrokerState {
                     .unwrap_or_else(|| err.to_string())
             });
             self.confirm_in_flight_msg(agent_num, agent_err.as_deref());
+            self.finish_new_session(agent_num, &msg);
             let turn_ended = self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
                 let mut resp = msg;

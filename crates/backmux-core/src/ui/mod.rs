@@ -12,10 +12,12 @@ pub mod diff_files;
 pub mod diff_panel;
 pub mod diff_view;
 pub mod exec;
+pub mod format_ui;
 pub mod handoff;
 pub mod input;
 pub mod input_wrap;
 mod keys;
+pub mod markdown;
 pub mod menu;
 pub mod permission;
 pub mod plan_view;
@@ -29,6 +31,7 @@ pub mod session_stream;
 mod session_tests;
 pub mod setup;
 pub mod status;
+pub mod tool_render;
 pub mod tool_view;
 pub mod tools;
 pub mod transcript_view;
@@ -188,6 +191,14 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut dirty = true;
     let mut resized = false;
     'main: loop {
+        if agent.is_transcript_open() {
+            let deferred = transcript_view::run_overlay(&mut agent, &wakeup)?;
+            if !deferred.is_empty() {
+                print_session(&mut terminal, &mut history, &deferred)?;
+            }
+            dirty = true;
+            continue;
+        }
         if setup.pump() {
             dirty = true;
         }
@@ -337,19 +348,45 @@ fn print_session(
     insert_lines(terminal, history, session_lines(entries))
 }
 
+fn is_blank_line(line: &Line<'_>) -> bool {
+    line.spans.iter().all(|s| s.content.trim().is_empty())
+}
+
 fn insert_lines(
     terminal: &mut InlineTerminal,
     history: &mut Vec<Line<'static>>,
     lines: Vec<Line<'static>>,
 ) -> io::Result<()> {
-    if lines.is_empty() {
+    let mut normalized = Vec::with_capacity(lines.len());
+    let mut prev_blank = history.last().is_none_or(is_blank_line);
+    for line in lines {
+        if is_blank_line(&line) {
+            if prev_blank {
+                continue;
+            }
+            normalized.push(Line::from(""));
+            prev_blank = true;
+        } else {
+            normalized.push(line);
+            prev_blank = false;
+        }
+    }
+    if normalized.is_empty() {
         return Ok(());
     }
-    history.extend(lines.iter().cloned());
-    terminal.append_transcript(&lines, history)
+    history.extend(normalized.iter().cloned());
+    terminal.append_transcript(&normalized, history)
 }
 
 fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::Result<bool> {
+    submit_input_with(ctx, terminal, false)
+}
+
+fn submit_input_with(
+    ctx: &mut UiContext<'_>,
+    terminal: &mut InlineTerminal,
+    force_backmux: bool,
+) -> io::Result<bool> {
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
@@ -367,7 +404,14 @@ fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::R
             .is_attached()
             .then_some(ctx.status.agent.as_ref())
             .flatten();
-        match handle_submission(&submitted, ctx.cwd, attached) {
+        match handle_submission(
+            &submitted,
+            ctx.cwd,
+            attached,
+            ctx.menu.harness_commands(),
+            force_backmux,
+            ctx.term_width,
+        ) {
             CommandAction::Exit => return Ok(true),
             CommandAction::Append(entries) => {
                 insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
@@ -399,6 +443,11 @@ fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::R
                     all.extend(entries);
                     insert_lines(terminal, ctx.history, entries_to_lines(&all))?;
                 }
+            }
+            CommandAction::Clear(input) => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.clear_session());
+                insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
             }
         }
     }

@@ -100,6 +100,7 @@ pub fn run_backmux_cli(
     cmd: &str,
     args: &[String],
     cwd: &Path,
+    term_width: u16,
 ) -> Vec<TranscriptEntry> {
     let mut entries = vec![TranscriptEntry::UserMessage(raw_input.to_string())];
     let exe = match std::env::current_exe() {
@@ -116,6 +117,7 @@ pub fn run_backmux_cli(
         .arg(cmd)
         .args(args)
         .current_dir(cwd)
+        .env("COLUMNS", term_width.max(40).to_string())
         .stdin(Stdio::null())
         .output()
     {
@@ -136,7 +138,12 @@ pub fn run_backmux_cli(
 
 /// Runs a `!CMD` shell command via `$SHELL -c` (or `/bin/sh -c`) in `cwd`
 /// and returns transcript entries with its output and any nonzero exit status.
-pub fn run_shell_command(raw_input: &str, cmd: &str, cwd: &Path) -> Vec<TranscriptEntry> {
+pub fn run_shell_command(
+    raw_input: &str,
+    cmd: &str,
+    cwd: &Path,
+    term_width: u16,
+) -> Vec<TranscriptEntry> {
     let mut entries = vec![TranscriptEntry::UserMessage(raw_input.to_string())];
     if cmd.is_empty() {
         entries.push(TranscriptEntry::Notice(
@@ -152,6 +159,7 @@ pub fn run_shell_command(raw_input: &str, cmd: &str, cwd: &Path) -> Vec<Transcri
         .arg("-c")
         .arg(cmd)
         .current_dir(cwd)
+        .env("COLUMNS", term_width.max(40).to_string())
         .stdin(Stdio::null())
         .output()
     {
@@ -221,13 +229,14 @@ mod tests {
     #[test]
     fn run_shell_command_captures_stdout_stderr_and_exit_status() {
         let cwd = std::env::temp_dir();
-        let entries = run_shell_command("!echo hi-from-bang", "echo hi-from-bang", &cwd);
+        let entries = run_shell_command("!echo hi-from-bang", "echo hi-from-bang", &cwd, 80);
         assert!(entries.contains(&TranscriptEntry::Plain("hi-from-bang".to_string())));
 
         let err_entries = run_shell_command(
             "!echo boom >&2; exit 7",
             "echo boom >&2; exit 7",
             &cwd,
+            80,
         );
         assert!(err_entries.contains(&TranscriptEntry::Plain("boom".to_string())));
         assert!(err_entries

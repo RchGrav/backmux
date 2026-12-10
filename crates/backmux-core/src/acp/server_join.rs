@@ -123,13 +123,37 @@ impl BrokerState {
     }
 
     /// The broker holds one session. An observer gets `-31001` (read-only);
-    /// the controller gets `-31002` once any client has joined, and otherwise
-    /// joins the broker's session.
+    /// the controller gets `-31002` once any client has joined unless
+    /// `_meta.backmux.replace` is true (used by `/clear`), which forwards
+    /// `session/new` to the agent to start a fresh session.
     pub(crate) fn handle_session_new(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
         let req_id = id.unwrap_or(JsonRpcId::Null);
         if !self.is_controller(client_id) {
             let resp = JsonRpcResponse::err(req_id, ERR_READ_ONLY_OBSERVER, "read-only observer");
             self.send_json_to(client_id, &resp);
+            return Ok(());
+        }
+        let replace = params
+            .as_ref()
+            .and_then(|p| p.pointer("/_meta/backmux/replace"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if replace {
+            let new_id = self.alloc_agent_req_id();
+            self.in_flight_c2a.insert(new_id, (client_id, req_id));
+            self.pending_new_session = Some(new_id);
+            let mut forward_params = params.unwrap_or_else(|| json!({}));
+            if let Some(obj) = forward_params.as_object_mut() {
+                obj.remove("_meta");
+                obj.entry("mcpServers").or_insert_with(|| json!([]));
+            }
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": new_id,
+                "method": "session/new",
+                "params": forward_params,
+            });
+            self.write_agent_json(&req)?;
             return Ok(());
         }
         if self.ever_joined {
@@ -140,6 +164,22 @@ impl BrokerState {
             return Ok(());
         }
         self.handle_session_join(client_id, Some(req_id), params)
+    }
+
+    pub(crate) fn finish_new_session(&mut self, agent_num: i64, msg: &Value) {
+        if self.pending_new_session != Some(agent_num) {
+            return;
+        }
+        self.pending_new_session = None;
+        if let Some(result) = msg.get("result") {
+            if let Some(new_sid) = result.get("sessionId").and_then(Value::as_str) {
+                self.session_id = new_sid.to_string();
+                self.session_result = result.clone();
+                self.running_prompts.clear();
+                self.turn_record = None;
+                let _ = self.event_log.start_next_segment();
+            }
+        }
     }
 
     fn apply_requested_role(&mut self, client_id: ClientId, role_req: &str) {
