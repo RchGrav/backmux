@@ -3,7 +3,7 @@
 #include "backmux/store.h"
 
 void backmux_unlink_log_artifacts(const char *log_path) {
-    static const char *const suffixes[] = {".log", ".screen", ".altscreen", ".msgs", ".thst", ".thst.error", ".th5", ".th5.tail", ".th5.closing", ".output", ".history"};
+    static const char *const suffixes[] = {".log", ".screen", ".altscreen", ".msgs", ".thst", ".th5", ".th5.tail", ".th5.closing", ".output", ".history"};
     size_t len = strlen(log_path);
     if (len < 5 || strcmp(log_path + len - 4, ".log")) return;
     char path[BACKMUX_PATH_MAX];
