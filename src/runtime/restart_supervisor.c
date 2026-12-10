@@ -82,7 +82,9 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
 
     if (backmux_cloexec_pipe(g_restart_stop_pipe) != 0) {
         int e = errno;
-        backmux_write_exec_handshake_msg(handshake_fd, e ? e : EIO, "failed to create restart stop pipe");
+        char msg[128];
+        snprintf(msg, sizeof(msg), "failed to create restart stop pipe: %s", strerror(e ? e : EIO));
+        backmux_write_exec_handshake_msg(handshake_fd, e ? e : EIO, msg);
         _exit(127);
     }
     for (int i = 0; i < 2; i++) {

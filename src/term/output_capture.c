@@ -303,6 +303,11 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
     int chld_pipe[2] = {-1, -1};
     struct sigaction old_chld;
     bool chld_installed = !watch.watching_pid && chld_watch_open(chld_pipe, &old_chld);
+    if (!watch.watching_pid && !chld_installed) {
+        /* No pidfd or kqueue watch and no SIGCHLD pipe (for example no free descriptors). */
+        static const char note[] = "backmux: cannot watch the program's exit; it is recorded when its output closes\n";
+        backmux_output_capture_write(capture, BACKMUX_OUTPUT_STDERR, note, sizeof(note) - 1);
+    }
     bool ended = false, signaled = false, notified = false;
     for (;;) {
         if (!ended) {
