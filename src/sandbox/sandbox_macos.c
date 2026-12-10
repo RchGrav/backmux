@@ -4,6 +4,16 @@
 
 #ifdef __APPLE__
 
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
 struct sbpl_buf {
     char *data;
     size_t len;
@@ -64,7 +74,51 @@ static int validate_macos_support(const struct backmux_sandbox_cfg *cfg,
     return 0;
 }
 
-static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg,
+static void rm_tree_at(int dfd, const char *name) {
+    int fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        (void)unlinkat(dfd, name, 0);
+        return;
+    }
+    DIR *d = fdopendir(fd);
+    if (!d) {
+        close(fd);
+        return;
+    }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0) rm_tree_at(dirfd(d), de->d_name);
+    }
+    closedir(d);
+    (void)unlinkat(dfd, name, AT_REMOVEDIR);
+}
+
+/* Every sandbox on macOS writes the host's shared /tmp, so an npm cache there
+ * would let one agent plant code that another agent runs. Each sandboxed
+ * process gets <store>/sandbox/npm.PID.NS instead, writable by it alone; a
+ * later sandboxed start removes the folders of processes that have ended. */
+static int make_npm_cache(const struct backmux_sandbox_cfg *cfg, char *out, size_t cap) {
+    if (!cfg->sandbox_dir[0] || backmux_mkdir_p_mode(cfg->sandbox_dir, 0700) != 0) return -1;
+    DIR *d = opendir(cfg->sandbox_dir);
+    if (!d) return -1;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strncmp(de->d_name, "npm.", 4) != 0) continue;
+        char *end = NULL;
+        long pid = strtol(de->d_name + 4, &end, 10);
+        if (end == de->d_name + 4 || *end != '.' || pid <= 1 || pid == (long)getpid()) continue;
+        if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) rm_tree_at(dirfd(d), de->d_name);
+    }
+    closedir(d);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (backmux_checked_snprintf(out, cap, "%s/npm.%ld.%lld", cfg->sandbox_dir, (long)getpid(),
+                                 (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec) != 0)
+        return -1;
+    return mkdir(out, 0700);
+}
+
+static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const char *npm_cache,
                                 char *err, size_t err_cap) {
     struct sbpl_buf b = {0};
     sbpl_append(&b, "(version 1)\n(deny default)\n");
@@ -93,7 +147,8 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg,
         const struct backmux_sandbox_mount *m = &cfg->mounts[i];
         if (!m->internal || !m->host[0]) continue;
         if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) {
-            sbpl_append(&b, "(allow file-read* file-write* (subpath ");
+            /* Read and connect only, as on Linux, where the folder is mounted read-only. */
+            sbpl_append(&b, "(allow file-read* (subpath ");
             sbpl_append_escaped(&b, m->host);
             sbpl_append(&b, "))\n(allow network-outbound (remote unix-socket (subpath ");
             sbpl_append_escaped(&b, m->host);
@@ -104,6 +159,11 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg,
             sbpl_append(&b, "))\n");
         }
     }
+
+    /* After the store's deny, so this one folder in it is writable. */
+    sbpl_append(&b, "(allow file-read* file-write* (subpath ");
+    sbpl_append_escaped(&b, npm_cache);
+    sbpl_append(&b, "))\n");
 
     /* Default HOME read-only; allow writes to cwd, /tmp, rw_paths, and stdio devices. */
     static const char *const rw_devs[] = {"/dev/null", "/dev/zero", "/dev/tty", "/dev/ptmx"};
@@ -170,12 +230,19 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     }
     if (validate_macos_support(cfg, err, err_cap) != 0) return -1;
 
+    char npm_cache[BACKMUX_PATH_MAX];
+    if (make_npm_cache(cfg, npm_cache, sizeof(npm_cache)) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to create the sandbox's npm cache in '%s': %s",
+                                cfg->sandbox_dir, strerror(errno));
+        return -1;
+    }
     /* Pass profile inline via -p so no temp file is created or leaked. */
-    char *profile = build_sbpl_profile(cfg, err, err_cap);
+    char *profile = build_sbpl_profile(cfg, npm_cache, err, err_cap);
     if (!profile) return -1;
 
     backmux_sandbox_close_extra_fds(keep_fd);
     backmux_sandbox_filter_env_cfg(cfg);
+    (void)setenv("npm_config_cache", npm_cache, 1);
 
     int argc = 0;
     while (argv && argv[argc]) argc++;

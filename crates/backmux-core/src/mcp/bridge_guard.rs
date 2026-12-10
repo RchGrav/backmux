@@ -64,6 +64,7 @@ pub(crate) fn extract_positionals(sub: &str, args: &[String]) -> Vec<String> {
         "resize" => &[],
         "msg" => &["--timeout", "--as"],
         "inbox" => &["--timeout"],
+        "stats" => &["--format"],
         _ => &[],
     };
     let optional_numeric_flags: &[&str] = match sub {
@@ -290,8 +291,15 @@ pub(crate) fn check_bridge_call_scope(
         return Ok(());
     }
 
+    // stats --all reports every record, whatever the targets.
+    if sub == "stats" && args[1..].iter().take_while(|a| *a != "--").any(|a| a == "-a" || a == "--all") {
+        return Err(McpError::InvalidArg(
+            "stats --all is not allowed via the sandboxed MCP bridge; name the records".to_string(),
+        ));
+    }
+
     let targets: Vec<String> = match sub {
-        "peek" | "logs" | "wait" | "inspect" | "info" => extract_positionals(sub, args),
+        "peek" | "logs" | "wait" | "inspect" | "info" | "stats" | "ports" => extract_positionals(sub, args),
         "resize" => extract_positionals("resize", args).into_iter().take(1).collect(),
         _ => return Ok(()),
     };
@@ -355,5 +363,11 @@ mod tests {
         assert!(check_bridge_call_scope("backmux", &other_inbox, "a1b2c3d4e5f6", &sb).is_err());
         let spoof = vec!["msg".into(), "--as".into(), "other".into(), "p".into(), "hi".into()];
         assert!(check_bridge_call_scope("backmux", &spoof, "a1b2c3d4e5f6", &sb).is_err());
+        let stats = vec!["stats".into(), "--format".into(), "json".into(), "w1".into()];
+        assert_eq!(extract_positionals("stats", &stats), vec!["w1"]);
+        let stats_all = vec!["stats".into(), "-a".into()];
+        assert!(check_bridge_call_scope("backmux", &stats_all, "a1b2c3d4e5f6", &sb).is_err());
+        let stats_bare = vec!["stats".into(), "--no-stream".into()];
+        assert!(check_bridge_call_scope("backmux", &stats_bare, "a1b2c3d4e5f6", &sb).is_err());
     }
 }

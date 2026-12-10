@@ -269,21 +269,20 @@ static void expose_shebang_interpreter_ro(struct backmux_sandbox_cfg *sb, const 
     }
 }
 
-/* Give each sandboxed process its own isolated writable npm cache inside the
- * sandbox's private HOME (or private /tmp under --read-only / macOS), NEVER
- * sharing the host's ~/.npm/_npx or ~/.cache/npm read-write. */
+/* Give each sandboxed process its own writable npm cache inside the sandbox's
+ * private HOME (or its private /tmp under --read-only), never the host's
+ * ~/.npm or ~/.cache/npm. On macOS, backmux_sandbox_exec makes the cache. */
 static void configure_isolated_npm_cache(struct backmux_sandbox_cfg *sb) {
+#ifdef __APPLE__
+    (void)sb;
+#else
     if (!sb) return;
     char cache_dir[BACKMUX_PATH_MAX];
-#ifdef __APPLE__
-    snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
-#else
     if (sb->read_only || !sb->home[0]) {
         snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
     } else if (backmux_checked_snprintf(cache_dir, sizeof(cache_dir), "%s/.cache/backmux-npm", sb->home) != 0) {
         snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
     }
-#endif
     static const char key[] = "npm_config_cache";
     if (sb->allow_env_count < BACKMUX_SANDBOX_MAX_ALLOW_ENV) {
         bool have = false;
@@ -305,6 +304,7 @@ static void configure_isolated_npm_cache(struct backmux_sandbox_cfg *sb) {
         snprintf(sb->set_env[sb->set_env_count].val, sizeof(sb->set_env[0].val), "%s", cache_dir);
         sb->set_env_count++;
     }
+#endif
 }
 
 void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv) {
