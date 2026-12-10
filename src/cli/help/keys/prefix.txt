@@ -1,5 +1,6 @@
 Open and leave
   Enter       New pane (shell)
+  /           New pane (interface)
   r           Open Record Manager
   [           Attach a pane
   ]           Detach, keeps running

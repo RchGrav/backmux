@@ -3,8 +3,8 @@
 [Docs index](index.md) | [Product model](backmux-identity.md) | [Shell and chat](shell.md) | [Glossary](glossary.md)
 
 Backmux attaches one terminal process initially. Panes are added when you
-start a terminal with Ctrl-Space Enter or attach a process from the Record
-Manager. The attach
+start a shell with Ctrl-Space Enter, start `backmux interface` with
+Ctrl-Space /, or attach a process from the Record Manager. The attach
 client composes the panes, name bars, the bar along the bottom, help panels,
 and the chat window; each process's broker continues to maintain its screen
 and handle control requests.
@@ -33,7 +33,8 @@ sending either byte to the program.
 | End process | Ctrl-Space k | End the active pane's process (`backmux end`) and close its pane; the process record stays. A shell waiting at its prompt ends at once. Any other program asks "End NAME? y/n" in the name box first. The × at the right end of a pane's name bar does the same for that pane. |
 | Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running; Backmux lists the ones it detached. |
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
-| New pane | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window, else in the next zone no other terminal shows (see Placement). |
+| New pane (shell) | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window, else in the next zone no other terminal shows (see Placement). |
+| New pane (interface) | Ctrl-Space / | Start `backmux interface` in the active pane's directory, placed the same way as Ctrl-Space Enter (see Placement). |
 | Attach a pane | Ctrl-Space [ | Open the Record Manager's Running tab at the first running terminal; Enter attaches the selected one in the active pane's place (see Placement). Ctrl-Space ] detaches a pane. |
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process in the active pane's place, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
@@ -281,7 +282,8 @@ A press on a name box renames; it does not drag.
 
 ## Add and select panes
 
-Ctrl-Space Enter starts your shell as a new pane. The Record Manager
+Ctrl-Space Enter starts your shell as a new pane, and Ctrl-Space / starts
+`backmux interface` as a new pane. The Record Manager
 (Ctrl-Space r, or a counter on the bar) attaches a running process as a
 pane; see Playback and scrollback above.
 
@@ -341,8 +343,8 @@ column at a time (see the [map spec](map-spec.md), section 5). A window's
 to the quads it has in view. While no
 pane is on screen, typed keys reach no program.
 
-**Where a new pane goes.** Ctrl-Space Enter puts a new pane in the
-selected window: the active pane's, else the one at the view's top left.
+**Where a new pane goes.** Ctrl-Space Enter and Ctrl-Space / put a new pane
+in the selected window: the active pane's, else the one at the view's top left.
 It takes the window's first free quad in the order A, D, B, C, and with
 the window full, the next window's, by number, round to window 1. With
 the zone full, it goes to the next zone by number that no other terminal

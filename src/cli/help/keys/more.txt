@@ -16,10 +16,12 @@ SELECT AND MOVE WITH THE PREFIX
   Ctrl-Space z's zoom stays on while panes are selected or moved.
 
 NEW PANES AND ZONES
-  Ctrl-Space Enter  New pane in the active pane's window, at its
-                    first free quad in the order A, D, B, C; with the
-                    window full, the next window; with the zone
-                    full, the next zone no other terminal shows
+  Ctrl-Space Enter  New pane (your shell) in the active pane's window, at
+                    its first free quad in the order A, D, B, C; with the
+                    window full, the next window; with the zone full, the
+                    next zone no other terminal shows
+  Ctrl-Space /      New pane running backmux interface, placed the same
+                    way in the active pane's working directory
   Ctrl-Space T      Open or close the terminal panel: arrows and 1-9 go
                     to a zone
   Ctrl-Space w      Open or close the windows panel
