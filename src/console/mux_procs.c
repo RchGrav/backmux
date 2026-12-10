@@ -12,6 +12,9 @@
  * taken at its pid's word. Ended: it says so, or it is gone. */
 static bool record_running(const struct backmux_run_record *r) {
     if (r->has_exit_code || r->has_ended_at || (r->has_state && strcmp(r->state, "running") != 0)) return false;
+    char boot[128];
+    const char *now = backmux_boot_id_or_null(boot);
+    if (r->has_boot && now && strcmp(r->boot_id, now) != 0) return false;
     if (r->has_console) return backmux_path_exists(r->console_sock) && backmux_console_record_alive(r);
     return r->pid > 1 && (kill(r->pid, 0) == 0 || errno == EPERM);
 }
@@ -43,7 +46,8 @@ static void fill_pick(struct pick *p, const char *id, const struct backmux_run_r
     p->exit_code = r->has_exit_code ? r->exit_code : -1;
     char boot[128];
     const char *now = backmux_boot_id_or_null(boot);
-    p->lost = !r->has_exit_code && r->has_boot && now && strcmp(r->boot_id, now) != 0;
+    p->lost = (r->has_state && !strcmp(r->state, "lost")) ||
+              (!r->has_exit_code && !r->has_term_signal && r->has_boot && now && strcmp(r->boot_id, now) != 0);
 }
 
 /* A command as a person reads it: the program's name without its folder
@@ -102,10 +106,18 @@ int mux_record_pick(const struct mux *m, const char *id, struct pick *p) {
     return cat;
 }
 
+struct count_walk {
+    struct mux *m;
+    const char *boot_id;
+    bool need_reconcile;
+};
+
 static int count_cb(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
     (void)path;
-    struct mux *m = ctx;
+    struct count_walk *w = ctx;
+    struct mux *m = w->m;
     if (!r) return 0;
+    if (backmux_record_needs_prior_boot_reconcile(r, w->boot_id)) w->need_reconcile = true;
     /* the process this terminal itself runs in is not counted: the Record
      * Manager does not offer to attach it inside itself */
     const char *here = getenv("BACKMUX_ID");
@@ -123,7 +135,10 @@ void mux_refresh_stats(struct mux *m) {
     if (m->now < m->next_stats) return;
     m->next_stats = m->now + MUX_STATS_MS;
     m->n_tty = m->n_scroll = m->n_ended = 0;
-    (void)backmux_for_each_record(m->store->record_dir, count_cb, m);
+    char boot[128];
+    struct count_walk w = {.m = m, .boot_id = backmux_boot_id_or_null(boot)};
+    (void)backmux_for_each_record(m->store->record_dir, count_cb, &w);
+    if (w.need_reconcile) backmux_reconcile_prior_boot(m->store);
     if (mux_bar_on(m) && m->now >= m->next_recording_size) {
         m->next_recording_size = m->now + MUX_RECORDING_SIZE_MS;
         if (backmux_recording_disk_bytes(m->store, &m->recording_bytes) != 0) m->recording_bytes = 0;

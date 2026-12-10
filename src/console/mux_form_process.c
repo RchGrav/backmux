@@ -175,7 +175,8 @@ void mux_manager_form_open(struct mux *m) {
     backmux_free_run_record(&r);
     snprintf(g->page_of, sizeof(g->page_of), "%s", item->id);
     int k = g->kinds[g->selected];
-    snprintf(g->page_state, sizeof(g->page_state), "%s%s", k == PK_TTY || k == PK_SCROLL ? "Running" : "Ended",
+    snprintf(g->page_state, sizeof(g->page_state), "%s%s",
+             k == PK_TTY || k == PK_SCROLL ? "Running" : item->lost ? "Lost" : "Ended",
              item->saved ? " · Saved" : "");
     g->form_count = count(g);
     mux_page_opened(m, PAGE_PROCESS);

@@ -347,7 +347,16 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     rc = backmux_load_target_record(&target, false, &r, path, sizeof(path), &ok);
     if (!ok) return rc;
     char boot[128];
-    enum run_state st = backmux_eval_state(&r, backmux_boot_id_or_null(boot));
+    const char *boot_id = backmux_boot_id_or_null(boot);
+    if (backmux_record_needs_prior_boot_reconcile(&r, boot_id) &&
+        backmux_reconcile_prior_boot_record(&target.store, target.id, boot_id) == 1) {
+        struct backmux_run_record fresh;
+        if (backmux_load_record_by_id(target.store.record_dir, target.id, &fresh, path, sizeof(path)) == 0) {
+            backmux_free_run_record(&r);
+            r = fresh;
+        }
+    }
+    enum run_state st = backmux_eval_state(&r, boot_id);
     if (json) {
         rc = backmux_write_process_json(stdout, &r, st, false) == 0 ? 0 : 3;
         putchar('\n');
