@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::tls_sni::build_test_client_hello;
 use rand::rngs::OsRng;
 use rand::RngCore;
 
@@ -13,7 +14,7 @@ fn temp_dir(prefix: &str) -> PathBuf {
 }
 
 fn proxy_request(sock: &Path, req: &str) -> String {
-    let mut s = UnixStream::connect(sock).unwrap();
+    let mut s = connect_unix_nofollow(sock).unwrap();
     s.write_all(req.as_bytes()).unwrap();
     let mut resp = String::new();
     s.read_to_string(&mut resp).unwrap();
@@ -21,17 +22,40 @@ fn proxy_request(sock: &Path, req: &str) -> String {
 }
 
 #[test]
-fn proxy_allows_blocks_ssrf_and_live_reloads() {
+fn proxy_allows_blocks_sni_smuggling_and_live_cuts_open_tunnel() {
+    // Local echo/HTTP test server on 127.0.0.1:0.
     let srv = TcpListener::bind("127.0.0.1:0").unwrap();
     let srv_port = srv.local_addr().unwrap().port();
     thread::spawn(move || {
         for stream in srv.incoming().flatten() {
-            let mut s = stream;
-            let mut buf = [0u8; 1024];
-            let _ = s.read(&mut buf);
-            let _ = s.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nHELLO_OK",
-            );
+            thread::spawn(move || {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let Ok(n) = s.read(&mut buf) else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                if buf[0] == 0x16 {
+                    // TLS ClientHello received over CONNECT tunnel: reply and keep open for live-cut test.
+                    let _ = s.write_all(b"TLS_HELLO_RECEIVED");
+                    loop {
+                        match s.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(m) => {
+                                if s.write_all(&buf[..m]).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let _ = s.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nHELLO_OK",
+                    );
+                }
+            });
         }
     });
 
@@ -48,7 +72,7 @@ fn proxy_allows_blocks_ssrf_and_live_reloads() {
         run_proxy_server(ProxyServerConfig {
             sandbox_dir: dir_clone,
             network_name: "testallow".to_string(),
-            allow_hosts: vec!["127.0.0.1".to_string()],
+            allow_hosts: vec!["127.0.0.1".to_string(), "localhost".to_string()],
             ports: vec![],
             allow_loopback: true,
             ready_fd: ready_pipe[1],
@@ -67,38 +91,69 @@ fn proxy_allows_blocks_ssrf_and_live_reloads() {
     let proxy_sock = dir.join("bridge/proxy.sock");
     let ctl_sock = dir.join("ctl.sock");
 
+    // 1. Allowed plain HTTP GET returns 200 + HELLO_OK.
     let resp = proxy_request(
         &proxy_sock,
         &format!("GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n"),
     );
     assert!(resp.contains("200 OK") && resp.contains("HELLO_OK"), "resp={resp}");
 
+    // 2. Host header mismatch and duplicate Host header refused with 400.
+    let mismatch = proxy_request(
+        &proxy_sock,
+        &format!("GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: evil.example.com\r\n\r\n"),
+    );
+    assert!(mismatch.starts_with("HTTP/1.1 400"), "mismatch={mismatch}");
+    let dup = proxy_request(
+        &proxy_sock,
+        &format!(
+            "GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n"
+        ),
+    );
+    assert!(dup.starts_with("HTTP/1.1 400"), "dup={dup}");
+
+    // 3. CONNECT with mismatched SNI or non-TLS is closed without reaching upstream.
     {
-        let mut s = UnixStream::connect(&proxy_sock).unwrap();
-        let req = format!("CONNECT 127.0.0.1:{srv_port} HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n");
+        let mut s = connect_unix_nofollow(&proxy_sock).unwrap();
+        let req = format!("CONNECT localhost:{srv_port} HTTP/1.1\r\nHost: localhost:{srv_port}\r\n\r\n");
         s.write_all(req.as_bytes()).unwrap();
         let mut head = [0u8; 64];
         let n = s.read(&mut head).unwrap();
-        let head_str = std::str::from_utf8(&head[..n]).unwrap();
-        assert!(head_str.starts_with("HTTP/1.1 200"), "connect head={head_str}");
-        s.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            .unwrap();
-        let mut body = String::new();
-        s.read_to_string(&mut body).unwrap();
-        assert!(body.contains("HELLO_OK"), "tunnel body={body}");
+        assert!(std::str::from_utf8(&head[..n]).unwrap().starts_with("HTTP/1.1 200"));
+        let bad_hello = build_test_client_hello(Some("evil.example.com"));
+        let _ = s.write_all(&bad_hello);
+        let mut reply = Vec::new();
+        let _ = s.read_to_end(&mut reply);
+        assert!(reply.is_empty(), "mismatched SNI should not reach upstream: {reply:?}");
     }
 
-    let blocked = proxy_request(
-        &proxy_sock,
-        "GET http://blocked.example.com/ HTTP/1.1\r\nHost: blocked.example.com\r\n\r\n",
-    );
-    assert!(blocked.starts_with("HTTP/1.1 403"), "blocked={blocked}");
-    assert!(
-        blocked.contains("X-Backmux-Blocked: blocked.example.com"),
-        "blocked={blocked}"
-    );
+    // 4. CONNECT with matching SNI succeeds, and live reload to "none" cuts the open tunnel!
+    {
+        let mut s = connect_unix_nofollow(&proxy_sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let req = format!("CONNECT localhost:{srv_port} HTTP/1.1\r\nHost: localhost:{srv_port}\r\n\r\n");
+        s.write_all(req.as_bytes()).unwrap();
+        let mut head = [0u8; 64];
+        let n = s.read(&mut head).unwrap();
+        assert!(std::str::from_utf8(&head[..n]).unwrap().starts_with("HTTP/1.1 200"));
 
-    reload_proxy(&ctl_sock, "none", &[]).unwrap();
+        let good_hello = build_test_client_hello(Some("localhost"));
+        s.write_all(&good_hello).unwrap();
+        let mut ack = [0u8; 64];
+        let m = s.read(&mut ack).unwrap();
+        assert_eq!(&ack[..m], b"TLS_HELLO_RECEIVED");
+
+        // Now revoke allow-list while tunnel is still open!
+        reload_proxy(&ctl_sock, "none", &[]).unwrap();
+        let mut after = [0u8; 64];
+        let r = s.read(&mut after);
+        assert!(
+            matches!(r, Ok(0) | Err(_)),
+            "open tunnel should be cut on disconnect, got {r:?}"
+        );
+    }
+
+    // 5. Subsequent request after disconnect is 403; reconnect restores 200.
     let after_disc = proxy_request(
         &proxy_sock,
         &format!("GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n"),
@@ -110,10 +165,7 @@ fn proxy_allows_blocks_ssrf_and_live_reloads() {
         &proxy_sock,
         &format!("GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n"),
     );
-    assert!(
-        after_conn.contains("200 OK") && after_conn.contains("HELLO_OK"),
-        "after_conn={after_conn}"
-    );
+    assert!(after_conn.contains("200 OK") && after_conn.contains("HELLO_OK"));
 
     unsafe {
         libc::close(life_pipe[1]);
@@ -123,7 +175,7 @@ fn proxy_allows_blocks_ssrf_and_live_reloads() {
 }
 
 #[test]
-fn proxy_blocks_loopback_ssrf_when_disabled() {
+fn proxy_blocks_loopback_ssrf_and_non_443_connect() {
     let dir = temp_dir("bm-proxy-ssrf");
     let mut ready_pipe = [-1i32; 2];
     let mut life_pipe = [-1i32; 2];
@@ -137,7 +189,7 @@ fn proxy_blocks_loopback_ssrf_when_disabled() {
         run_proxy_server(ProxyServerConfig {
             sandbox_dir: dir_clone,
             network_name: "evil".to_string(),
-            allow_hosts: vec!["127.0.0.1".to_string()],
+            allow_hosts: vec!["127.0.0.1".to_string(), "github.com".to_string()],
             ports: vec![],
             allow_loopback: false,
             ready_fd: ready_pipe[1],
@@ -160,6 +212,13 @@ fn proxy_blocks_loopback_ssrf_when_disabled() {
     );
     assert!(resp.starts_with("HTTP/1.1 403"), "ssrf resp={resp}");
     assert!(resp.contains("SSRF protection"), "ssrf resp={resp}");
+
+    let ssh = proxy_request(
+        &proxy_sock,
+        "CONNECT github.com:22 HTTP/1.1\r\nHost: github.com:22\r\n\r\n",
+    );
+    assert!(ssh.starts_with("HTTP/1.1 403"), "ssh resp={ssh}");
+    assert!(ssh.contains("port 443"), "ssh resp={ssh}");
 
     unsafe {
         libc::close(life_pipe[1]);

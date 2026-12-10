@@ -12,18 +12,72 @@
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 
 static void close_other_fds(int keep1, int keep2) {
+#if defined(__linux__) && defined(SYS_close_range)
+    int lo = keep1 < keep2 ? keep1 : keep2;
+    int hi = keep1 < keep2 ? keep2 : keep1;
+    bool ok = true;
+    if (lo > 3 && syscall(SYS_close_range, 3U, (unsigned int)(lo - 1), 0U) != 0) ok = false;
+    if (ok && hi > lo + 1 && syscall(SYS_close_range, (unsigned int)(lo + 1), (unsigned int)(hi - 1), 0U) != 0) ok = false;
+    if (ok && syscall(SYS_close_range, (unsigned int)(hi + 1), ~0U, 0U) != 0) ok = false;
+    if (ok) return;
+#endif
+    DIR *d = opendir("/proc/self/fd");
+    if (d) {
+        int dfd = dirfd(d);
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char *end = NULL;
+            long fd = strtol(ent->d_name, &end, 10);
+            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == keep1 || fd == keep2) continue;
+            close((int)fd);
+        }
+        closedir(d);
+        return;
+    }
     long max_fd = sysconf(_SC_OPEN_MAX);
     if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
     for (int fd = 3; fd < (int)max_fd; fd++) {
         if (fd != keep1 && fd != keep2) close(fd);
+    }
+}
+
+static void write_active_dir_pointer(const char *store_base, const char *id, const char *sandbox_dir) {
+    char ptr_dir[BACKMUX_PATH_MAX], ptr_path[BACKMUX_PATH_MAX], tmp_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(ptr_dir, sizeof(ptr_dir), "%s/sandbox", store_base) != 0 ||
+        backmux_checked_snprintf(ptr_path, sizeof(ptr_path), "%s/sandbox/%s.active", store_base, id) != 0) {
+        return;
+    }
+    if (backmux_mkdir_p_mode(ptr_dir, 0700) != 0) return;
+    int fd = backmux_open_unique_temp(ptr_dir, id, 0600, tmp_path, sizeof(tmp_path));
+    if (fd < 0) return;
+    bool ok = backmux_write_all(fd, sandbox_dir, strlen(sandbox_dir)) == 0;
+    if (close(fd) != 0) ok = false;
+    if (!ok || rename(tmp_path, ptr_path) != 0) unlink(tmp_path);
+}
+
+static void cleanup_active_dir_pointer(const char *store_base, const char *id, const char *sandbox_dir) {
+    char ptr_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(ptr_path, sizeof(ptr_path), "%s/sandbox/%s.active", store_base, id) != 0) {
+        return;
+    }
+    char *cur = NULL;
+    if (backmux_read_owned_file_no_symlink(ptr_path, &cur) == 0 && cur) {
+        if (strcmp(cur, sandbox_dir) == 0) (void)unlink(ptr_path);
+        free(cur);
     }
 }
 
@@ -55,8 +109,12 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         return -1;
     }
 
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     char sandbox_dir[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(sandbox_dir, sizeof(sandbox_dir), "%s/sandbox/%s", store->base, id) != 0 ||
+    if (backmux_checked_snprintf(sandbox_dir, sizeof(sandbox_dir), "%s/sandbox/%s.%ld.%lld",
+                                 store->base, id, (long)getpid(),
+                                 (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec) != 0 ||
         backmux_checked_snprintf(cfg->proxy_bridge_dir, sizeof(cfg->proxy_bridge_dir), "%s/bridge", sandbox_dir) != 0) {
         fprintf(stderr, "backmux: error: sandbox proxy path too long\n");
         backmux_net_list_free(&list);
@@ -121,6 +179,7 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         };
         char perr[256] = {0};
         (void)bm_sandbox_proxy_run(&pcfg, perr, sizeof(perr));
+        cleanup_active_dir_pointer(store->base, id, sandbox_dir);
         free(host_ptrs);
         backmux_net_list_free(&list);
         _exit(0);
@@ -143,6 +202,7 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     close(ready_pipe[0]);
 
     if (got >= 1 && msg[0] == 'R') {
+        write_active_dir_pointer(store->base, id, sandbox_dir);
         cfg->life_fd = life_pipe[1];
         return 0;
     }
@@ -222,13 +282,28 @@ int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
         return 1;
     }
 
-    char ctl_sock[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(ctl_sock, sizeof(ctl_sock), "%s/sandbox/%s/ctl.sock",
-                                 resolved.store.base, resolved.id) != 0) {
-        fprintf(stderr, "backmux: error: sandbox proxy control socket path too long\n");
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
+    char ptr_path[BACKMUX_PATH_MAX], ctl_sock[BACKMUX_PATH_MAX];
+    char *active_dir = NULL;
+    if (backmux_checked_snprintf(ptr_path, sizeof(ptr_path), "%s/sandbox/%s.active",
+                                 resolved.store.base, resolved.id) == 0 &&
+        backmux_read_owned_file_no_symlink(ptr_path, &active_dir) == 0 && active_dir && active_dir[0]) {
+        int rc_fmt = backmux_checked_snprintf(ctl_sock, sizeof(ctl_sock), "%s/ctl.sock", active_dir);
+        free(active_dir);
+        if (rc_fmt != 0) {
+            fprintf(stderr, "backmux: error: sandbox proxy control socket path too long\n");
+            backmux_free_run_record(&r);
+            backmux_net_list_free(&list);
+            return 1;
+        }
+    } else {
+        free(active_dir);
+        if (backmux_checked_snprintf(ctl_sock, sizeof(ctl_sock), "%s/sandbox/%s/ctl.sock",
+                                     resolved.store.base, resolved.id) != 0) {
+            fprintf(stderr, "backmux: error: sandbox proxy control socket path too long\n");
+            backmux_free_run_record(&r);
+            backmux_net_list_free(&list);
+            return 1;
+        }
     }
 
     const char **host_ptrs = build_host_ptrs(&list);

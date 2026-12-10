@@ -8,12 +8,17 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::Duration;
 
 use crate::sandbox::allowlist::AllowList;
-use crate::sandbox::http::{handle_client, init_blocked_log, ProxyContext};
+use crate::sandbox::http::{handle_client, init_blocked_log, send_error, ProxyContext};
+use crate::sandbox::unix_sock::{bind_unix_0600, connect_unix_nofollow};
+
+const MAX_ACTIVE_CONNS: usize = 64;
+const ACCEPT_ERR_BACKOFF: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
 pub struct PortForward {
@@ -32,17 +37,44 @@ pub struct ProxyServerConfig {
     pub life_fd: i32,
 }
 
+struct BoundListeners {
+    proxy: UnixListener,
+    ctl: UnixListener,
+    ports: Vec<(TcpListener, PathBuf)>,
+}
+
+struct ConnGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl ConnGuard {
+    fn try_acquire(counter: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut cur = counter.load(Ordering::Acquire);
+        loop {
+            if cur >= MAX_ACTIVE_CONNS {
+                return None;
+            }
+            match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => {
+                    return Some(Self {
+                        counter: Arc::clone(counter),
+                    })
+                }
+                Err(next) => cur = next,
+            }
+        }
+    }
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn create_dir_0700(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-}
-
-fn bind_unix_0600(path: &Path) -> io::Result<UnixListener> {
-    let _ = fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
 }
 
 fn notify_ready(ready_fd: i32, msg: &[u8]) {
@@ -55,7 +87,11 @@ fn notify_ready(ready_fd: i32, msg: &[u8]) {
     }
 }
 
-fn handle_ctl_client(mut stream: UnixStream, allowlist: &Arc<RwLock<AllowList>>) {
+fn handle_ctl_client(
+    mut stream: UnixStream,
+    allowlist: &Arc<RwLock<AllowList>>,
+    generation: &Arc<AtomicU64>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(cloned) = stream.try_clone() else {
@@ -104,6 +140,7 @@ fn handle_ctl_client(mut stream: UnixStream, allowlist: &Arc<RwLock<AllowList>>)
         let new_list = AllowList::new(net_name, &hosts);
         if let Ok(mut guard) = allowlist.write() {
             *guard = new_list;
+            generation.fetch_add(1, Ordering::SeqCst);
             let _ = writeln!(stream, "OK");
         } else {
             let _ = writeln!(stream, "ERR lock poisoned");
@@ -115,7 +152,7 @@ fn handle_ctl_client(mut stream: UnixStream, allowlist: &Arc<RwLock<AllowList>>)
 
 fn relay_port_forward(mut host_tcp: TcpStream, port_sock_path: PathBuf) {
     let _ = host_tcp.set_nonblocking(false);
-    let mut sb_unix = match UnixStream::connect(&port_sock_path) {
+    let mut sb_unix = match connect_unix_nofollow(&port_sock_path) {
         Ok(s) => s,
         Err(_) => return,
     };
@@ -125,10 +162,15 @@ fn relay_port_forward(mut host_tcp: TcpStream, port_sock_path: PathBuf) {
     let Ok(mut unix_write) = sb_unix.try_clone() else {
         return;
     };
-    let t = thread::spawn(move || {
-        let _ = io::copy(&mut tcp_read, &mut unix_write);
-        let _ = unix_write.shutdown(Shutdown::Write);
-    });
+    let Ok(t) = thread::Builder::new()
+        .name("bm-port-tx".to_string())
+        .spawn(move || {
+            let _ = io::copy(&mut tcp_read, &mut unix_write);
+            let _ = unix_write.shutdown(Shutdown::Write);
+        })
+    else {
+        return;
+    };
     let _ = io::copy(&mut sb_unix, &mut host_tcp);
     let _ = host_tcp.shutdown(Shutdown::Write);
     let _ = t.join();
@@ -136,12 +178,6 @@ fn relay_port_forward(mut host_tcp: TcpStream, port_sock_path: PathBuf) {
 
 fn cleanup_sandbox_dir(dir: &Path) {
     let _ = fs::remove_dir_all(dir);
-}
-
-struct BoundListeners {
-    proxy: UnixListener,
-    ctl: UnixListener,
-    ports: Vec<(TcpListener, PathBuf)>,
 }
 
 /// Runs the host-side sandbox proxy until `life_fd` reaches EOF (or error).
@@ -199,16 +235,17 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         cfg.network_name,
         &cfg.allow_hosts,
     )));
+    let generation = Arc::new(AtomicU64::new(1));
+    let active_conns = Arc::new(AtomicUsize::new(0));
     let ctx = Arc::new(ProxyContext {
         allowlist: Arc::clone(&allowlist),
+        generation: Arc::clone(&generation),
         allow_loopback: cfg.allow_loopback,
         blocked_log: init_blocked_log(&cfg.sandbox_dir),
     });
 
-    // Signal launcher that all host sockets are bound and ready.
     notify_ready(cfg.ready_fd, b"R");
 
-    // Build pollfd vector: [proxy_listener, ctl_listener, life_fd (opt), port_listeners...]
     let mut fds: Vec<libc::pollfd> = Vec::with_capacity(3 + port_listeners.len());
     fds.push(libc::pollfd {
         fd: proxy_listener.as_raw_fd(),
@@ -272,15 +309,35 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         if fds[0].revents & libc::POLLIN != 0 {
             loop {
                 match proxy_listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
+                        let Some(guard) = ConnGuard::try_acquire(&active_conns) else {
+                            send_error(
+                                &mut stream,
+                                503,
+                                "Service Unavailable",
+                                None,
+                                "Proxy connection limit\n",
+                            );
+                            continue;
+                        };
                         let c = Arc::clone(&ctx);
-                        let _ = thread::Builder::new()
+                        if thread::Builder::new()
                             .name("bm-proxy-conn".to_string())
-                            .spawn(move || handle_client(stream, c));
+                            .spawn(move || {
+                                let _guard = guard;
+                                handle_client(stream, c);
+                            })
+                            .is_err()
+                        {
+                            // guard dropped automatically on spawn error
+                        }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(_) => break,
+                    Err(_) => {
+                        thread::sleep(ACCEPT_ERR_BACKOFF);
+                        break;
+                    }
                 }
             }
         }
@@ -290,10 +347,13 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                 match ctl_listener.accept() {
                     Ok((stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        handle_ctl_client(stream, &allowlist);
+                        handle_ctl_client(stream, &allowlist, &generation);
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(_) => break,
+                    Err(_) => {
+                        thread::sleep(ACCEPT_ERR_BACKOFF);
+                        break;
+                    }
                 }
             }
         }
@@ -303,13 +363,23 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                 loop {
                     match tcp.accept() {
                         Ok((stream, _)) => {
+                            let Some(guard) = ConnGuard::try_acquire(&active_conns) else {
+                                drop(stream);
+                                continue;
+                            };
                             let sp = port_sock.clone();
                             let _ = thread::Builder::new()
                                 .name("bm-port-fwd".to_string())
-                                .spawn(move || relay_port_forward(stream, sp));
+                                .spawn(move || {
+                                    let _guard = guard;
+                                    relay_port_forward(stream, sp);
+                                });
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(_) => break,
+                        Err(_) => {
+                            thread::sleep(ACCEPT_ERR_BACKOFF);
+                            break;
+                        }
                     }
                 }
             }
@@ -335,7 +405,7 @@ pub fn reload_proxy(
     network_name: &str,
     allow_hosts: &[String],
 ) -> Result<(), String> {
-    let mut stream = UnixStream::connect(ctl_sock_path)
+    let mut stream = connect_unix_nofollow(ctl_sock_path)
         .map_err(|e| format!("cannot connect to sandbox proxy control socket: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
