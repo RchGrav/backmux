@@ -216,6 +216,7 @@ printf 'ro-cwd-commit\n' > ro_wt_file.txt
 git add ro_wt_file.txt
 git commit -q -m "ro sandbox commit"
 # 2. Writing to harness state succeeds under --read-only
+mkdir -p "$HOME/.claude/sessions"
 printf 'state-ok\n' > "$HOME/.claude/sessions/ro_s1"
 # 3. Writing directly to private HOME fails with EROFS
 if command -v python3 >/dev/null 2>&1; then

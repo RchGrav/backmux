@@ -301,8 +301,12 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
         backmux_sandbox_set_err(err, err_cap, "too many hidden sandbox paths (max %d)", BACKMUX_SANDBOX_MAX_HIDDEN);
         return -1;
     }
-    if (cfg->rw_count < 0 || cfg->rw_count > BACKMUX_SANDBOX_MAX_RW) {
-        backmux_sandbox_set_err(err, err_cap, "too many writable sandbox paths (max %d)", BACKMUX_SANDBOX_MAX_RW);
+    if (cfg->rw_count < 0 || cfg->rw_count > BACKMUX_SANDBOX_MAX_RW ||
+        cfg->rw_root_count < 0 || cfg->rw_root_count > BACKMUX_SANDBOX_MAX_RW_ROOTS ||
+        cfg->ro_overlay_count < 0 || cfg->ro_overlay_count > BACKMUX_SANDBOX_MAX_RO_OVERLAYS ||
+        cfg->rw_tmpfs_entry_count < 0 || cfg->rw_tmpfs_entry_count > BACKMUX_SANDBOX_MAX_TMPFS_ENTS ||
+        cfg->ephemeral_file_count < 0 || cfg->ephemeral_file_count > BACKMUX_SANDBOX_MAX_EPH_FILES) {
+        backmux_sandbox_set_err(err, err_cap, "too many writable sandbox paths");
         return -1;
     }
     if (cfg->port_count < 0 || cfg->port_count > BACKMUX_SANDBOX_MAX_PORTS) {

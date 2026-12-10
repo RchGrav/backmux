@@ -1,8 +1,10 @@
 # Backmux sandbox: per-harness writable state allow-list.
-# Every harness root folder (~/.claude, ~/.codex, ~/.gemini, ...) stays READ-ONLY
-# on the host (inherited from read-only HOME), so host-executed configs, hooks,
-# statusLine scripts, output-styles, commands, plugins, and skills can never be
-# modified or persisted to the host.
+# Harnesses that only need narrow writable state keep their root folder on a
+# private tmpfs_root (projecting host configs read-only). Harnesses that use
+# directory-entry locks (mkdir/rmdir, flock) and atomic-rename credential writes
+# share their config root read-write (rw_root / rw_root_env) with existing config
+# entries overmounted read-only (ro_entry) and script/transient subdirs isolated
+# on private tmpfs (tmpfs_entry) or private ephemeral files (ephemeral_file).
 #
 # Format:
 #   [harness:NAME]           Matches executable basename NAME, NAME-*, or NAME_*.
@@ -10,8 +12,19 @@
 #                            host entries read-only except listed state entries (rw) and
 #                            skipping listed ephemeral entries. Top-level symlinks are
 #                            recreated in the tmpfs.
+#   rw_root ~/PATH           Bind-mount host ~/PATH read-write (created 0700 if absent).
+#   rw_root_env ENV ~/PATH   Like rw_root, but when host ENV is set to a safe absolute path,
+#                            mount and keep ENV instead of ~/PATH; when unset, leave ENV unset.
+#   ro_entry NAME            Under the active rw_root, bind-mount existing NAME (file, dir,
+#                            or symlink target) read-only so host configs stay immutable.
+#   tmpfs_entry NAME         Under the active rw_root, ensure host dir NAME exists (0700,
+#                            O_NOFOLLOW) and overmount it with a private writable tmpfs.
+#   ephemeral_file NAME      Under the active rw_root, overmount existing regular file NAME
+#                            with an empty private writable tmpfs file.
+#   seed_env_file NAME       When rw_root_env used host ENV and NAME exists as a regular file,
+#                            copy NAME into a private tmpfs file and bind-mount over it.
 #   seed_file ~/SRC ~/DST    Copy host ~/SRC (if regular file, <= 16 MiB) into ~/DST
-#                            inside a tmpfs_root (0600, never written back to host).
+#                            (0600, never written back to host).
 #   ephemeral ~/PATH         Do not project ~/PATH into its tmpfs_root (writes stay ephemeral).
 #   dir ~/PATH               Writable state directory inside read-only HOME (created 0700 if absent).
 #   file ~/PATH              Writable state file (created empty 0600 if absent; e.g. JSONL).
@@ -21,37 +34,45 @@
 
 [harness:claude]
 # Claude Code and claude-agent-acp (Anthropic).
-# Verified live in scratch HOME: claude --version, claude auth status (fake .credentials.json),
-# claude mcp list, and PTY launch with seeded ~/.claude.json.
+# Verified via ptrace in scratch HOME: OAuth refresh uses mkdir/rmdir locks
+# (.oauth_refresh.lock, .storage-write.lock) and atomic temp+rename writes to
+# .credentials.json, so ~/.claude (or validated host CLAUDE_CONFIG_DIR) is shared
+# read-write. Existing configs stay read-only; session-env, shell-snapshots,
+# daemon, ide, and transient dirs use private tmpfs. When CLAUDE_CONFIG_DIR is
+# unset on host, it stays unset and host ~/.claude.json is seeded into private HOME.
 # source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR)
 # source: crates/backmux-core/src/acp/harnesses.rs
-tmpfs_root ~/.claude
-seed_file ~/.claude.json ~/.claude/.claude.json
-dir ~/.claude/projects
-dir ~/.claude/sessions
-dir ~/.claude/jobs
-dir ~/.claude/paste-cache
-dir ~/.claude/todos
-dir ~/.claude/shell-snapshots
-dir ~/.claude/statsig
-dir ~/.claude/session-env
-dir ~/.claude/plans
-dir ~/.claude/ide
-dir ~/.claude/file-history
-dir ~/.claude/debug
-file ~/.claude/history.jsonl
-existing_file ~/.claude/.credentials.json
-ephemeral ~/.claude/backups
-ephemeral ~/.claude/cache
-ephemeral ~/.claude/telemetry
-ephemeral ~/.claude/downloads
-ephemeral ~/.claude/feedback
-ephemeral ~/.claude/daemon
-ephemeral ~/.claude/daemon.log
-ephemeral ~/.claude/mcp-needs-auth-cache.json
-ephemeral ~/.claude/.last-cleanup
-ephemeral ~/.claude/.last-update-result.json
-env CLAUDE_CONFIG_DIR=~/.claude
+rw_root_env CLAUDE_CONFIG_DIR ~/.claude
+seed_file ~/.claude.json ~/.claude.json
+seed_env_file .claude.json
+ro_entry settings.json
+ro_entry settings.local.json
+ro_entry CLAUDE.md
+ro_entry keybindings.json
+ro_entry daemon.json
+ro_entry statusline.sh
+ro_entry commands
+ro_entry agents
+ro_entry hooks
+ro_entry plugins
+ro_entry skills
+ro_entry output-styles
+ro_entry themes
+ro_entry monitors
+ro_entry workflows
+tmpfs_entry session-env
+tmpfs_entry shell-snapshots
+tmpfs_entry backups
+tmpfs_entry cache
+tmpfs_entry telemetry
+tmpfs_entry downloads
+tmpfs_entry feedback
+tmpfs_entry daemon
+tmpfs_entry ide
+ephemeral_file daemon.log
+ephemeral_file mcp-needs-auth-cache.json
+ephemeral_file .last-cleanup
+ephemeral_file .last-update-result.json
 
 [harness:codex]
 # Codex CLI and codex-acp (OpenAI).

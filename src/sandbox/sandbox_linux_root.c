@@ -396,8 +396,10 @@ int backmux_sandbox_linux_root(const struct backmux_sandbox_cfg *cfg,
         if (mount_toolchains_ro(cfg, newroot_mp, err, err_cap) != 0) return -1;
     }
     if (backmux_sandbox_linux_tmpfs_roots(cfg, newroot_mp, err, err_cap) != 0) return -1;
+    if (backmux_sandbox_linux_rw_roots(cfg, newroot_mp, err, err_cap) != 0) return -1;
     for (int i = 0; i < cfg->rw_count; i++) {
-        if (backmux_sandbox_is_under_tmpfs_root(cfg, cfg->rw_paths[i])) continue;
+        if (backmux_sandbox_is_under_tmpfs_root(cfg, cfg->rw_paths[i]) ||
+            backmux_sandbox_is_under_rw_root(cfg, cfg->rw_paths[i])) continue;
         if (!cfg->rw_paths[i][0]) continue;
         char dst[BACKMUX_PATH_MAX];
         if (backmux_sandbox_join_newroot(newroot_mp, cfg->rw_paths[i], dst, sizeof(dst)) != 0 ||
