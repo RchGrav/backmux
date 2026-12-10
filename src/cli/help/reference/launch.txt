@@ -123,9 +123,15 @@ there and do not persist between launches; pass
 -v ~/.cargo/registry:~/.cargo/registry to share a cache. Host ~/.gitconfig
 and ~/.config/git/config are mounted read-only when present as regular files
 (review them if they store tokens in insteadOf or http.extraHeader). For
-claude, --sandbox overlays ~/.claude with a private tmpfs
-(CLAUDE_CONFIG_DIR=~/.claude) and seeds ~/.claude/.claude.json from host
-~/.claude.json so sandbox edits never persist to host ~/.claude.json.
+claude, codex, and agy, --sandbox mounts the harness config folder
+read-write (~/.claude or CLAUDE_CONFIG_DIR, ~/.codex or CODEX_HOME,
+~/.gemini/antigravity-cli) so credential locks and atomic token updates
+coordinate with host runs. Every existing entry outside the harness write
+allow-list (and read-only placeholders for absent config paths) stays
+read-only, while script, daemon, control, and cache folders use private
+tmpfs and ~/.claude.json is seeded in private HOME. Limit: claude
+projects/*/memory, codex memories databases, and the working directory's
+own .claude/ or AGENTS.md remain writable.
 
 Because host HOME is hidden, ~/bin, dangling symlinks in ~/.local/bin (such
 as uv or pipx tools pointing into ~/.local/share), host credentials (~/.ssh,

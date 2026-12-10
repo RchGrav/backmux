@@ -56,13 +56,13 @@ struct root_proj_entry {
     char link_target[BACKMUX_PATH_MAX];
 };
 
-static int copy_seed_file(const struct backmux_sandbox_seed *seed,
-                          const char *newroot, char *err, size_t err_cap) {
-    int pfd = backmux_sandbox_open_nofollow(seed->src, false);
+int backmux_sandbox_copy_seed_to_path(const char *src, const char *dst,
+                                      char *err, size_t err_cap) {
+    int pfd = backmux_sandbox_open_nofollow(src, false);
     if (pfd < 0) {
         if (errno == ENOENT) return 0; /* optional: user has no source file yet */
         backmux_sandbox_set_err(err, err_cap, "failed to open seed source '%s': %s",
-                                seed->src, strerror(errno));
+                                src, strerror(errno));
         return -1;
     }
     struct stat st;
@@ -71,25 +71,19 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed,
         close(pfd);
         errno = saved;
         backmux_sandbox_set_err(err, err_cap, "failed to stat seed source '%s': %s",
-                                seed->src, strerror(saved));
+                                src, strerror(saved));
         return -1;
     }
     if (!S_ISREG(st.st_mode)) {
         close(pfd);
         errno = EPERM;
-        backmux_sandbox_set_err(err, err_cap, "seed source '%s' is not a regular file", seed->src);
+        backmux_sandbox_set_err(err, err_cap, "seed source '%s' is not a regular file", src);
         return -1;
     }
     if ((uint64_t)st.st_size > SEED_FILE_MAX_BYTES) {
         close(pfd);
         errno = EFBIG;
-        backmux_sandbox_set_err(err, err_cap, "seed source '%s' exceeds 16 MiB limit", seed->src);
-        return -1;
-    }
-    char dst[BACKMUX_PATH_MAX];
-    if (backmux_sandbox_join_newroot(newroot, seed->dst, dst, sizeof(dst)) != 0) {
-        close(pfd);
-        backmux_sandbox_set_err(err, err_cap, "seed destination path too long: '%s'", seed->dst);
+        backmux_sandbox_set_err(err, err_cap, "seed source '%s' exceeds 16 MiB limit", src);
         return -1;
     }
     char proc_path[64];
@@ -100,7 +94,7 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed,
     if (rfd < 0) {
         errno = rerr;
         backmux_sandbox_set_err(err, err_cap, "failed to read seed source '%s': %s",
-                                seed->src, strerror(rerr));
+                                src, strerror(rerr));
         return -1;
     }
     int wfd = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -109,7 +103,7 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed,
         close(rfd);
         errno = saved;
         backmux_sandbox_set_err(err, err_cap, "failed to create seeded file '%s': %s",
-                                seed->dst, strerror(saved));
+                                dst, strerror(saved));
         return -1;
     }
     char buf[8192];
@@ -124,7 +118,7 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed,
             close(wfd);
             errno = saved;
             backmux_sandbox_set_err(err, err_cap, "failed reading seed source '%s': %s",
-                                    seed->src, strerror(saved));
+                                    src, strerror(saved));
             return -1;
         }
         total += (size_t)nr;
@@ -132,7 +126,7 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed,
             close(rfd);
             close(wfd);
             errno = EFBIG;
-            backmux_sandbox_set_err(err, err_cap, "seed source '%s' exceeded 16 MiB while reading", seed->src);
+            backmux_sandbox_set_err(err, err_cap, "seed source '%s' exceeded 16 MiB while reading", src);
             return -1;
         }
         if (backmux_write_all(wfd, buf, (size_t)nr) != 0) {
@@ -141,13 +135,23 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed,
             close(wfd);
             errno = saved;
             backmux_sandbox_set_err(err, err_cap, "failed writing seeded file '%s': %s",
-                                    seed->dst, strerror(saved));
+                                    dst, strerror(saved));
             return -1;
         }
     }
     close(rfd);
     close(wfd);
     return 0;
+}
+
+static int copy_seed_file(const struct backmux_sandbox_seed *seed,
+                          const char *newroot, char *err, size_t err_cap) {
+    char dst[BACKMUX_PATH_MAX];
+    if (backmux_sandbox_join_newroot(newroot, seed->dst, dst, sizeof(dst)) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "seed destination path too long: '%s'", seed->dst);
+        return -1;
+    }
+    return backmux_sandbox_copy_seed_to_path(seed->src, dst, err, err_cap);
 }
 
 static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg,
