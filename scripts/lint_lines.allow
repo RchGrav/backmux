@@ -3,7 +3,7 @@
 7234 tests/test_backmux.sh
 1868 src/console/chat.c
 1915 src/console/broker.c
-1185 src/runtime/start.c
+1050 src/runtime/start.c
 1288 src/runtime/screen_cmds.c
 859 src/runtime/list.c
 754 src/runtime/signal.c

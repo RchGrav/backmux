@@ -146,6 +146,68 @@ pub unsafe extern "C" fn bm_masker_apply(
 }
 
 /// # Safety
+/// `masker`, `input` (when `input_len > 0`), `out_ranges`, `out_pair_count`, and `err` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bm_masker_match_ranges(
+    masker: *const bm_masker_t,
+    input: *const u8,
+    input_len: usize,
+    out_ranges: *mut *mut usize,
+    out_pair_count: *mut usize,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if !out_ranges.is_null() {
+            *out_ranges = ptr::null_mut();
+        }
+        if !out_pair_count.is_null() {
+            *out_pair_count = 0;
+        }
+        if masker.is_null() || out_ranges.is_null() || out_pair_count.is_null() {
+            write_error(err, err_cap, "invalid argument: null pointer");
+            return BM_ERR_INVALID_ARG;
+        }
+        if input_len > 0 && input.is_null() {
+            write_error(err, err_cap, "invalid argument: input is null");
+            return BM_ERR_INVALID_ARG;
+        }
+        let slice = if input_len == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(input, input_len)
+        };
+        let ranges = (*masker).inner.match_ranges(slice);
+        if ranges.is_empty() {
+            return BM_OK;
+        }
+        let pair_count = ranges.len();
+        let mut flat = Vec::with_capacity(pair_count * 2);
+        for (start, end) in ranges {
+            flat.push(start);
+            flat.push(end);
+        }
+        let mut boxed = flat.into_boxed_slice();
+        *out_ranges = boxed.as_mut_ptr();
+        *out_pair_count = pair_count;
+        std::mem::forget(boxed);
+        BM_OK
+    })
+}
+
+/// # Safety
+/// `ranges` and `pair_count` must match a prior `bm_masker_match_ranges` call and be freed at most once.
+#[no_mangle]
+pub unsafe extern "C" fn bm_ranges_free(ranges: *mut usize, pair_count: usize) {
+    ffi_catch_void(|| {
+        if !ranges.is_null() && pair_count > 0 {
+            drop(Vec::from_raw_parts(ranges, pair_count * 2, pair_count * 2));
+        }
+    });
+}
+
+/// # Safety
 /// `masker` and `err` (if non-null) must be valid pointers per `backmux_core.h`.
 #[no_mangle]
 pub unsafe extern "C" fn bm_mask_stream_new(
@@ -229,6 +291,33 @@ pub unsafe extern "C" fn bm_mask_stream_finish(
         write_owned_bytes(out, out_buf, out_len);
         BM_OK
     })
+}
+
+/// # Safety
+/// `stream`, `out_ptr`, and `out_len` must be valid pointers. The returned pointer
+/// borrows `stream`'s pending buffer and is valid until the next mutating call on `stream`.
+#[no_mangle]
+pub unsafe extern "C" fn bm_mask_stream_pending(
+    stream: *const bm_mask_stream_t,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) {
+    ffi_catch_void(|| {
+        if !out_ptr.is_null() {
+            *out_ptr = ptr::null();
+        }
+        if !out_len.is_null() {
+            *out_len = 0;
+        }
+        if stream.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return;
+        }
+        let pending = (*stream).inner.pending();
+        if !pending.is_empty() {
+            *out_ptr = pending.as_ptr();
+            *out_len = pending.len();
+        }
+    });
 }
 
 /// # Safety

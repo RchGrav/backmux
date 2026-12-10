@@ -14,10 +14,35 @@ struct backmux_output_event {
     bool compressed;
 };
 
+#define BACKMUX_LIVE_HDR_SIZE 11
+#define BACKMUX_CAPTURE_MAX_OLD_PIPES 32
+
+struct bm_masker;
+struct bm_mask_stream;
+
+struct backmux_capture_old_pipe {
+    int fd;
+    unsigned stream;
+};
+
 struct backmux_output_capture {
     int log, index;
     int pipe[2][2];
+    struct backmux_capture_old_pipe old_pipes[BACKMUX_CAPTURE_MAX_OLD_PIPES];
+    int nold_pipes;
     off_t end;
+    struct bm_masker *masker; /* borrowed; caller frees */
+    struct bm_mask_stream *mask_stream;
+    unsigned char *held_tags;
+    size_t held_len, held_cap;
+    int live_fd; /* owned non-blocking framed live-output pipe (-1 if none) */
+    bool live_overflow;
+    unsigned char *live_q;
+    size_t live_q_head, live_q_len, live_q_cap;
+    int stop_fd; /* borrowed self-pipe read fd woken by stop signal (-1 if none) */
+    bool return_on_exit; /* restart supervisor: return on worker exit, keep old pipes */
+    void (*on_child_exit)(void *ctx, int status);
+    void *on_child_exit_ctx;
 };
 
 int backmux_output_index_path(const char *log, char *out, size_t n);
@@ -30,6 +55,16 @@ bool backmux_output_event_decode(const unsigned char bytes[BACKMUX_OUTPUT_EVENT_
 int backmux_output_write_compressed(int log, int index, uint64_t *offset, uint32_t stream, const char *bytes, size_t size);
 int backmux_output_read_compressed(int fd, const struct backmux_output_event *event, char bytes[BACKMUX_OUTPUT_BLOCK_SIZE], size_t *size);
 int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path);
+int backmux_output_capture_next_worker(struct backmux_output_capture *capture);
+void backmux_output_capture_set_masker(struct backmux_output_capture *capture, struct bm_masker *masker);
+void backmux_output_capture_set_live(struct backmux_output_capture *capture, int fd);
+void backmux_output_capture_set_stop_fd(struct backmux_output_capture *capture, int fd);
+void backmux_output_capture_set_return_on_exit(struct backmux_output_capture *capture, bool on);
+void backmux_output_capture_set_on_exit(struct backmux_output_capture *capture,
+                                        void (*cb)(void *ctx, int status), void *ctx);
+void backmux_output_capture_sleep(struct backmux_output_capture *capture, int seconds,
+                                  volatile sig_atomic_t *stop);
+void backmux_output_capture_finish(struct backmux_output_capture *capture);
 int backmux_output_capture_child(struct backmux_output_capture *capture);
 int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status,
                               volatile sig_atomic_t *stop);
