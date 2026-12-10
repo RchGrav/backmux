@@ -47,6 +47,9 @@ struct TunnelState {
     deadline: Instant,
     conns: Mutex<HashMap<u32, ConnHandle>>,
     sink: Arc<dyn TunnelSink>,
+    /// Held while `on_complete` runs and while `shutdown` is set: once `shutdown`
+    /// returns, no completion callback runs or starts, so the sink's owner may free it.
+    complete_gate: Mutex<()>,
 }
 
 impl TunnelState {
@@ -57,7 +60,8 @@ impl TunnelState {
     }
 
     fn mark_completed(&self) {
-        if !self.completed.swap(true, Ordering::AcqRel) {
+        let _gate = self.complete_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.shutdown.load(Ordering::Acquire) && !self.completed.swap(true, Ordering::AcqRel) {
             self.sink.on_complete();
         }
     }
@@ -173,6 +177,7 @@ impl TunnelListener {
             completed: AtomicBool::new(false),
             deadline: Instant::now() + timeout,
             conns: Mutex::new(HashMap::new()),
+            complete_gate: Mutex::new(()),
             sink,
         });
 
@@ -260,7 +265,10 @@ impl TunnelListener {
     /// Stops accepting new connections, closes all active channels, and joins
     /// the accept thread.
     pub fn shutdown(&self) {
-        self.state.shutdown.store(true, Ordering::Release);
+        {
+            let _gate = self.state.complete_gate.lock().unwrap_or_else(|e| e.into_inner());
+            self.state.shutdown.store(true, Ordering::Release);
+        }
         self.state.close_all();
         if let Some(handle) = self
             .accept_thread
@@ -486,3 +494,7 @@ fn read_loop(
         state.mark_completed();
     }
 }
+
+#[cfg(test)]
+#[path = "tunnel_tests.rs"]
+mod tests;
