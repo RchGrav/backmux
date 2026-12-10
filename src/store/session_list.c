@@ -1,10 +1,13 @@
 #include "backmux/config.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 #include "backmux/store.h"
 
 struct inventory {
     struct backmux_session_item *items;
     size_t count, capacity;
+    const char *boot_id;
+    bool need_reconcile;
 };
 
 static struct backmux_session_item *append(struct inventory *items, const char *id) {
@@ -22,14 +25,26 @@ static struct backmux_session_item *append(struct inventory *items, const char *
     return item;
 }
 
+static bool record_is_lost(const struct backmux_run_record *r, const char *boot_id) {
+    if (r->has_state && !strcmp(r->state, "lost")) return true;
+    if (r->has_exit_code || r->has_term_signal) return false;
+    if (r->has_launch_error && r->launch_error[0] != '\0') return false;
+    if (r->has_state && (!strcmp(r->state, "failed") || !strcmp(r->state, "created") || !strcmp(r->state, "exited")))
+        return false;
+    return r->has_boot && boot_id && boot_id[0] && strcmp(r->boot_id, boot_id) != 0;
+}
+
 static int saved_record(const char *id, const char *path, struct backmux_run_record *r, void *data) {
     (void)path;
     if (!r) return 0;
-    struct backmux_session_item *item = append(data, id);
+    struct inventory *inv = data;
+    if (backmux_record_needs_prior_boot_reconcile(r, inv->boot_id)) inv->need_reconcile = true;
+    struct backmux_session_item *item = append(inv, id);
     if (!item) return -1;
     item->has_record = true;
     item->saved = r->saved;
     item->protected = backmux_process_keep_running(r);
+    item->lost = record_is_lost(r, inv->boot_id);
     item->created_ns = r->created_unix_ns;
     if (r->has_name) snprintf(item->name, sizeof(item->name), "%s", r->name);
     return 0;
@@ -81,11 +96,13 @@ static int newest_first(const void *a, const void *b) {
 int backmux_session_list(const struct backmux_store *store, struct backmux_session_item **out, size_t *count) {
     *out = NULL;
     *count = 0;
-    struct inventory items = {0};
+    char boot[128];
+    struct inventory items = {.boot_id = backmux_boot_id_or_null(boot)};
     if (backmux_for_each_record(store->record_dir, saved_record, &items) != 0 || add_media(store, &items) != 0) {
         free(items.items);
         return -1;
     }
+    if (items.need_reconcile) backmux_reconcile_prior_boot(store);
     if (!items.count) return 0;
     qsort(items.items, items.count, sizeof(*items.items), by_id);
     size_t final = 0;

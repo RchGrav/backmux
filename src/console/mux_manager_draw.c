@@ -95,7 +95,8 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
     char place[16];
     pane_place(m, g->items[row].id, place);
     const char *word = g->items[row].machine[0] ? g->items[row].machine /* a linked machine's: where it runs */
-                       : kind == PK_TTY || kind == PK_SCROLL ? "Running" : kind == PK_ENDED ? "Ended"
+                       : kind == PK_TTY || kind == PK_SCROLL ? "Running"
+                       : kind == PK_ENDED ? (g->items[row].lost ? "Lost" : "Ended")
                        : kind == MUX_MANAGER_LAYOUT ? "Layout"
                        : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(m, g->items[row].name) : "No record";
     if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);

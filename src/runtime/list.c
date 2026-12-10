@@ -112,7 +112,7 @@ static bool id_from_artifact_name(const char *fname, const char *suffix, char id
  * attribution. Corrupt records warn and are skipped, never fatal. */
 struct private_walk {
     const char *name_filter, *boot_id;
-    bool running_only, system_scope, native, json;
+    bool running_only, system_scope, native, json, need_reconcile;
     struct list_rows *rows;
     char (*live_tty)[ID_STR_LEN]; /* running terminals, refreshed after the walk */
     int n_live_tty, cap_live_tty;
@@ -160,6 +160,7 @@ static int collect_private_cb(const char *id, const char *path, struct backmux_r
         fprintf(stderr, "backmux: warning: skipping corrupt record %s.json\n", id);
         return 0;
     }
+    if (backmux_record_needs_prior_boot_reconcile(r, w->boot_id)) w->need_reconcile = true;
     if (w->name_filter && (!r->has_name || strcmp(r->name, w->name_filter) != 0)) return 0;
     enum run_state st = backmux_eval_state(r, w->boot_id);
     /* Unknown stays: a process this shell cannot see (another PID namespace)
@@ -206,6 +207,7 @@ static int collect_list_private(const struct backmux_store *store, const char *n
                              .running_only = running_only, .system_scope = system_scope, .native = native,
                              .json = json, .rows = rows};
     int rc = backmux_for_each_record(store->record_dir, collect_private_cb, &w);
+    if (w.need_reconcile) backmux_reconcile_prior_boot(store);
     /* list is one of the looks that keeps each terminal's state current */
     for (int i = 0; i < w.n_live_tty; i++) (void)backmux_refresh_terminal(store->record_dir, w.live_tty[i]);
     free(w.live_tty);
@@ -225,7 +227,9 @@ static int collect_list_private(const struct backmux_store *store, const char *n
  * through root, which checks the private record first. */
 static bool public_call_running(const struct backmux_public_index *pi) {
     bool hint = pi->state_hint[0] && strcmp(pi->state_hint, "running") == 0;
-    if (pi->has_exit_code) return false;
+    if (pi->has_exit_code || !strcmp(pi->state_hint, "lost") || !strcmp(pi->state_hint, "failed") ||
+        !strcmp(pi->state_hint, "created"))
+        return false;
     if (pi->pgid <= 1 || pi->sid <= 0) return hint;
     enum group_liveness gl = backmux_group_session_liveness(pi->pgid, pi->sid);
     if (gl == GROUP_LIVE) return true;
@@ -256,7 +260,9 @@ static int collect_list_public(const struct backmux_store *store, const char *na
         snprintf(row.type, sizeof(row.type), "%s", pi.type);
         snprintf(row.owner, sizeof(row.owner), "hidden");
         if (pi.has_name && pi.name[0]) snprintf(row.name, sizeof(row.name), "%s", pi.name);
-        snprintf(row.state, sizeof(row.state), "%s", running ? "running" : !strcmp(pi.state_hint, "created") ? "created" : "exited");
+        snprintf(row.state, sizeof(row.state), "%s",
+                 running ? "running" : !strcmp(pi.state_hint, "created") ? "created"
+                 : !strcmp(pi.state_hint, "lost") ? "lost" : "exited");
         row.running = running;
         row.redacted = true;
         row.start_unix_ns = 0;
@@ -272,6 +278,8 @@ static int collect_list_public(const struct backmux_store *store, const char *na
             snprintf(row.status, sizeof(row.status), "Up");
         } else if (!strcmp(row.state, "created")) {
             snprintf(row.status, sizeof(row.status), "Created");
+        } else if (!strcmp(row.state, "lost")) {
+            snprintf(row.status, sizeof(row.status), "Lost");
         } else if (pi.has_exit_code) {
             snprintf(row.status, sizeof(row.status), "Exited (%d)", pi.exit_code);
         } else {
@@ -776,6 +784,7 @@ static int prune_record_cb(const char *id, const char *path, struct backmux_run_
 
 static int cmd_prune_store_all(const struct backmux_store *store, int lost, struct prune_sweep_stats *stats) {
     memset(stats, 0, sizeof(*stats));
+    backmux_reconcile_prior_boot(store);
     char boot[128];
     struct prune_walk w = { store, backmux_boot_id_or_null(boot), lost != 0, lost == 2, stats };
     backmux_for_each_record(store->record_dir, prune_record_cb, &w);
