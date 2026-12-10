@@ -61,3 +61,28 @@ direction), never mechanically at line 500.
 # Terminology
 
 - In addition to observing the project terms in the glossary any and all communication or writing related to this project must follow the guidelines in the TASTE.md document.
+
+# Events, not polling
+
+Code that waits for something blocks until an event reports it:
+
+- a pipe or socket that the other side writes to or closes;
+- a process exit (pidfd on Linux, `EVFILT_PROC` on macOS);
+- a file change (inotify on Linux, `EVFILT_VNODE` on macOS);
+- a message on the bus.
+
+Code does not wake on a timer to check again, and does not sleep and
+retry. Why: a timer adds its interval to every wait and uses CPU while
+nothing changes. A 100 ms poll made every `backmux run` about 900 ms
+slower. Where code polls today, the fix is an event for that wait; if
+none exists, add one.
+
+- Set up the watch before checking the current state, so a change between
+  the check and the wait is not missed.
+- Remove a race by ordering the steps (one side signals when its write is
+  done), not by retrying.
+- Poll only where the operating system gives no event for that wait, such
+  as a filesystem that does not report changes. Name that case in a
+  comment at the poll.
+- A timeout that limits a wait (`--timeout`, a deadline for a remote host)
+  is allowed. It limits the wait; it does not replace the event.
