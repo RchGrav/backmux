@@ -5267,31 +5267,6 @@ test_fifo_console_full_capability() {
   [ ! -e "$ep.abcdef" ] || { echo "half-made channel left behind" >&2; return 1; }
 }
 
-# A program that closes its terminal but runs on: the console stops taking
-# requests at once (no stall), peek shows the last screen and says the program
-# still runs, send says why it cannot, and wait --exit still gets the code.
-test_console_closed_terminal_is_reported() {
-  # On macOS a running session leader keeps its controlling terminal (and
-  # cannot drop it: TIOCNOTTY fails), so the terminal stays open until the
-  # program exits; the condition only arises on Linux-like systems.
-  [ "$(uname -s)" != Darwin ] || skip "a running macOS session leader keeps its terminal"
-  local mode start
-  for mode in socket fifo; do
-    BACKMUX_CONSOLE_TRANSPORT=$mode "$BACKMUX_TEST_BIN" -dt --name "ct$mode" -- /bin/sh -c 'echo before-close; exec </dev/null >/dev/null 2>&1; sleep 3; exit 4' >/dev/null || return 1
-    "$BACKMUX_TEST_BIN" wait "ct$mode" --match before-close --timeout 5000 || return 1
-    sleep 0.3
-    start=$SECONDS
-    "$BACKMUX_TEST_BIN" peek "ct$mode" >"$TEST_ROOT/ct.out" 2>"$TEST_ROOT/ct.err" || { cat "$TEST_ROOT/ct.err" >&2; return 1; }
-    [ $((SECONDS - start)) -le 1 ] || { echo "$mode: peek stalled $((SECONDS - start))s" >&2; return 1; }
-    grep -qx before-close "$TEST_ROOT/ct.out" && grep -q 'still running' "$TEST_ROOT/ct.err" || { cat "$TEST_ROOT/ct.out" "$TEST_ROOT/ct.err" >&2; return 1; }
-    set +e
-    "$BACKMUX_TEST_BIN" send "ct$mode" x 2>"$TEST_ROOT/ct.err"; rc=$?
-    set -e
-    [ "$rc" -eq 8 ] && grep -q 'closed its terminal' "$TEST_ROOT/ct.err" || { cat "$TEST_ROOT/ct.err" >&2; echo "$mode: send rc $rc, want 8" >&2; return 1; }
-    [ "$("$BACKMUX_TEST_BIN" wait "ct$mode" --exit --timeout 10000)" = 4 ] || { echo "$mode: wait --exit lost the code" >&2; return 1; }
-  done
-}
-
 # FIFO console access: root drives a user's process (as the socket console lets
 # it), and an unrelated user gets nothing even with the directories opened up.
 test_fifo_console_access() {
@@ -6864,6 +6839,8 @@ test_send_mouse_off_is_reported() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_attach.sh"
 # shellcheck source=tests/test_end.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_end.sh"
+# shellcheck source=tests/test_console_close.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_console_close.sh"
 # shellcheck source=tests/test_help.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_help.sh"
 # shellcheck source=tests/test_terminal.sh
@@ -7217,6 +7194,7 @@ run_test "another PID namespace: unknown exit waits time out without inventing a
 run_test "another PID namespace: unreachable console is not reported as ended" test_foreign_namespace_unreachable_console_is_not_ended
 run_test "the FIFO console keeps full capability" test_fifo_console_full_capability
 run_test "a closed terminal is reported at once, in both console modes" test_console_closed_terminal_is_reported
+run_test "send --wait is let go when the program closes its terminal" test_send_wait_lets_go_when_the_terminal_closes
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
 run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame
