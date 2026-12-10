@@ -289,6 +289,26 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
         }
     }
 
+    /* 7b. Pin harness config/hook/command/plugin paths read-only inside writable harness dirs. */
+    for (int i = 0; i < cfg->ro_count; i++) {
+        const char *rp = cfg->ro_paths[i];
+        if (!rp[0]) continue;
+        struct stat rost;
+        if (lstat(rp, &rost) != 0 || S_ISLNK(rost.st_mode)) {
+            backmux_sandbox_set_err(err, err_cap, "sandbox read-only harness path '%s' missing or symlink", rp);
+            rc = -1;
+            goto cleanup;
+        }
+        unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(rp);
+        if (mount(rp, rp, NULL, MS_BIND | MS_REC, NULL) != 0 ||
+            mount(NULL, rp, NULL, rf, NULL) != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to mount harness path '%s' read-only: %s",
+                                    rp, strerror(errno));
+            rc = -1;
+            goto cleanup;
+        }
+    }
+
     /* 8. Default HOME read-only (submounts like cwd / writable -v / rw_paths remain rw). */
     if (have_home) {
         unsigned long hrf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(cfg->home);

@@ -39,10 +39,8 @@ static bool harness_name_matches(const char *prog, const char *harness) {
            (prog[l] == '\0' || prog[l] == '-' || prog[l] == '_');
 }
 
-/* Safely open HOME and create rel_path components with mode 0700 without ever
- * following a symlink. Fails closed if any component is a symlink or file. */
-static int ensure_home_dir_0700(const char *home, const char *rel_path,
-                                char *err, size_t err_cap) {
+static int open_home_dir_nofollow(const char *home, const char *rel_dir,
+                                  bool create_missing, char *err, size_t err_cap) {
 #ifdef __linux__
     int cur = backmux_sandbox_open_nofollow(home, true);
 #else
@@ -52,7 +50,7 @@ static int ensure_home_dir_0700(const char *home, const char *rel_path,
         backmux_sandbox_set_err(err, err_cap, "cannot open HOME '%s' safely: %s", home, strerror(errno));
         return -1;
     }
-    const char *p = rel_path;
+    const char *p = rel_dir ? rel_dir : "";
     while (*p) {
         while (*p == '/') p++;
         if (!*p) break;
@@ -64,7 +62,7 @@ static int ensure_home_dir_0700(const char *home, const char *rel_path,
             (clen == 1 && p[0] == '.')) {
             close(cur);
             errno = EINVAL;
-            backmux_sandbox_set_err(err, err_cap, "invalid harness relative path '%s'", rel_path);
+            backmux_sandbox_set_err(err, err_cap, "invalid harness relative path '%s'", rel_dir);
             return -1;
         }
         char comp[NAME_MAX + 1];
@@ -75,13 +73,13 @@ static int ensure_home_dir_0700(const char *home, const char *rel_path,
         open_flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 #endif
         int next = openat(cur, comp, open_flags);
-        if (next < 0 && errno == ENOENT) {
+        if (next < 0 && errno == ENOENT && create_missing) {
             if (mkdirat(cur, comp, 0700) != 0 && errno != EEXIST) {
                 int saved = errno;
                 close(cur);
                 errno = saved;
                 backmux_sandbox_set_err(err, err_cap, "failed to create harness directory '%s/%s': %s",
-                                        home, rel_path, strerror(saved));
+                                        home, rel_dir, strerror(saved));
                 return -1;
             }
             next = openat(cur, comp, open_flags);
@@ -91,14 +89,93 @@ static int ensure_home_dir_0700(const char *home, const char *rel_path,
             close(cur);
             errno = saved;
             backmux_sandbox_set_err(err, err_cap, "sandbox harness path '%s/%s' refused (symlink or non-directory): %s",
-                                    home, rel_path, strerror(saved));
+                                    home, rel_dir, strerror(saved));
             return -1;
         }
         close(cur);
         cur = next;
         p = end;
     }
-    close(cur);
+    return cur;
+}
+
+static int ensure_home_dir_0700(const char *home, const char *rel_path,
+                                char *err, size_t err_cap) {
+    int fd = open_home_dir_nofollow(home, rel_path, true, err, err_cap);
+    if (fd < 0) return -1;
+    close(fd);
+    return 0;
+}
+
+static bool has_json_suffix(const char *name) {
+    size_t n = strlen(name);
+    return n > 5 && strcmp(name + n - 5, ".json") == 0;
+}
+
+static int ensure_home_file_0600(const char *home, const char *rel_path,
+                                 char *err, size_t err_cap) {
+    const char *slash = strrchr(rel_path, '/');
+    char parent[BACKMUX_PATH_MAX] = "";
+    const char *leaf = rel_path;
+    if (slash) {
+        size_t plen = (size_t)(slash - rel_path);
+        if (plen >= sizeof(parent)) {
+            errno = ENAMETOOLONG;
+            backmux_sandbox_set_err(err, err_cap, "harness path too long: '%s'", rel_path);
+            return -1;
+        }
+        memcpy(parent, rel_path, plen);
+        parent[plen] = '\0';
+        leaf = slash + 1;
+    }
+    if (!leaf[0] || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0) {
+        errno = EINVAL;
+        backmux_sandbox_set_err(err, err_cap, "invalid harness file path '%s'", rel_path);
+        return -1;
+    }
+    int pfd = open_home_dir_nofollow(home, parent, true, err, err_cap);
+    if (pfd < 0) return -1;
+
+    struct stat st;
+    if (fstatat(pfd, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        close(pfd);
+        if (!S_ISREG(st.st_mode)) {
+            errno = EPERM;
+            backmux_sandbox_set_err(err, err_cap, "sandbox harness file '%s/%s' refused (symlink or non-regular file)",
+                                    home, rel_path);
+            return -1;
+        }
+        return 0;
+    }
+    if (errno != ENOENT) {
+        int saved = errno;
+        close(pfd);
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "failed to inspect harness file '%s/%s': %s",
+                                home, rel_path, strerror(saved));
+        return -1;
+    }
+    int fd = openat(pfd, leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int saved = errno;
+    close(pfd);
+    if (fd < 0) {
+        if (saved == EEXIST) return 0;
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "failed to create harness file '%s/%s': %s",
+                                home, rel_path, strerror(saved));
+        return -1;
+    }
+    if (has_json_suffix(leaf)) {
+        if (backmux_write_all(fd, "{}\n", 3) != 0) {
+            int werr = errno;
+            close(fd);
+            errno = werr;
+            backmux_sandbox_set_err(err, err_cap, "failed to initialize harness JSON '%s/%s': %s",
+                                    home, rel_path, strerror(werr));
+            return -1;
+        }
+    }
+    close(fd);
     return 0;
 }
 
@@ -109,6 +186,16 @@ static void add_rw_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     }
     if (backmux_checked_snprintf(cfg->rw_paths[cfg->rw_count], sizeof(cfg->rw_paths[0]), "%s", path) == 0) {
         cfg->rw_count++;
+    }
+}
+
+static void add_ro_path(struct backmux_sandbox_cfg *cfg, const char *path) {
+    if (!cfg || !path || !path[0] || cfg->ro_count >= BACKMUX_SANDBOX_MAX_RO) return;
+    for (int i = 0; i < cfg->ro_count; i++) {
+        if (strcmp(cfg->ro_paths[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(cfg->ro_paths[cfg->ro_count], sizeof(cfg->ro_paths[0]), "%s", path) == 0) {
+        cfg->ro_count++;
     }
 }
 
@@ -191,6 +278,20 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
             char full[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
                 add_rw_path(cfg, full);
+            }
+        } else if (strncmp(p, "ro_dir ~/", 9) == 0 && p[9]) {
+            const char *rel = p + 9;
+            if (ensure_home_dir_0700(cfg->home, rel, err, err_cap) != 0) return -1;
+            char full[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
+                add_ro_path(cfg, full);
+            }
+        } else if (strncmp(p, "ro_file ~/", 10) == 0 && p[10]) {
+            const char *rel = p + 10;
+            if (ensure_home_file_0600(cfg->home, rel, err, err_cap) != 0) return -1;
+            char full[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
+                add_ro_path(cfg, full);
             }
         } else if (strncmp(p, "env ", 4) == 0) {
             char *eq = strchr(p + 4, '=');

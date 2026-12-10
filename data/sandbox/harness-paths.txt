@@ -2,38 +2,66 @@
 # Format:
 #   [harness:NAME]           Matches executable basename NAME, NAME-*, or NAME_*.
 #   dir ~/PATH               Writable directory inside read-only HOME (created 0700 if absent).
+#   ro_file ~/PATH           Read-only file inside a writable harness dir (created 0600 if absent;
+#                            "{}\n" for .json, empty otherwise) to block host-executed config/hooks.
+#   ro_dir ~/PATH            Read-only directory inside a writable harness dir (created 0700 if absent)
+#                            to block host-executed commands, hooks, plugins, extensions, or skills.
 #   env KEY=VALUE            Default env var set inside sandbox when not overridden by -e (~ expands to HOME).
 #
 # Every entry keeps the rest of HOME (~/.bashrc, ~/.config/systemd/user, etc.) read-only.
 
 [harness:claude]
 # Claude Code and claude-agent-acp (Anthropic).
-# source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR redirects .claude.json into ~/.claude)
+# source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR, settings.json, hooks, statusLine, apiKeyHelper)
+# source: https://code.claude.com/docs/en/memory (CLAUDE.md, commands/, agents/, plugins/, skills/)
 # source: crates/backmux-core/src/acp/harnesses.rs
 dir ~/.claude
+ro_file ~/.claude/settings.json
+ro_file ~/.claude/settings.local.json
+ro_file ~/.claude/CLAUDE.md
+ro_dir ~/.claude/commands
+ro_dir ~/.claude/agents
+ro_dir ~/.claude/hooks
+ro_dir ~/.claude/plugins
+ro_dir ~/.claude/skills
 env CLAUDE_CONFIG_DIR=~/.claude
 
 [harness:codex]
 # Codex CLI and codex-acp (OpenAI).
-# source: https://github.com/openai/codex (CODEX_HOME defaults to ~/.codex)
+# source: https://github.com/openai/codex (CODEX_HOME defaults to ~/.codex; config.toml, AGENTS.md, skills/, rules/)
 # source: crates/backmux-core/src/acp/harnesses.rs
 dir ~/.codex
+ro_file ~/.codex/config.toml
+ro_file ~/.codex/AGENTS.md
+ro_dir ~/.codex/skills
+ro_dir ~/.codex/rules
 
 [harness:gemini]
 # Gemini CLI (Google).
-# source: https://github.com/google-gemini/gemini-cli (~/.gemini settings, OAuth creds, sessions)
+# source: https://github.com/google-gemini/gemini-cli (~/.gemini settings.json, GEMINI.md, commands/, extensions/, policies/)
 # source: crates/backmux-core/src/acp/harnesses.rs
 dir ~/.gemini
 dir ~/.config/gemini
+ro_file ~/.gemini/settings.json
+ro_file ~/.gemini/GEMINI.md
+ro_dir ~/.gemini/commands
+ro_dir ~/.gemini/extensions
+ro_dir ~/.gemini/policies
 
 [harness:agy]
 # Antigravity agy and agy-acp-server (Google).
-# source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs and state)
+# source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli; ~/.config/agy)
 # source: crates/backmux-core/src/acp/harnesses.rs
 dir ~/.gemini
 dir ~/.config/agy
 dir ~/.local/share/agy
 dir ~/.cache/agy
+ro_file ~/.gemini/settings.json
+ro_file ~/.gemini/GEMINI.md
+ro_dir ~/.gemini/antigravity-cli/skills
+ro_dir ~/.gemini/antigravity-cli/plugins
+ro_dir ~/.gemini/antigravity-cli/hooks
+ro_file ~/.config/agy/config.json
 
 [harness:antigravity]
 # Antigravity CLI alias.
@@ -42,74 +70,119 @@ dir ~/.gemini
 dir ~/.config/agy
 dir ~/.local/share/agy
 dir ~/.cache/agy
+ro_file ~/.gemini/settings.json
+ro_file ~/.gemini/GEMINI.md
+ro_dir ~/.gemini/antigravity-cli/skills
+ro_dir ~/.gemini/antigravity-cli/plugins
+ro_dir ~/.gemini/antigravity-cli/hooks
+ro_file ~/.config/agy/config.json
 
 [harness:opencode]
 # opencode and opencode-acp.
-# source: https://github.com/anomalyco/opencode (XDG config/data/cache under opencode)
+# source: https://opencode.ai/docs/config/ (~/.config/opencode/opencode.json, AGENTS.md, command/, agent/, plugin/)
 # source: crates/backmux-core/src/acp/harnesses.rs
 dir ~/.config/opencode
 dir ~/.local/share/opencode
 dir ~/.cache/opencode
+ro_file ~/.config/opencode/opencode.json
+ro_file ~/.config/opencode/config.json
+ro_file ~/.config/opencode/AGENTS.md
+ro_dir ~/.config/opencode/command
+ro_dir ~/.config/opencode/agent
+ro_dir ~/.config/opencode/plugin
 
 [harness:goose]
 # goose (Block).
-# source: https://github.com/block/goose (XDG config/data/cache under goose)
+# source: https://github.com/block/goose (~/.config/goose/config.yaml, profiles.yaml, custom_providers/, recipes/)
 # source: data/sandbox/default-allow.txt
 dir ~/.config/goose
 dir ~/.local/share/goose
 dir ~/.cache/goose
+ro_file ~/.config/goose/config.yaml
+ro_file ~/.config/goose/profiles.yaml
+ro_dir ~/.config/goose/custom_providers
+ro_dir ~/.config/goose/recipes
 
 [harness:qwen]
 # Qwen Code CLI.
-# source: https://github.com/QwenLM/qwen-code (~/.qwen config and auth state)
+# source: https://github.com/QwenLM/qwen-code (~/.qwen/settings.json, QWEN.md, commands/, extensions/)
 dir ~/.qwen
+ro_file ~/.qwen/settings.json
+ro_file ~/.qwen/QWEN.md
+ro_dir ~/.qwen/commands
+ro_dir ~/.qwen/extensions
 
 [harness:copilot]
 # GitHub Copilot CLI.
-# source: https://docs.github.com/en/copilot (~/.config/github-copilot, ~/.copilot)
+# source: https://docs.github.com/en/copilot (~/.config/github-copilot, ~/.copilot/config.json, mcp-config.json)
 # source: src/console/agents.c
 dir ~/.config/github-copilot
 dir ~/.copilot
+ro_file ~/.copilot/config.json
+ro_file ~/.copilot/mcp-config.json
+ro_file ~/.config/github-copilot/config.json
 
 [harness:cursor]
 # Cursor Agent CLI (cursor-agent).
+# source: https://cursor.com/docs (~/.cursor/cli-config.json, mcp.json, rules/, hooks/)
 # source: data/sandbox/default-allow.txt
 dir ~/.cursor
 dir ~/.config/cursor
+ro_file ~/.cursor/cli-config.json
+ro_file ~/.cursor/mcp.json
+ro_dir ~/.cursor/rules
+ro_dir ~/.cursor/hooks
 
 [harness:aider]
 # aider.
-# source: https://github.com/Aider-AI/aider (~/.aider, ~/.config/aider)
+# source: https://github.com/Aider-AI/aider (~/.aider.conf.yml in ro HOME; ~/.aider and ~/.config/aider config files)
 # source: src/console/agents.c
 dir ~/.aider
 dir ~/.config/aider
+ro_file ~/.aider/aider.conf.yml
+ro_file ~/.config/aider/aider.conf.yml
 
 [harness:pi]
 # pi coding agent.
-# source: src/console/agents.c
+# source: src/console/agents.c (~/.pi/agent/settings.json, extensions/, skills/)
 dir ~/.pi
 dir ~/.config/pi
+ro_file ~/.pi/settings.json
+ro_dir ~/.pi/extensions
+ro_dir ~/.pi/skills
+ro_file ~/.config/pi/settings.json
 
 [harness:crush]
 # crush coding agent.
-# source: src/console/agents.c
+# source: src/console/agents.c (~/.config/crush/crush.json)
 dir ~/.config/crush
 dir ~/.local/share/crush
+ro_file ~/.config/crush/crush.json
 
 [harness:hermes]
 # hermes agent.
-# source: src/console/agents.c
+# source: src/console/agents.c (~/.hermes/config.yaml, ~/.config/hermes/config.yaml, hooks/)
 dir ~/.hermes
 dir ~/.config/hermes
+ro_file ~/.hermes/config.yaml
+ro_dir ~/.hermes/hooks
+ro_file ~/.config/hermes/config.yaml
 
 [harness:kiro]
 # Kiro CLI (ACP registry).
-# source: data/sandbox/default-allow.txt ([registry:acp])
+# source: data/sandbox/default-allow.txt ([registry:acp]; ~/.kiro/settings/, agents/, steering/)
 dir ~/.kiro
 dir ~/.config/kiro
+ro_file ~/.kiro/settings.json
+ro_dir ~/.kiro/settings
+ro_dir ~/.kiro/agents
+ro_dir ~/.kiro/steering
+ro_file ~/.config/kiro/settings.json
 
 [harness:devin]
 # Devin CLI (ACP registry).
-# source: data/sandbox/default-allow.txt ([registry:acp])
+# source: data/sandbox/default-allow.txt ([registry:acp]; ~/.devin/config.json, ~/.config/devin/config.json)
 dir ~/.devin
 dir ~/.config/devin
+ro_file ~/.devin/config.json
+ro_file ~/.config/devin/config.json
