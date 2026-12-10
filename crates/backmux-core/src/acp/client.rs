@@ -8,12 +8,11 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::acp::protocol::{
-    backmux_mcp_server_config, AuthenticateParams, ClientCapabilities, ClientInfo,
-    InitializeParams, InitializeResult, JsonRpcId, JsonRpcNotification, JsonRpcRequest,
-    JsonRpcResponse, McpServerConfig, RequestPermissionParams, SessionCancelParams,
-    SessionCloseParams, SessionNewParams, SessionNewResult, SessionPromptParams,
-    SessionPromptResult, SessionResumeParams, SessionSteeringParams, SessionUpdateParams,
-    ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION,
+    backmux_mcp_server_config, AuthenticateParams, InitializeParams, InitializeResult, JsonRpcId,
+    JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpServerConfig,
+    RequestPermissionParams, SessionCancelParams, SessionCloseParams, SessionNewParams,
+    SessionNewResult, SessionPromptParams, SessionPromptResult, SessionResumeParams,
+    SessionSteeringParams, SessionUpdateParams, ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION,
 };
 pub use crate::acp::error::AcpError;
 use crate::vault::Vault;
@@ -296,14 +295,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         client_name: &str,
         client_version: &str,
     ) -> Result<InitializeResult, AcpError> {
-        let params = InitializeParams {
-            protocol_version: ACP_PROTOCOL_VERSION,
-            client_capabilities: ClientCapabilities::default(),
-            client_info: Some(ClientInfo {
-                name: client_name.to_string(),
-                version: client_version.to_string(),
-            }),
-        };
+        let params = InitializeParams::new(ACP_PROTOCOL_VERSION, client_name, client_version);
         let raw = self.call_with_handlers(
             "initialize",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),

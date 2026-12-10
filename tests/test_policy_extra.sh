@@ -117,15 +117,13 @@ if (cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --sandbox --cwd "$W
 fi
 end_all
 
-# Implicit policy sandbox with BACKMUX_TEST_NO_USERNS=1 falls back to Ask.
+# Implicit policy sandbox with BACKMUX_TEST_NO_USERNS=1 refuses with setup command (never falls back).
 FB_BID=$(cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --policy okpol --cwd "$WORK" -- python3 "$FAKE")
-meta=$(broker_meta "$FB_BID")
-case "$meta" in
-  sandboxed=False\ fallback=True\ mode=ask) ;;
-  *) fail "implicit sandbox kernel refusal did not fall back to Ask: $meta" ;;
-esac
+"$BM" wait "$FB_BID" --exit --timeout 8000 >/dev/null || true
+[ "$(broker_meta "$FB_BID")" = "no-broker" ] || fail "implicit sandbox kernel refusal fell back instead of refusing"
+grep -q 'sudo backmux sandbox setup' "$STORE/${FB_BID}.log" || fail "implicit sandbox refusal missing setup command: $(cat "$STORE/${FB_BID}.log" 2>/dev/null)"
 end_all
-echo "  PASS: config errors refuse launch; implicit kernel refusal falls back to Ask"
+echo "  PASS: config errors and kernel userns refusal both refuse launch with setup command"
 
 # 2. /permissions allow-all applies only to the attached agent (never carries over).
 "$BM" config set wizard skipped >/dev/null
@@ -421,5 +419,13 @@ EOF
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi
+
+# 4. backmux sandbox setup (--print and test AppArmor profile install).
+AA_DIR="$TEST_ROOT/apparmor.d"
+mkdir -p "$AA_DIR"
+"$BM" sandbox setup --print | grep -q 'profile backmux ' || fail "sandbox setup --print missing profile header"
+BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup >/dev/null
+grep -q 'userns,' "$AA_DIR/backmux" || fail "sandbox setup did not write AppArmor userns profile"
+echo "  PASS: backmux sandbox setup prints and installs AppArmor userns profile"
 
 echo "test_policy_extra: PASS"

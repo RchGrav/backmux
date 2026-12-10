@@ -251,6 +251,9 @@ backmux-dynamic: $(OBJS) $(CORE_LIB) $(TH_LIB)
 install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
+	@if [ "$$(uname -s)" = "Linux" ] && [ -z "$(DESTDIR)" ] && [ "$$(id -u)" = "0" ] && [ -d /etc/apparmor.d ]; then \
+		"$(BINDIR)/backmux" sandbox setup || true; \
+	fi
 
 obj-test/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)

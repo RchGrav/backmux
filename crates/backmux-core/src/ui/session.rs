@@ -253,10 +253,13 @@ impl Session {
 
     /// The first message: `initialize`.
     pub fn start(&mut self) -> Vec<Effect> {
+        let info = json!({"name": "backmux-interface", "version": env!("CARGO_PKG_VERSION")});
         let params = json!({
             "protocolVersion": self.protocol,
+            "info": info,
+            "capabilities": {},
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": {"name": "backmux-interface", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": info,
             "_meta": self.role_meta(),
         });
         vec![self.request("initialize", params, Pending::Initialize)]

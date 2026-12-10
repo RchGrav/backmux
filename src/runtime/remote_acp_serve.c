@@ -41,7 +41,7 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
         .command = argc > 0 ? (const char *const *)argv : NULL,
         .command_argc = argc > 0 ? (size_t)argc : 0,
     };
-    char err[256] = {0};
+    char err[512] = {0};
     int exit_code = 0;
     int rc = bm_acp_run_broker(&cfg, &exit_code, err, sizeof(err));
     if (rc != BM_OK) {
@@ -148,7 +148,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         .command = (argc - at) > 0 ? (const char *const *)(argv + at) : NULL,
         .command_argc = (argc - at) > 0 ? (size_t)(argc - at) : 0,
     };
-    char err[256] = {0};
+    char err[512] = {0};
     int exit_code = 0;
     int rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
     if (rc != BM_OK) {
@@ -157,7 +157,8 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     }
     if (exit_code < 0) {
         fprintf(stderr, "backmux: warning: ACP agent exit status unknown\n");
-        return 1;
+        (void)backmux_mark_run_finished(store, id, BACKMUX_STATUS_LOST, getpid());
+        return 255;
     }
     return exit_code;
 }

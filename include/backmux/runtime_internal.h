@@ -126,6 +126,7 @@ void backmux_auto_remove_settle(const struct backmux_store *store, const char *i
  * name: removal leaves it behind so `backmux wait` can still report it. */
 bool backmux_auto_removed_exit(const struct backmux_store *store, const char *token, int *code);
 bool backmux_record_matches_alias_intent(const char *command, const struct backmux_run_record *r, enum run_state st);
+bool backmux_bridge_id_allowed(const char *id);
 int backmux_report_not_found(const char *token);
 int backmux_report_requires_root(const char *token);
 struct backmux_restore {

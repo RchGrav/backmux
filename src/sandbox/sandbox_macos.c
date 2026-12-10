@@ -202,8 +202,35 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         sbpl_append_escaped(&b, cfg->rw_roots[i]);
         sbpl_append(&b, "))\n");
     }
+    /* Last-match-wins: keep internal RO mounts (such as harness binary dirs)
+     * and .git/hooks, .git/config, .git/info read-only under writable roots. */
+    for (int i = 0; i < cfg->mount_count; i++) {
+        const struct backmux_sandbox_mount *m = &cfg->mounts[i];
+        if (!m->internal || !m->read_only || !m->host[0]) continue;
+        if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) continue;
+        sbpl_append(&b, "(deny file-write* (subpath ");
+        sbpl_append_escaped(&b, m->host);
+        sbpl_append(&b, "))\n");
+    }
+    if (cfg->cwd[0]) {
+        static const char *const git_ro[] = {"/.git/hooks", "/.git/config", "/.git/info"};
+        for (size_t i = 0; i < sizeof(git_ro) / sizeof(git_ro[0]); i++) {
+            char gp[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(gp, sizeof(gp), "%s%s", cfg->cwd, git_ro[i]) == 0) {
+                sbpl_append(&b, "(deny file-write* (subpath ");
+                sbpl_append_escaped(&b, gp);
+                sbpl_append(&b, "))\n");
+            }
+        }
+    }
     if (strcmp(cfg->network, "host") == 0) {
         sbpl_append(&b, "(allow network*)\n");
+    } else if (cfg->proxy_port > 0) {
+        char port_rule[96];
+        snprintf(port_rule, sizeof(port_rule),
+                 "(allow network-outbound (remote tcp \"localhost:%u\"))\n",
+                 (unsigned)cfg->proxy_port);
+        sbpl_append(&b, port_rule);
     }
 
     if (b.oom || !b.data) {
@@ -213,6 +240,42 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         return NULL;
     }
     return b.data;
+}
+
+static void close_extra_fds_keep2(int keep1, int keep2) {
+    DIR *d = opendir("/dev/fd");
+    if (d) {
+        int dfd = dirfd(d);
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char *end = NULL;
+            long fd = strtol(ent->d_name, &end, 10);
+            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == keep1 || fd == keep2) continue;
+            close((int)fd);
+        }
+        closedir(d);
+        return;
+    }
+    long max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+    for (int fd = 3; fd < (int)max_fd; fd++) {
+        if (fd != keep1 && fd != keep2) close(fd);
+    }
+}
+
+static void apply_macos_proxy_env(uint16_t proxy_port) {
+    if (proxy_port == 0) return;
+    char url[64];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u", (unsigned)proxy_port);
+    (void)setenv("HTTP_PROXY", url, 1);
+    (void)setenv("HTTPS_PROXY", url, 1);
+    (void)setenv("ALL_PROXY", url, 1);
+    (void)setenv("http_proxy", url, 1);
+    (void)setenv("https_proxy", url, 1);
+    (void)setenv("all_proxy", url, 1);
+    (void)setenv("NO_PROXY", "localhost,127.0.0.1", 1);
+    (void)setenv("no_proxy", "localhost,127.0.0.1", 1);
 }
 
 int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg,
@@ -252,8 +315,15 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     char *profile = build_sbpl_profile(cfg, npm_cache, err, err_cap);
     if (!profile) return -1;
 
-    backmux_sandbox_close_extra_fds(keep_fd);
+    if (cfg->life_fd >= 0) {
+        int fl = fcntl(cfg->life_fd, F_GETFD);
+        if (fl >= 0) (void)fcntl(cfg->life_fd, F_SETFD, fl & ~FD_CLOEXEC);
+        close_extra_fds_keep2(keep_fd, cfg->life_fd);
+    } else {
+        backmux_sandbox_close_extra_fds(keep_fd);
+    }
     backmux_sandbox_filter_env_cfg(cfg);
+    apply_macos_proxy_env(cfg->proxy_port);
     (void)setenv("npm_config_cache", npm_cache, 1);
 
     int argc = 0;

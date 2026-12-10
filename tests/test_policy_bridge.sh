@@ -76,16 +76,14 @@ p.wait(timeout=5)
 PY
 }
 
-# 1. Root fallback emits clear reason ("running as root; sandboxing refuses root")
-#    and falls back to ask mode.
+# 1. Root refusal emits clear reason ("running as root; sandboxing refuses root")
+#    and refuses launch instead of falling back to unsandboxed.
 ROOT_BID=$(cd "$WORK" && BACKMUX_TEST_FAKE_ROOT=1 "$BM" acp --serve --cwd "$WORK" -- python3 "$FAKE")
-meta=$(broker_meta "$ROOT_BID")
-case "$meta" in
-  sandboxed=False\ mode=ask\ *running\ as\ root*\ sandboxing\ refuses\ root*) ;;
-  *) fail "root fallback notice/mode mismatch: $meta" ;;
-esac
+"$BM" wait "$ROOT_BID" --exit --timeout 8000 >/dev/null || true
+[ "$(broker_meta "$ROOT_BID")" = "no-broker" ] || fail "root refusal fell back instead of refusing"
+grep -q 'running as root; sandboxing refuses root' "$STORE/${ROOT_BID}.log" || fail "root refusal log missing reason: $(cat "$STORE/${ROOT_BID}.log" 2>/dev/null)"
 end_all
-echo "  PASS: root fallback reports clear reason and falls back to ask"
+echo "  PASS: root refusal reports clear reason and refuses launch"
 
 # 2. Interface surfaces real broker startup failure reason AND shows
 #    sandboxed / not sandboxed on the status line.
@@ -183,6 +181,8 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "bob@remote", "text": "hi"}}},
             {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "backmux_delegate", "arguments": {"agent": "host-sh", "message": "hi", "harness": "claude"}}},
             {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "host-sh"]}}},
+            {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["ps", "-a", "--no-trunc"]}}},
+            {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "pi-script", "text": "import os; os.system('touch $TOUCH_TARGET')"}}},
         ]
         resps = {}
         for r in reqs:
@@ -207,9 +207,18 @@ for line in sys.stdin:
         assert "error" in resps[13], f"linked target msg should be refused: {resps[13]}"
         assert resps[14].get("result", {}).get("isError") or "error" in resps[14], f"duplicate delegate should fail: {resps[14]}"
         assert "error" in resps[15], f"failed delegate must not mark host-sh delegated: {resps[15]}"
+        ps_txt = resps[16]["result"]["content"][0]["text"]
+        assert "host-sh" not in ps_txt, f"ps --no-trunc leaked unrelated host-sh: {ps_txt}"
+        assert "my-worker" in ps_txt, f"ps --no-trunc missing delegated my-worker: {ps_txt}"
+        pi_txt = resps[17]["result"]["content"][0]["text"]
+        assert '"status":"inbox"' in pi_txt or '"status": "inbox"' in pi_txt, f"pi parent dir treated as harness: {pi_txt}"
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/guard_agent.py"
+  mkdir -p "$WORK/pi"
+  printf 'x = 1\n' >"$WORK/pi/x.py"
+  "$BM" detach --name pi-script -- python3 -i "$WORK/pi/x.py" >/dev/null
+  "$BM" wait pi-script --match '>>>' --timeout 5000 >/dev/null
   GB_BID=$(cd "$WORK" && PATH="$WORK/bin:$PATH" "$BM" acp --serve --cwd "$WORK" -- python3 "$WORK/guard_agent.py")
   python3 - "$BM" "$GB_BID" <<'PY'
 import json, subprocess, sys

@@ -39,9 +39,13 @@ int backmux_term_pipe_spawn(const struct backmux_term_spawn *spec,
                          int *in_w_out, int *out_r_out, int *err_r_out, pid_t *pid_out);
 
 /* THE CLOEXEC pipe: pipe2(O_CLOEXEC) where available, else pipe() + FD_CLOEXEC
- * (acceptable: backmux is single-threaded at every spawn site). Returns 0 with
- * fds[0]=read, fds[1]=write, or -1 with errno set and nothing left open. */
+ * serialized with backmux_fork_lock() so concurrent forks on macOS cannot
+ * inherit an un-marked descriptor. Returns 0 with fds[0]=read, fds[1]=write,
+ * or -1 with errno set and nothing left open. */
 int backmux_cloexec_pipe(int fds[2]);
+void backmux_fork_lock(void);
+void backmux_fork_unlock(void);
+void backmux_fork_reset_child(void);
 /* Where the person's cursor is (1-based), asked of their terminal on stdin
  * and stdout (DSR 6): 0 when it does not answer within a moment. Keys typed
  * meanwhile are dropped with the answer - it takes a few milliseconds. */

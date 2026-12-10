@@ -1,0 +1,22 @@
+usage: backmux sandbox setup [--print] [--bin <path>]
+
+Configure Linux AppArmor permissions for Backmux sandboxes
+
+On Ubuntu 24.04 and later, kernel.apparmor_restrict_unprivileged_userns=1
+blocks unprivileged user namespaces unless the binary has an AppArmor
+profile that grants userns.
+
+  setup
+    Write /etc/apparmor.d/backmux for the resolved backmux binary and load
+    it with apparmor_parser. Requires root privileges (run with sudo).
+    Without root, prints the exact sudo command to run.
+
+  --print
+    Print the AppArmor profile to standard output without writing files.
+
+  --bin <path>
+    Generate the profile for <path> instead of the running executable.
+
+Example: sudo backmux sandbox setup
+[agent]
+An agent's tasks don't need this command; backmux help lists them.

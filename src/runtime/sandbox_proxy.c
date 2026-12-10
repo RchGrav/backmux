@@ -24,9 +24,11 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
+#endif
+#if defined(__linux__) || defined(__APPLE__)
 
 static void close_other_fds(int keep1, int keep2) {
-#ifdef SYS_close_range
+#if defined(__linux__) && defined(SYS_close_range)
     int lo = keep1 < keep2 ? keep1 : keep2;
     int hi = keep1 < keep2 ? keep2 : keep1;
     bool ok = true;
@@ -35,7 +37,11 @@ static void close_other_fds(int keep1, int keep2) {
     if (ok && syscall(SYS_close_range, (unsigned int)(hi + 1), ~0U, 0U) != 0) ok = false;
     if (ok) return;
 #endif
+#ifdef __APPLE__
+    DIR *d = opendir("/dev/fd");
+#else
     DIR *d = opendir("/proc/self/fd");
+#endif
     if (d) {
         int dfd = dirfd(d);
         struct dirent *ent;
@@ -121,7 +127,7 @@ static const char **build_host_ptrs(const struct backmux_net_list *list) {
 int backmux_sandbox_proxy_start(const struct backmux_store *store,
                                 const char *id,
                                 struct backmux_sandbox_cfg *cfg) {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (!cfg || !cfg->enabled) return 0;
     if (strcmp(cfg->network, "host") == 0) return 0;
     if (!store || !store->base[0] || !id || !id[0]) {
@@ -174,7 +180,9 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     if (allow_lo_env && strcmp(allow_lo_env, "1") == 0) allow_loopback = 1;
 #endif
 
+    backmux_fork_lock();
     pid_t mid = fork();
+    if (mid != 0) backmux_fork_unlock();
     if (mid < 0) {
         fprintf(stderr, "backmux: error: failed to fork sandbox proxy: %s\n", strerror(errno));
         close(ready_pipe[0]);
@@ -185,6 +193,7 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         return -1;
     }
     if (mid == 0) {
+        backmux_fork_reset_child();
         (void)setsid();
         pid_t helper = fork();
         if (helper < 0) _exit(127);
@@ -209,6 +218,11 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
             .ports = cfg->port_count > 0 ? cports : NULL,
             .port_count = (size_t)cfg->port_count,
             .allow_loopback = allow_loopback,
+#ifdef __APPLE__
+            .bind_tcp_proxy = 1,
+#else
+            .bind_tcp_proxy = 0,
+#endif
             .ready_fd = ready_pipe[1],
             .life_fd = life_pipe[0],
         };
@@ -236,6 +250,17 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     close(ready_pipe[0]);
 
     if (got >= 1 && msg[0] == 'R') {
+        if (got > 1) {
+            char *end = NULL;
+            unsigned long port = strtoul(msg + 1, &end, 10);
+            if (!end || *end != '\0' || port == 0 || port > 65535UL) {
+                close(life_pipe[1]);
+                cfg->proxy_bridge_dir[0] = '\0';
+                fprintf(stderr, "backmux: error: sandbox proxy returned invalid TCP port\n");
+                return -1;
+            }
+            cfg->proxy_port = (uint16_t)port;
+        }
         cfg->life_fd = life_pipe[1];
         return 0;
     }

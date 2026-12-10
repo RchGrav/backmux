@@ -108,6 +108,9 @@ impl McpBridgeHandle {
         vault_path: Option<PathBuf>,
         caller_sandbox: CallerSandboxPolicy,
     ) -> Result<Self, AcpError> {
+        let safe_bin =
+            crate::mcp::bridge_guard::resolve_safe_bridge_bin(&backmux_bin, &caller_sandbox)
+                .map_err(AcpError::Protocol)?;
         let host_dir = create_private_bridge_dir(store_dir, broker_id)?;
         let sock_path = host_dir.join("mcp.sock");
         let listener = match bind_unix_socket(&sock_path) {
@@ -136,7 +139,7 @@ impl McpBridgeHandle {
             registry_path,
             vault_path,
             expose: Vec::new(),
-            backmux_bin,
+            backmux_bin: safe_bin,
             caller_sandbox,
         };
 

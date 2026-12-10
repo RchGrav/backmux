@@ -2,6 +2,10 @@
 #include "backmux/core.h"
 #include "backmux/sandbox.h"
 #include "backmux/term.h"
+#ifndef __linux__
+#include <pthread.h>
+static pthread_mutex_t g_cloexec_fork_mu = PTHREAD_MUTEX_INITIALIZER;
+#endif
 
 /* Shared spawn implementation for console-brokered PTY and pipe processes.
  * Direct launches and restart supervision are handled by runtime/start.c. */
@@ -50,17 +54,38 @@ static int term_open_pty(int *master_out, int *slave_out,
     return 0;
 }
 
+void backmux_fork_lock(void) {
+#ifndef __linux__
+    (void)pthread_mutex_lock(&g_cloexec_fork_mu);
+#endif
+}
+
+void backmux_fork_unlock(void) {
+#ifndef __linux__
+    (void)pthread_mutex_unlock(&g_cloexec_fork_mu);
+#endif
+}
+
+void backmux_fork_reset_child(void) {
+#ifndef __linux__
+    (void)pthread_mutex_init(&g_cloexec_fork_mu, NULL);
+#endif
+}
+
 int backmux_cloexec_pipe(int fds[2]) {
 #if defined(__linux__) && defined(O_CLOEXEC)
     if (pipe2(fds, O_CLOEXEC) == 0) {
         return 0;
     }
 #endif
-    /* Non-Linux builds set FD_CLOEXEC after pipe(); unlike pipe2(O_CLOEXEC),
-     * that is not atomic with respect to concurrent fork/exec in a
-     * multi-threaded process. backmux is single-threaded at every spawn site, so
-     * the fallback is acceptable. */
+    /* Non-Linux builds (macOS) lack pipe2(O_CLOEXEC). Hold g_cloexec_fork_mu
+     * across pipe() + fcntl(FD_CLOEXEC) so concurrent forks guarded by
+     * backmux_fork_lock() cannot inherit an un-marked descriptor. */
+    backmux_fork_lock();
     if (pipe(fds) != 0) {
+        int saved = errno;
+        backmux_fork_unlock();
+        errno = saved;
         return -1;
     }
     if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) != 0 ||
@@ -69,9 +94,11 @@ int backmux_cloexec_pipe(int fds[2]) {
         close(fds[0]);
         close(fds[1]);
         fds[0] = fds[1] = -1;
+        backmux_fork_unlock();
         errno = saved;
         return -1;
     }
+    backmux_fork_unlock();
     return 0;
 }
 

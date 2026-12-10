@@ -4,6 +4,7 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
+#include "backmux/term.h"
 #include "backmux/sandbox.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -27,21 +28,7 @@ static void set_err(char *err, size_t cap, const char *msg) {
 }
 
 static int cloexec_pipe(int p[2]) {
-#ifdef __linux__
-    if (pipe2(p, O_CLOEXEC) != 0) return -1;
-    return 0;
-#else
-    if (pipe(p) != 0) return -1;
-    if (fcntl(p[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(p[1], F_SETFD, FD_CLOEXEC) != 0) {
-        int saved = errno;
-        close(p[0]);
-        close(p[1]);
-        p[0] = p[1] = -1;
-        errno = saved;
-        return -1;
-    }
-    return 0;
-#endif
+    return backmux_cloexec_pipe(p);
 }
 
 static bool path_under(const char *path, const char *root) {
@@ -283,21 +270,23 @@ int remote_acp_sandbox_spawn(void *vctx,
         close_pair(out_p);
         close_pair(err_p);
         close_pair(hs_p);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         free(argv_copy);
         free(sb);
         if (err && err_cap) snprintf(err, err_cap, "pipe failed: %s", strerror(saved));
         return -1;
     }
 
+    backmux_fork_lock();
     pid_t pid = fork();
+    if (pid != 0) backmux_fork_unlock();
     if (pid < 0) {
         int saved = errno;
         close_pair(in_p);
         close_pair(out_p);
         close_pair(err_p);
         close_pair(hs_p);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         free(argv_copy);
         free(sb);
         if (err && err_cap) snprintf(err, err_cap, "fork failed: %s", strerror(saved));
@@ -305,6 +294,7 @@ int remote_acp_sandbox_spawn(void *vctx,
     }
 
     if (pid == 0) {
+        backmux_fork_reset_child();
         close(in_p[1]);
         close(out_p[0]);
         close(err_p[0]);
@@ -317,7 +307,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         if (in_p[0] > STDERR_FILENO) close(in_p[0]);
         if (out_p[1] > STDERR_FILENO) close(out_p[1]);
         if (err_p[1] > STDERR_FILENO) close(err_p[1]);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         if (cwd && cwd[0] && chdir(cwd) != 0) {
             backmux_write_exec_handshake_msg(hs_p[1], errno ? errno : EIO, "chdir failed");
             _exit(127);
@@ -348,7 +338,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         close(in_p[1]);
         close(out_p[0]);
         close(err_p[0]);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         free(sb);
         if (child_msg[0]) {
             set_err(err, err_cap, child_msg);

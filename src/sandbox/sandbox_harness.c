@@ -259,6 +259,26 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
             if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
                 add_unique_path(cfg->rw_paths, &cfg->rw_count, BACKMUX_SANDBOX_MAX_RW, full);
             }
+        } else if (strncmp(p, "ro_dir ~/", 9) == 0 && p[9]) {
+            const char *rel = p + 9;
+            if (backmux_sandbox_harness_ensure_dir(cfg->home, rel, err, err_cap) != 0) return -1;
+            char full[BACKMUX_PATH_MAX];
+            if (cfg->mount_count < BACKMUX_SANDBOX_MAX_MOUNTS &&
+                backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
+                bool have = false;
+                for (int i = 0; i < cfg->mount_count; i++) {
+                    if (strcmp(cfg->mounts[i].target, full) == 0) { have = true; break; }
+                }
+                if (!have) {
+                    struct backmux_sandbox_mount m;
+                    memset(&m, 0, sizeof(m));
+                    snprintf(m.host, sizeof(m.host), "%s", full);
+                    snprintf(m.target, sizeof(m.target), "%s", full);
+                    m.read_only = true;
+                    m.internal = true;
+                    cfg->mounts[cfg->mount_count++] = m;
+                }
+            }
         } else if (strncmp(p, "file ~/", 7) == 0 && p[7]) {
             const char *rel = p + 7;
             if (backmux_sandbox_harness_ensure_file(cfg->home, rel, err, err_cap) != 0) return -1;

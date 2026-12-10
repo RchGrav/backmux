@@ -78,6 +78,57 @@ static int mount_validated_git_dir(const struct backmux_sandbox_cfg *cfg,
     return rc;
 }
 
+/* Overmount .git/hooks, .git/config, and .git/info read-only inside an
+ * already-mounted git metadata directory so commits still write objects and
+ * refs while hooks and git config cannot be tampered with by the agent. */
+static int protect_git_sensitive_paths(const char *newroot, const char *git_dir,
+                                       char *err, size_t err_cap) {
+    static const struct {
+        const char *name;
+        bool is_dir;
+    } entries[] = {
+        {"hooks", true},
+        {"config", false},
+        {"info", true},
+    };
+    for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); i++) {
+        char host_path[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(host_path, sizeof(host_path), "%s/%s",
+                                     git_dir, entries[i].name) != 0) {
+            continue;
+        }
+        struct stat st;
+        if (lstat(host_path, &st) != 0) {
+            if (errno == ENOENT || errno == ENOTDIR) continue;
+            backmux_sandbox_set_err(err, err_cap, "failed to stat '%s': %s",
+                                    host_path, strerror(errno));
+            return -1;
+        }
+        bool is_dir = S_ISDIR(st.st_mode);
+        if (!is_dir && !S_ISREG(st.st_mode)) continue;
+        int fd = backmux_sandbox_open_nofollow(host_path, is_dir);
+        if (fd < 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to open '%s': %s",
+                                    host_path, strerror(errno));
+            return -1;
+        }
+        char dst[BACKMUX_PATH_MAX];
+        if (backmux_sandbox_join_newroot(newroot, host_path, dst, sizeof(dst)) != 0) {
+            close(fd);
+            backmux_sandbox_set_err(err, err_cap, "git path too long: '%s'", host_path);
+            return -1;
+        }
+        int rc = backmux_sandbox_bind_mount_fd(fd, is_dir, dst, true, err, err_cap);
+        int saved = errno;
+        close(fd);
+        if (rc != 0) {
+            errno = saved;
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cfg,
                                             const char *newroot,
                                             char *mounted_root, size_t mounted_cap,
@@ -132,7 +183,16 @@ int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cf
         snprintf(mounted_root, mounted_cap, "%s", root_to_mount);
     }
 
-    if (!linked_worktree) return 0;
+    if (!linked_worktree) {
+        if (worktree_top[0]) {
+            char dotgit_dir[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(dotgit_dir, sizeof(dotgit_dir), "%s/.git", worktree_top) == 0 &&
+                protect_git_sensitive_paths(newroot, dotgit_dir, err, err_cap) != 0) {
+                return -1;
+            }
+        }
+        return 0;
+    }
 
     char dotgit_file[BACKMUX_PATH_MAX];
     char buf[BACKMUX_PATH_MAX + 32];
@@ -168,6 +228,12 @@ int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cf
         if (mount_validated_git_dir(cfg, newroot, gitdir, false, err, err_cap) != 0) {
             return -1;
         }
+    }
+    if (commondir[0] && protect_git_sensitive_paths(newroot, commondir, err, err_cap) != 0) {
+        return -1;
+    }
+    if (protect_git_sensitive_paths(newroot, gitdir, err, err_cap) != 0) {
+        return -1;
     }
     return 0;
 }

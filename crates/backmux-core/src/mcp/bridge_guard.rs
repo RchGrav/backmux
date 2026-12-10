@@ -12,7 +12,9 @@
 //!   sender's inbox).
 //! - Record ID resolution uses a bounded event-driven wait timeout.
 
+use std::fs;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -178,7 +180,11 @@ fn inspect_record_id(backmux_bin: &str, token: &str) -> Result<Option<String>, M
     Ok(id)
 }
 
-fn allowed_ids(backmux_bin: &str, session_id: &str, caller: &CallerSandboxPolicy) -> Result<Vec<String>, McpError> {
+pub(crate) fn allowed_ids(
+    backmux_bin: &str,
+    session_id: &str,
+    caller: &CallerSandboxPolicy,
+) -> Result<Vec<String>, McpError> {
     let mut ids = caller.delegated_ids_snapshot();
     if !session_id.is_empty() && session_id != "default" {
         if session_id.len() == 12 && session_id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -316,9 +322,94 @@ pub(crate) fn check_bridge_call_scope(
     Ok(())
 }
 
+fn path_is_inside_dir(candidate: &Path, dir: &Path) -> bool {
+    if candidate.starts_with(dir) {
+        return true;
+    }
+    let c_res = fs::canonicalize(candidate).ok();
+    let d_res = fs::canonicalize(dir).ok();
+    match (c_res.as_deref(), d_res.as_deref()) {
+        (Some(c), Some(d)) => c.starts_with(d) || c.starts_with(dir),
+        (Some(c), None) => c.starts_with(dir),
+        (None, Some(d)) => candidate.starts_with(d),
+        (None, None) => false,
+    }
+}
+
+fn is_executable_file(p: &Path) -> bool {
+    let Ok(md) = fs::metadata(p) else {
+        return false;
+    };
+    if !md.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        md.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolve_safe_bridge_bin_with_fallbacks(
+    configured: &str,
+    caller_sandbox: &CallerSandboxPolicy,
+    fallbacks: &[PathBuf],
+) -> Result<String, String> {
+    if !caller_sandbox.sandboxed {
+        return Ok(configured.to_string());
+    }
+    let Some(cwd) = caller_sandbox.cwd.as_deref() else {
+        return Ok(configured.to_string());
+    };
+    let resolved = resolve_backmux_bin(Some(configured), None).unwrap_or_else(|| configured.to_string());
+    if !path_is_inside_dir(Path::new(&resolved), cwd)
+        && !path_is_inside_dir(Path::new(configured), cwd)
+    {
+        return Ok(resolved);
+    }
+    for cand in fallbacks {
+        if is_executable_file(cand) && !path_is_inside_dir(cand, cwd) {
+            return Ok(cand.to_string_lossy().into_owned());
+        }
+    }
+    Err(format!(
+        "refusing to run MCP bridge binary '{resolved}' inside agent-writable workspace '{}'",
+        cwd.display()
+    ))
+}
+
+/// Ensures the host-side MCP bridge does not execute a `backmux` binary that
+/// sits inside the sandboxed agent's writable workspace (such as `./backmux`).
+/// Prefers an installed `backmux` outside the workspace, or refuses.
+pub(crate) fn resolve_safe_bridge_bin(
+    configured: &str,
+    caller_sandbox: &CallerSandboxPolicy,
+) -> Result<String, String> {
+    let mut fallbacks = vec![
+        PathBuf::from("/usr/local/bin/backmux"),
+        PathBuf::from("/usr/bin/backmux"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        fallbacks.push(PathBuf::from(home).join(".local/bin/backmux"));
+    }
+    if let Some(path_env) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            fallbacks.push(dir.join("backmux"));
+        }
+    }
+    resolve_safe_bridge_bin_with_fallbacks(configured, caller_sandbox, &fallbacks)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{check_bridge_call_scope, extract_positionals, parse_started_id};
+    use super::{
+        check_bridge_call_scope, extract_positionals, parse_started_id,
+        resolve_safe_bridge_bin_with_fallbacks,
+    };
     use crate::mcp::bridge::CallerSandboxPolicy;
 
     #[test]
@@ -369,5 +460,29 @@ mod tests {
         assert!(check_bridge_call_scope("backmux", &stats_all, "a1b2c3d4e5f6", &sb).is_err());
         let stats_bare = vec!["stats".into(), "--no-stream".into()];
         assert!(check_bridge_call_scope("backmux", &stats_bare, "a1b2c3d4e5f6", &sb).is_err());
+
+        // Bridge binary inside agent-writable workspace is refused unless an installed fallback exists.
+        let base = std::env::temp_dir().join(format!("bm-bridge-bin-{}", std::process::id()));
+        let (ws, ext) = (base.join("ws"), base.join("installed"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&ext).unwrap();
+        let (ws_bin, ext_bin) = (ws.join("backmux"), ext.join("backmux"));
+        for b in [&ws_bin, &ext_bin] {
+            std::fs::write(b, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(b, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let sb_ws = CallerSandboxPolicy { sandboxed: true, cwd: Some(ws.clone()), ..Default::default() };
+        assert!(resolve_safe_bridge_bin_with_fallbacks(ws_bin.to_str().unwrap(), &sb_ws, &[]).is_err());
+        assert_eq!(
+            resolve_safe_bridge_bin_with_fallbacks(ws_bin.to_str().unwrap(), &sb_ws, std::slice::from_ref(&ext_bin)).unwrap(),
+            ext_bin.to_str().unwrap()
+        );
+        assert_eq!(
+            resolve_safe_bridge_bin_with_fallbacks(ext_bin.to_str().unwrap(), &sb_ws, &[]).unwrap(),
+            ext_bin.to_str().unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
