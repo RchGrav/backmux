@@ -33,7 +33,7 @@ export REAL_HOME="${HOME:-}"
 export HOME="$TEST_ROOT/home"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_STATE_HOME="$HOME/.local/state"
-unset CLAUDE_CONFIG_DIR
+unset CLAUDE_CONFIG_DIR CODEX_HOME
 mkdir -p "$HOME/.config/backmux" "$HOME/.local/state/backmux" "$TEST_ROOT/work/fakebin" "$TEST_ROOT/outside"
 cd "$TEST_ROOT/work"
 
@@ -383,7 +383,82 @@ if [ -n "$REAL_CLAUDE" ]; then
     fi
 fi
 
-# 5. Real codex, opencode, agy inside --sandbox --network none.
+# 5. Codex and agy rw_root: RO configs, private tmpfs transients, and stale-inode regression.
+CODEX_HOME_T="$TEST_ROOT/codex_home"
+mkdir -p "$CODEX_HOME_T/.config/backmux" "$CODEX_HOME_T/.local/state/backmux" "$CODEX_HOME_T/.codex"
+printf 'model = "gpt-5"\n' > "$CODEX_HOME_T/.codex/config.toml"
+printf 'rules\n' > "$CODEX_HOME_T/.codex/AGENTS.md"
+printf '{"token":"codex-v1"}\n' > "$CODEX_HOME_T/.codex/auth.json"
+chmod 600 "$CODEX_HOME_T/.codex/auth.json"
+cat > "$TEST_ROOT/work/fakebin/codex-stale" <<'EOF'
+#!/bin/sh
+set -e
+grep -q 'gpt-5' "$HOME/.codex/config.toml"
+! sh -c 'echo pwn >> "$HOME/.codex/config.toml"' 2>/dev/null
+! sh -c 'echo pwn >> "$HOME/.codex/AGENTS.md"' 2>/dev/null
+echo "ephemeral-cache" > "$HOME/.codex/cache/c1"
+cat "$HOME/.codex/auth.json" > "$1"
+while [ ! -f "$2" ]; do sleep 0.05; done
+cat "$HOME/.codex/auth.json"
+EOF
+chmod 755 "$TEST_ROOT/work/fakebin/codex-stale"
+CX_READY="$TEST_ROOT/work/cx_ready"
+CX_GO="$TEST_ROOT/work/cx_go"
+rm -f "$CX_READY" "$CX_GO"
+HOME="$CODEX_HOME_T" XDG_CONFIG_HOME="$CODEX_HOME_T/.config" XDG_STATE_HOME="$CODEX_HOME_T/.local/state" \
+    PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- \
+    codex-stale "$CX_READY" "$CX_GO" >"$TEST_ROOT/cx_stale.out" 2>&1 &
+CX_PID=$!
+for _i in $(seq 1 100); do [ -f "$CX_READY" ] && break; sleep 0.05; done
+printf '{"token":"codex-v2"}\n' > "$CODEX_HOME_T/.codex/.auth-tmp123"
+mv "$CODEX_HOME_T/.codex/.auth-tmp123" "$CODEX_HOME_T/.codex/auth.json"
+touch "$CX_GO"
+wait "$CX_PID" || true
+if [ -f "$CX_READY" ] && grep -q "codex-v1" "$CX_READY" && grep -q "codex-v2" "$TEST_ROOT/cx_stale.out" && \
+   [ ! -e "$CODEX_HOME_T/.codex/cache/c1" ]; then
+    pass "codex rw_root: RO config.toml/AGENTS.md, private tmpfs cache, and no stale auth.json inode"
+else
+    fail "codex rw_root stale-inode (ready=$(cat "$CX_READY" 2>/dev/null || true) out=$(cat "$TEST_ROOT/cx_stale.out" 2>/dev/null || true))"
+fi
+
+AGY_HOME_T="$TEST_ROOT/agy_home"
+mkdir -p "$AGY_HOME_T/.config/backmux" "$AGY_HOME_T/.local/state/backmux" "$AGY_HOME_T/.gemini/antigravity-cli"
+printf '{"theme":"dark"}\n' > "$AGY_HOME_T/.gemini/antigravity-cli/settings.json"
+printf '{"hooks":[]}\n' > "$AGY_HOME_T/.gemini/antigravity-cli/hooks.json"
+printf 'state_v1\n' > "$AGY_HOME_T/.gemini/antigravity-cli/jetski_state.pbtxt"
+chmod 600 "$AGY_HOME_T/.gemini/antigravity-cli/jetski_state.pbtxt"
+cat > "$TEST_ROOT/work/fakebin/agy-stale" <<'EOF'
+#!/bin/sh
+set -e
+grep -q 'dark' "$HOME/.gemini/antigravity-cli/settings.json"
+! sh -c 'echo pwn > "$HOME/.gemini/antigravity-cli/settings.json"' 2>/dev/null
+! sh -c 'echo pwn > "$HOME/.gemini/antigravity-cli/hooks.json"' 2>/dev/null
+echo "crash" > "$HOME/.gemini/antigravity-cli/crashes/c.log"
+cat "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt" > "$1"
+while [ ! -f "$2" ]; do sleep 0.05; done
+cat "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt"
+EOF
+chmod 755 "$TEST_ROOT/work/fakebin/agy-stale"
+AGY_READY="$TEST_ROOT/work/agy_ready"
+AGY_GO="$TEST_ROOT/work/agy_go"
+rm -f "$AGY_READY" "$AGY_GO"
+HOME="$AGY_HOME_T" XDG_CONFIG_HOME="$AGY_HOME_T/.config" XDG_STATE_HOME="$AGY_HOME_T/.local/state" \
+    PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- \
+    agy-stale "$AGY_READY" "$AGY_GO" >"$TEST_ROOT/agy_stale.out" 2>&1 &
+AGY_PID=$!
+for _i in $(seq 1 100); do [ -f "$AGY_READY" ] && break; sleep 0.05; done
+printf 'state_v2\n' > "$AGY_HOME_T/.gemini/antigravity-cli/jetski_state.pbtxt.tmp"
+mv "$AGY_HOME_T/.gemini/antigravity-cli/jetski_state.pbtxt.tmp" "$AGY_HOME_T/.gemini/antigravity-cli/jetski_state.pbtxt"
+touch "$AGY_GO"
+wait "$AGY_PID" || true
+if [ -f "$AGY_READY" ] && grep -q "state_v1" "$AGY_READY" && grep -q "state_v2" "$TEST_ROOT/agy_stale.out" && \
+   [ ! -e "$AGY_HOME_T/.gemini/antigravity-cli/crashes/c.log" ]; then
+    pass "agy rw_root: RO settings.json/hooks.json, private tmpfs crashes, and no stale jetski_state inode"
+else
+    fail "agy rw_root stale-inode (ready=$(cat "$AGY_READY" 2>/dev/null || true) out=$(cat "$TEST_ROOT/agy_stale.out" 2>/dev/null || true))"
+fi
+
+# 6. Real codex, opencode, agy inside --sandbox --network none.
 for hbin in "${REAL_HOME:+$REAL_HOME/.local/bin/codex}" "${REAL_HOME:+$REAL_HOME/.opencode/bin/opencode}" "${REAL_HOME:+$REAL_HOME/.local/bin/agy}"; do
     if [ -n "$hbin" ] && [ -x "$hbin" ]; then
         hname="$(basename "$hbin")"

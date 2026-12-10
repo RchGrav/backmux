@@ -76,30 +76,54 @@ ephemeral_file .last-update-result.json
 
 [harness:codex]
 # Codex CLI and codex-acp (OpenAI).
-# Verified live in scratch HOME: codex --version, codex login status.
+# Verified via ptrace in scratch HOME: auth writes flock auth.lock + auth.json.lock
+# and atomically rename .auth-<rand> onto auth.json (plus SQLite WAL state files),
+# so ~/.codex (or validated host CODEX_HOME) is shared read-write while existing
+# configs stay read-only and transient dirs use private tmpfs.
 # source: crates/backmux-core/src/acp/harnesses.rs
-tmpfs_root ~/.codex
-dir ~/.codex/sessions
-dir ~/.codex/log
-file ~/.codex/history.jsonl
-existing_file ~/.codex/auth.json
+rw_root_env CODEX_HOME ~/.codex
+ro_entry config.toml
+ro_entry AGENTS.md
+ro_entry AGENTS.override.md
+ro_entry hooks.json
+ro_entry rules
+ro_entry agents
+ro_entry skills
+ro_entry packages
+tmpfs_entry cache
+tmpfs_entry tmp
 
 [harness:agy]
 # Antigravity agy and agy-acp-server (Google).
-# Verified live in scratch HOME: agy --version.
+# Verified via ptrace in scratch HOME: writes jetski_state.pbtxt (0600) via atomic
+# temp+renameat2, reads antigravity-oauth-token, and maintains SQLite WAL state
+# inside ~/.gemini/antigravity-cli, so it is shared read-write while existing
+# configs stay read-only and crashes/cache use private tmpfs.
 # source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs), crates/backmux-core/src/acp/harnesses.rs
-tmpfs_root ~/.gemini/antigravity-cli
-dir ~/.gemini/antigravity-cli/brain
-dir ~/.gemini/antigravity-cli/logs
+rw_root ~/.gemini/antigravity-cli
+ro_entry settings.json
+ro_entry hooks.json
+ro_entry secplugins
+ro_entry skills
+ro_entry rules
+ro_entry plugins
+tmpfs_entry crashes
+tmpfs_entry cache
 dir ~/.local/share/agy
 dir ~/.cache/agy
 
 [harness:antigravity]
 # Antigravity CLI alias.
-# Verified live via agy in scratch HOME; alias from src/console/agents.c.
-tmpfs_root ~/.gemini/antigravity-cli
-dir ~/.gemini/antigravity-cli/brain
-dir ~/.gemini/antigravity-cli/logs
+# Verified via ptrace on agy in scratch HOME; alias from src/console/agents.c.
+rw_root ~/.gemini/antigravity-cli
+ro_entry settings.json
+ro_entry hooks.json
+ro_entry secplugins
+ro_entry skills
+ro_entry rules
+ro_entry plugins
+tmpfs_entry crashes
+tmpfs_entry cache
 dir ~/.local/share/agy
 dir ~/.cache/agy
 
