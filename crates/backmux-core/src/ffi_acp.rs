@@ -101,7 +101,7 @@ pub unsafe extern "C" fn bm_acp_run_broker(
                 return code;
             }
         };
-        let _role = match opt_cstr(cfg_ref.role, "role") {
+        let role = match opt_cstr(cfg_ref.role, "role") {
             Ok(v) => v,
             Err((code, msg)) => {
                 write_error(err, err_cap, &msg);
@@ -148,6 +148,7 @@ pub unsafe extern "C" fn bm_acp_run_broker(
             host,
             cwd,
             harness,
+            role,
             command,
         };
 

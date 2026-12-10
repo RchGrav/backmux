@@ -17,9 +17,8 @@ use serde_json::Value;
 
 use crate::acp::client::AcpError;
 use crate::acp::harnesses::find_harness;
-use crate::acp::protocol::{
-    backmux_mcp_server_config, inject_backmux_mcp_server, JsonRpcId, JsonRpcResponse,
-};
+use crate::acp::operator::{format_operator_location, is_operator_role, rewrite_stdio_client_line, validate_role};
+use crate::acp::protocol::{JsonRpcId, JsonRpcResponse};
 use crate::acp::transport::build_ssh_env_command;
 pub use crate::acp::transport::{
     build_remote_probe_command, resolve_backmux_bin, resolve_local_backmux_bin,
@@ -43,41 +42,21 @@ pub struct AcpBrokerConfig {
     pub cwd: Option<String>,
     /// Optional harness name (`claude`, `codex`, `opencode`, `agy`, `gemini`).
     pub harness: Option<String>,
+    /// Optional agent role (`operator`).
+    pub role: Option<String>,
     /// Explicit command argv (`-- <cmd> [args...]`); takes precedence over `harness`.
     pub command: Vec<String>,
 }
 
 /// Transforms a client-to-agent JSON-RPC line, injecting the Backmux MCP
-/// server entry on `session/new` and `session/load` when both an already-
-/// resolved absolute `backmux_bin` and a `session_id` are provided.
-/// Always strips trailing `\r`/`\n` so callers can append a single `\n`.
+/// server entry on `session/new` and `session/load`.
 pub fn rewrite_client_line(
     line: &str,
     backmux_bin: Option<&str>,
     session_id: Option<&str>,
 ) -> String {
-    let stripped = line.trim_end_matches(['\r', '\n']);
-    let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) else {
-        return stripped.to_string();
-    };
-    let trimmed = stripped.trim();
-    if trimmed.is_empty() {
-        return stripped.to_string();
-    }
-    let Ok(mut val) = serde_json::from_str::<Value>(trimmed) else {
-        return stripped.to_string();
-    };
-    let method = val.get("method").and_then(Value::as_str).unwrap_or("");
-    if method == "session/new" || method == "session/load" || method == "session/resume" {
-        if let Some(params) = val.get_mut("params") {
-            let cfg = backmux_mcp_server_config(bin, sid);
-            inject_backmux_mcp_server(params, &cfg);
-            if let Ok(rewritten) = serde_json::to_string(&val) {
-                return rewritten;
-            }
-        }
-    }
-    trimmed.to_string()
+    let mut pending = false;
+    rewrite_stdio_client_line(line, backmux_bin, session_id, None, "", &mut pending)
 }
 
 /// Masks all secret values in an agent-to-client line. Parses JSON-RPC lines
@@ -94,13 +73,16 @@ pub fn mask_agent_line(line: &str, masker: &SecretMasker) -> String {
 }
 
 /// Runs the bidirectional JSON-RPC line proxy over arbitrary streams.
-pub fn run_proxy_streams<CR, CW, AR, AW>(
+#[allow(clippy::too_many_arguments)]
+pub fn run_proxy_streams_ex<CR, CW, AR, AW>(
     client_in: CR,
     client_out: CW,
     agent_in: AR,
     mut agent_out: AW,
     backmux_bin: Option<String>,
     session_id: Option<String>,
+    role: Option<String>,
+    location: String,
     masker: Arc<SecretMasker>,
 ) -> Result<(), AcpError>
 where
@@ -113,6 +95,7 @@ where
     let client_out_c2a = Arc::clone(&client_out);
     let c2a = thread::spawn(move || -> Result<(), AcpError> {
         let mut reader = client_in;
+        let mut primer_pending = is_operator_role(role.as_deref());
         loop {
             let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
                 .map_err(|e| AcpError::Io(e.to_string()))?
@@ -132,8 +115,14 @@ where
                 }
                 BoundedLine::Line(s) => s,
             };
-            let rewritten =
-                rewrite_client_line(&line, backmux_bin.as_deref(), session_id.as_deref());
+            let rewritten = rewrite_stdio_client_line(
+                &line,
+                backmux_bin.as_deref(),
+                session_id.as_deref(),
+                role.as_deref(),
+                &location,
+                &mut primer_pending,
+            );
             agent_out
                 .write_all(rewritten.as_bytes())
                 .and_then(|_| agent_out.write_all(b"\n"))
@@ -183,7 +172,9 @@ where
 /// target ACP agent (locally or via SSH), proxies stdin/stdout/stderr, and
 /// returns the child's exit status (or `128 + sig` when signaled).
 pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Result<i32, AcpError> {
-    let (argv, env_pairs) = resolve_target(config, vault)?;
+    validate_role(config.role.as_deref())?;
+    let (argv, mut env_pairs) = resolve_target(config, vault)?;
+    if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) { env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string())); }
     let masker = match vault {
         Some(v) => Arc::new(
             v.masker()
@@ -285,13 +276,17 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         None
     };
 
-    let res = run_proxy_streams(
+    let eff_cwd = config.cwd.clone().or_else(|| std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()));
+    let location = format_operator_location(config.host.as_deref(), if config.host.is_some() { config.cwd.as_deref() } else { eff_cwd.as_deref() });
+    let res = run_proxy_streams_ex(
         BufReader::new(io::stdin()),
         io::stdout(),
         BufReader::new(agent_stdout),
         agent_stdin,
         resolved_backmux_bin,
         config.backmux_session_id.clone(),
+        config.role.clone(),
+        location,
         masker,
     );
 

@@ -148,6 +148,7 @@ pub struct BrokerStreamOptions {
     pub broker_id: String,
     pub cwd: String,
     pub role: Option<String>,
+    pub operator_location: String,
     pub max_client_queue_bytes: usize,
     pub ready_tx: Option<Sender<Sender<BrokerEvent>>>,
     pub notify_ready_before_handshake: bool,
@@ -378,7 +379,7 @@ where
             shared_policy: opts.shared_policy,
         },
     );
-    state.configure_operator(opts.role, opts.cwd, hs.is_new_session);
+    state.configure_operator(opts.role, opts.operator_location, hs.is_new_session);
     for (cid, writer) in pre.clients {
         state.handle_client_connected(cid, writer);
     }

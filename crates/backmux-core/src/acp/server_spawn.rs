@@ -14,6 +14,7 @@ use crate::acp::agent_writer::AgentStdinWrite;
 use crate::acp::broker::{resolve_target, AcpBrokerConfig};
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
+use crate::acp::operator::{format_operator_location, validate_role};
 use crate::acp::policy::BrokerPolicy;
 use crate::acp::server::{run_broker_on_streams, BrokerEvent, BrokerStreamOptions};
 use crate::acp::server_client::MAX_CLIENT_QUEUE_BYTES;
@@ -72,6 +73,7 @@ impl fmt::Debug for AcpServerConfig {
 /// enabled, falling back safely to unsandboxed + `Ask` if the sandbox cannot
 /// start, or over `--host`), and serves clients until the harness exits.
 pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result<Option<i32>, AcpError> {
+    validate_role(config.role.as_deref())?;
     let sock_path = broker_socket_path(&config.store_dir, &config.id)?;
     let log_path = broker_event_log_path(&config.store_dir, &config.id)?;
 
@@ -81,20 +83,15 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         host: config.host.clone(),
         cwd: config.cwd.clone(),
         harness: config.harness.clone(),
+        role: config.role.clone(),
         command: config.command.clone(),
     };
     let (argv, mut env_pairs) = resolve_target(&broker_cfg, vault)?;
-    if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) {
-        env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string()));
-    }
+    if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) { env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string())); }
     let masker = match vault {
         Some(v) => Arc::new(v.masker().map_err(|e| AcpError::Protocol(e.to_string()))?),
-        None => Arc::new(
-            SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>())
-                .map_err(|e| AcpError::Protocol(e.to_string()))?,
-        ),
+        None => Arc::new(SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).map_err(|e| AcpError::Protocol(e.to_string()))?),
     };
-
     let _lock = lock_broker(&sock_path, &config.id)?;
     let listener = bind_unix_socket(&sock_path)?;
     let remove_sock = |e: AcpError| {
@@ -102,13 +99,9 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         let _ = std::fs::remove_file(&sock_path);
         e
     };
-    let event_log =
-        EventLog::open_latest_segment(&log_path, Arc::clone(&masker)).map_err(remove_sock)?;
-
+    let event_log = EventLog::open_latest_segment(&log_path, Arc::clone(&masker)).map_err(remove_sock)?;
     let effective_cwd = config.cwd.clone().unwrap_or_else(|| {
-        std::env::current_dir()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| "/".to_string())
+        std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/".to_string())
     });
 
     let shared_policy = Arc::new(Mutex::new(config.policy.clone()));
@@ -228,6 +221,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     #[cfg(not(unix))]
     let sig_ready_tx = None;
 
+    let op_loc = format_operator_location(config.host.as_deref(), if config.host.is_some() { config.cwd.as_deref() } else { Some(&effective_cwd) });
     let opts = BrokerStreamOptions {
         backmux_bin: config.backmux_bin.clone(),
         host: config.host.clone(),
@@ -235,6 +229,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         broker_id: config.id.clone(),
         cwd: effective_cwd,
         role: config.role.clone(),
+        operator_location: op_loc,
         max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
         ready_tx: sig_ready_tx,
         notify_ready_before_handshake: true,
@@ -440,8 +435,9 @@ where
         host: None,
         store_dir,
         broker_id,
-        cwd,
+        cwd: cwd.clone(),
         role: None,
+        operator_location: format_operator_location(None, Some(&cwd)),
         max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
         ready_tx: Some(ready_tx),
         notify_ready_before_handshake: early_accept,

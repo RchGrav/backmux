@@ -269,7 +269,7 @@ int backmux_show_help_for(const char *topic, bool full) {
         if (!strcmp(topic, help_renamed[i][0])) topic = help_renamed[i][1];
     if (!strcmp(topic, "all")) topic = "index";
     if (!strcmp(topic, "agents")) topic = "tasks/index";
-    if (!strcmp(topic, "index") || !strcmp(topic, "tasks/index"))
+    if (!strcmp(topic, "index") || !strcmp(topic, "tasks/index") || !strcmp(topic, "operator"))
         return backmux_help_print_view(topic, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "keys")) { /* the keys pages, one source with the Ctrl-Space ? panel */
         static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more"};

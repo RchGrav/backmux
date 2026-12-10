@@ -9,9 +9,11 @@ The whole page: backmux help --full messaging
 [person]
 backmux help messaging - send messages and receive replies
 
-Send work to a terminal agent through its input console and receive reports
-in a managed process or inbox. The sender needs command execution access;
-the receiving agent needs a terminal or pipe-input console.
+Send work to a terminal agent through its input console or to an ACP broker
+(which delivers messages as session/prompt and queues them while busy or
+stopped), and receive reports in a managed process or inbox. The sender needs
+command execution access; the receiving agent needs a terminal, pipe-input
+console, or ACP broker.
 
 PREPARE A RECEIVER
   This example uses an installed, configured Codex harness:
