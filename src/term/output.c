@@ -31,14 +31,19 @@ bool backmux_output_event_decode(const unsigned char bytes[BACKMUX_OUTPUT_EVENT_
            (!event->compressed || event->length <= COMPRESSED_CAP);
 }
 
-int backmux_output_index_open(const char *log, bool write) {
-    char path[BACKMUX_PATH_MAX];
+int backmux_output_index_path(const char *log, char *out, size_t n) {
     size_t len = strlen(log);
     if (len < 4 || strcmp(log + len - 4, ".log") ||
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.output", (int)(len - 4), log) != 0) {
+        backmux_checked_snprintf(out, n, "%.*s.output", (int)(len - 4), log) != 0) {
         errno = EINVAL;
         return -1;
     }
+    return 0;
+}
+
+int backmux_output_index_open(const char *log, bool write) {
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_output_index_path(log, path, sizeof(path)) != 0) return -1;
     if (!write) return backmux_open_owned_file_no_symlink(path, NULL);
     int fd = backmux_open_append_no_symlink(path);
     if (fd < 0) return -1;

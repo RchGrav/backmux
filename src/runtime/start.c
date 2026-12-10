@@ -100,15 +100,6 @@ static void handle_restart_signal(int signo) {
     g_restart_stop = 1;
 }
 
-static void mark_finished_with_retry(const struct backmux_store *store, const char *id, int status, pid_t pid) {
-    for (int i = 0; i < 50; i++) {
-        int rc = backmux_mark_run_finished(store, id, status, pid);
-        if (rc == 0 || rc == 1) break;
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
-        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) continue;
-    }
-}
-
 static void sleep_restart_delay(int seconds) {
     if (seconds <= 0) return;
     struct timespec sl = {.tv_sec = seconds, .tv_nsec = 0};
@@ -129,7 +120,8 @@ static void run_restart_supervisor(const struct backmux_store *store,
                                    const char *restart_policy,
                                    int restart_delay_seconds,
                                    bool pin_privileged_cwd, bool split_output,
-                                   const struct backmux_sandbox_cfg *sandbox_cfg) {
+                                   const struct backmux_sandbox_cfg *sandbox_cfg,
+                                   int record_ready_fd, int done_fd) {
     child_session_setup(handshake_fd, pin_privileged_cwd, envc, env, clean_child_env, !interactive_stdin);
     char log_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0) {
@@ -165,10 +157,12 @@ static void run_restart_supervisor(const struct backmux_store *store,
         if (worker < 0) {
             if (first) child_fail_errno(handshake_fd);
             fprintf(stderr, "backmux: restart supervisor failed to fork: %s\n", strerror(errno));
-            mark_finished_with_retry(store, id, 127 << 8, getpid()); /* the record names the supervisor */
+            backmux_mark_finished_and_notify(store, id, 127 << 8, getpid(), record_ready_fd, done_fd);
             _exit(127);
         }
         if (worker == 0) {
+            if (record_ready_fd >= 0) close(record_ready_fd);
+            if (done_fd >= 0) close(done_fd);
             signal(SIGTERM, SIG_DFL);
             signal(SIGINT, SIG_DFL);
             signal(SIGHUP, SIG_DFL);
@@ -227,7 +221,11 @@ static void run_restart_supervisor(const struct backmux_store *store,
             backoff = backoff * 2 > BACKMUX_RESTART_BACKOFF_MAX_S ? BACKMUX_RESTART_BACKOFF_MAX_S : backoff * 2;
         }
     }
-    if (have_status) mark_finished_with_retry(store, id, status, getpid());
+    if (have_status) backmux_mark_finished_and_notify(store, id, status, getpid(), record_ready_fd, done_fd);
+    else {
+        if (record_ready_fd >= 0) close(record_ready_fd);
+        if (done_fd >= 0) close(done_fd);
+    }
     _exit(0);
 }
 
@@ -252,32 +250,6 @@ static pid_t fork_detached(void) {
     if (sync[0] >= 0) close(sync[0]);
     if (sync[1] >= 0) close(sync[1]); /* EOF: detached */
     return 0;
-}
-
-/* docker run parity: a foreground launch exits with the held process's exit
- * status once it ends. An interrupted tail leaves the process held: exit 0. */
-static int foreground_exit_status(const struct backmux_store *store, const char *id) {
-    char boot[128] = {0};
-    bool have_boot = backmux_current_boot_id(boot, sizeof(boot));
-    for (int i = 0; i < 50; i++) {
-        struct backmux_run_record r = {0};
-        char path[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) break;
-        enum run_state st = backmux_eval_state(&r, have_boot ? boot : NULL);
-        bool marked = r.has_exit_code;
-        int code = r.exit_code;
-        backmux_free_run_record(&r);
-        /* The stamp first: an exited program whose background child still
-         * holds its process group has ended, with its own exit code. */
-        if (marked) return code;
-        if (st == STATE_RUNNING) return 0;
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
-        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-            continue;
-        }
-    }
-    fprintf(stderr, "backmux: exit status unknown for process %.12s\n", id);
-    return 1;
 }
 
 static void spawn_auto_remove_watcher(const struct backmux_store *store, const struct backmux_run_record *record) {
@@ -557,11 +529,11 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
 
     char id[ID_STR_LEN] = {0}, log_path[BACKMUX_PATH_MAX] = {0}, console_sock[BACKMUX_PATH_MAX] = {0};
     char run_name[ALIAS_MAX_LEN + 1] = {0}, boot_id[128] = {0};
-    /* Handshake, stdout, stderr, and target-pid pipe slots; adjacent R/W
-     * pairs so backmux_cloexec_pipe fills them in place and the unwind closes
-     * whatever is still open. */
-    enum { HS_R, HS_W, TP_R, TP_W, IO_N };
-    int io[IO_N] = {-1, -1, -1, -1};
+    /* Handshake, target-pid, parent->waiter record-ready, and waiter->parent
+     * done pipes; adjacent R/W pairs so backmux_cloexec_pipe fills them in
+     * place and the unwind closes whatever is still open. */
+    enum { HS_R, HS_W, TP_R, TP_W, RR_R, RR_W, DONE_R, DONE_W, IO_N };
+    int io[IO_N] = {-1, -1, -1, -1, -1, -1, -1, -1};
     struct launch_undo u = {
         .store = store,
         .id = id,
@@ -704,6 +676,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     if (!restart_enabled && (brokered || waiter) && backmux_cloexec_pipe(io + TP_R) != 0) {
         launch_die(&u, "backmux: pipe failed");
     }
+    if (waiter && backmux_signal_pipe_open(io + RR_R) != 0) launch_die(&u, "backmux: pipe failed");
+    if (waiter && tail && backmux_cloexec_pipe(io + DONE_R) != 0) launch_die(&u, "backmux: pipe failed");
 
     child_home = opts->inherited_home;
     backmux_child_identity_prepare(id, run_name, console_mode);
@@ -717,6 +691,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     if (pid == 0) {
         close(io[HS_R]);
         if (io[TP_R] >= 0) close(io[TP_R]);
+        if (io[RR_W] >= 0) close(io[RR_W]);
+        if (io[DONE_R] >= 0) close(io[DONE_R]);
         /* The claim is the launcher's alone: a broker, waiter or supervisor
          * that kept it would hold every later redial for the process's life. */
         if (u.claim_fd >= 0) close(u.claim_fd);
@@ -725,7 +701,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                                    envc, env, clean_child_env,
                                    resolved_exec_path, launch_argv,
                                    restart_policy, opts->restart_delay_seconds,
-                                   pin_privileged_cwd, opts->split_output, u.sandbox_cfg);
+                                   pin_privileged_cwd, opts->split_output, u.sandbox_cfg,
+                                   io[RR_R], io[DONE_W]);
         }
         if (waiter) {
             /* Double-fork: this middle process becomes the waiter; the record
@@ -766,12 +743,16 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                     status = 127 << 8;
                     break;
                 }
-                mark_finished_with_retry(store, id, status, target);
+                backmux_mark_finished_and_notify(store, id, status, target, io[RR_R], io[DONE_W]);
                 if (WIFEXITED(status)) _exit(WEXITSTATUS(status));
                 if (WIFSIGNALED(status)) _exit(128 + WTERMSIG(status));
                 _exit(255);
             }
+            /* Close waiter-only pipe ends before capture, sandbox setup, or exec
+             * so neither the workload nor any grandchild inherits them. */
             if (io[TP_W] >= 0) close(io[TP_W]);
+            if (io[RR_R] >= 0) close(io[RR_R]);
+            if (io[DONE_W] >= 0) close(io[DONE_W]);
             if (capture_output && backmux_output_capture_child(&capture) != 0) child_fail_errno(io[HS_W]);
         }
         child_session_setup(io[HS_W], pin_privileged_cwd, envc, env, clean_child_env,
@@ -806,13 +787,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     u.supervisor = pid;
     u.unlink_log = owns_new_log;
     pid_t broker_pid = brokered ? pid : 0; /* the forked child is the broker itself */
-    close(io[HS_W]);
-    io[HS_W] = -1;
-    for (int w = TP_W; w < IO_N; w += 2) {
-        if (io[w] >= 0) {
-            close(io[w]);
-            io[w] = -1;
-        }
+    const int child_ends[] = {HS_W, TP_W, RR_R, DONE_W};
+    for (size_t i = 0; i < sizeof(child_ends) / sizeof(child_ends[0]); i++) {
+        int slot = child_ends[i];
+        if (io[slot] >= 0) { close(io[slot]); io[slot] = -1; }
     }
     int child_errno = 0;
     char child_err[512] = {0};
@@ -825,6 +803,9 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         launch_die(&u, "backmux: exec handshake failed");
     }
     if (handshake > 0) {
+        /* Close record-ready pipe without writing 'R' before reaping the waiter
+         * so it sees launch abort immediately and does not block waiting for a record. */
+        if (io[RR_W] >= 0) { close(io[RR_W]); io[RR_W] = -1; }
         int st;
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
         /* (reported before the undo, which frees launch_argv) */
@@ -1064,6 +1045,12 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         }
     }
 
+    if (io[RR_W] >= 0) {
+        backmux_signal_pipe_send(io[RR_W], 'R');
+        close(io[RR_W]);
+        io[RR_W] = -1;
+    }
+
     char display_id[ID_DISPLAY_HEX_LEN + 1];
     backmux_run_id_display(r.id, display_id);
     /* Preserve the full ID on stdout for detached launches. */
@@ -1122,10 +1109,11 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
              * An ended process's exit status is backmux's own, as for a launch
              * without -t. */
             if (tail_rc == 0 && backmux_after_attach(inv, store, &r, r.has_name ? r.name : display_id, unseen))
-                tail_rc = foreground_exit_status(store, r.id);
+                tail_rc = backmux_foreground_exit_status(store, r.id);
         } else {
-            tail_rc = backmux_follow_launched_call(inv, &r, r.has_name ? r.name : display_id);
-            if (tail_rc == 0) tail_rc = foreground_exit_status(store, r.id);
+            tail_rc = backmux_follow_launched_call(inv, store, &r, r.has_name ? r.name : display_id, io[DONE_R]);
+            if (io[DONE_R] >= 0) { close(io[DONE_R]); io[DONE_R] = -1; }
+            if (tail_rc == 0) tail_rc = backmux_foreground_exit_status(store, r.id);
         }
         if (opts->auto_remove && backmux_call_still_running(store, r.id)) {
             /* Detached (Ctrl-Space ]) or interrupted while it runs on: it

@@ -271,6 +271,7 @@ $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh

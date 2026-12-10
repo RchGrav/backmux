@@ -136,9 +136,15 @@ void backmux_term_input_restore(struct backmux_term_saved *saved);
 struct backmux_term_signals {
     struct sigaction old_winch, old_pipe, old_term, old_hup, old_int;
     bool have_winch, have_pipe, have_term, have_hup, have_int;
+    int sig_pipe[2];
+    int prev_wake_fd;
 };
 void backmux_term_signals_install(struct backmux_term_signals *s, bool want_interrupt);
 void backmux_term_signals_restore(struct backmux_term_signals *s);
+/* Non-blocking self-pipe readable whenever SIGWINCH/SIGTERM/SIGHUP/SIGINT
+ * arrives, eliminating the check-before-poll signal race (-1 if unavailable). */
+int backmux_term_signal_fd(const struct backmux_term_signals *s);
+void backmux_term_signal_drain(const struct backmux_term_signals *s);
 bool backmux_term_take_resized(void);   /* since the last call (true once at install) */
 int backmux_term_stop_signal(void);     /* SIGTERM/SIGHUP received, or 0 */
 bool backmux_term_take_interrupt(void); /* SIGINT received since the last call */

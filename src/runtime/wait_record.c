@@ -2,8 +2,10 @@
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
+#include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
+#include "backmux/term.h"
 
 /* docker wait for any process (no console needed): poll the record. */
 int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms) {
@@ -109,4 +111,116 @@ int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct b
     if (rc == 0) backmux_auto_remove_settle(&t.store, r.id, 2000);
     backmux_free_run_record(&r);
     return rc;
+}
+
+int backmux_signal_pipe_open(int fds[2]) {
+    fds[0] = fds[1] = -1;
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == 0) {
+#ifdef BACKMUX_NEED_SOCKET_CLOEXEC
+        (void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+#endif
+#ifdef SO_NOSIGPIPE
+        int one = 1;
+        (void)setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+        return 0;
+    }
+    return backmux_cloexec_pipe(fds);
+}
+
+void backmux_signal_pipe_send(int fd, char b) {
+    if (fd < 0) return;
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    ssize_t n;
+    do n = send(fd, &b, 1, flags); while (n < 0 && errno == EINTR);
+    if (n >= 0 || errno != ENOTSOCK) return;
+    /* Fallback when backmux_signal_pipe_open fell back to a pipe (e.g.
+     * Unix sockets denied): suppress SIGPIPE for this single-byte write. */
+    struct sigaction ign = {0}, old = {0};
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    bool swapped = sigaction(SIGPIPE, &ign, &old) == 0;
+    do n = write(fd, &b, 1); while (n < 0 && errno == EINTR);
+    (void)n;
+    if (swapped) (void)sigaction(SIGPIPE, &old, NULL);
+}
+
+void backmux_mark_finished_and_notify(const struct backmux_store *store, const char *id, int status, pid_t pid,
+                                      int record_ready_fd, int done_fd) {
+    if (record_ready_fd >= 0) {
+        char b = 0;
+        ssize_t n;
+        do n = read(record_ready_fd, &b, 1); while (n < 0 && errno == EINTR);
+        close(record_ready_fd);
+        /* On 'R', the parent has already atomically written the record (and
+         * public index). On EOF without 'R', the parent aborted or died before
+         * signaling; a single attempt stamps the record if it was written and
+         * returns ENOENT immediately if launch rolled back. */
+        (void)backmux_mark_run_finished(store, id, status, pid);
+    } else {
+        /* Fallback when no record-ready pipe was provided: watch record_dir
+         * for the parent's atomic record write up to 5 s (polling at 100 ms
+         * only when the OS/FS cannot watch record_dir). */
+        struct backmux_event_watch watch;
+        backmux_event_watch_init(&watch);
+        (void)backmux_event_watch_add_dir(&watch, store->record_dir);
+        int64_t deadline = backmux_monotonic_ms() + 5000;
+        for (;;) {
+            int rc = backmux_mark_run_finished(store, id, status, pid);
+            if (rc == 0 || rc == 1) break;
+            int64_t remain = deadline - backmux_monotonic_ms();
+            if (remain <= 0) break;
+            int wait_ms = watch.watching_path ? (int)remain : (remain < 100 ? (int)remain : 100);
+            (void)backmux_event_watch_wait(&watch, wait_ms);
+        }
+        backmux_event_watch_close(&watch);
+    }
+    if (done_fd >= 0) close(done_fd);
+}
+
+/* docker run parity: a foreground launch exits with the held process's exit
+ * status once it ends. An interrupted tail leaves the process held: exit 0. */
+int backmux_foreground_exit_status(const struct backmux_store *store, const char *id) {
+    char boot[128] = {0};
+    bool have_boot = backmux_current_boot_id(boot, sizeof(boot));
+    struct backmux_event_watch watch;
+    backmux_event_watch_init(&watch);
+    bool watching = false;
+    int64_t deadline = backmux_monotonic_ms() + 5000;
+    for (;;) {
+        struct backmux_run_record r = {0};
+        char path[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) break;
+        enum run_state st = backmux_eval_state(&r, have_boot ? boot : NULL);
+        bool marked = r.has_exit_code;
+        int code = r.exit_code;
+        backmux_free_run_record(&r);
+        /* The stamp first: an exited program whose background child still
+         * holds its process group has ended, with its own exit code. */
+        if (marked) {
+            if (watching) backmux_event_watch_close(&watch);
+            return code;
+        }
+        if (st == STATE_RUNNING) {
+            if (watching) backmux_event_watch_close(&watch);
+            return 0;
+        }
+        int64_t remain = deadline - backmux_monotonic_ms();
+        if (remain <= 0) break;
+        if (!watching) {
+            (void)backmux_event_watch_add_dir(&watch, store->record_dir);
+            watching = true;
+            continue; /* re-check after arming watch so a concurrent rename is never missed */
+        }
+        /* Documented fallback to 100 ms only when the OS/FS cannot watch record_dir. */
+        int wait_ms = watch.watching_path ? (int)remain : (remain < 100 ? (int)remain : 100);
+        (void)backmux_event_watch_wait(&watch, wait_ms);
+    }
+    if (watching) backmux_event_watch_close(&watch);
+    fprintf(stderr, "backmux: exit status unknown for process %.12s\n", id);
+    return 1;
 }

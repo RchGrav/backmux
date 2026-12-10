@@ -40,21 +40,36 @@ void backmux_term_input_restore(struct backmux_term_saved *saved) {
 static volatile sig_atomic_t g_resized = 0;
 static volatile sig_atomic_t g_stop_sig = 0;
 static volatile sig_atomic_t g_interrupted = 0;
+static volatile sig_atomic_t g_sig_wake_fd = -1;
+
+static void wake_signal_pipe(void) {
+    int fd = (int)g_sig_wake_fd;
+    if (fd >= 0) {
+        int saved = errno;
+        char b = 1;
+        ssize_t n = write(fd, &b, 1);
+        (void)n;
+        errno = saved;
+    }
+}
 
 static void on_winch(int signo) {
     (void)signo;
     g_resized = 1;
+    wake_signal_pipe();
 }
 
 /* SIGTERM or SIGHUP: leave the loop, give the terminal back as it was, then
  * die of the signal as the default action would have. */
 static void on_stop(int signo) {
     g_stop_sig = signo;
+    wake_signal_pipe();
 }
 
 static void on_interrupt(int signo) {
     (void)signo;
     g_interrupted = 1;
+    wake_signal_pipe();
 }
 
 static bool install(int sig, void (*fn)(int), struct sigaction *old) {
@@ -65,8 +80,20 @@ static bool install(int sig, void (*fn)(int), struct sigaction *old) {
     return sigaction(sig, &sa, old) == 0;
 }
 
+static void set_nonblock(int fd) {
+    int fl = fcntl(fd, F_GETFL);
+    if (fl >= 0) (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+}
+
 void backmux_term_signals_install(struct backmux_term_signals *s, bool want_interrupt) {
     memset(s, 0, sizeof(*s));
+    s->sig_pipe[0] = s->sig_pipe[1] = -1;
+    s->prev_wake_fd = (int)g_sig_wake_fd;
+    if (backmux_cloexec_pipe(s->sig_pipe) == 0) {
+        set_nonblock(s->sig_pipe[0]);
+        set_nonblock(s->sig_pipe[1]);
+        g_sig_wake_fd = s->sig_pipe[1];
+    }
     g_resized = 1; /* the first pass reports the starting size */
     g_stop_sig = 0;
     g_interrupted = 0;
@@ -78,6 +105,21 @@ void backmux_term_signals_install(struct backmux_term_signals *s, bool want_inte
     if (s->have_term && s->old_term.sa_handler == SIG_IGN) sigaction(SIGTERM, &s->old_term, NULL);
     if (s->have_hup && s->old_hup.sa_handler == SIG_IGN) sigaction(SIGHUP, &s->old_hup, NULL);
     if (want_interrupt) s->have_int = install(SIGINT, on_interrupt, &s->old_int);
+}
+
+int backmux_term_signal_fd(const struct backmux_term_signals *s) {
+    return s ? s->sig_pipe[0] : -1;
+}
+
+void backmux_term_signal_drain(const struct backmux_term_signals *s) {
+    if (!s || s->sig_pipe[0] < 0) return;
+    char buf[64];
+    for (;;) {
+        ssize_t n = read(s->sig_pipe[0], buf, sizeof(buf));
+        if (n > 0) continue;
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
 }
 
 bool backmux_term_take_resized(void) {
@@ -102,7 +144,12 @@ void backmux_term_signals_restore(struct backmux_term_signals *s) {
     if (s->have_term) sigaction(SIGTERM, &s->old_term, NULL);
     if (s->have_hup) sigaction(SIGHUP, &s->old_hup, NULL);
     if (s->have_int) sigaction(SIGINT, &s->old_int, NULL);
+    g_sig_wake_fd = s->prev_wake_fd;
+    if (s->sig_pipe[0] >= 0) close(s->sig_pipe[0]);
+    if (s->sig_pipe[1] >= 0) close(s->sig_pipe[1]);
     memset(s, 0, sizeof(*s));
+    s->sig_pipe[0] = s->sig_pipe[1] = -1;
+    s->prev_wake_fd = -1;
 }
 
 void backmux_term_reraise_stop(void) {

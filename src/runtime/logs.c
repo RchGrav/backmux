@@ -47,26 +47,54 @@ static int consume_index(void *data, const char *buf, size_t size) {
     return backmux_indexed_log_consume(&log->reader, buf, size);
 }
 
-static int is_done(void *data) {
+static int is_done(void *data, int *deadline_ms) {
     struct indexed_follow *log = data;
-    if (backmux_log_now() >= log->reader.until) return 1;
-    if (backmux_eval_state(log->record, log->boot) == STATE_RUNNING) return 0;
+    if (deadline_ms) *deadline_ms = -1;
+    uint64_t wall_now = backmux_log_now();
+    if (wall_now >= log->reader.until) return BACKMUX_FILE_DONE;
+    int until_ms = -1;
+    if (log->reader.until != UINT64_MAX) {
+        uint64_t rem = (log->reader.until - wall_now) / 1000000u + 1u;
+        until_ms = rem > 60000u ? 60000 : (int)rem;
+    }
+    if (backmux_eval_state(log->record, log->boot) == STATE_RUNNING) {
+        if (deadline_ms) *deadline_ms = until_ms;
+        return BACKMUX_FILE_RUNNING;
+    }
+    if (!log->store || !backmux_call_records_exit(log->record)) return BACKMUX_FILE_DONE;
     struct backmux_run_record current;
     char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(log->store->record_dir, log->record->id, &current, path, sizeof(path)) != 0) return 1;
-    bool published = current.has_exit_code || current.has_term_signal || strcmp(current.run_id, log->record->run_id);
+    if (backmux_load_record_by_id(log->store->record_dir, log->record->id, &current, path, sizeof(path)) != 0)
+        return BACKMUX_FILE_DONE;
+    bool published = current.has_exit_code || current.has_term_signal || strcmp(current.run_id, log->record->run_id) != 0;
     backmux_free_run_record(&current);
-    if (published) return 1;
-    struct timespec ts = {0};
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 1;
-    int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    if (published) return BACKMUX_FILE_DONE;
+    int64_t now = backmux_monotonic_ms();
     if (!log->stopped_ms) log->stopped_ms = now;
-    return now - log->stopped_ms >= 2000;
+    int64_t elapsed = now - log->stopped_ms;
+    if (elapsed >= 2000) return BACKMUX_FILE_DONE;
+    int cap_ms = (int)(2000 - elapsed);
+    if (until_ms >= 0 && until_ms < cap_ms) cap_ms = until_ms;
+    if (deadline_ms) *deadline_ms = cap_ms;
+    return BACKMUX_FILE_STAMPING;
 }
 
 static int print_indexed(struct indexed_follow *log, bool follow, bool running) {
+    char index_path[BACKMUX_PATH_MAX] = {0};
+    const char *watch_path = backmux_output_index_path(log->record->log_path, index_path, sizeof(index_path)) == 0
+                                 ? index_path
+                                 : NULL;
+    uint64_t here = backmux_current_pid_ns();
+    bool foreign = log->record->pid_ns != 0 && here != 0 && log->record->pid_ns != here;
+    struct backmux_file_events ev = {
+        .notify_fd = -1,
+        .out_path = watch_path,
+        .record_dir = log->store ? log->store->record_dir : NULL,
+        .pid = foreign ? 0 : log->record->pid,
+    };
     struct backmux_client client = {.out_fd = log->reader.index, .in_fd = -1, .out_is_file = true,
                                   .want_sigint = true, .file_done = follow ? is_done : NULL,
+                                  .file_events = follow ? &ev : NULL,
                                   .on_output = consume_index, .ctx = log};
     enum backmux_client_end end = backmux_client_run(&client);
     int rc = end == BACKMUX_CLIENT_ERROR ? -1 : 0;
@@ -232,9 +260,9 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
         if (backmux_secret_mask_stream_finish(masker, STDOUT_FILENO) != 0)
             backmux_die_errno("backmux: failed writing log");
         close(fd);
-        rc = follow ? backmux_tail_log_until_exit(&r, true, running) : 0;
+        rc = follow ? backmux_tail_log_until_exit(&target.store, &r, true, running) : 0;
     } else {
-        rc = backmux_tail_log_until_exit(&r, false, follow && running);
+        rc = backmux_tail_log_until_exit(&target.store, &r, false, follow && running);
     }
     backmux_secret_masker_close(masker);
     backmux_free_run_record(&r);
