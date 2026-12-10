@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::session_errors::last_broker_rpc_error;
 use super::wakeup::WakeSender;
 use crate::acp::sock::connect_unix_socket;
 
@@ -39,7 +40,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Starts connecting to `sock`, trying until `wait` has passed.
+    /// Starts connecting to `sock`, waiting up to `wait` via OS events.
     pub fn open(sock: PathBuf, wait: Duration) -> Self {
         Self::open_with_wake(sock, wait, None)
     }
@@ -179,7 +180,12 @@ fn read_broker_record_state(sock: &Path) -> BrokerRecState {
     let Some(store) = sock.parent().and_then(|p| p.parent()) else {
         return BrokerRecState::Unknown;
     };
-    let Ok(text) = std::fs::read_to_string(store.join(format!("{id}.json"))) else {
+    if last_broker_rpc_error(store, id).is_some() {
+        return BrokerRecState::Exited;
+    }
+    let Ok(text) = std::fs::read_to_string(store.join(format!("{id}.json")))
+        .or_else(|_| std::fs::read_to_string(store.join("records").join(format!("{id}.json"))))
+    else {
         return BrokerRecState::Unknown;
     };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -241,16 +247,21 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                 if now >= deadline {
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
-                let rem_ms = deadline
-                    .saturating_duration_since(now)
-                    .as_millis()
-                    .min(i32::MAX as u128) as libc::c_int;
+                let rem = deadline.saturating_duration_since(now);
+                // Linux emits no inotify event when listen() completes after a direct bind();
+                // bound only ECONNREFUSED waits while keeping ENOENT waits purely event-driven.
+                let wait_for = if sock.exists() {
+                    rem.min(Duration::from_millis(15))
+                } else {
+                    rem
+                };
+                let rem_ms = wait_for.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
                 let mut pfds = [
                     libc::pollfd { fd: stop_r, events: libc::POLLIN, revents: 0 },
                     libc::pollfd { fd: inotify_fd, events: libc::POLLIN, revents: 0 },
                     libc::pollfd { fd: pidfd, events: libc::POLLIN, revents: 0 },
                 ];
-                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, rem_ms.max(1)) };
+                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, rem_ms) };
                 if rc < 0 {
                     if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                         continue;
@@ -271,7 +282,7 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     } > 0
                     {}
                 }
-                if rc == 0 {
+                if rc == 0 && Instant::now() >= deadline {
                     break connect_unix_socket(sock)
                         .map_err(|err| format!("cannot connect to {}: {err}", sock.display()));
                 }
@@ -354,9 +365,15 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
                 let rem = deadline.saturating_duration_since(now);
+                // macOS emits no EVFILT_VNODE event when listen() completes after a direct bind().
+                let wait_for = if sock.exists() {
+                    rem.min(Duration::from_millis(15))
+                } else {
+                    rem
+                };
                 let ts = libc::timespec {
-                    tv_sec: rem.as_secs() as libc::time_t,
-                    tv_nsec: rem.subsec_nanos() as libc::c_long,
+                    tv_sec: wait_for.as_secs() as libc::time_t,
+                    tv_nsec: wait_for.subsec_nanos() as libc::c_long,
                 };
                 let mut out: libc::kevent = unsafe { std::mem::zeroed() };
                 let rc = unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut out, 1, &ts) };
@@ -367,8 +384,11 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err(format!("cannot connect to {}: {e}", sock.display()));
                 }
                 if rc == 0 {
-                    break connect_unix_socket(sock)
-                        .map_err(|err| format!("cannot connect to {}: {err}", sock.display()));
+                    if Instant::now() >= deadline {
+                        break connect_unix_socket(sock)
+                            .map_err(|err| format!("cannot connect to {}: {err}", sock.display()));
+                    }
+                    continue;
                 }
                 if out.filter == libc::EVFILT_READ && out.ident == stop_r as usize {
                     break Err("connection cancelled".to_string());
@@ -432,50 +452,5 @@ fn read_lines(stream: UnixStream, events: &Sender<ConnEvent>, wake: Option<&Wake
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixListener;
-
-    fn wait_for(conn: &Connection, want: impl Fn(&ConnEvent) -> bool) -> Vec<ConnEvent> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut seen = Vec::new();
-        while Instant::now() < deadline {
-            seen.extend(conn.poll());
-            if seen.iter().any(&want) {
-                return seen;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        panic!("event not seen: {seen:?}");
-    }
-
-    #[test]
-    fn connects_after_the_socket_appears_and_passes_lines_both_ways() {
-        let dir = std::env::temp_dir().join(format!("bm-conn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("x.acp.sock");
-        let conn = Connection::open(sock.clone(), Duration::from_secs(5));
-        thread::sleep(Duration::from_millis(120));
-        let listener = UnixListener::bind(&sock).unwrap();
-        let (server, _) = listener.accept().unwrap();
-        let mut w = server.try_clone().unwrap();
-        writeln!(w, "{{\"hello\":1}}").unwrap();
-        let seen = wait_for(&conn, |e| matches!(e, ConnEvent::Line(_)));
-        assert_eq!(seen[0], ConnEvent::Connected);
-        assert!(seen.contains(&ConnEvent::Line("{\"hello\":1}".to_string())));
-        conn.send("ping".to_string());
-        let mut got = String::new();
-        BufReader::new(server).read_line(&mut got).unwrap();
-        assert_eq!(got, "ping\n");
-        drop(w);
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn reports_a_missing_socket_after_the_wait() {
-        let conn = Connection::open(PathBuf::from("/nonexistent/x.acp.sock"), Duration::from_millis(100));
-        wait_for(&conn, |e| matches!(e, ConnEvent::Closed(_)));
-    }
-}
+#[path = "agent_conn_tests.rs"]
+mod tests;

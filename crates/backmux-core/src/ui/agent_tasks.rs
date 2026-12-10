@@ -7,14 +7,17 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 
-use super::agent_cmd::resolve_default_start;
-use super::agent_picker::InstallPrompt;
+use super::agent_cmd::{handle_default_cmd, plan, resolve_default_start, running_brokers, AgentPlan};
+use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
+use super::commands::TranscriptEntry;
 use super::config_picker::PolicyChoice;
 use super::session::SessionTarget;
+use super::setup::UiSettings;
 use super::wakeup::WakeSender;
+use crate::acp::harnesses::same_harness_or_id;
 use crate::acp::install::{install_agent_cancellable, InstallOutcome};
 use crate::acp::registry::{
-    detect_registry_agents, load_registry_env_cancellable, AgentEntry, Platform,
+    detect_registry_agents, load_registry_env_cancellable, AgentAvailability, AgentEntry, Platform,
 };
 
 pub type PendingStartResult = Result<(SessionTarget, bool, bool), String>;
@@ -27,6 +30,7 @@ pub struct LoadedRegistry {
 
 pub enum PendingTask {
     Start {
+        agent_id: String,
         rx: Receiver<PendingStartResult>,
         cancel: Arc<AtomicBool>,
     },
@@ -63,12 +67,13 @@ impl PendingTask {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let (tx, rx) = mpsc::channel();
+        let bg_id = agent_id.clone();
         thread::spawn(move || {
             let _ = tx.send(resolve_default_start(
                 &store,
                 &home,
                 &cwd,
-                &agent_id,
+                &bg_id,
                 client_name,
                 desired_policy,
                 &flag,
@@ -77,7 +82,19 @@ impl PendingTask {
                 w.wake();
             }
         });
-        Self::Start { rx, cancel }
+        Self::Start {
+            agent_id,
+            rx,
+            cancel,
+        }
+    }
+
+    /// True when this pending task is starting `agent_id`.
+    pub fn is_starting_agent(&self, id: &str) -> bool {
+        match self {
+            Self::Start { agent_id, .. } => same_harness_or_id(agent_id, id),
+            _ => false,
+        }
     }
 
     pub fn spawn_registry(
@@ -156,9 +173,17 @@ impl PendingTask {
 
     pub fn poll(self) -> TaskFinished {
         match self {
-            Self::Start { rx, cancel } => match rx.try_recv() {
+            Self::Start {
+                agent_id,
+                rx,
+                cancel,
+            } => match rx.try_recv() {
                 Ok(res) => TaskFinished::Start(res),
-                Err(TryRecvError::Empty) => TaskFinished::Pending(Self::Start { rx, cancel }),
+                Err(TryRecvError::Empty) => TaskFinished::Pending(Self::Start {
+                    agent_id,
+                    rx,
+                    cancel,
+                }),
                 Err(TryRecvError::Disconnected) => {
                     TaskFinished::Disconnected("Agent startup ended.")
                 }
@@ -188,5 +213,97 @@ impl PendingTask {
                 }
             },
         }
+    }
+}
+
+/// Resolution of a completed `/agent` registry background load.
+pub enum RegistryResolution {
+    Entries(Vec<TranscriptEntry>),
+    OpenPicker(AgentPicker),
+    PickerAction(PickerAction),
+    Launch {
+        harness: String,
+        command: Vec<String>,
+        policy: Option<String>,
+        no_sandbox: bool,
+        notice: Option<String>,
+    },
+    Attach(String),
+}
+
+/// Turns a completed `/agent` registry fetch into the action `AgentPane` executes.
+pub fn resolve_registry_command(
+    args: &[String],
+    mut loaded: LoadedRegistry,
+    store: Option<&std::path::Path>,
+    home: &std::path::Path,
+) -> RegistryResolution {
+    let reg_ids: Vec<String> = loaded.entries.iter().map(|e| e.agent.id.clone()).collect();
+    let running = if args.is_empty() {
+        store.map(running_brokers).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    match plan(args, &running, &reg_ids) {
+        Err(msg) => RegistryResolution::Entries(vec![TranscriptEntry::Notice(msg)]),
+        Ok(AgentPlan::Default { value }) => {
+            RegistryResolution::Entries(handle_default_cmd(value.as_deref(), &UiSettings::load(home)))
+        }
+        Ok(AgentPlan::Picker) => RegistryResolution::OpenPicker(AgentPicker::new(
+            loaded.entries,
+            loaded.default_agent,
+            loaded.allow_local_archive,
+        )),
+        Ok(AgentPlan::Start {
+            harness,
+            command,
+            policy,
+            no_sandbox,
+        }) => {
+            if command.is_empty() {
+                let pos = loaded
+                    .entries
+                    .iter()
+                    .position(|e| e.agent.id.eq_ignore_ascii_case(&harness))
+                    .or_else(|| {
+                        loaded
+                            .entries
+                            .iter()
+                            .position(|e| same_harness_or_id(&e.agent.id, &harness))
+                    });
+                if let Some(entry) = pos.map(|i| loaded.entries.swap_remove(i)) {
+                    return match entry.availability {
+                        AgentAvailability::InstalledNeedsAdapter { method, .. }
+                        | AgentAvailability::Available(method) => RegistryResolution::PickerAction(
+                            prepare_install_action(&entry.agent, &method, home, loaded.allow_local_archive),
+                        ),
+                        AgentAvailability::Unsupported(why) => {
+                            RegistryResolution::Entries(vec![TranscriptEntry::Notice(format!(
+                                "{} cannot be installed here: {why}.",
+                                entry.agent.display_name()
+                            ))])
+                        }
+                        AgentAvailability::Installed { registry_changed, .. } => {
+                            RegistryResolution::Launch {
+                                harness,
+                                command,
+                                policy,
+                                no_sandbox,
+                                notice: registry_changed
+                                    .then(|| "registry changed; /agent to review".to_string()),
+                            }
+                        }
+                    };
+                }
+            }
+            RegistryResolution::Launch {
+                harness,
+                command,
+                policy,
+                no_sandbox,
+                notice: None,
+            }
+        }
+        Ok(AgentPlan::Attach { target }) => RegistryResolution::Attach(target),
     }
 }

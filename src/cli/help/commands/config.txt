@@ -28,10 +28,11 @@ Read or change user defaults in ~/.config/backmux/config.
     linked to it.
 
   agents NAME...
-    Program names that are agent harnesses besides the ones Backmux knows
-    (claude, codex, agy, antigravity, pi, hermes, crush, opencode, gemini,
-    aider, goose, copilot). Chat lists processes that run them. A launch
-    with --agent adds its program's name; set replaces the list.
+    Terminal program names that Backmux treats as chat agent harnesses
+    besides the ones it knows (claude, codex, agy, antigravity, pi, hermes,
+    crush, opencode, gemini, aider, goose, copilot). Chat lists processes
+    that run them; ACP discovery ignores this list. A launch with --agent
+    adds its program's name; set replaces the list.
 
   slide on|off
     Whether the view slides when it moves between windows (on unless set
@@ -50,20 +51,22 @@ Read or change user defaults in ~/.config/backmux/config.
 
   default-agent <id>
     ACP registry agent ID started or attached when backmux interface
-    opens (with agent-features on). Accepts lowercase letters, digits,
-    and hyphens (1-64 characters), or an empty string to clear. Set in
-    the wizard or with /agent default <id>.
+    opens (with agent-features on), and started on the first prompt when
+    idle. Accepts lowercase letters, digits, and hyphens (1-64 characters),
+    or an empty string to clear. Set in first-run setup, /wizard, or with
+    /agent default <id>.
 
   start shell|interface
-    What bare backmux opens on a terminal (shell unless set to interface).
-    shell starts your login shell in the first pane; interface starts
-    backmux interface there. Inside a Backmux pane or without a terminal,
-    bare backmux prints help either way.
+    What bare backmux opens on a terminal: the shell (default when unset) or
+    backmux interface. Inside a Backmux pane or without a terminal, bare
+    backmux prints help either way.
 
   wizard done|skipped
-    Whether the first-run wizard was saved or declined. While it is
-    unset, backmux interface offers the wizard when it starts. Unset it
-    to see the offer again; /wizard runs the wizard at any time.
+    Whether first-run setup was saved or declined. While it is unset (unless
+    agent-features is off), bare backmux shows a Ctrl-Space / hint on the
+    shell's name bar and backmux interface runs first-run setup. Unset it to
+    run first-run setup again; /wizard runs the full setup questions at any
+    time.
 
   export-crt on|off
     Whether HTML and MP4 exports use the CRT (cathode-ray tube) view.

@@ -18,22 +18,16 @@ use serde_json::{json, Value};
 
 use super::commands::TranscriptEntry;
 use super::config_picker::PolicyChoice;
+use super::permission::PermKey;
 use super::registry::HarnessCommand;
 use super::session_config::ConfigOptions;
-use super::permission::PermKey;
+pub use super::session_stream::{Effect, SessionTarget};
 use super::session_stream::{Live, Stream};
 use super::status::SessionState;
 use super::transcript_view::DetailedTranscript;
 use super::turn::Turn;
-
-/// What a call asks the caller to do.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Effect {
-    /// Send this JSON-RPC message to the broker.
-    Send(Value),
-    /// Print these entries in the transcript.
-    Print(Vec<TranscriptEntry>),
-}
+use crate::acp::harnesses::find_harness;
+use crate::acp::registry::resolve_home_dir;
 
 /// The request an outstanding ID belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,26 +45,6 @@ pub(crate) enum Pending {
     SetPolicy,
 }
 
-/// Where the session is attached and how this pane joins it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionTarget {
-    /// The broker's record ID.
-    pub broker_id: String,
-    /// The harness name: the status line's first item and the prefix of
-    /// the harness's commands.
-    pub harness: String,
-    /// The machine the harness runs on, when it is not this one.
-    pub machine: Option<String>,
-    /// The folder named in `session/resume` or `session/load`.
-    pub cwd: String,
-    /// Ask for control when joining (`_meta.backmux.role`).
-    pub want_control: bool,
-    /// The name other clients' notices use (`_meta.backmux.client.name`).
-    pub client_name: String,
-    /// Optional policy the interface applies automatically upon holding control.
-    pub desired_policy: Option<PolicyChoice>,
-}
-
 /// One attached ACP broker session.
 #[derive(Debug)]
 pub struct Session {
@@ -81,6 +55,7 @@ pub struct Session {
     pub(crate) controlling: bool,
     joined: bool,
     pub(super) clean_exit: bool,
+    pub(super) startup_error_shown: bool,
     next_id: u64,
     pending: HashMap<u64, Pending>,
     pub(super) prompts_running: usize,
@@ -115,7 +90,7 @@ impl Session {
         if !target.cwd.is_empty() {
             turn.set_paths(
                 std::path::PathBuf::from(&target.cwd),
-                std::env::var_os("HOME").map(std::path::PathBuf::from),
+                resolve_home_dir().ok(),
             );
         }
         Self {
@@ -126,6 +101,7 @@ impl Session {
             controlling: false,
             joined: false,
             clean_exit: false,
+            startup_error_shown: false,
             next_id: 1,
             pending: HashMap::new(),
             prompts_running: 0,
@@ -165,6 +141,16 @@ impl Session {
     /// True while an `Esc` interrupt is waiting for the agent's prompt response.
     pub fn is_cancelling(&self) -> bool {
         self.cancelling && self.prompts_running > 0
+    }
+
+    /// True once the broker has answered `session/resume` or `session/load`.
+    pub fn is_joined(&self) -> bool {
+        self.joined
+    }
+
+    /// True once a startup/handshake error was already printed for this session.
+    pub fn startup_error_shown(&self) -> bool {
+        self.startup_error_shown
     }
 
     /// True while a prompt that this pane sent has no response yet.
@@ -263,25 +249,22 @@ impl Session {
     }
 
     /// Sends `text` as the next prompt, or queues it while a v1 agent's turn
-    /// runs. An observer sends nothing.
+    /// runs. An observer keeps its text in the input box and sends nothing.
     pub fn prompt(&mut self, text: &str) -> Vec<Effect> {
-        let user = TranscriptEntry::UserMessage(text.to_string());
-        let refused = |why: &str| {
-            let entries = vec![user.clone(), TranscriptEntry::Notice(why.to_string()), blank()];
-            vec![Effect::Print(entries)]
-        };
         if !self.joined {
-            return refused("The agent is still connecting; the message was not sent.");
+            return vec![notice("The agent is still connecting; the message was not sent.")];
         }
         if !self.controlling {
-            return refused("This pane is watching, so the message was not sent. Ctrl-T to take control.");
+            return vec![notice(
+                "This pane is watching, so the message was not sent. Ctrl-T to take control.",
+            )];
         }
         if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
             self.queued.push_back(text.to_string());
             return Vec::new();
         }
         let mut entries = self.stream.close();
-        entries.push(user.clone());
+        entries.push(TranscriptEntry::UserMessage(text.to_string()));
         self.transcript.push_user_prompt(text);
         entries.push(blank());
         self.stream.note_blank_emitted();
@@ -309,6 +292,21 @@ impl Session {
             "_meta": {"backmux": {"replace": true, "client": {"name": self.target.client_name}}},
         });
         vec![self.request("session/new", params, Pending::NewSession)]
+    }
+
+    /// Sends a prompt that was already echoed when auto-starting the default
+    /// agent. The caller checks `is_joined()` and `controlling()` first so
+    /// observer panes can restore the prompt instead of dropping it.
+    pub fn prompt_deferred(&mut self, text: &str) -> Vec<Effect> {
+        if !self.joined || !self.controlling {
+            return Vec::new();
+        }
+        if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
+            self.queued.push_back(text.to_string());
+            return Vec::new();
+        }
+        self.transcript.push_user_prompt(text);
+        vec![self.send_prompt(text)]
     }
 
     pub(super) fn send_prompt(&mut self, text: &str) -> Effect {
@@ -347,20 +345,6 @@ impl Session {
             return vec![notice("This pane already controls the session.")];
         }
         vec![self.request("_backmux/take_control", json!({}), Pending::TakeControl)]
-    }
-
-    /// The connection to the broker ended.
-    pub fn closed(&mut self, why: &str) -> Vec<Effect> {
-        self.prompts_running = 0;
-        self.agent_turn = false;
-        self.cancelling = false;
-        self.turn_started_at = None;
-        let mut entries = self.stream.end_turn();
-        entries.push(TranscriptEntry::Notice(format!(
-            "The connection to agent {} ended: {why}",
-            self.target.broker_id
-        )));
-        vec![Effect::Print(entries)]
     }
 
     /// One line from the broker.
@@ -417,15 +401,19 @@ impl Session {
                     "_meta": self.role_meta(),
                 });
                 // Quiet startup: no raw broker IDs; emit a single dim ready line when controlling,
-                // or a concise watching notice when observing another controller's session.
+                // or a concise watching notice using the harness display name when observing.
+                let display = find_harness(&self.target.harness)
+                    .map_or(self.target.harness.as_str(), |s| s.display_name);
                 let mut out = Vec::new();
                 if self.controlling {
                     out.push(Effect::Print(vec![
-                        TranscriptEntry::Dim(format!("{} · ready", self.target.harness)),
+                        TranscriptEntry::Dim(format!("{display} · ready")),
                         blank(),
                     ]));
                 } else {
-                    out.push(notice("This pane is watching. Ctrl-T to take control."));
+                    out.push(notice(format!(
+                        "Attaching to {display}. This pane is watching. Ctrl-T to take control."
+                    )));
                 }
                 out.push(self.request(method, params, Pending::Join));
                 out

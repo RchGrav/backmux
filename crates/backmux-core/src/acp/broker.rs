@@ -381,7 +381,7 @@ pub(crate) fn resolve_target(
     }
     if let Some(name) = &config.harness {
         if config.host.is_none() {
-            if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            if let Ok(home) = crate::acp::registry::resolve_home_dir() {
                 let path_var = std::env::var("PATH").unwrap_or_default();
                 if let Some((argv, mut env)) =
                     crate::acp::registry::resolve_installed_agent(name, &path_var, &home)

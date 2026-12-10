@@ -167,7 +167,7 @@ static const struct setting {
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
     {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
-    {"wizard", parse_wizard_value, "wizard is unset: backmux interface offers the first-run wizard"},
+    {"wizard", parse_wizard_value, "wizard is unset: backmux interface runs first-run setup (unless agent-features is off)"},
     {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},
 };
 

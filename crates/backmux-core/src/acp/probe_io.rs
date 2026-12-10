@@ -1,0 +1,243 @@
+//! Event-driven pipe I/O and process-group lifecycle helpers for ACP probing.
+//!
+//! Uses `poll(2)` over the probe child's stdout pipe and a `CancelPipe` read
+//! descriptor — zero sleeps, zero polling loops — and isolates each probe in
+//! its own process group (`setpgid(0, 0)`) so wrapper grandchildren exit on
+//! timeout, cancellation, or drop.
+
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::io::RawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use serde_json::Value;
+
+const MAX_LINE_BYTES: usize = 256 * 1024;
+
+/// Event-driven cancel signal backed by an `AtomicBool` and a pipe whose write
+/// end is closed on cancel, waking all threads blocked in `poll(2)`.
+pub struct CancelPipe {
+    cancelled: AtomicBool,
+    read_fd: RawFd,
+    write_fd: Mutex<Option<RawFd>>,
+}
+
+/// Creates a close-on-exec pipe atomically on Linux (`pipe2`), falling back to
+/// `pipe` + `fcntl(FD_CLOEXEC)` on platforms without `pipe2`.
+pub(crate) fn pipe_cloexec() -> io::Result<[RawFd; 2]> {
+    let mut fds = [-1i32; 2];
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `fds` is a valid 2-int buffer for pipe2(2).
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // SAFETY: `fds` is a valid 2-int buffer for pipe(2).
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for fd in fds {
+            // SAFETY: setting FD_CLOEXEC on newly opened pipe descriptors.
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+    }
+    Ok(fds)
+}
+
+impl CancelPipe {
+    pub fn new() -> io::Result<Arc<Self>> {
+        let fds = pipe_cloexec()?;
+        // SAFETY: setting O_NONBLOCK on our read end.
+        unsafe {
+            let flags = libc::fcntl(fds[0], libc::F_GETFL);
+            if flags >= 0 {
+                libc::fcntl(fds[0], libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+        Ok(Arc::new(Self {
+            cancelled: AtomicBool::new(false),
+            read_fd: fds[0],
+            write_fd: Mutex::new(Some(fds[1])),
+        }))
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(wfd) = self.write_fd.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            // Write a wakeup byte before closing so `read_fd` becomes readable
+            // immediately even if a short-lived forked child briefly inherits `wfd`.
+            let byte: u8 = 1;
+            // SAFETY: `wfd` is owned exclusively by this `CancelPipe` and closed once.
+            unsafe {
+                let _ = libc::write(wfd, (&byte as *const u8).cast(), 1);
+                libc::close(wfd);
+            }
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn read_fd(&self) -> RawFd {
+        self.read_fd
+    }
+}
+
+impl Drop for CancelPipe {
+    fn drop(&mut self) {
+        self.cancel();
+        if self.read_fd >= 0 {
+            // SAFETY: `read_fd` is owned exclusively by this `CancelPipe`.
+            unsafe {
+                libc::close(self.read_fd);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ReadErr {
+    Timeout,
+    Cancelled,
+    Eof,
+    Io(String),
+}
+
+pub(crate) fn set_nonblock(fd: RawFd) {
+    // SAFETY: valid file descriptor owned by the caller.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags >= 0 {
+            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+}
+
+/// Reads newline-delimited JSON-RPC responses from `stdout_fd` until a
+/// response with `id == expected_id` arrives, `deadline` elapses, or `cancel`
+/// fires.
+pub(crate) fn read_response_for_id(
+    stdout_fd: RawFd,
+    buf: &mut Vec<u8>,
+    expected_id: u64,
+    deadline: Instant,
+    cancel: &CancelPipe,
+) -> Result<Value, ReadErr> {
+    let mut chunk = [0u8; 4096];
+    loop {
+        while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=nl).collect();
+            let text = String::from_utf8_lossy(&line);
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                if val.get("method").is_none()
+                    && val.get("id").and_then(Value::as_u64) == Some(expected_id)
+                {
+                    return Ok(val);
+                }
+            }
+        }
+        if buf.len() > MAX_LINE_BYTES {
+            return Err(ReadErr::Io("oversized ACP line".into()));
+        }
+        if cancel.is_cancelled() {
+            return Err(ReadErr::Cancelled);
+        }
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return Err(ReadErr::Timeout);
+        }
+        let timeout_ms = rem.as_millis().min(i32::MAX as u128) as libc::c_int;
+        let mut pfds = [
+            libc::pollfd { fd: stdout_fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: cancel.read_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        // SAFETY: `pfds` points to 2 initialized `pollfd` entries.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(ReadErr::Io(err.to_string()));
+        }
+        if rc == 0 {
+            return Err(ReadErr::Timeout);
+        }
+        if pfds[1].revents != 0 || cancel.is_cancelled() {
+            return Err(ReadErr::Cancelled);
+        }
+        if pfds[0].revents != 0 {
+            // SAFETY: reading into valid `chunk` slice from `stdout_fd`.
+            let n = unsafe { libc::read(stdout_fd, chunk.as_mut_ptr().cast(), chunk.len()) };
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) {
+                    continue;
+                }
+                return Err(ReadErr::Io(err.to_string()));
+            }
+            if n == 0 {
+                return Err(ReadErr::Eof);
+            }
+            buf.extend_from_slice(&chunk[..n as usize]);
+        }
+    }
+}
+
+/// Waits briefly via `poll(2)` for `stdout_fd` to reach EOF after stdin is
+/// closed, letting a cooperative adapter exit cleanly before SIGKILL.
+pub(crate) fn wait_stdout_eof(stdout_fd: RawFd, deadline: Instant, cancel: &CancelPipe) {
+    let mut drain = [0u8; 1024];
+    loop {
+        if cancel.is_cancelled() {
+            return;
+        }
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return;
+        }
+        let timeout_ms = rem.as_millis().min(i32::MAX as u128) as libc::c_int;
+        let mut pfds = [
+            libc::pollfd { fd: stdout_fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: cancel.read_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        // SAFETY: `pfds` points to 2 initialized `pollfd` entries.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+        if rc <= 0 || pfds[1].revents != 0 {
+            return;
+        }
+        if pfds[0].revents != 0 {
+            // SAFETY: draining into `drain` to observe EOF.
+            let n = unsafe { libc::read(stdout_fd, drain.as_mut_ptr().cast(), drain.len()) };
+            if n <= 0 {
+                return;
+            }
+        }
+    }
+}
+
+/// Writes a single JSON-RPC message line to the adapter's stdin pipe, handling
+/// `BrokenPipe` cleanly so closed pipes never abort the probe or interface.
+pub(crate) fn write_rpc(stdin: &mut impl Write, msg: &Value) -> Result<(), String> {
+    let line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+    let res = stdin
+        .write_all(line.as_bytes())
+        .and_then(|_| stdin.write_all(b"\n"))
+        .and_then(|_| stdin.flush());
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => Err("adapter closed input".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}

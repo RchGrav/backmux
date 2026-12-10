@@ -12,8 +12,9 @@ Start your shell, panes, chat
 
 Start an attached shell on a pseudoterminal (PTY). It continues running after
 detachment. recall restarts an ended shell using its recorded launch settings.
-backmux alone, typed on a terminal, does the same with your own shell; where
-there is no terminal, or inside a backmux process, it prints help.
+backmux alone, typed on a terminal, opens your shell in panes by default
+(or backmux interface when start is set to interface). Where there is no
+terminal, or inside a backmux process, bare backmux prints help.
 
 Backmux options precede the shell name; subsequent arguments go to the shell.
 Example: backmux shell zsh -l
@@ -21,9 +22,9 @@ If no shell is specified, use an executable absolute $SHELL path, then the
 account's login shell if available, then /bin/sh.
 
 A shell opens on a cleared screen of its own (your lines come back when you
-leave), with the bar along the bottom, its name bar, and chat open with the
-keyboard on the shell. Ctrl-Space c moves the keyboard into chat (again:
-hides it), and Esc there hides it;
-Ctrl-Space r opens the Record Manager, which attaches another process as
-a pane. Reattaching to a shell
-brings all of it back. See backmux help panes for interactive controls.
+leave), with the bar along the bottom and its name bar. On first start (when
+wizard is unset and agent-features is not off), the name bar shows a hint for
+Ctrl-Space / to open backmux interface and first-run setup. Ctrl-Space c opens
+or hides the floating chat window (Esc there hides it); Ctrl-Space r opens the
+Record Manager, which attaches another process as a pane. Reattaching to a
+shell brings all of it back. See backmux help panes for interactive controls.

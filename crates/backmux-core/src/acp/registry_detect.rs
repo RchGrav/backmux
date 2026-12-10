@@ -43,6 +43,12 @@ pub enum AgentAvailability {
         /// True when the live registry changed `args` or `env` after approval.
         registry_changed: bool,
     },
+    /// Built-in harness CLI is installed locally (`PATH` or cache), but its
+    /// ACP adapter is not cached or approved yet and fetches on first use.
+    InstalledNeedsAdapter {
+        cli_path: PathBuf,
+        method: InstallMethod,
+    },
     Available(InstallMethod),
     Unsupported(String),
 }
@@ -55,11 +61,37 @@ pub struct AgentEntry {
 
 impl AgentEntry {
     pub fn is_installed(&self) -> bool {
+        matches!(
+            self.availability,
+            AgentAvailability::Installed { .. } | AgentAvailability::InstalledNeedsAdapter { .. }
+        )
+    }
+
+    pub fn is_runnable(&self) -> bool {
         matches!(self.availability, AgentAvailability::Installed { .. })
+    }
+
+    pub fn needs_adapter(&self) -> bool {
+        matches!(
+            self.availability,
+            AgentAvailability::InstalledNeedsAdapter { .. }
+        )
     }
 
     pub fn is_available(&self) -> bool {
         matches!(self.availability, AgentAvailability::Available(_))
+    }
+
+    /// Display name for UI lists: for an installed built-in harness, prefers
+    /// the harness's well-known name (e.g. "Claude Code"); otherwise returns
+    /// the registry entry's own display name.
+    pub fn display_name(&self) -> &str {
+        if self.is_installed() {
+            if let Some(spec) = find_harness(&self.agent.id) {
+                return spec.display_name;
+            }
+        }
+        self.agent.display_name()
     }
 
     pub fn registry_changed(&self) -> bool {
@@ -215,6 +247,24 @@ fn load_approved_binary(marker_path: &Path, install_dir: &Path) -> Option<Approv
     Some(saved)
 }
 
+fn installed_entry(
+    agent: &RegistryAgent,
+    source: InstallSource,
+    argv: Vec<String>,
+    env: Vec<(String, String)>,
+    registry_changed: bool,
+) -> AgentEntry {
+    AgentEntry {
+        agent: agent.clone(),
+        availability: AgentAvailability::Installed {
+            source,
+            argv,
+            env,
+            registry_changed,
+        },
+    }
+}
+
 /// Resolves an agent's local installation status on `platform`.
 pub fn detect_agent(
     agent: &RegistryAgent,
@@ -248,15 +298,13 @@ pub fn detect_agent(
             approved.argv.get(1..).unwrap_or(&[]) != bin.args.as_slice() || approved.env != bin.env
         });
         let bin_path = PathBuf::from(&approved.argv[0]);
-        return AgentEntry {
-            agent: agent.clone(),
-            availability: AgentAvailability::Installed {
-                source: InstallSource::Cache(bin_path),
-                argv: approved.argv,
-                env: env_vec(&approved.env),
-                registry_changed: changed,
-            },
-        };
+        return installed_entry(
+            agent,
+            InstallSource::Cache(bin_path),
+            approved.argv,
+            env_vec(&approved.env),
+            changed,
+        );
     }
 
     // 1b. Binary present in cache without `.approved` (never applies registry args/env).
@@ -264,64 +312,33 @@ pub fn detect_agent(
         if let Some(rel) = safe_relative_cmd(&bin.cmd) {
             let candidate = install_dir.join(rel);
             if is_executable(&candidate) {
-                return AgentEntry {
-                    agent: agent.clone(),
-                    availability: AgentAvailability::Installed {
-                        source: InstallSource::Cache(candidate.clone()),
-                        argv: vec![candidate.to_string_lossy().into_owned()],
-                        env: Vec::new(),
-                        registry_changed: false,
-                    },
-                };
+                let cmd = candidate.to_string_lossy().into_owned();
+                return installed_entry(agent, InstallSource::Cache(candidate), vec![cmd], Vec::new(), false);
             }
         }
     }
     let versioned_run = install_dir.join("acp-run");
     if is_executable(&versioned_run) {
-        return AgentEntry {
-            agent: agent.clone(),
-            availability: AgentAvailability::Installed {
-                source: InstallSource::Cache(versioned_run.clone()),
-                argv: vec![versioned_run.to_string_lossy().into_owned()],
-                env: Vec::new(),
-                registry_changed: false,
-            },
-        };
+        let cmd = versioned_run.to_string_lossy().into_owned();
+        return installed_entry(agent, InstallSource::Cache(versioned_run), vec![cmd], Vec::new(), false);
     }
 
     // 1c. Pinned `npx`/`uvx` package with matching `.approved` record.
     if marker_path.is_file() {
-        if let Some(pkg) = &agent.distribution.npx {
-            if find_on_path(path_var, "npx").is_some()
-                && package_marker_matches(&marker_path, ver, pkg)
-            {
-                if let Ok(argv) = package_argv("npx", pkg) {
-                    return AgentEntry {
-                        agent: agent.clone(),
-                        availability: AgentAvailability::Installed {
-                            source: InstallSource::ApprovedPackage,
+        for (runner, pkg_opt) in [("npx", &agent.distribution.npx), ("uvx", &agent.distribution.uvx)] {
+            if let Some(pkg) = pkg_opt {
+                if find_on_path(path_var, runner).is_some()
+                    && package_marker_matches(&marker_path, ver, pkg)
+                {
+                    if let Ok(argv) = package_argv(runner, pkg) {
+                        return installed_entry(
+                            agent,
+                            InstallSource::ApprovedPackage,
                             argv,
-                            env: env_vec(&pkg.env),
-                            registry_changed: false,
-                        },
-                    };
-                }
-            }
-        }
-        if let Some(pkg) = &agent.distribution.uvx {
-            if find_on_path(path_var, "uvx").is_some()
-                && package_marker_matches(&marker_path, ver, pkg)
-            {
-                if let Ok(argv) = package_argv("uvx", pkg) {
-                    return AgentEntry {
-                        agent: agent.clone(),
-                        availability: AgentAvailability::Installed {
-                            source: InstallSource::ApprovedPackage,
-                            argv,
-                            env: env_vec(&pkg.env),
-                            registry_changed: false,
-                        },
-                    };
+                            env_vec(&pkg.env),
+                            false,
+                        );
+                    }
                 }
             }
         }
@@ -330,76 +347,64 @@ pub fn detect_agent(
     // 2. Legacy `~/.cache/backmux/agents/<id>/acp-run` (and `<harness.name>/acp-run`).
     let legacy_run = agents_cache_root(home).join(&agent.id).join("acp-run");
     if is_executable(&legacy_run) {
-        return AgentEntry {
-            agent: agent.clone(),
-            availability: AgentAvailability::Installed {
-                source: InstallSource::Cache(legacy_run.clone()),
-                argv: vec![legacy_run.to_string_lossy().into_owned()],
-                env: Vec::new(),
-                registry_changed: false,
-            },
-        };
+        let cmd = legacy_run.to_string_lossy().into_owned();
+        return installed_entry(agent, InstallSource::Cache(legacy_run), vec![cmd], Vec::new(), false);
     }
     if let Some(spec) = find_harness(&agent.id) {
         if !spec.name.eq_ignore_ascii_case(&agent.id) {
             let harness_legacy = agents_cache_root(home).join(spec.name).join("acp-run");
             if is_executable(&harness_legacy) {
-                return AgentEntry {
-                    agent: agent.clone(),
-                    availability: AgentAvailability::Installed {
-                        source: InstallSource::Cache(harness_legacy.clone()),
-                        argv: vec![harness_legacy.to_string_lossy().into_owned()],
-                        env: Vec::new(),
-                        registry_changed: false,
-                    },
-                };
+                let cmd = harness_legacy.to_string_lossy().into_owned();
+                return installed_entry(
+                    agent,
+                    InstallSource::Cache(harness_legacy),
+                    vec![cmd],
+                    Vec::new(),
+                    false,
+                );
             }
         }
     }
 
-    // 3. `PATH` lookup ONLY for built-in native-ACP-CLI harnesses (not `npx`/`uvx`
-    //    adapter wrappers, which require explicit install approval), using ONLY
-    //    `find_harness`'s `acp_args` and NEVER registry `args` or `env`.
+    // 3. `PATH` lookup ONLY for built-in native-ACP CLIs (`agy`, `opencode`,
+    //    `gemini`), NEVER using registry `args`/`env` and NEVER bypassing
+    //    `.approved` for external adapter wrappers.
     if let Some(spec) = find_harness(&agent.id) {
-        if spec.command != "npx" && spec.command != "uvx" {
+        if spec.is_native_acp() {
             if let Some(found) = find_on_path(path_var, spec.command) {
                 let mut argv = vec![found.to_string_lossy().into_owned()];
                 argv.extend(spec.acp_args.iter().map(|s| (*s).to_string()));
-                return AgentEntry {
-                    agent: agent.clone(),
-                    availability: AgentAvailability::Installed {
-                        source: InstallSource::Path(found),
-                        argv,
-                        env: Vec::new(),
-                        registry_changed: false,
-                    },
-                };
+                return installed_entry(agent, InstallSource::Path(found), argv, Vec::new(), false);
             }
         }
     }
 
-    // 4. Not installed: check installable methods on this platform.
-    if let Some(bin) = bin_dist {
+    // 4. Not directly runnable: check installable methods on this platform.
+    let install_method = if let Some(bin) = bin_dist {
+        Some(InstallMethod::Binary(bin.clone()))
+    } else if let Some(pkg) = &agent.distribution.npx {
+        find_on_path(path_var, "npx").map(|_| InstallMethod::Npx(pkg.clone()))
+    } else if let Some(pkg) = &agent.distribution.uvx {
+        find_on_path(path_var, "uvx").map(|_| InstallMethod::Uvx(pkg.clone()))
+    } else {
+        None
+    };
+
+    if let Some(method) = install_method {
+        if let Some(spec) = find_harness(&agent.id) {
+            if !spec.is_native_acp() {
+                if let Some(cli_path) = find_harness_cli(path_var, home, spec.name) {
+                    return AgentEntry {
+                        agent: agent.clone(),
+                        availability: AgentAvailability::InstalledNeedsAdapter { cli_path, method },
+                    };
+                }
+            }
+        }
         return AgentEntry {
             agent: agent.clone(),
-            availability: AgentAvailability::Available(InstallMethod::Binary(bin.clone())),
+            availability: AgentAvailability::Available(method),
         };
-    }
-    if let Some(pkg) = &agent.distribution.npx {
-        if find_on_path(path_var, "npx").is_some() {
-            return AgentEntry {
-                agent: agent.clone(),
-                availability: AgentAvailability::Available(InstallMethod::Npx(pkg.clone())),
-            };
-        }
-    }
-    if let Some(pkg) = &agent.distribution.uvx {
-        if find_on_path(path_var, "uvx").is_some() {
-            return AgentEntry {
-                agent: agent.clone(),
-                availability: AgentAvailability::Available(InstallMethod::Uvx(pkg.clone())),
-            };
-        }
     }
     let reason = match (&agent.distribution.npx, &agent.distribution.uvx) {
         (Some(_), Some(_)) => "requires npx or uvx".to_string(),
@@ -411,6 +416,17 @@ pub fn detect_agent(
         agent: agent.clone(),
         availability: AgentAvailability::Unsupported(reason),
     }
+}
+
+/// Finds a harness CLI binary on `PATH` or under `~/.cache/backmux/agents/<name>/`.
+pub fn find_harness_cli(path_var: &str, home: &Path, program: &str) -> Option<PathBuf> {
+    if let Some(found) = find_on_path(path_var, program) {
+        return Some(found);
+    }
+    let dir = agents_cache_root(home).join(program);
+    [dir.join("node_modules/.bin").join(program), dir.join(program)]
+        .into_iter()
+        .find(|p| is_executable(p))
 }
 
 /// Detects installation status for every agent in `reg`.
@@ -456,5 +472,15 @@ pub fn resolve_installed_agent(
     home: &Path,
 ) -> Option<ResolvedAgentLaunch> {
     let reg = load_registry(home);
-    resolve_installed_agent_in(&reg, id, path_var, home)
+    resolve_installed_agent_in(&reg, id, path_var, home).or_else(|| {
+        let spec = find_harness(id)?;
+        let legacy = agents_cache_root(home).join(spec.name).join("acp-run");
+        if is_executable(&legacy) {
+            return Some((vec![legacy.to_string_lossy().into_owned()], Vec::new()));
+        }
+        spec.adapter_bins
+            .iter()
+            .find_map(|b| find_on_path(path_var, b))
+            .map(|p| (vec![p.to_string_lossy().into_owned()], Vec::new()))
+    })
 }

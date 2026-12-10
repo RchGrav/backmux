@@ -284,10 +284,11 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
     }
 }
 
-/// Resolves auto-start/auto-attach for `default_agent` in `cwd`: attaches to a
-/// matching running broker in `cwd` if one exists, otherwise starts a new one.
-/// Honors `cancel` so a cancelled startup never starts a broker.
-/// Returns `(target, started, registry_changed)`.
+/// Resolves auto-start/auto-attach for `default_agent` in `cwd`: attaches as
+/// an observer (`want_control: false`) to a matching running broker in `cwd`
+/// if one exists (never stealing control from another pane), otherwise starts
+/// a new one with control. Honors `cancel` so a cancelled startup never starts
+/// a broker. Returns `(target, started, registry_changed)`.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_default_start(
     store: &Path,
@@ -327,8 +328,13 @@ pub fn resolve_default_start(
         .iter()
         .find(|e| e.agent.id.eq_ignore_ascii_case(agent_id))
         .or_else(|| entries.iter().find(|e| same_harness_or_id(&e.agent.id, agent_id)));
+    if entry.is_some_and(|e| e.needs_adapter()) {
+        return Err(format!(
+            "Default agent '{agent_id}' needs its ACP adapter installed. Run /agent to install it."
+        ));
+    }
     let installed = match entry {
-        Some(e) => e.is_installed(),
+        Some(e) => e.is_runnable(),
         None => find_harness(agent_id).is_some(),
     };
     let changed = entry.is_some_and(|e| e.registry_changed());

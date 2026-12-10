@@ -84,7 +84,8 @@ test_shell_is_the_persons_screen() {
   "$BACKMUX_TEST_BIN" wait sterm --regex '^BEFORE-LINE$' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sterm "\"$BACKMUX_TEST_REAL_BIN\" shell --name sh1 /bin/sh; echo SHELL-LEFT" -k Enter || return 1
   wait_call sh1 || return 1
-  "$BACKMUX_TEST_BIN" wait sterm --match 'chat ->' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sterm --match ' Info ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'chat ->'; then echo "chat opened over the shell on start" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
   out_has '^─ 1A ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
@@ -92,8 +93,7 @@ test_shell_is_the_persons_screen() {
   # the keyboard is the shell's
   "$BACKMUX_TEST_BIN" send sterm 'echo TYPED-IN-SHELL' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match 'TYPED-IN-SHELL' --timeout 5000 >/dev/null || { echo "keys did not reach the shell" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
-  # Esc puts chat away once it has the keyboard; the name on the bar brings it back
-  put_chat_away sterm || return 1
+  # the name on the bar opens chat and puts it away
   read -r c r < <(screen_pos sterm "$(chat_name_on_bar sterm)") || { echo "no name on the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm --mouse "click,$((c + 1)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match 'chat ->' --timeout 5000 >/dev/null || { echo "the name on the bar did not open chat" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
@@ -353,17 +353,16 @@ test_map_moves_and_zones() {
   "$BACKMUX_TEST_BIN" end m1 m2 m3 term >/dev/null 2>&1 || true
 }
 
-# Bare backmux on a terminal shows panes there, as backmux shell does:
-# typing a mux's name puts you in it. Inside the terminal, and wherever
-# there is no terminal, it prints help, so nothing nests and a script or an
-# agent still gets help.
+# Bare backmux on a terminal shows panes there (shell when start=shell).
+# Inside the terminal, and with no terminal, it prints help.
 test_bare_backmux_opens_the_workspace() {
   local out names
+  "$BACKMUX_TEST_BIN" config set start shell >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name bterm -- env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_PARENT SHELL=/bin/sh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait bterm --match 'chat ->' --timeout 5000 >/dev/null || { echo "bare backmux did not open the terminal" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait bterm --match ' Info ' --timeout 5000 >/dev/null || { echo "bare backmux did not open the terminal" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
   out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
-  put_chat_away bterm || return 1
+  if "$BACKMUX_TEST_BIN" peek bterm | grep -q 'chat ->'; then echo "bare backmux opened chat over the shell" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; fi
   # inside it: help, not panes inside a pane
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait bterm --match 'HELP AND REFERENCE' --timeout 5000 >/dev/null || { echo "inside the terminal, bare backmux did not print help" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
@@ -373,6 +372,7 @@ test_bare_backmux_opens_the_workspace() {
   names=$("$BACKMUX_TEST_BIN" list | awk 'NR>1{print $NF}' | tr '\n' ' ')
   # shellcheck disable=SC2086
   "$BACKMUX_TEST_BIN" end $names >/dev/null 2>&1 || true
+  "$BACKMUX_TEST_BIN" config unset start >/dev/null 2>&1 || true
 }
 
 # A running terminal can start a new pane after its executable is replaced.
@@ -386,7 +386,7 @@ test_new_terminal_after_reinstall() {
   "$BACKMUX_TEST_BIN" detach --size 360 28 --name rterm -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send rterm "\"$bin\" shell --name rs1 /bin/sh" -k Enter || return 1
   wait_call rs1 || return 1
-  put_chat_away rterm || return 1
+  "$BACKMUX_TEST_BIN" wait rterm --match ' Info ' --timeout 5000 >/dev/null || return 1
   # install unlinks the file it replaces: the running shell's file has no name
   # from here on. First a file that is no program, then the build again.
   printf 'not a program\n' >"$TEST_ROOT/junk" && install -m 755 "$TEST_ROOT/junk" "$bin" || return 1

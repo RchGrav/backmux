@@ -475,17 +475,17 @@ WIZ_HOME="$TEST_ROOT/wiz_home"
 mkdir -p "$WIZ_HOME/.config/backmux" "$WIZ_HOME/.local/state/backmux"
 chmod 700 "$WIZ_HOME/.config/backmux"
 wiz_bm() { HOME="$WIZ_HOME" XDG_CONFIG_HOME="$WIZ_HOME/.config" XDG_STATE_HOME="$WIZ_HOME/.local/state" "$BM" "$@"; }
-wiz_bm detach --name ui-wiz --size 90 24 -- "$BM" interface >/dev/null
-wiz_bm wait ui-wiz --match 'First run: set up Backmux' --timeout 8000 >/dev/null
-wiz_bm send ui-wiz --keys 'Enter Enter Down Enter Enter Enter Enter'
+wiz_bm detach --name ui-wiz --size 90 24 -e "PATH=/usr/bin:/bin" -e USER=wiztest -- "$BM" interface >/dev/null
+wiz_bm wait ui-wiz --match 'No agent harnesses found' --timeout 8000 >/dev/null
+wiz_bm send ui-wiz '/wizard' --enter
+wiz_bm wait ui-wiz --match 'Set up Backmux' --timeout 8000 >/dev/null
+wiz_bm send ui-wiz --keys 'Enter Down Enter Enter Enter Enter'
 wiz_bm wait ui-wiz --match 'policies/default.txt' --timeout 8000 >/dev/null
 wiz_bm send ui-wiz -k Enter
 wiz_bm wait ui-wiz --match 'Setup saved:' --timeout 8000 >/dev/null
-
 DEF_POL="$WIZ_HOME/.config/backmux/policies/default.txt"
 [ -f "$DEF_POL" ] || fail "wizard did not create $DEF_POL"
 grep -q '^sandbox on$' "$DEF_POL" || fail "default.txt missing sandbox on"
-
 printf '# user custom edit\nsandbox on\npermission execute deny\n' >"$DEF_POL"
 wiz_bm send ui-wiz '/wizard' --enter
 wiz_bm wait ui-wiz --match 'Set up Backmux' --timeout 8000 >/dev/null

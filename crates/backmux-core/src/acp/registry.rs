@@ -6,8 +6,10 @@
 //! 24 hours, and falls back to the cached copy or built-in harnesses when offline.
 
 use std::collections::BTreeMap;
+use std::ffi::{CStr, OsStr};
 use std::fs::{self, DirBuilder};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,9 +18,9 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 pub use crate::acp::registry_detect::{
-    detect_agent, detect_registry_agents, env_vec, find_on_path, is_exact_semver, is_executable,
-    is_pinned_package, package_argv, resolve_installed_agent, AgentAvailability, AgentEntry,
-    ApprovedBinary, ApprovedMarker, InstallMethod, InstallSource, ResolvedAgentLaunch,
+    detect_agent, detect_registry_agents, env_vec, find_harness_cli, find_on_path, is_exact_semver,
+    is_executable, is_pinned_package, package_argv, resolve_installed_agent, AgentAvailability,
+    AgentEntry, ApprovedBinary, ApprovedMarker, InstallMethod, InstallSource, ResolvedAgentLaunch,
 };
 pub use crate::acp::registry_net::{
     fetch_url_text, is_forbidden_env_key, parse_https_host, validate_archive_url,
@@ -125,6 +127,74 @@ impl Platform {
     pub fn key(&self) -> String {
         format!("{}-{}", self.os, self.arch)
     }
+}
+
+/// Resolves the user's absolute home directory: uses `HOME` when set (refusing
+/// empty or relative values), and falls back to the current effective UID's
+/// passwd entry (`getpwuid_r`) only when `HOME` is unset.
+pub fn resolve_home_dir() -> Result<PathBuf, String> {
+    let env_home = std::env::var_os("HOME");
+    resolve_home_from(env_home.as_deref(), passwd_home_dir)
+}
+
+/// Pure testable implementation of [`resolve_home_dir`].
+pub fn resolve_home_from(
+    env_home: Option<&OsStr>,
+    passwd_fallback: impl FnOnce() -> Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(raw) = env_home {
+        if raw.is_empty() {
+            return Err("HOME must not be empty.".into());
+        }
+        let p = PathBuf::from(raw);
+        if !p.is_absolute() {
+            return Err(format!("HOME must be an absolute path: {}", p.display()));
+        }
+        return Ok(p);
+    }
+    match passwd_fallback() {
+        Some(p) if !p.as_os_str().is_empty() && p.is_absolute() => Ok(p),
+        _ => Err("Cannot determine an absolute home directory (HOME is unset).".into()),
+    }
+}
+
+fn passwd_home_dir() -> Option<PathBuf> {
+    let uid = unsafe { libc::geteuid() };
+    let mut buf_len = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
+        n if n > 0 => n as usize,
+        _ => 16_384,
+    };
+    for _ in 0..4 {
+        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::zeroed();
+        let mut buf = vec![0u8; buf_len];
+        let mut res: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid,
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr().cast::<libc::c_char>(),
+                buf.len(),
+                &mut res,
+            )
+        };
+        if rc == libc::ERANGE {
+            buf_len = buf_len.saturating_mul(2);
+            continue;
+        }
+        if rc != 0 || res.is_null() {
+            return None;
+        }
+        let pwd = unsafe { pwd.assume_init() };
+        if pwd.pw_dir.is_null() {
+            return None;
+        }
+        let bytes = unsafe { CStr::from_ptr(pwd.pw_dir) }.to_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        return Some(PathBuf::from(OsStr::from_bytes(bytes)));
+    }
+    None
 }
 
 pub fn cache_path(home: &Path) -> PathBuf {
@@ -262,6 +332,12 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
 }
 
 fn write_cache_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!(
+            "refusing to write registry cache to non-absolute path: {}",
+            path.display()
+        ));
+    }
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
@@ -304,11 +380,13 @@ pub fn load_registry_cancellable(
         return builtin_fallback_registry();
     }
 
-    let cpath = cache_path(home);
-    if cache_is_fresh(&cpath, ttl) {
-        if let Ok(text) = fs::read_to_string(&cpath) {
-            if let Ok(reg) = parse_registry(&text) {
-                return reg;
+    let cpath = home.is_absolute().then(|| cache_path(home));
+    if let Some(ref cp) = cpath {
+        if cache_is_fresh(cp, ttl) {
+            if let Ok(text) = fs::read_to_string(cp) {
+                if let Ok(reg) = parse_registry(&text) {
+                    return reg;
+                }
             }
         }
     }
@@ -319,15 +397,19 @@ pub fn load_registry_cancellable(
     if let Ok((text, is_https)) = fetch_url_text(url, cancel) {
         if let Ok(reg) = parse_registry(&text) {
             if is_https {
-                let _ = write_cache_atomic(&cpath, &text);
+                if let Some(ref cp) = cpath {
+                    let _ = write_cache_atomic(cp, &text);
+                }
             }
             return reg;
         }
     }
 
-    if let Ok(text) = fs::read_to_string(&cpath) {
-        if let Ok(reg) = parse_registry(&text) {
-            return reg;
+    if let Some(ref cp) = cpath {
+        if let Ok(text) = fs::read_to_string(cp) {
+            if let Ok(reg) = parse_registry(&text) {
+                return reg;
+            }
         }
     }
     builtin_fallback_registry()
@@ -348,6 +430,40 @@ pub fn load_registry_with(
 pub fn load_registry(home: &Path) -> AcpRegistry {
     let cancel = AtomicBool::new(false);
     load_registry_env_cancellable(home, &cancel)
+}
+
+/// Loads the ACP registry from disk ONLY (never makes a network request):
+/// uses `file_override` if provided and readable, else any existing cache file
+/// at `~/.cache/backmux/acp-registry.json` regardless of age, else the built-in
+/// fallback registry.
+pub fn load_registry_cached_only_with(home: &Path, file_override: Option<&Path>) -> AcpRegistry {
+    if let Some(file) = file_override {
+        if let Ok(text) = fs::read_to_string(file) {
+            if let Ok(mut reg) = parse_registry(&text) {
+                reg.source_is_local_file = true;
+                return reg;
+            }
+        }
+        return builtin_fallback_registry();
+    }
+    if home.is_absolute() {
+        let cpath = cache_path(home);
+        if let Ok(text) = fs::read_to_string(&cpath) {
+            if let Ok(reg) = parse_registry(&text) {
+                return reg;
+            }
+        }
+    }
+    builtin_fallback_registry()
+}
+
+/// Loads the ACP registry from disk ONLY using `BACKMUX_ACP_REGISTRY_FILE` or
+/// the existing local cache (zero network requests).
+pub fn load_registry_cached_only(home: &Path) -> AcpRegistry {
+    let file = std::env::var_os(ENV_REGISTRY_FILE)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    load_registry_cached_only_with(home, file.as_deref())
 }
 
 /// Loads the ACP registry using environment overrides, honoring `cancel`.

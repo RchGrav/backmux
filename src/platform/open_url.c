@@ -43,16 +43,25 @@ int backmux_open_url(const char *url) {
         return -1;
     }
 #ifdef BACKMUX_TESTING
-    /* the suite opens no browser: the address goes to a file it reads */
-    const char *log = getenv("BACKMUX_TEST_OPENED");
-    if (!log) return 0;
-    FILE *f = fopen(log, "ae");
-    if (!f) return -1;
-    fprintf(f, "%s\n", url);
-    return fclose(f);
+    /* the suite opens no browser: the address goes to a file it reads, unless
+     * BACKMUX_TEST_OPENER_EXEC=1 exercises the production fork+exec opener path
+     * against a stub xdg-open on PATH (never opening a real browser). */
+    bool exec_stub = getenv("BACKMUX_TEST_OPENER_EXEC") != NULL;
+    if (!exec_stub) {
+        const char *log = getenv("BACKMUX_TEST_OPENED");
+        if (!log) return 0;
+        FILE *f = fopen(log, "ae");
+        if (!f) return -1;
+        fprintf(f, "%s\n", url);
+        return fclose(f);
+    }
 #endif
     const char *argv[4] = {NULL, NULL, NULL, NULL};
-    if (on_wsl()) {
+    bool use_wsl = on_wsl();
+#ifdef BACKMUX_TESTING
+    if (exec_stub) use_wsl = false;
+#endif
+    if (use_wsl) {
         if (access(WSL_OPENER, X_OK) != 0) {
             errno = ENOENT; /* no Windows interop */
             return -1;
@@ -80,6 +89,8 @@ int backmux_open_url(const char *url) {
         close(report[0]);
         if (fork() != 0) _exit(0);
         setsid();
+        /* Clear BROWSER so xdg-open cannot loop back into a browser shim. */
+        unsetenv("BROWSER");
         int null = open("/dev/null", O_RDWR);
         if (null >= 0) dup2(null, STDIN_FILENO), dup2(null, STDOUT_FILENO), dup2(null, STDERR_FILENO);
         execvp(argv[0], (char *const *)argv);
