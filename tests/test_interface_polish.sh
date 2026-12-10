@@ -3,6 +3,11 @@
 # `backmux interface` at both 80x24 and 120x30 terminal sizes.
 set -euo pipefail
 
+if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
+  echo "test_interface_polish: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"
+  exit 0
+fi
+
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"
 
