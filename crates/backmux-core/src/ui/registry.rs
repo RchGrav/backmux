@@ -166,7 +166,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     tty("connect", "Sign in to a new machine", "[user@]<address>", true),
     tty("secret", "Manage encrypted secrets", "set|ls|rm|get [name]", true),
     cmd("network", "Manage sandbox networks", "ls | create | inspect | rm", false),
-    cmd("sandbox", "Configure Linux AppArmor sandbox profile", "setup [--print]", false),
+    cmd("sandbox", "Set up the AppArmor profile", "setup [--print]", false),
     // Message
     cmd("msg", "Message a process or person", "<target> <text>...", true),
     cmd("inbox", "Read replies sent to you", "[name] [options]", false),
