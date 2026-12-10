@@ -322,7 +322,8 @@ pub unsafe extern "C" fn bm_acp_serve(
         match run_acp_server(&server_cfg, vault.as_ref()) {
             Ok(code) => {
                 if !exit_code_out.is_null() {
-                    *exit_code_out = code as c_int;
+                    // -1 signals unknown exit status instead of fabricating 0 or 1.
+                    *exit_code_out = code.unwrap_or(-1) as c_int;
                 }
                 BM_OK
             }

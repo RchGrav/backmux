@@ -279,16 +279,7 @@ int backmux_acp_msg_show_queued(const struct backmux_store *target_store,
 bool backmux_acp_msg_has_pending(const struct backmux_store *store,
                                  const struct backmux_run_record *r);
 
-void backmux_cleanup_mcp_bridge_dir(const char *id);
+void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id);
 void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv);
-int backmux_bridge_safe_pane_msg(const struct backmux_store *user_store,
-                                 const struct backmux_run_record *r,
-                                 const char *label,
-                                 const char *self_id,
-                                 const char *self_name,
-                                 const char *opname,
-                                 const char *text,
-                                 size_t len,
-                                 int *rc_out);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

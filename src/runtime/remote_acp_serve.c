@@ -153,7 +153,11 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     int rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
     if (rc != BM_OK) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "ACP broker server failed");
-        return exit_code ? exit_code : 1;
+        return exit_code > 0 ? exit_code : 1;
+    }
+    if (exit_code < 0) {
+        fprintf(stderr, "backmux: warning: ACP agent exit status unknown\n");
+        return 1;
     }
     return exit_code;
 }

@@ -284,3 +284,35 @@ bool backmux_agent_of_record(const struct backmux_run_record *r, char *out, size
     if (backmux_agent_of_argv(r->recipe.argv, r->recipe.argc, out, n)) return true;
     return r->pid > 0 && !r->has_exit_code && backmux_agent_of_process(r->pid, out, n);
 }
+
+struct fg_child_hunt {
+    pid_t fg_pgrp;
+    char *out;
+    size_t n;
+    bool found;
+};
+
+static int fg_child_cb(pid_t child, void *ctx) {
+    struct fg_child_hunt *h = ctx;
+    if (getpgid(child) != h->fg_pgrp) return 0;
+    h->found = pid_runs_agent(child, h->out, h->n);
+    return h->found;
+}
+
+/* Uncached check of whether a known agent harness currently holds the PTY's
+ * foreground process group (tcgetpgrp). Never matches backgrounded or stopped
+ * children in another process group. */
+bool backmux_agent_in_foreground(int pty_fd, pid_t root_pid, char *out, size_t n) {
+    pid_t fg = -1;
+    if (pty_fd >= 0) {
+        fg = tcgetpgrp(pty_fd);
+    } else if (root_pid > 0) {
+        if (backmux_proc_foreground_group(root_pid, &fg) != 0) fg = -1;
+    }
+    if (fg <= 0) fg = root_pid;
+    if (fg <= 0) return false;
+    if (pid_runs_agent(fg, out, n)) return true;
+    struct fg_child_hunt h = {fg, out, n, false};
+    (void)backmux_proc_for_each_child(fg, fg_child_cb, &h);
+    return h.found;
+}

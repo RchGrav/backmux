@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::text::Line;
 
 use super::agent_pane::AgentPane;
 use super::agent_picker::PickerAction;
@@ -13,6 +14,7 @@ use super::config_picker::{ConfigPicker, PickerChoice, PolicyChoice, PolicyPicke
 use super::session_config::ConfigOptionSummary;
 use super::session_policy::status_policy;
 use super::status::StatusPolicy;
+use super::tool_view::agent_panel_lines;
 use crate::acp::policy::{list_policy_names, load_policy};
 
 fn home_dir() -> PathBuf {
@@ -278,20 +280,23 @@ impl AgentPane {
     }
 }
 
-/// Reads the last meaningful diagnostic lines from the broker's process log
-/// (`<store>/<id>.log` in a user store, or `<store>/logs/<id>.log` in a system
-/// store) so a broker that fails to start reports its real error instead of EOF.
+/// Reads only the last 4 KiB of the broker's process log (`<store>/<id>.log` in
+/// a user store, or `<store>/logs/<id>.log` in a system store) so abnormal
+/// startup/disconnect failures report the real reason without reading whole logs.
 pub(super) fn read_broker_failure_detail(store: &std::path::Path, broker_id: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
     let direct = store.join(format!("{broker_id}.log"));
-    let bytes = std::fs::read(&direct)
-        .or_else(|_| std::fs::read(store.join("logs").join(format!("{broker_id}.log"))))
+    let mut file = std::fs::File::open(&direct)
+        .or_else(|_| std::fs::File::open(store.join("logs").join(format!("{broker_id}.log"))))
         .ok()?;
-    let tail = if bytes.len() > 4096 {
-        &bytes[bytes.len() - 4096..]
-    } else {
-        &bytes[..]
-    };
-    let text = String::from_utf8_lossy(tail);
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(4096);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut buf = Vec::with_capacity((len - start) as usize);
+    file.take(4096).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
     let mut lines: Vec<&str> = text
         .lines()
         .map(str::trim)
@@ -313,4 +318,54 @@ pub(super) fn read_broker_failure_detail(store: &std::path::Path, broker_id: &st
     let joined = lines.join(" | ");
     let clipped: String = joined.chars().take(320).collect();
     (!clipped.is_empty()).then_some(clipped)
+}
+
+impl AgentPane {
+    /// Ctrl-O: opens or closes the full detailed transcript view.
+    pub fn toggle_transcript(&mut self) -> Vec<TranscriptEntry> {
+        if self.transcript_view.is_open() {
+            self.transcript_view.close();
+            return Vec::new();
+        }
+        if !self.attached.as_ref().is_some_and(|(s, _)| !s.detailed_transcript().is_empty()) {
+            return vec![TranscriptEntry::Notice("No transcript details yet.".into())];
+        }
+        self.transcript_view.open();
+        Vec::new()
+    }
+
+    /// Handles a key while the Ctrl-O detailed transcript view is open.
+    pub fn transcript_key(&mut self, key: KeyEvent, width: u16, max_rows: usize) {
+        let Some((session, _)) = &self.attached else {
+            self.transcript_view.close();
+            return;
+        };
+        let total = session.detailed_transcript().render_lines(usize::from(width.max(10))).len();
+        self.transcript_view.handle_key(key, total, max_rows.saturating_sub(1).max(1));
+    }
+
+    /// Active permission box lines for the `Ctrl-O` overlay footer, if any.
+    pub fn permission_overlay_lines(&self, width: u16) -> Vec<Line<'static>> {
+        self.attached
+            .as_ref()
+            .and_then(|(s, _)| s.turn().permission_box())
+            .map_or_else(Vec::new, |b| b.lines(width))
+    }
+
+    /// Full-screen lines for the `Ctrl-O` alternate-screen overlay.
+    pub fn transcript_overlay_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
+        self.attached
+            .as_ref()
+            .map_or_else(Vec::new, |(s, _)| {
+                self.transcript_view.panel_lines(s.detailed_transcript(), width, max_rows)
+            })
+    }
+
+    /// The rows above the working status line / input: running tool calls,
+    /// plan, streaming text, queued prompts, and any open permission box.
+    pub fn panel_lines(&self, width: u16, _max_rows: usize) -> Vec<Line<'static>> {
+        self.attached
+            .as_ref()
+            .map_or_else(Vec::new, |(s, _)| agent_panel_lines(s, width))
+    }
 }

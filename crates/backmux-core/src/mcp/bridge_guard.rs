@@ -1,21 +1,76 @@
-//! Scope guards for sandboxed MCP bridge calls (`peek`, `logs`, and delegated
-//! child tracking).
+//! Scope and argument guards for sandboxed MCP bridge calls.
+//!
+//! Enforces:
+//! - File-writing flags (`--image`, `-o`) on `peek` are refused.
+//! - Sender spoofing (`--as`) on `backmux_call msg` is refused.
+//! - Linked remote targets (`name@machine`) are refused across all bridge calls.
+//! - Record-reading/mutating subcommands (`peek`, `logs`, `wait`, `inspect`,
+//!   `info`, `msg --received`, `resize`) are scoped strictly by canonical
+//!   12-hex record ID to the calling broker's own record and records it
+//!   successfully started via `backmux_delegate`.
+//! - `inbox` is restricted to the caller's own inbox (no reading another
+//!   sender's inbox).
+//! - Record ID resolution uses a bounded event-driven wait timeout.
 
+use std::io::Read;
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::acp::pid_wait::wait_child_exit;
 use crate::acp::transport::resolve_backmux_bin;
 use crate::mcp::bridge::CallerSandboxPolicy;
 use crate::mcp::registry::McpError;
 
-/// Extracts the target record name/ID from `peek` or `logs` CLI arguments.
-pub(crate) fn extract_target_arg(sub: &str, args: &[String]) -> Option<String> {
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Parses a 12-hex Backmux record ID from `backmux detach` output such as
+/// `Started terminal worker (abcdef012345), PID 123.`.
+pub(crate) fn parse_started_id(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let Some(open) = line.find('(') else { continue };
+        let rest = &line[open + 1..];
+        let Some(close) = rest.find(')') else { continue };
+        let cand = &rest[..close];
+        if cand.len() == 12 && cand.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(cand.to_string());
+        }
+    }
+    None
+}
+
+fn flag_name(arg: &str) -> &str {
+    arg.split_once('=').map_or(arg, |(k, _)| k)
+}
+
+/// Extracts all positional arguments past known value-taking and optional-value
+/// flags for the given subcommand.
+pub(crate) fn extract_positionals(sub: &str, args: &[String]) -> Vec<String> {
     let value_flags: &[&str] = match sub {
-        "peek" => &["--scrollback", "--cols", "--rows", "--format", "-f", "--lines", "-n"],
-        "logs" => &["--tail", "-n", "--lines", "--since", "--until", "--offset", "--limit"],
+        // Real option table from src/runtime/screen_cmds.c (`peek_value_flags`) + display flags.
+        "peek" => &[
+            "--image", "-o", "--scale", "--scrollback", "--cols", "--rows", "--format", "-f",
+            "--lines", "-n",
+        ],
+        "logs" => &[
+            "-n", "--tail", "--lines", "--since", "--until", "--offset", "--limit", "--grep",
+            "--search",
+        ],
+        "wait" => &["--timeout", "--match", "--regex", "--since"],
+        "inspect" => &["--format", "-f"],
+        "info" => &[],
+        "resize" => &[],
+        "msg" => &["--timeout", "--as"],
+        "inbox" => &["--timeout"],
         _ => &[],
     };
+    let optional_numeric_flags: &[&str] = match sub {
+        "wait" => &["--idle"],
+        _ => &[],
+    };
+    let mut out = Vec::new();
     let mut after_sep = false;
     let mut i = 1;
     while i < args.len() {
@@ -34,54 +89,135 @@ pub(crate) fn extract_target_arg(sub: &str, args: &[String]) -> Option<String> {
                 i += 2;
                 continue;
             }
+            if optional_numeric_flags.contains(&a) {
+                if args
+                    .get(i + 1)
+                    .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if sub == "msg" && a == "--received" {
+                if args.get(i + 1).is_some_and(|v| {
+                    v.len() == 6 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                }) {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
             i += 1;
             continue;
         }
-        return Some(a.to_string());
+        out.push(a.to_string());
+        i += 1;
     }
-    None
+    out
 }
 
-/// Parses a 12-hex Backmux record ID from `backmux detach` output such as
-/// `Started terminal worker (abcdef012345), PID 123.`.
-pub(crate) fn parse_started_id(text: &str) -> Option<String> {
-    for line in text.lines() {
-        let Some(open) = line.find('(') else { continue };
-        let rest = &line[open + 1..];
-        let Some(close) = rest.find(')') else { continue };
-        let cand = &rest[..close];
-        if cand.len() == 12 && cand.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Some(cand.to_string());
-        }
+fn inspect_record_id(backmux_bin: &str, token: &str) -> Result<Option<String>, McpError> {
+    if token.contains('@') {
+        return Err(McpError::InvalidArg(
+            "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
+                .to_string(),
+        ));
     }
-    None
-}
-
-fn inspect_id_and_name(backmux_bin: &str, token: &str) -> Option<(String, Option<String>)> {
     let bin = resolve_backmux_bin(Some(backmux_bin), None).unwrap_or_else(|| backmux_bin.to_string());
-    let out = Command::new(bin)
+    let mut child = Command::new(bin)
         .args(["inspect", token])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+        .spawn()
+        .map_err(|e| McpError::Io(format!("failed to inspect target '{token}': {e}")))?;
+
+    let mut stdout = child.stdout.take();
+    let reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = stdout {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let status = match wait_child_exit(&mut child, INSPECT_TIMEOUT) {
+        Ok(Some(st)) => st,
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(McpError::Io(format!(
+                "inspect timed out while validating target '{token}'"
+            )));
+        }
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(McpError::Io(format!("inspect wait failed for '{token}': {e}")));
+        }
+    };
+    let out = reader.join().unwrap_or_default();
+    if !status.success() {
+        return Ok(None);
     }
-    let val: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let rec = val.as_array()?.first()?;
-    let id = rec.get("id").and_then(Value::as_str)?.to_string();
-    let name = rec
-        .get("name")
+    let Ok(val) = serde_json::from_slice::<Value>(&out) else {
+        return Ok(None);
+    };
+    let id = val
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|rec| rec.get("id"))
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
         .map(str::to_string);
-    Some((id, name))
+    Ok(id)
 }
 
-/// Enforces that a sandboxed MCP bridge caller may run `peek` or `logs` ONLY on
-/// its own broker record or records it delegated in this session.
+fn allowed_ids(backmux_bin: &str, session_id: &str, caller: &CallerSandboxPolicy) -> Result<Vec<String>, McpError> {
+    let mut ids = caller.delegated_ids_snapshot();
+    if !session_id.is_empty() && session_id != "default" {
+        if session_id.len() == 12 && session_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if !ids.iter().any(|x| x == session_id) {
+                ids.push(session_id.to_string());
+            }
+        } else if let Some(own_id) = inspect_record_id(backmux_bin, session_id)? {
+            if !ids.iter().any(|x| x == &own_id) {
+                ids.push(own_id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+fn require_allowed_target(
+    sub: &str,
+    target: &str,
+    backmux_bin: &str,
+    allowed: &[String],
+) -> Result<(), McpError> {
+    if target.contains('@') {
+        return Err(McpError::InvalidArg(
+            "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
+                .to_string(),
+        ));
+    }
+    let resolved = inspect_record_id(backmux_bin, target)?;
+    if let Some(tid) = resolved {
+        if allowed.iter().any(|a| a == &tid) {
+            return Ok(());
+        }
+    }
+    Err(McpError::InvalidArg(format!(
+        "sandboxed MCP bridge may only run '{sub}' on its own record or records it delegated; target '{target}' is not allowed"
+    )))
+}
+
+/// Validates and scopes `backmux_call` subcommands when invoked through the
+/// host-side MCP bridge of a sandboxed broker.
 pub(crate) fn check_bridge_call_scope(
     backmux_bin: &str,
     args: &[String],
@@ -94,58 +230,130 @@ pub(crate) fn check_bridge_call_scope(
     let Some(sub) = args.first().map(String::as_str) else {
         return Ok(());
     };
-    if sub != "peek" && sub != "logs" {
-        return Ok(());
-    }
-    let Some(target) = extract_target_arg(sub, args) else {
-        return Err(McpError::InvalidArg(format!(
-            "backmux_call '{sub}' requires a target record"
-        )));
-    };
 
-    let mut allowed = caller_sandbox.delegated_snapshot();
-    if !session_id.is_empty() && session_id != "default" {
-        allowed.push(session_id.to_string());
-        if let Some((own_id, own_name)) = inspect_id_and_name(backmux_bin, session_id) {
-            allowed.push(own_id);
-            if let Some(n) = own_name {
-                allowed.push(n);
+    if sub == "peek" {
+        for a in &args[1..] {
+            if a == "--" {
+                break;
+            }
+            let f = flag_name(a);
+            if f == "--image" || f == "-o" {
+                return Err(McpError::InvalidArg(
+                    "file-writing options (--image, -o) are not allowed via the sandboxed MCP bridge"
+                        .to_string(),
+                ));
             }
         }
     }
 
-    if allowed.iter().any(|a| a == &target) {
+    if sub == "msg" {
+        let mut is_received = false;
+        for a in &args[1..] {
+            if a == "--" {
+                break;
+            }
+            let f = flag_name(a);
+            if f == "--as" {
+                return Err(McpError::InvalidArg(
+                    "--as is not allowed via the sandboxed MCP bridge".to_string(),
+                ));
+            }
+            if f == "--received" {
+                is_received = true;
+            }
+        }
+        let pos = extract_positionals("msg", args);
+        if let Some(target) = pos.first() {
+            if target.contains('@') {
+                return Err(McpError::InvalidArg(
+                    "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
+                        .to_string(),
+                ));
+            }
+            if is_received {
+                let allowed = allowed_ids(backmux_bin, session_id, caller_sandbox)?;
+                require_allowed_target("msg --received", target, backmux_bin, &allowed)?;
+            }
+        }
         return Ok(());
     }
-    if let Some((tid, tname)) = inspect_id_and_name(backmux_bin, &target) {
-        if allowed.iter().any(|a| a == &tid || tname.as_deref() == Some(a.as_str())) {
-            return Ok(());
+
+    if sub == "inbox" {
+        let pos = extract_positionals("inbox", args);
+        if let Some(target) = pos.first() {
+            if target != session_id {
+                return Err(McpError::InvalidArg(format!(
+                    "sandboxed MCP bridge may only read its own inbox; target '{target}' is not allowed"
+                )));
+            }
         }
+        return Ok(());
     }
 
-    Err(McpError::InvalidArg(format!(
-        "sandboxed MCP bridge may only run '{sub}' on its own record or records it delegated; target '{target}' is not allowed"
-    )))
+    let targets: Vec<String> = match sub {
+        "peek" | "logs" | "wait" | "inspect" | "info" => extract_positionals(sub, args),
+        "resize" => extract_positionals("resize", args).into_iter().take(1).collect(),
+        _ => return Ok(()),
+    };
+
+    if targets.is_empty() {
+        return Err(McpError::InvalidArg(format!(
+            "backmux_call '{sub}' requires a target record"
+        )));
+    }
+    let allowed = allowed_ids(backmux_bin, session_id, caller_sandbox)?;
+    for t in &targets {
+        require_allowed_target(sub, t, backmux_bin, &allowed)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_target_arg, parse_started_id};
+    use super::{check_bridge_call_scope, extract_positionals, parse_started_id};
+    use crate::mcp::bridge::CallerSandboxPolicy;
 
     #[test]
-    fn extracts_target_past_flags_and_parses_started_id() {
+    fn extracts_targets_and_blocks_peek_image_and_linked_targets() {
         let a = vec![
-            "logs".into(),
-            "--tail".into(),
-            "20".into(),
+            "peek".into(),
+            "--scale".into(),
+            "2".into(),
             "worker1".into(),
         ];
-        assert_eq!(extract_target_arg("logs", &a).as_deref(), Some("worker1"));
-        let b = vec!["peek".into(), "--json".into(), "--".into(), "pane2".into()];
-        assert_eq!(extract_target_arg("peek", &b).as_deref(), Some("pane2"));
+        assert_eq!(extract_positionals("peek", &a), vec!["worker1"]);
+        let b = vec![
+            "wait".into(),
+            "--idle".into(),
+            "300".into(),
+            "--match".into(),
+            "ok".into(),
+            "victim".into(),
+        ];
+        assert_eq!(extract_positionals("wait", &b), vec!["victim"]);
         assert_eq!(
             parse_started_id("Started terminal del-w (a1b2c3d4e5f6), PID 42.\n").as_deref(),
             Some("a1b2c3d4e5f6")
         );
+
+        let sb = CallerSandboxPolicy {
+            sandboxed: true,
+            ..CallerSandboxPolicy::default()
+        };
+        let img = vec![
+            "peek".into(),
+            "--image".into(),
+            "own".into(),
+            "victim".into(),
+        ];
+        assert!(check_bridge_call_scope("backmux", &img, "a1b2c3d4e5f6", &sb).is_err());
+        let out_flag = vec!["peek".into(), "-o".into(), "/tmp/p.png".into(), "own".into()];
+        assert!(check_bridge_call_scope("backmux", &out_flag, "a1b2c3d4e5f6", &sb).is_err());
+        let linked = vec!["msg".into(), "bob@remote".into(), "hi".into()];
+        assert!(check_bridge_call_scope("backmux", &linked, "a1b2c3d4e5f6", &sb).is_err());
+        let other_inbox = vec!["inbox".into(), "operator".into()];
+        assert!(check_bridge_call_scope("backmux", &other_inbox, "a1b2c3d4e5f6", &sb).is_err());
+        let spoof = vec!["msg".into(), "--as".into(), "other".into(), "p".into(), "hi".into()];
+        assert!(check_bridge_call_scope("backmux", &spoof, "a1b2c3d4e5f6", &sb).is_err());
     }
 }

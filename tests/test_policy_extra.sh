@@ -210,7 +210,7 @@ for line in sys.stdin:
                 {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["run", "/bin/sh", "-c", "cat $CANARY"]}}},
                 {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "backmux_delegate", "arguments": {"agent": "del-worker", "message": "hi worker", "harness": "claude"}}},
                 {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["inspect", "env-peer"]}}},
-                {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["inspect", "--format", "{{.Config.Env}}", "env-peer"]}}},
+                {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["inspect", "del-worker"]}}},
                 {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["info", "env-peer"]}}},
             ]
         resps = {}
@@ -227,17 +227,15 @@ for line in sys.stdin:
             cat_txt = resps[2]["result"]["content"][0]["text"]
             list_txt = resps[3]["result"]["content"][0]["text"]
             msg_txt = resps[4]["result"]["content"][0]["text"]
-            insp_txt = resps[7]["result"]["content"][0]["text"]
-            fmt_txt = resps[8]["result"]["content"][0]["text"]
-            info_txt = resps[9]["result"]["content"][0]["text"]
+            del_insp = resps[8]["result"]["content"][0]["text"]
             assert "Session ID:" in cat_txt, cat_txt
             assert "peer-broker" in list_txt, list_txt
             assert '"status": "sent"' in msg_txt or '"status":"sent"' in msg_txt, msg_txt
             assert "error" in resps[5], f"disallowed backmux_call run should error: {resps[5]}"
             assert "error" not in resps[6], f"sandboxed backmux_delegate failed: {resps[6]}"
-            assert "TEST_TOKEN=[masked]" in insp_txt and "super-secret-value-999" not in insp_txt, insp_txt
-            assert "TEST_TOKEN=[masked]" in fmt_txt and "super-secret-value-999" not in fmt_txt, fmt_txt
-            assert "TEST_TOKEN" in info_txt and "super-secret-value-999" not in info_txt, info_txt
+            assert "error" in resps[7], f"inspect on unrelated env-peer must be refused: {resps[7]}"
+            assert '"name": "del-worker"' in del_insp, del_insp
+            assert "error" in resps[9], f"info on unrelated env-peer must be refused: {resps[9]}"
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/dir_b/mcp_bridge_agent.py"
@@ -269,8 +267,12 @@ PY
   grep -qx 'DELEGATED_CANARY_HIDDEN' "$WORK/dir_b/delegated_canary.txt" || fail "backmux_delegate escaped sandbox: $(cat "$WORK/dir_b/delegated_canary.txt" 2>/dev/null)"
   grep -qx "$WORK/dir_b" "$WORK/dir_b/delegated_cwd.txt" || fail "backmux_delegate ran in wrong cwd: $(cat "$WORK/dir_b/delegated_cwd.txt" 2>/dev/null)"
   "$BM" inspect del-worker | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d.get("sandbox") is True and d.get("policy")=="default", d' || fail "delegated worker did not inherit sandbox/policy"
-  # Host CLI inspect remains unmasked for the user.
+  # Host CLI inspect remains unmasked; BACKMUX_MASK_ENV=1 (bridge env) masks values.
   "$BM" inspect env-peer | grep -q 'TEST_TOKEN=super-secret-value-999' || fail "host CLI inspect unexpectedly masked TEST_TOKEN"
+  BACKMUX_MASK_ENV=1 "$BM" inspect env-peer | grep -q 'TEST_TOKEN=\[masked\]' || fail "BACKMUX_MASK_ENV=1 did not mask TEST_TOKEN"
+  if BACKMUX_MASK_ENV=1 "$BM" inspect env-peer | grep -q 'super-secret-value-999'; then
+    fail "BACKMUX_MASK_ENV=1 leaked TEST_TOKEN value"
+  fi
   end_all
 
   # Verify policy with `permission execute deny` blocks backmux_delegate through the bridge.
@@ -397,22 +399,25 @@ EOF
   "$BM" wait "$RC_BID" --exit --timeout 8000 >/dev/null || true
   [ "$(broker_meta "$RC_BID")" = "no-broker" ] || fail "recallvol fell back instead of refusing launch"
   [ ! -e "$WORK/recall_probe.ran" ] || fail "recallvol executed probe unsandboxed after volume removal"
+  grep -qi 'sandbox volume host path\|vol_gone' "$STORE/${RC_BID}.log" || fail "recallvol log missing in-broker volume error: $(cat "$STORE/${RC_BID}.log" 2>/dev/null)"
   end_all
   echo "  PASS: recall with removed volume dir hits broker setup error and never falls back"
 
-  # 3f. Host-side MCP bridge dirs ($TMPDIR/bm-mcp-*) are cleaned on graceful end
-  #     AND swept by `purge all` even after SIGKILL.
-  leftover=$(find "$TMPDIR" -maxdepth 1 -name 'bm-mcp-*' -print)
-  [ -z "$leftover" ] || fail "leftover bm-mcp-* dirs after end + purge all: $leftover"
+  # 3f. Store-backed MCP bridge dirs (<store>/console/<id>.mcp) are cleaned on
+  #     graceful end AND swept by `purge all` even after SIGKILL (no /tmp clutter).
+  leftover=$(find "$STORE/console" -maxdepth 1 -name '*.mcp' -print 2>/dev/null || true)
+  [ -z "$leftover" ] || fail "leftover *.mcp dirs after end + purge all: $leftover"
+  tmp_leftover=$(find "$TMPDIR" -maxdepth 1 -name 'bm-mcp-*' -print 2>/dev/null || true)
+  [ -z "$tmp_leftover" ] || fail "unexpected bm-mcp-* dirs in TMPDIR: $tmp_leftover"
   KILL_BID=$(cd "$WORK" && "$BM" acp --serve --policy default --cwd "$WORK" -- python3 "$FAKE")
   [ "$(broker_meta "$KILL_BID" | awk '{print $1}')" = "sandboxed=True" ] || fail "kill-9 probe broker not sandboxed"
   KILL_PID=$("$BM" inspect --format '{{.State.Pid}}' "$KILL_BID")
   kill -9 "$KILL_PID" 2>/dev/null || true
   "$BM" wait "$KILL_BID" --exit --timeout 8000 >/dev/null || true
   "$BM" purge all >/dev/null 2>&1 || true
-  leftover=$(find "$TMPDIR" -maxdepth 1 -name 'bm-mcp-*' -print)
-  [ -z "$leftover" ] || fail "leftover bm-mcp-* dirs after SIGKILL + purge all: $leftover"
-  echo "  PASS: bm-mcp-* bridge dirs cleaned on end and swept on purge all"
+  leftover=$(find "$STORE/console" -maxdepth 1 -name '*.mcp' -print 2>/dev/null || true)
+  [ -z "$leftover" ] || fail "leftover *.mcp dirs after SIGKILL + purge all: $leftover"
+  echo "  PASS: store-backed MCP bridge dirs cleaned on end and swept on purge all"
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi

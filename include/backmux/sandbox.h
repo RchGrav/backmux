@@ -43,6 +43,8 @@ struct backmux_sandbox_mount {
     char host[BACKMUX_PATH_MAX];
     char target[BACKMUX_PATH_MAX];
     bool read_only;
+    /* True for Backmux-internal mounts (runtime dirs, MCP bridge) vs user -v mounts. */
+    bool internal;
 };
 
 struct backmux_sandbox_cfg {
@@ -78,6 +80,8 @@ struct backmux_sandbox_cfg {
     int allow_env_count;
     struct backmux_sandbox_set_env set_env[BACKMUX_SANDBOX_MAX_SET_ENV];
     int set_env_count;
+    /* Extra colon-separated PATH entries prepended without clobbering -e PATH=. */
+    char extra_path[BACKMUX_PATH_MAX];
     struct backmux_sandbox_port ports[BACKMUX_SANDBOX_MAX_PORTS];
     int port_count;
     char exclude_sections[BACKMUX_SANDBOX_MAX_EXCLUDE][64];

@@ -68,7 +68,7 @@ impl fmt::Debug for AcpServerConfig {
 /// the masked `0600` event log, spawns a harness child (sandboxed locally when
 /// enabled, falling back safely to unsandboxed + `Ask` if the sandbox cannot
 /// start, or over `--host`), and serves clients until the harness exits.
-pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result<i32, AcpError> {
+pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result<Option<i32>, AcpError> {
     let sock_path = broker_socket_path(&config.store_dir, &config.id)?;
     let log_path = broker_event_log_path(&config.store_dir, &config.id)?;
 
@@ -119,9 +119,10 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
             launch_policy_name,
             live_policy: Some(Arc::clone(&shared_policy)),
             cwd: Some(PathBuf::from(&effective_cwd)),
-            delegated_targets: Default::default(),
+            delegated_ids: Default::default(),
         };
         McpBridgeHandle::start(
+            &config.store_dir,
             &config.id,
             bin,
             McpRegistry::default_path(),
@@ -142,6 +143,11 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     if !spawned.sandboxed {
         mcp_bridge = None;
     }
+    #[cfg(target_os = "macos")]
+    let mcp_bridge_sock = mcp_bridge
+        .as_ref()
+        .map(|b| b.sock_path().to_string_lossy().into_owned());
+    #[cfg(not(target_os = "macos"))]
     let mcp_bridge_sock = mcp_bridge
         .as_ref()
         .map(|_| SANDBOX_MCP_BRIDGE_SOCK.to_string());
@@ -152,7 +158,8 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     let stderr_masker = Arc::clone(&masker);
     let stderr_tail = Arc::new(Mutex::new(String::new()));
     let stderr_tail_bg = Arc::clone(&stderr_tail);
-    let stderr_thread = thread::spawn(move || {
+    let (stderr_done_tx, stderr_done_rx) = mpsc::sync_channel::<()>(1);
+    let _stderr_thread = thread::spawn(move || {
         let mut reader = agent_stderr;
         let mut stream = MaskStream::new(stderr_masker);
         let mut err_out = io::stderr();
@@ -186,15 +193,18 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
             let _ = err_out.write_all(&tail);
             let _ = err_out.flush();
         }
+        let _ = stderr_done_tx.try_send(());
     });
-    let stderr_slot = Arc::new(Mutex::new(Some(stderr_thread)));
-    let stderr_slot_hs = Arc::clone(&stderr_slot);
+    let stderr_done = Arc::new(Mutex::new(Some(stderr_done_rx)));
+    let stderr_done_hs = Arc::clone(&stderr_done);
     let stderr_tail_hs = Arc::clone(&stderr_tail);
 
     let exit_slot = Arc::new(Mutex::new((None, None)));
     let exit_slot_cb = Arc::clone(&exit_slot);
     let proc_slot = Arc::new(Mutex::new(Some(spawned.process)));
     let proc_cb = Arc::clone(&proc_slot);
+    let proc_hs = Arc::clone(&proc_slot);
+    let exit_hs = Arc::clone(&exit_slot);
 
     let home_dir = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -235,8 +245,15 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         mcp_bridge_sock,
         shared_policy: Some(shared_policy),
         on_handshake_failed: Some(Box::new(move || {
-            if let Some(h) = stderr_slot_hs.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let _ = h.join();
+            // Terminate & reap the agent first with a short bound so a harness
+            // that keeps stderr open cannot hang broker shutdown.
+            if let Some(p) = proc_hs.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                p.terminate();
+                let st = p.wait_status(Duration::from_millis(500));
+                *exit_hs.lock().unwrap_or_else(|e| e.into_inner()) = st;
+            }
+            if let Some(rx) = stderr_done_hs.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = rx.recv_timeout(Duration::from_millis(300));
             }
             let txt = stderr_tail_hs.lock().unwrap_or_else(|e| e.into_inner()).clone();
             (!txt.trim().is_empty()).then_some(txt)
@@ -269,11 +286,11 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         }
     };
     *remaining = None;
-    if let Some(h) = stderr_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = h.join();
+    if let Some(rx) = stderr_done.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = rx.recv_timeout(Duration::from_millis(300));
     }
     res?;
-    Ok(code.or_else(|| sig.map(|s| 128 + s)).unwrap_or(1))
+    Ok(code.or_else(|| sig.map(|s| 128 + s)))
 }
 
 /// Handle for a background broker started by `spawn_broker_on_streams`.

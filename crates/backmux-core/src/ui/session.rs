@@ -25,7 +25,6 @@ use super::session_stream::{Live, Stream};
 use super::status::SessionState;
 use super::transcript_view::DetailedTranscript;
 use super::turn::Turn;
-use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
 /// What a call asks the caller to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +80,7 @@ pub struct Session {
     pub(super) client_id: Option<u64>,
     pub(crate) controlling: bool,
     joined: bool,
+    pub(super) clean_exit: bool,
     next_id: u64,
     pending: HashMap<u64, Pending>,
     pub(super) prompts_running: usize,
@@ -105,7 +105,7 @@ pub(super) fn blank() -> TranscriptEntry {
 }
 
 /// A notice and the blank line after it.
-fn notice(text: impl Into<String>) -> Effect {
+pub(super) fn notice(text: impl Into<String>) -> Effect {
     Effect::Print(vec![TranscriptEntry::Notice(text.into()), blank()])
 }
 
@@ -125,6 +125,7 @@ impl Session {
             client_id: None,
             controlling: false,
             joined: false,
+            clean_exit: false,
             next_id: 1,
             pending: HashMap::new(),
             prompts_running: 0,
@@ -147,6 +148,10 @@ impl Session {
 
     pub fn broker_id(&self) -> &str {
         &self.target.broker_id
+    }
+
+    pub fn saw_clean_exit(&self) -> bool {
+        self.clean_exit
     }
 
     pub fn harness(&self) -> &str {
@@ -461,35 +466,6 @@ impl Session {
             }
             Pending::SetPolicy => self.on_set_policy_response(result),
         }
-    }
-
-    fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
-        let code = err["code"].as_i64().unwrap_or(0);
-        let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
-        if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
-            if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
-                self.protocol = v;
-                return self.start();
-            }
-        }
-        let mut out = Vec::new();
-        if kind == Pending::NewSession {
-            out.push(notice(format!(
-                "Could not start a new session: {message}. The current session continues."
-            )));
-            self.flush_queued_prompts(&mut out);
-            return out;
-        }
-        if kind == Pending::Prompt {
-            out.extend(self.turn_ended("error"));
-        }
-        if code == ERR_READ_ONLY_OBSERVER {
-            self.controlling = false;
-            out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
-        } else {
-            out.push(notice(format!("The agent returned an error: {message} ({code}).")));
-        }
-        out
     }
 
     pub(super) fn is_clearing(&self) -> bool {

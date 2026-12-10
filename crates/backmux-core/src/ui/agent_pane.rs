@@ -7,7 +7,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crossterm::event::KeyEvent;
 use ratatui::text::Line;
 
 use super::agent_cmd::{
@@ -25,7 +24,7 @@ use super::permission::{PermKey, PermissionBox};
 use super::session::{Effect, Session, SessionTarget};
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
-use super::tool_view::{agent_panel_lines, working_status_line};
+use super::tool_view::working_status_line;
 use super::transcript_view::TranscriptView;
 use super::wakeup::WakeSender;
 use crate::acp::harnesses::same_harness_or_id;
@@ -56,7 +55,7 @@ pub struct AgentPane {
     pub(crate) config_picker: Option<ConfigPicker>,
     /// Interface-wide `--dangerously-skip-permissions` flag (never mutated by `/permissions`).
     pub(crate) skip_permissions: bool,
-    transcript_view: TranscriptView,
+    pub(crate) transcript_view: TranscriptView,
     pub(crate) wake: Option<WakeSender>,
 }
 
@@ -329,10 +328,13 @@ impl AgentPane {
                 ConnEvent::Connected => effects.extend(session.start()),
                 ConnEvent::Line(line) => effects.extend(session.handle_line(&line)),
                 ConnEvent::Closed(why) => {
-                    let detail = self
-                        .store
-                        .as_deref()
-                        .and_then(|st| super::agent_popups::read_broker_failure_detail(st, session.broker_id()));
+                    let detail = if session.saw_clean_exit() {
+                        None
+                    } else {
+                        self.store
+                            .as_deref()
+                            .and_then(|st| super::agent_popups::read_broker_failure_detail(st, session.broker_id()))
+                    };
                     let msg = match detail {
                         Some(d) if !why.contains(&d) => format!("{why}: {d}"),
                         _ => why,
@@ -434,26 +436,6 @@ impl AgentPane {
         Some(1000u128.saturating_sub(elapsed.as_millis() % 1000).clamp(1, 1000) as i32)
     }
 
-    /// Ctrl-O: opens or closes the full detailed transcript view.
-    pub fn toggle_transcript(&mut self) -> Vec<TranscriptEntry> {
-        if self.transcript_view.is_open() {
-            self.transcript_view.close();
-            return Vec::new();
-        }
-        if !self.attached.as_ref().is_some_and(|(s, _)| !s.detailed_transcript().is_empty()) {
-            return vec![TranscriptEntry::Notice("No transcript details yet.".into())];
-        }
-        self.transcript_view.open();
-        Vec::new()
-    }
-
-    /// Handles a key while the Ctrl-O detailed transcript view is open.
-    pub fn transcript_key(&mut self, key: KeyEvent, width: u16, max_rows: usize) {
-        let Some((session, _)) = &self.attached else { self.transcript_view.close(); return; };
-        let total = session.detailed_transcript().render_lines(usize::from(width.max(10))).len();
-        self.transcript_view.handle_key(key, total, max_rows.saturating_sub(1).max(1));
-    }
-
     /// Copies the session's state into the status line and its commands into
     /// the menu.
     pub fn sync(&mut self, status: &mut StatusState, menu: &mut CommandMenu) {
@@ -481,21 +463,5 @@ impl AgentPane {
             }
             None => status.sandboxed = None,
         }
-    }
-
-    /// Active permission box lines for the `Ctrl-O` overlay footer, if any.
-    pub fn permission_overlay_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.attached.as_ref().and_then(|(s, _)| s.turn().permission_box()).map_or_else(Vec::new, |b| b.lines(width))
-    }
-
-    /// Full-screen lines for the `Ctrl-O` alternate-screen overlay.
-    pub fn transcript_overlay_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
-        self.attached.as_ref().map_or_else(Vec::new, |(s, _)| self.transcript_view.panel_lines(s.detailed_transcript(), width, max_rows))
-    }
-
-    /// The rows above the working status line / input: running tool calls,
-    /// plan, streaming text, queued prompts, and any open permission box.
-    pub fn panel_lines(&self, width: u16, _max_rows: usize) -> Vec<Line<'static>> {
-        self.attached.as_ref().map_or_else(Vec::new, |(s, _)| agent_panel_lines(s, width))
     }
 }

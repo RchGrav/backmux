@@ -91,9 +91,7 @@ struct broker {
         bool used;
         char *text; /* the body; the header is built at delivery */
         size_t len;
-        bool submit;
-        bool has_claim;
-        bool operator; /* the claim is an operator's name (a sender outside any process), not a process */
+        bool submit, safe, has_claim, operator; /* safe: bridge msg, inbox unless harness is foreground */
         char claim[2 * BACKMUX_AT_MACHINE_MAX]; /* the sender's process: its BACKMUX_ID; hex until decoded */
         int64_t start_ms;
         struct control_client *waiter; /* reply here if still the same client */
@@ -1013,6 +1011,7 @@ static void handle_msg(struct broker *b, struct control_client *c, const char *a
     m->text[m->len] = '\0';
     m->used = true;
     m->submit = !((v = backmux_console_kv_get(args, "submit")) && *v == '0');
+    m->safe = ((v = backmux_console_kv_get(args, "safe")) && *v == '1');
     m->start_ms = now;
     m->waiter = c;
     m->waiter_gen = c->gen;
@@ -1081,35 +1080,28 @@ static void record_received(const struct broker *b, const char *id, bool from_ca
 
 /* A queued message has been handed over: its sender's backmux msg returns, and
  * the queue slot is free. */
-static void msg_done(struct pending_msg *m, const char *id) {
+static void msg_done(struct pending_msg *m, const char *id, const char *kind) {
     struct control_client *w = m->waiter;
     if (w && w->fd >= 0 && w->gen == m->waiter_gen && w->phase == CTL_MSG)
-        control_replyf(w, "ok delivered id=%s\n", id);
+        control_replyf(w, "ok %s id=%s\n", kind ? kind : "delivered", id);
     free(m->text);
     memset(m, 0, sizeof(*m));
 }
 
-/* Type a queued message: bracketed paste when the program asked for it, else
- * newlines flattened so it cannot submit early; then Enter. The header says
- * who sent it and how to reply - addressing, nothing more (see
- * resolve_sender). FROM is the sender process's name, or NULL when the message
- * came from outside any process backmux knows. */
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
     char id[7], header[600];
     make_msg_id(b, m, id);
     if (b->chat) {
-        /* A backmux shell: the message goes to the chat inbox, filed under the
-         * process that sent it. It is shown, never typed: nothing a sender writes
-         * reaches the shell's input. */
         record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
         chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
-        msg_done(m, id);
+        msg_done(m, id, "delivered");
         return;
     }
-    /* Every message is a chat message: who sent it and how to reply, before
-     * the text. Why every one: whoever reads it - a person or an agent - needs
-     * to know who wrote and how to answer, and a setting chosen up front to
-     * get that was one more thing to know (typing raw text is backmux send). */
+    if (m->safe && !backmux_agent_in_foreground(b->ep.pty ? b->ep.in_fd : -1, b->target, NULL, 0)) {
+        record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
+        msg_done(m, id, "inbox");
+        return;
+    }
     backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
     size_t hl = strlen(header);
     char *full = malloc(hl + m->len + 1);
@@ -1140,7 +1132,7 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
     /* Enter: a carriage return on a PTY (its terminal makes it a newline), the
      * newline itself for a program on pipes. */
     if (m->submit) (void)program_write(b, b->ep.pty ? "\r" : "\n", 1);
-    msg_done(m, id);
+    msg_done(m, id, "delivered");
 }
 
 /* The oldest queued message goes in at once - unless its claimed sender's
