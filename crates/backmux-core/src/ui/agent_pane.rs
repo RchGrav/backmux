@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::Line;
 
 use super::agent_cmd::{
-    handle_default_cmd, inspect_broker, plan, running_brokers, start_broker, AgentPlan,
+    handle_default_cmd, inspect_broker, live_brokers, plan, start_broker, AgentPlan, BrokerRecord,
 };
 use super::agent_conn::{ConnEvent, Connection};
 use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
@@ -100,9 +100,9 @@ impl AgentPane {
             };
         }
         if args.is_empty() {
-            let running = self.store.as_deref().map(running_brokers).unwrap_or_default();
-            if let [one] = running.as_slice() {
-                return self.attach_broker(one);
+            let live = self.store.as_deref().map(|s| live_brokers(s, &self.cwd)).unwrap_or_default();
+            if let [rec] = live.as_slice() {
+                return self.attach_broker_record(rec.clone());
             }
         }
         self.pending = Some(PendingTask::spawn_registry(home, args.to_vec(), settings.default_agent, self.wake.clone()));
@@ -113,13 +113,20 @@ impl AgentPane {
 
     fn complete_registry_command(&mut self, args: &[String], mut loaded: LoadedRegistry) -> Vec<TranscriptEntry> {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        if args.is_empty() {
+            let live = self.store.as_deref().map(|s| live_brokers(s, &self.cwd)).unwrap_or_default();
+            if let [rec] = live.as_slice() {
+                return self.attach_broker_record(rec.clone());
+            }
+            self.picker = Some(AgentPicker::new(
+                loaded.entries,
+                loaded.default_agent,
+                loaded.allow_local_archive,
+            ));
+            return Vec::new();
+        }
         let reg_ids: Vec<String> = loaded.entries.iter().map(|e| e.agent.id.clone()).collect();
-        let running = if args.is_empty() {
-            self.store.as_deref().map(running_brokers).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        match plan(args, &running, &reg_ids) {
+        match plan(args, &[], &reg_ids) {
             Err(msg) => vec![TranscriptEntry::Notice(msg)],
             Ok(AgentPlan::Default { value }) => {
                 handle_default_cmd(value.as_deref(), &UiSettings::load(&home))
@@ -237,15 +244,19 @@ impl AgentPane {
     }
 
     fn attach_broker(&mut self, target_name: &str) -> Vec<TranscriptEntry> {
+        let rec = match inspect_broker(target_name, &self.cwd) {
+            Ok(r) => r,
+            Err(msg) => return vec![TranscriptEntry::Notice(msg)],
+        };
+        self.attach_broker_record(rec)
+    }
+
+    fn attach_broker_record(&mut self, rec: BrokerRecord) -> Vec<TranscriptEntry> {
         let Some(store) = self.store.clone() else {
             return vec![TranscriptEntry::Notice("The Backmux store cannot be found, so no agent can start.".into())];
         };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        let rec = match inspect_broker(target_name, &self.cwd) {
-            Ok(r) => r,
-            Err(msg) => return vec![TranscriptEntry::Notice(msg)],
-        };
         let target = SessionTarget {
             broker_id: rec.id,
             harness: rec.harness,

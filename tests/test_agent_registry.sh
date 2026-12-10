@@ -202,6 +202,7 @@ expect ui-auto-attach 'Fake reply to hello installed agent.'
 # End running broker, then verify auto-start starts a fresh broker on interface open.
 for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
   "$BM" end "$id" >/dev/null 2>&1 || true
+  "$BM" wait "$id" --exit --timeout 10s >/dev/null 2>&1 || true
 done
 (cd "$WORK" && "$BM" detach --name ui-auto-start --size 90 30 \
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
@@ -214,6 +215,7 @@ expect ui-auto-start 'idle · controller'
 # 4. Esc during default-agent startup cancels and leaves interface idle.
 for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
   "$BM" end "$id" >/dev/null 2>&1 || true
+  "$BM" wait "$id" --exit --timeout 10s >/dev/null 2>&1 || true
 done
 "$BM" config set default-agent slow-demo >/dev/null || fail "set slow-demo default failed"
 (cd "$WORK" && "$BM" detach --name ui-esc --size 90 30 \
@@ -262,6 +264,7 @@ saved_def="$("$BM" config get default-agent)" || fail "wizard did not save defau
 # displays "Google Antigravity" without duplicating the raw registry ID.
 for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
   "$BM" end "$id" >/dev/null 2>&1 || true
+  "$BM" wait "$id" --exit --timeout 10s >/dev/null 2>&1 || true
 done
 cat >"$TMP/fakebin/agy" <<EOF
 #!/bin/sh
