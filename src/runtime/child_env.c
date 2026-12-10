@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
 
@@ -101,15 +102,19 @@ void backmux_child_secrets_clear(void) {
     g_child_secret_count = 0;
 }
 
-int backmux_child_secrets_prepare(const char *store_base, int secretc, char **secrets) {
+int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                  int secretc, char **secrets) {
     backmux_child_secrets_clear();
     if (secretc <= 0 || !secrets) return 0;
     if (secretc > CHILD_SECRETS_MAX) {
         fprintf(stderr, "backmux: error: too many --secret entries (max %d)\n", CHILD_SECRETS_MAX);
         return -1;
     }
+    struct backmux_store personal;
+    if (store && store->kind == STORE_SYSTEM_MANAGED && inv && inv->euid_root)
+        store = backmux_init_personal_store(inv, &personal) == 0 ? &personal : NULL;
     char vpath[BACKMUX_PATH_MAX], err[256] = {0};
-    if (!store_base || !store_base[0] || backmux_checked_snprintf(vpath, sizeof(vpath), "%s/vault", store_base) != 0) {
+    if (!store || !store->base[0] || backmux_checked_snprintf(vpath, sizeof(vpath), "%s/vault", store->base) != 0) {
         fprintf(stderr, "backmux: error: cannot resolve vault path\n");
         return -1;
     }

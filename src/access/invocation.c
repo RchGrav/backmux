@@ -60,3 +60,8 @@ int backmux_init_invoking_user_store(const struct backmux_invocation *inv, struc
     }
     return backmux_init_user_store_from_home(inv->invoking_home, store);
 }
+
+int backmux_init_personal_store(const struct backmux_invocation *inv, struct backmux_store *store) {
+    const char *home = inv && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+    return backmux_init_user_store_from_home(home, store);
+}
