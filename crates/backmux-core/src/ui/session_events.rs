@@ -232,6 +232,13 @@ impl Session {
             "permission_requested" | "permission_answered" => {
                 entries = self.turn.broker_event(event, replayed, self.client_id)
             }
+            "policy_changed" => entries = self.on_policy_changed_event(event, replayed),
+            "startup_failed" => {
+                if let Some(msg) = event["message"].as_str().filter(|s| !s.is_empty()) {
+                    let clean = super::format_ui::sanitize_agent_text(msg);
+                    entries.push(TranscriptEntry::Notice(format!("Agent failed to start: {clean}")));
+                }
+            }
             "session_replaced" => {
                 if let Some(new_sid) = event["new"].as_str().or_else(|| event["sessionId"].as_str()) {
                     self.session_id = new_sid.to_string();

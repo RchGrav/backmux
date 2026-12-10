@@ -14,6 +14,7 @@ fn target(want_control: bool) -> SessionTarget {
         cwd: "/work".into(),
         want_control,
         client_name: "rich's interface".into(),
+        desired_policy: None,
     }
 }
 
@@ -97,7 +98,7 @@ fn joined_v1() -> Session {
 fn joins_replays_and_reports_status_and_commands() {
     let mut s = joined_v1();
     assert_eq!(s.state(), SessionState::Idle { controlling: true });
-    assert_eq!(s.agent_status().format_right(), "fake · opus · thinking: high");
+    assert_eq!(s.agent_status().format_right(), "fake · opus · thinking: high · mode: Default");
     let cmds = s.take_commands().expect("commands");
     assert_eq!(cmds[0].slash_name(), "/review");
     assert_eq!(cmds[0].usage, "path");
@@ -489,4 +490,39 @@ fn watcher_buffers_commands_for_new_session_and_sanitizes_stop_reason_and_option
         "jsonrpc": "2.0", "id": rid, "result": {"stopReason": "\x1b]0;X\x07weird"}
     })));
     assert!(end.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "The turn ended: weird.")));
+}
+
+#[test]
+fn set_policy_ask_clears_desired_policy_so_take_control_does_not_revert_to_allow_all() {
+    use super::config_picker::PolicyChoice;
+
+    let mut t = target(true);
+    t.desired_policy = Some(PolicyChoice::AllowAll);
+    let mut s = Session::new(t);
+    let _ = s.start();
+    let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {
+        "protocolVersion": 2, "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 1, "sandboxed": false}}
+    }}));
+    let on_join = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {
+        "sessionId": "s1", "_meta": {"backmux": {"role": "controller", "policyMode": "ask", "sandboxed": false}}
+    }}));
+    // Initial join sends `_backmux/set_policy` allow_all because desired_policy was AllowAll.
+    assert!(sends(&on_join).iter().any(|m| m["method"] == "_backmux/set_policy" && m["params"]["mode"] == "allow_all"));
+    let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"mode": "allow_all", "policyName": "allow-all", "sandboxed": false}}));
+
+    // User switches to /permissions ask -> clears desired_policy!
+    let _ = s.set_policy(&PolicyChoice::Ask);
+    let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"mode": "ask", "policyName": null, "sandboxed": false}}));
+
+    // Lose control, then press Ctrl-T (take control back) -> must NOT re-send allow_all!
+    let _ = feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {
+        "sessionId": "s1", "replayed": false, "event": {"type": "controller_changed", "controller": 9, "controllerName": "bob"}
+    }}));
+    let _ = s.take_control();
+    let after_tc = feed(&mut s, json!({"jsonrpc": "2.0", "id": 5, "result": {"role": "controller", "sessionId": "s1"}}));
+    assert!(
+        !sends(&after_tc).iter().any(|m| m["method"] == "_backmux/set_policy"),
+        "Ctrl-T must not revert ask back to allow_all: {:?}",
+        sends(&after_tc)
+    );
 }

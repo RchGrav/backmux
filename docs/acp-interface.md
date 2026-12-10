@@ -3,22 +3,22 @@
 [Docs index](index.md) | [Glossary](glossary.md) | [Secrets](secrets.md) |
 [Remote machines](remote.md) | [Linked terminals](linked-workspaces.md)
 
-Status: partly built on `dev` (`801889c`, checked 2026-12-10). The owner
+Status: partly built on `dev` (checked 2026-12-10). The owner
 decided the points marked **(decided)**. Claude and agy agreed on the points
 marked **(agreed)**, and the owner has not yet confirmed them. Lines marked
 **(filled in)** are details that neither the owner nor the review settled;
 they are proposals.
 
-Build-order status (section 10) on `dev` `801889c`:
+Build-order status (section 10) on `dev`:
 
-| Step | Scope | Status | Details on `dev` `801889c` |
+| Step | Scope | Status | Details on `dev` |
 | --- | --- | --- | --- |
 | 1 | Durable ACP broker (`--serve`, `--attach`, event log, replay, control handover, turns, client names, pending permissions, vault, MCP injection) | built | Broker server, segmented masked log, replay, controller/observer handover, turn events, client names, pending permission queue, vault masking, and absolute-path `type: "stdio"` MCP injection are built. Not yet added: showing who holds control on the pane name bar and Record Manager State column (section 4.8). |
 | 2 | Standard sign-in through `authMethods` and browser relay | partly built | Built: `remote agent-auth` browser relay through the shim loopback tunnel and the Bus v5 non-focus-stealing sign-in approval popup across open terminals. Missing: ACP `authMethods` (`agent` and `terminal` sign-in) and `auth/status` in the broker and interface, plus routing remote sign-in into interface panes (sections 8.1–8.2, 9.7 item 7). |
 | 3 | Official ACP registry install | partly built | Built: local `registry.json` loader with 24-hour cache and offline fallback, on-demand binary archive and pinned `npx`/`uvx` install with SHA-256 and confirmation checks, `default-agent`, and local broker resolution. Missing: replacing the five pinned harnesses in `remote agent-install` (`harnesses.rs`, `deploy.rs`) for `--host` installs. |
-| 4 | Backmux interface, slash commands, wizard, no-agent setup | partly built | Built: `backmux interface`, `Ctrl-Space /`, `start shell\|interface`, prefix-only `/` and `.` menus with CLI parity, `@` completion, `/agent`, plain-name agent commands (`/<command>`), `/clear`, streaming Markdown replies, detailed transcript (`Ctrl-O`), tool calls with live tail and grouping, plan checklist, permission box, diff panel (`Ctrl-G` / `/diff`), `Ctrl-T`, `Shift-Tab`, `/wizard`, and `agent-features off`. Missing: ACP v2 whole-message upserts, `state_update`, `tool_call_content_chunk`, `terminal_update`/`terminal_output_chunk`, `plan_update`/`plan_removed`, `subagent_update` tree, `session_message`, `usage_update`, `compaction_update`, the brokered MCP call timeline view (section 6.7), and the agent that runs the system (section 6.8). |
-| 5 | `msg` to ACP brokers, board, orchestration MCP tools, workflows, watchdog | not started | `backmux msg` delivers only to terminal processes and file-backed inboxes (`acp-msg` is not merged on `dev` `801889c`); no board, orchestration tools, JSON/script workflow runner, CI runner, or watchdog exists yet. |
-| 6 | Sandbox and permission policies (section 9.5) | partly built | Built: `backmux network ls\|create\|inspect\|rm\|connect\|disconnect`, compiled default allow list and `allow.d`, native C Linux (`pivot_root`, namespaces, private `HOME`, harness projection, Landlock, seccomp) and macOS (`sandbox-exec`) sandbox, host-side Rust HTTP/HTTPS/SNI allow-list proxy, live network switching, and `-p` port forwarding. Missing: named permission policies (`--policy`), broker automatic permission answering from a policy, default-sandboxed agents with permission checks off, sandbox options in MCP/ACP/interface, `--sandbox` with `--host` in the shim, and Claude Code lock-file sharing. |
+| 4 | Backmux interface, slash commands, wizard, no-agent setup | partly built | Built: `backmux interface` (with `--dangerously-skip-permissions`), `Ctrl-Space /`, `start shell\|interface`, prefix-only `/` and `.` menus with CLI parity, `@` completion, `/agent [--policy] [--no-sandbox]`, `/model`, `/mode`, `/options`, `/permissions`, plain-name agent commands (`/<command>`), `/clear`, streaming Markdown replies, detailed transcript (`Ctrl-O`), tool calls with live tail and grouping, plan checklist, permission box, diff panel (`Ctrl-G` / `/diff`), `Ctrl-T`, `Shift-Tab`, `/wizard` (writing `policies/default.txt`), and `agent-features off`. Missing: ACP v2 whole-message upserts, `state_update`, `tool_call_content_chunk`, `terminal_update`/`terminal_output_chunk`, `plan_update`/`plan_removed`, `subagent_update` tree, `session_message`, `usage_update`, `compaction_update`, the brokered MCP call timeline view (section 6.7), and the agent that runs the system (section 6.8). |
+| 5 | `msg` to ACP brokers, board, orchestration MCP tools, workflows, watchdog | partly built | Built: `backmux msg` to ACP brokers with durable queue, steering, and `backmux_msg` MCP tool. Missing: board, orchestration tools, JSON/script workflow runner, CI runner, and watchdog. |
+| 6 | Sandbox and permission policies (section 9.5) | partly built | Built: `backmux network ls\|create\|inspect\|rm\|connect\|disconnect`, compiled default allow list and `allow.d` with `exclude_section` filtering, native C Linux (`pivot_root`, namespaces, private `HOME`, harness state & lock-file projection, Landlock, seccomp) and macOS (`sandbox-exec`) sandbox, host-side Rust HTTP/HTTPS/SNI allow-list proxy, live network switching, `-p` port forwarding, named permission policies (`--policy`), sandboxed ACP broker launches (default for `/agent` and `default-agent`) with host-side MCP Unix socket bridge (`backmux mcp --bridge`) and safe fallback to `ask` on kernel sandbox refusal, broker automatic permission answering (`allow_once` only; unsandboxed named-policy `allow` downgrades to `ask`; no-controller `ask` denies immediately), live `_backmux/set_policy` switching with `allow_all` revert on controller detach and event logging, `backmux interface --dangerously-skip-permissions` and `/permissions`, sandboxed terminal harness skip-permission flag injection (exact CLI basenames, conflict-aware, original `argv` preserved for relaunch), and wizard default policy creation. Missing: sandbox options in MCP launch tools and `--sandbox` with `--host` in the shim. |
 
 Every ACP claim on this page was checked on agentclientprotocol.com on
 2026-12-09: the v1 protocol pages, the v2 migration guide, the RFD pages,
@@ -103,7 +103,7 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    - Secret values stay out of what an agent reads and what Backmux
      stores. A program receives vault values in its environment, and the
      broker masks secret values in everything it forwards and logs. The
-     MCP bridge (section 9.5, planned) will hold the vault outside the
+     MCP bridge (section 9.5) holds the vault outside the
      sandbox.
    - A sandbox shows a program only the folders that its work needs, and
      the program reaches only the hosts on its network's allow list.
@@ -716,7 +716,7 @@ or ACP, for example debugging full-screen terminal programs.
 
 The rest of this section is **(filled in)** unless marked.
 
-1. Nothing in Backmux sandboxes a process today. Docker's isolation
+1. Without `--sandbox` (or a policy enabling it), Docker's isolation
    options are refused at launch with "Backmux is not containerized":
    `-p`/`--publish`, `-v`/`--volume`, `--cap-add`/`--cap-drop`, and
    `--privileged` (`src/cli/run_options.c`,
@@ -792,9 +792,23 @@ The rest of this section is **(filled in)** unless marked.
      harness's own option for skipping permission checks, listed in the
      harness's registry entry in Backmux (for example Claude Code's
      `--dangerously-skip-permissions`).
-   - Policies are files in `~/.config/backmux/policies/`. A launch names
-     one with `--policy NAME`; a workflow names one per role. The first-run
-     wizard writes a default.
+   - Policies are files in `~/.config/backmux/policies/<name>.txt` (`0600`
+     in a `0700` directory; symlinks and group/world-writable directories or
+     files are refused). Plain-text `key value` lines with `#` comments;
+     unknown keys, duplicate scalar or permission keys, and unknown
+     `exclude_section` names fail closed. Keys: `sandbox on|off`,
+     `network <name>`, `read_only on|off`, `volume HOST:PATH[:ro]`,
+     `tmpfs PATH`, `port [HOSTIP:]HOSTPORT:PORT`, `exclude_section <section>`,
+     `skip_permissions on|off`, and `permission <kind|default> allow|ask|deny`
+     (kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`,
+     `fetch`, `other`). A launch names one with `--policy NAME`; the first-run
+     wizard writes `default.txt` if absent. On an unsandboxed agent, a named
+     policy's `allow` rules downgrade to `ask` (only explicit `allow-all` or
+     `--dangerously-skip-permissions` auto-allows unsandboxed tool calls, and
+     `allow_all` reverts to the launch policy when that controller detaches).
+     When `allow` is selected, the broker picks `allow_once` only (never
+     `allow_always`); with `ask` and no controller attached, the broker denies
+     the request immediately (`decidedBy: "no_controller"`).
    - The default policy's network allows, by default, the hosts each
      supported harness needs (its API, sign-in, and updates) and the
      standard sites of development: source hosting, package registries,
@@ -840,8 +854,12 @@ The rest of this section is **(filled in)** unless marked.
      through the broker. **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
      deprecated.
-8. When a sandbox with the requested options cannot be made, the launch
-   is refused with the reason. A program never runs unsandboxed, or less
+8. When a sandbox with the requested options cannot be made, terminal
+   launches and explicit `--sandbox` or misconfigured policy launches are
+   refused with the reason. For implicit default-sandboxed ACP brokers, a
+   kernel/environment sandbox refusal (missing user namespaces, AppArmor, or
+   running as root) falls back to running unsandboxed with permissions set to
+   `ask` and prints a clear notice. A program never runs unsandboxed, or less
    sandboxed than asked, without saying so.
 9. Because agents run with their own checks off, a harness does not build
    its own sandbox inside Backmux's (for example Claude Code's), so nested

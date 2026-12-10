@@ -393,8 +393,10 @@ void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg) {
     if (cfg) {
         for (int i = 0; i < cfg->set_env_count; i++) {
             if (cfg->set_env[i].key[0]) {
-                /* overwrite=0: explicit -e KEY=VAL from the user takes precedence. */
-                (void)setenv(cfg->set_env[i].key, cfg->set_env[i].val, 0);
+                /* overwrite=0 so explicit -e KEY=VAL takes precedence, except
+                 * PATH augmented by sandbox_runtime_paths for symlinked runtimes. */
+                int overwrite = strcmp(cfg->set_env[i].key, "PATH") == 0 ? 1 : 0;
+                (void)setenv(cfg->set_env[i].key, cfg->set_env[i].val, overwrite);
             }
         }
         /* Filter out $HOME/... PATH entries that are not mounted in the sandbox root. */

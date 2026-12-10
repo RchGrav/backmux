@@ -131,7 +131,11 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
 
     struct backmux_net_list list = {0};
     char err[256] = {0};
-    if (backmux_network_load(cfg->home, cfg->network, &list, err, sizeof(err)) != 0) {
+    const char *excl_ptrs[BACKMUX_SANDBOX_MAX_EXCLUDE];
+    for (int i = 0; i < cfg->exclude_section_count; i++) excl_ptrs[i] = cfg->exclude_sections[i];
+    if (backmux_network_load_filtered(cfg->home, cfg->network,
+                                      cfg->exclude_section_count > 0 ? excl_ptrs : NULL,
+                                      (size_t)cfg->exclude_section_count, &list, err, sizeof(err)) != 0) {
         fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load sandbox network");
         return -1;
     }

@@ -23,6 +23,11 @@ Backmux ID and retains the program's exit status.
   --restart POLICY   Set the restart policy.
   --detach-keys KEYS Set the terminal detach sequence.
   --sandbox          Run the program in a sandbox (hides store/config/vault).
+                     For known CLI harnesses, adds skip-permission flags even
+                     without --policy unless a conflicting flag is present or
+                     a policy sets skip_permissions off.
+  --policy NAME      Apply policy NAME from ~/.config/backmux/policies/
+                     (merges sandbox defaults; CLI flags override scalars).
   -v, --volume HOST:PATH[:ro]
                      With --sandbox, bind-mount HOST at PATH (:ro read-only).
   --read-only        With --sandbox, keep filesystem and private HOME

@@ -473,6 +473,7 @@ static void unlink_call_artifacts(const struct backmux_store *store, const struc
         unlink(sock_path);
         backmux_remove_fifo_exchanges(sock_path); /* a FIFO console's half-made channels */
     }
+    backmux_cleanup_mcp_bridge_dir(r->id);
 }
 
 /* An --rm process's exit note: ".<id>.exit.tmp" holding "<code> <name>". The

@@ -11,7 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -351,22 +351,16 @@ fn exit_status_code(status: std::process::ExitStatus) -> i32 {
 }
 
 pub(crate) fn wait_or_kill_child(child: &mut Child, timeout: Duration) -> Result<i32, AcpError> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(st)) => return Ok(exit_status_code(st)),
-            Err(e) => return Err(AcpError::Io(format!("failed to wait on ACP target: {e}"))),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    return match child.wait() {
-                        Ok(st) => Ok(exit_status_code(st)),
-                        Err(_) => Ok(128 + 9),
-                    };
-                }
-                thread::sleep(Duration::from_millis(20));
+    match crate::acp::pid_wait::wait_child_exit(child, timeout) {
+        Ok(Some(st)) => Ok(exit_status_code(st)),
+        Ok(None) => {
+            let _ = child.kill();
+            match child.wait() {
+                Ok(st) => Ok(exit_status_code(st)),
+                Err(_) => Ok(128 + 9),
             }
         }
+        Err(e) => Err(AcpError::Io(format!("failed to wait on ACP target: {e}"))),
     }
 }
 

@@ -59,7 +59,7 @@ expect() {
 # 1. A controlling pane and a watching pane on one fake agent.
 "$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
 expect ui-a 'idle · no agent'
-"$BM" send ui-a "/agent fake -- python3 $FAKE --answers $ANSWERS" --enter || fail "send /agent failed"
+"$BM" send ui-a "/agent --no-sandbox fake -- python3 $FAKE --answers $ANSWERS" --enter || fail "send /agent failed"
 expect ui-a 'idle · controller'
 "$BM" detach --name ui-b --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-b failed"
 expect ui-b 'idle · no agent'

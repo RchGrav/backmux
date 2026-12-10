@@ -4,9 +4,13 @@ pub mod agent_cmd;
 pub mod agent_conn;
 pub mod agent_pane;
 pub mod agent_picker;
+mod agent_popups;
 mod agent_tasks;
 pub mod commands;
 pub mod complete;
+pub mod config_picker;
+#[cfg(test)]
+mod config_picker_tests;
 pub mod diff;
 pub mod diff_files;
 pub mod diff_panel;
@@ -28,6 +32,7 @@ pub mod screen;
 pub mod session;
 pub mod session_config;
 mod session_events;
+mod session_policy;
 pub mod session_stream;
 #[cfg(test)]
 mod session_tests;
@@ -81,6 +86,8 @@ pub struct InterfaceConfig {
     pub cwd: String,
     /// The user's store, where ACP broker sockets are.
     pub store_dir: Option<PathBuf>,
+    /// True when started with `--dangerously-skip-permissions`.
+    pub skip_permissions: bool,
 }
 
 /// Errors returned by the interface runner.
@@ -177,7 +184,8 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut terminal = InlineTerminal::new_stdout(initial_height, last_w, last_h)?;
 
     let cwd_path = PathBuf::from(&cfg.cwd);
-    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path).with_wake(wakeup.sender());
+    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
+        .with_wake(wakeup.sender());
     let welcome = WelcomeInfo {
         version: cfg.version,
         cwd: cfg.cwd,
@@ -322,6 +330,8 @@ fn active_popup<'a>(
         InlinePopup::InstallPrompt(prompt)
     } else if let Some(picker) = agent.picker() {
         InlinePopup::AgentPicker(picker)
+    } else if let Some(picker) = agent.config_picker() {
+        InlinePopup::ConfigPicker(picker)
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
     } else if complete.is_open() {
@@ -431,6 +441,26 @@ fn submit_input_with(
             CommandAction::Agent { input, args } => {
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 entries.extend(ctx.agent.command(&args));
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+            CommandAction::Model { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.category_option_command("model", "model", &args));
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+            CommandAction::Mode { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.category_option_command("mode", "mode", &args));
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+            CommandAction::Options { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.options_command(&args));
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+            CommandAction::Permissions { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.permissions_command(&args));
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
             CommandAction::Prompt(text) => {

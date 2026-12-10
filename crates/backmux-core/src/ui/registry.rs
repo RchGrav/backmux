@@ -109,7 +109,11 @@ const fn tty(
 pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Interface built-ins
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
-    cmd("agent", "Start an agent, or attach to a running one", "[harness | id]", false),
+    cmd("agent", "Start an agent, or attach to a running one", "[--policy <name>] [--no-sandbox] [harness|id]", false),
+    cmd("model", "Show or switch the session model", "[name|value]", false),
+    cmd("mode", "Show or switch the session mode", "[name|value]", false),
+    cmd("options", "Browse or change session config options", "[option [value]]", false),
+    cmd("permissions", "Switch permission mode or policy for the attached agent", "[ask|allow-all|<policy>]", false),
     cmd("diff", "Show the files the agent changed in this session", "", false),
     cmd("clear", "Start a new session with the attached agent", "", false),
     cmd("wizard", "Set up Backmux: agents, chat name, remote", "", false),
@@ -209,7 +213,8 @@ pub fn needs_terminal(cmd: &str, args: &[String]) -> bool {
 /// Options of `run` that take a value in the next word.
 const RUN_VALUE_OPTIONS: &[&str] = &[
     "-w", "--workdir", "-e", "--env", "--env-file", "--secret", "--name", "--host",
-    "--restart", "--detach-keys",
+    "--restart", "--detach-keys", "--policy", "-v", "--volume", "--tmpfs",
+    "--network", "--net", "-p", "--publish",
 ];
 
 /// Returns the option words of a `run` command line, which end at the

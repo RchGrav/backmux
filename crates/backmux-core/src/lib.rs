@@ -7,6 +7,7 @@ pub mod ffi_acp_msg;
 pub mod ffi_mask;
 pub mod ffi_mcp;
 pub mod ffi_oauth;
+pub mod ffi_policy;
 pub mod ffi_sandbox;
 pub mod ffi_ui;
 pub mod ffi_util;

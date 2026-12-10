@@ -102,8 +102,24 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show interface keys or a Backmux help topic",
     },
     CommandHelpRow {
-        name: "/agent [list|default|id]",
-        description: "Browse, install, set default, or attach an agent",
+        name: "/agent [--policy <n>] [--no-sandbox] [list|default|id]",
+        description: "Browse, install, set default, start, or attach an agent",
+    },
+    CommandHelpRow {
+        name: "/model [<name|value>]",
+        description: "Show or switch the session model",
+    },
+    CommandHelpRow {
+        name: "/mode [<name|value>]",
+        description: "Show or switch the session mode",
+    },
+    CommandHelpRow {
+        name: "/options [<opt> [<val>]]",
+        description: "Browse or change session config options",
+    },
+    CommandHelpRow {
+        name: "/permissions [ask|allow-all|<policy>]",
+        description: "Switch permission mode or policy for the attached agent",
     },
     CommandHelpRow {
         name: "/diff",
@@ -171,6 +187,11 @@ pub enum CommandAction {
     Wizard(String),
     /// `/agent ARGS`: start or attach an agent; `input` is echoed first.
     Agent { input: String, args: Vec<String> },
+    /// `/model`, `/mode`, `/options`, `/permissions`: session config & policy.
+    Model { input: String, args: Vec<String> },
+    Mode { input: String, args: Vec<String> },
+    Options { input: String, args: Vec<String> },
+    Permissions { input: String, args: Vec<String> },
     /// Sends this text to the attached agent as a prompt.
     Prompt(String),
     /// `/diff`: opens or closes the diff panel; holds the submitted line.
@@ -265,6 +286,30 @@ fn handle_slash_command(
         "clear" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
         "agent" => {
             return CommandAction::Agent {
+                input: echo_text.to_string(),
+                args: args.to_vec(),
+            }
+        }
+        "model" => {
+            return CommandAction::Model {
+                input: echo_text.to_string(),
+                args: args.to_vec(),
+            }
+        }
+        "mode" => {
+            return CommandAction::Mode {
+                input: echo_text.to_string(),
+                args: args.to_vec(),
+            }
+        }
+        "options" => {
+            return CommandAction::Options {
+                input: echo_text.to_string(),
+                args: args.to_vec(),
+            }
+        }
+        "permissions" => {
+            return CommandAction::Permissions {
                 input: echo_text.to_string(),
                 args: args.to_vec(),
             }
@@ -465,7 +510,18 @@ mod tests {
     #[test]
     fn agent_commands_collisions_and_dot_commands_route_correctly() {
         let cwd = test_cwd();
-        let fake = AgentStatus { harness: "fake".into(), model: None, thinking: None, machine: None };
+        assert_eq!(
+            submit("/agent claude", &cwd, None, &[], false),
+            CommandAction::Agent { input: "/agent claude".into(), args: vec!["claude".into()] }
+        );
+        let fake = AgentStatus {
+            harness: "fake".into(),
+            model: None,
+            thinking: None,
+            mode: None,
+            speed: None,
+            machine: None,
+        };
         let cmds = vec![
             HarnessCommand { harness: "fake".into(), name: "help".into(), description: "Agent help".into(), usage: String::new() },
             HarnessCommand { harness: "fake".into(), name: "review".into(), description: "Review".into(), usage: String::new() },

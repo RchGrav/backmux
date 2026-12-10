@@ -226,8 +226,8 @@ int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
     bool restart_asked = run->restart_policy[0] && strcmp(run->restart_policy, "no") != 0;
     bool bare = !run->detach && !run->interactive && !run->tty && !ctx->console_mode && !run->tail_flag && !run->wait &&
                 !restart_asked;
-    bool lone = !ctx->force_raw && !ctx->shell_mode && !run->name && !run->host && !run->sandbox && ctx->cmd_argc == 1;
-    int open_rc = !ctx->shell_mode && bare && !ctx->docker && !run->sandbox && backmux_shown_in_terminal(ctx->user_store)
+    bool lone = !ctx->force_raw && !ctx->shell_mode && !run->name && !run->host && !run->sandbox && !run->policy && ctx->cmd_argc == 1;
+    int open_rc = !ctx->shell_mode && bare && !ctx->docker && !run->sandbox && !run->policy && backmux_shown_in_terminal(ctx->user_store)
                       ? backmux_open_as_pane(ctx->inv, ctx->user_store, ctx->system_store, ctx->argc - 1, ctx->argv + 1,
                                              ctx->cmd_argc, ctx->cmd_argv, !ctx->force_raw && !run->host,
                                              run->name != NULL)

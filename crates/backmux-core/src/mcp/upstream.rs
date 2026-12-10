@@ -474,6 +474,7 @@ mod tests {
                 vault_path: Some(vault_path.clone()),
                 expose: Vec::new(),
                 backmux_bin: "backmux".to_string(),
+                caller_sandbox: Default::default(),
             })
             .unwrap();
 

@@ -1,0 +1,316 @@
+//! Inline picker and slash-command handlers for `AgentPane`:
+//! `/model`, `/mode`, `/options`, and `/permissions`.
+
+use std::path::PathBuf;
+
+use crossterm::event::KeyCode;
+
+use super::agent_pane::AgentPane;
+use super::agent_picker::PickerAction;
+use super::agent_tasks::PendingTask;
+use super::commands::TranscriptEntry;
+use super::config_picker::{ConfigPicker, PickerChoice, PolicyChoice, PolicyPickerItem};
+use super::session_config::ConfigOptionSummary;
+use super::session_policy::status_policy;
+use super::status::StatusPolicy;
+use crate::acp::policy::{list_policy_names, load_policy};
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+fn format_values(opt: &ConfigOptionSummary) -> String {
+    opt.values
+        .iter()
+        .map(|v| {
+            if v.name == v.value {
+                v.value.clone()
+            } else {
+                format!("{} ({})", v.name, v.value)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl AgentPane {
+    pub fn config_picker(&self) -> Option<&ConfigPicker> {
+        self.config_picker.as_ref()
+    }
+
+    /// Handles a key while the `/agent` registry selector is open.
+    pub fn picker_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
+        let Some(picker) = self.picker.as_mut() else {
+            return Vec::new();
+        };
+        let home = home_dir();
+        let act = picker.handle_key(code, &home);
+        if !matches!(act, PickerAction::Stay) {
+            self.picker = None;
+        }
+        self.finish_picker_action(act)
+    }
+
+    /// Handles a key while the first-install confirmation prompt is open.
+    pub fn install_prompt_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
+        let Some(prompt) = self.install_prompt.as_ref() else {
+            return Vec::new();
+        };
+        let act = prompt.handle_key(code);
+        if !matches!(act, PickerAction::Stay) {
+            self.install_prompt = None;
+        }
+        self.finish_picker_action(act)
+    }
+
+    pub(crate) fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
+        match act {
+            PickerAction::Stay | PickerAction::Close => Vec::new(),
+            PickerAction::Notice(msg) => vec![TranscriptEntry::Notice(msg)],
+            PickerAction::Prompt(prompt) => {
+                self.install_prompt = Some(*prompt);
+                Vec::new()
+            }
+            PickerAction::InstallBackground(prompt) => {
+                let home = home_dir();
+                let agent_id = prompt.agent.id.clone();
+                self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
+                vec![TranscriptEntry::Notice(format!(
+                    "Installing {agent_id}… (Esc to cancel)"
+                ))]
+            }
+            PickerAction::Start { harness, notice } => {
+                let mut out: Vec<TranscriptEntry> =
+                    notice.into_iter().map(TranscriptEntry::Notice).collect();
+                out.extend(self.launch_broker(&harness, &[], None, false));
+                out
+            }
+        }
+    }
+
+    /// Active status-line policy badge: the attached session's policy when
+    /// attached, else `AllowAll` when `--dangerously-skip-permissions` is active.
+    pub fn active_status_policy(&self) -> Option<StatusPolicy> {
+        if let Some((session, _)) = &self.attached {
+            status_policy(session.policy())
+        } else {
+            self.skip_permissions.then_some(StatusPolicy::AllowAll)
+        }
+    }
+
+    pub fn current_policy_choice(&self) -> PolicyChoice {
+        if let Some((session, _)) = &self.attached {
+            session.policy().clone()
+        } else if self.skip_permissions {
+            PolicyChoice::AllowAll
+        } else {
+            PolicyChoice::Ask
+        }
+    }
+
+    /// Handles a key while `ConfigPicker` (`/model`, `/mode`, `/options`, `/permissions`) is open.
+    pub fn config_picker_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
+        let Some(picker) = self.config_picker.as_mut() else {
+            return Vec::new();
+        };
+        let choice = picker.handle_key(code);
+        match choice {
+            PickerChoice::Stay => Vec::new(),
+            PickerChoice::Close => {
+                self.config_picker = None;
+                Vec::new()
+            }
+            PickerChoice::SetConfig {
+                option_id,
+                value,
+                legacy_mode,
+                ..
+            } => {
+                self.config_picker = None;
+                self.with_session(|s| s.set_config_option(&option_id, &value, legacy_mode))
+            }
+            PickerChoice::SetPolicy(pol) => {
+                self.config_picker = None;
+                self.apply_policy_choice(pol)
+            }
+        }
+    }
+
+    /// `/model [<name|value>]` or `/mode [<name|value>]`.
+    pub fn category_option_command(
+        &mut self,
+        category: &str,
+        label: &str,
+        args: &[String],
+    ) -> Vec<TranscriptEntry> {
+        let Some((session, _)) = &self.attached else {
+            return vec![TranscriptEntry::Notice(
+                "No agent is attached. Run /agent to start one.".into(),
+            )];
+        };
+        let Some(opt) = session.config_options().find(category) else {
+            return vec![TranscriptEntry::Notice(format!(
+                "The agent offers no {label} option."
+            ))];
+        };
+        if args.is_empty() {
+            if opt.values.is_empty() {
+                let cur = opt.current_name.unwrap_or_else(|| "unset".into());
+                return vec![TranscriptEntry::Notice(format!("{}: {cur}", opt.name))];
+            }
+            self.config_picker = Some(ConfigPicker::for_option(opt));
+            return Vec::new();
+        }
+        let query = args.join(" ");
+        let Some((matched_opt, val)) = session.config_options().match_value(category, &query) else {
+            return vec![TranscriptEntry::Notice(format!(
+                "Unknown {label} '{query}'. Available: {}",
+                format_values(&opt)
+            ))];
+        };
+        self.with_session(|s| {
+            s.set_config_option(&matched_opt.id, &val.value, matched_opt.is_legacy_mode)
+        })
+    }
+
+    /// `/options [<id|category> [<name|value>]]`.
+    pub fn options_command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
+        let Some((session, _)) = &self.attached else {
+            return vec![TranscriptEntry::Notice(
+                "No agent is attached. Run /agent to start one.".into(),
+            )];
+        };
+        let all = session.config_options().list();
+        if all.is_empty() {
+            return vec![TranscriptEntry::Notice(
+                "The agent offers no config options.".into(),
+            )];
+        }
+        if args.is_empty() {
+            self.config_picker = Some(ConfigPicker::all_options(all));
+            return Vec::new();
+        }
+        let key = &args[0];
+        let Some(opt) = session.config_options().find(key) else {
+            let names: Vec<String> = all.iter().map(|o| o.id.clone()).collect();
+            return vec![TranscriptEntry::Notice(format!(
+                "Unknown option '{key}'. Available: {}",
+                names.join(", ")
+            ))];
+        };
+        if args.len() == 1 {
+            if opt.values.is_empty() {
+                let cur = opt.current_name.unwrap_or_else(|| "unset".into());
+                return vec![TranscriptEntry::Notice(format!("{}: {cur}", opt.name))];
+            }
+            self.config_picker = Some(ConfigPicker::for_option(opt));
+            return Vec::new();
+        }
+        let query = args[1..].join(" ");
+        let Some((matched_opt, val)) = session.config_options().match_value(key, &query) else {
+            return vec![TranscriptEntry::Notice(format!(
+                "Unknown value '{query}' for {}. Available: {}",
+                opt.name,
+                format_values(&opt)
+            ))];
+        };
+        self.with_session(|s| {
+            s.set_config_option(&matched_opt.id, &val.value, matched_opt.is_legacy_mode)
+        })
+    }
+
+    /// `/permissions [ask|allow-all|<policy>]`.
+    pub fn permissions_command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
+        let Some((session, _)) = self.attached.as_ref() else {
+            return vec![TranscriptEntry::Notice(
+                "No agent is attached. Run /agent to start one.".into(),
+            )];
+        };
+        let sandboxed = session.is_sandboxed();
+        let home = home_dir();
+        if args.is_empty() {
+            let current = self.current_policy_choice();
+            let items: Vec<PolicyPickerItem> = list_policy_names(&home)
+                .into_iter()
+                .map(|name| match load_policy(&home, &name) {
+                    Ok(spec) => PolicyPickerItem {
+                        name,
+                        allows_any: spec.allows_any_tool(),
+                        allows_all: spec.allows_all_tools(),
+                    },
+                    Err(_) => PolicyPickerItem {
+                        name,
+                        allows_any: false,
+                        allows_all: false,
+                    },
+                })
+                .collect();
+            self.config_picker = Some(ConfigPicker::permissions(&current, sandboxed, items));
+            return Vec::new();
+        }
+        if args.len() > 1 {
+            return vec![TranscriptEntry::Notice(
+                "Usage: /permissions [ask|allow-all|<policy>]".into(),
+            )];
+        }
+        let choice = match args[0].as_str() {
+            "ask" => PolicyChoice::Ask,
+            "allow-all" => PolicyChoice::AllowAll,
+            name => {
+                if let Err(e) = load_policy(&home, name) {
+                    return vec![TranscriptEntry::Notice(format!("Cannot load policy: {e}"))];
+                }
+                PolicyChoice::Named(name.to_string())
+            }
+        };
+        self.apply_policy_choice(choice)
+    }
+
+    fn apply_policy_choice(&mut self, choice: PolicyChoice) -> Vec<TranscriptEntry> {
+        if self.attached.is_some() {
+            return self.with_session(|s| s.set_policy(&choice));
+        }
+        vec![TranscriptEntry::Notice(
+            "No agent is attached. Run /agent to start one.".into(),
+        )]
+    }
+}
+
+/// Reads the last meaningful diagnostic lines from the broker's process log
+/// (`<store>/<id>.log` in a user store, or `<store>/logs/<id>.log` in a system
+/// store) so a broker that fails to start reports its real error instead of EOF.
+pub(super) fn read_broker_failure_detail(store: &std::path::Path, broker_id: &str) -> Option<String> {
+    let direct = store.join(format!("{broker_id}.log"));
+    let bytes = std::fs::read(&direct)
+        .or_else(|_| std::fs::read(store.join("logs").join(format!("{broker_id}.log"))))
+        .ok()?;
+    let tail = if bytes.len() > 4096 {
+        &bytes[bytes.len() - 4096..]
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(tail);
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            l.strip_prefix("backmux: error:")
+                .or_else(|| l.strip_prefix("backmux:"))
+                .unwrap_or(l)
+                .trim()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    if lines.len() > 3 {
+        lines = lines.split_off(lines.len() - 3);
+    }
+    let joined = lines.join(" | ");
+    let clipped: String = joined.chars().take(320).collect();
+    (!clipped.is_empty()).then_some(clipped)
+}

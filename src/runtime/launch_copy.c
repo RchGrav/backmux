@@ -50,7 +50,7 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         .chat_key = r->has_chat_key ? (unsigned char)r->chat_key : 0,
         .auto_remove = record->auto_remove,
         .inherited_home = record->dynamic_home ? home : NULL,
-        .sandbox = r->sandbox,
+        .sandbox = r->has_policy ? r->sandbox_explicit : r->sandbox,
         .sandbox_read_only = r->sandbox_read_only,
         .sandbox_network = r->has_sandbox_network ? r->sandbox_network : NULL,
         .sandbox_mountc = r->sandbox_mountc,
@@ -59,6 +59,7 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         .sandbox_tmpfs = r->sandbox_tmpfs,
         .sandbox_portc = r->sandbox_portc,
         .sandbox_ports = r->sandbox_ports,
+        .policy = r->has_policy ? r->policy : NULL,
     };
     return backmux_perform_start_options(inv, store, &opts) ? 1 : 0;
 }

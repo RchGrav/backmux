@@ -1185,6 +1185,8 @@ static int msg_action_impl(const struct backmux_invocation *inv,
     } else if (state_ended(t.st)) {
         fprintf(stderr, "backmux: %s has ended\n", t.label);
         rc = WAIT_EXIT_ENDED;
+    } else if (backmux_bridge_safe_pane_msg(user_store, &t.r, t.label, self_id, self_name, opname, text.p, text.len, &rc)) {
+        if (rc == 0 && made) backmux_operator_first_note(opname);
     } else {
         struct reqbuf req = {0};
         char num[96];

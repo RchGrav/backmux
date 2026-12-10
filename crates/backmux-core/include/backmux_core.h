@@ -233,6 +233,30 @@ int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
 /* --- Durable headless ACP broker server --- */
 
 typedef struct {
+    int pid;
+    int stdin_fd;
+    int stdout_fd;
+    int stderr_fd;
+    int life_fd; /* host sandbox proxy lifetime fd; -1 if none */
+} bm_acp_sandbox_child_t;
+
+/* Spawns an ACP harness child inside Backmux's sandbox.
+ * Returns 0 on success (filling `out`), 1 when the sandbox cannot start
+ * (caller falls back to unsandboxed + Ask), or -1 on non-sandbox fatal error. */
+typedef int (*bm_acp_sandbox_spawn_fn)(void *ctx,
+                                       const char *id,
+                                       const char *cwd,
+                                       const char *policy_name,
+                                       const char *mcp_bridge_dir,
+                                       const char *const *argv,
+                                       size_t argc,
+                                       const char *const *env_pairs,
+                                       size_t env_count,
+                                       bm_acp_sandbox_child_t *out,
+                                       char *err,
+                                       size_t err_cap);
+
+typedef struct {
     const char *id;                 /* Backmux process/session ID (required) */
     const char *store_dir;          /* Backmux store base directory (required) */
     const char *backmux_bin;        /* Absolute path to backmux binary (NULL defaults to current exe) */
@@ -240,6 +264,10 @@ typedef struct {
     const char *cwd;                /* Optional --cwd <dir> */
     const char *harness;            /* Optional built-in harness name */
     const char *vault_path;         /* Optional vault path for secrets & masking */
+    const char *policy;             /* Optional permission policy name (--policy) */
+    int sandbox_mode;               /* -1 follow policy, 0 --no-sandbox, 1 --sandbox */
+    bm_acp_sandbox_spawn_fn sandbox_spawn; /* Optional C sandbox child launcher */
+    void *sandbox_ctx;              /* Opaque context passed to sandbox_spawn */
     const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
     size_t command_argc;
 } bm_acp_serve_cfg_t;
@@ -350,6 +378,9 @@ int bm_mcp_run_server(const bm_mcp_server_cfg_t *cfg,
                       char *err,
                       size_t err_cap);
 
+/* Relays MCP JSON-RPC between stdio and a host-side bridge Unix socket. */
+int bm_mcp_run_bridge(const char *sock_path, char *err, size_t err_cap);
+
 /* Registers or updates an upstream MCP server in `registry_path`.
  * `secret_refs_csv` accepts comma-separated `ENV=SECRET_NAME` entries. */
 int bm_mcp_registry_add(const char *registry_path,
@@ -375,6 +406,7 @@ typedef struct {
     const char *version; /* Backmux build version string (optional) */
     const char *cwd;     /* Working directory displayed on startup (optional) */
     const char *store_dir; /* The user's store, where ACP broker sockets are (optional) */
+    int skip_permissions;  /* Nonzero for --dangerously-skip-permissions */
 } bm_interface_cfg_t;
 
 /* Runs the Backmux primary-screen interactive interface until exit. */
@@ -415,6 +447,44 @@ int bm_sandbox_proxy_reload(const char *ctl_sock_path,
                             size_t allow_host_count,
                             char *err,
                             size_t err_cap);
+
+/* --- Permission and sandbox policies --- */
+
+typedef struct {
+    int sandbox;          /* -1 unset, 0 off, 1 on */
+    int read_only;        /* -1 unset, 0 off, 1 on */
+    int skip_permissions; /* -1 unset, 0 off, 1 on */
+    char *network;        /* NULL if unset */
+    char **volumes;
+    size_t volume_count;
+    char **tmpfs;
+    size_t tmpfs_count;
+    char **ports;
+    size_t port_count;
+    char **exclude_sections;
+    size_t exclude_section_count;
+} bm_policy_t;
+
+/* Loads policy `name` from `<home>/.config/backmux/policies/<name>.txt`
+ * (or compiled-in `default` when `default.txt` is absent). Free with `bm_policy_free`. */
+int bm_policy_load(const char *home,
+                   const char *name,
+                   bm_policy_t **out,
+                   char *err,
+                   size_t err_cap);
+
+/* Frees a policy returned by `bm_policy_load`. */
+void bm_policy_free(bm_policy_t *policy);
+
+/* Looks up static skip-permission CLI flags for exact CLI binary `program`.
+ * Returns 1 if found (setting `*out_args` and `*out_count`), 0 otherwise. */
+int bm_acp_harness_skip_permissions_args(const char *program,
+                                         const char *const **out_args,
+                                         size_t *out_count);
+
+/* Returns 1 if `arg` is a permission/approval flag already handled by CLI
+ * binary `program` (exact match or `--flag=...`), 0 otherwise. */
+int bm_acp_harness_has_permission_flag(const char *program, const char *arg);
 
 #ifdef __cplusplus
 }
