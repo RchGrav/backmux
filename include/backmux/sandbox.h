@@ -66,7 +66,8 @@ struct backmux_sandbox_cfg {
     int set_env_count;
     struct backmux_sandbox_port ports[BACKMUX_SANDBOX_MAX_PORTS];
     int port_count;
-    char proxy_bridge_dir[BACKMUX_PATH_MAX]; /* host <store>/sandbox/<id>/bridge */
+    char proxy_bridge_dir[BACKMUX_PATH_MAX]; /* host <store>/sandbox/<sandbox_dir_name>/bridge */
+    char sandbox_dir_name[128]; /* per-launch basename stored in run record */
     int life_fd; /* write end of host proxy lifetime pipe; -1 = none */
     int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
 };

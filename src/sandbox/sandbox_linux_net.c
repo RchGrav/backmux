@@ -271,30 +271,41 @@ static int connect_loopback_nonblock(uint16_t port) {
     return fd;
 }
 
-static void add_conn(struct relay_conn *conns, int a_fd, int b_fd, bool http_503_on_full) {
-    if (a_fd < 0 || b_fd < 0) {
+static int find_free_conn_slot(const struct relay_conn *conns) {
+    for (int i = 0; i < SANDBOX_NET_MAX_CONNS; i++) {
+        if (!conns[i].in_use) return i;
+    }
+    return -1;
+}
+
+static void send_bridge_503_and_close(int cfd) {
+    /* Briefly drain incoming request bytes so the client does not receive
+     * TCP RST before reading the 503 response. */
+    struct pollfd p = {.fd = cfd, .events = POLLIN, .revents = 0};
+    if (poll(&p, 1, 100) > 0 && (p.revents & POLLIN)) {
+        char drain[4096];
+        ssize_t r = read(cfd, drain, sizeof(drain));
+        (void)r;
+    }
+    static const char busy[] =
+        "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
+        "Content-Length: 23\r\n\r\nProxy connection limit\n";
+    ssize_t w = write(cfd, busy, sizeof(busy) - 1);
+    (void)w;
+    (void)shutdown(cfd, SHUT_WR);
+    close(cfd);
+}
+
+static void bind_conn_slot(struct relay_conn *conns, int slot, int a_fd, int b_fd) {
+    if (slot < 0 || a_fd < 0 || b_fd < 0) {
         if (a_fd >= 0) close(a_fd);
         if (b_fd >= 0) close(b_fd);
         return;
     }
-    for (int i = 0; i < SANDBOX_NET_MAX_CONNS; i++) {
-        if (!conns[i].in_use) {
-            memset(&conns[i], 0, sizeof(conns[i]));
-            conns[i].a_fd = a_fd;
-            conns[i].b_fd = b_fd;
-            conns[i].in_use = true;
-            return;
-        }
-    }
-    if (http_503_on_full) {
-        static const char busy[] =
-            "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
-            "Content-Length: 24\r\n\r\nProxy connection limit\n";
-        ssize_t w = write(a_fd, busy, sizeof(busy) - 1);
-        (void)w;
-    }
-    close(a_fd);
-    close(b_fd);
+    memset(&conns[slot], 0, sizeof(conns[slot]));
+    conns[slot].a_fd = a_fd;
+    conns[slot].b_fd = b_fd;
+    conns[slot].in_use = true;
 }
 
 static bool pump_read(int fd, unsigned char *buf, size_t *off, size_t *len, bool *eof) {
@@ -400,8 +411,13 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
                     close(cfd);
                     continue;
                 }
+                int slot = find_free_conn_slot(conns);
+                if (slot < 0) {
+                    send_bridge_503_and_close(cfd);
+                    continue;
+                }
                 int ufd = connect_unix_nonblock(BACKMUX_SANDBOX_NET_PROXY_SOCK);
-                add_conn(conns, cfd, ufd, true);
+                bind_conn_slot(conns, slot, cfd, ufd);
             }
         }
 
@@ -414,8 +430,13 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
                         close(ufd);
                         continue;
                     }
+                    int slot = find_free_conn_slot(conns);
+                    if (slot < 0) {
+                        close(ufd);
+                        continue;
+                    }
                     int tfd = connect_loopback_nonblock(b->port_targets[i]);
-                    add_conn(conns, ufd, tfd, false);
+                    bind_conn_slot(conns, slot, ufd, tfd);
                 }
             }
         }

@@ -2,206 +2,37 @@
 
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::sandbox::allowlist::{normalize_host, resolve_and_validate, AllowList, ResolveError};
+use crate::sandbox::body::{forward_chunked, forward_content_length, BodyError, BodyFraming};
+use crate::sandbox::http_parse::{
+    has_strict_crlf, parse_request_line, validate_and_rewrite_headers, ProxyTarget,
+};
 use crate::sandbox::relay::relay_with_policy;
-use crate::sandbox::tls_sni::{parse_client_hello_sni, read_tls_client_hello};
+use crate::sandbox::tls_sni::{parse_client_hello_sni, read_tls_client_hello, SniError};
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const HEADER_DEADLINE: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_BLOCKED_LOG_BYTES: u64 = 1024 * 1024;
+
+pub struct BlockedLog {
+    path: PathBuf,
+    full: bool,
+}
 
 /// Shared state passed to each proxy client handler thread.
 pub struct ProxyContext {
     pub allowlist: Arc<RwLock<AllowList>>,
     pub generation: Arc<AtomicU64>,
     pub allow_loopback: bool,
-    pub blocked_log: Arc<Mutex<Option<std::path::PathBuf>>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ProxyTarget {
-    Connect {
-        host: String,
-        port: u16,
-    },
-    Http {
-        method: String,
-        host: String,
-        port: u16,
-        path: String,
-        version: String,
-    },
-}
-
-/// Parses an HTTP proxy request line into either `CONNECT` or an origin-bound HTTP request.
-pub fn parse_request_line(line: &str) -> Result<ProxyTarget, &'static str> {
-    let mut parts = line.split_whitespace();
-    let method = parts.next().ok_or("missing method")?;
-    let target = parts.next().ok_or("missing request target")?;
-    let version = parts.next().ok_or("missing HTTP version")?;
-    if parts.next().is_some() {
-        return Err("malformed request line");
-    }
-    if !version.starts_with("HTTP/1.") {
-        return Err("unsupported HTTP version");
-    }
-    if method.eq_ignore_ascii_case("CONNECT") {
-        let (host, port) = parse_host_port(target, 443)?;
-        return Ok(ProxyTarget::Connect { host, port });
-    }
-    let rest = target
-        .strip_prefix("http://")
-        .or_else(|| target.strip_prefix("HTTP://"))
-        .ok_or("plain proxy requests must use http:// absolute-URI")?;
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
-    if authority.contains('@') {
-        return Err("userinfo not allowed in proxy URI");
-    }
-    let (host, port) = parse_host_port(authority, 80)?;
-    Ok(ProxyTarget::Http {
-        method: method.to_string(),
-        host,
-        port,
-        path: path.to_string(),
-        version: version.to_string(),
-    })
-}
-
-/// Parses `host`, `host:port`, `[ipv6]`, or `[ipv6]:port`.
-pub fn parse_host_port(authority: &str, default_port: u16) -> Result<(String, u16), &'static str> {
-    if authority.is_empty() {
-        return Err("empty host");
-    }
-    if let Some(rest) = authority.strip_prefix('[') {
-        let end = rest.find(']').ok_or("unclosed IPv6 bracket")?;
-        let host = &rest[..end];
-        let after = &rest[end + 1..];
-        let port = if after.is_empty() {
-            default_port
-        } else if let Some(pstr) = after.strip_prefix(':') {
-            pstr.parse::<u16>().map_err(|_| "invalid port")?
-        } else {
-            return Err("invalid authority after IPv6 literal");
-        };
-        if port == 0 {
-            return Err("invalid port 0");
-        }
-        return Ok((host.to_string(), port));
-    }
-    if let Some(colon) = authority.rfind(':') {
-        let host = &authority[..colon];
-        let pstr = &authority[colon + 1..];
-        if host.is_empty() {
-            return Err("empty host");
-        }
-        let port = pstr.parse::<u16>().map_err(|_| "invalid port")?;
-        if port == 0 {
-            return Err("invalid port 0");
-        }
-        return Ok((host.to_string(), port));
-    }
-    Ok((authority.to_string(), default_port))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct ValidatedHeaders {
-    pub lines: Vec<String>,
-    pub has_body: bool,
-}
-
-/// Validates and rewrites plain-HTTP headers:
-/// - Refuses duplicate `Host` headers and any `Host` mismatching `url_host`.
-/// - Refuses conflicting `Content-Length` + `Transfer-Encoding` or differing
-///   duplicate `Content-Length` headers.
-/// - Strips hop-by-hop headers and rewrites canonical `Host:` + `Connection: close`.
-pub fn validate_and_rewrite_headers(
-    raw_headers: &str,
-    url_host: &str,
-    url_port: u16,
-) -> Result<ValidatedHeaders, &'static str> {
-    let mut out = Vec::new();
-    let mut host_seen = false;
-    let mut content_length: Option<u64> = None;
-    let mut has_te = false;
-    let norm_url_host = normalize_host(url_host);
-
-    for line in raw_headers.split("\r\n") {
-        if line.is_empty() {
-            continue;
-        }
-        let Some(colon) = line.find(':') else {
-            return Err("malformed HTTP header");
-        };
-        let name = line[..colon].trim();
-        let val = line[colon + 1..].trim();
-        let lower = name.to_ascii_lowercase();
-
-        match lower.as_str() {
-            "host" => {
-                if host_seen {
-                    return Err("duplicate Host header");
-                }
-                host_seen = true;
-                let (hdr_host, _) = parse_host_port(val, url_port).map_err(|_| "invalid Host header")?;
-                if normalize_host(&hdr_host) != norm_url_host {
-                    return Err("Host header does not match request URL");
-                }
-                continue; // Always rewritten canonically below.
-            }
-            "content-length" => {
-                let cl = val.parse::<u64>().map_err(|_| "invalid Content-Length")?;
-                if let Some(prev) = content_length {
-                    if prev != cl {
-                        return Err("conflicting Content-Length headers");
-                    }
-                    continue;
-                }
-                content_length = Some(cl);
-                out.push(format!("Content-Length: {cl}"));
-                continue;
-            }
-            "transfer-encoding" => {
-                has_te = true;
-                out.push(line.to_string());
-                continue;
-            }
-            "proxy-connection"
-            | "proxy-authorization"
-            | "connection"
-            | "keep-alive"
-            | "te"
-            | "upgrade" => continue,
-            _ => out.push(line.to_string()),
-        }
-    }
-
-    if has_te && content_length.is_some() {
-        return Err("conflicting Transfer-Encoding and Content-Length headers");
-    }
-
-    let host_hdr = if url_port == 80 {
-        format!("Host: {url_host}")
-    } else {
-        format!("Host: {url_host}:{url_port}")
-    };
-    out.insert(0, host_hdr);
-    out.push("Connection: close".to_string());
-
-    let has_body = has_te || content_length.unwrap_or(0) > 0;
-    Ok(ValidatedHeaders {
-        lines: out,
-        has_body,
-    })
+    pub blocked_log: Arc<Mutex<Option<BlockedLog>>>,
 }
 
 fn sanitize_header_value(s: &str) -> String {
@@ -211,17 +42,27 @@ fn sanitize_header_value(s: &str) -> String {
         .collect()
 }
 
-fn log_blocked(ctx: &ProxyContext, host: &str, reason: &str) {
-    let Ok(guard) = ctx.blocked_log.lock() else {
+pub fn log_blocked(ctx: &ProxyContext, host: &str, reason: &str) {
+    let Ok(mut guard) = ctx.blocked_log.lock() else {
         return;
     };
-    let Some(path) = guard.as_ref() else {
+    let Some(log) = guard.as_mut() else {
         return;
     };
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let clean = sanitize_header_value(host);
-        let _ = writeln!(f, "blocked host={clean} reason={reason}");
+    if log.full {
+        return;
     }
+    let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log.path) else {
+        return;
+    };
+    let cur_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if cur_len >= MAX_BLOCKED_LOG_BYTES {
+        let _ = writeln!(f, "log full");
+        log.full = true;
+        return;
+    }
+    let clean = sanitize_header_value(host);
+    let _ = writeln!(f, "blocked host={clean} reason={reason}");
 }
 
 pub fn send_error(
@@ -309,6 +150,10 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
             return;
         }
     };
+    if !has_strict_crlf(head_str) {
+        send_error(&mut client, 400, "Bad Request", None, "Malformed line ending\n");
+        return;
+    }
     let (req_line, raw_headers) = match head_str.find("\r\n") {
         Some(i) => (&head_str[..i], &head_str[i + 2..]),
         None => (head_str, ""),
@@ -328,13 +173,12 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
 
     if matches!(target, ProxyTarget::Connect { .. }) && port != 443 && !ctx.allow_loopback {
         log_blocked(&ctx, host, "port_not_allowed");
-        send_error(
-            &mut client,
-            403,
-            "Forbidden",
-            Some(host),
-            "CONNECT is restricted to port 443\n",
-        );
+        send_error(&mut client, 403, "Forbidden", Some(host), "CONNECT is restricted to port 443\n");
+        return;
+    }
+    if matches!(target, ProxyTarget::Http { .. }) && port != 80 && !ctx.allow_loopback {
+        log_blocked(&ctx, host, "port_not_allowed");
+        send_error(&mut client, 403, "Forbidden", Some(host), "HTTP is restricted to port 80\n");
         return;
     }
 
@@ -378,15 +222,11 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
     let leftover = &buf[head_end..];
     match target {
         ProxyTarget::Connect { host, .. } => {
-            if client
-                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                .is_err()
-            {
+            if client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").is_err() {
                 return;
             }
             let _ = client.flush();
 
-            // Read TLS ClientHello and verify SNI matches CONNECT host BEFORE dialing upstream.
             let hello_deadline = Instant::now() + HEADER_DEADLINE;
             let Ok(c_for_timeout) = client.try_clone() else {
                 return;
@@ -401,16 +241,23 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                     return;
                 }
             };
-            let sni = match parse_client_hello_sni(&hello) {
-                Ok(s) => s,
+            let is_ip_literal = normalize_host(&host).parse::<IpAddr>().is_ok();
+            match parse_client_hello_sni(&hello) {
+                Ok(sni) => {
+                    if normalize_host(&sni) != normalize_host(&host) {
+                        log_blocked(&ctx, &host, "sni_mismatch");
+                        return;
+                    }
+                }
+                Err(SniError::MissingSni) if is_ip_literal => {}
+                Err(SniError::EchNotAllowed) => {
+                    log_blocked(&ctx, &host, "ech_not_allowed");
+                    return;
+                }
                 Err(_) => {
                     log_blocked(&ctx, &host, "missing_or_invalid_sni");
                     return;
                 }
-            };
-            if normalize_host(&sni) != normalize_host(&host) {
-                log_blocked(&ctx, &host, "sni_mismatch");
-                return;
             }
 
             let mut upstream = match connect_any(&addrs) {
@@ -436,15 +283,15 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                     return;
                 }
             };
-            if !validated.has_body && !leftover.is_empty() {
-                send_error(
-                    &mut client,
-                    400,
-                    "Bad Request",
-                    None,
-                    "Pipelined requests are not allowed\n",
-                );
+            if validated.body == BodyFraming::None && !leftover.is_empty() {
+                send_error(&mut client, 400, "Bad Request", None, "Pipelined requests are not allowed\n");
                 return;
+            }
+            if let BodyFraming::ContentLength(cl) = validated.body {
+                if (leftover.len() as u64) > cl {
+                    send_error(&mut client, 400, "Bad Request", None, "Extra bytes after Content-Length\n");
+                    return;
+                }
             }
             let mut upstream = match connect_any(&addrs) {
                 Ok(s) => s,
@@ -459,23 +306,32 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                 req_out.push_str("\r\n");
             }
             req_out.push_str("\r\n");
-            if upstream.write_all(req_out.as_bytes()).is_err() {
+            if upstream.write_all(req_out.as_bytes()).is_err() || upstream.flush().is_err() {
                 return;
             }
-            if !leftover.is_empty() && upstream.write_all(leftover).is_err() {
+            let body_res = match validated.body {
+                BodyFraming::None => Ok(()),
+                BodyFraming::ContentLength(cl) => {
+                    forward_content_length(&mut client, &mut upstream, leftover, cl)
+                }
+                BodyFraming::Chunked => forward_chunked(&mut client, &mut upstream, leftover),
+            };
+            if let Err(err) = body_res {
+                if err == BodyError::Malformed {
+                    send_error(&mut client, 400, "Bad Request", None, "Malformed request body\n");
+                }
                 return;
             }
-            let _ = upstream.flush();
-            relay_with_policy(client, upstream, &ctx, &host, cur_gen, validated.has_body);
+            // Relay response only (do NOT half-close upstream; Connection: close is already set).
+            relay_with_policy(client, upstream, &ctx, &host, cur_gen, false);
         }
     }
 }
 
 /// Ensures `blocked.log` parent path is recorded safely.
-pub fn init_blocked_log(sandbox_dir: &Path) -> Arc<Mutex<Option<std::path::PathBuf>>> {
-    Arc::new(Mutex::new(Some(sandbox_dir.join("blocked.log"))))
+pub fn init_blocked_log(sandbox_dir: &Path) -> Arc<Mutex<Option<BlockedLog>>> {
+    Arc::new(Mutex::new(Some(BlockedLog {
+        path: sandbox_dir.join("blocked.log"),
+        full: false,
+    })))
 }
-
-#[cfg(test)]
-#[path = "http_tests.rs"]
-mod tests;

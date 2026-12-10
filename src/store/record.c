@@ -64,6 +64,7 @@ const struct backmux_record_field backmux_record_fields[] = {
     F("sandbox", RF_BOOL, 0, recipe.sandbox),
     F("sandbox_read_only", RF_BOOL, 0, recipe.sandbox_read_only),
     SH("sandbox_network", RF_NONEMPTY, recipe.sandbox_network, recipe.has_sandbox_network),
+    SH("sandbox_dir", RF_NONEMPTY, sandbox_dir, has_sandbox_dir),
     FH("restart_delay_seconds", RF_INT, 0, recipe.restart_delay_seconds, recipe.has_restart_delay),
     FH("invoked_by_uid", RF_UID, 0, invoked_by_uid, has_invocation),
     FH("invoked_by_gid", RF_GID, 0, invoked_by_gid, has_invocation),

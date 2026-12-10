@@ -214,29 +214,36 @@ else
     fail "--sandbox default network / long HOME (rc=$rc out=$out)"
 fi
 
-# 3. SSRF protection & non-443 CONNECT restriction WITHOUT BACKMUX_TEST_PROXY_ALLOW_LOOPBACK.
+# 3. SSRF protection, non-80 HTTP, non-443 CONNECT, and '@' in CONNECT target.
 cat > "$TEST_ROOT/work/ssrf_probe.py" <<'PY'
 import os, socket, sys, urllib.parse
 srv_port = int(sys.argv[1])
 p = urllib.parse.urlparse(os.environ["HTTP_PROXY"])
-with socket.create_connection((p.hostname, p.port), timeout=5) as s:
-    s.sendall(f"GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n".encode())
-    resp = s.recv(4096)
+def ask(req: bytes) -> bytes:
+    with socket.create_connection((p.hostname, p.port), timeout=5) as s:
+        s.sendall(req)
+        return s.recv(4096)
+
+resp = ask(b"GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
 assert resp.startswith(b"HTTP/1.1 403") and b"SSRF protection" in resp, f"expected SSRF 403: {resp!r}"
 
-with socket.create_connection((p.hostname, p.port), timeout=5) as s:
-    s.sendall(b"CONNECT localhost:22 HTTP/1.1\r\nHost: localhost:22\r\n\r\n")
-    resp2 = s.recv(4096)
+resp_http80 = ask(f"GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\n\r\n".encode())
+assert resp_http80.startswith(b"HTTP/1.1 403") and b"port 80" in resp_http80, f"expected port-80 403: {resp_http80!r}"
+
+resp2 = ask(b"CONNECT localhost:22 HTTP/1.1\r\nHost: localhost:22\r\n\r\n")
 assert resp2.startswith(b"HTTP/1.1 403") and b"port 443" in resp2, f"expected port-443 403: {resp2!r}"
-print("SSRF_AND_PORT443_OK")
+
+resp3 = ask(b"CONNECT user@localhost:443 HTTP/1.1\r\nHost: localhost:443\r\n\r\n")
+assert resp3.startswith(b"HTTP/1.1 400") and b"X-Backmux-Blocked" not in resp3, f"expected 400 on @: {resp3!r}"
+print("SSRF_AND_PORTS_OK")
 PY
 out=""
 rc=0
 out="$(env -u BACKMUX_TEST_PROXY_ALLOW_LOOPBACK "$BIN" run --sandbox --network testallow -- python3 "$TEST_ROOT/work/ssrf_probe.py" "$SRV_PORT" 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SSRF_AND_PORT443_OK"; then
-    pass "SSRF blocks loopback and CONNECT blocks non-443 ports with 403"
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SSRF_AND_PORTS_OK"; then
+    pass "SSRF blocks loopback, HTTP restricts port 80, CONNECT restricts port 443 and refuses @"
 else
-    fail "SSRF / port-443 defense (rc=$rc out=$out)"
+    fail "SSRF / port defense (rc=$rc out=$out)"
 fi
 
 # 4. Live `backmux network disconnect` cuts an ALREADY-OPEN CONNECT tunnel + reconnect restores 200.
@@ -310,8 +317,11 @@ wait_file() {
     return 1
 }
 
-if wait_file "$TEST_ROOT/work/tunnel_state.txt" "OPEN" && wait_file "$TEST_ROOT/work/live_status.txt" "200"; then
-    pass "live sandboxed process opens CONNECT tunnel and reaches allowed host (200)"
+if wait_file "$TEST_ROOT/work/tunnel_state.txt" "OPEN" && \
+   wait_file "$TEST_ROOT/work/live_status.txt" "200" && \
+   grep -q '"sandbox_dir":' "$HOME/.local/state/backmux/$live_id.json" && \
+   [ ! -e "$HOME/.local/state/backmux/sandbox/$live_id.active" ]; then
+    pass "live sandboxed process opens CONNECT tunnel, records sandbox_dir (no .active), returns 200"
 else
     fail "live initial state (tun=$(cat "$TEST_ROOT/work/tunnel_state.txt" 2>/dev/null) st=$(cat "$TEST_ROOT/work/live_status.txt" 2>/dev/null))"
 fi
@@ -335,15 +345,13 @@ fi
 
 "$BIN" kill live_net >/dev/null 2>&1 || true
 for _ in $(seq 1 30); do
-    if [ ! -e "$HOME/.local/state/backmux/sandbox/$live_id.active" ] && \
-       ! ls "$HOME/.local/state/backmux/sandbox/$live_id".* >/dev/null 2>&1; then
+    if ! ls "$HOME/.local/state/backmux/sandbox/$live_id".* >/dev/null 2>&1; then
         break
     fi
     sleep 0.1
 done
-if [ ! -e "$HOME/.local/state/backmux/sandbox/$live_id.active" ] && \
-   ! ls "$HOME/.local/state/backmux/sandbox/$live_id".* >/dev/null 2>&1; then
-    pass "host proxy cleans up unique sandbox dir and .active pointer on process exit"
+if ! ls "$HOME/.local/state/backmux/sandbox/$live_id".* >/dev/null 2>&1; then
+    pass "host proxy cleans up unique sandbox dir on process exit"
 else
     fail "sandbox dir for $live_id still exists after process exit"
 fi

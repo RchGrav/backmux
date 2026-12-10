@@ -146,8 +146,16 @@ fn is_forbidden_v6(v6: Ipv6Addr, allow_loopback: bool) -> bool {
         );
         return is_forbidden_v4(v4, allow_loopback);
     }
-    // NAT64 well-known prefix: 64:ff9b::/96
-    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0; 4] {
+    // NAT64 well-known prefix (64:ff9b::/96) and local-use prefix (64:ff9b:1::/48)
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && (segs[2..6] == [0; 4] || segs[2] == 0x0001) {
+        return true;
+    }
+    // IPv4-translated addresses: ::ffff:0:0:0/96
+    if segs[0..4] == [0; 4] && segs[4] == 0xffff && segs[5] == 0 {
+        return true;
+    }
+    // Teredo tunneling prefix: 2001::/32
+    if segs[0] == 0x2001 && segs[1] == 0x0000 {
         return true;
     }
     // 6to4 tunneling prefix: 2002::/16
@@ -264,6 +272,9 @@ mod tests {
             "fe80::1",
             "ff02::1",
             "64:ff9b::1.1.1.1",
+            "64:ff9b:1::1",
+            "::ffff:0:127.0.0.1",
+            "2001:0::1",
             "2002:7f00:0001::1",
             "::10.0.0.1",
             "::ffff:10.0.0.1",
