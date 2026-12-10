@@ -129,17 +129,18 @@ void mux_draw_help(struct mux *m) {
         }
     }
     int inner_h = left.height > right.height ? left.height : right.height;
-    int w = left.width + 4, h = inner_h + 4;
+    int pad = inner_h + 4 <= m->arows ? 1 : 0;
+    int w = left.width + 4, h = inner_h + 2 + 2 * pad;
     if (split < n) w += right.width + 2;
     if (w > m->tcols) w = m->tcols;
     if (h > m->arows) h = m->arows;
-    if (w < 20 || h < 5) return;
+    if (w < 20 || h < 3 + 2 * pad) return;
     if (left.width > w - 4) {
         left.width = w - 4;
         if (left.key_width > left.width / 2) left.key_width = left.width / 2;
     }
-    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, last = y + h - 3;
+    int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, top = y + 1 + pad, last = y + h - 2 - pad;
     mux_draw_frame(m, y, x, h, w, title, "any key or click closes");
-    draw_help_lines(m, l, split, y + 2, x + 2, left.width, left.key_width, last);
-    if (split < n) draw_help_lines(m, l + split, n - split, y + 2, x + left.width + 4, right.width, right.key_width, last);
+    draw_help_lines(m, l, split, top, x + 2, left.width, left.key_width, last);
+    if (split < n) draw_help_lines(m, l + split, n - split, top, x + left.width + 4, right.width, right.key_width, last);
 }

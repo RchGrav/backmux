@@ -277,4 +277,54 @@ grep -q '─' <<<"$screen" || fail "bare backmux interface missing rules: $scree
 grep -q 'Backmux ' <<<"$screen" || fail "bare backmux interface missing welcome line: $screen"
 "$BM" end ui-bare >/dev/null || fail "end ui-bare failed"
 
+# 12. Ctrl-Space / opens a new backmux interface pane from plain attach and
+#     from a Backmux terminal, inheriting the active pane's working directory
+#     and following prefix Enter placement (A, D, B, C), and Ctrl-Space ? fits 80x24.
+"$BM" config set start shell >/dev/null || fail "config set start shell failed"
+"$BM" config set wizard skipped >/dev/null || fail "config set wizard skipped failed"
+"$BM" detach --name ui-src -- /bin/sh -c "cd \"$WORK\" && echo SRC_READY && exec sleep 60" >/dev/null \
+  || fail "detach ui-src failed"
+"$BM" wait ui-src --match 'SRC_READY' --timeout 5000 >/dev/null || fail "ui-src did not start"
+"$BM" detach --name ui-attach --size 120 30 -- env -u BACKMUX_ID "$BM" attach ui-src >/dev/null \
+  || fail "detach ui-attach failed"
+"$BM" wait ui-attach --match 'SRC_READY' --timeout 5000 >/dev/null || fail "ui-attach did not attach"
+"$BM" send ui-attach -k C-Space -k '/' || fail "send Ctrl-Space / to plain attach failed"
+"$BM" wait ui-attach --match 'idle ·' --timeout 5000 >/dev/null \
+  || fail "Ctrl-Space / from plain attach did not open interface: $("$BM" peek ui-attach)"
+screen="$("$BM" peek ui-attach)"
+grep -q '1D' <<<"$screen" || fail "Ctrl-Space / pane did not land in quad 1D: $screen"
+grep -q 'Backmux ' <<<"$screen" || fail "Ctrl-Space / interface missing welcome line: $screen"
+grep -q "$WORK" <<<"$screen" || fail "Ctrl-Space / interface did not inherit cwd $WORK: $screen"
+# The new interface pane has focus: /help renders and /exit closes it.
+"$BM" send ui-attach '/help' --enter || fail "send /help to new interface pane failed"
+"$BM" wait ui-attach --match 'Leave the interface' --timeout 5000 >/dev/null \
+  || fail "new interface pane did not receive /help: $("$BM" peek ui-attach)"
+"$BM" send ui-attach '/exit' --enter || fail "send /exit to new interface pane failed"
+"$BM" wait ui-attach --idle 300 --timeout 3000 >/dev/null || true
+if "$BM" peek ui-attach | grep -q '1D'; then
+  fail "interface pane remained after /exit: $("$BM" peek ui-attach)"
+fi
+"$BM" end ui-attach ui-src >/dev/null 2>&1 || true
+
+# In a Backmux terminal at 80x24: Ctrl-Space ? shows both / and the bottom line
+# without clipping, and two Ctrl-Space / presses place panes at 1D then 1B.
+"$BM" detach --name ui-mux --size 80 24 -- env -u BACKMUX_ID "$BM" shell -- /bin/sh -c "cd \"$WORK\" && echo MUX_READY && exec sleep 60" >/dev/null \
+  || fail "detach ui-mux failed"
+"$BM" wait ui-mux --match 'MUX_READY' --timeout 5000 >/dev/null || fail "ui-mux did not start"
+"$BM" send ui-mux -k C-Space -k '?' || fail "send Ctrl-Space ? failed"
+"$BM" wait ui-mux --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || fail "help overlay did not open"
+help_screen="$("$BM" peek ui-mux)"
+grep -q 'New pane (interface)' <<<"$help_screen" || fail "80x24 help overlay missing interface key: $help_screen"
+grep -q 'Apply tmux layout' <<<"$help_screen" || fail "80x24 help overlay clipped bottom line: $help_screen"
+"$BM" send ui-mux -k Escape || fail "dismiss help failed"
+# Hide chat so the right panes are unobstructed.
+"$BM" send ui-mux -k C-Space -k c || fail "focus chat failed"
+"$BM" send ui-mux -k Escape || fail "hide chat failed"
+"$BM" send ui-mux -k C-Space -k '/' || fail "send first Ctrl-Space / in mux failed"
+"$BM" wait ui-mux --match '1D' --timeout 5000 >/dev/null || fail "first Ctrl-Space / did not open 1D: $("$BM" peek ui-mux)"
+"$BM" wait ui-mux --match 'idle ·' --timeout 5000 >/dev/null || fail "first Ctrl-Space / missing interface status: $("$BM" peek ui-mux)"
+"$BM" send ui-mux -k C-Space -k '/' || fail "send second Ctrl-Space / in mux failed"
+"$BM" wait ui-mux --match '1B' --timeout 5000 >/dev/null || fail "second Ctrl-Space / did not open 1B: $("$BM" peek ui-mux)"
+"$BM" end ui-mux >/dev/null 2>&1 || true
+
 echo "test_interface: PASS"

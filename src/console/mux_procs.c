@@ -311,3 +311,34 @@ void mux_new_terminal(struct mux *m, int at) {
     }
     (void)open_pane_id(m, id, "terminal", at);
 }
+
+/* A new pane (prefix /): backmux interface, started in the background in
+ * the active pane's working directory and placed the same way as prefix
+ * Enter (mux_new_terminal). */
+void mux_new_interface(struct mux *m, int at) {
+    if (mux_pane_total(m) >= MUX_MAX_PANES) {
+        mux_notice(m, MUX_PANES_FULL);
+        return;
+    }
+    char self[BACKMUX_PATH_MAX];
+    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
+        mux_notice(m, "cannot find backmux itself");
+        return;
+    }
+    char cwd[BACKMUX_PATH_MAX];
+    mux_active_cwd(m, cwd, sizeof(cwd));
+    char err[200], id[ID_STR_LEN + 8];
+    char *args[8];
+    int n = 0;
+    args[n++] = "-dt";
+    if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
+    args[n++] = "--";
+    args[n++] = self;
+    args[n++] = "interface";
+    args[n] = NULL;
+    if (mux_run_self_in(cwd[0] ? cwd : NULL, args, err, sizeof(err), id, sizeof(id)) != 0 || !id[0]) {
+        mux_notice(m, "cannot start backmux interface: %s", err[0] ? err : "backmux failed");
+        return;
+    }
+    (void)open_pane_id(m, id, "interface", at);
+}
