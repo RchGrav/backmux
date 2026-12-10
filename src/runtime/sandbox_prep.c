@@ -1,6 +1,6 @@
 /* runtime/sandbox_prep.c - assemble sandbox configuration from launch options,
- * hide Backmux's store/config/vault paths, copy/free recipe sandbox metadata,
- * and apply sandbox in direct/supervisor child paths. */
+ * hide Backmux's store/config/vault paths, populate env allow-list, copy/free
+ * recipe sandbox metadata, and apply sandbox in direct/supervisor child paths. */
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
@@ -19,6 +19,20 @@ static void add_hidden_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     }
 }
 
+static void add_allow_env_from_spec(struct backmux_sandbox_cfg *cfg, const char *spec) {
+    if (!cfg || !spec || !spec[0] || cfg->allow_env_count >= BACKMUX_SANDBOX_MAX_ALLOW_ENV) return;
+    const char *eq = strchr(spec, '=');
+    size_t klen = eq ? (size_t)(eq - spec) : strlen(spec);
+    if (klen == 0 || klen >= sizeof(cfg->allow_env[0])) return;
+    char key[128];
+    memcpy(key, spec, klen);
+    key[klen] = '\0';
+    for (int i = 0; i < cfg->allow_env_count; i++) {
+        if (strcmp(cfg->allow_env[i], key) == 0) return;
+    }
+    memcpy(cfg->allow_env[cfg->allow_env_count++], key, klen + 1);
+}
+
 int backmux_sandbox_prepare(const struct backmux_invocation *inv,
                             const struct backmux_store *store,
                             const struct backmux_start_options *opts,
@@ -26,6 +40,11 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
                             struct backmux_sandbox_cfg **out) {
     *out = NULL;
     if (!opts || !opts->sandbox) return 0;
+
+    if (opts->host && opts->host[0]) {
+        fprintf(stderr, "backmux: error: --sandbox cannot be combined with --host yet\n");
+        return BACKMUX_EXIT_USAGE;
+    }
 
     struct backmux_sandbox_cfg *cfg = calloc(1, sizeof(*cfg));
     if (!cfg) {
@@ -43,6 +62,13 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         snprintf(cfg->cwd, sizeof(cfg->cwd), "%s", cwd);
     } else if (!getcwd(cfg->cwd, sizeof(cfg->cwd))) {
         cfg->cwd[0] = '\0';
+    }
+
+    const char *home = (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0])
+                           ? inv->invoking_home
+                           : getenv("HOME");
+    if (home && home[0] == '/') {
+        snprintf(cfg->home, sizeof(cfg->home), "%s", home);
     }
 
     char err[256] = {0};
@@ -86,6 +112,10 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         snprintf(cfg->tmpfs[cfg->tmpfs_count++], sizeof(cfg->tmpfs[0]), "%s", opts->sandbox_tmpfs[i]);
     }
 
+    /* Explicit -e and --secret keys pass through the strict env allow-list. */
+    for (int i = 0; i < opts->envc; i++) add_allow_env_from_spec(cfg, opts->env[i]);
+    for (int i = 0; i < opts->secretc; i++) add_allow_env_from_spec(cfg, opts->secrets[i]);
+
     /* Always hide the store, vault, and ~/.config/backmux. */
     if (store && store->base[0]) {
         add_hidden_path(cfg, store->base);
@@ -94,16 +124,13 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
             add_hidden_path(cfg, vault_path);
         }
     }
-    const char *home = (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0])
-                           ? inv->invoking_home
-                           : getenv("HOME");
-    if (home && home[0] == '/') {
+    if (cfg->home[0]) {
         char cfg_dir[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config/%s", home, BACKMUX_DIR_NAME) == 0) {
+        if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config/%s", cfg->home, BACKMUX_DIR_NAME) == 0) {
             add_hidden_path(cfg, cfg_dir);
         }
         char state_dir[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(state_dir, sizeof(state_dir), "%s/.local/state/%s", home, BACKMUX_DIR_NAME) == 0) {
+        if (backmux_checked_snprintf(state_dir, sizeof(state_dir), "%s/.local/state/%s", cfg->home, BACKMUX_DIR_NAME) == 0) {
             add_hidden_path(cfg, state_dir);
         }
     }
@@ -141,15 +168,17 @@ void backmux_sandbox_exec_or_fail(const struct backmux_sandbox_cfg *cfg,
         int e = errno ? errno : EPERM;
         if (handshake_fd >= 0) {
             backmux_write_exec_handshake_msg(handshake_fd, e, err);
-        } else if (err[0]) {
-            fprintf(stderr, "backmux: error: %s\n", err);
+        } else {
+            fprintf(stderr, "backmux: cannot restart '%s': %s\n", exec_path, err[0] ? err : strerror(e));
         }
         _exit(127);
     }
     execv(exec_path, argv);
+    int e = errno ? errno : EIO;
     if (handshake_fd >= 0) {
-        int e = errno ? errno : EIO;
         (void)backmux_write_all(handshake_fd, &e, sizeof(e));
+    } else {
+        fprintf(stderr, "backmux: cannot restart '%s': %s\n", exec_path, strerror(e));
     }
     _exit(127);
 }

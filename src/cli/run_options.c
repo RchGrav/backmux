@@ -210,6 +210,10 @@ int cli_validate_sandbox_options(const struct cli_run_options *run) {
         }
         return 0;
     }
+    if (run->host && run->host[0]) {
+        fprintf(stderr, "backmux: error: --sandbox cannot be combined with --host yet\n");
+        return BACKMUX_EXIT_USAGE;
+    }
     char err[256] = {0};
     for (int i = 0; i < run->sandbox_mountc; i++) {
         if (backmux_sandbox_parse_mount(run->sandbox_mounts[i], NULL, err, sizeof(err)) != 0) {

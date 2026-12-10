@@ -2,14 +2,16 @@
 #ifndef BACKMUX_SANDBOX_H
 #define BACKMUX_SANDBOX_H
 
-/* sandbox: Backmux's own process sandbox (Linux namespaces + Landlock +
- * seccomp-BPF; macOS Seatbelt via sandbox-exec). Depends only on core. */
+/* sandbox: Backmux's own process sandbox (Linux namespaces + seccomp-BPF +
+ * Landlock ABI v6 scoping; macOS Seatbelt via sandbox-exec). Depends only on core. */
 
 #include "backmux/config.h"
 
-#define BACKMUX_SANDBOX_MAX_MOUNTS 32
-#define BACKMUX_SANDBOX_MAX_TMPFS  16
-#define BACKMUX_SANDBOX_MAX_HIDDEN 16
+#define BACKMUX_SANDBOX_MAX_MOUNTS    32
+#define BACKMUX_SANDBOX_MAX_TMPFS     16
+#define BACKMUX_SANDBOX_MAX_HIDDEN    16
+#define BACKMUX_SANDBOX_MAX_RW        16
+#define BACKMUX_SANDBOX_MAX_ALLOW_ENV 64
 
 struct backmux_sandbox_mount {
     char host[BACKMUX_PATH_MAX];
@@ -26,8 +28,13 @@ struct backmux_sandbox_cfg {
     int tmpfs_count;
     char network[64]; /* "", "none", "host", "default", or network name */
     char cwd[BACKMUX_PATH_MAX];
+    char home[BACKMUX_PATH_MAX];
     char hidden_paths[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
     int hidden_count;
+    char rw_paths[BACKMUX_SANDBOX_MAX_RW][BACKMUX_PATH_MAX];
+    int rw_count;
+    char allow_env[BACKMUX_SANDBOX_MAX_ALLOW_ENV][128];
+    int allow_env_count;
     int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
 };
 
@@ -45,16 +52,17 @@ int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap)
 int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
                                  char *err, size_t err_cap);
 
-/* Drop BACKMUX_* control variables from the current process environment. */
+/* Filter process environment to the strict sandbox allow-list plus cfg->allow_env. */
+void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg);
 void backmux_sandbox_filter_env(void);
 
-/* Apply the sandbox to the current (child) process in place.
+/* Apply the sandbox to the current (child) process in place (without PID ns fork).
  * Fails closed: returns -1 with errno and err set on any refusal or error. */
 int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg,
                           char *err, size_t err_cap);
 
-/* Apply the sandbox (preserving keep_fd > 2 if >= 0) and exec the program.
- * Only returns on error (-1 with errno and err set). */
+/* Apply the full sandbox (including PID namespace init on Linux, preserving keep_fd > 2
+ * if >= 0) and exec the program. Only returns on error (-1 with errno and err set). */
 int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
                          const char *exec_path, char *const *argv,
                          char *err, size_t err_cap);

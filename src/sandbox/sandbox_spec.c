@@ -16,6 +16,14 @@ void backmux_sandbox_set_err(char *err, size_t err_cap, const char *fmt, ...) {
     va_end(ap);
 }
 
+bool backmux_sandbox_is_root(void) {
+#ifdef BACKMUX_TESTING
+    const char *fake = getenv("BACKMUX_TEST_FAKE_ROOT");
+    if (fake && fake[0]) return true;
+#endif
+    return geteuid() == 0 || getuid() == 0;
+}
+
 static bool path_has_dotdot(const char *p) {
     if (!p || !*p) return false;
     const char *s = p;
@@ -134,7 +142,6 @@ int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap)
             return -1;
         }
     }
-    /* Named networks and 'default' require the outbound proxy (next step). */
     backmux_sandbox_set_err(err, err_cap,
                             "--network '%s' requires the sandbox network proxy (not yet enabled; use --network none or --network host)",
                             net);
@@ -148,6 +155,10 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
         return -1;
     }
     if (!cfg->enabled) return 0;
+    if (backmux_sandbox_is_root()) {
+        backmux_sandbox_set_err(err, err_cap, "--sandbox cannot be used as root");
+        return -1;
+    }
     if (cfg->mount_count < 0 || cfg->mount_count > BACKMUX_SANDBOX_MAX_MOUNTS) {
         backmux_sandbox_set_err(err, err_cap, "too many sandbox volume mounts (max %d)", BACKMUX_SANDBOX_MAX_MOUNTS);
         return -1;
@@ -158,6 +169,10 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
     }
     if (cfg->hidden_count < 0 || cfg->hidden_count > BACKMUX_SANDBOX_MAX_HIDDEN) {
         backmux_sandbox_set_err(err, err_cap, "too many hidden sandbox paths (max %d)", BACKMUX_SANDBOX_MAX_HIDDEN);
+        return -1;
+    }
+    if (cfg->rw_count < 0 || cfg->rw_count > BACKMUX_SANDBOX_MAX_RW) {
+        backmux_sandbox_set_err(err, err_cap, "too many writable sandbox paths (max %d)", BACKMUX_SANDBOX_MAX_RW);
         return -1;
     }
     if (backmux_sandbox_validate_network(cfg->network, err, err_cap) != 0) return -1;
@@ -180,20 +195,40 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
     return 0;
 }
 
-void backmux_sandbox_filter_env(void) {
+static bool env_key_allowed(const struct backmux_sandbox_cfg *cfg, const char *key) {
+    /* Control variables never enter a sandbox. */
+    if (strncmp(key, "BACKMUX_", 8) == 0) return false;
+    static const char *const base_allow[] = {
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "LANG", "TZ"
+    };
+    for (size_t i = 0; i < sizeof(base_allow) / sizeof(base_allow[0]); i++) {
+        if (strcmp(key, base_allow[i]) == 0) return true;
+    }
+    if (strncmp(key, "LC_", 3) == 0) return true;
+    if (cfg) {
+        for (int i = 0; i < cfg->allow_env_count; i++) {
+            if (cfg->allow_env[i][0] && strcmp(key, cfg->allow_env[i]) == 0) return true;
+        }
+    }
+    return false;
+}
+
+void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg) {
     if (!environ) return;
-    /* Restart scan after each unsetenv because unsetenv shifts environ[]. */
+    /* Strict allow-list: drop every variable not explicitly permitted. */
     for (;;) {
         bool removed = false;
         for (char **e = environ; *e; e++) {
-            if (strncmp(*e, "BACKMUX_", 8) == 0) {
-                const char *eq = strchr(*e, '=');
-                if (!eq || eq == *e) continue;
-                size_t klen = (size_t)(eq - *e);
-                if (klen >= 256) continue;
-                char key[256];
-                memcpy(key, *e, klen);
-                key[klen] = '\0';
+            const char *eq = strchr(*e, '=');
+            if (!eq || eq == *e) continue;
+            size_t klen = (size_t)(eq - *e);
+            if (klen >= 256) {
+                continue;
+            }
+            char key[256];
+            memcpy(key, *e, klen);
+            key[klen] = '\0';
+            if (!env_key_allowed(cfg, key)) {
                 (void)unsetenv(key);
                 removed = true;
                 break;
@@ -201,6 +236,10 @@ void backmux_sandbox_filter_env(void) {
         }
         if (!removed) break;
     }
+}
+
+void backmux_sandbox_filter_env(void) {
+    backmux_sandbox_filter_env_cfg(NULL);
 }
 
 void backmux_sandbox_close_extra_fds(int keep_fd) {
