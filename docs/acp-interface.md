@@ -89,8 +89,21 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    agents without permission prompts (section 9.5), so a protection that
    fails silently puts that person's work at risk.
 
-   The protection layer is thin and stays out of the way. **(decided,
-   the owner, 2026-12-10)** It asks no questions while an agent works,
+   The owner's own image for this layer, kept in the owner's words:
+
+   > Your agent security shouldn't be a firewall that locks agents in a
+   > cage. It should be a Diamond-Like Carbon (DLC) coating on the
+   > execution runtime. Traditional guardrails act like mechanical
+   > brakes, adding friction, latency, and constant permission stalls
+   > that grind workflows to a halt. A DLC security layer is atomically
+   > thin, near-diamond hard, and frictionless: agents move at full
+   > velocity without drag or interruption, while prompt injections,
+   > credential leaks, and rogue side effects simply cannot bond to the
+   > surface. It doesn't block the work; it makes malicious state
+   > impossible to stick.
+
+   What the image requires, in plain terms: the protection layer is thin
+   and stays out of the way. **(decided, the owner, 2026-12-10)** It asks no questions while an agent works,
    and it adds little time to a launch. On 2026-12-10, `--sandbox` added
    2 ms to starting a program with `--network none`, and 19 ms with the
    allow-list proxy. Unwanted changes do not outlast the launch. After a
