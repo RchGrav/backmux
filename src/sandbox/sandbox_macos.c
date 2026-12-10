@@ -123,8 +123,8 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     struct sbpl_buf b = {0};
     sbpl_append(&b, "(version 1)\n(deny default)\n");
     sbpl_append(&b, "(allow process-exec process-fork sysctl-read ipc-posix-shm)\n");
-    /* Narrow signal and mach-lookup to self and essential logging/directory services. */
-    sbpl_append(&b, "(allow signal (target self))\n");
+    /* Narrow signal to this sandbox and mach-lookup to essential logging/directory services. */
+    sbpl_append(&b, "(allow signal (target same-sandbox))\n"); /* itself and its own children (npm forwards SIGTERM) */
     sbpl_append(&b, "(allow mach-lookup\n"
                     "  (global-name \"com.apple.system.logger\")\n"
                     "  (global-name \"com.apple.system.DirectoryService.libinfo_v1\")\n"
@@ -160,9 +160,21 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         }
     }
 
-    /* After the store's deny, so this one folder in it is writable. */
+    /* After the store's deny, so this one folder in it is writable. npm also
+     * reads the metadata of each folder above its cache: the store and its
+     * sandbox folder, which stay unlistable. */
     sbpl_append(&b, "(allow file-read* file-write* (subpath ");
     sbpl_append_escaped(&b, npm_cache);
+    sbpl_append(&b, "))\n(allow file-read-metadata (literal ");
+    sbpl_append_escaped(&b, cfg->sandbox_dir);
+    char store[BACKMUX_PATH_MAX];
+    snprintf(store, sizeof(store), "%s", cfg->sandbox_dir);
+    char *slash = strrchr(store, '/');
+    if (slash && slash != store) {
+        *slash = '\0';
+        sbpl_append(&b, ") (literal ");
+        sbpl_append_escaped(&b, store);
+    }
     sbpl_append(&b, "))\n");
 
     /* Default HOME read-only; allow writes to cwd, /tmp, rw_paths, and stdio devices. */
