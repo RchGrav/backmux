@@ -309,11 +309,17 @@ int remote_acp_sandbox_spawn(void *vctx,
     }
 
     if (pid == 0) {
+        signal(SIGPIPE, SIG_DFL);
 #ifdef __linux__
-        (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+        /* SIGTERM (not SIGKILL) so the outer sandbox supervisor forwards the
+         * signal and cleans up private HOME/root dirs when the parent exits. */
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
         if (getppid() != parent_pid) _exit(1);
 #else
         (void)parent_pid;
+#ifdef __APPLE__
+        (void)setpgid(0, 0);
+#endif
 #endif
         close(in_p[1]);
         close(out_p[0]);

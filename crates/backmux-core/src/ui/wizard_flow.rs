@@ -86,7 +86,10 @@ impl SetupState {
         state.prefix_label = prefix.clone();
         state.sandbox_spawn = sandbox_spawn.clone();
         state.wake = wake.clone();
-        if settings.wizard.is_some() || settings.agents_off {
+        if settings.wizard.is_some()
+            || settings.agents_off
+            || settings.default_agent.as_deref().is_some_and(|a| !a.is_empty() && a != "none")
+        {
             return state;
         }
         match spawn_discovery(

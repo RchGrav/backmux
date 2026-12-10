@@ -159,6 +159,8 @@ bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid);
  * Automatically drains inotify/kqueue queues and closes a fired pidfd so
  * repeated calls never spin. Returns a bitmask of enum backmux_event_mask. */
 unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms);
+/* Drain pending inotify/kqueue events when polling watch_fd in an external loop. */
+unsigned backmux_event_watch_drain(struct backmux_event_watch *w);
 void backmux_event_watch_close(struct backmux_event_watch *w);
 
 #endif /* BACKMUX_PLATFORM_H */

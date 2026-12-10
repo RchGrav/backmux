@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 pub struct ProbeProcess(Child);
 
 #[cfg(target_os = "macos")]
-fn collect_descendants(root: libc::pid_t) -> Vec<libc::pid_t> {
+fn snapshot_proc_table() -> Vec<(libc::pid_t, libc::pid_t)> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL, 0];
     let mut len: usize = 0;
     if unsafe {
@@ -45,12 +45,19 @@ fn collect_descendants(root: libc::pid_t) -> Vec<libc::pid_t> {
         return Vec::new();
     }
     let n = buf_len / std::mem::size_of::<libc::kinfo_proc>();
+    buf[..n]
+        .iter()
+        .filter(|kp| kp.kp_proc.p_pid > 1)
+        .map(|kp| (kp.kp_proc.p_pid, kp.kp_eproc.e_ppid))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn descendants_of(root: libc::pid_t, table: &[(libc::pid_t, libc::pid_t)]) -> Vec<libc::pid_t> {
     let mut tree = vec![root];
     loop {
         let before = tree.len();
-        for kp in &buf[..n] {
-            let p = kp.kp_proc.p_pid;
-            let pp = kp.kp_eproc.e_ppid;
+        for &(p, pp) in table {
             if p > 1 && tree.contains(&pp) && !tree.contains(&p) {
                 tree.push(p);
             }
@@ -63,35 +70,75 @@ fn collect_descendants(root: libc::pid_t) -> Vec<libc::pid_t> {
     tree
 }
 
+/// Race-free macOS process-tree sweep for a child whose own process group is `root`:
+/// 1. Stops `root`'s own process group FIRST before walking `sysctl`.
+/// 2. Iteratively stops any newly discovered descendants (individual PIDs only —
+///    never signalling a process group the probe did not create).
+/// 3. Re-verifies each PID's parent chain against `root` right before `SIGKILL`.
+/// 4. Kills `root`'s own process group and reaps `root`.
+#[cfg(target_os = "macos")]
+pub fn sweep_macos_tree(root: libc::pid_t) {
+    if root <= 1 {
+        return;
+    }
+    unsafe {
+        libc::kill(-root, libc::SIGSTOP);
+        libc::kill(root, libc::SIGSTOP);
+    }
+    let mut stopped: Vec<libc::pid_t> = Vec::new();
+    for _ in 0..4 {
+        let table = snapshot_proc_table();
+        let desc = descendants_of(root, &table);
+        let mut added = false;
+        for p in desc {
+            if !stopped.contains(&p) {
+                // Re-verify parent chain immediately before stopping p.
+                let fresh = snapshot_proc_table();
+                if descendants_of(root, &fresh).contains(&p) {
+                    unsafe {
+                        libc::kill(p, libc::SIGSTOP);
+                    }
+                    stopped.push(p);
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    // Re-verify parent chain one final time right before SIGKILL (never kill(-p)).
+    let verified = descendants_of(root, &snapshot_proc_table());
+    for p in verified {
+        unsafe {
+            libc::kill(p, libc::SIGKILL);
+        }
+    }
+    unsafe {
+        libc::kill(-root, libc::SIGKILL);
+        libc::kill(root, libc::SIGKILL);
+    }
+    let mut status: libc::c_int = 0;
+    loop {
+        let rc = unsafe { libc::waitpid(root, &mut status, 0) };
+        if rc < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break;
+    }
+}
+
 impl Drop for ProbeProcess {
     fn drop(&mut self) {
         let pid = self.0.id() as libc::pid_t;
         if pid > 0 {
             #[cfg(target_os = "macos")]
             {
-                // Pause tree before walking so `setsid()` grandchildren cannot fork
-                // past the snapshot, then kill every descendant and its process group.
-                let first = collect_descendants(pid);
-                unsafe {
-                    libc::kill(-pid, libc::SIGSTOP);
-                    libc::kill(pid, libc::SIGSTOP);
-                    for &p in &first {
-                        libc::kill(p, libc::SIGSTOP);
-                    }
-                }
-                let mut all = first;
-                for p in collect_descendants(pid) {
-                    if !all.contains(&p) {
-                        all.push(p);
-                    }
-                }
-                for &p in &all {
-                    unsafe {
-                        libc::kill(-p, libc::SIGKILL);
-                        libc::kill(p, libc::SIGKILL);
-                    }
-                }
+                sweep_macos_tree(pid);
+                let _ = self.0.wait();
+                return;
             }
+            #[cfg(not(target_os = "macos"))]
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -121,6 +168,7 @@ pub fn spawn_probe(
     unsafe {
         cmd.pre_exec(|| {
             libc::setpgid(0, 0);
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
             Ok(())
         });
     }

@@ -398,8 +398,9 @@ fn discover_and_probe_in(
             SignInState::SignedIn => 0u8,
             SignInState::NeedsAdapter => 1u8,
             SignInState::SignedOut { .. } => 2u8,
-            SignInState::TimedOut => 3u8,
-            SignInState::Unknown(_) => 4u8,
+            SignInState::SandboxUnavailable { .. } => 3u8,
+            SignInState::TimedOut => 4u8,
+            SignInState::Unknown(_) => 5u8,
         };
         (tier, *order)
     });

@@ -202,6 +202,12 @@ fn first_run_shows_only_while_the_wizard_setting_is_unset_and_agents_enabled() {
         ..UiSettings::default()
     };
     assert!(!SetupState::new(&agents_off, Path::new("/tmp"), None, "Ctrl-Space".into(), None, None).is_first_run_active());
+
+    let has_default = UiSettings {
+        default_agent: Some("antigravity-acp".into()),
+        ..UiSettings::default()
+    };
+    assert!(!SetupState::new(&has_default, Path::new("/tmp"), None, "Ctrl-Space".into(), None, None).is_first_run_active());
 }
 
 #[test]

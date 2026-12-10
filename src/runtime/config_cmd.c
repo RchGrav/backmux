@@ -269,7 +269,8 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
         return 3;
     }
     if (set && !clearing && user_store && user_store->base[0] &&
-        (!strcmp(s->name, "wizard") || (!strcmp(s->name, "agent-features") && !strcmp(value, "off")))) {
+        (!strcmp(s->name, "wizard") || (!strcmp(s->name, "agent-features") && !strcmp(value, "off")) ||
+         (!strcmp(s->name, "default-agent") && strcmp(value, "none") != 0))) {
         backmux_console_tell_setup_done(user_store);
     }
     if (renamed == 0 && strcmp(was, value) != 0)

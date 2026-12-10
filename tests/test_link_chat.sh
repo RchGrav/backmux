@@ -34,8 +34,6 @@ link_chat_steps() {
   [ "$(chat_name_on_bar pcws)" = groupme ] || { echo "the chat name here is not the other machine's" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
   out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "the setting keeps another name" >&2; return 1; }
   out_has '^groupme$' link_there config get chat-name || { echo "the other machine's name changed" >&2; return 1; }
-  # open chat here so unread messages and linked agents appear in chat
-  "$BACKMUX_TEST_BIN" send pcws -k C-Space -k c || return 1
   # a message to the person there, where no terminal runs, is new here
   BACKMUX_ID= BACKMUX_NAME= link_there msg groupme TO-THE-PERSON >/dev/null 2>"$TEST_ROOT/tp.err" || { cat "$TEST_ROOT/tp.err" >&2; return 1; }
   wait_screen pcws '1 new' || { link_chat_said; return 1; }
@@ -43,7 +41,8 @@ link_chat_steps() {
   link_wait_file "$(link_store_here)/there.list" " agentp gemini " || return 1
   wait_screen pcws 'agentp@there  gemini' || return 1
   if "$BACKMUX_TEST_BIN" peek pcws | grep 'agentp@there' | grep -q ' new'; then echo "history from there shows as new" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; fi
-  # chat here already has keyboard focus: pick the agent there, with text not sent yet
+  # chat here, on the agent there, with text not sent yet
+  "$BACKMUX_TEST_BIN" send pcws -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" send pcws --text agentp -k Enter || return 1
   wait_screen pcws '-> agentp@there' || return 1
   "$BACKMUX_TEST_BIN" send pcws --text UNSENT-WORDS || return 1

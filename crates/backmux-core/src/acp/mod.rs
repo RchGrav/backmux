@@ -46,6 +46,8 @@ mod archive_safe_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
+mod probe_sandbox_tests;
+#[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
 mod registry_security_tests;

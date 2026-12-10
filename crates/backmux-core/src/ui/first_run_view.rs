@@ -48,7 +48,9 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                     let st = match h.sign_in {
                         SignInState::SignedIn => green,
                         SignInState::NeedsAdapter | SignInState::SignedOut { .. } => yellow,
-                        SignInState::TimedOut | SignInState::Unknown(_) => dim,
+                        SignInState::TimedOut
+                        | SignInState::Unknown(_)
+                        | SignInState::SandboxUnavailable { .. } => dim,
                     };
                     (sanitize_agent_text(&h.display_name), Some((format!("({tag})"), st)))
                 })
@@ -171,6 +173,9 @@ fn harness_status_tag(h: &DiscoveredHarness) -> String {
             Some(cmd) => format!("installed, signed out · {}", sanitize_agent_text(cmd)),
             None => "installed, signed out".into(),
         },
+        SignInState::SandboxUnavailable { setup_cmd, .. } => {
+            format!("sandbox unavailable — run {}", sanitize_agent_text(setup_cmd))
+        }
         SignInState::TimedOut => "did not answer in time".into(),
         SignInState::Unknown(reason) => {
             let clean = sanitize_agent_text(reason).trim().to_string();

@@ -69,36 +69,32 @@ static bool last_is_linked(const struct mux *m) {
     return false;
 }
 
-static bool should_show_first_run_hint(const char *home, time_t *mtime_out) {
-    if (mtime_out) *mtime_out = 0;
-    if (!home || !*home) return true;
-    char cfg_path[BACKMUX_PATH_MAX];
-    struct stat st;
-    if (backmux_checked_snprintf(cfg_path, sizeof(cfg_path), "%s/.config/backmux/config", home) == 0 &&
-        stat(cfg_path, &st) == 0 && mtime_out) {
-        *mtime_out = st.st_mtime;
-    }
-    char val[32] = "";
-    bool wizard_unset = backmux_settings_get(home, "wizard", val, sizeof(val)) == 1;
-    bool agents_off = backmux_settings_get(home, "agent-features", val, sizeof(val)) == 0 && !strcmp(val, "off");
-    return wizard_unset && !agents_off;
+static void arm_config_watch(struct mux *m, const char *home) {
+    if (!m || !home || !*home) return;
+    char p[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(p, sizeof(p), "%s/.config/backmux/config", home) == 0)
+        (void)backmux_event_watch_add_file(&m->cfg_watch, -1, p);
+    if (backmux_checked_snprintf(p, sizeof(p), "%s/.config/backmux", home) == 0)
+        (void)backmux_event_watch_add_dir(&m->cfg_watch, p);
+    if (backmux_checked_snprintf(p, sizeof(p), "%s/.config", home) == 0)
+        (void)backmux_event_watch_add_dir(&m->cfg_watch, p);
+    (void)backmux_event_watch_add_dir(&m->cfg_watch, home);
 }
 
-static void refresh_first_run_hint(struct mux *m) {
-    if (!m->first_run_hint) return;
-    const char *home = backmux_console_home();
-    if (!home || !*home) return;
-    char cfg_path[BACKMUX_PATH_MAX];
-    struct stat st;
-    if (backmux_checked_snprintf(cfg_path, sizeof(cfg_path), "%s/.config/backmux/config", home) != 0 ||
-        stat(cfg_path, &st) != 0)
+static void on_config_watch_event(struct mux *m) {
+    if (!m->first_run_hint) {
+        backmux_event_watch_close(&m->cfg_watch);
         return;
-    if (st.st_mtime == m->config_mtime) return;
-    m->config_mtime = st.st_mtime;
-    if (!should_show_first_run_hint(home, &m->config_mtime)) {
+    }
+    const char *home = backmux_console_home();
+    if (!backmux_setup_is_pending(home)) {
         m->first_run_hint = false;
         m->dirty = true;
+        backmux_event_watch_close(&m->cfg_watch);
+        return;
     }
+    /* Re-arm in case ~/.config or ~/.config/backmux was just created. */
+    arm_config_watch(m, home);
 }
 
 int backmux_mux_run(const struct backmux_store *store, const char *chat_name, const char *first_sock,
@@ -108,6 +104,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     struct mux *m = calloc(1, sizeof(*m));
     if (!m) return 1;
     m->store = store;
+    backmux_event_watch_init(&m->cfg_watch);
     snprintf(m->me, sizeof(m->me), "%s", chat_name ? chat_name : "");
     unsigned char keys[8];
     bool two = backmux_console_get_detach_keys(keys, sizeof(keys)) == 2;
@@ -178,7 +175,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     mux_approval_scan(m); /* startup scan only; live updates arrive over the bus */
     struct pane *first = mux_pane_open(ff.id[0] ? ff.id : "", ff.name[0] ? ff.name : "process", first_sock, m->trows, m->tcols, &why);
     if (!first) {
-        mux_share_close(m);
+        backmux_event_watch_close(&m->cfg_watch);
+    mux_share_close(m);
         backmux_term_signals_restore(&sig);
         chat_free(m->chat);
         comp_free(m->comp);
@@ -210,10 +208,16 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
      * its shell joins the one in its zone. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
-    /* First start (wizard unset and agent-features not off): show a single
-     * hint in the active pane's name bar without covering the shell. */
+    /* backmux shell on non-first starts opens with chat up but the keyboard on
+     * the shell: it is the person's shell they came to type in */
+    if (m->resident && m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    /* First start (setup pending): arm config watch BEFORE checking state so no
+     * write between check and poll is missed, and show the name-bar hint. */
     if (m->resident) {
-        m->first_run_hint = should_show_first_run_hint(backmux_console_home(), &m->config_mtime);
+        const char *home = backmux_console_home();
+        arm_config_watch(m, home);
+        m->first_run_hint = backmux_setup_is_pending(home);
+        if (!m->first_run_hint) backmux_event_watch_close(&m->cfg_watch);
     }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) goto detach;
 
@@ -268,16 +272,21 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_serve_requests(m); /* backmux swap and backmux layout, from anywhere */
         mux_chat_look(m);
         mux_links_follow(m);
-        refresh_first_run_hint(m);
+        if (!m->first_run_hint && m->cfg_watch.watch_fd >= 0) backmux_event_watch_close(&m->cfg_watch);
         if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
         int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
         mux_share_sync(m);
         if (!hold) mux_render(m);
 
-        struct pollfd pfds[1 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
+        struct pollfd pfds[2 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
         int idx[MUX_SLOTS], write_idx[MUX_SLOTS];
         nfds_t nf = 0;
         pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
+        int cfg_idx = -1;
+        if (m->first_run_hint && m->cfg_watch.watch_fd >= 0) {
+            cfg_idx = (int)nf;
+            pfds[nf++] = (struct pollfd){.fd = m->cfg_watch.watch_fd, .events = POLLIN};
+        }
         for (int i = 0; i < MUX_SLOTS; i++) {
             idx[i] = write_idx[i] = -1;
             struct pane *p = m->base[i];
@@ -323,6 +332,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         }
         m->now = mux_mono_ms();
         bus_poll_done(m->bus, pfds + bidx, pr > 0 ? bnf : 0, m->now);
+        if (pr > 0 && cfg_idx >= 0 && (pfds[cfg_idx].revents & (POLLIN | POLLERR | POLLHUP))) {
+            (void)backmux_event_watch_drain(&m->cfg_watch);
+            on_config_watch_event(m);
+        }
         mux_play_tick(m);
         mux_link_wait_tick(m);
         if (m->chat) {
@@ -390,6 +403,7 @@ out:
     mux_chat_release(m);
     chat_free(m->chat);
     mux_approval_free(m);
+    backmux_event_watch_close(&m->cfg_watch);
     mux_share_close(m);
     comp_free(m->comp);
     char mux_path[BACKMUX_PATH_MAX];
