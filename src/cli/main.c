@@ -316,6 +316,8 @@ int backmux_cli_main(int argc, char **argv) {
                                        : backmux_cmd_manager_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, oo.json);
     } else if (!strcmp(canon, "swap")) {
         rc = backmux_cmd_swap_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
+    } else if (!strcmp(canon, "open")) {
+        rc = backmux_cmd_open_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "save")) {
         rc = backmux_cmd_save_action(&inv, &user_store, &system_store, cmd_argv[0]);
     } else if (!strcmp(canon, "rename")) {

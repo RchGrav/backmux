@@ -17,7 +17,7 @@ use crate::acp::broker::mask_agent_line;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
-    backmux_mcp_bridge_config, backmux_mcp_server_config, InitializeParams, JsonRpcId,
+    backmux_mcp_bridge_config, backmux_mcp_server_config_with_role, InitializeParams, JsonRpcId,
     JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams, ACP_PROTOCOL_VERSION,
 };
 use crate::acp::transport::resolve_backmux_bin;
@@ -32,6 +32,7 @@ pub(crate) struct HandshakeResult {
     pub next_agent_req_id: i64,
     pub has_backmux_mcp: bool,
     pub mcp_servers: Vec<McpServerConfig>,
+    pub is_new_session: bool,
 }
 
 fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
@@ -98,6 +99,7 @@ fn build_mcp_servers(
     broker_id: &str,
     sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
+    role: Option<&str>,
 ) -> Vec<McpServerConfig> {
     match resolve_backmux_bin(configured_bin, host) {
         Some(abs_bin) => match mcp_bridge_sock {
@@ -109,7 +111,7 @@ fn build_mcp_servers(
                 );
                 Vec::new()
             }
-            None => vec![backmux_mcp_server_config(&abs_bin, broker_id)],
+            None => vec![backmux_mcp_server_config_with_role(&abs_bin, broker_id, role)],
         },
         None => {
             eprintln!(
@@ -153,6 +155,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     cwd: &str,
     sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
+    role: Option<&str>,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut next_id: i64 = 1;
@@ -182,7 +185,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         .unwrap_or(false);
 
     let mcp_servers =
-        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock);
+        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock, role);
     let has_backmux_mcp = !mcp_servers.is_empty();
 
     // Attempt restart recovery if a previous sessionId was recorded.
@@ -221,6 +224,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                         next_agent_req_id: next_id,
                         has_backmux_mcp,
                         mcp_servers,
+                        is_new_session: false,
                     });
                 }
                 Err(AcpError::Rpc { .. }) => {
@@ -264,6 +268,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             next_agent_req_id: next_id,
             has_backmux_mcp,
             mcp_servers,
+            is_new_session: true,
         });
     }
 
@@ -299,5 +304,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         next_agent_req_id: next_id,
         has_backmux_mcp,
         mcp_servers,
+        is_new_session: true,
     })
 }

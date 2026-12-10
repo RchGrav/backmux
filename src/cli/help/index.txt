@@ -24,15 +24,16 @@ MESSAGE                                     purge    Remove ended records
   monitor  Follow replies as they come    RETENTION AND SETTINGS
                                             recall   Restart an ended process
 PANES                                       save     Save a process for reuse
-  swap     Exchange two panes' places       rename   Rename a process
-  layout   Save and load pane layouts       set      Change a process setting
-  manager  Manage sessions and recordings   unset    Clear a process setting
-AGENTS                                      config   Change your defaults
-  mcp      Serve commands to an agent       remote   Configure remote machines
-  acp      Run or attach to an ACP agent    connect  Sign in to a new machine
-HELP                                        secret   Manage encrypted secrets
-  help       Show help on a topic           network  Manage sandbox networks
-  interface  Open the Backmux interface     sandbox  Set up the AppArmor profile
+  open     Open a process in a new pane     rename   Rename a process
+  swap     Exchange two panes' places       set      Change a process setting
+  layout   Save and load pane layouts       unset    Clear a process setting
+  manager  Manage sessions and recordings   config   Change your defaults
+AGENTS                                      remote   Configure remote machines
+  mcp      Serve commands to an agent       connect  Sign in to a new machine
+  acp      Run or attach to an ACP agent    secret   Manage encrypted secrets
+HELP                                        network  Manage sandbox networks
+  help       Show help on a topic           sandbox  Set up the AppArmor profile
+  interface  Open the Backmux interface
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux

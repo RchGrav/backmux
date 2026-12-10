@@ -205,7 +205,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
     if (argc >= 1 && !strcmp(argv[0], "_serve")) {
         return remote_acp_serve(store, argc - 1, argv + 1);
     }
-    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL, *policy = NULL;
+    const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL, *policy = NULL, *role = NULL;
     const char *home = getenv("HOME");
     bool use_vault = false, serve = false;
     int sandbox_mode = -1;
@@ -234,7 +234,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         }
         if ((!strcmp(argv[at], "--host") || !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
              !strcmp(argv[at], "--session") || !strcmp(argv[at], "--attach") || !strcmp(argv[at], "--name") ||
-             !strcmp(argv[at], "--policy")) &&
+             !strcmp(argv[at], "--policy") || !strcmp(argv[at], "--role")) &&
             at + 1 < argc) {
             const char *flag = argv[at++];
             if (!strcmp(flag, "--host")) host = argv[at];
@@ -248,7 +248,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
                     fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
                     return BACKMUX_EXIT_USAGE;
                 }
-            }
+            } else if (!strcmp(flag, "--role")) role = argv[at];
             else attach_id = argv[at];
         } else {
             fputs(usage, stderr);
@@ -269,14 +269,14 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         if (!host && !policy && sandbox_mode != 0) {
             policy = "default";
         }
-        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, sandbox_mode, use_vault, argc - at, argv + at);
+        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, role, sandbox_mode, use_vault, argc - at, argv + at);
     }
     if (name || policy || sandbox_mode != -1) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
     if (attach_id) {
-        if (host || cwd || agent || session_id || use_vault || at < argc) {
+        if (host || cwd || agent || session_id || role || use_vault || at < argc) {
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
@@ -286,12 +286,12 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         }
         return run_rust_acp_connect(store, attach_id);
     }
-    if (agent || session_id || use_vault || (!host && at < argc)) {
+    if (agent || session_id || role || use_vault || (!host && at < argc)) {
         if (!agent && at >= argc) {
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
-        return remote_acp_run_broker(store, host, cwd, agent, session_id, use_vault, argc - at, argv + at);
+        return remote_acp_run_broker(store, host, cwd, agent, session_id, role, use_vault, argc - at, argv + at);
     }
     if (!host || at >= argc || (cwd && cwd[0] != '/')) {
         if (cwd && cwd[0] != '/') fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");

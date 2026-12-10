@@ -11,6 +11,7 @@ pub mod harnesses;
 pub mod install;
 pub mod msg_client;
 pub mod msgs_log;
+pub mod operator;
 pub(crate) mod pid_wait;
 pub mod policy;
 mod policy_store;

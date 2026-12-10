@@ -38,6 +38,7 @@ pub struct AcpServerConfig {
     pub host: Option<String>,
     pub cwd: Option<String>,
     pub harness: Option<String>,
+    pub role: Option<String>,
     pub command: Vec<String>,
     pub policy: BrokerPolicy,
     /// `Some(true)` forces `--sandbox`, `Some(false)` forces `--no-sandbox`,
@@ -82,7 +83,10 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         harness: config.harness.clone(),
         command: config.command.clone(),
     };
-    let (argv, env_pairs) = resolve_target(&broker_cfg, vault)?;
+    let (argv, mut env_pairs) = resolve_target(&broker_cfg, vault)?;
+    if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) {
+        env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string()));
+    }
     let masker = match vault {
         Some(v) => Arc::new(v.masker().map_err(|e| AcpError::Protocol(e.to_string()))?),
         None => Arc::new(
@@ -230,6 +234,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         store_dir: config.store_dir.clone(),
         broker_id: config.id.clone(),
         cwd: effective_cwd,
+        role: config.role.clone(),
         max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
         ready_tx: sig_ready_tx,
         notify_ready_before_handshake: true,
@@ -436,6 +441,7 @@ where
         store_dir,
         broker_id,
         cwd,
+        role: None,
         max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
         ready_tx: Some(ready_tx),
         notify_ready_before_handshake: early_accept,

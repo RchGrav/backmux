@@ -266,6 +266,10 @@ void backmux_usage(void) {
      * gets its own front page instead: its task index (help_reader.c). */
     struct backmux_help_view view;
     backmux_help_reader_view(&view, false);
+    if (view.operator_role) {
+        (void)backmux_help_print_view("operator", &view);
+        return;
+    }
     if (view.agent) {
         (void)backmux_help_print_view("tasks/index", &view);
         return;
