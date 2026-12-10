@@ -52,8 +52,8 @@ static void per_mille(const long *v, int n, short *out) {
 }
 
 static bool is_even(const short *r, int n) {
-    long one[MUX_ZONE];
-    short even[MUX_ZONE];
+    long one[MUX_ZONE] = {0};
+    short even[MUX_ZONE] = {0};
     for (int k = 0; k < n; k++) one[k] = 1;
     per_mille(one, n, even);
     return !memcmp(r, even, sizeof(r[0]) * (size_t)n);
@@ -86,7 +86,7 @@ bool mux_split_put(struct mux_splits *s, const struct mux_split *in) {
  * scaled to thousandths; the other axis keeps its ratios. */
 void mux_split_set(struct mux *m, bool cols, const long *v) {
     int w = mux_view_w(m), h = mux_view_h(m), cw[MUX_ZONE], rw[MUX_ZONE];
-    long other[MUX_ZONE];
+    long other[MUX_ZONE] = {0};
     struct mux_split s = {(signed char)view_x(m), (signed char)view_y(m), (signed char)w, (signed char)h, {0}, {0}};
     mux_split_ratios(m, cw, rw);
     for (int k = 0; k < (cols ? h : w); k++) other[k] = cols ? rw[k] : cw[k];
@@ -150,7 +150,7 @@ static bool numbers(const char **at, const char *word, int n, short *out) {
     while (**at == ' ') ++*at;
     if (strncmp(*at, word, len)) return false;
     *at += len;
-    long v[MUX_ZONE];
+    long v[MUX_ZONE] = {0};
     for (int k = 0; k < n; k++) {
         char *end;
         v[k] = strtol(*at, &end, 10);

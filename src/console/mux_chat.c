@@ -330,7 +330,11 @@ static void take_draft(struct mux *m) {
     char path[BACKMUX_PATH_MAX];
     if (chat_path(m, "draft", path, sizeof(path)) != 0 || !backmux_path_exists(path)) return;
     char *buf = malloc(2 * DRAFT_MAX);
-    size_t n = buf ? mux_read_small(path, buf, DRAFT_MAX) : 0;
+    if (!buf) {
+        (void)unlink(path);
+        return;
+    }
+    size_t n = mux_read_small(path, buf, DRAFT_MAX);
     (void)unlink(path);
     char *nl = n ? memchr(buf, '\n', n) : NULL, *tab = nl ? memchr(buf, '\t', (size_t)(nl - buf)) : NULL;
     if (tab) {

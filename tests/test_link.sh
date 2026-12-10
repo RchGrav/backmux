@@ -178,6 +178,7 @@ link_both_ways_steps() {
   link_there send tws --text /nearsh -k Enter || return 1
   link_there wait tws --match "nearsh@$host" --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
   link_there send tws -k Enter || return 1
+  link_there wait tws --match "┤ nearsh@$host ├" --timeout 10000 >/dev/null || { echo "nearsh was not attached there" >&2; link_there peek tws >&2; return 1; }
   link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { echo "nearsh was not attached there" >&2; link_there peek tws >&2; return 1; }
   link_there send tws --text BACK-TYPED -k Enter || return 1
   link_there wait tws --match 'BACK-TYPED' --timeout 5000 >/dev/null || return 1
@@ -226,6 +227,7 @@ link_setup_droppable() {
   cat >"$TEST_ROOT/dropsh" <<EOF || return 1
 #!/bin/sh
 [ -e "$TEST_ROOT/down" ] && { echo "ssh: connect to host there: Network is unreachable" >&2; exit 255; }
+case "\$1" in *'serve --accept'*) [ -p "$TEST_ROOT/gate" ] && read -r _ <"$TEST_ROOT/gate" ;; esac
 echo "\$\$ \$1" >>"$TEST_ROOT/conns"
 # only the cats hold the connection: killed, both ends see it end
 exec 3<&0 4>&1 </dev/null >/dev/null
@@ -296,16 +298,28 @@ link_grace_steps() {
   # the other way: a terminal there holds a terminal process of this machine, and
   # its stream, which comes back over the link, drops and comes back
   local nid list=""
-  "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'echo NEAR-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'printf "NEAR-%s\n" UP; exec cat' >/dev/null || return 1
   nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
   for _ in $(seq 1 100); do list=$(grep -l "p $nid tty" "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
   [ -n "$list" ] || { echo "the other machine does not list nearsh" >&2; return 1; }
   link_there send tws -k C-Space -k r || return 1
   link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   link_there send tws --text /nearsh -k Enter -k Enter || return 1
+  link_there wait tws --match '┤ nearsh@' --timeout 10000 >/dev/null || { link_there peek tws >&2; return 1; }
   link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_wait_file "$(link_store_here)/$nid.held" "there " || return 1
+  mkfifo -m 644 "$TEST_ROOT/gate" || return 1
+  exec 8<>"$TEST_ROOT/gate"
   link_drop 'serve --accept'
-  link_wait_file "$(link_store_here)/$nid.held" ' waiting' || return 1
+  if ! link_wait_file "$(link_store_here)/$nid.held" ' waiting'; then
+    rm -f "$TEST_ROOT/gate"
+    printf '\n' >&8
+    exec 8>&-
+    return 1
+  fi
+  rm -f "$TEST_ROOT/gate"
+  printf '\n' >&8
+  exec 8>&-
   for _ in $(seq 1 100); do grep -q ' waiting' "$(link_store_here)/$nid.held" 2>/dev/null || break; sleep 0.1; done
   if grep -q ' waiting' "$(link_store_here)/$nid.held" 2>/dev/null; then echo "nearsh's stream did not come back" >&2; return 1; fi
   link_there send tws --text NEAR-AFTER -k Enter || return 1
