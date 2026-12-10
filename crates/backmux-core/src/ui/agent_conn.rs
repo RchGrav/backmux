@@ -16,6 +16,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::agent_conn_rec::{
+    describe_early_broker_exit, read_broker_record_state, BrokerRecState,
+};
+#[cfg(target_os = "linux")]
+use super::agent_conn_rec::wait_for_record_exit_stamp;
 use super::wakeup::WakeSender;
 use crate::acp::sock::connect_unix_socket;
 
@@ -163,76 +168,6 @@ fn make_stop_pipe() -> (libc::c_int, libc::c_int) {
     }
 }
 
-enum BrokerRecState {
-    Unknown,
-    Exited(String),
-    Running(i32),
-}
-
-fn read_broker_record_json(sock: &Path) -> Option<(PathBuf, String, serde_json::Value)> {
-    let name = sock.file_name()?.to_str()?;
-    let id = name.strip_suffix(".acp.sock")?;
-    let store = sock.parent()?.parent()?;
-    for cand in [store.join(format!("{id}.json")), store.join("runs").join(format!("{id}.json"))] {
-        if let Ok(text) = std::fs::read_to_string(&cand) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                return Some((store.to_path_buf(), id.to_string(), v));
-            }
-        }
-    }
-    None
-}
-
-fn describe_early_broker_exit(sock: &Path, wait_status: Option<i32>) -> String {
-    let mut reason = if let Some(st) = wait_status {
-        if libc::WIFSIGNALED(st) {
-            format!("the broker was killed by signal {} while starting", libc::WTERMSIG(st))
-        } else if libc::WIFEXITED(st) {
-            format!("the broker exited with code {} while starting", libc::WEXITSTATUS(st))
-        } else {
-            "the broker exited while starting".to_string()
-        }
-    } else if let Some((_, _, v)) = read_broker_record_json(sock) {
-        if let Some(sig) = v.get("exit_signal").or_else(|| v.get("signal")).and_then(|n| n.as_i64()) {
-            format!("the broker was killed by signal {sig} while starting")
-        } else if let Some(code) = v.get("exit_code").and_then(|n| n.as_i64()) {
-            format!("the broker exited with code {code} while starting")
-        } else {
-            "the broker exited while starting".to_string()
-        }
-    } else {
-        "the broker exited while starting".to_string()
-    };
-    if let Some((store, id, _)) = read_broker_record_json(sock) {
-        for logp in [store.join(format!("{id}.log")), store.join("logs").join(format!("{id}.log"))] {
-            if let Ok(log) = std::fs::read_to_string(&logp) {
-                if let Some(last) = log.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
-                    let clean = last.strip_prefix("backmux: error: ").or_else(|| last.strip_prefix("backmux: ")).unwrap_or(last);
-                    reason.push_str(": ");
-                    reason.push_str(clean);
-                }
-                break;
-            }
-        }
-    }
-    reason
-}
-
-fn read_broker_record_state(sock: &Path) -> BrokerRecState {
-    let Some((_, _, v)) = read_broker_record_json(sock) else {
-        return BrokerRecState::Unknown;
-    };
-    if matches!(v.get("state").and_then(|s| s.as_str()), Some("exited" | "stopped" | "failed"))
-        || matches!(v.get("status").and_then(|s| s.as_str()), Some("exited" | "stopped" | "failed" | "lost"))
-    {
-        return BrokerRecState::Exited(describe_early_broker_exit(sock, None));
-    }
-    match v.get("pid").and_then(|p| p.as_i64()) {
-        Some(pid) if pid > 1 => BrokerRecState::Running(pid as i32),
-        _ => BrokerRecState::Unknown,
-    }
-}
-
 #[cfg(target_os = "linux")]
 fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<UnixStream, String> {
     let deadline = Instant::now() + wait;
@@ -299,6 +234,7 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err("connection cancelled".to_string());
                 }
                 if (pfds[2].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                    wait_for_record_exit_stamp(sock, Duration::from_millis(200));
                     break connect_unix_socket(sock)
                         .map_err(|_| describe_early_broker_exit(sock, None));
                 }
@@ -370,13 +306,15 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                 data: 0,
                 udata: std::ptr::null_mut(),
             };
-            if unsafe { libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0
-                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            {
+            if unsafe { libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+                let err = io::Error::last_os_error();
                 close_fd(dir_fd);
                 close_fd(kq);
-                return connect_unix_socket(sock)
-                    .map_err(|_| describe_early_broker_exit(sock, None));
+                if err.raw_os_error() == Some(libc::ESRCH) {
+                    return connect_unix_socket(sock)
+                        .map_err(|_| describe_early_broker_exit(sock, None));
+                }
+                return Err(format!("cannot watch broker process {pid}: {err}"));
             }
         }
         _ => {}

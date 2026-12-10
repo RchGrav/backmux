@@ -2,6 +2,7 @@
 
 pub mod agent_cmd;
 pub mod agent_conn;
+mod agent_conn_rec;
 pub mod agent_pane;
 pub mod agent_picker;
 mod agent_popups;

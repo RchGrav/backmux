@@ -215,11 +215,6 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
             fprintf(stderr, "backmux: error: running as root; sandboxing refuses root\n");
             return 1;
         }
-        char uerr[512] = {0};
-        if (backmux_sandbox_probe_userns(uerr, sizeof(uerr)) != 0) {
-            fprintf(stderr, "backmux: error: %s\n", uerr[0] ? uerr : "sandbox user namespaces unavailable");
-            return 1;
-        }
         struct backmux_start_options vopts;
         memset(&vopts, 0, sizeof(vopts));
         vopts.sandbox = true;
@@ -243,6 +238,12 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
                 free(sb);
                 return BACKMUX_EXIT_USAGE;
             }
+        }
+        char uerr[512] = {0};
+        if (backmux_sandbox_probe_userns(sb, uerr, sizeof(uerr)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", uerr[0] ? uerr : "sandbox setup unavailable");
+            free(sb);
+            return 1;
         }
         free(sb);
     }

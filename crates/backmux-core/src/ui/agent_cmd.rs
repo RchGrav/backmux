@@ -167,9 +167,12 @@ pub fn running_brokers(store: &Path) -> Vec<String> {
 
 /// Inspects candidate running brokers, keeping only those that are still live
 /// ACP brokers. Brokers that ended or vanished between socket discovery and
-/// inspection are dropped rather than reported as missing names.
-pub fn live_brokers(store: &Path, cwd: &Path) -> Vec<BrokerRecord> {
-    live_brokers_from(&running_brokers(store), |id| inspect_broker(id, cwd))
+/// Resolves running brokers in `store`, returning an error if the `backmux`
+/// binary changed since this interface started (so reinstalls surface a clear
+/// restart notice instead of silently emptying the broker list).
+pub fn live_brokers(store: &Path, cwd: &Path) -> Result<Vec<BrokerRecord>, String> {
+    check_self_binary_unchanged()?;
+    Ok(live_brokers_from(&running_brokers(store), |id| inspect_broker(id, cwd)))
 }
 
 fn live_brokers_from<F>(ids: &[String], mut inspect: F) -> Vec<BrokerRecord>
@@ -235,11 +238,17 @@ fn check_self_binary_unchanged() -> Result<(), String> {
     Ok(())
 }
 
+/// Shared exec-self helper for all interface child spawns: verifies that the
+/// running `backmux` binary has not changed since startup before returning its path.
+pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String> {
+    check_self_binary_unchanged()?;
+    std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))
+}
+
 /// Runs `backmux <args>` in `cwd` and returns its standard output, or the
 /// first line of its standard error (or exit signal/code) on failure.
 fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
-    check_self_binary_unchanged()?;
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))?;
+    let exe = resolve_unchanged_self_exe()?;
     let out = Command::new(exe)
         .args(args)
         .current_dir(cwd)

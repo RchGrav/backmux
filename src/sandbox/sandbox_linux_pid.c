@@ -136,6 +136,12 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
         if (backmux_sandbox_linux_seccomp(w_err, sizeof(w_err)) != 0) {
             child_report_and_exit(keep_fd, errno ? errno : EPERM, w_err);
         }
+        /* Probe mode (`exec_path == NULL && argv == NULL`): full sandbox setup
+         * succeeded; close handshake fd (EOF = OK) and exit cleanly. */
+        if (!exec_path && !argv) {
+            if (keep_fd > 2) close(keep_fd);
+            _exit(0);
+        }
         if (exec_path && *exec_path) {
             execv(exec_path, argv);
         } else {

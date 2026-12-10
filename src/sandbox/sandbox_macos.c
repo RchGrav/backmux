@@ -213,6 +213,11 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
      * reads the metadata of each folder above its cache: the store and its
      * sandbox folder, which stay unlistable. */
     sbpl_append_path_rule(&b, "(allow file-read* file-write* (subpath ", npm_cache, "))\n");
+    if (cfg->private_self_bin[0]) {
+        /* Allow read+exec of ONLY the per-process private backmux copy inside
+         * the store so `mcpServers` (`backmux mcp --bridge <sock>`) can run. */
+        sbpl_append_path_rule(&b, "(allow file-read* process-exec (literal ", cfg->private_self_bin, "))\n");
+    }
     sbpl_append_path_rule(&b, "(allow file-read-metadata (literal ", cfg->sandbox_dir, "))\n");
     char store[BACKMUX_PATH_MAX];
     snprintf(store, sizeof(store), "%s", cfg->sandbox_dir);

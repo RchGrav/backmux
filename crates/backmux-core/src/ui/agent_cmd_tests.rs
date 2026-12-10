@@ -83,22 +83,24 @@ fn live_brokers_drops_vanished_and_keeps_running() {
 #[test]
 fn connection_connects_and_reports_early_broker_exit_immediately() {
     use crate::ui::agent_conn::{ConnEvent, Connection};
+    use crate::ui::wakeup::Wakeup;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    let wait_for = |conn: &Connection, want: &dyn Fn(&ConnEvent) -> bool| -> Vec<ConnEvent> {
+    let wait_for = |wake: &Wakeup, conn: &Connection, want: &dyn Fn(&ConnEvent) -> bool| -> Vec<ConnEvent> {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut seen = Vec::new();
-        while Instant::now() < deadline {
+        loop {
             seen.extend(conn.poll());
             if seen.iter().any(want) {
                 return seen;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(!rem.is_zero(), "event not seen: {seen:?}");
+            let _ = wake.wait(rem.as_millis().clamp(1, 5000) as i32);
         }
-        panic!("event not seen: {seen:?}");
     };
 
     let dir = std::env::temp_dir().join(format!("bm-conn-early-{}", std::process::id()));
@@ -106,15 +108,15 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
     let console = dir.join("console");
     std::fs::create_dir_all(&console).unwrap();
 
-    // 1. Socket appears after open -> connects and exchanges lines.
+    // 1. Socket appears after open -> connects and exchanges lines (event-driven).
+    let wake = Wakeup::new().unwrap();
     let sock = console.join("ok1.acp.sock");
-    let conn = Connection::open(sock.clone(), Duration::from_secs(5));
-    std::thread::sleep(Duration::from_millis(80));
+    let conn = Connection::open_with_wake(sock.clone(), Duration::from_secs(5), Some(wake.sender()));
     let listener = UnixListener::bind(&sock).unwrap();
     let (server, _) = listener.accept().unwrap();
     let mut w = server.try_clone().unwrap();
     writeln!(w, "{{\"hello\":1}}").unwrap();
-    let seen = wait_for(&conn, &|e| matches!(e, ConnEvent::Line(_)));
+    let seen = wait_for(&wake, &conn, &|e| matches!(e, ConnEvent::Line(_)));
     assert_eq!(seen[0], ConnEvent::Connected);
     assert!(seen.contains(&ConnEvent::Line("{\"hello\":1}".to_string())));
     conn.send("ping".to_string());
@@ -125,7 +127,8 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
     drop(conn);
 
     // 2. Broker killed by SIGKILL before creating socket -> reported immediately
-    //    (well before the 60s connect timeout).
+    //    (well before the 60s connect timeout, zero sleeps/polling).
+    let wake2 = Wakeup::new().unwrap();
     let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let id = "deadbroker1";
     std::fs::write(
@@ -134,11 +137,14 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
     )
     .unwrap();
     let start = Instant::now();
-    let conn = Connection::open(console.join(format!("{id}.acp.sock")), Duration::from_secs(60));
-    std::thread::sleep(Duration::from_millis(60));
+    let conn = Connection::open_with_wake(
+        console.join(format!("{id}.acp.sock")),
+        Duration::from_secs(60),
+        Some(wake2.sender()),
+    );
     let _ = child.kill();
     let _ = child.wait();
-    let seen = wait_for(&conn, &|e| matches!(e, ConnEvent::Closed(_)));
+    let seen = wait_for(&wake2, &conn, &|e| matches!(e, ConnEvent::Closed(_)));
     assert!(
         start.elapsed() < Duration::from_secs(5),
         "early broker exit took too long: {:?}",
@@ -149,4 +155,29 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
         "expected early broker exit message, got {seen:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reports_a_missing_socket_after_the_wait() {
+    use crate::ui::agent_conn::{ConnEvent, Connection};
+    use crate::ui::wakeup::Wakeup;
+    use std::time::{Duration, Instant};
+
+    let wake = Wakeup::new().unwrap();
+    let conn = Connection::open_with_wake(
+        std::path::PathBuf::from("/nonexistent/x.acp.sock"),
+        Duration::from_millis(100),
+        Some(wake.sender()),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = Vec::new();
+    loop {
+        seen.extend(conn.poll());
+        if seen.iter().any(|e| matches!(e, ConnEvent::Closed(_))) {
+            break;
+        }
+        let rem = deadline.saturating_duration_since(Instant::now());
+        assert!(!rem.is_zero(), "missing socket event not seen: {seen:?}");
+        let _ = wake.wait(rem.as_millis().clamp(1, 5000) as i32);
+    }
 }
