@@ -2,7 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::sandbox::allowlist::{normalize_host, resolve_and_validate, AllowList, ResolveError};
-use crate::sandbox::body::{forward_chunked, forward_content_length, BodyError, BodyFraming};
+use crate::sandbox::body::{forward_request_body, BodyFraming, BodyOutcome};
 use crate::sandbox::http_parse::{
     has_strict_crlf, parse_request_line, validate_and_rewrite_headers, ProxyTarget,
 };
@@ -182,12 +182,12 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
         return;
     }
 
-    let cur_gen = ctx.generation.load(Ordering::Acquire);
-    let allowed = ctx
+    let mut cur_gen = ctx.generation.load(Ordering::Acquire);
+    let (allowed, exact_ip_allowed) = ctx
         .allowlist
         .read()
-        .map(|al| al.is_allowed(host))
-        .unwrap_or(false);
+        .map(|al| (al.is_allowed(host), al.is_exact_ip_allowed(host)))
+        .unwrap_or((false, false));
     if !allowed {
         log_blocked(&ctx, host, "not_in_allowlist");
         send_error(
@@ -241,7 +241,6 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                     return;
                 }
             };
-            let is_ip_literal = normalize_host(&host).parse::<IpAddr>().is_ok();
             match parse_client_hello_sni(&hello) {
                 Ok(sni) => {
                     if normalize_host(&sni) != normalize_host(&host) {
@@ -249,7 +248,7 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
                         return;
                     }
                 }
-                Err(SniError::MissingSni) if is_ip_literal => {}
+                Err(SniError::MissingSni) if exact_ip_allowed => {}
                 Err(SniError::EchNotAllowed) => {
                     log_blocked(&ctx, &host, "ech_not_allowed");
                     return;
@@ -276,7 +275,7 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
             path,
             version,
         } => {
-            let validated = match validate_and_rewrite_headers(raw_headers, &host, port) {
+            let validated = match validate_and_rewrite_headers(raw_headers, &host, port, &version) {
                 Ok(v) => v,
                 Err(msg) => {
                     send_error(&mut client, 400, "Bad Request", None, &format!("{msg}\n"));
@@ -309,18 +308,19 @@ pub fn handle_client(mut client: UnixStream, ctx: Arc<ProxyContext>) {
             if upstream.write_all(req_out.as_bytes()).is_err() || upstream.flush().is_err() {
                 return;
             }
-            let body_res = match validated.body {
-                BodyFraming::None => Ok(()),
-                BodyFraming::ContentLength(cl) => {
-                    forward_content_length(&mut client, &mut upstream, leftover, cl)
+            if validated.body != BodyFraming::None {
+                let outcome = forward_request_body(
+                    &mut client,
+                    &mut upstream,
+                    leftover,
+                    validated.body,
+                    &ctx,
+                    &host,
+                    &mut cur_gen,
+                );
+                if outcome == BodyOutcome::Closed {
+                    return;
                 }
-                BodyFraming::Chunked => forward_chunked(&mut client, &mut upstream, leftover),
-            };
-            if let Err(err) = body_res {
-                if err == BodyError::Malformed {
-                    send_error(&mut client, 400, "Bad Request", None, "Malformed request body\n");
-                }
-                return;
             }
             // Relay response only (do NOT half-close upstream; Connection: close is already set).
             relay_with_policy(client, upstream, &ctx, &host, cur_gen, false);

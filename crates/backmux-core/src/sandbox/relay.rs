@@ -84,14 +84,17 @@ pub fn relay_with_policy(
             ev_u |= libc::POLLOUT;
         }
 
+        if ev_c == 0 && ev_u == 0 {
+            return;
+        }
         let mut pfds = [
             libc::pollfd {
-                fd: c_fd,
+                fd: if ev_c != 0 { c_fd } else { -1 },
                 events: ev_c,
                 revents: 0,
             },
             libc::pollfd {
-                fd: u_fd,
+                fd: if ev_u != 0 { u_fd } else { -1 },
                 events: ev_u,
                 revents: 0,
             },
@@ -112,8 +115,14 @@ pub fn relay_with_policy(
 
         let rev_c = pfds[0].revents;
         let rev_u = pfds[1].revents;
-        if (rev_c | rev_u) & (libc::POLLERR | libc::POLLNVAL) != 0 {
+        if (rev_c | rev_u) & libc::POLLNVAL != 0 {
             return;
+        }
+        if rev_c & libc::POLLERR != 0 && (rev_c & libc::POLLIN) == 0 && u2c_len == 0 {
+            return;
+        }
+        if rev_u & libc::POLLERR != 0 && (rev_u & libc::POLLIN) == 0 && c2u_len == 0 && u2c_len == 0 {
+            u_eof = true;
         }
 
         if rev_c & libc::POLLOUT != 0 && u2c_len > 0 {
@@ -156,7 +165,7 @@ pub fn relay_with_policy(
                 Err(_) => return,
             }
         }
-        if rev_u & (libc::POLLIN | libc::POLLHUP) != 0 && !u_eof && u2c_len == 0 {
+        if rev_u & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 && !u_eof && u2c_len == 0 {
             match upstream.read(&mut u2c) {
                 Ok(0) => u_eof = true,
                 Ok(n) => {
@@ -165,7 +174,7 @@ pub fn relay_with_policy(
                     last_activity = Instant::now();
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => return,
+                Err(_) => u_eof = true,
             }
         }
 
@@ -214,9 +223,12 @@ pub fn relay_port_with_idle_timeout(mut host_tcp: TcpStream, mut sb_unix: UnixSt
         if t2u_len > 0 {
             ev_u |= libc::POLLOUT;
         }
+        if ev_t == 0 && ev_u == 0 {
+            return;
+        }
         let mut pfds = [
-            libc::pollfd { fd: t_fd, events: ev_t, revents: 0 },
-            libc::pollfd { fd: u_fd, events: ev_u, revents: 0 },
+            libc::pollfd { fd: if ev_t != 0 { t_fd } else { -1 }, events: ev_t, revents: 0 },
+            libc::pollfd { fd: if ev_u != 0 { u_fd } else { -1 }, events: ev_u, revents: 0 },
         ];
         // SAFETY: pfds is a valid 2-element array of libc::pollfd.
         let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, 1000) };

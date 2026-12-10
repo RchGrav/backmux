@@ -279,14 +279,11 @@ static int find_free_conn_slot(const struct relay_conn *conns) {
 }
 
 static void send_bridge_503_and_close(int cfd) {
-    /* Briefly drain incoming request bytes so the client does not receive
-     * TCP RST before reading the 503 response. */
-    struct pollfd p = {.fd = cfd, .events = POLLIN, .revents = 0};
-    if (poll(&p, 1, 100) > 0 && (p.revents & POLLIN)) {
-        char drain[4096];
-        ssize_t r = read(cfd, drain, sizeof(drain));
-        (void)r;
-    }
+    /* Non-blocking drain of already-queued request bytes so the relay loop
+     * never stalls on a blocking poll while still avoiding premature TCP RST. */
+    char drain[4096];
+    ssize_t r = recv(cfd, drain, sizeof(drain), MSG_DONTWAIT);
+    (void)r;
     static const char busy[] =
         "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
         "Content-Length: 23\r\n\r\nProxy connection limit\n";

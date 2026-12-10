@@ -62,6 +62,16 @@ impl AllowList {
         }
         false
     }
+
+    /// True only when `host` is an IP literal explicitly present as an exact rule
+    /// (never matched via a wildcard).
+    pub fn is_exact_ip_allowed(&self, host: &str) -> bool {
+        let norm = normalize_host(host);
+        if norm.parse::<IpAddr>().is_err() {
+            return false;
+        }
+        self.exact.iter().any(|r| r == &norm)
+    }
 }
 
 /// Normalizes a hostname or bracketed IPv6 literal to lowercase without

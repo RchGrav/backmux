@@ -1,15 +1,25 @@
-//! Bounded HTTP/1.1 request body forwarding for `Content-Length` and
-//! `Transfer-Encoding: chunked`.
-//!
-//! Guarantees that no trailing bytes (e.g. a smuggled second pipelined request)
-//! ever reach upstream after the declared body ends.
+//! Non-blocking `poll()` HTTP/1.1 request-body forwarder (`Content-Length` and
+//! `Transfer-Encoding: chunked`) with:
+//! - Concurrent `upstream -> client` response relay (`Expect: 100-continue`,
+//!   early `401`/`413` responses during large uploads)
+//! - Immediate live cut when `disconnect` bumps the allow-list generation
+//! - 5-minute idle timeout
+//! - Strict RFC 9112 chunk-size & trailer validation, never forwarding trailing
+//!   bytes past the declared body and never emitting a bogus mid-stream `400`.
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
-const BODY_IO_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::sandbox::http::ProxyContext;
+use crate::sandbox::http_parse::is_tchar;
+
+const BUF_SIZE: usize = 16 * 1024;
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+const POLL_SLICE_MS: i32 = 250;
 const MAX_CHUNK_LINE: usize = 4096;
 const MAX_TRAILER_BYTES: usize = 16 * 1024;
 
@@ -21,176 +31,380 @@ pub enum BodyFraming {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BodyError {
-    Malformed,
-    Io,
+pub enum BodyOutcome {
+    /// Body finished cleanly; continue relaying remaining `upstream -> client`.
+    Done,
+    /// Connection was revoked, timed out, malformed mid-stream, or closed; stop now.
+    Closed,
 }
 
-/// Forwards exactly `content_len` bytes from `leftover` + `client` to `upstream`.
-/// Never reads or forwards any byte past `content_len`.
-pub fn forward_content_length(
-    client: &mut UnixStream,
-    upstream: &mut TcpStream,
-    leftover: &[u8],
-    content_len: u64,
-) -> Result<(), BodyError> {
-    if (leftover.len() as u64) > content_len {
-        return Err(BodyError::Malformed);
-    }
-    let _ = client.set_read_timeout(Some(BODY_IO_TIMEOUT));
-    let _ = upstream.set_write_timeout(Some(BODY_IO_TIMEOUT));
-
-    if !leftover.is_empty() {
-        upstream.write_all(leftover).map_err(|_| BodyError::Io)?;
-    }
-    let mut rem = content_len - leftover.len() as u64;
-    let mut buf = [0u8; 16 * 1024];
-    while rem > 0 {
-        let want = (rem as usize).min(buf.len());
-        let n = client.read(&mut buf[..want]).map_err(|_| BodyError::Io)?;
-        if n == 0 {
-            return Err(BodyError::Malformed);
-        }
-        upstream.write_all(&buf[..n]).map_err(|_| BodyError::Io)?;
-        rem -= n as u64;
-    }
-    upstream.flush().map_err(|_| BodyError::Io)?;
-    Ok(())
+enum ChunkState {
+    ReadSize,
+    ReadData(u64),
+    ReadDataCrlf,
+    ReadTrailers(usize),
+    Finished,
 }
 
-struct BufferedReader<'a> {
-    stream: &'a mut UnixStream,
-    buf: Vec<u8>,
-    pos: usize,
+struct ChunkParser {
+    state: ChunkState,
+    in_buf: Vec<u8>,
+    in_pos: usize,
 }
 
-impl<'a> BufferedReader<'a> {
-    fn new(stream: &'a mut UnixStream, initial: &[u8]) -> Self {
+impl ChunkParser {
+    fn new(initial: &[u8]) -> Self {
         Self {
-            stream,
-            buf: initial.to_vec(),
-            pos: 0,
+            state: ChunkState::ReadSize,
+            in_buf: initial.to_vec(),
+            in_pos: 0,
         }
     }
 
-    fn fill(&mut self) -> io::Result<usize> {
-        if self.pos > 0 {
-            self.buf.drain(..self.pos);
-            self.pos = 0;
+    fn compact(&mut self) {
+        if self.in_pos > 0 {
+            self.in_buf.drain(..self.in_pos);
+            self.in_pos = 0;
         }
-        let mut tmp = [0u8; 8192];
-        let n = self.stream.read(&mut tmp)?;
-        self.buf.extend_from_slice(&tmp[..n]);
-        Ok(n)
     }
 
-    fn read_crlf_line(&mut self, max_len: usize) -> Result<Vec<u8>, BodyError> {
+    fn unread(&self) -> &[u8] {
+        &self.in_buf[self.in_pos..]
+    }
+
+    /// Consumes available bytes from `in_buf` and appends validated chunk bytes
+    /// to `out`. Returns `Ok(true)` when the terminal chunk+trailers finished,
+    /// `Ok(false)` when more client input is needed, or `Err(())` on invalid framing.
+    fn step(&mut self, out: &mut Vec<u8>) -> Result<bool, ()> {
         loop {
-            let slice = &self.buf[self.pos..];
-            for i in 0..slice.len() {
-                if slice[i] == b'\n' {
-                    if i == 0 || slice[i - 1] != b'\r' {
-                        return Err(BodyError::Malformed);
+            match self.state {
+                ChunkState::Finished => return Ok(true),
+                ChunkState::ReadSize => {
+                    let line = match take_strict_crlf_line(&self.in_buf, &mut self.in_pos, MAX_CHUNK_LINE)? {
+                        Some(l) => l,
+                        None => return Ok(false),
+                    };
+                    let text = std::str::from_utf8(&line[..line.len() - 2]).map_err(|_| ())?;
+                    // Strict RFC 9112: no leading/trailing spaces around chunk-size hex digits.
+                    let size_part = text.split(';').next().unwrap_or("");
+                    if size_part.is_empty() || !size_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(());
                     }
-                    let line = slice[..i + 1].to_vec();
-                    self.pos += i + 1;
-                    return Ok(line);
+                    let size = u64::from_str_radix(size_part, 16).map_err(|_| ())?;
+                    out.extend_from_slice(&line);
+                    self.state = if size == 0 {
+                        ChunkState::ReadTrailers(0)
+                    } else {
+                        ChunkState::ReadData(size)
+                    };
+                }
+                ChunkState::ReadData(rem) => {
+                    let avail = self.unread().len();
+                    if avail == 0 {
+                        return Ok(false);
+                    }
+                    let take = (rem as usize).min(avail);
+                    out.extend_from_slice(&self.in_buf[self.in_pos..self.in_pos + take]);
+                    self.in_pos += take;
+                    if (take as u64) == rem {
+                        self.state = ChunkState::ReadDataCrlf;
+                    } else {
+                        self.state = ChunkState::ReadData(rem - take as u64);
+                    }
+                    if out.len() >= BUF_SIZE {
+                        return Ok(false);
+                    }
+                }
+                ChunkState::ReadDataCrlf => {
+                    if self.unread().len() < 2 {
+                        return Ok(false);
+                    }
+                    if self.in_buf[self.in_pos] != b'\r' || self.in_buf[self.in_pos + 1] != b'\n' {
+                        return Err(());
+                    }
+                    self.in_pos += 2;
+                    out.extend_from_slice(b"\r\n");
+                    self.state = ChunkState::ReadSize;
+                }
+                ChunkState::ReadTrailers(total) => {
+                    let line = match take_strict_crlf_line(&self.in_buf, &mut self.in_pos, MAX_CHUNK_LINE)? {
+                        Some(l) => l,
+                        None => return Ok(false),
+                    };
+                    let next_total = total + line.len();
+                    if next_total > MAX_TRAILER_BYTES {
+                        return Err(());
+                    }
+                    if line == b"\r\n" {
+                        out.extend_from_slice(&line);
+                        self.state = ChunkState::Finished;
+                        return Ok(true);
+                    }
+                    // Strict RFC 9112 trailer line: no obs-fold, valid tchar field name.
+                    let text = std::str::from_utf8(&line[..line.len() - 2]).map_err(|_| ())?;
+                    if text.starts_with(' ') || text.starts_with('\t') {
+                        return Err(());
+                    }
+                    let colon = text.find(':').ok_or(())?;
+                    let name = &text[..colon];
+                    if name.is_empty() || !name.bytes().all(is_tchar) {
+                        return Err(());
+                    }
+                    out.extend_from_slice(&line);
+                    self.state = ChunkState::ReadTrailers(next_total);
                 }
             }
-            if slice.len() >= max_len {
-                return Err(BodyError::Malformed);
-            }
-            match self.fill() {
-                Ok(0) => return Err(BodyError::Malformed),
-                Ok(_) => {}
-                Err(_) => return Err(BodyError::Io),
-            }
         }
-    }
-
-    fn read_exact_to(&mut self, mut rem: u64, dst: &mut TcpStream) -> Result<(), BodyError> {
-        while rem > 0 {
-            let avail = self.buf.len() - self.pos;
-            if avail > 0 {
-                let take = (rem as usize).min(avail);
-                dst.write_all(&self.buf[self.pos..self.pos + take])
-                    .map_err(|_| BodyError::Io)?;
-                self.pos += take;
-                rem -= take as u64;
-                continue;
-            }
-            match self.fill() {
-                Ok(0) => return Err(BodyError::Malformed),
-                Ok(_) => {}
-                Err(_) => return Err(BodyError::Io),
-            }
-        }
-        Ok(())
-    }
-
-    fn read_crlf(&mut self) -> Result<(), BodyError> {
-        while self.buf.len() - self.pos < 2 {
-            match self.fill() {
-                Ok(0) => return Err(BodyError::Malformed),
-                Ok(_) => {}
-                Err(_) => return Err(BodyError::Io),
-            }
-        }
-        if self.buf[self.pos] != b'\r' || self.buf[self.pos + 1] != b'\n' {
-            return Err(BodyError::Malformed);
-        }
-        self.pos += 2;
-        Ok(())
-    }
-
-    fn has_trailing_bytes(&self) -> bool {
-        self.pos < self.buf.len()
     }
 }
 
-/// Parses and forwards a `Transfer-Encoding: chunked` request body through the
-/// terminating `0\r\n` chunk and trailer section, refusing malformed framing or
-/// any trailing bytes after the final chunk.
-pub fn forward_chunked(
+/// Finds a strict CRLF-terminated line without bare `\r` or bare `\n`.
+fn take_strict_crlf_line(buf: &[u8], pos: &mut usize, max_len: usize) -> Result<Option<Vec<u8>>, ()> {
+    let slice = &buf[*pos..];
+    for (i, &b) in slice.iter().enumerate() {
+        if b == b'\n' {
+            return Err(()); // bare LF
+        }
+        if b == b'\r' {
+            if i + 1 >= slice.len() {
+                return Ok(None); // wait for '\n'
+            }
+            if slice[i + 1] != b'\n' {
+                return Err(()); // bare CR
+            }
+            let line = slice[..i + 2].to_vec();
+            *pos += i + 2;
+            return Ok(Some(line));
+        }
+    }
+    if slice.len() >= max_len {
+        return Err(());
+    }
+    Ok(None)
+}
+
+/// Forwards a `Content-Length` or `Transfer-Encoding: chunked` request body
+/// using a non-blocking `poll()` loop that simultaneously relays `upstream -> client`
+/// and cuts immediately on allow-list revocation or 5-minute idle timeout.
+pub fn forward_request_body(
     client: &mut UnixStream,
     upstream: &mut TcpStream,
     leftover: &[u8],
-) -> Result<(), BodyError> {
-    let _ = client.set_read_timeout(Some(BODY_IO_TIMEOUT));
-    let _ = upstream.set_write_timeout(Some(BODY_IO_TIMEOUT));
-    let mut r = BufferedReader::new(client, leftover);
+    framing: BodyFraming,
+    ctx: &ProxyContext,
+    host: &str,
+    cur_gen: &mut u64,
+) -> BodyOutcome {
+    if client.set_nonblocking(true).is_err() || upstream.set_nonblocking(true).is_err() {
+        return BodyOutcome::Closed;
+    }
+
+    let mut c2u: Vec<u8> = Vec::with_capacity(BUF_SIZE);
+    let mut c2u_off: usize = 0;
+    let mut cl_rem: u64 = 0;
+    let mut chunker: Option<ChunkParser> = None;
+    let mut body_parsed_done = false;
+
+    match framing {
+        BodyFraming::None => return BodyOutcome::Done,
+        BodyFraming::ContentLength(cl) => {
+            if (leftover.len() as u64) > cl {
+                return BodyOutcome::Closed;
+            }
+            c2u.extend_from_slice(leftover);
+            cl_rem = cl - leftover.len() as u64;
+            if cl_rem == 0 {
+                body_parsed_done = true;
+            }
+        }
+        BodyFraming::Chunked => {
+            let mut p = ChunkParser::new(leftover);
+            match p.step(&mut c2u) {
+                Ok(true) => {
+                    body_parsed_done = true;
+                    // Drop any trailing bytes after terminal chunk; never forward them.
+                }
+                Ok(false) => chunker = Some(p),
+                Err(()) => return BodyOutcome::Closed,
+            }
+        }
+    }
+
+    let c_fd = client.as_raw_fd();
+    let u_fd = upstream.as_raw_fd();
+    let mut u2c = [0u8; BUF_SIZE];
+    let (mut u2c_off, mut u2c_len) = (0usize, 0usize);
+    let mut u_eof = false;
+    let mut u_write_closed = false;
+    let mut last_activity = Instant::now();
+    let mut tmp = [0u8; BUF_SIZE];
 
     loop {
-        let line = r.read_crlf_line(MAX_CHUNK_LINE)?;
-        let text = std::str::from_utf8(&line[..line.len() - 2]).map_err(|_| BodyError::Malformed)?;
-        let size_hex = text.split(';').next().unwrap_or("").trim();
-        if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(BodyError::Malformed);
+        let latest = ctx.generation.load(Ordering::Acquire);
+        if latest != *cur_gen {
+            *cur_gen = latest;
+            let still_ok = ctx
+                .allowlist
+                .read()
+                .map(|al| al.is_allowed(host))
+                .unwrap_or(false);
+            if !still_ok {
+                let _ = client.shutdown(Shutdown::Both);
+                let _ = upstream.shutdown(Shutdown::Both);
+                return BodyOutcome::Closed;
+            }
         }
-        let chunk_size = u64::from_str_radix(size_hex, 16).map_err(|_| BodyError::Malformed)?;
-        upstream.write_all(&line).map_err(|_| BodyError::Io)?;
-        if chunk_size == 0 {
-            // Read trailer lines up to the empty terminating CRLF line.
-            let mut trailer_bytes = 0usize;
-            loop {
-                let tline = r.read_crlf_line(MAX_CHUNK_LINE)?;
-                trailer_bytes += tline.len();
-                if trailer_bytes > MAX_TRAILER_BYTES {
-                    return Err(BodyError::Malformed);
+        if last_activity.elapsed() >= IDLE_TIMEOUT {
+            return BodyOutcome::Closed;
+        }
+
+        // Upload finished (or upstream closed early) and all queued bytes flushed:
+        if ((body_parsed_done && c2u_off >= c2u.len()) || u_write_closed) && u2c_len == 0 {
+            if u_eof {
+                let _ = client.shutdown(Shutdown::Write);
+                return BodyOutcome::Closed;
+            }
+            return BodyOutcome::Done;
+        }
+
+        let need_client_in = !body_parsed_done && !u_write_closed && (c2u.len() - c2u_off) < BUF_SIZE;
+        let need_client_out = u2c_len > 0;
+        let need_up_in = !u_eof && u2c_len == 0;
+        let need_up_out = !u_write_closed && c2u_off < c2u.len();
+
+        let mut ev_c: i16 = 0;
+        if need_client_in {
+            ev_c |= libc::POLLIN;
+        }
+        if need_client_out {
+            ev_c |= libc::POLLOUT;
+        }
+        let mut ev_u: i16 = 0;
+        if need_up_in {
+            ev_u |= libc::POLLIN;
+        }
+        if need_up_out {
+            ev_u |= libc::POLLOUT;
+        }
+        if ev_c == 0 && ev_u == 0 {
+            return BodyOutcome::Done;
+        }
+
+        let mut pfds = [
+            libc::pollfd {
+                fd: if ev_c != 0 { c_fd } else { -1 },
+                events: ev_c,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: if ev_u != 0 { u_fd } else { -1 },
+                events: ev_u,
+                revents: 0,
+            },
+        ];
+
+        // SAFETY: pfds is a valid 2-element array of libc::pollfd.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, POLL_SLICE_MS) };
+        if rc < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return BodyOutcome::Closed;
+        }
+        if rc == 0 {
+            continue;
+        }
+
+        let rev_c = pfds[0].revents;
+        let rev_u = pfds[1].revents;
+        if (rev_c | rev_u) & libc::POLLNVAL != 0 {
+            return BodyOutcome::Closed;
+        }
+
+        // 1. Drain upstream -> client first so early 401/413/100-Continue is never lost to RST.
+        if rev_u & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 && need_up_in {
+            match upstream.read(&mut u2c) {
+                Ok(0) => u_eof = true,
+                Ok(n) => {
+                    u2c_off = 0;
+                    u2c_len = n;
+                    last_activity = Instant::now();
                 }
-                upstream.write_all(&tline).map_err(|_| BodyError::Io)?;
-                if tline == b"\r\n" {
-                    break;
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => u_eof = true,
+            }
+        }
+        if rev_c & libc::POLLOUT != 0 && u2c_len > 0 {
+            match client.write(&u2c[u2c_off..u2c_off + u2c_len]) {
+                Ok(n) if n > 0 => {
+                    u2c_off += n;
+                    u2c_len -= n;
+                    if u2c_len == 0 {
+                        u2c_off = 0;
+                    }
+                    last_activity = Instant::now();
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                _ => return BodyOutcome::Closed,
+            }
+        }
+
+        // 2. Write queued body bytes to upstream.
+        if rev_u & libc::POLLOUT != 0 && need_up_out {
+            match upstream.write(&c2u[c2u_off..]) {
+                Ok(n) if n > 0 => {
+                    c2u_off += n;
+                    if c2u_off >= c2u.len() {
+                        c2u.clear();
+                        c2u_off = 0;
+                    }
+                    last_activity = Instant::now();
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                _ => {
+                    u_write_closed = true;
+                    c2u.clear();
+                    c2u_off = 0;
                 }
             }
-            if r.has_trailing_bytes() {
-                return Err(BodyError::Malformed);
-            }
-            upstream.flush().map_err(|_| BodyError::Io)?;
-            return Ok(());
         }
-        r.read_exact_to(chunk_size, upstream)?;
-        r.read_crlf()?;
-        upstream.write_all(b"\r\n").map_err(|_| BodyError::Io)?;
+
+        // 3. Read more request body from client.
+        if rev_c & (libc::POLLIN | libc::POLLHUP) != 0 && need_client_in {
+            let want = match framing {
+                BodyFraming::ContentLength(_) => (cl_rem as usize).min(tmp.len()),
+                _ => tmp.len(),
+            };
+            match client.read(&mut tmp[..want]) {
+                Ok(0) => return BodyOutcome::Closed,
+                Ok(n) => {
+                    last_activity = Instant::now();
+                    if let Some(p) = chunker.as_mut() {
+                        p.compact();
+                        p.in_buf.extend_from_slice(&tmp[..n]);
+                        match p.step(&mut c2u) {
+                            Ok(true) => {
+                                body_parsed_done = true;
+                                chunker = None;
+                            }
+                            Ok(false) => {}
+                            Err(()) => return BodyOutcome::Closed,
+                        }
+                    } else {
+                        c2u.extend_from_slice(&tmp[..n]);
+                        cl_rem -= n as u64;
+                        if cl_rem == 0 {
+                            body_parsed_done = true;
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return BodyOutcome::Closed,
+            }
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "body_tests.rs"]
+mod tests;

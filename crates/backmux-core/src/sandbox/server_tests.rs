@@ -264,3 +264,85 @@ fn proxy_blocks_ssrf_non_80_http_non_443_connect_at_sign_and_caps_blocked_log() 
     server_thread.join().unwrap();
     assert!(!dir.exists());
 }
+
+#[test]
+fn proxy_relays_early_401_response_during_large_upload() {
+    // Local server that immediately returns 401 Unauthorized and closes without reading the 2 MiB body.
+    let srv = TcpListener::bind("127.0.0.1:0").unwrap();
+    let srv_port = srv.local_addr().unwrap().port();
+    thread::spawn(move || {
+        if let Ok((mut s, _)) = srv.accept() {
+            let mut head = [0u8; 512];
+            let _ = s.read(&mut head);
+            let _ = s.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized",
+            );
+            let _ = s.flush();
+        }
+    });
+
+    let dir = temp_dir("bm-proxy-early401");
+    let mut ready_pipe = [-1i32; 2];
+    let mut life_pipe = [-1i32; 2];
+    unsafe {
+        assert_eq!(libc::pipe(ready_pipe.as_mut_ptr()), 0);
+        assert_eq!(libc::pipe(life_pipe.as_mut_ptr()), 0);
+    }
+
+    let dir_clone = dir.clone();
+    let server_thread = thread::spawn(move || {
+        run_proxy_server(ProxyServerConfig {
+            sandbox_dir: dir_clone,
+            network_name: "testallow".to_string(),
+            allow_hosts: vec!["127.0.0.1".to_string()],
+            ports: vec![],
+            allow_loopback: true,
+            ready_fd: ready_pipe[1],
+            life_fd: life_pipe[0],
+        })
+        .unwrap();
+    });
+
+    let mut b = [0u8; 1];
+    unsafe {
+        assert_eq!(libc::read(ready_pipe[0], b.as_mut_ptr().cast(), 1), 1);
+        libc::close(ready_pipe[0]);
+    }
+    assert_eq!(b[0], b'R');
+
+    let proxy_sock = dir.join("bridge/proxy.sock");
+    let mut client = connect_unix_nofollow(&proxy_sock).unwrap();
+    let mut writer = client.try_clone().unwrap();
+
+    let body_len = 2 * 1024 * 1024usize;
+    let header = format!(
+        "POST http://127.0.0.1:{srv_port}/upload HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\nContent-Length: {body_len}\r\n\r\n"
+    );
+    let tx = thread::spawn(move || {
+        let _ = writer.write_all(header.as_bytes());
+        let chunk = vec![b'A'; 32 * 1024];
+        let mut sent = 0;
+        while sent < body_len {
+            let take = (body_len - sent).min(chunk.len());
+            if writer.write_all(&chunk[..take]).is_err() {
+                break;
+            }
+            sent += take;
+        }
+    });
+
+    let mut resp = String::new();
+    let _ = client.read_to_string(&mut resp);
+    let _ = tx.join();
+
+    assert!(
+        resp.starts_with("HTTP/1.1 401 Unauthorized") && resp.ends_with("Unauthorized"),
+        "expected early 401 response, got: {resp:?}"
+    );
+
+    unsafe {
+        libc::close(life_pipe[1]);
+    }
+    server_thread.join().unwrap();
+    assert!(!dir.exists());
+}
