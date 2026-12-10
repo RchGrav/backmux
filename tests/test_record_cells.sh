@@ -80,7 +80,7 @@ test_stacked_combining_characters() {
 # rest of the beat only, under a millisecond when the switch comes late.
 test_recording_keeps_every_spinner_step() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/spinner.html" steps spans
+  local page="$(actor_dir)/spinner.html" steps spans
   "$BACKMUX_TEST_BIN" detach --size 20 3 --name spinner -- /bin/sh -c '
     sleep 0.3
     printf "\033[1;1Hspin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
@@ -101,7 +101,7 @@ test_recording_keeps_every_spinner_step() {
 # versions across its time, so each step plays, one after another.
 test_recording_keeps_every_spinner_step_on_a_line() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/linespin.html" steps
+  local page="$(actor_dir)/linespin.html" steps
   "$BACKMUX_TEST_BIN" detach --size 20 3 --name linespin -- /bin/sh -c '
     sleep 0.3
     printf "spin \342\240\213\b\342\240\231\b\342\240\271\b\342\240\270\b\342\240\274\b\342\240\264\b\342\240\246\b\342\240\247"
@@ -157,7 +157,7 @@ test_pane_playback_shows_a_beat_across_the_beat() {
 # rows of two, and every picture plays.
 test_page_plays_a_redrawn_screen_without_flicker() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/redraw.html" result
+  local page="$(actor_dir)/redraw.html" result
   "$BACKMUX_TEST_BIN" detach --size 30 6 --name redraw -- /bin/sh -c '
     sleep 0.3
     for i in 1 2 3 4 5 6 7 8 9; do
@@ -198,7 +198,7 @@ test_page_plays_a_redrawn_screen_without_flicker() {
 # wraps after 80.
 test_page_lays_out_lines_of_text() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/lines.html" long
+  local page="$(actor_dir)/lines.html" long
   long=$(printf 'w%.0s' $(seq 1 100))
   "$BACKMUX_TEST_BIN" detach --size 120 10 --name lines -- /bin/sh -c "
     sleep 0.3
@@ -224,7 +224,7 @@ test_page_lays_out_lines_of_text() {
 # frame. Whenever the page shows the screen, it shows part of the frame.
 test_page_leaves_a_screen_for_the_lines() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/leave.html" bad
+  local page="$(actor_dir)/leave.html" bad
   "$BACKMUX_TEST_BIN" detach --size 40 6 --name leave -- /bin/sh -c '
     sleep 0.3
     echo BEFORE-THE-PROGRAM
@@ -257,7 +257,7 @@ test_page_leaves_a_screen_for_the_lines() {
 # screen the terminal ended on.
 test_recording_follows_every_scroll() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
-  local page="$TEST_ROOT/scrolls.html"
+  local page="$(actor_dir)/scrolls.html"
   "$BACKMUX_TEST_BIN" detach --size 30 20 --name scrolls -- /bin/sh -c '
     seq 1 30
     printf "\033[5;14r\033[14;1H"; for i in $(seq 1 15); do printf "region %d\n" $i; done

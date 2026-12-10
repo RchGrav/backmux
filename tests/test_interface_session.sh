@@ -7,6 +7,11 @@
 # running, and takes control with Ctrl-T. No real agent starts.
 set -euo pipefail
 
+if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
+  echo "test_interface_session: SKIP (ACP broker requires Unix sockets; BACKMUX_CONSOLE_TRANSPORT=fifo)"
+  exit 0
+fi
+
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BM="${BACKMUX_TEST_BIN:-$ROOT/backmux-test}"
 

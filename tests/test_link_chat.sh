@@ -27,6 +27,7 @@ link_chat_steps() {
   link_there -dt --name agentp -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
   mkdir -p "$TEST_ROOT/there/.local/state/backmux/chat" || return 1
   echo "$(date +%s) < agentp $(printf OLD-WORDS | od -An -tx1 | tr -d ' \n')" >>"$TEST_ROOT/there/.local/state/backmux/chat/groupme.log"
+  actor_chown "$TEST_ROOT/there/.local"
   # the machine that links takes the other machine's chat name
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   for i in $(seq 1 100); do [ "$(chat_name_on_bar pcws)" = groupme ] && break; sleep 0.1; done
@@ -75,7 +76,7 @@ test_link_one_person() {
 # there, which had this machine's name, follows.
 link_chat_three_steps() {
   local third="$TEST_ROOT/third" i
-  mkdir -p "$third/bin" && chmod 700 "$third" && ln -s "$BACKMUX_TEST_REAL_BIN" "$third/bin/backmux" || return 1
+  mkdir -p "$third/bin" && chmod 700 "$third" && ln -s "$BACKMUX_TEST_REAL_BIN" "$third/bin/backmux" && actor_chown "$third" || return 1
   "$BACKMUX_TEST_BIN" remote add third -- env HOME="$third" BACKMUX_TEST_INVOKING_HOME="$third" \
     PATH="$third/bin:/usr/bin:/bin" sh -c >/dev/null || return 1
   link_there config set chat-name groupme >/dev/null 2>&1 || return 1

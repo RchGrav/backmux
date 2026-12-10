@@ -12,25 +12,27 @@
 # ssh does with BatchMode=yes, and otherwise runs its last word on the other
 # machine (link_setup's $TEST_ROOT/there).
 signin_fake_ssh() {
-  local there="$TEST_ROOT/there"
+  local there="$TEST_ROOT/there" adir
+  adir=$(actor_dir) || return 1
   mkdir -p "$TEST_ROOT/sshbin" || return 1
   cat >"$TEST_ROOT/sshbin/ssh" <<FAKE || return 1
 #!/bin/sh
 for w in "\$@"; do last=\$w; done
-echo "\$*" >>"$TEST_ROOT/ssh.words"
+echo "\$*" >>"$adir/ssh.words"
 if [ -e "$TEST_ROOT/needs-password" ]; then echo "user@pwbox: Permission denied (publickey,password)." >&2; exit 255; fi
-echo "\$\$ \$last" >>"$TEST_ROOT/ssh.pids"
+echo "\$\$ \$last" >>"$adir/ssh.pids"
 exec env HOME="$there" BACKMUX_TEST_INVOKING_HOME="$there" PATH="$there/bin:/usr/bin:/bin" sh -c "\$last"
 FAKE
   chmod 755 "$TEST_ROOT/sshbin/ssh" && "$BACKMUX_TEST_BIN" remote add pwbox -- "$TEST_ROOT/sshbin/ssh" pwbox >/dev/null
 }
 
 signin_check_steps() {
-  local out rc
+  local out rc adir
+  adir=$(actor_dir) || return 1
   signin_fake_ssh || return 1
   out=$("$BACKMUX_TEST_BIN" remote check pwbox) || { echo "check: $out" >&2; return 1; }
   [[ "$out" =~ ^pwbox:\ Linux\ .*,\ installed\;\ signs\ in\ without\ a\ password$ ]] || { echo "check: $out" >&2; return 1; }
-  grep -q -- '^-o BatchMode=yes pwbox ' "$TEST_ROOT/ssh.words" || { echo "check passed no BatchMode:" >&2; cat "$TEST_ROOT/ssh.words" >&2; return 1; }
+  grep -q -- '^-o BatchMode=yes pwbox ' "$adir/ssh.words" || { echo "check passed no BatchMode:" >&2; cat "$adir/ssh.words" >&2; return 1; }
   # the machine stops accepting the sign-in: check and link say so at once
   touch "$TEST_ROOT/needs-password" || return 1
   rc=0; "$BACKMUX_TEST_BIN" remote check pwbox >/dev/null 2>"$TEST_ROOT/check.err" || rc=$?
@@ -45,11 +47,11 @@ signin_check_steps() {
   rm "$TEST_ROOT/needs-password" || return 1
   out=$("$BACKMUX_TEST_BIN" remote link pwbox) || { echo "link: $out" >&2; return 1; }
   [ "$out" = "Linked pwbox: its processes are listed in the Record Manager." ] || { echo "link: $out" >&2; return 1; }
-  grep -q -- '^-o BatchMode=yes pwbox .*serve --link' "$TEST_ROOT/ssh.words" || { cat "$TEST_ROOT/ssh.words" >&2; return 1; }
+  grep -q -- '^-o BatchMode=yes pwbox .*serve --link' "$adir/ssh.words" || { cat "$adir/ssh.words" >&2; return 1; }
   # then refuses it, and the connection ends: the link says why
   local pid
-  pid=$(grep 'serve --link' "$TEST_ROOT/ssh.pids" | tail -1 | cut -d' ' -f1)
-  [ -n "$pid" ] || { cat "$TEST_ROOT/ssh.pids" >&2; return 1; }
+  pid=$(grep 'serve --link' "$adir/ssh.pids" | tail -1 | cut -d' ' -f1)
+  [ -n "$pid" ] || { cat "$adir/ssh.pids" >&2; return 1; }
   touch "$TEST_ROOT/needs-password" && kill "$pid" || return 1
   for _ in $(seq 1 200); do "$BACKMUX_TEST_BIN" remote ls | grep '^pwbox ' | grep -q 'needs sign-in' && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" remote ls | grep -q '^pwbox .*installed, needs sign-in ' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }

@@ -23,7 +23,8 @@ sys.exit(1)' "$2"
 # start. The file type step names the part, Esc steps back to it, and the
 # export holds that part only. Esc on the bar cancels, back to the list.
 test_export_part_of_a_run() {
-  local tc ec row x0 x1
+  local tc ec row x0 x1 outdir
+  outdir=$(actor_dir) || return 1
   "$BACKMUX_TEST_BIN" detach --name exp -- sh -c 'for i in $(seq 1 20); do echo "exp line $i"; sleep 0.1; done; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait exp --match 'exp line 20' --timeout 10000 >/dev/null || return 1
   wait_ms exp 3500 # a second is written two seconds after it ends
@@ -46,13 +47,13 @@ test_export_part_of_a_run() {
   "$BACKMUX_TEST_BIN" wait expterm --match 'recording.html' --timeout 5000 >/dev/null || { echo "the filename did not start as the suggestion" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k Home --text part- -k End -k BSpace --text l || return 1
   "$BACKMUX_TEST_BIN" wait expterm --match 'part-recording.html ' --timeout 5000 >/dev/null || { echo "the filename was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send expterm -k C-u --text "$TEST_ROOT/part.html" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send expterm -k C-u --text "$outdir/part.html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait expterm --match 'Export complete' --timeout 10000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
   # opened from the list: Enter goes back to it
   "$BACKMUX_TEST_BIN" send expterm -k Enter && wait_gone expterm 'Export complete' || return 1
   out_has 'Export saved' "$BACKMUX_TEST_BIN" peek expterm || { echo "the list is not back after the export" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" manager export exp html "$TEST_ROOT/whole.html" 1 || return 1
-  [ "$(wc -c <"$TEST_ROOT/part.html")" -lt "$(wc -c <"$TEST_ROOT/whole.html")" ] || { echo "the part is not smaller than the whole run" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" manager export exp html "$outdir/whole.html" 1 || return 1
+  [ "$(wc -c <"$outdir/part.html")" -lt "$(wc -c <"$outdir/whole.html")" ] || { echo "the part is not smaller than the whole run" >&2; return 1; }
   # Esc on the bar cancels the export
   "$BACKMUX_TEST_BIN" send expterm x && "$BACKMUX_TEST_BIN" wait expterm --match 'Clip Selection' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send expterm -k Escape && wait_gone expterm 'Clip Selection' || { echo "Esc did not cancel the export" >&2; return 1; }

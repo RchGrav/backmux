@@ -34,8 +34,9 @@ int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long 
         ssize_t got = recv(fd, buf, sizeof(buf), 0);
         if (got < 0 && errno == EINTR) continue;
         if (got <= 0) { rc = -1; break; } /* ENOBUFS too: the dump is incomplete */
-        int n = (int)got;
-        for (struct nlmsghdr *h = (struct nlmsghdr *)buf; NLMSG_OK(h, n) && rc == 0; h = NLMSG_NEXT(h, n)) {
+        size_t n = (size_t)got;
+        for (struct nlmsghdr *h = (struct nlmsghdr *)buf;
+             n >= sizeof(*h) && h->nlmsg_len >= sizeof(*h) && h->nlmsg_len <= n && rc == 0;) {
             if (h->nlmsg_type == NLMSG_DONE) { done = true; break; }
             if (h->nlmsg_type != SOCK_DIAG_BY_FAMILY || h->nlmsg_len < NLMSG_LENGTH(sizeof(struct unix_diag_msg))) {
                 rc = -1;
@@ -49,6 +50,10 @@ int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long 
                     memcpy(&peer, RTA_DATA(a), sizeof(peer));
                     if (peer && cb(m->udiag_ino, peer, ctx) != 0) rc = -1;
                 }
+            size_t step = NLMSG_ALIGN(h->nlmsg_len);
+            if (step > n) break;
+            n -= step;
+            h = (struct nlmsghdr *)(void *)((char *)h + step);
         }
     }
     close(fd);

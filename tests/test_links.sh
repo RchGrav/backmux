@@ -4,7 +4,7 @@
 # test_backmux.sh, which calls register_link_click_tests.
 
 test_ctrl_click_opens_a_link() {
-  local opened="$TEST_ROOT/opened" row col line pre i url='https://example.com/sign-in?code=ab&state=x_1'
+  local opened="$(actor_dir)/opened" row col line pre i url='https://example.com/sign-in?code=ab&state=x_1'
   export BACKMUX_TEST_OPENED="$opened"
   "$BACKMUX_TEST_BIN" detach --name lk -- sh -c 'stty -echo; echo READY; exec cat' >/dev/null || return 1
   # two panes, so the terminal draws them (one pane is a plain attach, where

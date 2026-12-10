@@ -252,15 +252,17 @@ int linked_flush(const struct backmux_store *store, const char *home, const char
     }
     int n = held_files(dir, &names);
     for (int i = 0; i < n; i++) {
-        char path[BACKMUX_PATH_MAX], *text = NULL, name[BACKMUX_AT_MACHINE_MAX], sender[LINKED_SENDER_MAX];
+        char path[BACKMUX_PATH_MAX], *text = NULL, name[BACKMUX_AT_MACHINE_MAX], sender[LINKED_SENDER_MAX] = "";
         int submit = 1;
         if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, names[i]) != 0 ||
             backmux_read_owned_file_no_symlink(path, &text) != 0)
             continue;
         char *line2 = strchr(text, '\n'), *body = line2 ? strchr(line2 + 1, '\n') : NULL;
-        bool ok = body && sscanf(text, "%129s %d", name, &submit) == 2 && (size_t)(body - line2 - 1) < sizeof(sender);
-        if (ok) snprintf(sender, sizeof(sender), "%.*s", (int)(body - line2 - 1), line2 + 1);
-        int rc = ok ? deliver(store, home, machine, name, sender, submit != 0, body + 1, true) : 0;
+        int rc = 0;
+        if (line2 && body && sscanf(text, "%129s %d", name, &submit) == 2 && (size_t)(body - line2 - 1) < sizeof(sender)) {
+            snprintf(sender, sizeof(sender), "%.*s", (int)(body - line2 - 1), line2 + 1);
+            rc = deliver(store, home, machine, name, sender, submit != 0, body + 1, true);
+        }
         if (rc != 0 && rc != -1) {
             /* refused there: a sender outside any process hears why */
             char label[ALIAS_MAX_LEN + 1] = "", note[400];
