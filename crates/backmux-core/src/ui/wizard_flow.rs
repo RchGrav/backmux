@@ -236,6 +236,10 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
             return Ok(());
         }
     }
+    if let Err(e) = crate::acp::policy::ensure_default_policy(&home()) {
+        wizard.set_error(format!("Not saved: {e}"));
+        return Ok(());
+    }
     ctx.setup.cancel_registry_load();
     ctx.setup.wizard = None;
     ctx.setup.from_offer = false;

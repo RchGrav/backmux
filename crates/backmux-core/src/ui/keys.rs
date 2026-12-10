@@ -23,6 +23,7 @@ pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
         || ctx.setup.wizard.is_some()
         || ctx.agent.install_prompt().is_some()
         || ctx.agent.picker().is_some()
+        || ctx.agent.config_picker().is_some()
     {
         return;
     }
@@ -76,6 +77,13 @@ pub(super) fn handle_key_event(
     // The /agent registry selector takes every key while open.
     if ctx.agent.picker().is_some() {
         let entries = ctx.agent.picker_key(key.code);
+        print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        return Ok(false);
+    }
+
+    // The /model, /mode, /options, or /permissions picker takes every key while open.
+    if ctx.agent.config_picker().is_some() {
+        let entries = ctx.agent.config_picker_key(key.code);
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }

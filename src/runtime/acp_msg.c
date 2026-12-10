@@ -4,6 +4,7 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
+#include "backmux/console.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
@@ -201,4 +202,89 @@ bool backmux_acp_msg_has_pending(const struct backmux_store *store,
                                  const struct backmux_run_record *r) {
     if (!store || !r || !backmux_record_is_acp_broker(r)) return false;
     return bm_acp_queue_has_pending(store->base, r->id) > 0;
+}
+
+/* Under BACKMUX_BRIDGE_SAFE_MSG=1 (set only by the host-side MCP bridge for
+ * sandboxed brokers), terminal panes whose foreground program is not a known
+ * agent harness must not have message text typed into their live PTY. Instead,
+ * append to the pane's <id>.msgs log (readable via `backmux msg <pane> --received`).
+ * Returns 1 if handled (with *rc_out set), 0 to proceed with normal pane typing. */
+int backmux_bridge_safe_pane_msg(const struct backmux_store *user_store,
+                                 const struct backmux_run_record *r,
+                                 const char *label,
+                                 const char *self_id,
+                                 const char *self_name,
+                                 const char *opname,
+                                 const char *text,
+                                 size_t len,
+                                 int *rc_out) {
+    const char *safe = getenv("BACKMUX_BRIDGE_SAFE_MSG");
+    if (!safe || strcmp(safe, "1") != 0) return 0;
+    if (!r || backmux_agent_of_record(r, NULL, 0)) return 0;
+
+    char from[ALIAS_MAX_LEN + ID_STR_LEN + 1] = "-";
+    bool from_call = false, is_op = false;
+    resolve_sender_label(user_store, self_id, self_name, opname, false, from, sizeof(from), &is_op, &from_call);
+    if (!from[0]) snprintf(from, sizeof(from), "%s", self_id && *self_id ? self_id : "agent");
+
+    size_t ll = r->has_log ? strlen(r->log_path) : 0;
+    char path[BACKMUX_PATH_MAX];
+    if (ll < 5 || strcmp(r->log_path + ll - 4, ".log") != 0 ||
+        backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), r->log_path) != 0) {
+        fprintf(stderr, "backmux: %s: cannot resolve message log path\n", label ? label : r->id);
+        *rc_out = 1;
+        return 1;
+    }
+
+    struct sha256_ctx h;
+    unsigned char d[32];
+    long long now = (long long)time(NULL);
+    pid_t pid = getpid();
+    backmux_sha256_init(&h);
+    backmux_sha256_update(&h, &now, sizeof(now));
+    backmux_sha256_update(&h, &pid, sizeof(pid));
+    backmux_sha256_update(&h, text, len);
+    backmux_sha256_final(&h, d);
+    char mid[7];
+    snprintf(mid, sizeof(mid), "%02x%02x%02x", d[0], d[1], d[2]);
+
+    char head[ALIAS_MAX_LEN + ID_STR_LEN + 64];
+    int hn = snprintf(head, sizeof(head), "%s %lld %d %s ", mid, now, (from_call && !is_op) ? 1 : 0, from);
+    if (hn < 0 || (size_t)hn >= sizeof(head)) {
+        *rc_out = 1;
+        return 1;
+    }
+    char *line = malloc((size_t)hn + 2 * len + 2);
+    if (!line) {
+        *rc_out = 1;
+        return 1;
+    }
+    memcpy(line, head, (size_t)hn);
+    static const char hx[] = "0123456789abcdef";
+    size_t o = (size_t)hn;
+    for (size_t i = 0; i < len; i++) {
+        line[o++] = hx[(unsigned char)text[i] >> 4];
+        line[o++] = hx[(unsigned char)text[i] & 15];
+    }
+    line[o++] = '\n';
+
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int wrc = -1;
+    if (fd >= 0) {
+        (void)flock(fd, LOCK_EX);
+        wrc = backmux_write_all(fd, line, o);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+    }
+    free(line);
+    if (wrc != 0) {
+        fprintf(stderr, "backmux: %s: cannot write inbox message: %s\n", label ? label : r->id, strerror(errno));
+        *rc_out = 1;
+        return 1;
+    }
+    printf("%s\n", mid);
+    fflush(stdout);
+    fprintf(stderr, "delivered to inbox (target pane is not an agent harness)\n");
+    *rc_out = 0;
+    return 1;
 }

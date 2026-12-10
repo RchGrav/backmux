@@ -9,6 +9,7 @@ use std::thread;
 
 use super::agent_cmd::resolve_default_start;
 use super::agent_picker::InstallPrompt;
+use super::config_picker::PolicyChoice;
 use super::session::SessionTarget;
 use super::wakeup::WakeSender;
 use crate::acp::install::{install_agent_cancellable, InstallOutcome};
@@ -56,6 +57,7 @@ impl PendingTask {
         cwd: PathBuf,
         agent_id: String,
         client_name: String,
+        desired_policy: Option<PolicyChoice>,
         wake: Option<WakeSender>,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
@@ -68,6 +70,7 @@ impl PendingTask {
                 &cwd,
                 &agent_id,
                 client_name,
+                desired_policy,
                 &flag,
             ));
             if let Some(w) = wake {

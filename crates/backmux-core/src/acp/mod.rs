@@ -11,6 +11,9 @@ pub mod harnesses;
 pub mod install;
 pub mod msg_client;
 pub mod msgs_log;
+pub(crate) mod pid_wait;
+pub mod policy;
+mod policy_store;
 pub mod protocol;
 pub mod queue;
 pub(crate) mod queue_watch;
@@ -24,7 +27,10 @@ mod server_join;
 mod server_msg;
 pub(crate) mod server_pre_init;
 pub mod server_perms;
+mod server_policy;
 pub mod server_replay;
+pub mod server_sandbox;
+pub(crate) mod server_signal;
 pub mod server_spawn;
 pub mod server_state;
 mod server_turns;
@@ -33,6 +39,8 @@ pub mod transport;
 
 #[cfg(test)]
 mod archive_safe_tests;
+#[cfg(test)]
+mod policy_tests;
 #[cfg(test)]
 mod registry_security_tests;
 #[cfg(test)]
@@ -55,6 +63,10 @@ mod server_msg_review_tests;
 mod server_msg_edge_tests;
 #[cfg(test)]
 mod server_msg_r3_tests;
+#[cfg(test)]
+mod server_policy_tests;
+#[cfg(test)]
+mod server_policy_edge_tests;
 #[cfg(test)]
 mod server_turn_tests;
 

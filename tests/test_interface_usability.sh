@@ -146,7 +146,7 @@ PY
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
 
   # Attach fake ACP agent (U6: quiet startup with no raw broker IDs).
-  "$BM" send "$pane" "/agent fake -- python3 $FAKE --answers $answers" --enter \
+  "$BM" send "$pane" "/agent --no-sandbox fake -- python3 $FAKE --answers $answers" --enter \
     || fail "send /agent ($tag) failed"
   expect "$pane" 'idle · controller'
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
@@ -408,7 +408,7 @@ def drain(secs):
 
 try:
     drain(0.6)
-    os.write(master, f"/agent fake -- python3 {fake}\r".encode())
+    os.write(master, f"/agent --no-sandbox fake -- python3 {fake}\r".encode())
     drain(1.5)
     os.write(master, b"pty-first-prompt\r")
     drain(0.8)

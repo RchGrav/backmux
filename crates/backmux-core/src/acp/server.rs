@@ -23,15 +23,17 @@ use crate::acp::broker::mask_agent_line;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
 use crate::acp::msgs_log::load_msgs_index;
+use crate::acp::policy::BrokerPolicy;
 use crate::acp::queue::{now_ms, queue_path};
 use crate::acp::queue_watch::QueueWatcher;
 use crate::acp::server_client::{flush_and_join_all, ClientWriter, CLIENT_WRITE_TIMEOUT};
 use crate::acp::server_handshake::{run_initial_handshake, HandshakeResult};
 use crate::acp::server_pre_init::{handle_pre_init_client_line, PreInitState};
 pub use crate::acp::server_spawn::{
-    run_acp_server, spawn_broker_on_streams, spawn_broker_on_streams_ex, AcpServerConfig,
-    BrokerHandle,
+    run_acp_server, spawn_broker_on_streams, spawn_broker_on_streams_ex,
+    spawn_broker_on_streams_with_policy, AcpServerConfig, BrokerHandle,
 };
+use crate::acp::server_policy::BrokerPolicyOpts;
 use crate::acp::server_state::{BrokerState, ClientId};
 use crate::acp::sock::connect_unix_socket;
 use crate::vault::mask::SecretMasker;
@@ -149,6 +151,13 @@ pub struct BrokerStreamOptions {
     pub ready_tx: Option<Sender<Sender<BrokerEvent>>>,
     pub notify_ready_before_handshake: bool,
     pub on_agent_eof: Option<AgentExitCallback>,
+    pub policy: BrokerPolicy,
+    pub home_dir: PathBuf,
+    pub sandboxed: bool,
+    pub sandbox_fallback: Option<String>,
+    pub mcp_bridge_sock: Option<String>,
+    pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
+    pub on_handshake_failed: Option<Box<dyn FnOnce() -> Option<String> + Send>>,
 }
 
 type HandshakePayload<R, W> = (HandshakeResult, EventLog, R, W);
@@ -193,6 +202,7 @@ where
     let hs_host = opts.host.clone();
     let hs_id = opts.broker_id.clone();
     let hs_cwd = opts.cwd.clone();
+    let hs_mcp_bridge = opts.mcp_bridge_sock.clone();
     let handshake_thread = thread::spawn(move || {
         match run_initial_handshake(
             &mut agent_in,
@@ -203,6 +213,7 @@ where
             hs_host.as_deref(),
             &hs_id,
             &hs_cwd,
+            hs_mcp_bridge.as_deref(),
         ) {
             Ok(hs) => {
                 *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -261,6 +272,27 @@ where
     let payload = match init_res {
         Some(Ok(())) => hs_slot.lock().unwrap_or_else(|e| e.into_inner()).take(),
         Some(Err(e)) => {
+            let stderr_tail = opts.on_handshake_failed.take().and_then(|f| f());
+            let detail = match stderr_tail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(tail) => format!("{e}: {tail}"),
+                None => e.to_string(),
+            };
+            eprintln!("backmux: {detail}");
+            let notice = json!({
+                "jsonrpc": "2.0",
+                "method": "_backmux/event",
+                "params": {
+                    "replayed": false,
+                    "event": {
+                        "type": "startup_failed",
+                        "message": detail,
+                    }
+                }
+            })
+            .to_string();
+            for w in pre.clients.values() {
+                let _ = w.try_push(notice.clone());
+            }
             stopping.store(true, Ordering::SeqCst);
             flush_and_join_all(pre.clients.into_values().collect(), CLIENT_WRITE_TIMEOUT);
             let _ = connect_unix_socket(&socket_path);
@@ -319,6 +351,7 @@ where
         }
     };
 
+    let fallback_log_msg = opts.sandbox_fallback.clone();
     let mut state = BrokerState::new(
         agent_write_tx,
         event_log,
@@ -336,7 +369,22 @@ where
         pre.warned_malformed,
         pre.delivered_keys,
         pre.delivered_ids,
+        BrokerPolicyOpts {
+            policy: opts.policy,
+            home_dir: opts.home_dir,
+            sandboxed: opts.sandboxed,
+            sandbox_fallback: opts.sandbox_fallback,
+            shared_policy: opts.shared_policy,
+        },
     );
+    if let Some(msg) = fallback_log_msg {
+        state.record_and_broadcast_broker_event(json!({
+            "type": "sandbox_fallback",
+            "message": msg,
+            "policyMode": state.policy.mode_str(),
+            "sandboxed": false,
+        }));
+    }
     for (cid, writer) in pre.clients {
         state.handle_client_connected(cid, writer);
     }

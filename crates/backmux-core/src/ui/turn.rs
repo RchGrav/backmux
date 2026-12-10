@@ -143,12 +143,46 @@ impl Turn {
 
     /// A broker event about permission requests (live or replayed). A live
     /// answer by another client (not `me`) prints who answered and how.
+    /// Policy-decided answers leave `open_requests` untouched unless `wasOpen`
+    /// is true (a pending request resolved by a live policy switch); denies
+    /// print a brief notice and allows stay quiet.
     pub fn broker_event(&mut self, event: &Value, replayed: bool, me: Option<u64>) -> Vec<TranscriptEntry> {
         if event["type"] == "permission_requested" {
             self.open_requests += 1;
             self.controller = event["controllerName"]
                 .as_str()
                 .map(super::format_ui::sanitize_agent_text);
+            return Vec::new();
+        }
+        if event["decidedBy"].as_str() == Some("no_controller") {
+            if !replayed {
+                let title = event["toolCall"]["title"]
+                    .as_str()
+                    .or_else(|| event["toolKind"].as_str())
+                    .unwrap_or("tool call");
+                return vec![TranscriptEntry::Notice(format!(
+                    "Denied {title} (no controller attached)."
+                ))];
+            }
+            return Vec::new();
+        }
+        if event["decidedBy"].as_str() == Some("policy") {
+            if event["wasOpen"].as_bool() == Some(true) {
+                self.open_requests = self.open_requests.saturating_sub(1);
+                if let Some(id) = event["toolCall"]["toolCallId"].as_str() {
+                    if let Some(pos) = self.boxes.iter().position(|b| b.tool.id == id) {
+                        self.boxes.remove(pos);
+                    }
+                }
+            }
+            if !replayed && event["decision"].as_str() == Some("deny") {
+                let pname = event["policyName"].as_str().unwrap_or("default");
+                let title = event["toolCall"]["title"]
+                    .as_str()
+                    .or_else(|| event["toolKind"].as_str())
+                    .unwrap_or("tool call");
+                return vec![TranscriptEntry::Notice(format!("Policy {pname} denied {title}."))];
+            }
             return Vec::new();
         }
         self.open_requests = self.open_requests.saturating_sub(1);
@@ -279,5 +313,73 @@ mod tests {
         assert_eq!(t.newest_output().map(|o| o.1.as_str()), Some("x"));
         t.thought_seen();
         assert!(t.newest_output().is_none());
+    }
+
+    #[test]
+    fn policy_broker_events_preserve_open_count_and_notify_only_on_deny() {
+        let mut t = Turn::default();
+        let asked = json!({"type": "permission_requested", "controller": 1, "controllerName": "alice"});
+        t.broker_event(&asked, false, Some(2));
+        assert_eq!(t.waiting_for().as_deref(), Some("alice"));
+
+        let allow = json!({
+            "type": "permission_answered",
+            "decidedBy": "policy",
+            "policyName": "default",
+            "decision": "allow",
+            "toolCall": {"title": "Read file"},
+        });
+        assert!(t.broker_event(&allow, false, Some(2)).is_empty());
+        assert_eq!(t.waiting_for().as_deref(), Some("alice"), "policy allow must not decrement open_requests");
+
+        let deny = json!({
+            "type": "permission_answered",
+            "decidedBy": "policy",
+            "policyName": "strict",
+            "decision": "deny",
+            "toolCall": {"title": "Run shell"},
+        });
+        assert_eq!(
+            t.broker_event(&deny, false, Some(2)),
+            vec![TranscriptEntry::Notice("Policy strict denied Run shell.".into())]
+        );
+        assert_eq!(t.waiting_for().as_deref(), Some("alice"));
+        assert!(t.broker_event(&deny, true, Some(2)).is_empty(), "replayed deny prints nothing");
+    }
+
+    #[test]
+    fn policy_was_open_closes_only_matching_tool_call_id() {
+        let mut t = Turn::default();
+        t.request(
+            json!(1),
+            &json!({
+                "toolCall": {"toolCallId": "tc-keep", "title": "Keep me"},
+                "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]
+            }),
+        );
+        t.request(
+            json!(2),
+            &json!({
+                "toolCall": {"toolCallId": "tc-close", "title": "Close me"},
+                "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]
+            }),
+        );
+        // Unmatched toolCallId must NOT close tc-keep.
+        let unmatched = json!({
+            "type": "permission_answered", "decidedBy": "policy", "wasOpen": true,
+            "decision": "allow", "toolCall": {"toolCallId": "tc-other", "title": "Other"},
+        });
+        t.broker_event(&unmatched, false, Some(1));
+        assert_eq!(t.permission_count(), 2);
+        assert_eq!(t.permission_box().unwrap().tool.id, "tc-keep");
+
+        // Matching toolCallId closes only tc-close, preserving tc-keep.
+        let matched = json!({
+            "type": "permission_answered", "decidedBy": "policy", "wasOpen": true,
+            "decision": "allow", "toolCall": {"toolCallId": "tc-close", "title": "Close me"},
+        });
+        t.broker_event(&matched, false, Some(1));
+        assert_eq!(t.permission_count(), 1);
+        assert_eq!(t.permission_box().unwrap().tool.id, "tc-keep");
     }
 }

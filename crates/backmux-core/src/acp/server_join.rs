@@ -39,10 +39,18 @@ impl BrokerState {
             self.apply_requested_role(client_id, role_req);
         }
         let mut result = self.cached_init_result.clone();
-        set_result_backmux_meta(
-            &mut result,
-            json!({"role": self.client_role(client_id).as_str(), "sessionId": self.session_id, "clientId": client_id}),
-        );
+        let mut meta = json!({
+            "role": self.client_role(client_id).as_str(),
+            "sessionId": self.session_id,
+            "clientId": client_id,
+            "policyMode": self.policy.mode_str(),
+            "policyName": self.policy.policy_name(),
+            "sandboxed": self.sandboxed,
+        });
+        if let Some(ref fb) = self.sandbox_fallback {
+            meta["sandboxFallback"] = json!(fb);
+        }
+        set_result_backmux_meta(&mut result, meta);
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
         Ok(())
     }
@@ -112,9 +120,17 @@ impl BrokerState {
         } else {
             result = json!({"sessionId": self.session_id});
         }
-        set_result_backmux_meta(
-            &mut result, json!({"role": self.client_role(client_id).as_str(), "sessionId": self.session_id}),
-        );
+        let mut meta = json!({
+            "role": self.client_role(client_id).as_str(),
+            "sessionId": self.session_id,
+            "policyMode": self.policy.mode_str(),
+            "policyName": self.policy.policy_name(),
+            "sandboxed": self.sandboxed,
+        });
+        if let Some(ref fb) = self.sandbox_fallback {
+            meta["sandboxFallback"] = json!(fb);
+        }
+        set_result_backmux_meta(&mut result, meta);
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
         if self.is_controller(client_id) {
             self.deliver_pending_a2c(client_id);
@@ -260,6 +276,8 @@ impl BrokerState {
             if let Some(c) = self.clients.get_mut(&client_id) {
                 c.role = ClientRole::Observer;
             }
+            self.maybe_revert_allow_all(client_id);
+            self.deny_open_permissions_without_controller();
         }
     }
 
@@ -273,6 +291,7 @@ impl BrokerState {
                 c.role = ClientRole::Observer;
             }
             self.pending_a2c.clear_client(old_id);
+            self.maybe_revert_allow_all(old_id);
         }
         self.controller_id = Some(client_id);
         if let Some(c) = self.clients.get_mut(&client_id) {

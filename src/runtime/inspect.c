@@ -37,6 +37,39 @@ static void key_argv(FILE *f, bool *first, const char *key, int argc, char **arg
     backmux_write_json_argv(f, argc, argv);
 }
 
+static bool should_mask_env_values(void) {
+    const char *v = getenv("BACKMUX_MASK_ENV");
+    return v && strcmp(v, "1") == 0;
+}
+
+static void key_env_argv(FILE *f, bool *first, const char *key, int argc, char **argv, bool mask_values) {
+    if (!mask_values) {
+        key_argv(f, first, key, argc, argv);
+        return;
+    }
+    write_key(f, first, key);
+    fputc('[', f);
+    for (int i = 0; i < argc; i++) {
+        if (i) fputs(", ", f);
+        const char *e = argv[i] ? argv[i] : "";
+        const char *eq = strchr(e, '=');
+        fputc('"', f);
+        if (eq) {
+            char name[256];
+            size_t n = (size_t)(eq - e);
+            if (n >= sizeof(name)) n = sizeof(name) - 1;
+            memcpy(name, e, n);
+            name[n] = '\0';
+            backmux_json_escape(f, name);
+            fputs("=[masked]", f);
+        } else {
+            backmux_json_escape(f, e);
+        }
+        fputc('"', f);
+    }
+    fputc(']', f);
+}
+
 static void start_object(FILE *f, bool *first, const char *key, bool *child) {
     write_key(f, first, key);
     fputs("{\n", f);
@@ -93,7 +126,7 @@ static void write_initial_launch(FILE *f, bool *first, const struct backmux_init
     key_bool(f, &in, "interactive", initial->interactive);
     key_bool(f, &in, "detach", initial->detached);
     key_bool(f, &in, "auto_remove", initial->auto_remove);
-    if (docker && initial->envc) key_argv(f, &in, "env", initial->envc, initial->env);
+    if (docker && initial->envc) key_env_argv(f, &in, "env", initial->envc, initial->env, should_mask_env_values());
     fputs("\n  }", f);
 }
 
@@ -132,6 +165,8 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
     key_string(f, &first, "env_source", recipe->has_env_source ? recipe->env_source : NULL);
     key_string(f, &first, "host", recipe->has_host ? recipe->host : NULL);
     key_string(f, &first, "shell", recipe->has_shell ? recipe->shell : NULL);
+    if (recipe->has_policy) key_string(f, &first, "policy", recipe->policy);
+    if (recipe->sandbox) key_bool(f, &first, "sandbox", true);
     start_object(f, &first, "mode", &in);
     key_bool(f, &in, "tty", recipe->mode_tty);
     key_bool(f, &in, "interactive", recipe->mode_interactive);
@@ -163,7 +198,7 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
         fputs("\n  }", f);
         start_object(f, &first, "Config", &in);
         key_argv(f, &in, "Cmd", recipe->argc, recipe->argv);
-        key_argv(f, &in, "Env", recipe->envc, recipe->env);
+        key_env_argv(f, &in, "Env", recipe->envc, recipe->env, should_mask_env_values());
         key_string(f, &in, "WorkingDir", recipe->has_working ? recipe->working : NULL);
         key_bool(f, &in, "Tty", recipe->mode_tty);
         key_bool(f, &in, "OpenStdin", recipe->mode_interactive);

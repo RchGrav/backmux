@@ -74,7 +74,7 @@ LOG1="$TEST_ROOT/agent1.jsonl"
 GATE1="$TEST_ROOT/gate1"
 EXIT1="$TEST_ROOT/exit1"
 ID1="$(FAKE_ACP_PROTO=1 FAKE_ACP_LOG="$LOG1" FAKE_ACP_GATE="$GATE1" FAKE_ACP_EXIT_GATE="$EXIT1" \
-  "$BM" acp --serve --name alpha -- python3 "$AGENT")"
+  "$BM" acp --serve --no-sandbox --name alpha -- python3 "$AGENT")"
 [ -n "$ID1" ] || fail "acp --serve printed no ID"
 wait_broker_ready "$ID1" "$LOG1" 1
 grep -q '"acp_broker": true' "$STORE/$ID1.json" || fail "acp_broker flag missing from record"
@@ -207,7 +207,7 @@ PY
 # ---- 5. MCP backmux_msg running as real child of alpha (no --as bypass) ----
 LOG2="$TEST_ROOT/agent2.jsonl"
 GATE2="$TEST_ROOT/gate2"
-ID2="$(FAKE_ACP_PROTO=1 FAKE_ACP_LOG="$LOG2" FAKE_ACP_GATE="$GATE2" "$BM" acp --serve --name beta -- python3 "$AGENT")"
+ID2="$(FAKE_ACP_PROTO=1 FAKE_ACP_LOG="$LOG2" FAKE_ACP_GATE="$GATE2" "$BM" acp --serve --no-sandbox --name beta -- python3 "$AGENT")"
 wait_broker_ready "$ID2" "$LOG2" 1
 MCP_FILE="$TEST_ROOT/mcp.out"
 "$BM" msg alpha "RUN_MCP_TEST beta $MCP_FILE" >/dev/null 2>&1
@@ -267,7 +267,7 @@ grep -q 'message queue full (64 messages)' "$TEST_ROOT/ovf.err" || fail "65th er
   fail "rm beta left .acp.queue artifacts behind"
 
 # Offline 20/min rate limit: 20 rapid offline sends succeed, 21st is refused.
-ID_OFF="$(FAKE_ACP_PROTO=1 "$BM" acp --serve --name delta -- python3 "$AGENT")"
+ID_OFF="$(FAKE_ACP_PROTO=1 "$BM" acp --serve --no-sandbox --name delta -- python3 "$AGENT")"
 wait_sock "$ID_OFF"
 "$BM" end delta >/dev/null || fail "end delta failed"
 wait_broker_down "$ID_OFF"
@@ -285,7 +285,7 @@ grep -q 'rate limit: 20 messages a minute to one process' "$TEST_ROOT/offr.err" 
 # ---- 7. Slow-initializing agent (14s): msg queues immediately, drains later -
 LOG3="$TEST_ROOT/agent3.jsonl"
 ID3="$(FAKE_ACP_PROTO=2 FAKE_ACP_LOG="$LOG3" FAKE_ACP_INIT_DELAY=14 \
-  "$BM" acp --serve --name gamma -- python3 "$AGENT")"
+  "$BM" acp --serve --no-sandbox --name gamma -- python3 "$AGENT")"
 wait_sock "$ID3"
 T0="$(date +%s)"
 MID_SLOW="$("$BM" msg gamma "during-slow-init" 2>"$TEST_ROOT/slow.err")"

@@ -20,6 +20,7 @@
 #define BACKMUX_SANDBOX_MAX_SEEDS       8
 #define BACKMUX_SANDBOX_MAX_ALLOW_ENV   64
 #define BACKMUX_SANDBOX_MAX_PORTS       16
+#define BACKMUX_SANDBOX_MAX_EXCLUDE     32
 
 struct backmux_sandbox_port {
     char host_ip[64];
@@ -79,6 +80,8 @@ struct backmux_sandbox_cfg {
     int set_env_count;
     struct backmux_sandbox_port ports[BACKMUX_SANDBOX_MAX_PORTS];
     int port_count;
+    char exclude_sections[BACKMUX_SANDBOX_MAX_EXCLUDE][64];
+    int exclude_section_count;
     char proxy_bridge_dir[BACKMUX_PATH_MAX]; /* host <store>/sandbox/<sandbox_dir_name>/bridge */
     char sandbox_dir_name[128]; /* per-launch basename stored in run record */
     int life_fd; /* write end of host proxy lifetime pipe; -1 = none */

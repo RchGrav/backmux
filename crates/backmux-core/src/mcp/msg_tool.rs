@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::acp::transport::resolve_backmux_bin;
+use crate::mcp::bridge::CallerSandboxPolicy;
 use crate::mcp::registry::McpError;
 use crate::mcp::upstream::{DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
 use crate::vault::mask::SecretMasker;
@@ -47,7 +48,14 @@ pub(crate) fn parse_msg_output(stdout: &str, stderr: &str) -> Value {
         .find(|l| !l.is_empty())
         .map(str::to_string);
     let position = parse_queued_position(stderr);
-    let mut out = if let Some(pos) = position {
+    let mut out = if stderr.contains("delivered to inbox") {
+        let note = stderr
+            .lines()
+            .find(|l| l.contains("delivered to inbox"))
+            .map(str::trim)
+            .unwrap_or("delivered to inbox (target pane is not an agent harness)");
+        json!({"status": "inbox", "note": note})
+    } else if let Some(pos) = position {
         json!({"status": "queued", "position": pos})
     } else if stderr.contains("queued for ") {
         json!({"status": "queued"})
@@ -76,12 +84,14 @@ pub fn handle_msg(
     backmux_bin: &str,
     session_id: &str,
     masker: &SecretMasker,
+    caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<Value, McpError> {
     handle_msg_with_timeout(
         arguments,
         backmux_bin,
         session_id,
         masker,
+        caller_sandbox,
         DEFAULT_CALL_TIMEOUT.min(MAX_CALL_TIMEOUT),
     )
 }
@@ -91,6 +101,7 @@ fn handle_msg_with_timeout(
     backmux_bin: &str,
     session_id: &str,
     masker: &SecretMasker,
+    caller_sandbox: &CallerSandboxPolicy,
     timeout: Duration,
 ) -> Result<Value, McpError> {
     let Some(obj) = arguments.as_object() else {
@@ -139,6 +150,9 @@ fn handle_msg_with_timeout(
         .stderr(Stdio::piped());
     if bound_session {
         cmd.env("BACKMUX_ID", session_id);
+    }
+    if caller_sandbox.sandboxed {
+        cmd.env("BACKMUX_BRIDGE_SAFE_MSG", "1");
     }
     #[cfg(unix)]
     unsafe {
@@ -247,16 +261,17 @@ mod tests {
     #[test]
     fn rejects_from_and_as_and_enforces_session_identity() {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
+        let none = CallerSandboxPolicy::default();
         assert!(matches!(
-            handle_msg(&json!({"target": "bob", "text": "hi", "from": "spoof"}), "backmux", "s1", &masker),
+            handle_msg(&json!({"target": "bob", "text": "hi", "from": "spoof"}), "backmux", "s1", &masker, &none),
             Err(McpError::InvalidArg(_))
         ));
         assert!(matches!(
-            handle_msg(&json!({"target": "bob", "text": "hi", "as": "spoof"}), "backmux", "s1", &masker),
+            handle_msg(&json!({"target": "bob", "text": "hi", "as": "spoof"}), "backmux", "s1", &masker, &none),
             Err(McpError::InvalidArg(_))
         ));
         assert!(matches!(
-            handle_msg(&json!({"target": "--help", "text": "hi"}), "backmux", "s1", &masker),
+            handle_msg(&json!({"target": "--help", "text": "hi"}), "backmux", "s1", &masker, &none),
             Err(McpError::InvalidArg(_))
         ));
 
@@ -275,6 +290,7 @@ printf 'a1b2c3\n'
             sent_bin.to_str().unwrap(),
             "a0123456789b",
             &masker,
+            &none,
         )
         .unwrap();
         assert_eq!(res["isError"], false);
@@ -294,6 +310,7 @@ printf 'backmux: queued for peer (position 3)\n' >&2
             queued_bin.to_str().unwrap(),
             "a0123456789b",
             &masker,
+            &none,
         )
         .unwrap();
         assert_eq!(res_q["isError"], false);
@@ -313,6 +330,7 @@ exit 1
             full_bin.to_str().unwrap(),
             "a0123456789b",
             &masker,
+            &none,
         )
         .unwrap();
         assert_eq!(res_f["isError"], true);
@@ -323,6 +341,7 @@ exit 1
     #[test]
     fn timeout_returns_promptly_when_grandchild_holds_pipes() {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
+        let none = CallerSandboxPolicy::default();
         let hang_bin = make_mock_backmux(
             "grandchild-hang",
             "echo abc123\nsleep 45 &\nexec sleep 100",
@@ -333,6 +352,7 @@ exit 1
             hang_bin.to_str().unwrap(),
             "default",
             &masker,
+            &none,
             Duration::from_millis(500),
         )
         .unwrap_err();

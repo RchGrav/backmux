@@ -138,12 +138,37 @@ static void test_parse_errors(void) {
     backmux_net_list_free(&list);
 }
 
+static void test_exclude_sections(void) {
+    struct backmux_net_list full = {0};
+    struct backmux_net_list filtered = {0};
+    char err[256] = "";
+    assert(backmux_network_load(NULL, "default", &full, err, sizeof(err)) == 0);
+    assert(backmux_network_host_allowed(&full, "opencode.ai"));
+    assert(backmux_network_host_allowed(&full, "api2.cursor.sh"));
+    assert(backmux_network_host_allowed(&full, "api.anthropic.com"));
+
+    const char *excludes[] = {"harness:opencode", "harness:cursor"};
+    assert(backmux_network_load_filtered(NULL, "default", excludes, 2, &filtered, err, sizeof(err)) == 0);
+    assert(filtered.count < full.count);
+    assert(!backmux_network_host_allowed(&filtered, "opencode.ai"));
+    assert(!backmux_network_host_allowed(&filtered, "api2.cursor.sh"));
+    assert(backmux_network_host_allowed(&filtered, "api.anthropic.com"));
+    for (size_t i = 0; i < filtered.count; i++) {
+        assert(strcmp(filtered.rules[i].section, "harness:opencode") != 0);
+        assert(strcmp(filtered.rules[i].section, "harness:cursor") != 0);
+    }
+
+    backmux_net_list_free(&filtered);
+    backmux_net_list_free(&full);
+}
+
 int main(void) {
     test_names();
     test_hosts_valid();
     test_wildcard_and_matching();
     test_builtin_default_parses();
     test_parse_errors();
+    test_exclude_sections();
     puts("network_test: PASS");
     return 0;
 }

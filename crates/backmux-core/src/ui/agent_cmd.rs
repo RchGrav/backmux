@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
+use super::config_picker::PolicyChoice;
 use super::session::SessionTarget;
 use super::setup::{
     detect_harnesses, is_valid_agent_id, save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY,
@@ -27,7 +28,12 @@ pub enum AgentPlan {
     /// Show, set, or clear `default-agent`.
     Default { value: Option<String> },
     /// Start a broker for `harness`, running `command` when one is given.
-    Start { harness: String, command: Vec<String> },
+    Start {
+        harness: String,
+        command: Vec<String>,
+        policy: Option<String>,
+        no_sandbox: bool,
+    },
     /// Attach to the broker that this ID or name names.
     Attach { target: String },
 }
@@ -42,7 +48,7 @@ pub struct BrokerRecord {
 }
 
 pub const AGENT_USAGE: &str =
-    "Usage: /agent [list | default [<id>|none] | <harness> [-- <command> [<args>...]] | <id>]";
+    "Usage: /agent [list | default [<id>|none] | [--policy <name>] [--no-sandbox] <harness> [-- <command> [<args>...]] | <id>]";
 
 /// Chooses what `/agent ARGS` does. `running` holds the IDs of the brokers
 /// that run; `registry_ids` holds the IDs known to the ACP registry.
@@ -52,14 +58,44 @@ pub fn plan(
     registry_ids: &[String],
 ) -> Result<AgentPlan, String> {
     let split = args.iter().position(|a| a == "--");
-    let (words, command) = match split {
+    let (raw_words, command) = match split {
         Some(at) => (&args[..at], args[at + 1..].to_vec()),
         None => (args, Vec::new()),
     };
-    if words.iter().any(|w| w == "-h" || w == "--help") {
+    if raw_words.iter().any(|w| w == "-h" || w == "--help") {
         return Err(AGENT_USAGE.to_string());
     }
-    if split.is_none() && words.first().map(String::as_str) == Some("default") {
+    let mut policy: Option<String> = None;
+    let mut no_sandbox = false;
+    let mut words: Vec<&String> = Vec::new();
+    let mut idx = 0;
+    while idx < raw_words.len() {
+        let w = &raw_words[idx];
+        if w == "--no-sandbox" {
+            no_sandbox = true;
+            idx += 1;
+        } else if w == "--policy" {
+            let Some(val) = raw_words.get(idx + 1).filter(|s| !s.is_empty()) else {
+                return Err(AGENT_USAGE.to_string());
+            };
+            policy = Some(val.clone());
+            idx += 2;
+        } else if let Some(val) = w.strip_prefix("--policy=") {
+            if val.is_empty() {
+                return Err(AGENT_USAGE.to_string());
+            }
+            policy = Some(val.to_string());
+            idx += 1;
+        } else {
+            words.push(w);
+            idx += 1;
+        }
+    }
+    if split.is_none()
+        && policy.is_none()
+        && !no_sandbox
+        && words.first().map(|s| s.as_str()) == Some("default")
+    {
         return match words.len() {
             1 => Ok(AgentPlan::Default { value: None }),
             2 => Ok(AgentPlan::Default { value: Some(words[1].clone()) }),
@@ -70,7 +106,7 @@ pub fn plan(
         return Err(AGENT_USAGE.to_string());
     }
     let Some(name) = words.first() else {
-        if split.is_some() {
+        if split.is_some() || policy.is_some() || no_sandbox {
             return Err(AGENT_USAGE.to_string());
         }
         return match running {
@@ -78,17 +114,31 @@ pub fn plan(
             _ => Ok(AgentPlan::Picker),
         };
     };
-    if split.is_none() && matches!(name.as_str(), "list" | "ls" | "pick") {
+    if split.is_none()
+        && policy.is_none()
+        && !no_sandbox
+        && matches!(name.as_str(), "list" | "ls" | "pick")
+    {
         return Ok(AgentPlan::Picker);
     }
     let known_registry = registry_ids.iter().any(|id| id.eq_ignore_ascii_case(name));
-    if split.is_some() || find_harness(name).is_some() || known_registry {
+    if split.is_some()
+        || policy.is_some()
+        || no_sandbox
+        || find_harness(name).is_some()
+        || known_registry
+    {
         if command.is_empty() && split.is_some() {
             return Err(AGENT_USAGE.to_string());
         }
-        return Ok(AgentPlan::Start { harness: name.clone(), command });
+        return Ok(AgentPlan::Start {
+            harness: (*name).clone(),
+            command,
+            policy,
+            no_sandbox,
+        });
     }
-    Ok(AgentPlan::Attach { target: name.clone() })
+    Ok(AgentPlan::Attach { target: (*name).clone() })
 }
 
 /// The first harness that is installed and that the broker can start.
@@ -147,9 +197,38 @@ fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
     Err(first.strip_prefix("backmux: error: ").unwrap_or(first).to_string())
 }
 
+/// Resolves `(policy_name, sandbox_mode)` for an interface-initiated agent
+/// launch (`/agent` or `default-agent`): defaults to `default` policy (using
+/// its `sandbox` and network settings) unless `--no-sandbox` or an explicit
+/// `--policy` was requested.
+pub(crate) fn resolve_launch_policy_and_sandbox(
+    explicit_policy: Option<&str>,
+    no_sandbox: bool,
+) -> (Option<String>, Option<bool>) {
+    if no_sandbox {
+        return (explicit_policy.map(str::to_string), Some(false));
+    }
+    (Some(explicit_policy.unwrap_or("default").to_string()), None)
+}
+
 /// Starts a broker with `backmux acp --serve` and returns its record ID.
-pub fn start_broker(harness: &str, command: &[String], cwd: &Path) -> Result<String, String> {
+pub fn start_broker(
+    harness: &str,
+    command: &[String],
+    cwd: &Path,
+    policy: Option<&str>,
+    sandbox_mode: Option<bool>,
+) -> Result<String, String> {
     let mut args = vec!["acp", "--serve", "--agent", harness];
+    if let Some(pol) = policy.filter(|s| !s.is_empty()) {
+        args.push("--policy");
+        args.push(pol);
+    }
+    match sandbox_mode {
+        Some(true) => args.push("--sandbox"),
+        Some(false) => args.push("--no-sandbox"),
+        None => {}
+    }
     if !command.is_empty() {
         args.push("--");
         args.extend(command.iter().map(String::as_str));
@@ -209,12 +288,14 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
 /// matching running broker in `cwd` if one exists, otherwise starts a new one.
 /// Honors `cancel` so a cancelled startup never starts a broker.
 /// Returns `(target, started, registry_changed)`.
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_default_start(
     store: &Path,
     home: &Path,
     cwd: &Path,
     agent_id: &str,
     client_name: String,
+    desired_policy: Option<PolicyChoice>,
     cancel: &AtomicBool,
 ) -> Result<(SessionTarget, bool, bool), String> {
     if cancel.load(Ordering::Relaxed) {
@@ -230,6 +311,7 @@ pub fn resolve_default_start(
                 cwd: cwd_str,
                 want_control: false,
                 client_name,
+                desired_policy,
             },
             false,
             false,
@@ -258,7 +340,8 @@ pub fn resolve_default_start(
     if cancel.load(Ordering::Relaxed) {
         return Err("Agent startup cancelled.".to_string());
     }
-    let started = start_broker(agent_id, &[], cwd)?;
+    let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(None, false);
+    let started = start_broker(agent_id, &[], cwd, launch_pol.as_deref(), sb_mode)?;
     // Esc pressed while the broker was starting: end it rather than leave
     // an agent running that nobody asked for.
     if cancel.load(Ordering::Relaxed) {
@@ -274,6 +357,7 @@ pub fn resolve_default_start(
                 cwd: cwd_str,
                 want_control: true,
                 client_name,
+                desired_policy,
             },
             true,
             changed,
@@ -333,74 +417,5 @@ fn broker_record(rec: &Value) -> Option<BrokerRecord> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn words(s: &str) -> Vec<String> {
-        s.split_whitespace().map(String::from).collect()
-    }
-
-    #[test]
-    fn plans_start_attach_picker_and_default() {
-        let start = |h: &str, c: &str| Ok(AgentPlan::Start { harness: h.into(), command: words(c) });
-        let reg = vec!["my-agent".to_string()];
-        assert_eq!(plan(&words("claude"), &[], &reg), start("claude", ""));
-        assert_eq!(plan(&words("my-agent"), &[], &reg), start("my-agent", ""));
-        assert_eq!(plan(&words("fake -- python3 f.py"), &[], &reg), start("fake", "python3 f.py"));
-        assert_eq!(plan(&words("ab12"), &[], &reg), Ok(AgentPlan::Attach { target: "ab12".into() }));
-        assert_eq!(plan(&[], &["x1".into()], &reg), Ok(AgentPlan::Attach { target: "x1".into() }));
-        assert_eq!(plan(&[], &[], &reg), Ok(AgentPlan::Picker));
-        assert_eq!(plan(&words("list"), &["x1".into()], &reg), Ok(AgentPlan::Picker));
-        assert_eq!(plan(&words("default"), &[], &reg), Ok(AgentPlan::Default { value: None }));
-        assert_eq!(
-            plan(&words("default claude"), &[], &reg),
-            Ok(AgentPlan::Default { value: Some("claude".into()) })
-        );
-        assert_eq!(plan(&words("fake --"), &[], &reg), Err(AGENT_USAGE.into()));
-        assert_eq!(plan(&words("a b"), &[], &reg), Err(AGENT_USAGE.into()));
-    }
-
-    #[test]
-    fn reads_the_broker_from_a_record() {
-        let rec = json!({
-            "id": "abc",
-            "initial_launch": { "cwd": "/tmp/work" },
-            "argv": ["/bin/backmux", "acp", "_serve", "--agent", "fake", "--host", "pi", "--", "/x/fake.py", "--agent", "no"]
-        });
-        assert_eq!(
-            broker_record(&rec),
-            Some(BrokerRecord {
-                id: "abc".into(),
-                harness: "fake".into(),
-                host: Some("pi".into()),
-                cwd: Some("/tmp/work".into()),
-            })
-        );
-        let cmd_only = json!({"id": "d", "argv": ["backmux", "acp", "_serve", "--", "/x/fake.py"]});
-        assert_eq!(broker_record(&cmd_only).unwrap().harness, "fake.py");
-        assert_eq!(broker_record(&json!({"id": "e", "argv": ["/bin/sleep", "5"]})), None);
-    }
-
-    #[test]
-    fn live_brokers_drops_vanished_and_keeps_running() {
-        let ids = vec!["gone1".into(), "live1".into(), "stopped2".into()];
-        let live = live_brokers_from(&ids, |id| match id {
-            "live1" => Ok(BrokerRecord {
-                id: "live1".into(),
-                harness: "fake".into(),
-                host: None,
-                cwd: Some("/tmp".into()),
-            }),
-            "stopped2" => Err("Agent stopped2 is not running.".into()),
-            _ => Err(format!("No harness or agent is named {id}: no process matches '{id}'")),
-        });
-        assert_eq!(live.len(), 1);
-        assert_eq!(live[0].id, "live1");
-
-        // When every candidate has vanished, live_brokers_from yields empty so
-        // bare `/agent` falls through to the picker instead of printing an error.
-        let none = live_brokers_from(&["gone1".into()], |_| Err("no process matches".into()));
-        assert!(none.is_empty());
-    }
-}
+#[path = "agent_cmd_tests.rs"]
+mod tests;

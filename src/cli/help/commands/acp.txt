@@ -1,6 +1,8 @@
 usage: backmux acp --attach <id>
-       backmux acp --serve [--name <name>] [--agent <harness>] [--host <name>]
-                   [--cwd <dir>] [--vault] [--] [<command> [<args>...]]
+       backmux acp --serve [--name <name>] [--agent <harness>]
+                   [--policy <name>] [--sandbox|--no-sandbox]
+                   [--host <name>] [--cwd <dir>] [--vault]
+                   [--] [<command> [<args>...]]
        backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
        backmux acp [--agent <harness>] [--session <id>] [--vault]
                    [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
@@ -16,6 +18,12 @@ and output to an agent harness or to a running ACP broker.
   --host <name>      remote machine (from backmux remote add) or SSH host
   --cwd <dir>        session working directory (absolute path on remote host)
   --agent <harness>  registered harness (claude, codex, opencode, agy, gemini)
+  --policy <name>    permission policy in ~/.config/backmux/policies/ (with
+                     --serve); defaults to "default" for local brokers
+  --sandbox          require Backmux's sandbox for local agent (with --serve);
+                     fails launch instead of falling back on kernel refusal
+  --no-sandbox       run local agent unsandboxed with ask mode (with --serve);
+                     policy allow rules ask instead unless allow-all is chosen
   --session <id>     inject backmux mcp --session <id> into ACP sessions
   --vault            load vault secrets and mask secret values in output
 

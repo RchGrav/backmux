@@ -12,6 +12,7 @@ use super::agent_picker::{
 };
 use super::commands::TranscriptEntry;
 use super::complete::{render_file_complete, FileComplete};
+use super::config_picker::{render_config_picker, ConfigPicker};
 use super::diff_files::SessionDiffs;
 use super::diff_panel::DiffPanel;
 use super::diff_view::render_diff_panel;
@@ -32,6 +33,7 @@ pub enum InlinePopup<'a> {
     Wizard(&'a Wizard),
     AgentPicker(&'a AgentPicker),
     InstallPrompt(&'a InstallPrompt),
+    ConfigPicker(&'a ConfigPicker),
     /// Rows that each fit the width: the agent's text still arriving, the plan,
     /// or the Ctrl-O panel.
     Lines(Vec<Line<'static>>),
@@ -49,6 +51,7 @@ impl InlinePopup<'_> {
             InlinePopup::Wizard(w) => wizard_height(w, max_rows),
             InlinePopup::AgentPicker(p) => p.desired_height(max_rows),
             InlinePopup::InstallPrompt(p) => p.desired_height(max_rows),
+            InlinePopup::ConfigPicker(p) => p.desired_height(max_rows),
             InlinePopup::Lines(lines) => (lines.len() as u16).min(max_rows),
             InlinePopup::Diff(_, _, rows) => (*rows).min(max_rows as usize) as u16,
         }
@@ -307,6 +310,10 @@ fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> O
         }
         InlinePopup::InstallPrompt(p) => {
             render_install_prompt(frame, area, p);
+            None
+        }
+        InlinePopup::ConfigPicker(p) => {
+            render_config_picker(frame, area, p);
             None
         }
         InlinePopup::Diff(panel, diffs, _) => {

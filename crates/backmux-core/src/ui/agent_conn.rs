@@ -62,7 +62,14 @@ impl Connection {
                         notify();
                         return;
                     }
-                    Err(_) => thread::sleep(RETRY),
+                    Err(_) => {
+                        if broker_already_exited(&sock) {
+                            let _ = ev_tx.send(ConnEvent::Closed("the broker exited while starting".to_string()));
+                            notify();
+                            return;
+                        }
+                        thread::sleep(RETRY);
+                    }
                 }
             };
             let (Ok(reader), Ok(writer)) = (stream.try_clone(), stream.try_clone()) else {
@@ -109,6 +116,39 @@ impl Drop for Connection {
             let _ = s.shutdown(Shutdown::Both);
         }
     }
+}
+
+fn broker_already_exited(sock: &std::path::Path) -> bool {
+    let Some(name) = sock.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let Some(id) = name.strip_suffix(".acp.sock") else {
+        return false;
+    };
+    let Some(store) = sock.parent().and_then(|p| p.parent()) else {
+        return false;
+    };
+    let rec_path = store.join(format!("{id}.json"));
+    let Ok(text) = std::fs::read_to_string(&rec_path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    if matches!(v.get("state").and_then(|s| s.as_str()), Some("exited" | "stopped" | "failed")) {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(pid) = v.get("pid").and_then(|p| p.as_i64()) {
+        if pid > 1 {
+            let dead = unsafe { libc::kill(pid as libc::pid_t, 0) } < 0
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+            if dead {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn spawn_writer(mut stream: UnixStream, lines: Receiver<String>) {

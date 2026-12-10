@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -16,26 +17,19 @@ use serde_json::{json, Value};
 use crate::acp::agent_writer::{AgentWriteReq, AgentWriteTx};
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog, EventRecord};
+use crate::acp::policy::BrokerPolicy;
 use crate::acp::protocol::{
     JsonRpcId, JsonRpcResponse, McpServerConfig, ERR_READ_ONLY_OBSERVER,
 };
 use crate::acp::queue::{now_ms, FileStamp, QueuedMsg};
-use crate::acp::server_client::{
-    flush_and_join_all, ClientHandle, ClientRole, ClientWriter, PushError, CLIENT_WRITE_TIMEOUT,
-};
+use crate::acp::server_client::{flush_and_join_all, ClientHandle, ClientRole, ClientWriter, PushError, CLIENT_WRITE_TIMEOUT};
 pub use crate::acp::server_client::ClientId;
 use crate::acp::server_perms::PendingA2cQueue;
-use crate::acp::server_replay::{
-    attach_backmux_meta, broker_event_notification, is_observer_allowed_method,
-};
+use crate::acp::server_policy::BrokerPolicyOpts;
+use crate::acp::server_replay::{attach_backmux_meta, broker_event_notification, is_observer_allowed_method};
 
-/// Tracks an in-flight `_backmux/msg` or drained queue entry awaiting writer
-/// confirmation so write failure can revert it to `Pending` once.
-pub(crate) struct PendingMsgWrite {
-    pub msg_id: String,
-    pub agent_id: i64,
-    pub use_steering: bool,
-}
+/// In-flight `_backmux/msg` write awaiting confirmation so failure reverts it once.
+pub(crate) struct PendingMsgWrite { pub msg_id: String, pub agent_id: i64, pub use_steering: bool }
 
 /// Central single-threaded coordinator state for an ACP broker instance.
 pub struct BrokerState {
@@ -74,6 +68,13 @@ pub struct BrokerState {
     pub(crate) delivered_keys: HashMap<String, String>,
     pub(crate) delivered_ids: HashSet<String>,
     pub(crate) msg_sent_at: VecDeque<Instant>,
+    pub(crate) policy: BrokerPolicy,
+    pub(crate) launch_policy: BrokerPolicy,
+    pub(crate) allow_all_owner: Option<ClientId>,
+    pub(crate) home_dir: PathBuf,
+    pub(crate) sandboxed: bool,
+    pub(crate) sandbox_fallback: Option<String>,
+    pub(crate) shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
 }
 
 impl BrokerState {
@@ -95,6 +96,7 @@ impl BrokerState {
         warned_malformed: bool,
         delivered_keys: HashMap<String, String>,
         delivered_ids: HashSet<String>,
+        policy_opts: BrokerPolicyOpts,
     ) -> Self {
         Self {
             agent_tx,
@@ -129,6 +131,13 @@ impl BrokerState {
             delivered_keys,
             delivered_ids,
             msg_sent_at,
+            policy: policy_opts.policy.clone(),
+            launch_policy: policy_opts.policy,
+            allow_all_owner: None,
+            home_dir: policy_opts.home_dir,
+            sandboxed: policy_opts.sandboxed,
+            sandbox_fallback: policy_opts.sandbox_fallback,
+            shared_policy: policy_opts.shared_policy,
         }
     }
 
@@ -170,6 +179,8 @@ impl BrokerState {
         self.pending_a2c.clear_client(client_id);
         if self.controller_id == Some(client_id) {
             self.controller_id = None;
+            self.maybe_revert_allow_all(client_id);
+            self.deny_open_permissions_without_controller();
             self.record_and_broadcast_broker_event(json!({
                 "type": "controller_changed",
                 "controller": Value::Null,
@@ -239,6 +250,7 @@ impl BrokerState {
         match method.as_str() {
             "initialize" => self.handle_initialize(client_id, id, params),
             "_backmux/take_control" => self.handle_take_control(client_id, id),
+            "_backmux/set_policy" => self.handle_set_policy(client_id, id, params),
             "session/resume" | "session/load" => self.handle_session_join(client_id, id, params),
             "session/new" => self.handle_session_new(client_id, id, params),
             _ => self.handle_client_forward(client_id, &method, id, val),
@@ -272,8 +284,14 @@ impl BrokerState {
             let Ok(agent_id) = serde_json::from_value::<JsonRpcId>(msg["id"].clone()) else {
                 return Ok(());
             };
-            let tool_call = msg["params"]["toolCall"].clone();
-            self.pending_a2c.push(agent_id, method.clone(), msg.get("params").cloned().unwrap_or(Value::Null));
+            let params = msg.get("params").cloned().unwrap_or(Value::Null);
+            if method == "session/request_permission"
+                && self.try_auto_answer_permission(&agent_id, &params)
+            {
+                return Ok(());
+            }
+            let tool_call = params["toolCall"].clone();
+            self.pending_a2c.push(agent_id, method.clone(), params);
             if let Some(cid) = self.joined_controller_id() {
                 self.deliver_pending_a2c(cid);
             }
@@ -371,6 +389,7 @@ impl BrokerState {
                     "type": "permission_answered",
                     "sessionId": self.session_id,
                     "toolCall": perm.params.get("toolCall").cloned().unwrap_or(Value::Null),
+                    "decidedBy": "cancel",
                     "outcome": outcome,
                     "answeredBy": client_id,
                     "answeredByName": self.client_name(client_id)
@@ -422,6 +441,8 @@ impl BrokerState {
         self.record_and_broadcast_broker_event(json!({"type": kind, "clientId": client_id, "clientName": name}));
         if self.controller_id == Some(client_id) {
             self.controller_id = None;
+            self.maybe_revert_allow_all(client_id);
+            self.deny_open_permissions_without_controller();
             self.record_and_broadcast_broker_event(json!({
                 "type": "controller_changed",
                 "controller": Value::Null,
@@ -432,18 +453,13 @@ impl BrokerState {
         }
     }
 
-    pub(crate) fn is_controller(&self, client_id: ClientId) -> bool {
-        self.controller_id == Some(client_id)
-    }
-
-    fn joined_controller_id(&self) -> Option<ClientId> {
+    pub(crate) fn is_controller(&self, client_id: ClientId) -> bool { self.controller_id == Some(client_id) }
+    pub(crate) fn joined_controller_id(&self) -> Option<ClientId> {
         self.controller_id.filter(|cid| self.clients.get(cid).is_some_and(|c| c.joined))
     }
-
     pub(crate) fn client_role(&self, client_id: ClientId) -> ClientRole {
         self.clients.get(&client_id).map(|c| c.role).unwrap_or(ClientRole::Observer)
     }
-
     pub(crate) fn alloc_agent_req_id(&mut self) -> i64 {
         let id = self.next_agent_req_id;
         self.next_agent_req_id += 1;

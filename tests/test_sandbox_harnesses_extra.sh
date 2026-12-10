@@ -66,6 +66,7 @@ printf 'host-sub\n' > "$CH/.claude/unlisted_dir/f"
 cat > "$TEST_ROOT/work/fakebin/claude" <<'EOF'
 #!/bin/sh
 set -e
+while [ "${1#-}" != "$1" ]; do shift; done
 python3 "$1" \
     "$HOME/.claude/unlisted_script.sh" \
     "$HOME/.claude/unlisted_dir/f" \
@@ -111,6 +112,7 @@ printf 'host-sock\n' > "$CX/.codex/app-server-control/app-server-control.sock"
 cat > "$TEST_ROOT/work/fakebin/codex" <<'EOF'
 #!/bin/sh
 set -e
+while [ "${1#-}" != "$1" ]; do shift; done
 python3 "$1" \
     "$HOME/.codex/unlisted.txt" \
     "$HOME/.codex/plugins/p.json" \
@@ -155,6 +157,7 @@ chmod 755 "$AG/.gemini/antigravity-cli/bin/agentapi"
 cat > "$TEST_ROOT/work/fakebin/agy" <<'EOF'
 #!/bin/sh
 set -e
+while [ "${1#-}" != "$1" ]; do shift; done
 python3 "$1" \
     "$HOME/.gemini/antigravity-cli/unlisted.txt" \
     "$HOME/.gemini/antigravity-cli/bin/agentapi" \

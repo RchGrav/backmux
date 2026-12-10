@@ -552,15 +552,11 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     } else if (!getcwd(observed_cwd, sizeof(observed_cwd))) {
         observed_cwd[0] = '\0';
     }
-    int sb_rc = backmux_sandbox_prepare(inv, store, opts, observed_cwd, &u.sandbox_cfg);
+    int sb_rc = backmux_policy_prepare_launch(inv, store, opts, observed_cwd, &argc,
+                                              &u.observed_argv, &u.launch_argv, &u.sandbox_cfg);
     if (sb_rc != 0) return sb_rc;
+    u.argc = argc;
     console_options.sandbox = u.sandbox_cfg;
-    if (backmux_copy_argv(&u.observed_argv, argc, argv) != 0) {
-        backmux_die_errno("backmux: failed to prepare observed argv");
-    }
-    if (backmux_copy_argv(&u.launch_argv, argc, argv) != 0) {
-        launch_die(&u, "backmux: failed to prepare argv");
-    }
     char **observed_argv = u.observed_argv;
     char **launch_argv = u.launch_argv;
 
@@ -925,6 +921,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     if (opts->secretc > 0 && backmux_copy_argv(&r.recipe.secrets, opts->secretc, opts->secrets) != 0) launch_die(&u, "backmux: failed to copy secret metadata");
     r.recipe.secretc = opts->secretc;
     if (backmux_recipe_copy_sandbox(&r.recipe, opts) != 0) launch_die(&u, "backmux: failed to copy sandbox metadata");
+    r.recipe.sandbox = (u.sandbox_cfg && u.sandbox_cfg->enabled);
     if (restart_enabled) {
         copy_field(&u, r.recipe.restart_policy, sizeof(r.recipe.restart_policy), restart_policy, "backmux: restart policy too long");
         r.recipe.has_restart_policy = true;
@@ -952,8 +949,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     copy_field(&u, r.observed_cwd, sizeof(r.observed_cwd), observed_cwd, "backmux: observed cwd too long");
     r.observed_argc = argc;
     r.observed_argv = observed_argv;
+    int recipe_argc = prior ? prior->argc : opts->argc;
+    char **recipe_argv = prior ? prior->argv : opts->argv;
     if (previous) r.initial = previous->initial;
-    else backmux_record_initial_launch(&r, argc, launch_argv, observed_cwd);
+    else backmux_record_initial_launch(&r, recipe_argc, recipe_argv, observed_cwd);
 
     char record_path[BACKMUX_PATH_MAX] = {0};
 #ifdef BACKMUX_TESTING
@@ -982,8 +981,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             backmux_free_run_record(&cur);
         }
     }
-    int recipe_argc = prior ? prior->argc : argc;
-    char **recipe_argv = prior ? prior->argv : launch_argv;
     if (backmux_argv_is_acp_broker(recipe_argc, recipe_argv)) {
         r.acp_broker = true;
         r.has_acp_broker = true;
