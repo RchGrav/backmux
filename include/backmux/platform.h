@@ -109,6 +109,7 @@ int backmux_resolve_self_executable_path(const char *argv0, char *out, size_t n)
  * startup (macOS helper-spawn defense; no-op on Linux which uses /proc/self/exe). */
 void backmux_capture_self_exe_fd(void);
 int backmux_get_self_exe_fd(struct stat *startup_st);
+int backmux_get_self_exe_errno(void);
 int backmux_lookup_passwd_by_uid(uid_t uid, struct backmux_passwd_entry *out);
 /* The shells a launch record's Shell setting offers, up to max: /etc/shells,
  * one per program name, then pwsh when it is on PATH; their count. resolve:

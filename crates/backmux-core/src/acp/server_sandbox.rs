@@ -133,13 +133,15 @@ pub(crate) struct SpawnedAgent {
 }
 
 pub(crate) fn want_local_sandbox(config: &AcpServerConfig) -> bool {
-    if config.host.is_some() {
-        return false;
-    }
-    if let Some(explicit) = config.sandbox {
-        return explicit;
-    }
-    matches!(&config.policy, BrokerPolicy::Named(spec) if spec.sandbox == Some(true))
+    let policy_sandbox = match &config.policy {
+        BrokerPolicy::Named(spec) => spec.sandbox,
+        _ => None,
+    };
+    crate::acp::policy::policy_wants_local_sandbox(
+        config.host.is_some(),
+        config.sandbox,
+        policy_sandbox,
+    )
 }
 
 /// Delivers a startup refusal cleanly to any client already queued on

@@ -428,6 +428,11 @@ int bm_policy_load(const char *home,
 /* Frees a policy returned by `bm_policy_load`. */
 void bm_policy_free(bm_policy_t *policy);
 
+/* Returns 1 if a local ACP broker with `(has_host, sandbox_mode, policy)`
+ * should run sandboxed, 0 otherwise (`sandbox_mode`: 1/--sandbox, 0/--no-sandbox,
+ * -1/unset). Matches the Rust broker's `policy_wants_local_sandbox`. */
+int bm_policy_wants_local_sandbox(int has_host, int sandbox_mode, const bm_policy_t *policy);
+
 /* Looks up static skip-permission CLI flags for exact CLI binary `program`.
  * Returns 1 if found (setting `*out_args` and `*out_count`), 0 otherwise. */
 int bm_acp_harness_skip_permissions_args(const char *program,

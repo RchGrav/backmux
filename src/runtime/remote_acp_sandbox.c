@@ -60,6 +60,7 @@ static bool is_running_as_root(void) {
 
 static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *path, bool want_dir) {
     if (!sb || !path || path[0] != '/' || sb->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) return;
+    if (backmux_sandbox_has_writable_symlink_component(sb, path)) return;
     char resolved[PATH_MAX];
     if (!realpath(path, resolved)) return;
     struct stat st;

@@ -128,7 +128,7 @@ static bool is_writable_sandbox_source(const struct backmux_sandbox_cfg *sb, con
 /* Returns true if any symlink encountered while resolving `path` lives inside
  * an agent-writable directory (so a sandboxed agent could have planted it to
  * expose arbitrary host directories read-only). */
-static bool has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path) {
+bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path) {
     if (!sb || !path || path[0] != '/') return false;
     char work[PATH_MAX];
     if (backmux_checked_snprintf(work, sizeof(work), "%s", path) != 0) return true;
@@ -200,7 +200,7 @@ static bool has_writable_symlink_component(const struct backmux_sandbox_cfg *sb,
 
 static void add_ro_mount(struct backmux_sandbox_cfg *sb, const char *target, bool want_dir) {
     if (!sb || !target || target[0] != '/' || sb->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) return;
-    if (has_writable_symlink_component(sb, target)) return;
+    if (backmux_sandbox_has_writable_symlink_component(sb, target)) return;
     char resolved[PATH_MAX];
     if (!realpath(target, resolved)) return;
     struct stat st;
@@ -283,7 +283,7 @@ static void maybe_expose_sibling_lib(struct backmux_sandbox_cfg *sb, const char 
  * lives under `/run`, also prepends the resolved real directory to sandbox PATH. */
 static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bin_path, bool include_sibling_lib) {
     if (!sb || !bin_path || bin_path[0] != '/') return;
-    if (has_writable_symlink_component(sb, bin_path)) return;
+    if (backmux_sandbox_has_writable_symlink_component(sb, bin_path)) return;
     char dir[BACKMUX_PATH_MAX];
     if (parent_dir_of(bin_path, dir, sizeof(dir))) {
         char dir_res[PATH_MAX];

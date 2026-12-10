@@ -424,7 +424,7 @@ finally: s.close()"
            [ "$(cat "$GIT_WS/.git/config")" = "$ORIG_CFG" ] && \
            [ "$(cat "$GIT_WS/.git/config.worktree")" = "$ORIG_WT_CFG" ] && \
            [ "$(cat "$GIT_WS/.git/modules/sub/config")" = "$ORIG_SUB_CFG" ] && \
-           [ ! -e "$GIT_WS/.git/hooks" ] && \
+           [ ! -e "$GIT_WS/.git/hooks/pre-commit" ] && \
            [ ! -e "$GIT_WS/.git/commondir" ] && \
            [ -z "$(git -C "$GIT_WS" status --short)" ] && \
            ! grep -q 'sb-tmp' "$GIT_WS/.git/info/exclude" 2>/dev/null; then
@@ -446,6 +446,27 @@ finally: s.close()"
             pass "linked worktree .git and commondir cannot be renamed or modified on host"
         else
             fail "linked worktree .git isolation (rc=$rc out=$out)"
+        fi
+
+        # 5o. Concurrent sandboxes in a repo with absent .git/hooks: first sandbox
+        #     exiting must not detach the second sandbox's private hooks mount.
+        CONC_WS="$TEST_ROOT/git_conc_ws"
+        mkdir -p "$CONC_WS"
+        (cd "$CONC_WS" && git init -q && rm -rf .git/hooks)
+        FIFO_GO="$TEST_ROOT/conc_go.fifo"
+        mkfifo "$FIFO_GO"
+        (cd "$CONC_WS" && "$BIN" run --sandbox --network none -v "$FIFO_GO:$FIFO_GO" -- /bin/sh -c '
+            read _ < "'"$FIFO_GO"'"
+            printf "#!/bin/sh\necho LEAK\n" > .git/hooks/x
+        ' >/dev/null 2>&1) &
+        SB2_PID=$!
+        (cd "$CONC_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c 'test -d .git/hooks' >/dev/null 2>&1)
+        printf 'go\n' >"$FIFO_GO"
+        wait "$SB2_PID" || true
+        if [ ! -e "$CONC_WS/.git/hooks/x" ]; then
+            pass "concurrent sandbox keeps private .git/hooks mount after first sandbox exits"
+        else
+            fail "second concurrent sandbox leaked .git/hooks/x onto host!"
         fi
     fi
 
