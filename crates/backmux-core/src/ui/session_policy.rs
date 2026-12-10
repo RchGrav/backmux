@@ -1,6 +1,6 @@
 //! Session config option updates (`session/set_config_option`, legacy v1
 //! `session/set_mode`) and broker permission policy state (`_backmux/set_policy`,
-//! `policy_changed`, `sandboxed`, and `sandboxFallback`).
+//! `policy_changed` and `sandboxed`).
 
 use std::path::PathBuf;
 
@@ -59,26 +59,6 @@ impl Session {
         if let Some(sb) = meta["sandboxed"].as_bool() {
             self.sandboxed = sb;
         }
-        if let Some(fb) = meta["sandboxFallback"].as_str().filter(|s| !s.is_empty()) {
-            self.sandbox_fallback = Some(fb.to_string());
-        }
-    }
-
-    pub(crate) fn take_sandbox_fallback_notice(&mut self) -> Option<Effect> {
-        if self.sandbox_fallback_shown {
-            return None;
-        }
-        let msg = self.sandbox_fallback.clone()?;
-        self.sandbox_fallback_shown = true;
-        let shown = if self.controlling && self.target.desired_policy == Some(PolicyChoice::AllowAll) {
-            msg.replace(
-                "; running unsandboxed with permissions set to ask.",
-                "; running unsandboxed (skipping permissions).",
-            )
-        } else {
-            msg
-        };
-        Some(notice(shown))
     }
 
     /// The right side of the status line, from the config options.
@@ -147,8 +127,7 @@ impl Session {
     }
 
     /// Applies the interface's desired policy if this pane holds control and
-    /// the broker is not already on that policy. Never overrides a sandbox
-    /// fallback back to a named policy (only explicit `AllowAll` applies).
+    /// the broker is not already on that policy.
     pub(crate) fn maybe_apply_desired_policy(&mut self) -> Vec<Effect> {
         if !self.controlling {
             return Vec::new();
@@ -156,9 +135,6 @@ impl Session {
         let Some(want) = self.target.desired_policy.clone() else {
             return Vec::new();
         };
-        if self.sandbox_fallback.is_some() && want != PolicyChoice::AllowAll {
-            return Vec::new();
-        }
         if self.policy == want {
             return Vec::new();
         }

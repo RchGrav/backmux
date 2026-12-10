@@ -9,11 +9,18 @@
 /* `step` is the refused call: unshare itself, or (Ubuntu's AppArmor restriction,
  * which creates the namespace without capabilities) the ID-map write after it. */
 static void set_userns_refused(char *err, size_t err_cap, const char *step) {
+    char exe[BACKMUX_PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    const char *bin = "backmux";
+    if (n > 0 && (size_t)n < sizeof(exe)) {
+        exe[n] = '\0';
+        bin = exe;
+    }
     backmux_sandbox_set_err(err, err_cap,
                             "sandbox requires user namespaces (%s: Permission denied). "
                             "With kernel.apparmor_restrict_unprivileged_userns=1, run "
-                            "'sudo backmux sandbox setup' to install /etc/apparmor.d/backmux",
-                            step);
+                            "'sudo %s sandbox setup' to install /etc/apparmor.d/backmux",
+                            step, bin);
 }
 
 static int set_map_err(char *err, size_t err_cap, const char *path) {

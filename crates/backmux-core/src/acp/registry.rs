@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::acp::harnesses::{CLAUDE_ACP_VERSION, CODEX_ACP_VERSION};
+use crate::acp::harnesses::{
+    CLAUDE_ACP_NPX_PACKAGE, CLAUDE_ACP_VERSION, CODEX_ACP_NPX_PACKAGE, CODEX_ACP_VERSION,
+};
 use std::fs::{self, DirBuilder};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -199,10 +201,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 version: CLAUDE_ACP_VERSION.into(),
                 description: "Anthropic Claude ACP adapter".into(),
                 distribution: Distribution {
-                    npx: Some(pkg(
-                        &format!("@agentclientprotocol/claude-agent-acp@{CLAUDE_ACP_VERSION}"),
-                        &[],
-                    )),
+                    npx: Some(pkg(CLAUDE_ACP_NPX_PACKAGE, &[])),
                     ..Distribution::default()
                 },
             },
@@ -212,10 +211,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 version: CODEX_ACP_VERSION.into(),
                 description: "OpenAI Codex ACP adapter".into(),
                 distribution: Distribution {
-                    npx: Some(pkg(
-                        &format!("@agentclientprotocol/codex-acp@{CODEX_ACP_VERSION}"),
-                        &[],
-                    )),
+                    npx: Some(pkg(CODEX_ACP_NPX_PACKAGE, &[])),
                     ..Distribution::default()
                 },
             },
@@ -294,6 +290,30 @@ fn write_cache_atomic(path: &Path, content: &str) -> Result<(), String> {
     })
 }
 
+/// Pins known npm-distributed ACP adapters in live/cached registries to the
+/// single version constants in `harnesses.rs` so registry installs, npx starts,
+/// and remote deploys all run the exact same vetted adapter version.
+pub(crate) fn apply_pinned_adapter_versions(reg: &mut AcpRegistry) {
+    for agent in &mut reg.agents {
+        let pin = match agent.id.as_str() {
+            "claude-acp" | "claude" => Some((CLAUDE_ACP_VERSION, CLAUDE_ACP_NPX_PACKAGE)),
+            "codex-acp" | "codex" => Some((CODEX_ACP_VERSION, CODEX_ACP_NPX_PACKAGE)),
+            _ => None,
+        };
+        if let Some((ver, pkg_spec)) = pin {
+            if agent.version != ver {
+                agent.version = ver.to_string();
+                agent.distribution.binary.clear();
+                agent.distribution.npx = Some(PackageDist {
+                    package: pkg_spec.to_string(),
+                    args: Vec::new(),
+                    env: BTreeMap::new(),
+                });
+            }
+        }
+    }
+}
+
 /// Loads the ACP registry with explicit override file, URL, cache TTL, and cancel flag.
 pub fn load_registry_cancellable(
     home: &Path,
@@ -315,7 +335,8 @@ pub fn load_registry_cancellable(
     let cpath = cache_path(home);
     if cache_is_fresh(&cpath, ttl) {
         if let Ok(text) = fs::read_to_string(&cpath) {
-            if let Ok(reg) = parse_registry(&text) {
+            if let Ok(mut reg) = parse_registry(&text) {
+                apply_pinned_adapter_versions(&mut reg);
                 return reg;
             }
         }
@@ -325,16 +346,18 @@ pub fn load_registry_cancellable(
         .filter(|u| !u.is_empty())
         .unwrap_or(DEFAULT_REGISTRY_URL);
     if let Ok((text, is_https)) = fetch_url_text(url, cancel) {
-        if let Ok(reg) = parse_registry(&text) {
+        if let Ok(mut reg) = parse_registry(&text) {
             if is_https {
                 let _ = write_cache_atomic(&cpath, &text);
             }
+            apply_pinned_adapter_versions(&mut reg);
             return reg;
         }
     }
 
     if let Ok(text) = fs::read_to_string(&cpath) {
-        if let Ok(reg) = parse_registry(&text) {
+        if let Ok(mut reg) = parse_registry(&text) {
+            apply_pinned_adapter_versions(&mut reg);
             return reg;
         }
     }
@@ -365,4 +388,52 @@ pub fn load_registry_env_cancellable(home: &Path, cancel: &AtomicBool) -> AcpReg
         .map(PathBuf::from);
     let url = std::env::var(ENV_REGISTRY_URL).ok().filter(|v| !v.is_empty());
     load_registry_cancellable(home, file.as_deref(), url.as_deref(), REGISTRY_CACHE_TTL, cancel)
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn pins_unvetted_remote_claude_and_codex_versions_to_harness_constants() {
+        let mut reg = parse_registry(
+            r#"{
+                "version": "1",
+                "agents": [
+                    {
+                        "id": "claude-acp",
+                        "name": "Claude",
+                        "version": "0.117.0",
+                        "distribution": {
+                            "binary": { "linux-x86_64": { "archive": "https://example.com/a.tar.gz", "cmd": "./c" } },
+                            "npx": { "package": "@agentclientprotocol/claude-agent-acp@0.117.0" }
+                        }
+                    },
+                    {
+                        "id": "codex-acp",
+                        "name": "Codex",
+                        "version": "2.99.0",
+                        "distribution": {
+                            "npx": { "package": "@agentclientprotocol/codex-acp@2.99.0" }
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        apply_pinned_adapter_versions(&mut reg);
+        let claude = reg.agents.iter().find(|a| a.id == "claude-acp").unwrap();
+        assert_eq!(claude.version, CLAUDE_ACP_VERSION);
+        assert!(claude.distribution.binary.is_empty());
+        assert_eq!(
+            claude.distribution.npx.as_ref().unwrap().package,
+            CLAUDE_ACP_NPX_PACKAGE
+        );
+        let codex = reg.agents.iter().find(|a| a.id == "codex-acp").unwrap();
+        assert_eq!(codex.version, CODEX_ACP_VERSION);
+        assert_eq!(
+            codex.distribution.npx.as_ref().unwrap().package,
+            CODEX_ACP_NPX_PACKAGE
+        );
+    }
 }

@@ -121,7 +121,7 @@ end_all
 FB_BID=$(cd "$WORK" && BACKMUX_TEST_NO_USERNS=1 "$BM" acp --serve --policy okpol --cwd "$WORK" -- python3 "$FAKE")
 "$BM" wait "$FB_BID" --exit --timeout 8000 >/dev/null || true
 [ "$(broker_meta "$FB_BID")" = "no-broker" ] || fail "implicit sandbox kernel refusal fell back instead of refusing"
-grep -q 'sudo backmux sandbox setup' "$STORE/${FB_BID}.log" || fail "implicit sandbox refusal missing setup command: $(cat "$STORE/${FB_BID}.log" 2>/dev/null)"
+grep -qE 'sudo /[^ ]+ sandbox setup' "$STORE/${FB_BID}.log" || fail "implicit sandbox refusal missing setup command: $(cat "$STORE/${FB_BID}.log" 2>/dev/null)"
 end_all
 echo "  PASS: config errors and kernel userns refusal both refuse launch with setup command"
 
@@ -227,7 +227,7 @@ for line in sys.stdin:
             msg_txt = resps[4]["result"]["content"][0]["text"]
             del_insp = resps[8]["result"]["content"][0]["text"]
             assert "Session ID:" in cat_txt, cat_txt
-            assert "peer-broker" in list_txt, list_txt
+            assert "env-peer" not in list_txt and "peer-broker" not in list_txt, f"list leaked unrelated records: {list_txt}"
             assert '"status": "sent"' in msg_txt or '"status":"sent"' in msg_txt, msg_txt
             assert "error" in resps[5], f"disallowed backmux_call run should error: {resps[5]}"
             assert "error" not in resps[6], f"sandboxed backmux_delegate failed: {resps[6]}"
@@ -420,12 +420,19 @@ else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi
 
-# 4. backmux sandbox setup (--print and test AppArmor profile install).
+# 4. backmux sandbox setup (--print, non-root-writable refusal, glob refusal, and root-owned install).
 AA_DIR="$TEST_ROOT/apparmor.d"
 mkdir -p "$AA_DIR"
 "$BM" sandbox setup --print | grep -q 'profile backmux ' || fail "sandbox setup --print missing profile header"
-BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup >/dev/null
+if BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup 2>"$TEST_ROOT/aa_nonroot.err"; then
+  fail "sandbox setup should refuse non-root-owned binary"
+fi
+grep -q 'sudo make install PREFIX=/usr/local' "$TEST_ROOT/aa_nonroot.err" || fail "non-root refusal missing install hint: $(cat "$TEST_ROOT/aa_nonroot.err")"
+if "$BM" sandbox setup --print --bin '/usr/bin/backmux*' 2>"$TEST_ROOT/aa_glob.err"; then
+  fail "sandbox setup should refuse AppArmor glob characters"
+fi
+BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup --bin /bin/sh >/dev/null
 grep -q 'userns,' "$AA_DIR/backmux" || fail "sandbox setup did not write AppArmor userns profile"
-echo "  PASS: backmux sandbox setup prints and installs AppArmor userns profile"
+echo "  PASS: backmux sandbox setup enforces root-owned path, rejects globs, and writes profile"
 
 echo "test_policy_extra: PASS"

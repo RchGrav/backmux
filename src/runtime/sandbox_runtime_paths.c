@@ -83,9 +83,30 @@ static bool is_covered_by_toolchain_dir(const struct backmux_sandbox_cfg *sb, co
     return false;
 }
 
+static bool find_git_worktree_top(const struct backmux_sandbox_cfg *sb, char *out, size_t cap) {
+    if (!sb || !sb->cwd[0]) return false;
+    char cur[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(cur, sizeof(cur), "%s", sb->cwd) != 0) return false;
+    for (;;) {
+        if (strcmp(cur, "/") == 0 || (sb->home[0] && strcmp(cur, sb->home) == 0)) break;
+        char dotgit[BACKMUX_PATH_MAX];
+        struct stat st;
+        if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cur) == 0 &&
+            lstat(dotgit, &st) == 0 && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
+            return backmux_checked_snprintf(out, cap, "%s", cur) == 0;
+        }
+        char *sl = strrchr(cur, '/');
+        if (!sl || sl == cur) break;
+        *sl = '\0';
+    }
+    return false;
+}
+
 static bool is_writable_sandbox_source(const struct backmux_sandbox_cfg *sb, const char *resolved) {
     if (!sb || !resolved || !resolved[0]) return false;
     if (sb->cwd[0] && path_under(resolved, sb->cwd)) return true;
+    char wt_top[BACKMUX_PATH_MAX];
+    if (find_git_worktree_top(sb, wt_top, sizeof(wt_top)) && path_under(resolved, wt_top)) return true;
     for (int i = 0; i < sb->rw_count; i++) {
         if (sb->rw_paths[i][0] && path_under(resolved, sb->rw_paths[i])) return true;
     }

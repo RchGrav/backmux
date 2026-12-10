@@ -92,8 +92,6 @@ pub struct Session {
     pub(crate) config: ConfigOptions,
     pub(crate) policy: PolicyChoice,
     pub(crate) sandboxed: bool,
-    pub(crate) sandbox_fallback: Option<String>,
-    pub(crate) sandbox_fallback_shown: bool,
     pub(super) commands: Option<Vec<HarnessCommand>>,
     pub(super) pending_commands: HashMap<String, Vec<HarnessCommand>>,
     pub(super) stream: Stream,
@@ -137,8 +135,6 @@ impl Session {
             config: ConfigOptions::default(),
             policy: PolicyChoice::Ask,
             sandboxed: false,
-            sandbox_fallback: None,
-            sandbox_fallback_shown: false,
             commands: None,
             pending_commands: HashMap::new(),
             stream: Stream::default(),
@@ -253,13 +249,10 @@ impl Session {
 
     /// The first message: `initialize`.
     pub fn start(&mut self) -> Vec<Effect> {
-        let info = json!({"name": "backmux-interface", "version": env!("CARGO_PKG_VERSION")});
         let params = json!({
             "protocolVersion": self.protocol,
-            "info": info,
-            "capabilities": {},
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": info,
+            "clientInfo": {"name": "backmux-interface", "version": env!("CARGO_PKG_VERSION")},
             "_meta": self.role_meta(),
         });
         vec![self.request("initialize", params, Pending::Initialize)]
@@ -442,9 +435,6 @@ impl Session {
                     self.set_commands(list);
                 }
                 let mut out = vec![Effect::Print(self.stream.close())];
-                if let Some(fb) = self.take_sandbox_fallback_notice() {
-                    out.push(fb);
-                }
                 out.extend(self.maybe_apply_desired_policy());
                 out
             }

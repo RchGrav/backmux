@@ -130,7 +130,6 @@ pub(crate) struct SpawnedAgent {
     pub stderr: Box<dyn Read + Send>,
     pub sandboxed: bool,
     pub effective_policy: BrokerPolicy,
-    pub sandbox_fallback: Option<String>,
 }
 
 pub(crate) fn want_local_sandbox(config: &AcpServerConfig) -> bool {
@@ -151,7 +150,6 @@ pub(crate) fn spawn_agent_process(
     env_pairs: &[(String, String)],
     mcp_bridge_dir: Option<&str>,
 ) -> Result<SpawnedAgent, AcpError> {
-    let fallback_notice: Option<String> = None;
     let effective_policy = config.policy.clone();
 
     if want_local_sandbox(config) {
@@ -179,7 +177,6 @@ pub(crate) fn spawn_agent_process(
                         stderr: Box::new(child.stderr),
                         sandboxed: true,
                         effective_policy,
-                        sandbox_fallback: None,
                     });
                 }
                 Err(SandboxSpawnError::Unavailable(reason)) => {
@@ -254,6 +251,5 @@ pub(crate) fn spawn_agent_process(
         stderr: Box::new(agent_stderr),
         sandboxed: false,
         effective_policy,
-        sandbox_fallback: fallback_notice,
     })
 }

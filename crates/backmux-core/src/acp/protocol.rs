@@ -138,10 +138,6 @@ pub struct FsCapabilities {
     pub write_text_file: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct V2ClientCapabilities {}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientInfo {
@@ -153,29 +149,21 @@ pub struct ClientInfo {
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {
     pub protocol_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub info: Option<ClientInfo>,
-    #[serde(default)]
-    pub capabilities: V2ClientCapabilities,
     pub client_capabilities: ClientCapabilities,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_info: Option<ClientInfo>,
 }
 
 impl InitializeParams {
-    /// Builds `initialize` parameters compatible with both ACP v2 (`info` +
-    /// `capabilities`) and ACP v1 (`clientInfo` + `clientCapabilities`).
+    /// Builds ACP v1 `initialize` parameters (`clientInfo` + `clientCapabilities`).
     pub fn new(protocol_version: u32, client_name: &str, client_version: &str) -> Self {
-        let info = ClientInfo {
-            name: client_name.to_string(),
-            version: client_version.to_string(),
-        };
         Self {
             protocol_version,
-            info: Some(info.clone()),
-            capabilities: V2ClientCapabilities::default(),
             client_capabilities: ClientCapabilities::default(),
-            client_info: Some(info),
+            client_info: Some(ClientInfo {
+                name: client_name.to_string(),
+                version: client_version.to_string(),
+            }),
         }
     }
 }
@@ -438,13 +426,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn initialize_params_include_v2_and_v1_fields() {
-        let params = InitializeParams::new(ACP_MAX_PROTOCOL_VERSION, "backmux-broker", "0.1.0");
+    fn initialize_params_use_v1_schema_fields() {
+        let params = InitializeParams::new(ACP_PROTOCOL_VERSION, "backmux-broker", "0.1.0");
         let val = serde_json::to_value(&params).unwrap();
-        assert_eq!(val["protocolVersion"], ACP_MAX_PROTOCOL_VERSION);
-        assert_eq!(val["info"]["name"], "backmux-broker");
-        assert_eq!(val["info"]["version"], "0.1.0");
-        assert!(val["capabilities"].is_object());
+        assert_eq!(val["protocolVersion"], ACP_PROTOCOL_VERSION);
+        assert!(val.get("info").is_none());
+        assert!(val.get("capabilities").is_none());
         assert_eq!(val["clientInfo"]["name"], "backmux-broker");
         assert_eq!(val["clientInfo"]["version"], "0.1.0");
         assert_eq!(val["clientCapabilities"]["fs"]["readTextFile"], false);

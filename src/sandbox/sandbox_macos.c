@@ -213,7 +213,16 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         sbpl_append(&b, "))\n");
     }
     if (cfg->cwd[0]) {
-        static const char *const git_ro[] = {"/.git/hooks", "/.git/config", "/.git/info"};
+        /* Deny writes to .git itself (blocking mv .git .gitx) and sensitive git metadata. */
+        char dotgit[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cfg->cwd) == 0) {
+            sbpl_append(&b, "(deny file-write* (literal ");
+            sbpl_append_escaped(&b, dotgit);
+            sbpl_append(&b, "))\n");
+        }
+        static const char *const git_ro[] = {
+            "/.git/hooks", "/.git/config", "/.git/info", "/.git/modules", "/.git/worktrees"
+        };
         for (size_t i = 0; i < sizeof(git_ro) / sizeof(git_ro[0]); i++) {
             char gp[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(gp, sizeof(gp), "%s%s", cfg->cwd, git_ro[i]) == 0) {
@@ -226,8 +235,9 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     if (strcmp(cfg->network, "host") == 0) {
         sbpl_append(&b, "(allow network*)\n");
     } else if (cfg->proxy_port > 0) {
-        char port_rule[96];
+        char port_rule[160];
         snprintf(port_rule, sizeof(port_rule),
+                 "(allow system-socket (socket-domain AF_INET))\n"
                  "(allow network-outbound (remote tcp \"localhost:%u\"))\n",
                  (unsigned)cfg->proxy_port);
         sbpl_append(&b, port_rule);
