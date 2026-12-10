@@ -2,6 +2,7 @@ use super::*;
 use crate::sandbox::tls_sni::build_test_client_hello;
 use rand::rngs::OsRng;
 use rand::RngCore;
+use std::net::Shutdown;
 
 fn temp_dir(prefix: &str) -> PathBuf {
     let mut r = [0u8; 8];
@@ -278,6 +279,15 @@ fn proxy_relays_early_401_response_during_large_upload() {
                 b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized",
             );
             let _ = s.flush();
+            // RFC 9112 §9.6 lingering close so unread upload bytes do not
+            // trigger TCP RST before the proxy reads the early 401 response.
+            let _ = s.shutdown(Shutdown::Write);
+            let mut drain = [0u8; 4096];
+            while let Ok(n) = s.read(&mut drain) {
+                if n == 0 {
+                    break;
+                }
+            }
         }
     });
 
@@ -332,8 +342,9 @@ fn proxy_relays_early_401_response_during_large_upload() {
     });
 
     let mut resp = String::new();
-    let _ = client.read_to_string(&mut resp);
+    client.read_to_string(&mut resp).unwrap();
     let _ = tx.join();
+    drop(client);
 
     assert!(
         resp.starts_with("HTTP/1.1 401 Unauthorized") && resp.ends_with("Unauthorized"),

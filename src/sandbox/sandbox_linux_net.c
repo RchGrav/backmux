@@ -445,14 +445,16 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
             if (!c->in_use) continue;
             bool is_b = slot_is_b[k - conn_base];
             bool ok = true;
-            if (rev & (POLLERR | POLLNVAL)) {
+            if (rev & POLLNVAL) {
+                ok = false;
+            } else if ((rev & POLLERR) && !(rev & POLLIN)) {
                 ok = false;
             } else if (!is_b) {
-                if (rev & POLLOUT) ok = pump_write(c->a_fd, c->b2a, &c->b2a_off, &c->b2a_len);
-                if (ok && (rev & (POLLIN | POLLHUP))) ok = pump_read(c->a_fd, c->a2b, &c->a2b_off, &c->a2b_len, &c->a_eof);
+                if ((rev & POLLOUT) && !(rev & POLLERR)) ok = pump_write(c->a_fd, c->b2a, &c->b2a_off, &c->b2a_len);
+                if (ok && (rev & (POLLIN | POLLHUP | POLLERR))) ok = pump_read(c->a_fd, c->a2b, &c->a2b_off, &c->a2b_len, &c->a_eof);
             } else {
-                if (rev & POLLOUT) ok = pump_write(c->b_fd, c->a2b, &c->a2b_off, &c->a2b_len);
-                if (ok && (rev & (POLLIN | POLLHUP))) ok = pump_read(c->b_fd, c->b2a, &c->b2a_off, &c->b2a_len, &c->b_eof);
+                if ((rev & POLLOUT) && !(rev & POLLERR)) ok = pump_write(c->b_fd, c->a2b, &c->a2b_off, &c->a2b_len);
+                if (ok && (rev & (POLLIN | POLLHUP | POLLERR))) ok = pump_read(c->b_fd, c->b2a, &c->b2a_off, &c->b2a_len, &c->b_eof);
             }
             if (!ok) {
                 conn_close(c);
