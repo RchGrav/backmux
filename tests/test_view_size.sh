@@ -166,7 +166,7 @@ pane_rows() {
 test_view_fill() {
   local f="$HOME/.config/backmux/layouts/gap" c r i
   mkdir -p "${f%/*}" || return 1
-  printf '# Backmux layout 7\nview 0 0 3 3\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" && actor_chown "$HOME/.config" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 36 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name gsh /bin/sh </dev/null >/dev/null || return 1
   wait_mouse term || return 1
   "$BACKMUX_TEST_BIN" layout load gap >/dev/null 2>&1 || return 1
@@ -178,7 +178,7 @@ test_view_fill() {
   for i in $(seq 1 50); do [ "$(pane_cols gc)" = 120 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 59/60/120 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 22/11 ] || { echo "H: not two on top and one across: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save gap >/dev/null 2>&1 && grep -qx 'wide 5' "$f" || { echo "the layout did not keep window 5's H" >&2; cat "$f" >&2; return 1; }
-  printf '# Backmux layout 7\nview 0 0 3 3\npane 1A ga\npane 1B gb\n' >"${f}2" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\npane 1A ga\npane 1B gb\n' >"${f}2" && actor_chown "${f}2" || return 1
   "$BACKMUX_TEST_BIN" layout load gap2 >/dev/null 2>&1 || return 1
   for i in $(seq 1 50); do [ "$(pane_cols gb)" = 60 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)" = 59/60 ] && [ "$(pane_rows ga)" = 34 ] || { echo "window 1 did not fill the screen: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -187,7 +187,7 @@ test_view_fill() {
   # window 4 on its turn and gc grows up into window 2. Window 5's H
   # changes nothing there, so only window 1 shows a control: its H would
   # take window 2 first.
-  printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\npane 1A ga\npane 1B gb\npane 5B gc\n' >"${f}3" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\npane 1A ga\npane 1B gb\npane 5B gc\n' >"${f}3" && actor_chown "${f}3" || return 1
   "$BACKMUX_TEST_BIN" layout load gap3 >/dev/null 2>&1 || return 1
   for i in $(seq 1 50); do [ "$(pane_rows ga)/$(pane_cols gc)" = 34/39 ] && break; sleep 0.1; done
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 39/40/39 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 34/34 ] || { echo "at 5B: window 1 did not take window 4: ga $(pane_cols ga)x$(pane_rows ga), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -203,7 +203,7 @@ test_view_fill() {
 test_view_bands() {
   local f="$HOME/.config/backmux/layouts/band" i
   mkdir -p "${f%/*}" || return 1
-  printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\nsplit 0 0 3 3 cols 500 250 250 rows 333 333 334\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" || return 1
+  printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\nsplit 0 0 3 3 cols 500 250 250 rows 333 333 334\npane 1A ga\npane 1B gb\npane 5A gc\n' >"$f" && actor_chown "$HOME/.config" || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 36 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name gsh /bin/sh </dev/null >/dev/null || return 1
   wait_mouse term || return 1
   "$BACKMUX_TEST_BIN" layout load band >/dev/null 2>&1 || return 1

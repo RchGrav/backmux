@@ -63,6 +63,7 @@ socket_console_only() {
   [ "${BACKMUX_CONSOLE_TRANSPORT:-}" != fifo ] || { skip "socket console only"; return; }
   [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ] || { skip "Unix sockets are denied in this run"; return; }
 }
+unix_sockets_only() { [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ] || { skip "Unix sockets are denied in this run"; return; }; }
 # An optional program (vim, tmux, ...) is missing: always a plain skip, even
 # under BACKMUX_REQUIRE_ROOT_TESTS=1, which exists to catch skipped root tests.
 skip_tool() { echo "  (skipped: $1)" >&2; return 78; }
@@ -75,6 +76,7 @@ actor_dir() {
   if [ "${USER_ACTOR_NEEDS_SUDO:-0}" -eq 1 ]; then chown "$TEST_UID:$TEST_GID" "$d" || return 1; fi
   printf '%s' "$d"
 }
+actor_chown() { [ "${USER_ACTOR_NEEDS_SUDO:-0}" -eq 1 ] && chown -R "$TEST_UID:$TEST_GID" "$@" || true; }
 
 # Refuse to run vacuously: a missing core tool (e.g. ps from procps) must be a
 # hard, visible failure, never a quietly-green test.
@@ -293,7 +295,7 @@ for name in \
   BACKMUX_TEST_HELP_READER \
   BACKMUX_TEST_RECORD_IDLE_SECONDS \
   BACKMUX_TEST_UNLINK_FAILS BACKMUX_TEST_FOREGROUND_UNREADABLE BACKMUX_TEST_TERM_WRITE_FAILS \
-  TS_RUN_E \
+  TS_RUN_E BACKMUX_TEST_OPENED BACKMUX_TEST_LINK_GRACE_MS FAKE_SSH_DIR FAKE_SSH_NOKEY \
   BACKMUX_CONSOLE_TRANSPORT \
   BACKMUX_ID \
   BACKMUX_NAME \
@@ -344,12 +346,22 @@ new_env() {
 }
 
 cleanup_env() {
-  local store ids id sys_store
+  local store ids id sys_store lock pid cmd
   store="$HOME/.local/state/backmux"
   if [ -d "$store" ]; then
     ids=$(find "$store" -maxdepth 1 -type f -name '*.json' -exec basename {} .json \; 2>/dev/null || true)
     for id in $ids; do
       "$BACKMUX_TEST_BIN" kill "$id" >/dev/null 2>&1 || true
+    done
+  fi
+  if [ -n "$ACTOR_HOME" ] && [ -d "$ACTOR_HOME/.local/state/backmux/links" ]; then
+    for lock in "$ACTOR_HOME/.local/state/backmux/links"/*.lock; do
+      [ -f "$lock" ] || continue
+      pid=$(tr -dc '0-9' <"$lock" 2>/dev/null || true)
+      if [ -n "$pid" ] && [ "$pid" -gt 1 ]; then
+        cmd=$(ps -p "$pid" -o args= 2>/dev/null || true)
+        case "$cmd" in *backmux*) kill -TERM "$pid" 2>/dev/null || true ;; esac
+      fi
     done
   fi
   sys_store="$BACKMUX_TEST_SYSTEM_STATE_DIR/runs"

@@ -107,16 +107,23 @@ static int link_machine(const struct backmux_store *store, const char *home, con
 
 void remote_link_stop(const struct backmux_store *store, const char *name) {
     char path[BACKMUX_PATH_MAX], *text = NULL;
-    if (linked_path(store, name, ".lock", path, sizeof(path)) != 0 || backmux_read_owned_file_no_symlink(path, &text) != 0) return;
-    int pid = atoi(text);
-    free(text);
-    if (pid > 1) (void)kill(pid, SIGTERM);
+    if (linked_path(store, name, ".lock", path, sizeof(path)) != 0) return;
     int lock = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-    for (int waited = 0; lock >= 0 && waited < 3000 && flock(lock, LOCK_EX | LOCK_NB) != 0; waited += 50) {
+    if (lock < 0) return;
+    if (flock(lock, LOCK_EX | LOCK_NB) == 0) {
+        close(lock);
+        return; /* no link process holds the lock; do not signal a stale PID */
+    }
+    if (backmux_read_owned_file_no_symlink(path, &text) == 0) {
+        int pid = atoi(text);
+        free(text);
+        if (pid > 1) (void)kill(pid, SIGTERM);
+    }
+    for (int waited = 0; waited < 3000 && flock(lock, LOCK_EX | LOCK_NB) != 0; waited += 50) {
         struct timespec sl = {0, 50 * 1000000L};
         nanosleep(&sl, NULL);
     }
-    if (lock >= 0) close(lock);
+    close(lock);
 }
 
 static int unlink_machine(const struct backmux_store *store, const char *home, const char *name) {
@@ -287,6 +294,7 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
             fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
             return 1;
         }
+        remote_link_stop(store, argv[1]);
         remote_forget(home, argv[1]);
         linked_files_forget(store, argv[1]);
         printf("Removed remote machine %s.\n", argv[1]);

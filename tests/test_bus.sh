@@ -173,7 +173,7 @@ test_bus_refuses_stale_changes() {
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:rs1 11D:"* ]] && break; sleep 0.1; done
-  out=$(python3 - "$(bus_dir)/sock" "$BACKMUX_TEST_BIN" <<'PY'
+  out=$(as_user python3 - "$(bus_dir)/sock" "$BACKMUX_TEST_REAL_BIN" <<'PY'
 import os, socket, subprocess, sys, time
 sock, binary = sys.argv[1:]
 s = socket.socket(socket.AF_UNIX)
@@ -351,8 +351,8 @@ test_bus_other_version() {
   socket_console_only || return $? # the bus is a Unix socket
   local fake
   "$BACKMUX_TEST_BIN" detach --name ov1 -- sh -c 'echo OV1-UP; exec cat' >/dev/null || return 1
-  mkdir -p "$(bus_dir)" || return 1
-  python3 - "$(bus_dir)" >"$TEST_ROOT/fake-primary.txt" 2>&1 <<'PY' &
+  as_user mkdir -p "$(bus_dir)" || return 1
+  as_user python3 - "$(bus_dir)" >"$TEST_ROOT/fake-primary.txt" 2>&1 <<'PY' &
 import fcntl, os, socket, sys, time
 bus = sys.argv[1]
 lock = open(bus + '/lock', 'w')
@@ -382,6 +382,7 @@ PY
   grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=5$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
   for _ in $(seq 1 50); do [ "$(mux_slots | wc -w)" = 2 ] && break; sleep 0.1; done
   [[ "$(mux_slots)" == "11A:ov1 11D:"* ]] || { echo "the terminal has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
+  pkill -P "$fake" 2>/dev/null || true
   kill "$fake" 2>/dev/null || true
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
@@ -435,7 +436,7 @@ test_bus_want_of_another_zone() {
   wait_bus_holder "$p1" || return 1
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p1")" == "11A:wz1 11D:"* ]] && break; sleep 0.1; done
   before=$(cpu_ticks "$p1")
-  out=$(python3 - "$(bus_dir)/sock" <<'PY'
+  out=$(as_user python3 - "$(bus_dir)/sock" <<'PY'
 import os, socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])

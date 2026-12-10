@@ -24,10 +24,9 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
-#endif
 
 static void close_other_fds(int keep1, int keep2) {
-#if defined(__linux__) && defined(SYS_close_range)
+#ifdef SYS_close_range
     int lo = keep1 < keep2 ? keep1 : keep2;
     int hi = keep1 < keep2 ? keep2 : keep1;
     bool ok = true;
@@ -107,6 +106,7 @@ static void gc_stale_sandbox_dirs(const char *store_base) {
     }
     closedir(d);
 }
+#endif
 
 static const char **build_host_ptrs(const struct backmux_net_list *list) {
     if (!list || list->count == 0) return NULL;

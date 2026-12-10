@@ -55,7 +55,7 @@ test_layout_page() {
   local d="$HOME/.config/backmux/layouts"
   mkdir -p "$d" || return 1
   printf '# Backmux layout 7\nview 0 0\npane 1A lpa\npane 1B lpb\n' >"$d/lr1" || return 1
-  printf '# Backmux layout 7\nview 0 0\npane 1A lpc\n' >"$d/lr2" || return 1
+  printf '# Backmux layout 7\nview 0 0\npane 1A lpc\n' >"$d/lr2" && actor_chown "$HOME/.config" || return 1
   pages_workspace || return 1
   "$BACKMUX_TEST_BIN" layout load lr1 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" layout rename lr1 lr3 2>"$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
