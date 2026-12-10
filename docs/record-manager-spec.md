@@ -236,18 +236,16 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 1. `/` starts the filter, and typed text goes into it until Enter or Esc.
    Letters cannot both filter and act as keys (`e`, `p`, `x`, `n`, `r`,
    `q`).
-2. There is no `Lost` state: a process from an earlier boot shows as
-   `Ended`.
-3. `r` still launches the selected record. On a running record with
+2. `r` still launches the selected record. On a running record with
    multi=on, `r` starts another process.
-4. `,` still plays the latest run, as `p` does.
-5. Under the grid are two lines: the selected row's command and working
+3. `,` still plays the latest run, as `p` does.
+4. Under the grid are two lines: the selected row's command and working
    directory, then a message or what the cell under the cursor holds. The
    name column's line gives the run count, the tag count, and what the next
    purge frees.
-6. On an editor page, Tab and Shift-Tab move between fields, not tabs;
+5. On an editor page, Tab and Shift-Tab move between fields, not tabs;
    Ctrl-U clears a field, and Space changes a choice. Arguments are shown
    and read with shell quoting, so an argument that holds a space survives
    an edit. An unchanged field is not saved.
-7. The window is as tall as the fullest tab needs, so it keeps its size
+6. The window is as tall as the fullest tab needs, so it keeps its size
    when the tab changes.
