@@ -24,9 +24,9 @@ attached launch is forwarded to its program. `-d` selects a detached launch.
   input pipe. Interactive input is line-edited; Ctrl-D on an empty line
   closes input. Piped input is streamed and its EOF closes program input.
 - **Plain foreground process (`-w`, active `--restart`, `--tail PROGRAM`):**
-  follow the log and return the program's exit status as soon as the main
-  command exits, without waiting for background children left in its process
-  group. No PTY is allocated.
+  follow the log and return the program's exit status as soon as the
+  program exits, without waiting for background processes that the program
+  started and left running. No PTY is allocated.
 
 Every message to a process arrives behind a sender and reply-command
 header, whoever sent it. Why one format: whoever reads a message, person or

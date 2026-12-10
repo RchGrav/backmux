@@ -43,6 +43,7 @@ comment states.
 | A program that switches its terminal to line mode (`broker.c` `initial_input` check) | The audit found no event for a terminal mode change. |
 | Accept after the process runs out of file descriptors (`sandbox/server.rs`) | No event reports a freed descriptor. |
 | A GitHub Actions run (`scripts/deploy.sh:197-207`) | The remote API gives no local event. |
+| Background processes that outlive the program they were started by (`src/console/client.c`, checked every 100 ms) | The kernel gives no event when the last member of a process group exits. |
 
 ## Plan
 
@@ -74,8 +75,10 @@ Each step is one branch. Each branch adds two kinds of test:
 7. Change tests and scripts (table 7). Most test waits call `backmux wait`,
    which wakes on events after step 4, so this step comes last.
 
-The branch `fix-run-latency` already covers `client.c:129-130` and
-`start.c:107-108,274-277`.
+Step 1 and the `backmux run` waits are done (branch `fix-run-latency`,
+merged 2026-12-10): `src/platform/event_wait.c` is the shared helper, and
+`client.c` and `start.c` no longer wait on timers. `backmux run -- true`
+went from about 930 ms to about 24 ms.
 
 ### Table 2: timeouts with an event already present, and fixed slices
 
