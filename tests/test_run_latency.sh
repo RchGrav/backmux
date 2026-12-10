@@ -170,18 +170,34 @@ import os, subprocess, sys, time
 
 bin_path, test_root = sys.argv[1], sys.argv[2]
 
-# 7a. Foreground `backmux run` streaming latency.
+# 7a. Foreground `backmux run` streaming latency. The program prints READY
+# and waits on a FIFO until READY has come through, so the first timestamp
+# measures a wakeup, not the time backmux run takes to start.
+run_go = os.path.join(test_root, "run-go.fifo")
+os.mkfifo(run_go)
 run_prog = (
     "import sys, time\n"
+    "sys.stdout.write('READY\\n')\n"
+    "sys.stdout.flush()\n"
+    "with open(sys.argv[1], 'r') as f:\n"
+    "    f.read(1)\n"
     "for i in range(10):\n"
     "    time.sleep(0.05)\n"
     "    sys.stdout.write(f'{time.monotonic_ns()}\\n')\n"
     "    sys.stdout.flush()\n"
 )
 p = subprocess.Popen(
-    [bin_path, "run", "--", sys.executable, "-u", "-c", run_prog],
+    [bin_path, "run", "--", sys.executable, "-u", "-c", run_prog, run_go],
     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
 )
+ready = p.stdout.readline().strip()
+if ready != "READY":
+    p.kill()
+    sys.stderr.write(f"expected READY from run, got {ready!r} stderr={p.stderr.read()!r}\n")
+    sys.exit(1)
+with open(run_go, "w") as f:
+    f.write("g")
+    f.flush()
 run_deltas = []
 for line in p.stdout:
     recv_ns = time.monotonic_ns()
