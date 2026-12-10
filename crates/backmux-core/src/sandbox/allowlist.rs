@@ -64,14 +64,16 @@ impl AllowList {
     }
 }
 
-/// Normalizes a hostname or bracketed IPv6 literal to lowercase without brackets.
+/// Normalizes a hostname or bracketed IPv6 literal to lowercase without
+/// brackets and without an optional trailing DNS root dot (RFC 1034).
 pub fn normalize_host(host: &str) -> String {
     let trimmed = host.trim();
     let stripped = trimmed
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(trimmed);
-    stripped.to_ascii_lowercase()
+    let no_dot = stripped.strip_suffix('.').unwrap_or(stripped);
+    no_dot.to_ascii_lowercase()
 }
 
 /// Returns `true` if `ip` is a forbidden internal/SSRF target address.
@@ -107,6 +109,14 @@ fn is_forbidden_v4(v4: Ipv4Addr, allow_loopback: bool) -> bool {
     if o[0] == 100 && (o[1] & 0xc0) == 64 {
         return true;
     }
+    // IETF protocol assignments: 192.0.0.0/24
+    if o[0] == 192 && o[1] == 0 && o[2] == 0 {
+        return true;
+    }
+    // Benchmarking: 198.18.0.0/15
+    if o[0] == 198 && (o[1] == 18 || o[1] == 19) {
+        return true;
+    }
     // Multicast (224.0.0.0/4) and broadcast (255.255.255.255) and reserved (240.0.0.0/4)
     if v4.is_multicast() || v4.is_broadcast() || o[0] >= 240 {
         return true;
@@ -115,7 +125,7 @@ fn is_forbidden_v4(v4: Ipv4Addr, allow_loopback: bool) -> bool {
 }
 
 fn is_forbidden_v6(v6: Ipv6Addr, allow_loopback: bool) -> bool {
-    // Unwrap IPv4-mapped IPv6 (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d).
+    // Unwrap IPv4-mapped IPv6 (::ffff:a.b.c.d).
     if let Some(v4) = v6.to_ipv4_mapped() {
         return is_forbidden_v4(v4, allow_loopback);
     }
@@ -126,6 +136,24 @@ fn is_forbidden_v6(v6: Ipv6Addr, allow_loopback: bool) -> bool {
         return true;
     }
     let segs = v6.segments();
+    // Unwrap deprecated IPv4-compatible IPv6 (::/96, e.g. ::127.0.0.1, ::10.0.0.1).
+    if segs[0..6] == [0; 6] {
+        let v4 = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        return is_forbidden_v4(v4, allow_loopback);
+    }
+    // NAT64 well-known prefix: 64:ff9b::/96
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0; 4] {
+        return true;
+    }
+    // 6to4 tunneling prefix: 2002::/16
+    if segs[0] == 0x2002 {
+        return true;
+    }
     // Unique local addresses: fc00::/7
     if (segs[0] & 0xfe00) == 0xfc00 {
         return true;
@@ -198,11 +226,13 @@ mod tests {
             ],
         );
         assert!(al.is_allowed("api.anthropic.com"));
+        assert!(al.is_allowed("api.anthropic.com."));
         assert!(al.is_allowed("API.ANTHROPIC.COM"));
         assert!(!al.is_allowed("anthropic.com"));
         assert!(!al.is_allowed("evil-api.anthropic.com"));
 
         assert!(al.is_allowed("raw.github.com"));
+        assert!(al.is_allowed("raw.github.com."));
         assert!(al.is_allowed("a.b.github.com"));
         assert!(al.is_allowed("RAW.GITHUB.COM"));
         assert!(!al.is_allowed("github.com"));
@@ -225,11 +255,17 @@ mod tests {
             "224.0.0.1",
             "255.255.255.255",
             "100.64.0.1",
+            "192.0.0.1",
+            "198.18.0.1",
+            "198.19.255.254",
             "::",
             "fc00::1",
             "fd12:3456::1",
             "fe80::1",
             "ff02::1",
+            "64:ff9b::1.1.1.1",
+            "2002:7f00:0001::1",
+            "::10.0.0.1",
             "::ffff:10.0.0.1",
             "::ffff:192.168.1.1",
             "::ffff:169.254.169.254",
@@ -243,7 +279,7 @@ mod tests {
             );
         }
 
-        for s in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
+        for s in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1", "::127.0.0.1"] {
             let ip: IpAddr = s.parse().unwrap();
             assert!(
                 is_forbidden_ip(ip, false),

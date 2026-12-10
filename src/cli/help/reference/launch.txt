@@ -74,7 +74,9 @@ PROGRAM SETTINGS
                    /tmp, writable -v targets, and --tmpfs paths
   --tmpfs PATH     with --sandbox, mount a private writable tmpfs at PATH
   --network MODE   with --sandbox, select network policy: default (built-in
-                   allow list), none, host, or a named network
+                   allow list), none, host, or a named network. CONNECT
+                   enforces port 443 and TLS SNI matching (no TLS MITM;
+                   in-TLS domain fronting remains possible).
   -p, --publish [HOSTIP:]HOSTPORT:PORT
                    with --sandbox, forward HOSTIP:HOSTPORT (default 127.0.0.1)
                    to PORT inside the sandbox

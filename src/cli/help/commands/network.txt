@@ -39,6 +39,10 @@ by ~/.config/backmux/policies/allow.d/*.txt).
 Host rules accept exact hostnames, IP literals, or wildcards of the form
 *.domain.tld (matching subdomains only, not domain.tld itself).
 
+HTTPS CONNECT tunnels enforce port 443 and verify that the TLS ClientHello
+SNI matches the allowed host without TLS interception. Domain fronting
+inside an encrypted TLS session remains possible without TLS interception.
+
 Example: backmux network create ci --from default --allow api.example.com
 [agent]
 An agent's tasks don't need this command; backmux help lists them.

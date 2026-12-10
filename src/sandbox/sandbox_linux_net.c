@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -168,6 +169,16 @@ int backmux_sandbox_net_setup(struct backmux_sandbox_net_bridge *b,
         b->port_count++;
     }
 
+    /* Remount the bridge directory read-only BEFORE forking PID 2 so the
+     * workload cannot unlink or symlink-swap port_*.sock / proxy.sock. */
+    unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY |
+                       backmux_sandbox_preserve_mount_flags(BACKMUX_SANDBOX_NET_BRIDGE_DIR);
+    if (mount(NULL, BACKMUX_SANDBOX_NET_BRIDGE_DIR, NULL, rf, NULL) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to remount sandbox bridge read-only: %s", strerror(errno));
+        backmux_sandbox_net_close(b);
+        return -1;
+    }
+
     if (pipe(b->sig_pipe) != 0 ||
         set_nonblock_cloexec(b->sig_pipe[0]) != 0 ||
         set_nonblock_cloexec(b->sig_pipe[1]) != 0) {
@@ -260,7 +271,7 @@ static int connect_loopback_nonblock(uint16_t port) {
     return fd;
 }
 
-static void add_conn(struct relay_conn *conns, int a_fd, int b_fd) {
+static void add_conn(struct relay_conn *conns, int a_fd, int b_fd, bool http_503_on_full) {
     if (a_fd < 0 || b_fd < 0) {
         if (a_fd >= 0) close(a_fd);
         if (b_fd >= 0) close(b_fd);
@@ -274,6 +285,13 @@ static void add_conn(struct relay_conn *conns, int a_fd, int b_fd) {
             conns[i].in_use = true;
             return;
         }
+    }
+    if (http_503_on_full) {
+        static const char busy[] =
+            "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
+            "Content-Length: 24\r\n\r\nProxy connection limit\n";
+        ssize_t w = write(a_fd, busy, sizeof(busy) - 1);
+        (void)w;
     }
     close(a_fd);
     close(b_fd);
@@ -383,7 +401,7 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
                     continue;
                 }
                 int ufd = connect_unix_nonblock(BACKMUX_SANDBOX_NET_PROXY_SOCK);
-                add_conn(conns, cfd, ufd);
+                add_conn(conns, cfd, ufd, true);
             }
         }
 
@@ -397,7 +415,7 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
                         continue;
                     }
                     int tfd = connect_loopback_nonblock(b->port_targets[i]);
-                    add_conn(conns, ufd, tfd);
+                    add_conn(conns, ufd, tfd, false);
                 }
             }
         }
