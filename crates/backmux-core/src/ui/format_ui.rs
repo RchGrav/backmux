@@ -15,7 +15,8 @@ enum SanState {
     #[default]
     Normal,
     AfterEsc,
-    InCsi,
+    InCsiParams,
+    InCsiInter,
     InOsc { len: usize, saw_esc: bool },
     InString { len: usize, saw_esc: bool },
     SkipOne,
@@ -38,26 +39,30 @@ impl AgentTextSanitizer {
         self.state = SanState::Normal;
     }
 
+    fn push_normal(&mut self, ch: char, out: &mut String) {
+        match ch {
+            '\x1b' => self.state = SanState::AfterEsc,
+            '\u{009B}' => self.state = SanState::InCsiParams,
+            '\u{009D}' => self.state = SanState::InOsc { len: 0, saw_esc: false },
+            '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
+                self.state = SanState::InString { len: 0, saw_esc: false };
+            }
+            '\t' => out.push_str("    "),
+            '\n' => out.push('\n'),
+            '\r' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+
     /// Sanitizes the next chunk, preserving escape-sequence state across calls.
     pub fn push(&mut self, s: &str) -> String {
         let mut out = String::with_capacity(s.len());
         for ch in s.chars() {
             match self.state {
-                SanState::Normal => match ch {
-                    '\x1b' => self.state = SanState::AfterEsc,
-                    '\u{009B}' => self.state = SanState::InCsi,
-                    '\u{009D}' => self.state = SanState::InOsc { len: 0, saw_esc: false },
-                    '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
-                        self.state = SanState::InString { len: 0, saw_esc: false };
-                    }
-                    '\t' => out.push_str("    "),
-                    '\n' => out.push('\n'),
-                    '\r' => {}
-                    c if c.is_control() => {}
-                    c => out.push(c),
-                },
+                SanState::Normal => self.push_normal(ch, &mut out),
                 SanState::AfterEsc => match ch {
-                    '[' => self.state = SanState::InCsi,
+                    '[' => self.state = SanState::InCsiParams,
                     ']' => self.state = SanState::InOsc { len: 0, saw_esc: false },
                     'P' | 'X' | '^' | '_' => {
                         self.state = SanState::InString { len: 0, saw_esc: false };
@@ -75,12 +80,27 @@ impl AgentTextSanitizer {
                         out.push('\n');
                     }
                 }
-                SanState::InCsi => {
-                    if ('@'..='~').contains(&ch) {
+                SanState::InCsiParams => {
+                    if ('0'..='?').contains(&ch) {
+                        // ECMA-48 CSI parameter byte (0x30..=0x3F).
+                    } else if (' '..='/').contains(&ch) {
+                        self.state = SanState::InCsiInter;
+                    } else if ('@'..='~').contains(&ch) {
                         self.state = SanState::Normal;
-                    } else if ch == '\n' {
+                    } else {
+                        // Invalid/non-CSI char aborts CSI and is emitted normally.
                         self.state = SanState::Normal;
-                        out.push('\n');
+                        self.push_normal(ch, &mut out);
+                    }
+                }
+                SanState::InCsiInter => {
+                    if (' '..='/').contains(&ch) {
+                        // ECMA-48 CSI intermediate byte (0x20..=0x2F).
+                    } else if ('@'..='~').contains(&ch) {
+                        self.state = SanState::Normal;
+                    } else {
+                        self.state = SanState::Normal;
+                        self.push_normal(ch, &mut out);
                     }
                 }
                 SanState::InOsc { len, saw_esc } => {
@@ -341,12 +361,14 @@ mod tests {
     }
 
     #[test]
-    fn stateful_sanitizer_handles_split_chunks_c1_and_unterminated_osc() {
+    fn stateful_sanitizer_handles_split_chunks_c1_ecma48_csi_and_unterminated_osc() {
         let mut san = AgentTextSanitizer::default();
         assert_eq!(san.push("hi \x1b["), "hi ");
         assert_eq!(san.push("1mRED"), "RED");
         assert_eq!(san.push("\u{009B}31mCLEAN"), "CLEAN");
         assert_eq!(san.push("\x1b]0;PWNED\nkept"), "\nkept");
+        // Non-ASCII byte inside CSI aborts CSI and is emitted normally (ECMA-48).
+        assert_eq!(sanitize_agent_text("x\x1b[中文中文 rest"), "x中文中文 rest");
     }
 
     #[test]

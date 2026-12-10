@@ -150,6 +150,9 @@ pub enum TranscriptEntry {
     Dim(String),
     /// A tool call's line: status mark, verb, title, location.
     Tool(super::tools::ToolLine),
+    /// An inter-block blank separator line (deduplicated at block boundaries,
+    /// unlike `Plain("")` or `Styled` content lines which are always preserved).
+    Separator,
 }
 
 /// Result of handling one submitted line from the input box.
@@ -378,6 +381,7 @@ mod tests {
                 | TranscriptEntry::Dim(s) => s.clone(),
                 TranscriptEntry::Styled(l) => l.to_string(),
                 TranscriptEntry::Tool(t) => t.title.clone(),
+                TranscriptEntry::Separator => String::new(),
             })
             .collect::<Vec<_>>()
             .join("\n");

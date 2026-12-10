@@ -433,3 +433,60 @@ fn agent_error_messages_strip_escape_sequences() {
     assert!(!notice_text.contains('\x1b') && !notice_text.contains('\x07') && !notice_text.contains('\u{009B}'));
     assert!(notice_text.contains("failed"));
 }
+
+#[test]
+fn failed_clear_flushes_held_prompts_to_old_session() {
+    let mut s = joined_v1();
+    let clear = s.clear_session();
+    let req_id = sends(&clear)[0]["id"].as_u64().unwrap();
+    assert!(sends(&s.prompt("held one")).is_empty());
+    let err_out = feed(&mut s, json!({
+        "jsonrpc": "2.0", "id": req_id,
+        "error": {"code": -32000, "message": "\x1b[31mdisk full"}
+    }));
+    let notices: Vec<String> = printed(&err_out).into_iter().filter_map(|e| match e {
+        TranscriptEntry::Notice(m) => Some(m),
+        _ => None,
+    }).collect();
+    assert!(notices.iter().any(|n| n.contains("Could not start a new session: disk full. The current session continues.")), "{notices:?}");
+    let sent = sends(&err_out);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["sessionId"], "s1");
+    assert_eq!(sent[0]["params"]["prompt"][0]["text"], "held one");
+}
+
+#[test]
+fn watcher_buffers_commands_for_new_session_and_sanitizes_stop_reason_and_option_id() {
+    let mut s = Session::new(target(false));
+    s.start();
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
+        "_meta": {"backmux": {"role": "observer", "sessionId": "s1", "clientId": 5}}}}));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
+        "_meta": {"backmux": {"role": "observer"}}}}));
+    // Commands for s2 arrive BEFORE session_replaced on watcher (is_clearing() is false).
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s2", "update": {"sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+    }));
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s2", "event": {"type": "session_replaced", "old": "s1", "new": "s2", "sessionId": "s2", "reason": "clear"}}
+    }));
+    assert_eq!(s.take_commands().unwrap()[0].name, "compact");
+
+    // Sanitized watcher permission_answered optionId and controller stopReason.
+    let ans = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s2", "event": {"type": "permission_answered", "answeredBy": 4,
+            "answeredByName": "\x1b[31malice", "outcome": {"optionId": "\u{009B}32mallow"}}}
+    })));
+    assert!(ans.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "alice answered a permission request: allow.")));
+
+    let mut ctrl = joined_v1();
+    let rid = sends(&ctrl.prompt("go"))[0]["id"].as_u64().unwrap();
+    let end = printed(&feed(&mut ctrl, json!({
+        "jsonrpc": "2.0", "id": rid, "result": {"stopReason": "\x1b]0;X\x07weird"}
+    })));
+    assert!(end.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "The turn ended: weird.")));
+}

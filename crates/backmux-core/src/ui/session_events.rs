@@ -11,10 +11,14 @@ impl Session {
         let update = &params["update"];
         let update_kind = update["sessionUpdate"].as_str().unwrap_or("");
         if let Some(sid) = params["sessionId"].as_str() {
-            if !self.session_id.is_empty()
-                && sid != self.session_id
-                && !(self.is_clearing() && update_kind == "available_commands_update")
-            {
+            if !self.session_id.is_empty() && sid != self.session_id {
+                if update_kind == "available_commands_update" {
+                    let cmds = super::registry::HarnessCommand::parse_list(
+                        &self.target.harness,
+                        &update["availableCommands"],
+                    );
+                    self.pending_commands.insert(sid.to_string(), cmds);
+                }
                 return Vec::new();
             }
         }
@@ -112,7 +116,8 @@ impl Session {
                 self.stream.note_tool_printed();
             }
             other => {
-                entries.push(TranscriptEntry::Notice(format!("The turn ended: {other}.")));
+                let clean = super::format_ui::sanitize_agent_text(other);
+                entries.push(TranscriptEntry::Notice(format!("The turn ended: {clean}.")));
                 self.stream.note_tool_printed();
             }
         }
@@ -231,6 +236,9 @@ impl Session {
                 if let Some(new_sid) = event["new"].as_str().or_else(|| event["sessionId"].as_str()) {
                     self.session_id = new_sid.to_string();
                 }
+                if let Some(cmds) = self.pending_commands.remove(&self.session_id) {
+                    self.commands = Some(cmds);
+                }
                 if event["reason"].as_str() == Some("clear") {
                     self.agent_turn = false;
                     self.cancelling = false;
@@ -253,7 +261,7 @@ impl Session {
         if entries.is_empty() {
             return Vec::new();
         }
-        if !matches!(entries.last(), Some(TranscriptEntry::Plain(s)) if s.trim().is_empty()) {
+        if !matches!(entries.last(), Some(TranscriptEntry::Separator)) {
             entries.push(blank());
         }
         self.stream.note_blank_emitted();
@@ -280,12 +288,25 @@ impl Session {
         self.config.replace(result.get("configOptions"));
         if let Some(list) = result.get("availableCommands") {
             self.set_commands(list);
+            self.pending_commands.remove(&self.session_id);
+        } else if let Some(cmds) = self.pending_commands.remove(&self.session_id) {
+            self.commands = Some(cmds);
         }
         let mut out = vec![Effect::Print(vec![
             TranscriptEntry::Notice(format!("Started a new session with {}.", self.target.harness)),
             blank(),
         ])];
-        if let Some(next) = self.queued.pop_front() {
+        self.flush_queued_prompts(&mut out);
+        out
+    }
+
+    /// Dispatches queued prompts to the current `session_id` (one at a time on
+    /// v1, or all in FIFO order on v2).
+    pub(super) fn flush_queued_prompts(&mut self, out: &mut Vec<Effect>) {
+        if self.prompts_running > 0 && self.protocol < 2 {
+            return;
+        }
+        while let Some(next) = self.queued.pop_front() {
             self.transcript.push_user_prompt(&next);
             self.stream.note_blank_emitted();
             out.push(Effect::Print(vec![
@@ -293,7 +314,9 @@ impl Session {
                 blank(),
             ]));
             out.push(self.send_prompt(&next));
+            if self.protocol < 2 {
+                break;
+            }
         }
-        out
     }
 }

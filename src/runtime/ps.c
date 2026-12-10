@@ -90,13 +90,37 @@ static char *full_command(const struct list_row *r) {
     return out;
 }
 
+static size_t utf8_floor(const char *s, size_t limit) {
+    size_t n = limit;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return n;
+}
+
+static size_t utf8_prefix_chars(const char *s, size_t max_chars) {
+    size_t i = 0, chars = 0;
+    while (s[i] && chars < max_chars) {
+        unsigned char c = (unsigned char)s[i];
+        size_t step = (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0) ? 2 : ((c & 0xF0) == 0xE0) ? 3 : 4;
+        for (size_t k = 1; k < step; k++) {
+            if (!s[i + k]) return i;
+        }
+        i += step;
+        chars++;
+    }
+    return i;
+}
+
 static void values(const struct list_row *r, bool full, const char *out[NCOLS], char *command, size_t cap,
                    const char *expanded) {
     out[ID] = full ? r->full_id : r->id;
     out[TYPE] = r->type[0] ? r->type : "Unknown";
     if (r->redacted) snprintf(command, cap, "hidden");
-    else if (full || strlen(r->cmd) <= 30) snprintf(command, cap, "\"%s\"", r->cmd);
-    else snprintf(command, cap, "\"%.30s...\"", r->cmd);
+    else if (full) snprintf(command, cap, "\"%s\"", r->cmd);
+    else {
+        size_t cut = utf8_prefix_chars(r->cmd, 30);
+        if (r->cmd[cut] == '\0') snprintf(command, cap, "\"%s\"", r->cmd);
+        else snprintf(command, cap, "\"%.*s...\"", (int)cut, r->cmd);
+    }
     out[COMMAND] = expanded ? expanded : command;
     out[CREATED] = r->created;
     out[STATUS] = r->status;
@@ -148,12 +172,6 @@ static size_t env_columns(void) {
     char *end = NULL;
     unsigned long v = strtoul(s, &end, 10);
     return (end && !*end && v >= 40 && v <= 4096) ? (size_t)v : 0;
-}
-
-static size_t utf8_floor(const char *s, size_t limit) {
-    size_t n = limit;
-    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
-    return n;
 }
 
 static void print_cell(const char *s, size_t width, bool pad_right) {
@@ -218,15 +236,15 @@ int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_opti
         }
         size_t max_cols = opts->full ? 0 : env_columns();
         if (max_cols > 0) {
-            static const int shrink_order[NCOLS] = {COMMAND, CREATED, STATUS, PORTS, NAMES, TYPE, ID};
-            static const size_t min_w[NCOLS] = {8, 4, 7, 6, 6, 4, 6};
+            /* Shrink only COMMAND and NAMES down to 8 cols each; never cut short fixed columns. */
+            static const int shrink_order[2] = {COMMAND, NAMES};
             size_t total = (NCOLS - 1) * 2;
             for (int c = 0; c < NCOLS; c++) total += widths[c];
-            for (int k = 0; k < NCOLS && total > max_cols; k++) {
+            for (int k = 0; k < 2 && total > max_cols; k++) {
                 int c = shrink_order[k];
-                if (widths[c] > min_w[c]) {
+                if (widths[c] > 8) {
                     size_t cut = total - max_cols;
-                    size_t room = widths[c] - min_w[c];
+                    size_t room = widths[c] - 8;
                     size_t take = cut < room ? cut : room;
                     widths[c] -= take;
                     total -= take;

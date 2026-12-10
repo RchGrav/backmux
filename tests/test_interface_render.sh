@@ -314,17 +314,17 @@ assert ia is not None and ib is not None and ib - ia == 3, \
     f"{tag}: expected 2 blank lines preserved between blk_a and blk_b:\n" + "\n".join(lines)
 PY
 
-  # --- ps with COLUMNS=60 fits within 60 columns and keeps closing quote ---
-  ps60="$(COLUMNS=60 "$BM" ps)"
-  python3 - "$tag" "$ps60" <<'PY'
+  # --- ps with COLUMNS=80 shrinks COMMAND/NAMES with closing quote and keeps fixed columns ---
+  ps80="$(COLUMNS=80 "$BM" ps)"
+  python3 - "$tag" "$ps80" <<'PY'
 import sys
 tag, out = sys.argv[1], sys.argv[2]
 lines = out.splitlines()
 assert len(lines) >= 2, f"{tag}: expected ps rows:\n{out}"
-for l in lines:
-    assert len(l) <= 60, f"{tag}: COLUMNS=60 ps row exceeded 60 cols ({len(l)}): {l!r}"
-if '..."' in out:
-    pass
+hdr = lines[0]
+for col in ("BACKMUX ID", "TYPE", "COMMAND", "CREATED", "STATUS", "PORTS", "NAMES"):
+    assert col in hdr, f"{tag}: short fixed column {col!r} truncated:\n{out}"
+assert '..."' in out, f"{tag}: expected truncated COMMAND to preserve closing quote:\n{out}"
 PY
 
   # --- /clear starts a fresh ACP session with the same agent ---

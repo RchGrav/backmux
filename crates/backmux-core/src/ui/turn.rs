@@ -146,7 +146,9 @@ impl Turn {
     pub fn broker_event(&mut self, event: &Value, replayed: bool, me: Option<u64>) -> Vec<TranscriptEntry> {
         if event["type"] == "permission_requested" {
             self.open_requests += 1;
-            self.controller = event["controllerName"].as_str().map(str::to_string);
+            self.controller = event["controllerName"]
+                .as_str()
+                .map(super::format_ui::sanitize_agent_text);
             return Vec::new();
         }
         self.open_requests = self.open_requests.saturating_sub(1);
@@ -154,9 +156,16 @@ impl Turn {
         if replayed || by.is_none() || by == me {
             return Vec::new();
         }
-        let name = event["answeredByName"].as_str().map_or_else(|| format!("client {}", by.unwrap_or(0)), str::to_string);
+        let name = event["answeredByName"].as_str().map_or_else(
+            || format!("client {}", by.unwrap_or(0)),
+            super::format_ui::sanitize_agent_text,
+        );
         let outcome = &event["outcome"];
-        let how = outcome["optionId"].as_str().or(outcome["outcome"].as_str()).unwrap_or("answered");
+        let raw_how = outcome["optionId"]
+            .as_str()
+            .or(outcome["outcome"].as_str())
+            .unwrap_or("answered");
+        let how = super::format_ui::sanitize_agent_text(raw_how);
         vec![TranscriptEntry::Notice(format!("{name} answered a permission request: {how}."))]
     }
 

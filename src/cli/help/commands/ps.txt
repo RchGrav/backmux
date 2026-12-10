@@ -18,7 +18,8 @@ When you specify several keys, each key must match.
 
 Format fields are .ID, .Type, .Command, .Created, .Status, .Ports, and .Names.
 Prefix a template with "table " for headings. Use --format json for one JSON
-object per line. Set COLUMNS (40..4096) to fit table output to that width;
+object per line. Set COLUMNS (40..4096) to shrink COMMAND and NAMES (down to
+8 columns each) to fit; fixed columns stay whole even if rows exceed COLUMNS.
 --no-trunc ignores COLUMNS.
 
 Example
