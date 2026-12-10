@@ -1,16 +1,14 @@
-//! Drawing tool calls: the transcript line, and the rows of the live area
-//! above the input (the plan, then the tool calls still running).
+//! Drawing tool calls, the live area above the input (plan, streaming text,
+//! Ctrl-O panel), and the live working status line while an agent turn runs.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use super::input_wrap::{char_display_width, display_width};
 use super::session::Session;
 use super::session_stream::Live;
 use super::tools::{ToolLine, ToolStatus};
 use super::turn::Turn;
-
-/// Most rows the Ctrl-O panel takes.
-const PANEL_ROWS: usize = 12;
 
 /// The status mark and its color.
 pub fn status_mark(status: ToolStatus) -> (&'static str, Color) {
@@ -27,79 +25,144 @@ pub fn tool_line(t: &ToolLine) -> Line<'static> {
     let (mark, color) = status_mark(t.status);
     let mut spans = vec![Span::styled(format!("{mark} "), Style::default().fg(color))];
     if !t.verb.is_empty() {
-        spans.push(Span::styled(format!("{} ", t.verb), Style::default().add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(
+            format!("{} ", t.verb),
+            Style::default().add_modifier(Modifier::BOLD),
+        ));
     }
     spans.push(Span::raw(t.title.clone()));
     if let Some(loc) = &t.location {
-        spans.push(Span::styled(format!("  {loc}"), Style::default().fg(Color::DarkGray)));
+        spans.push(Span::styled(
+            format!("  {loc}"),
+            Style::default().fg(Color::DarkGray),
+        ));
     }
     Line::from(spans)
 }
 
-/// The live area's rows for the turn: the plan, then each tool call still
-/// running with its folded output. Rows are cut to `width`.
+/// The live area's rows for the turn: running tool calls (updating in place
+/// until finished) followed by the active plan checklist.
 pub fn turn_lines(turn: &Turn, width: usize) -> Vec<Line<'static>> {
-    let dim = Style::default().fg(Color::DarkGray);
-    let mut rows = turn.plan().lines(width);
-    for call in turn.tools().running() {
-        rows.push(cut_line(tool_line(&call.line()), width));
-        for fold in call.fold_lines() {
-            rows.push(Line::from(Span::styled(fold.chars().take(width).collect::<String>(), dim)));
-        }
-    }
+    let mut rows: Vec<Line<'static>> = turn
+        .tools()
+        .running()
+        .iter()
+        .map(|call| tool_line(&call.line()))
+        .collect();
+    rows.extend(turn.plan().lines(width));
     rows
 }
 
-/// `line` with its text cut to `width` characters.
-fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
-    let mut left = width;
-    let spans = line
-        .spans
-        .into_iter()
-        .filter_map(|s| {
-            if left == 0 {
-                return None;
-            }
-            let text: String = s.content.chars().take(left).collect();
-            left -= text.chars().count();
-            Some(Span::styled(text, s.style))
-        })
-        .collect::<Vec<_>>();
-    Line::from(spans)
-}
-
-/// What Ctrl-O opens: the newest of the latest tool output and the latest
-/// reasoning, as a heading and the text.
-pub fn fold(session: &Session) -> Option<(String, String)> {
-    if let Some((title, text)) = session.turn().newest_output() {
-        return Some((format!("Output of {title}"), text.clone()));
+/// Formats elapsed seconds as `0s`, `3s`, `1m 12s`, or `1h 2m 3s`.
+pub fn format_elapsed(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {}m {}s", secs / 3600, (secs % 3600) / 60, secs % 60)
     }
-    let thought = session.last_thought();
-    (!thought.is_empty()).then(|| ("Reasoning".to_string(), thought.to_string()))
 }
 
-/// The rows above the input: the Ctrl-O panel when open; else the plan,
-/// the running tool calls, the text still arriving, and the permission
-/// box. Each row fits `width`.
-pub fn agent_panel_lines(session: &Session, reasoning_open: bool, width: u16) -> Vec<Line<'static>> {
+/// Derives the current activity description for a running turn from ACP updates.
+pub fn current_activity(session: &Session) -> String {
+    if let Some(call) = session.turn().tools().running().last() {
+        return call.working_label();
+    }
+    match session.live() {
+        Some(Live::Thought(_)) => "Thinking".to_string(),
+        Some(Live::Agent(_)) => "Responding".to_string(),
+        None => "Thinking".to_string(),
+    }
+}
+
+/// Builds the live working status line shown directly above the top input rule
+/// while a turn is actively running. Returns `None` when idle.
+pub fn working_status_line(session: &Session, width: u16) -> Option<Line<'static>> {
+    let elapsed = session.turn_elapsed()?;
+    let secs_text = format_elapsed(elapsed.as_secs());
+    let perm_open = session.turn().permission_box().is_some();
+    let activity = if perm_open {
+        "Waiting for permission".to_string()
+    } else {
+        current_activity(session)
+    };
+    let show_esc = session.controlling() && !perm_open;
+    let suffix = if show_esc {
+        format!(" · {secs_text} · Esc to interrupt")
+    } else {
+        format!(" · {secs_text}")
+    };
+    let max_w = usize::from(width.max(10));
+    let prefix = "◐ ";
+    let reserved = display_width(prefix) + display_width(&suffix);
+    let room = max_w.saturating_sub(reserved);
+    let shown_activity = truncate_to_width(&activity, room);
+
+    let mut spans = vec![
+        Span::styled(prefix, Style::default().fg(Color::Yellow)),
+        Span::styled(
+            shown_activity,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!(" · {secs_text}"),
+            Style::default().fg(Color::DarkGray),
+        ),
+    ];
+    if show_esc {
+        spans.push(Span::styled(
+            " · Esc to interrupt",
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    Some(Line::from(spans))
+}
+
+fn truncate_to_width(text: &str, max_w: usize) -> String {
+    if display_width(text) <= max_w {
+        return text.to_string();
+    }
+    if max_w == 0 {
+        return String::new();
+    }
+    if max_w == 1 {
+        return "…".to_string();
+    }
+    let limit = max_w - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let cw = char_display_width(ch);
+        if used + cw > limit {
+            break;
+        }
+        out.push(ch);
+        used += cw;
+    }
+    out.push('…');
+    out
+}
+
+/// The rows above the working status line / input: running tool calls,
+/// plan checklist, text still arriving, and any open permission box.
+pub fn agent_panel_lines(
+    session: &Session,
+    width: u16,
+) -> Vec<Line<'static>> {
     let dim = Style::default().fg(Color::DarkGray);
     let cols = usize::from(width.max(10));
-    if let Some((heading, text)) = fold(session).filter(|_| reasoning_open) {
-        let mut rows = vec![Line::from(Span::styled(
-            format!("{heading} · Ctrl-O or Esc to close"),
-            dim.add_modifier(Modifier::BOLD),
-        ))];
-        let body = wrap(&text, cols);
-        let skip = body.len().saturating_sub(PANEL_ROWS - 1);
-        rows.extend(body.into_iter().skip(skip).map(|r| Line::from(Span::styled(r, dim))));
-        return rows;
-    }
     let mut rows = turn_lines(session.turn(), cols);
     match session.live() {
         Some(Live::Agent(text)) => rows.extend(wrap(&text, cols).into_iter().map(Line::from)),
         Some(Live::Thought(folded)) => {
-            let row: String = folded.chars().take(cols).collect();
-            rows.push(Line::from(Span::styled(row, dim)));
+            rows.extend(
+                wrap(&folded, cols)
+                    .into_iter()
+                    .map(|r| Line::from(Span::styled(r, dim))),
+            );
         }
         None => {}
     }
@@ -109,33 +172,49 @@ pub fn agent_panel_lines(session: &Session, reasoning_open: bool, width: u16) ->
     rows
 }
 
-/// Wraps `text` at spaces into rows of at most `width` characters; a word
-/// longer than a row is cut.
+/// Wraps `text` at spaces into rows of at most `width` display columns; a word
+/// longer than a row splits at character boundaries.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let max_w = width.max(1);
     let mut rows = Vec::new();
     for para in text.split('\n') {
         let mut row = String::new();
+        let mut row_w = 0usize;
         for word in para.split(' ') {
-            let mut word = word.to_string();
+            let mut rest = word;
             loop {
-                let len = row.chars().count();
-                let wlen = word.chars().count();
-                let need = if len == 0 { wlen } else { len + 1 + wlen };
-                if need <= width {
-                    if len > 0 {
+                let wlen = display_width(rest);
+                let need = if row_w == 0 { wlen } else { row_w + 1 + wlen };
+                if need <= max_w {
+                    if row_w > 0 {
                         row.push(' ');
+                        row_w += 1;
                     }
-                    row.push_str(&word);
+                    row.push_str(rest);
+                    row_w += wlen;
                     break;
                 }
-                if len > 0 {
+                if row_w > 0 {
                     rows.push(std::mem::take(&mut row));
+                    row_w = 0;
                     continue;
                 }
-                let head: String = word.chars().take(width).collect();
-                word = word.chars().skip(width).collect();
-                rows.push(head);
-                if word.is_empty() {
+                let mut take_bytes = 0usize;
+                let mut taken_w = 0usize;
+                for (idx, ch) in rest.char_indices() {
+                    let cw = char_display_width(ch);
+                    if taken_w > 0 && taken_w + cw > max_w {
+                        break;
+                    }
+                    taken_w += cw;
+                    take_bytes = idx + ch.len_utf8();
+                }
+                if take_bytes == 0 {
+                    take_bytes = rest.chars().next().map_or(0, char::len_utf8);
+                }
+                rows.push(rest[..take_bytes].to_string());
+                rest = &rest[take_bytes..];
+                if rest.is_empty() {
                     break;
                 }
             }
@@ -151,15 +230,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_live_area_shows_the_plan_then_running_tool_calls() {
+    fn turn_lines_wraps_plan_entries_instead_of_truncating() {
         let mut t = Turn::default();
-        t.plan_update(&json!({"entries": [{"content": "Look", "status": "in_progress"}]}));
-        t.tool_call(&json!({"toolCallId": "a", "title": "src/main.rs", "kind": "read", "status": "in_progress",
-            "locations": [{"path": "src/main.rs"}]}));
-        let rows: Vec<String> = turn_lines(&t, 80).iter().map(|l| l.to_string()).collect();
-        assert_eq!(rows, ["Plan", "  ◐ Look", "◐ Read src/main.rs  src/main.rs"]);
-        let rows: Vec<String> = turn_lines(&t, 8).iter().map(|l| l.to_string()).collect();
-        assert_eq!(rows[2], "◐ Read s");
+        t.plan_update(&json!({"entries": [{"content": "Inspect build output carefully", "status": "in_progress"}]}));
+        let rows: Vec<String> = turn_lines(&t, 16).iter().map(|l| l.to_string()).collect();
+        assert_eq!(rows[0], "Plan");
+        let joined = rows[1..].join(" ");
+        assert!(joined.contains("Inspect") && joined.contains("carefully"), "{rows:?}");
     }
 
     #[test]
@@ -167,5 +244,13 @@ mod tests {
         assert_eq!(wrap("one two three", 7), ["one two", "three"]);
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("a\nb", 10), ["a", "b"]);
+    }
+
+    #[test]
+    fn format_elapsed_renders_seconds_minutes_and_hours() {
+        assert_eq!(format_elapsed(0), "0s");
+        assert_eq!(format_elapsed(3), "3s");
+        assert_eq!(format_elapsed(72), "1m 12s");
+        assert_eq!(format_elapsed(3665), "1h 1m 5s");
     }
 }

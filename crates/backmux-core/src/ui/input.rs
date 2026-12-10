@@ -1,11 +1,16 @@
 //! Multi-line input buffer and history navigation for the Backmux interface.
 
+use std::cell::Cell;
+
+use super::input_wrap::{byte_col_for_visual_col, wrap_input};
+
 /// Multi-line text input with cursor movement, history, and `Esc Esc` clear.
 #[derive(Debug, Clone)]
 pub struct InputState {
     lines: Vec<String>,
     row: usize,
     col: usize,
+    scroll_top: Cell<usize>,
     history: Vec<String>,
     history_idx: Option<usize>,
     draft: Option<String>,
@@ -25,6 +30,7 @@ impl InputState {
             lines: vec![String::new()],
             row: 0,
             col: 0,
+            scroll_top: Cell::new(0),
             history: Vec::new(),
             history_idx: None,
             draft: None,
@@ -116,6 +122,49 @@ impl InputState {
         false
     }
 
+    /// Returns the number of visual rows occupied when wrapped to `inner_width`.
+    pub fn wrapped_row_count(&self, inner_width: usize) -> usize {
+        wrap_input(&self.lines, self.row, self.col, inner_width).rows.len()
+    }
+
+    /// Updates and returns the vertical scroll offset so `cursor_vrow` stays visible.
+    pub fn adjust_scroll(&self, cursor_vrow: usize, visible_rows: usize, total_rows: usize) -> usize {
+        let vis = visible_rows.max(1);
+        let mut top = self.scroll_top.get();
+        if cursor_vrow < top {
+            top = cursor_vrow;
+        } else if cursor_vrow >= top + vis {
+            top = cursor_vrow + 1 - vis;
+        }
+        top = top.min(total_rows.saturating_sub(vis));
+        self.scroll_top.set(top);
+        top
+    }
+
+    /// Inserts a pasted string (normalizing `\r\n` and `\r` to `\n`) at the cursor.
+    pub fn insert_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.reset_esc();
+        self.leave_history_mode();
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let mut parts = normalized.split('\n');
+        if let Some(first) = parts.next() {
+            self.lines[self.row].insert_str(self.col, first);
+            self.col += first.len();
+        }
+        for part in parts {
+            let tail = self.lines[self.row].split_off(self.col);
+            self.row += 1;
+            self.col = part.len();
+            let mut line = String::with_capacity(part.len() + tail.len());
+            line.push_str(part);
+            line.push_str(&tail);
+            self.lines.insert(self.row, line);
+        }
+    }
+
     /// Inserts a single character at the cursor.
     pub fn insert_char(&mut self, c: char) {
         self.reset_esc();
@@ -199,6 +248,34 @@ impl InputState {
         self.col = self.lines[self.row].len();
     }
 
+    /// Moves up one visual row inside wrapped input, or navigates to the previous
+    /// history entry when on the top visual row.
+    pub fn move_up_wrapped(&mut self, inner_width: usize) {
+        self.reset_esc();
+        let wrapped = wrap_input(&self.lines, self.row, self.col, inner_width);
+        if wrapped.cursor_vrow > 0 {
+            let target = &wrapped.rows[wrapped.cursor_vrow - 1];
+            self.row = target.logical_row;
+            self.col = byte_col_for_visual_col(&self.lines[self.row], target, wrapped.cursor_vcol);
+            return;
+        }
+        self.history_prev();
+    }
+
+    /// Moves down one visual row inside wrapped input, or navigates to the next
+    /// history entry when on the bottom visual row.
+    pub fn move_down_wrapped(&mut self, inner_width: usize) {
+        self.reset_esc();
+        let wrapped = wrap_input(&self.lines, self.row, self.col, inner_width);
+        if wrapped.cursor_vrow + 1 < wrapped.rows.len() {
+            let target = &wrapped.rows[wrapped.cursor_vrow + 1];
+            self.row = target.logical_row;
+            self.col = byte_col_for_visual_col(&self.lines[self.row], target, wrapped.cursor_vcol);
+            return;
+        }
+        self.history_next();
+    }
+
     /// Moves up one line inside multi-line input, or navigates to the previous
     /// history entry when on the first line (or when the input is empty).
     pub fn move_up(&mut self) {
@@ -231,6 +308,7 @@ impl InputState {
         self.lines.push(String::new());
         self.row = 0;
         self.col = 0;
+        self.scroll_top.set(0);
         self.history_idx = None;
         self.draft = None;
         self.pending_esc = false;

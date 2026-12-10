@@ -1,10 +1,9 @@
 //! The agent's tool calls (ACP `tool_call` and `tool_call_update`).
 //!
-//! The transcript is the terminal's scrollback, so a printed line cannot
-//! change. A tool call that has not ended is therefore kept here and shown
-//! in the live area above the input; it is printed, with its folded output,
-//! when its status becomes completed or failed, or when the turn ends.
-//! A later status change of a printed tool call prints a new line.
+//! Each tool call stays in `running` (shown in the live area above the input,
+//! updating in place) until it completes or fails, then commits ONCE to the
+//! transcript with its final status mark and folded output. Active calls also
+//! feed the live working status line and permission request metadata.
 
 use std::collections::HashMap;
 
@@ -12,9 +11,6 @@ use serde_json::Value;
 
 use super::commands::TranscriptEntry;
 use super::diff::diff_text;
-
-/// Longest first line of a folded output, in characters.
-const FOLD_CHARS: usize = 60;
 
 /// A tool call's ACP status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,13 +142,50 @@ impl ToolCall {
         command.filter(|c| !c.is_empty()).or_else(|| self.locations.first().cloned())
     }
 
+    /// Short present-tense label for the live working status line above the input
+    /// (e.g. `Reading src/foo.c`, `Running: make test`, `Editing x.rs`).
+    pub fn working_label(&self) -> String {
+        let strip_prefix_ci = |s: &str, prefixes: &[&str]| -> String {
+            let trimmed = s.trim();
+            for p in prefixes {
+                if trimmed.len() > p.len() && trimmed[..p.len()].eq_ignore_ascii_case(p) {
+                    return trimmed[p.len()..].trim().to_string();
+                }
+            }
+            trimmed.to_string()
+        };
+        match self.kind.as_str() {
+            "read" => format!("Reading {}", strip_prefix_ci(&self.title, &["reading ", "read "])),
+            "edit" => format!("Editing {}", strip_prefix_ci(&self.title, &["editing ", "edit "])),
+            "delete" => format!("Deleting {}", strip_prefix_ci(&self.title, &["deleting ", "delete "])),
+            "move" => format!("Moving {}", strip_prefix_ci(&self.title, &["moving ", "move "])),
+            "search" => format!("Searching {}", strip_prefix_ci(&self.title, &["searching ", "search "])),
+            "fetch" => format!("Fetching {}", strip_prefix_ci(&self.title, &["fetching ", "fetch "])),
+            "think" => "Thinking".to_string(),
+            "execute" => {
+                let target = self
+                    .subject()
+                    .unwrap_or_else(|| strip_prefix_ci(&self.title, &["running: ", "running ", "run "]));
+                format!("Running: {target}")
+            }
+            _ => {
+                let t = self.title.trim();
+                if t.is_empty() || t == "tool call" {
+                    "Working".to_string()
+                } else {
+                    t.to_string()
+                }
+            }
+        }
+    }
+
     /// The whole output, as Ctrl-O shows it.
     pub fn output_text(&self) -> String {
         self.content.iter().map(content_body).collect::<Vec<_>>().join("\n")
     }
 
-    /// The output folded: one dim line for the text, and one for each diff
-    /// or terminal.
+    /// The output folded: full single line when 1 line, or first line plus a
+    /// visible hidden-line count and Ctrl-O expand hint when multiple lines.
     pub fn fold_lines(&self) -> Vec<String> {
         let mut out = Vec::new();
         let text: Vec<&str> = self
@@ -163,11 +196,16 @@ impl ToolCall {
             .flat_map(str::lines)
             .collect();
         if let Some(first) = text.iter().find(|l| !l.trim().is_empty()) {
-            let first = cut(first.trim(), FOLD_CHARS);
-            out.push(match text.len() {
-                1 => format!("  ⎿ {first}"),
-                n => format!("  ⎿ {n} lines · {first}"),
-            });
+            let first = first.trim();
+            match text.len() {
+                1 => out.push(format!("  ⎿ {first}")),
+                n => {
+                    let more = n - 1;
+                    let noun = if more == 1 { "line" } else { "lines" };
+                    out.push(format!("  ⎿ {n} lines · {first}"));
+                    out.push(format!("  … ({more} more {noun}; press Ctrl-O to expand)"));
+                }
+            }
         }
         for c in &self.content {
             match c["type"].as_str() {
@@ -214,17 +252,8 @@ pub fn diff_summary(c: &Value) -> String {
     format!("+{} −{} {}", d.added, d.removed, c["path"].as_str().unwrap_or_default())
 }
 
-fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut s: String = text.chars().take(max).collect();
-    s.push('…');
-    s
-}
-
-/// The session's tool calls: those not printed yet, in order of their start,
-/// and the last status printed for the others.
+/// The session's tool calls: those still running, in order of their start,
+/// and the last printed state for each ID.
 #[derive(Debug, Default)]
 pub struct Tools {
     running: Vec<ToolCall>,
@@ -234,7 +263,8 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// A `tool_call`: a new tool call, printed at once if it has ended.
+    /// A `tool_call`: keeps non-ended calls in `running` (live area above the
+    /// input, updating in place) and commits to the transcript once on finish.
     pub fn call(&mut self, update: &Value) -> Vec<TranscriptEntry> {
         let call = ToolCall::from_update(update);
         self.running.retain(|c| c.id != call.id);
@@ -275,7 +305,7 @@ impl Tools {
         Vec::new()
     }
 
-    /// Prints every tool call not printed yet, with its current status.
+    /// Prints any still-running tool calls at turn end (e.g. cancelled turn).
     pub fn flush(&mut self) -> Vec<TranscriptEntry> {
         let calls = std::mem::take(&mut self.running);
         calls.into_iter().flat_map(|c| self.print(c)).collect()
@@ -320,14 +350,16 @@ mod tests {
     }
 
     #[test]
-    fn a_running_tool_call_stays_live_and_prints_when_it_ends() {
+    fn a_running_tool_call_updates_in_place_and_prints_once_on_finish() {
         let mut t = Tools::default();
-        let out = t.call(&json!({"toolCallId": "t1", "title": "README.md", "kind": "read", "status": "pending",
+        let start = t.call(&json!({"toolCallId": "t1", "title": "README.md", "kind": "read", "status": "pending",
             "locations": [{"path": "README.md", "line": 3}]}));
-        assert!(out.is_empty());
+        assert!(start.is_empty());
         assert_eq!(t.running().len(), 1);
+        assert_eq!(t.running()[0].status, ToolStatus::Pending);
         assert!(t.update(&json!({"toolCallId": "t1", "status": "in_progress"})).is_empty());
         assert_eq!(t.running()[0].status, ToolStatus::InProgress);
+        assert_eq!(t.running()[0].working_label(), "Reading README.md");
         let out = t.update(&json!({"toolCallId": "t1", "status": "completed", "content": text_content("one\ntwo\nthree")}));
         assert!(t.running().is_empty());
         assert_eq!(out[0], TranscriptEntry::Tool(ToolLine {
@@ -337,6 +369,7 @@ mod tests {
             location: Some("README.md:3".into()),
         }));
         assert_eq!(out[1], TranscriptEntry::Dim("  ⎿ 3 lines · one".into()));
+        assert_eq!(out[2], TranscriptEntry::Dim("  … (2 more lines; press Ctrl-O to expand)".into()));
         assert_eq!(t.last_output(), Some(&("README.md".to_string(), "one\ntwo\nthree".to_string())));
     }
 
@@ -361,11 +394,11 @@ mod tests {
     }
 
     #[test]
-    fn turn_end_prints_running_calls_and_a_later_end_prints_again() {
+    fn turn_end_flushes_running_calls_and_a_later_end_prints_again() {
         let mut t = Tools::default();
-        t.call(&json!({"toolCallId": "t1", "title": "x", "status": "in_progress"}));
-        let out = t.flush();
-        assert!(matches!(&out[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::InProgress));
+        assert!(t.call(&json!({"toolCallId": "t1", "title": "x", "status": "in_progress"})).is_empty());
+        let flushed = t.flush();
+        assert!(matches!(&flushed[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::InProgress));
         assert!(t.running().is_empty());
         assert!(t.update(&json!({"toolCallId": "t1", "title": "y"})).is_empty());
         let out = t.update(&json!({"toolCallId": "t1", "status": "failed"}));

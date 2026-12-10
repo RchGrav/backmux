@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::wakeup::WakeSender;
 use crate::acp::sock::connect_unix_socket;
 
 /// Something that happened on the connection.
@@ -37,17 +38,28 @@ const RETRY: Duration = Duration::from_millis(50);
 impl Connection {
     /// Starts connecting to `sock`, trying until `wait` has passed.
     pub fn open(sock: PathBuf, wait: Duration) -> Self {
+        Self::open_with_wake(sock, wait, None)
+    }
+
+    /// Starts connecting to `sock`, signalling `wake` whenever an event arrives.
+    pub fn open_with_wake(sock: PathBuf, wait: Duration, wake: Option<WakeSender>) -> Self {
         let (out_tx, out_rx) = mpsc::channel::<String>();
         let (ev_tx, ev_rx) = mpsc::channel::<ConnEvent>();
         let shared = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&shared);
         thread::spawn(move || {
+            let notify = || {
+                if let Some(w) = &wake {
+                    w.wake();
+                }
+            };
             let deadline = Instant::now() + wait;
             let stream = loop {
                 match connect_unix_socket(&sock) {
                     Ok(s) => break s,
                     Err(e) if Instant::now() >= deadline => {
                         let _ = ev_tx.send(ConnEvent::Closed(format!("cannot connect to {}: {e}", sock.display())));
+                        notify();
                         return;
                     }
                     Err(_) => thread::sleep(RETRY),
@@ -55,12 +67,14 @@ impl Connection {
             };
             let (Ok(reader), Ok(writer)) = (stream.try_clone(), stream.try_clone()) else {
                 let _ = ev_tx.send(ConnEvent::Closed("cannot use the socket".to_string()));
+                notify();
                 return;
             };
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(stream);
             let _ = ev_tx.send(ConnEvent::Connected);
+            notify();
             spawn_writer(writer, out_rx);
-            read_lines(reader, &ev_tx);
+            read_lines(reader, &ev_tx, wake.as_ref());
         });
         Self { out: out_tx, events: ev_rx, stream: shared }
     }
@@ -112,23 +126,31 @@ fn spawn_writer(mut stream: UnixStream, lines: Receiver<String>) {
     });
 }
 
-fn read_lines(stream: UnixStream, events: &Sender<ConnEvent>) {
+fn read_lines(stream: UnixStream, events: &Sender<ConnEvent>, wake: Option<&WakeSender>) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
+    let notify = || {
+        if let Some(w) = wake {
+            w.wake();
+        }
+    };
     loop {
         line.clear();
         match reader.read_line(&mut line) {
             Ok(0) => {
                 let _ = events.send(ConnEvent::Closed("the broker closed the connection".to_string()));
+                notify();
                 return;
             }
             Ok(_) => {
                 if events.send(ConnEvent::Line(line.trim_end().to_string())).is_err() {
                     return;
                 }
+                notify();
             }
             Err(e) => {
                 let _ = events.send(ConnEvent::Closed(e.to_string()));
+                notify();
                 return;
             }
         }

@@ -14,6 +14,7 @@ pub mod diff_view;
 pub mod exec;
 pub mod handoff;
 pub mod input;
+pub mod input_wrap;
 mod keys;
 pub mod menu;
 pub mod permission;
@@ -22,6 +23,7 @@ pub mod registry;
 pub mod screen;
 pub mod session;
 pub mod session_config;
+mod session_events;
 pub mod session_stream;
 #[cfg(test)]
 mod session_tests;
@@ -29,8 +31,12 @@ pub mod setup;
 pub mod status;
 pub mod tool_view;
 pub mod tools;
+pub mod transcript_view;
 pub mod turn;
 mod viewport;
+#[cfg(test)]
+mod viewport_tests;
+mod wakeup;
 pub mod wizard;
 pub mod wizard_flow;
 pub mod wizard_view;
@@ -41,10 +47,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crossterm::cursor::Show;
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
 use crossterm::tty::IsTty;
+use ratatui::text::Line;
 
 use self::agent_pane::AgentPane;
 use self::commands::{handle_submission, CommandAction, TranscriptEntry};
@@ -53,12 +60,13 @@ use self::diff_panel::DiffPanel;
 use self::input::InputState;
 use self::menu::CommandMenu;
 use self::screen::{
-    desired_viewport_height, entries_to_lines, render_inline_chrome, render_lines_into_buffer,
-    session_lines, welcome_lines, wrapped_row_count, InlinePopup, WelcomeInfo,
+    desired_viewport_height, entries_to_lines, render_inline_chrome, session_lines, welcome_lines,
+    ChromeView, InlinePopup, WelcomeInfo,
 };
 use self::setup::UiSettings;
 use self::status::StatusState;
 use self::viewport::InlineTerminal;
+use self::wakeup::Wakeup;
 use self::wizard_flow::{agents_off_reply, SetupState};
 
 /// Configuration passed from the CLI to `run`.
@@ -69,10 +77,6 @@ pub struct InterfaceConfig {
     /// The user's store, where ACP broker sockets are.
     pub store_dir: Option<PathBuf>,
 }
-
-/// How long the loop waits for a key before it checks the agent's
-/// connection again.
-const TICK: Duration = Duration::from_millis(40);
 
 /// Errors returned by the interface runner.
 #[derive(Debug)]
@@ -103,14 +107,15 @@ struct RawModeGuard;
 impl RawModeGuard {
     fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
+        execute!(io::stdout(), EnableBracketedPaste)?;
         Ok(Self)
     }
 }
 
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
+        let _ = execute!(io::stdout(), DisableBracketedPaste, Show);
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), Show);
     }
 }
 
@@ -123,6 +128,9 @@ struct UiContext<'a> {
     setup: &'a mut SetupState,
     agent: &'a mut AgentPane,
     diff: &'a mut DiffPanel,
+    history: &'a mut Vec<Line<'static>>,
+    term_width: u16,
+    term_height: u16,
 }
 
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
@@ -133,83 +141,145 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     }
 
     let _raw_guard = RawModeGuard::enter()?;
+    let _ = event::poll(Duration::ZERO);
+    let wakeup = Wakeup::new()?;
 
     let mut input = InputState::new();
     let mut status = StatusState::default();
     let mut menu = CommandMenu::new();
     let mut complete = FileComplete::new();
     let mut diff = DiffPanel::default();
+    let mut history: Vec<Line<'static>> = Vec::new();
+
     let settings = std::env::var_os("HOME")
         .map(|h| UiSettings::load(Path::new(&h)))
         .unwrap_or_default();
-    let mut setup = SetupState::new(&settings);
+    let mut setup = SetupState::new(&settings).with_wake(wakeup.sender());
     status.agents_off = settings.agents_off;
     menu.set_hide_agent_commands(settings.agents_off);
-    let (_, term_h) = terminal::size()?;
-    let initial_height = desired_viewport_height(&input, &InlinePopup::None, term_h);
 
-    let mut terminal = InlineTerminal::new_stdout(initial_height, term_h)?;
+    let (mut last_w, mut last_h) = terminal::size()?;
+    let init_chrome = ChromeView {
+        input: &input,
+        status: &status,
+        popup: &InlinePopup::None,
+        working: None,
+        term_height: last_h,
+    };
+    let initial_height = desired_viewport_height(&init_chrome, last_w);
+    let mut terminal = InlineTerminal::new_stdout(initial_height, last_w, last_h)?;
 
     let cwd_path = PathBuf::from(&cfg.cwd);
-    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path);
+    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path).with_wake(wakeup.sender());
     let welcome = WelcomeInfo {
         version: cfg.version,
         cwd: cfg.cwd,
     };
-    insert_lines(&mut terminal, welcome_lines(&welcome))?;
+    insert_lines(&mut terminal, &mut history, welcome_lines(&welcome))?;
     if !settings.agents_off && !setup.offer {
         if let Some(default_id) = settings.default_agent.as_deref() {
             let entries = agent.auto_start_default(default_id);
-            insert_lines(&mut terminal, entries_to_lines(&entries))?;
+            insert_lines(&mut terminal, &mut history, entries_to_lines(&entries))?;
         }
     }
 
-    // Draw only after a change: a pane that redraws on every tick is never
+    // Draw only after a change: a pane that redraws without an event is never
     // idle to `backmux wait --idle`.
     let mut dirty = true;
-    loop {
+    let mut resized = false;
+    'main: loop {
         if setup.pump() {
             dirty = true;
         }
         if let Some(printed) = agent.pump() {
-            print_session(&mut terminal, &printed)?;
+            print_session(&mut terminal, &mut history, &printed)?;
+            dirty = true;
+        }
+        let (cur_w, cur_h) = terminal::size()?;
+        if cur_w != last_w || cur_h != last_h {
+            last_w = cur_w;
+            last_h = cur_h;
+            resized = true;
             dirty = true;
         }
         if dirty {
             agent.sync(&mut status, &mut menu);
-            let (cur_w, cur_h) = terminal::size()?;
-            let popup = active_popup(&menu, &complete, &setup, &agent, &diff, cur_w);
-            let want_height = desired_viewport_height(&input, &popup, cur_h);
-            terminal.resize_stdout(want_height, cur_h)?;
-            terminal.draw(|frame| render_inline_chrome(frame, &input, &status, &popup))?;
+            let working = agent.working_line(cur_w);
+            let popup = active_popup(&menu, &complete, &setup, &agent, &diff, cur_w, cur_h);
+            let chrome = ChromeView {
+                input: &input,
+                status: &status,
+                popup: &popup,
+                working: working.as_ref(),
+                term_height: cur_h,
+            };
+            let want_height = desired_viewport_height(&chrome, cur_w);
+            if resized {
+                terminal.reflow_stdout(cur_w, cur_h, want_height, &history)?;
+                resized = false;
+            } else {
+                terminal.resize_stdout(want_height, cur_h, &history)?;
+            }
+            terminal.draw(|frame| render_inline_chrome(frame, &chrome))?;
             dirty = false;
         }
 
-        if !event::poll(TICK)? {
-            continue;
+        // Display clock for the active turn's elapsed seconds (time is the event,
+        // not a wait). Zero timer wakeups (-1) whenever idle.
+        let timeout_ms = agent.next_clock_tick_ms().unwrap_or(-1);
+        let ready = wakeup.wait(timeout_ms)?;
+        if ready.timed_out || ready.wakeup || ready.interrupted {
+            dirty = true;
         }
-        dirty = true;
-        match event::read()? {
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                let mut ctx = UiContext {
-                    cwd: &cwd_path,
-                    input: &mut input,
-                    status: &mut status,
-                    menu: &mut menu,
-                    complete: &mut complete,
-                    setup: &mut setup,
-                    agent: &mut agent,
-                    diff: &mut diff,
-                };
-                if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
-                    break;
+        if ready.stdin || ready.interrupted {
+            while event::poll(Duration::ZERO)? {
+                dirty = true;
+                match event::read()? {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        let mut ctx = UiContext {
+                            cwd: &cwd_path,
+                            input: &mut input,
+                            status: &mut status,
+                            menu: &mut menu,
+                            complete: &mut complete,
+                            setup: &mut setup,
+                            agent: &mut agent,
+                            diff: &mut diff,
+                            history: &mut history,
+                            term_width: last_w,
+                            term_height: last_h,
+                        };
+                        if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
+                            break 'main;
+                        }
+                    }
+                    Event::Paste(text) => {
+                        let mut ctx = UiContext {
+                            cwd: &cwd_path,
+                            input: &mut input,
+                            status: &mut status,
+                            menu: &mut menu,
+                            complete: &mut complete,
+                            setup: &mut setup,
+                            agent: &mut agent,
+                            diff: &mut diff,
+                            history: &mut history,
+                            term_width: last_w,
+                            term_height: last_h,
+                        };
+                        keys::handle_paste_event(&text, &mut ctx);
+                    }
+                    Event::Resize(w, h) if w != last_w || h != last_h => {
+                        last_w = w;
+                        last_h = h;
+                        resized = true;
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
         }
     }
 
-    // Move cursor below the inline viewport so the shell prompt starts on a fresh line.
     let mut out = io::stdout();
     writeln!(out)?;
     out.flush()?;
@@ -223,8 +293,9 @@ fn active_popup<'a>(
     agent: &'a AgentPane,
     diff: &'a DiffPanel,
     width: u16,
+    height: u16,
 ) -> InlinePopup<'a> {
-    let diffs = agent.diffs().filter(|d| diff.is_open() && !d.is_empty() && !agent.permission_open());
+    let diffs = agent.diffs().filter(|d| diff.is_open() && !d.is_empty());
     if let Some(wizard) = &setup.wizard {
         InlinePopup::Wizard(wizard)
     } else if setup.offer {
@@ -240,7 +311,8 @@ fn active_popup<'a>(
     } else if menu.is_open() {
         InlinePopup::CommandMenu(menu)
     } else {
-        let lines = agent.panel_lines(width);
+        let max_rows = usize::from(height.saturating_sub(4)).max(1);
+        let lines = agent.panel_lines(width, max_rows);
         if lines.is_empty() {
             InlinePopup::None
         } else {
@@ -256,64 +328,76 @@ fn sync_popups(ctx: &mut UiContext<'_>) {
         .sync_from_input(row, ctx.input.current_line(), col, ctx.cwd);
 }
 
-/// Prints the agent session's entries as they are, with no blank line
-/// added.
-fn print_session(terminal: &mut InlineTerminal, entries: &[TranscriptEntry]) -> io::Result<()> {
-    insert_lines(terminal, session_lines(entries))
+/// Prints the agent session's entries as they are, with no blank line added.
+fn print_session(
+    terminal: &mut InlineTerminal,
+    history: &mut Vec<Line<'static>>,
+    entries: &[TranscriptEntry],
+) -> io::Result<()> {
+    insert_lines(terminal, history, session_lines(entries))
 }
 
 fn insert_lines(
     terminal: &mut InlineTerminal,
-    lines: Vec<ratatui::text::Line<'static>>,
+    history: &mut Vec<Line<'static>>,
+    lines: Vec<Line<'static>>,
 ) -> io::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }
-    let width = terminal.size()?.width;
-    let rows = wrapped_row_count(&lines, width);
-    terminal.insert_before(rows, |buf| {
-        render_lines_into_buffer(lines, buf);
-    })?;
-    Ok(())
+    history.extend(lines.iter().cloned());
+    terminal.append_transcript(&lines, history)
 }
 
 fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::Result<bool> {
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
-        if let Some(entries) = ctx.status.agents_off.then(|| agents_off_reply(&submitted)).flatten() {
-            insert_lines(terminal, entries_to_lines(&entries))?;
+        if let Some(entries) = ctx
+            .status
+            .agents_off
+            .then(|| agents_off_reply(&submitted))
+            .flatten()
+        {
+            insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
             return Ok(false);
         }
-        let attached = ctx.agent.is_attached().then_some(ctx.status.agent.as_ref()).flatten();
+        let attached = ctx
+            .agent
+            .is_attached()
+            .then_some(ctx.status.agent.as_ref())
+            .flatten();
         match handle_submission(&submitted, ctx.cwd, attached) {
             CommandAction::Exit => return Ok(true),
             CommandAction::Append(entries) => {
-                let lines = entries_to_lines(&entries);
-                insert_lines(terminal, lines)?;
+                insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
             }
             CommandAction::RunInTerminal { input, cmd, args } => {
                 run_in_terminal(ctx, terminal, input, &cmd, &args)?;
             }
             CommandAction::Wizard(input) => {
-                insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
+                insert_lines(
+                    terminal,
+                    ctx.history,
+                    entries_to_lines(&[TranscriptEntry::UserMessage(input)]),
+                )?;
                 ctx.setup.open_wizard(false);
             }
             CommandAction::Agent { input, args } => {
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 entries.extend(ctx.agent.command(&args));
-                insert_lines(terminal, entries_to_lines(&entries))?;
+                insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
             }
             CommandAction::Prompt(text) => {
                 let entries = ctx.agent.prompt(&text);
-                print_session(terminal, &entries)?;
+                print_session(terminal, ctx.history, &entries)?;
             }
             CommandAction::Diff(input) => {
                 let entries = toggle_diff(ctx);
                 if !entries.is_empty() {
                     let mut all = vec![TranscriptEntry::UserMessage(input)];
                     all.extend(entries);
-                    insert_lines(terminal, entries_to_lines(&all))?;
+                    insert_lines(terminal, ctx.history, entries_to_lines(&all))?;
                 }
             }
         }
@@ -334,11 +418,13 @@ fn toggle_diff(ctx: &mut UiContext<'_>) -> Vec<TranscriptEntry> {
         ctx.complete.close();
         return Vec::new();
     }
-    vec![TranscriptEntry::Notice("No changes in this session yet.".into())]
+    vec![TranscriptEntry::Notice(
+        "No changes in this session yet.".into(),
+    )]
 }
 
 /// Echoes `input`, runs `backmux <cmd> <args>` on the real terminal, and
-/// draws a new inline viewport below its output.
+/// restores the bottom-pinned viewport below its output.
 fn run_in_terminal(
     ctx: &mut UiContext<'_>,
     terminal: &mut InlineTerminal,
@@ -346,10 +432,14 @@ fn run_in_terminal(
     cmd: &str,
     args: &[String],
 ) -> io::Result<()> {
-    insert_lines(terminal, entries_to_lines(&[TranscriptEntry::UserMessage(input)]))?;
+    insert_lines(
+        terminal,
+        ctx.history,
+        entries_to_lines(&[TranscriptEntry::UserMessage(input)]),
+    )?;
     let height = terminal.get_frame().area().height;
     let entries = handoff::run_on_terminal(terminal.inner_mut(), cmd, args, ctx.cwd)?;
-    let (_, term_h) = terminal::size()?;
-    terminal.replace_stdout(height, term_h)?;
-    insert_lines(terminal, entries_to_lines(&entries))
+    let (term_w, term_h) = terminal::size()?;
+    terminal.replace_stdout(height, term_w, term_h)?;
+    insert_lines(terminal, ctx.history, entries_to_lines(&entries))
 }

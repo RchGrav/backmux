@@ -12,6 +12,7 @@
 //! broker; an observer's are refused with -31001.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -19,8 +20,9 @@ use super::commands::TranscriptEntry;
 use super::registry::HarnessCommand;
 use super::session_config::ConfigOptions;
 use super::permission::PermKey;
-use super::session_stream::{content_text, Live, Stream};
+use super::session_stream::{Live, Stream};
 use super::status::{AgentStatus, SessionState};
+use super::transcript_view::DetailedTranscript;
 use super::turn::Turn;
 use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
@@ -68,21 +70,23 @@ pub struct Session {
     target: SessionTarget,
     protocol: u64,
     session_id: String,
-    client_id: Option<u64>,
-    controlling: bool,
+    pub(super) client_id: Option<u64>,
+    pub(super) controlling: bool,
     joined: bool,
     next_id: u64,
     pending: HashMap<u64, Pending>,
-    prompts_running: usize,
-    agent_turn: bool,
+    pub(super) prompts_running: usize,
+    pub(super) agent_turn: bool,
+    pub(super) turn_started_at: Option<Instant>,
     queued: VecDeque<String>,
-    turn: Turn,
-    config: ConfigOptions,
+    pub(super) turn: Turn,
+    pub(super) config: ConfigOptions,
     commands: Option<Vec<HarnessCommand>>,
-    stream: Stream,
+    pub(super) stream: Stream,
+    pub(super) transcript: DetailedTranscript,
 }
 
-fn blank() -> TranscriptEntry {
+pub(super) fn blank() -> TranscriptEntry {
     TranscriptEntry::Plain(String::new())
 }
 
@@ -104,11 +108,13 @@ impl Session {
             pending: HashMap::new(),
             prompts_running: 0,
             agent_turn: false,
+            turn_started_at: None,
             queued: VecDeque::new(),
             turn: Turn::default(),
             config: ConfigOptions::default(),
             commands: None,
             stream: Stream::default(),
+            transcript: DetailedTranscript::default(),
         }
     }
 
@@ -129,13 +135,26 @@ impl Session {
         self.prompts_running > 0
     }
 
+    /// True while any turn (this pane's or another controller's) is running.
+    pub fn is_turn_running(&self) -> bool {
+        self.prompts_running > 0 || self.agent_turn
+    }
+
+    /// Elapsed duration of the active turn, or `None` when idle.
+    pub fn turn_elapsed(&self) -> Option<Duration> {
+        self.is_turn_running().then(|| self.turn_started_at.map_or(Duration::ZERO, |t| t.elapsed()))
+    }
+
     /// The left side of the status line.
     pub fn state(&self) -> SessionState {
         let controlling = self.controlling;
         if !self.joined {
             SessionState::Connecting
-        } else if self.turn.permission_box().is_some() {
-            SessionState::WaitingForUser { controlling }
+        } else if self.turn.permission_count() > 0 {
+            SessionState::WaitingForUser {
+                controlling,
+                count: self.turn.permission_count(),
+            }
         } else if let Some(who) = self.turn.waiting_for().filter(|_| !controlling) {
             SessionState::WaitingForController { who }
         } else if self.prompts_running > 0 || self.agent_turn {
@@ -171,6 +190,11 @@ impl Session {
 
     pub fn last_thought(&self) -> &str {
         self.stream.last_thought()
+    }
+
+    /// Full chronological session details for the `Ctrl-O` detailed transcript view.
+    pub fn detailed_transcript(&self) -> &DetailedTranscript {
+        &self.transcript
     }
 
     /// A key for the permission box: sends the answer once one is chosen.
@@ -227,11 +251,15 @@ impl Session {
             entries.push(blank());
             return vec![Effect::Print(entries)];
         }
+        self.transcript.push_user_prompt(text);
         entries.push(blank());
         vec![Effect::Print(entries), self.send_prompt(text)]
     }
 
     fn send_prompt(&mut self, text: &str) -> Effect {
+        if self.prompts_running == 0 && !self.agent_turn {
+            self.turn_started_at = Some(Instant::now());
+        }
         self.prompts_running += 1;
         let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]});
         self.request("session/prompt", params, Pending::Prompt)
@@ -245,7 +273,7 @@ impl Session {
         }
         let mut out = self.turn.cancel();
         let msg = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}});
-        out.extend([Effect::Send(msg), notice("Interrupt sent.")]);
+        out.push(Effect::Send(msg));
         out
     }
 
@@ -271,6 +299,9 @@ impl Session {
 
     /// The connection to the broker ended.
     pub fn closed(&mut self, why: &str) -> Vec<Effect> {
+        self.prompts_running = 0;
+        self.agent_turn = false;
+        self.turn_started_at = None;
         let mut entries = self.stream.close();
         entries.push(TranscriptEntry::Notice(format!(
             "The connection to agent {} ended: {why}",
@@ -325,12 +356,19 @@ impl Session {
                     "sessionId": self.session_id, "cwd": self.target.cwd, "mcpServers": [],
                     "_meta": self.role_meta(),
                 });
-                // Said before the replay, which comes before the join's response.
-                let role = if self.controlling { "controls it" } else { "is watching. Ctrl-T to take control" };
-                vec![
-                    notice(format!("Attached to {} (agent {}). This pane {role}.", self.target.harness, self.target.broker_id)),
-                    self.request(method, params, Pending::Join),
-                ]
+                // Quiet startup: no raw broker IDs; emit a single dim ready line when controlling,
+                // or a concise watching notice when observing another controller's session.
+                let mut out = Vec::new();
+                if self.controlling {
+                    out.push(Effect::Print(vec![
+                        TranscriptEntry::Dim(format!("{} · ready", self.target.harness)),
+                        blank(),
+                    ]));
+                } else {
+                    out.push(notice("This pane is watching. Ctrl-T to take control."));
+                }
+                out.push(self.request(method, params, Pending::Join));
+                out
             }
             Pending::Join => {
                 self.joined = true;
@@ -383,15 +421,21 @@ impl Session {
 
     fn turn_ended(&mut self, stop_reason: &str) -> Vec<Effect> {
         self.prompts_running = self.prompts_running.saturating_sub(1);
+        if !self.is_turn_running() {
+            self.turn_started_at = None;
+        }
         let mut entries = self.stream.close();
         entries.extend(self.turn.end());
-        if !matches!(stop_reason, "end_turn" | "error") {
-            entries.push(TranscriptEntry::Notice(format!("The turn ended: {stop_reason}.")));
+        match stop_reason {
+            "end_turn" | "error" => {}
+            "cancelled" => entries.push(TranscriptEntry::Notice("Interrupted.".to_string())),
+            other => entries.push(TranscriptEntry::Notice(format!("The turn ended: {other}."))),
         }
         entries.push(blank());
         let mut out = vec![Effect::Print(entries)];
         if self.prompts_running == 0 {
             if let Some(next) = self.queued.pop_front() {
+                self.transcript.push_user_prompt(&next);
                 out.push(Effect::Print(vec![
                     TranscriptEntry::Notice("Sending the queued message.".to_string()),
                     TranscriptEntry::UserMessage(next.clone()),
@@ -403,93 +447,7 @@ impl Session {
         out
     }
 
-    fn set_commands(&mut self, list: &Value) {
+    pub(super) fn set_commands(&mut self, list: &Value) {
         self.commands = Some(HarnessCommand::parse_list(&self.target.harness, list));
-    }
-
-    fn on_update(&mut self, params: &Value) -> Vec<Effect> {
-        let update = &params["update"];
-        let entries = match update["sessionUpdate"].as_str().unwrap_or("") {
-            "user_message_chunk" if self.prompts_running > 0 => Vec::new(),
-            "user_message_chunk" => self.stream.user_chunk(&content_text(update)),
-            "agent_message_chunk" => self.stream.agent_chunk(&content_text(update)),
-            "agent_thought_chunk" => {
-                self.turn.thought_seen();
-                self.stream.thought_chunk(&content_text(update))
-            }
-            "tool_call" => [self.stream.close(), self.turn.tool_call(update)].concat(),
-            "tool_call_update" => self.turn.tool_update(update),
-            "plan" => self.turn.plan_update(update),
-            "replay_complete" => self.stream.close(),
-            "available_commands_update" => {
-                self.set_commands(&update["availableCommands"]);
-                Vec::new()
-            }
-            "config_option_update" => {
-                self.config.replace(update.get("configOptions"));
-                Vec::new()
-            }
-            "current_mode_update" => {
-                if let Some(mode) = update["currentModeId"].as_str() {
-                    self.config.set_current("mode", mode);
-                }
-                Vec::new()
-            }
-            _ => Vec::new(),
-        };
-        if entries.is_empty() {
-            Vec::new()
-        } else {
-            vec![Effect::Print(entries)]
-        }
-    }
-
-    fn on_event(&mut self, params: &Value) -> Vec<Effect> {
-        let event = &params["event"];
-        let replayed = params["replayed"].as_bool().unwrap_or(false);
-        let mut entries = Vec::new();
-        match event["type"].as_str().unwrap_or("") {
-            "replay_complete" => entries = self.stream.close(),
-            "turn_started" => self.agent_turn = true,
-            "turn_ended" => {
-                self.agent_turn = false;
-                entries = [self.stream.close(), self.turn.end()].concat();
-            }
-            "controller_changed" if !replayed => {
-                let now = event["controller"].as_u64();
-                let name = event["controllerName"].as_str().map_or_else(|| format!("client {}", now.unwrap_or(0)), str::to_string);
-                let was = self.controlling;
-                self.controlling = now.is_some() && now == self.client_id;
-                if was && !self.controlling {
-                    self.turn.lost_control();
-                }
-                let text = match now {
-                    _ if self.controlling && !was => "This pane controls the session.".to_string(),
-                    _ if self.controlling => String::new(),
-                    Some(_) if was => format!("Control moved to {name}. This pane is watching. Ctrl-T to take control."),
-                    Some(_) => format!("Control moved to {name}."),
-                    None => "No client controls the session.".to_string(),
-                };
-                if !text.is_empty() {
-                    entries = self.stream.close();
-                    entries.push(TranscriptEntry::Notice(text));
-                }
-            }
-            "agent_exited" if !replayed => {
-                entries = self.stream.close();
-                let code = event["code"].as_i64().map_or_else(|| "unknown".to_string(), |c| c.to_string());
-                entries.push(TranscriptEntry::Notice(format!("The agent exited (exit status {code}).")));
-            }
-            "permission_requested" | "permission_answered" => entries = self.turn.broker_event(event, replayed, self.client_id),
-            "session_replaced" => entries.push(TranscriptEntry::Notice(
-                "The broker could not resume the agent's earlier session and started a new one.".to_string(),
-            )),
-            _ => {}
-        }
-        if entries.is_empty() {
-            return Vec::new();
-        }
-        entries.push(blank());
-        vec![Effect::Print(entries)]
     }
 }

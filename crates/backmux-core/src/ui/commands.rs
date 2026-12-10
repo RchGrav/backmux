@@ -53,7 +53,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Ctrl-O",
-        action: "Open or close the latest tool output or reasoning",
+        action: "Open or close the detailed transcript (Up/Down/PgUp/PgDn)",
     },
     KeyHelpRow {
         key: "Ctrl-G",
@@ -72,12 +72,8 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
         action: "Diff panel: scroll a page; next or previous hunk",
     },
     KeyHelpRow {
-        key: "1-9, Up / Down, Enter",
-        action: "Permission request: choose an option",
-    },
-    KeyHelpRow {
-        key: "Esc (permission box)",
-        action: "Permission request: reject once",
+        key: "Alt+1 to Alt+9",
+        action: "Permission request: choose an option (input keeps focus)",
     },
     KeyHelpRow {
         key: "Ctrl-T",

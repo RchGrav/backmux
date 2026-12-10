@@ -13,10 +13,12 @@ terminal's scrollback keeps the transcript; Backmux does not switch to the
 alternate screen. In a Backmux terminal, Ctrl-Space / opens a new pane
 running backmux interface in the active pane's working directory.
 
-The screen shows a welcome header with the Backmux version, the current working
-directory, and usage tips. Below the transcript sits a multi-line input area
-between two full-width horizontal rules and a status line beneath the lower
-rule.
+The screen shows a welcome header with the Backmux version, the current
+working directory, and usage tips. The input area sits pinned at the bottom
+between two full-width horizontal rules with a status line beneath the lower
+rule. The transcript flows downward above the pinned footer and scrolls into
+the terminal's scrollback. Long input lines wrap at the box width and grow up
+to min(10, height/3) rows before scrolling internally.
 
 Keys:
   Enter                   Send the input (or run/complete menu item)
@@ -28,15 +30,13 @@ Keys:
   Esc                     Interrupt the turn, close a panel, or step back
   Esc Esc                 Clear non-empty input
   Shift-Tab               Next value of the agent's mode
-  Ctrl-O                  Open or close the latest tool output or reasoning
+  Ctrl-O                  Open or close the detailed transcript view
   Ctrl-G                  Open or close the diff panel
   Ctrl-T                  Take control of the agent (when watching)
   Ctrl-D (empty input)    Exit the interface
 
-Permission request keys (while the permission box is open):
-  1-9                     Choose that option
-  Up / Down, Enter        Select an option and choose it
-  Esc                     Reject once: the reject_once option, else cancelled
+Permission request keys (input box keeps focus while the box is open):
+  Alt+1 to Alt+9          Choose that option (Esc and Enter never answer)
 
 Diff panel keys (while the diff panel is open):
   Up / Down, j / k        Select a file; in the diff, scroll one line
@@ -57,11 +57,11 @@ Commands:
   !<command>              Run a command with $SHELL in the working directory
 
 A command that needs the terminal, such as /attach, /shell, /call, /manager,
-/connect, or /tail, runs on the terminal itself. The interface clears its input
-area, waits for the command to end, and draws the input area again below the
-command's output. Ctrl-C goes to the command. Detaching with Ctrl-Space ] ends
-/attach. Other commands print their output in the transcript. A nonzero exit
-status appears as a notice.
+/connect, or /tail, runs on the terminal itself. The interface clears its
+input area, waits for the command to end, and draws the input area again below
+the command's output. Ctrl-C goes to the command. Detaching with Ctrl-Space ]
+ends /attach. Other commands print their output in the transcript. A nonzero
+exit status appears as a notice.
 
 !<command> runs with $SHELL -c, or /bin/sh -c when SHELL is unset. Its
 standard input is /dev/null, and its output appears in the transcript.
@@ -109,14 +109,14 @@ a turn that this pane started. An ACP v1 agent takes one prompt at a time: a
 prompt sent during a turn is queued and sent when the turn ends. A watching
 pane sends nothing.
 
-Tool calls: each tool call shows one line with a status mark (○ pending,
-◐ in progress, ✓ completed, ✗ failed), the tool kind as a verb (Read, Edit,
-Run, Search, Fetch, Think), the title, and the first location, dimmed. Its
-output is folded under it to one dimmed line: the number of lines and the
-first line of text, "+N −M path" for a diff, or "terminal <id>". Ctrl-O shows
-the whole output of the latest tool call, or the latest reasoning when that
-is newer. A tool call that has not ended stays above the input and moves to
-the transcript when it completes or fails, or when the turn ends.
+Tool calls: running tool calls update in place in the live area above the
+input (○ pending, ◐ in progress) and commit once to the transcript when they
+finish (✓ completed, ✗ failed), with the tool kind as a verb (Read, Edit, Run,
+Search, Fetch, Think), the title, and the first location, dimmed. While a turn
+runs, a live working status line above the input shows the current activity,
+elapsed time, and Esc to interrupt. Multi-line tool output folds with a
+visible hidden-line count; Ctrl-O opens a scrollable detailed transcript of
+every prompt, reasoning block, tool input/output, and agent message.
 
 Diff panel: Ctrl-G or /diff opens a panel above the input with every file
 that the session's ACP diff content changed, live or replayed. Each file
@@ -136,12 +136,12 @@ printed to the transcript when the turn ends.
 
 Permission requests: when the agent asks permission for a tool call, the
 controlling pane shows a box above the input with the tool's kind and title,
-its command or location, and the agent's options in the order given. The
-status line says "waiting for you". While the box is open, keys go to the box
-and the input keeps its text. The answer goes to the agent through the
-broker, and the transcript records it. A watching pane shows no box; its
-status line says "waiting for <controller>", and it shows who answered. When
-the turn is cancelled, the box closes and the request is answered cancelled.
+its command or location, and numbered options. The status line shows "waiting
+for you (N)". The input box keeps focus so you can keep typing or editing;
+only Alt+1 to Alt+9 answers the request, and Esc, Enter, and plain digits
+never answer it. The answer goes to the agent through the broker, and the tool
+call commits with its final status. A watching pane shows no box; its status
+line says "waiting for <controller>", and it shows who answered.
 
 The agent's own commands are in the menu after Backmux's, as
 /<harness>:<command>; the interface sends /<command> to the agent as a

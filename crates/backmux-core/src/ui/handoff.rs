@@ -2,9 +2,9 @@
 //! `/shell`, `/manager`, and the others `registry::needs_terminal` names),
 //! then takes the terminal back.
 //!
-//! The interface enables only raw mode (no mouse capture, bracketed paste, or
-//! keyboard enhancement), so leaving raw mode returns the terminal to the
-//! state the command expects.
+//! The interface enables raw mode and bracketed paste (never mouse capture
+//! or keyboard enhancement); handoff disables bracketed paste and raw mode so
+//! the child command receives a clean terminal.
 
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crossterm::cursor::{self, Show};
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use ratatui::backend::CrosstermBackend;
@@ -36,7 +37,7 @@ pub fn run_on_terminal(
     // Clear from the viewport's top row down and leave the cursor there, so
     // the command's output starts where the input rules were.
     terminal.clear()?;
-    execute!(io::stdout(), Show)?;
+    execute!(io::stdout(), DisableBracketedPaste, Show)?;
     disable_raw_mode()?;
 
     let mut entries = Vec::new();
@@ -58,6 +59,7 @@ pub fn run_on_terminal(
     }
 
     enable_raw_mode()?;
+    execute!(io::stdout(), EnableBracketedPaste)?;
     start_on_fresh_line()?;
     Ok(entries)
 }
