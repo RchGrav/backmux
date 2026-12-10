@@ -12,7 +12,9 @@ use std::time::Instant;
 pub const MAX_TLS_RECORD_LEN: usize = 16 * 1024;
 
 const EXT_SERVER_NAME: u16 = 0x0000;
+const EXT_DRAFT_ECH: u16 = 0xfe0a;
 const EXT_ENCRYPTED_CLIENT_HELLO: u16 = 0xfe0d;
+const EXT_ESNI: u16 = 0xffce;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SniError {
@@ -143,7 +145,7 @@ pub fn parse_client_hello_sni(record: &[u8]) -> Result<String, SniError> {
         if pos + ext_len > ext_end {
             return Err(SniError::Truncated);
         }
-        if ext_type == EXT_ENCRYPTED_CLIENT_HELLO {
+        if matches!(ext_type, EXT_ENCRYPTED_CLIENT_HELLO | EXT_DRAFT_ECH | EXT_ESNI) {
             return Err(SniError::EchNotAllowed);
         }
         if ext_type == EXT_SERVER_NAME {
@@ -256,15 +258,17 @@ mod tests {
         let no_sni = build_test_client_hello(None);
         assert_eq!(parse_client_hello_sni(&no_sni), Err(SniError::MissingSni));
 
-        // ECH extension (0xfe0d) alongside valid SNI must be rejected.
-        let mut ech_exts = encode_sni_ext(&["api.anthropic.com"]);
-        ech_exts.extend_from_slice(&EXT_ENCRYPTED_CLIENT_HELLO.to_be_bytes());
-        ech_exts.extend_from_slice(&4u16.to_be_bytes());
-        ech_exts.extend_from_slice(&[0u8; 4]);
-        assert_eq!(
-            parse_client_hello_sni(&wrap_client_hello(&ech_exts)),
-            Err(SniError::EchNotAllowed)
-        );
+        // ECH (0xfe0d), draft ECH (0xfe0a), and ESNI (0xffce) must be rejected.
+        for ech_code in [EXT_ENCRYPTED_CLIENT_HELLO, EXT_DRAFT_ECH, EXT_ESNI] {
+            let mut ech_exts = encode_sni_ext(&["api.anthropic.com"]);
+            ech_exts.extend_from_slice(&ech_code.to_be_bytes());
+            ech_exts.extend_from_slice(&4u16.to_be_bytes());
+            ech_exts.extend_from_slice(&[0u8; 4]);
+            assert_eq!(
+                parse_client_hello_sni(&wrap_client_hello(&ech_exts)),
+                Err(SniError::EchNotAllowed)
+            );
+        }
 
         // Duplicate server_name extension must be rejected.
         let mut dup_exts = encode_sni_ext(&["api.anthropic.com"]);

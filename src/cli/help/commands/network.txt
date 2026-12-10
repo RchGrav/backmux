@@ -42,10 +42,11 @@ Host rules accept exact hostnames, IP literals, or wildcards of the form
 Plain HTTP requests are restricted to port 80; HTTPS CONNECT tunnels enforce
 port 443 and verify that the TLS ClientHello SNI matches the allowed host
 without TLS interception. Domain fronting inside an encrypted TLS session
-remains possible without TLS interception. DNS64 networks need an explicit
-rule for their NAT64 prefix because 64:ff9b::/96 is blocked by SSRF checks.
-On disconnect, open tunnels are cut, though one in-flight ClientHello or up
-to ~64 KiB already buffered may still reach upstream as disconnect applies.
+remains possible without TLS interception. DNS64-only networks are not
+supported because 64:ff9b::/96 is blocked unconditionally. On disconnect,
+open tunnels and in-flight uploads are cut on the next poll round (<= 250 ms),
+though at most one in-flight ClientHello or one buffered chunk (~16-64 KiB)
+may still reach upstream as disconnect applies.
 
 Example: backmux network create ci --from default --allow api.example.com
 [agent]

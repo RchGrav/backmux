@@ -30,6 +30,7 @@ fn validates_rfc9112_headers_ipv6_host_and_blocks_smuggling() {
         "Host: EXAMPLE.COM.\r\nUser-Agent: test\r\nProxy-Connection: keep-alive\r\n",
         "example.com",
         80,
+        "HTTP/1.1",
     )
     .unwrap();
     assert_eq!(ok.lines[0], "Host: example.com");
@@ -40,30 +41,33 @@ fn validates_rfc9112_headers_ipv6_host_and_blocks_smuggling() {
         .any(|h| h.to_ascii_lowercase().starts_with("proxy-")));
 
     // IPv6 literal Host header gets bracketed.
-    let v6 = validate_and_rewrite_headers("Host: [2606:4700::1]:8080\r\n", "2606:4700::1", 8080)
+    let v6 = validate_and_rewrite_headers("Host: [2606:4700::1]:8080\r\n", "2606:4700::1", 8080, "HTTP/1.1")
         .unwrap();
     assert_eq!(v6.lines[0], "Host: [2606:4700::1]:8080");
 
     // Host mismatch and duplicate Host refused.
-    assert!(validate_and_rewrite_headers("Host: evil.com\r\n", "example.com", 80).is_err());
+    assert!(validate_and_rewrite_headers("Host: evil.com\r\n", "example.com", 80, "HTTP/1.1").is_err());
     assert!(validate_and_rewrite_headers(
         "Host: example.com\r\nHost: example.com\r\n",
         "example.com",
-        80
+        80,
+        "HTTP/1.1",
     )
     .is_err());
 
-    // RFC 9112: bare LF, obs-fold SP/HTAB, whitespace before ':' refused.
-    assert!(validate_and_rewrite_headers("User-Agent: a\nX-Foo: b", "example.com", 80).is_err());
-    assert!(validate_and_rewrite_headers("User-Agent: a\r\n continued", "example.com", 80).is_err());
-    assert!(validate_and_rewrite_headers("User-Agent: a\r\n\tcontinued", "example.com", 80).is_err());
-    assert!(validate_and_rewrite_headers("User-Agent : a\r\n", "example.com", 80).is_err());
+    // RFC 9112: bare LF, obs-fold SP/HTAB, whitespace before ':', HTTP/1.0 + TE refused.
+    assert!(validate_and_rewrite_headers("User-Agent: a\nX-Foo: b", "example.com", 80, "HTTP/1.1").is_err());
+    assert!(validate_and_rewrite_headers("User-Agent: a\r\n continued", "example.com", 80, "HTTP/1.1").is_err());
+    assert!(validate_and_rewrite_headers("User-Agent: a\r\n\tcontinued", "example.com", 80, "HTTP/1.1").is_err());
+    assert!(validate_and_rewrite_headers("User-Agent : a\r\n", "example.com", 80, "HTTP/1.1").is_err());
+    assert!(validate_and_rewrite_headers("Transfer-Encoding: chunked\r\n", "example.com", 80, "HTTP/1.0").is_err());
 
     // Conflicting CL + TE refused.
     assert!(validate_and_rewrite_headers(
         "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n",
         "example.com",
-        80
+        80,
+        "HTTP/1.1",
     )
     .is_err());
 }

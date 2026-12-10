@@ -201,17 +201,19 @@ else
     fail "proxy core checks (rc=$rc out=$out)"
 fi
 
-# 2. Default --network default + long HOME path (>80 bytes, > SUN_LEN 108 bytes for proxy.sock).
+# 2. Default --network default + long HOME path (>80 bytes, > SUN_LEN 108 bytes) + GC skips fresh (<60s) dirs.
 LONG_HOME="$TEST_ROOT/long_home_directory_name_exceeding_eighty_bytes_0123456789_abcdefghij_klmnop"
-mkdir -p "$LONG_HOME/.config/backmux" "$LONG_HOME/.local/state/backmux"
+mkdir -p "$LONG_HOME/.config/backmux" "$LONG_HOME/.local/state/backmux/sandbox/fresh.1.1"
+: > "$LONG_HOME/.local/state/backmux/sandbox/fresh.1.1/lock"
 out=""
 rc=0
 out="$(HOME="$LONG_HOME" XDG_CONFIG_HOME="$LONG_HOME/.config" XDG_STATE_HOME="$LONG_HOME/.local/state" \
     "$BIN" run --sandbox -- /bin/sh -c 'test -n "${HTTP_PROXY:-}" && echo DEFAULT_LONG_OK' 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "DEFAULT_LONG_OK"; then
-    pass "--sandbox defaults to --network default and works with >80-byte HOME (>SUN_LEN)"
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "DEFAULT_LONG_OK" && \
+   [ -d "$LONG_HOME/.local/state/backmux/sandbox/fresh.1.1" ]; then
+    pass "--sandbox defaults to --network default, handles >80-byte HOME (>SUN_LEN), and GC skips <60s dirs"
 else
-    fail "--sandbox default network / long HOME (rc=$rc out=$out)"
+    fail "--sandbox default network / long HOME / GC fresh dir (rc=$rc out=$out)"
 fi
 
 # 3. SSRF protection, non-80 HTTP, non-443 CONNECT, and '@' in CONNECT target.

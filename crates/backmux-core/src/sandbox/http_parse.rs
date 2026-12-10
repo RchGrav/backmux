@@ -100,7 +100,7 @@ pub fn parse_host_port(authority: &str, default_port: u16) -> Result<(String, u1
     Ok((authority.to_string(), default_port))
 }
 
-fn is_tchar(b: u8) -> bool {
+pub fn is_tchar(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
             b,
@@ -145,6 +145,7 @@ pub fn validate_and_rewrite_headers(
     raw_headers: &str,
     url_host: &str,
     url_port: u16,
+    version: &str,
 ) -> Result<ValidatedHeaders, &'static str> {
     if !has_strict_crlf(raw_headers) {
         return Err("bare LF or CR in headers");
@@ -214,6 +215,9 @@ pub fn validate_and_rewrite_headers(
         }
     }
 
+    if has_chunked && version == "HTTP/1.0" {
+        return Err("Transfer-Encoding not allowed in HTTP/1.0");
+    }
     if has_chunked && content_length.is_some() {
         return Err("conflicting Transfer-Encoding and Content-Length headers");
     }

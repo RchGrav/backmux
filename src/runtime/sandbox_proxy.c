@@ -79,12 +79,14 @@ static void remove_dir_tree(const char *dir) {
     (void)rmdir(dir);
 }
 
-/* Remove stale <store>/sandbox/<id>.* directories whose flock is no longer held. */
+/* Remove stale <store>/sandbox/<id>.* directories whose flock is no longer held
+ * and whose mtime is at least 60 seconds old (avoiding concurrent startup races). */
 static void gc_stale_sandbox_dirs(const char *store_base) {
     char root[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(root, sizeof(root), "%s/sandbox", store_base) != 0) return;
     DIR *d = opendir(root);
     if (!d) return;
+    time_t now = time(NULL);
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
@@ -95,6 +97,7 @@ static void gc_stale_sandbox_dirs(const char *store_base) {
         }
         struct stat st;
         if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        if (now > 0 && st.st_mtime <= now && (now - st.st_mtime) < 60) continue;
         int lfd = open(lock_path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
         if (lfd < 0) continue;
         if (flock(lfd, LOCK_EX | LOCK_NB) == 0) {
