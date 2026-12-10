@@ -17,7 +17,9 @@ use crate::acp::event_log::EventLog;
 use crate::acp::policy::BrokerPolicy;
 use crate::acp::server::{run_broker_on_streams, BrokerEvent, BrokerStreamOptions};
 use crate::acp::server_client::MAX_CLIENT_QUEUE_BYTES;
-use crate::acp::server_sandbox::{spawn_agent_process, want_local_sandbox, SandboxSpawnFn};
+use crate::acp::server_sandbox::{
+    reject_pending_clients, spawn_agent_process, want_local_sandbox, SandboxSpawnFn,
+};
 use crate::acp::sock::{
     bind_unix_socket, broker_event_log_path, broker_socket_path, connect_unix_socket, lock_broker,
 };
@@ -92,6 +94,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     let _lock = lock_broker(&sock_path, &config.id)?;
     let listener = bind_unix_socket(&sock_path)?;
     let remove_sock = |e: AcpError| {
+        reject_pending_clients(&listener, &e.to_string());
         let _ = std::fs::remove_file(&sock_path);
         e
     };

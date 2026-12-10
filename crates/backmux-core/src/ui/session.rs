@@ -118,7 +118,7 @@ impl Session {
         }
         Self {
             target,
-            protocol: 2,
+            protocol: 1,
             session_id: String::new(),
             client_id: None,
             controlling: false,

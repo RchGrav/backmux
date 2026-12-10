@@ -18,8 +18,9 @@ static void set_userns_refused(char *err, size_t err_cap, const char *step) {
     }
     backmux_sandbox_set_err(err, err_cap,
                             "sandbox requires user namespaces (%s: Permission denied). "
-                            "With kernel.apparmor_restrict_unprivileged_userns=1, run "
-                            "'sudo %s sandbox setup' to install /etc/apparmor.d/backmux",
+                            "With kernel.apparmor_restrict_unprivileged_userns=1, install backmux "
+                            "in a folder only root can write (remove any ~/.local/bin/backmux copy) "
+                            "and run 'sudo %s sandbox setup'",
                             step, bin);
 }
 

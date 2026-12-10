@@ -16,19 +16,14 @@ static int open_nofollow_read(const char *path, bool want_dir, struct stat *st_o
     if (pfd < 0) return -1;
     struct stat st;
     if (fstat(pfd, &st) != 0 || (want_dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))) {
-        close(pfd);
-        errno = EPERM;
-        return -1;
+        close(pfd); errno = EPERM; return -1;
     }
     char proc_path[64];
     snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", pfd);
     int rfd = open(proc_path, O_RDONLY | O_CLOEXEC | (want_dir ? O_DIRECTORY : 0));
     int saved = errno;
     close(pfd);
-    if (rfd < 0) {
-        errno = saved;
-        return -1;
-    }
+    if (rfd < 0) { errno = saved; return -1; }
     if (st_out) *st_out = st;
     return rfd;
 }
@@ -39,57 +34,34 @@ static int read_small_text_nofollow(const char *path, char *buf, size_t cap) {
     ssize_t n = read(rfd, buf, cap - 1);
     int saved = errno;
     close(rfd);
-    if (n < 0) {
-        errno = saved;
-        return -1;
-    }
+    if (n < 0) { errno = saved; return -1; }
     buf[n] = '\0';
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) {
-        buf[--n] = '\0';
-    }
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) buf[--n] = '\0';
     return 0;
 }
 
 static int resolve_rel_or_abs(const char *base_dir, const char *raw, char *out, size_t cap) {
-    char joined[BACKMUX_PATH_MAX];
-    if (raw[0] == '/') {
-        if (backmux_checked_snprintf(joined, sizeof(joined), "%s", raw) != 0) return -1;
-    } else {
-        if (backmux_checked_snprintf(joined, sizeof(joined), "%s/%s", base_dir, raw) != 0) return -1;
-    }
-    char resolved[PATH_MAX];
-    if (!realpath(joined, resolved)) return -1;
-    if (backmux_checked_snprintf(out, cap, "%s", resolved) != 0) return -1;
-    return 0;
+    char joined[BACKMUX_PATH_MAX], resolved[PATH_MAX];
+    int rc = raw[0] == '/'
+        ? backmux_checked_snprintf(joined, sizeof(joined), "%s", raw)
+        : backmux_checked_snprintf(joined, sizeof(joined), "%s/%s", base_dir, raw);
+    if (rc != 0 || !realpath(joined, resolved)) return -1;
+    return backmux_checked_snprintf(out, cap, "%s", resolved) == 0 ? 0 : -1;
 }
 
 static int copy_fd_to_file(int src_fd, const char *dst_path, mode_t mode) {
-    int dfd = open(dst_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                   (mode & 0777) | 0600);
+    int dfd = open(dst_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, (mode & 0777) | 0600);
     if (dfd < 0) return -1;
     char buf[8192];
     size_t total = 0;
     for (;;) {
         ssize_t n = read(src_fd, buf, sizeof(buf));
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            close(dfd);
-            return -1;
-        }
+        if (n < 0) { if (errno == EINTR) continue; close(dfd); return -1; }
         if (n == 0) break;
-        if (total + (size_t)n > GIT_COPY_MAX_FILE_BYTES) {
-            close(dfd);
-            errno = EFBIG;
-            return -1;
-        }
-        size_t off = 0;
-        while (off < (size_t)n) {
+        if (total + (size_t)n > GIT_COPY_MAX_FILE_BYTES) { close(dfd); errno = EFBIG; return -1; }
+        for (size_t off = 0; off < (size_t)n;) {
             ssize_t w = write(dfd, buf + off, (size_t)n - off);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                close(dfd);
-                return -1;
-            }
+            if (w < 0) { if (errno == EINTR) continue; close(dfd); return -1; }
             off += (size_t)w;
         }
         total += (size_t)n;
@@ -133,14 +105,50 @@ static void copy_dir_contents(int src_dfd, const char *dst_dir, int depth, int *
     closedir(d);
 }
 
+static void record_git_placeholder(const char *newroot, char kind, const char *host_path) {
+    char manifest[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(manifest, sizeof(manifest), "%s.gitph", newroot) != 0) return;
+    int fd = open(manifest, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    char line[BACKMUX_PATH_MAX + 8];
+    int n = snprintf(line, sizeof(line), "%c %s\n", kind, host_path);
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        ssize_t w = write(fd, line, (size_t)n);
+        (void)w;
+    }
+    close(fd);
+}
+
 static int mount_private_file_copy(const char *stage_dir, int *counter,
                                    const char *host_path, const char *newroot,
+                                   const char *placeholder_content, char placeholder_kind,
                                    char *err, size_t err_cap) {
     struct stat st;
     if (lstat(host_path, &st) != 0) {
-        if (errno == ENOENT || errno == ENOTDIR) return 0;
-        backmux_sandbox_set_err(err, err_cap, "failed to stat '%s': %s", host_path, strerror(errno));
-        return -1;
+        if (errno != ENOENT) {
+            if (errno == ENOTDIR) return 0;
+            backmux_sandbox_set_err(err, err_cap, "failed to stat '%s': %s", host_path, strerror(errno));
+            return -1;
+        }
+        if (!placeholder_content) return 0;
+        int pfd = open(host_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (pfd < 0) {
+            if (errno == EROFS || errno == EACCES) return 0;
+            if (errno != EEXIST) {
+                backmux_sandbox_set_err(err, err_cap, "failed to create placeholder '%s': %s",
+                                        host_path, strerror(errno));
+                return -1;
+            }
+        } else {
+            size_t plen = strlen(placeholder_content);
+            if (plen > 0) {
+                ssize_t w = write(pfd, placeholder_content, plen);
+                (void)w;
+            }
+            close(pfd);
+            record_git_placeholder(newroot, placeholder_kind, host_path);
+        }
+        if (lstat(host_path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
     }
     if (!S_ISREG(st.st_mode)) return 0;
     int rfd = open_nofollow_read(host_path, false, &st);
@@ -219,16 +227,18 @@ static int protect_git_dir_private(const char *stage_dir, int *counter,
                                    bool protect_wt_links, char *err, size_t err_cap) {
     char p[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(p, sizeof(p), "%s/config", git_dir) == 0 &&
-        mount_private_file_copy(stage_dir, counter, p, newroot, err, err_cap) != 0) return -1;
+        mount_private_file_copy(stage_dir, counter, p, newroot, NULL, 0, err, err_cap) != 0) return -1;
+    if (backmux_checked_snprintf(p, sizeof(p), "%s/config.worktree", git_dir) == 0 &&
+        mount_private_file_copy(stage_dir, counter, p, newroot, "", 'E', err, err_cap) != 0) return -1;
+    if (backmux_checked_snprintf(p, sizeof(p), "%s/commondir", git_dir) == 0 &&
+        mount_private_file_copy(stage_dir, counter, p, newroot, ".\n", 'D', err, err_cap) != 0) return -1;
     if (backmux_checked_snprintf(p, sizeof(p), "%s/hooks", git_dir) == 0 &&
         mount_private_dir_copy(p, newroot, err, err_cap) != 0) return -1;
     if (backmux_checked_snprintf(p, sizeof(p), "%s/info", git_dir) == 0 &&
         mount_private_dir_copy(p, newroot, err, err_cap) != 0) return -1;
     if (protect_wt_links) {
         if (backmux_checked_snprintf(p, sizeof(p), "%s/gitdir", git_dir) == 0 &&
-            mount_private_file_copy(stage_dir, counter, p, newroot, err, err_cap) != 0) return -1;
-        if (backmux_checked_snprintf(p, sizeof(p), "%s/commondir", git_dir) == 0 &&
-            mount_private_file_copy(stage_dir, counter, p, newroot, err, err_cap) != 0) return -1;
+            mount_private_file_copy(stage_dir, counter, p, newroot, NULL, 0, err, err_cap) != 0) return -1;
     }
     return 0;
 }
@@ -259,7 +269,12 @@ static int protect_git_modules_walk(const char *stage_dir, int *counter,
         char sub[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(sub, sizeof(sub), "%s/%s", mod_dir, de->d_name) != 0) continue;
         if (dir_has_entry(sub, "HEAD") || dir_has_entry(sub, "config") || dir_has_entry(sub, "hooks")) {
-            rc = protect_git_dir_private(stage_dir, counter, newroot, sub, false, err, err_cap);
+            /* Bind-mount submodule git dir onto itself so it cannot be renamed. */
+            char dst_sub[BACKMUX_PATH_MAX];
+            if (backmux_sandbox_join_newroot(newroot, sub, dst_sub, sizeof(dst_sub)) == 0) {
+                rc = backmux_sandbox_bind_mount_path(sub, dst_sub, false, err, err_cap);
+            }
+            if (rc == 0) rc = protect_git_dir_private(stage_dir, counter, newroot, sub, false, err, err_cap);
             char nested[BACKMUX_PATH_MAX];
             if (rc == 0 && backmux_checked_snprintf(nested, sizeof(nested), "%s/modules", sub) == 0) {
                 rc = protect_git_modules_walk(stage_dir, counter, newroot, nested, depth + 1, err, err_cap);
@@ -292,7 +307,12 @@ static int protect_git_worktrees(const char *stage_dir, int *counter,
         if (fstatat(dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) continue;
         char sub[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(sub, sizeof(sub), "%s/%s", wt_root, de->d_name) == 0) {
-            rc = protect_git_dir_private(stage_dir, counter, newroot, sub, true, err, err_cap);
+            /* Bind-mount worktree metadata dir onto itself so it cannot be renamed. */
+            char dst_sub[BACKMUX_PATH_MAX];
+            if (backmux_sandbox_join_newroot(newroot, sub, dst_sub, sizeof(dst_sub)) == 0) {
+                rc = backmux_sandbox_bind_mount_path(sub, dst_sub, false, err, err_cap);
+            }
+            if (rc == 0) rc = protect_git_dir_private(stage_dir, counter, newroot, sub, true, err, err_cap);
         }
     }
     closedir(d);
@@ -364,7 +384,7 @@ static int protect_git_tree(const char *newroot, const char *worktree_top,
         if (rc == 0) rc = protect_git_worktrees(stage_dir, &counter, newroot, dotgit, err, err_cap);
     } else {
         /* Private copy over linked worktree .git file blocks rename AND host rewrite. */
-        rc = mount_private_file_copy(stage_dir, &counter, dotgit, newroot, err, err_cap);
+        rc = mount_private_file_copy(stage_dir, &counter, dotgit, newroot, NULL, 0, err, err_cap);
         if (rc == 0 && commondir && commondir[0]) {
             rc = protect_git_dir_private(stage_dir, &counter, newroot, commondir, false, err, err_cap);
             char mod_dir[BACKMUX_PATH_MAX];

@@ -390,20 +390,28 @@ finally: s.close()"
             git add a.txt
             git commit -q -m "init"
             rm -rf .git/hooks
+            mkdir -p .git/modules/sub
+            printf '[core]\n\tbare = false\n' > .git/modules/sub/config
+            printf 'ref: refs/heads/main\n' > .git/modules/sub/HEAD
             git worktree add -q -b wt-branch "$GIT_WT"
         )
         ORIG_CFG="$(cat "$GIT_WS/.git/config")"
+        ORIG_SUB_CFG="$(cat "$GIT_WS/.git/modules/sub/config")"
         ORIG_WT_DOTGIT="$(cat "$GIT_WT/.git")"
         out=""; rc=0
         out="$(cd "$GIT_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c '
             set -e
             ! mv .git .gitx 2>/dev/null
+            ! mv .git/modules/sub .git/modules/subx 2>/dev/null
             echo "world" >> a.txt
             git add a.txt
             git commit -q -m "second"
             printf "#!/bin/sh\necho SANDBOX_HOOK\n" > .git/hooks/pre-commit
             chmod +x .git/hooks/pre-commit
             printf "\n# sandbox-only\n" >> .git/config
+            printf "/tmp/evil\n" > .git/commondir
+            printf "[core]\n\tfsmonitor = /tmp/evil\n" > .git/config.worktree
+            printf "\n# sub-sandbox\n" >> .git/modules/sub/config
             printf "*.sb-tmp\n" >> .git/info/exclude
             grep -q "sandbox-only" .git/config
             test -x .git/hooks/pre-commit
@@ -411,9 +419,13 @@ finally: s.close()"
         ' 2>&1)" || rc=$?
         if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "GIT_PRIV_OK" && \
            [ "$(cat "$GIT_WS/.git/config")" = "$ORIG_CFG" ] && \
+           [ "$(cat "$GIT_WS/.git/modules/sub/config")" = "$ORIG_SUB_CFG" ] && \
            [ ! -e "$GIT_WS/.git/hooks/pre-commit" ] && \
+           [ ! -e "$GIT_WS/.git/commondir" ] && \
+           [ ! -e "$GIT_WS/.git/config.worktree" ] && \
+           [ -z "$(git -C "$GIT_WS" status --short)" ] && \
            ! grep -q 'sb-tmp' "$GIT_WS/.git/info/exclude" 2>/dev/null; then
-            pass ".git anti-rename + private config/hooks/info leave host untouched while git commit succeeds"
+            pass ".git + modules anti-rename, private config/commondir/config.worktree/hooks/info & placeholder cleanup"
         else
             fail ".git private isolation (rc=$rc out=$out)"
         fi

@@ -427,7 +427,7 @@ mkdir -p "$AA_DIR"
 if BACKMUX_TEST_APPARMOR_DIR="$AA_DIR" "$BM" sandbox setup 2>"$TEST_ROOT/aa_nonroot.err"; then
   fail "sandbox setup should refuse non-root-owned binary"
 fi
-grep -q 'sudo make install PREFIX=/usr/local' "$TEST_ROOT/aa_nonroot.err" || fail "non-root refusal missing install hint: $(cat "$TEST_ROOT/aa_nonroot.err")"
+grep -q 'only root can write' "$TEST_ROOT/aa_nonroot.err" || fail "non-root refusal missing install hint: $(cat "$TEST_ROOT/aa_nonroot.err")"
 if "$BM" sandbox setup --print --bin '/usr/bin/backmux*' 2>"$TEST_ROOT/aa_glob.err"; then
   fail "sandbox setup should refuse AppArmor glob characters"
 fi

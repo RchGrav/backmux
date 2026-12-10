@@ -17,7 +17,9 @@ use crate::sandbox::allowlist::AllowList;
 use crate::sandbox::http::{handle_client, init_blocked_log, send_error, ProxyContext};
 use crate::sandbox::policy_watch::PolicyStore;
 use crate::sandbox::relay::relay_port_with_idle_timeout;
-use crate::sandbox::unix_sock::{bind_unix_0600, connect_unix_nofollow};
+use crate::sandbox::unix_sock::{
+    bind_unix_0600, cleanup_short_sock_target, connect_unix_nofollow,
+};
 
 const MAX_ACTIVE_CONNS: usize = 64;
 const MAX_PORT_CONNS: usize = 64;
@@ -158,6 +160,8 @@ fn relay_port_forward(host_tcp: TcpStream, port_sock_path: PathBuf) {
 }
 
 fn cleanup_sandbox_dir(dir: &Path) {
+    cleanup_short_sock_target(&dir.join("bridge").join("proxy.sock"));
+    cleanup_short_sock_target(&dir.join("ctl.sock"));
     let _ = fs::remove_dir_all(dir);
 }
 

@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,7 +222,8 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
             sbpl_append(&b, "))\n");
         }
         static const char *const git_ro[] = {
-            "/.git/hooks", "/.git/config", "/.git/info", "/.git/modules", "/.git/worktrees"
+            "/.git/hooks", "/.git/config", "/.git/config.worktree",
+            "/.git/commondir", "/.git/info", "/.git/modules", "/.git/worktrees"
         };
         for (size_t i = 0; i < sizeof(git_ro) / sizeof(git_ro[0]); i++) {
             char gp[BACKMUX_PATH_MAX];
@@ -230,6 +232,22 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
                 sbpl_append_escaped(&b, gp);
                 sbpl_append(&b, "))\n");
             }
+        }
+    }
+    /* Deny writes to the running backmux binary itself so the sandboxed process
+     * cannot replace it before host-side helper spawns. */
+    {
+        char self_bin[BACKMUX_PATH_MAX];
+        uint32_t sz = (uint32_t)sizeof(self_bin);
+        if (_NSGetExecutablePath(self_bin, &sz) == 0) {
+            sbpl_append(&b, "(deny file-write* (literal ");
+            sbpl_append_escaped(&b, self_bin);
+            char self_res[PATH_MAX];
+            if (realpath(self_bin, self_res) && strcmp(self_res, self_bin) != 0) {
+                sbpl_append(&b, ") (literal ");
+                sbpl_append_escaped(&b, self_res);
+            }
+            sbpl_append(&b, "))\n");
         }
     }
     if (strcmp(cfg->network, "host") == 0) {

@@ -851,21 +851,30 @@ The rest of this section is **(filled in)** unless marked.
      standard three and the bridge sockets; Backmux's control variables
      are removed from the environment; each harness gets its own sign-in
      folders mounted (from the harness table); a browser sign-in opens
-     through the broker. On Linux, `.git` is bind-mounted onto itself so
-     renaming it fails with `EBUSY`, and `.git/config`, `.git/hooks`,
-     `.git/info`, submodule equivalents, and linked worktree `.git`,
-     `gitdir`, and `commondir` files receive private writable copies
-     discarded on exit (host git metadata stays unchanged; `core.hooksPath`
-     pointing into the workspace such as `.husky/_` is workspace code like a
-     `Makefile`). **(filled in, 2026-12-09)**
+     through the broker. On Linux, `.git`, each `.git/modules/<sub>`, and
+     each `<common>/worktrees/<n>` are bind-mounted onto themselves so
+     renaming them fails with `EBUSY`. Inside every git dir (including
+     submodules and worktrees), `.git/config`, `.git/config.worktree`,
+     `.git/commondir`, `.git/hooks`, `.git/info`, and linked worktree `.git`
+     and `gitdir` files receive private writable copies discarded on exit
+     (Backmux creates temporary no-op placeholders for absent
+     `config.worktree` and `commondir` and removes them at exit if
+     unchanged). Inside the session, `git commit`, in-place `.git/config`
+     edits, session hooks, and `git config --global` (in private HOME) work;
+     `git config --local` and `git remote add` fail with `EBUSY` on Linux
+     because renaming over a file bind-mount is refused by the kernel. Nested
+     repositories, new submodule entries (`x/.git` or new
+     `.git/modules/<new>`), and `core.hooksPath` pointing into the workspace
+     (such as `.husky/_`) show in `git status` and `git diff` as workspace
+     code, like a `Makefile`. **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
      deprecated. Seatbelt denies writes to `.git` and its hooks, config,
-     info, modules, and worktrees paths (read-only rather than private
-     copies). For allow-list networks, the host proxy binds an unauthenticated
-     loopback TCP port (`127.0.0.1:<port>`) reachable only via Seatbelt's
-     `(remote tcp "localhost:<port>")` rule; any local host process can also
-     connect to that loopback port and use the allow list or consume the
-     64-connection limit.
+     config.worktree, commondir, info, modules, and worktrees paths (read-only
+     rather than private copies). For allow-list networks, the host proxy
+     binds an unauthenticated loopback TCP port (`127.0.0.1:<port>`) reachable
+     only via Seatbelt's `(remote tcp "localhost:<port>")` rule; any local
+     host process can also connect to that loopback port and use the allow
+     list or consume the 64-connection limit.
 8. When a sandbox with the requested options cannot be made, terminal
    launches, explicit `--sandbox` launches, misconfigured policy launches, and
    default-sandboxed ACP brokers are refused with the reason (including the

@@ -133,6 +133,64 @@ static const char **build_host_ptrs(const struct backmux_net_list *list) {
     return ptrs;
 }
 
+#ifdef __APPLE__
+static bool path_under_dir(const char *path, const char *root) {
+    if (!path || !root || !root[0]) return false;
+    size_t rlen = strlen(root);
+    while (rlen > 1 && root[rlen - 1] == '/') rlen--;
+    if (strncmp(path, root, rlen) != 0) return false;
+    return path[rlen] == '\0' || path[rlen] == '/';
+}
+
+static bool path_in_root(const char *cand, const char *cand_res, const char *root) {
+    if (!root || !root[0]) return false;
+    if (path_under_dir(cand, root) || (cand_res[0] && path_under_dir(cand_res, root))) return true;
+    char root_res[PATH_MAX];
+    if (realpath(root, root_res)) {
+        if (path_under_dir(cand, root_res) || (cand_res[0] && path_under_dir(cand_res, root_res))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool self_bin_is_sandbox_writable(const struct backmux_sandbox_cfg *cfg, const char *self_bin) {
+    char self_res[PATH_MAX] = "";
+    (void)realpath(self_bin, self_res);
+    if (cfg->cwd[0]) {
+        if (path_in_root(self_bin, self_res, cfg->cwd)) return true;
+        char cur[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(cur, sizeof(cur), "%s", cfg->cwd) == 0) {
+            for (;;) {
+                if (strcmp(cur, "/") == 0 || (cfg->home[0] && strcmp(cur, cfg->home) == 0)) break;
+                char dotgit[BACKMUX_PATH_MAX];
+                struct stat st;
+                if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cur) == 0 &&
+                    lstat(dotgit, &st) == 0 && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
+                    if (path_in_root(self_bin, self_res, cur)) return true;
+                    break;
+                }
+                char *sl = strrchr(cur, '/');
+                if (!sl || sl == cur) break;
+                *sl = '\0';
+            }
+        }
+    }
+    for (int i = 0; i < cfg->rw_count; i++) {
+        if (path_in_root(self_bin, self_res, cfg->rw_paths[i])) return true;
+    }
+    for (int i = 0; i < cfg->rw_root_count; i++) {
+        if (path_in_root(self_bin, self_res, cfg->rw_roots[i])) return true;
+    }
+    for (int i = 0; i < cfg->mount_count; i++) {
+        if (!cfg->mounts[i].read_only && path_in_root(self_bin, self_res, cfg->mounts[i].host)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 int backmux_sandbox_proxy_start(const struct backmux_store *store,
                                 const char *id,
                                 struct backmux_sandbox_cfg *cfg) {
@@ -171,12 +229,23 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         return -1;
     }
 
+#ifdef __linux__
+    char self_bin[BACKMUX_PATH_MAX] = "/proc/self/exe";
+#else
     char self_bin[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path(NULL, self_bin, sizeof(self_bin)) != 0) {
         fprintf(stderr, "backmux: error: could not resolve backmux executable for sandbox proxy\n");
         backmux_net_list_free(&list);
         return -1;
     }
+    if (self_bin_is_sandbox_writable(cfg, self_bin)) {
+        fprintf(stderr,
+                "backmux: error: refusing to start sandbox proxy from '%s' inside an agent-writable folder\n",
+                self_bin);
+        backmux_net_list_free(&list);
+        return -1;
+    }
+#endif
 
     int cfg_pipe[2] = {-1, -1};
     int ready_pipe[2] = {-1, -1};
