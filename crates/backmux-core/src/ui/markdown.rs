@@ -8,22 +8,39 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::input_wrap::display_width;
+use super::markdown_table::{is_table_candidate, is_table_separator, render_table};
 
 const CODE_COLOR: Color = Color::Cyan;
 const LINK_COLOR: Color = Color::Cyan;
 const RULE_COLOR: Color = Color::DarkGray;
 
 /// Stateful line-by-line Markdown renderer for one streaming agent message.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MarkdownStream {
     in_code: bool,
     fence_char: char,
     fence_len: usize,
     table_buf: Vec<String>,
+    max_width: usize,
+}
+
+impl Default for MarkdownStream {
+    fn default() -> Self {
+        Self {
+            in_code: false,
+            fence_char: '`',
+            fence_len: 0,
+            table_buf: Vec::new(),
+            max_width: 80,
+        }
+    }
 }
 
 impl MarkdownStream {
+    /// Updates the target terminal width for scaling tables and horizontal rules.
+    pub fn set_width(&mut self, width: u16) {
+        self.max_width = usize::from(width.max(20));
+    }
     /// Feeds one completed line (without trailing `\n`) and returns any styled
     /// lines ready to print immediately.
     pub fn push_line(&mut self, line: &str) -> Vec<Line<'static>> {
@@ -51,16 +68,26 @@ impl MarkdownStream {
         }
 
         let mut out = self.flush_table();
-        out.push(render_block_line(line));
+        out.push(render_block_line(line, self.max_width));
         out
     }
 
-    /// Flushes any pending buffered table block when the agent message closes.
-    /// Does not emit closing fences for unclosed code blocks.
-    pub fn finish(&mut self) -> Vec<Line<'static>> {
-        let out = self.flush_table();
+    /// Flushes any pending buffered table block without closing an open code
+    /// fence (so fenced code survives a mid-message tool call).
+    pub fn flush_tables(&mut self) -> Vec<Line<'static>> {
+        self.flush_table()
+    }
+
+    /// Resets any unclosed code fence at a turn boundary.
+    pub fn reset_code_fence(&mut self) {
         self.in_code = false;
         self.fence_len = 0;
+    }
+
+    /// Flushes pending tables and resets any unclosed code fence.
+    pub fn finish(&mut self) -> Vec<Line<'static>> {
+        let out = self.flush_table();
+        self.reset_code_fence();
         out
     }
 
@@ -69,7 +96,7 @@ impl MarkdownStream {
         if self.in_code {
             render_code_line(partial)
         } else {
-            render_block_line(partial)
+            render_block_line(partial, self.max_width)
         }
     }
 
@@ -79,9 +106,9 @@ impl MarkdownStream {
         }
         let raw = std::mem::take(&mut self.table_buf);
         if raw.len() >= 2 && is_table_separator(&raw[1]) {
-            render_table(&raw)
+            render_table(&raw, self.max_width)
         } else {
-            raw.iter().map(|l| render_block_line(l)).collect()
+            raw.iter().map(|l| render_block_line(l, self.max_width)).collect()
         }
     }
 }
@@ -123,101 +150,7 @@ fn render_code_line(line: &str) -> Line<'static> {
     ])
 }
 
-fn is_table_candidate(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with('|') && t.len() >= 2 && t[1..].contains('|')
-}
-
-fn split_table_cells(line: &str) -> Vec<String> {
-    let mut t = line.trim();
-    if let Some(s) = t.strip_prefix('|') {
-        t = s;
-    }
-    if let Some(s) = t.strip_suffix('|') {
-        t = s;
-    }
-    t.split('|').map(|c| c.trim().to_string()).collect()
-}
-
-fn is_table_separator(line: &str) -> bool {
-    let cells = split_table_cells(line);
-    !cells.is_empty()
-        && cells.iter().all(|c| {
-            !c.is_empty()
-                && c.contains('-')
-                && c.chars().all(|ch| matches!(ch, '-' | ':' | ' '))
-        })
-}
-
-fn render_table(raw: &[String]) -> Vec<Line<'static>> {
-    let header = split_table_cells(&raw[0]);
-    let body: Vec<Vec<String>> = raw[2..].iter().map(|r| split_table_cells(r)).collect();
-    let cols = header
-        .len()
-        .max(body.iter().map(Vec::len).max().unwrap_or(0));
-    if cols == 0 {
-        return Vec::new();
-    }
-
-    let mut widths = vec![0usize; cols];
-    for (i, cell) in header.iter().enumerate() {
-        let plain = strip_inline_width(cell);
-        widths[i] = widths[i].max(plain);
-    }
-    for row in &body {
-        for (i, cell) in row.iter().enumerate() {
-            let plain = strip_inline_width(cell);
-            widths[i] = widths[i].max(plain);
-        }
-    }
-
-    let rule_style = Style::default().fg(RULE_COLOR);
-    let make_rule = |left: &str, mid: &str, right: &str| -> Line<'static> {
-        let mut s = String::from(left);
-        for (i, &w) in widths.iter().enumerate() {
-            if i > 0 {
-                s.push_str(mid);
-            }
-            s.push_str(&"─".repeat(w + 2));
-        }
-        s.push_str(right);
-        Line::from(Span::styled(s, rule_style))
-    };
-
-    let make_row = |cells: &[String], base: Style| -> Line<'static> {
-        let mut spans = vec![Span::styled("│", rule_style)];
-        for (i, &w) in widths.iter().enumerate() {
-            let cell = cells.get(i).map(String::as_str).unwrap_or("");
-            let cell_spans = render_inline(cell, base);
-            let used: usize = cell_spans.iter().map(|s| display_width(&s.content)).sum();
-            let pad = w.saturating_sub(used);
-            spans.push(Span::raw(" "));
-            spans.extend(cell_spans);
-            spans.push(Span::raw(" ".repeat(pad + 1)));
-            spans.push(Span::styled("│", rule_style));
-        }
-        Line::from(spans)
-    };
-
-    let mut out = Vec::with_capacity(body.len() + 4);
-    out.push(make_rule("┌", "┬", "┐"));
-    out.push(make_row(&header, Style::default().add_modifier(Modifier::BOLD)));
-    out.push(make_rule("├", "┼", "┤"));
-    for row in &body {
-        out.push(make_row(row, Style::default()));
-    }
-    out.push(make_rule("└", "┴", "┘"));
-    out
-}
-
-fn strip_inline_width(text: &str) -> usize {
-    render_inline(text, Style::default())
-        .iter()
-        .map(|s| display_width(&s.content))
-        .sum()
-}
-
-fn render_block_line(line: &str) -> Line<'static> {
+fn render_block_line(line: &str, max_width: usize) -> Line<'static> {
     if line.trim().is_empty() {
         return Line::from("");
     }
@@ -234,7 +167,7 @@ fn render_block_line(line: &str) -> Line<'static> {
             }
         }
     }
-    // Horizontal rules (`---`, `***`, `___`).
+    // Horizontal rules (`---`, `***`, `___`) scaled to terminal width.
     let t = line.trim();
     if t.len() >= 3
         && (t.chars().all(|c| c == '-' || c == ' ') && t.chars().filter(|&c| c == '-').count() >= 3
@@ -243,7 +176,10 @@ fn render_block_line(line: &str) -> Line<'static> {
             || t.chars().all(|c| c == '_' || c == ' ')
                 && t.chars().filter(|&c| c == '_').count() >= 3)
     {
-        return Line::from(Span::styled("─".repeat(40), Style::default().fg(RULE_COLOR)));
+        return Line::from(Span::styled(
+            "─".repeat(max_width.clamp(16, 72)),
+            Style::default().fg(RULE_COLOR),
+        ));
     }
     Line::from(render_inline(line, Style::default()))
 }
@@ -275,8 +211,8 @@ pub fn render_inline(text: &str, base: Style) -> Vec<Span<'static>> {
             }
         }
 
-        // Link: [label](url)
-        if bytes[i] == b'[' {
+        // Link: [label](url) — skip code indexing like `arr[0](x)`.
+        if bytes[i] == b'[' && is_word_boundary_before(text, i) {
             if let Some((label, url, next_i)) = parse_link(text, i) {
                 flush(&mut plain, &mut spans);
                 let link_style = base.fg(LINK_COLOR).add_modifier(Modifier::UNDERLINED);
@@ -292,44 +228,59 @@ pub fn render_inline(text: &str, base: Style) -> Vec<Span<'static>> {
             }
         }
 
-        // Bold: **...**
-        if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            if let Some(rel_end) = text[i + 2..].find("**") {
-                if rel_end > 0 {
-                    let end = i + 2 + rel_end;
-                    flush(&mut plain, &mut spans);
-                    let bold_style = base.add_modifier(Modifier::BOLD);
-                    spans.extend(render_inline(&text[i + 2..end], bold_style));
-                    i = end + 2;
-                    continue;
-                }
-            }
-        }
-
-        // Italic: *...* (not followed by space, not `**`)
-        if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] != b'*' && bytes[i + 1] != b' ' {
-            if let Some(end) = find_closing_delim(text, i + 1, b'*') {
+        // Bold: **...** (left-flanking opener, right-flanking closer).
+        if bytes[i] == b'*'
+            && i + 2 < bytes.len()
+            && bytes[i + 1] == b'*'
+            && bytes[i + 2] != b'*'
+            && bytes[i + 2] != b' '
+        {
+            if let Some(end) = find_closing_double_star(text, i + 2) {
                 flush(&mut plain, &mut spans);
-                let italic_style = base.add_modifier(Modifier::ITALIC);
-                spans.extend(render_inline(&text[i + 1..end], italic_style));
-                i = end + 1;
+                let bold_style = base.add_modifier(Modifier::BOLD);
+                spans.extend(render_inline(&text[i + 2..end], bold_style));
+                i = end + 2;
                 continue;
             }
         }
 
-        // Italic: _..._ (only at word boundary so snake_case is preserved)
-        if bytes[i] == b'_'
-            && is_word_boundary_before(text, i)
+        // Italic: *...* (never consumes `**` runs as opener or closer).
+        if bytes[i] == b'*'
+            && (i == 0 || bytes[i - 1] != b'*')
             && i + 1 < bytes.len()
-            && bytes[i + 1] != b'_'
+            && bytes[i + 1] != b'*'
             && bytes[i + 1] != b' '
         {
-            if let Some(end) = find_closing_underscore(text, i + 1) {
+            if let Some(end) = find_closing_single_star(text, i + 1) {
                 flush(&mut plain, &mut spans);
                 let italic_style = base.add_modifier(Modifier::ITALIC);
                 spans.extend(render_inline(&text[i + 1..end], italic_style));
                 i = end + 1;
                 continue;
+            }
+        }
+
+        // Underscore runs: skip `__` (e.g. `__init__.py`, `__main__`) intact,
+        // and only italicize single `_..._` at word boundaries.
+        if bytes[i] == b'_' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'_' {
+                while i < bytes.len() && bytes[i] == b'_' {
+                    plain.push('_');
+                    i += 1;
+                }
+                continue;
+            }
+            if is_word_boundary_before(text, i)
+                && i + 1 < bytes.len()
+                && bytes[i + 1] != b' '
+            {
+                if let Some(end) = find_closing_underscore(text, i + 1) {
+                    flush(&mut plain, &mut spans);
+                    let italic_style = base.add_modifier(Modifier::ITALIC);
+                    spans.extend(render_inline(&text[i + 1..end], italic_style));
+                    i = end + 1;
+                    continue;
+                }
             }
         }
 
@@ -351,15 +302,38 @@ fn parse_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     let close_paren = after + 1 + text[after + 1..].find(')')?;
     let label = &text[start + 1..close_bracket];
     let url = &text[after + 1..close_paren];
-    if label.is_empty() || url.contains(' ') {
+    let looks_like_url = url.contains("://")
+        || url.contains('/')
+        || url.contains('.')
+        || url.starts_with('#')
+        || url.starts_with("mailto:");
+    if label.is_empty() || url.contains(' ') || !looks_like_url {
         return None;
     }
     Some((label, url, close_paren + 1))
 }
 
-fn find_closing_delim(text: &str, from: usize, delim: u8) -> Option<usize> {
+fn find_closing_single_star(text: &str, from: usize) -> Option<usize> {
     let bytes = text.as_bytes();
-    (from..bytes.len()).find(|&j| bytes[j] == delim && j > from && bytes[j - 1] != b' ')
+    (from..bytes.len()).find(|&j| {
+        bytes[j] == b'*'
+            && j > from
+            && bytes[j - 1] != b' '
+            && bytes[j - 1] != b'*'
+            && bytes.get(j + 1) != Some(&b'*')
+    })
+}
+
+fn find_closing_double_star(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    (from..bytes.len().saturating_sub(1)).find(|&j| {
+        bytes[j] == b'*'
+            && bytes[j + 1] == b'*'
+            && j > from
+            && bytes[j - 1] != b' '
+            && bytes[j - 1] != b'*'
+            && bytes.get(j + 2) != Some(&b'*')
+    })
 }
 
 fn is_word_boundary_before(text: &str, idx: usize) -> bool {
@@ -408,10 +382,17 @@ mod tests {
     }
 
     #[test]
-    fn preserves_snake_case_identifiers() {
-        let spans = render_inline("src/file_01_test.c", Style::default());
-        let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(joined, "src/file_01_test.c");
+    fn preserves_identifiers_star_args_and_code_indexing() {
+        for raw in [
+            "src/file_01_test.c",
+            "__init__.py and __main__",
+            "use *args and **kwargs here",
+            "see arr[0](x) now",
+        ] {
+            let spans = render_inline(raw, Style::default());
+            let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(joined, raw, "mangled input: {raw}");
+        }
     }
 
     #[test]

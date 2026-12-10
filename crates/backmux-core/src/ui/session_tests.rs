@@ -53,7 +53,11 @@ fn options() -> Value {
 }
 
 fn update(kind: &str, text: &str) -> Value {
-    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+    update_for("s1", kind, text)
+}
+
+fn update_for(session_id: &str, kind: &str, text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id,
         "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}})
 }
 
@@ -191,9 +195,9 @@ fn a_v2_observer_joins_with_resume_and_prompts_during_a_turn() {
     feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s2",
         "_meta": {"backmux": {"role": "observer"}}}}));
     assert_eq!(s.state(), SessionState::Idle { controlling: false });
-    let user = printed(&feed(&mut s, update("user_message_chunk", "from the editor")));
+    let user = printed(&feed(&mut s, update_for("s2", "user_message_chunk", "from the editor")));
     assert!(user.is_empty());
-    let shown = printed(&feed(&mut s, update("agent_message_chunk", "ok\n")));
+    let shown = printed(&feed(&mut s, update_for("s2", "agent_message_chunk", "ok\n")));
     assert_eq!(shown[0], TranscriptEntry::UserMessage("from the editor".into()));
 
     // Another client's turn shows as running; a named controller is named.
@@ -323,4 +327,64 @@ fn broker_msg_chunks_and_msg_queued_render_in_controller_and_observer() {
         "params": {"sessionId": "s1", "replayed": true, "event": {"type": "msg_queued", "id": "d4e5f6", "from": "worker", "position": 2}}
     })));
     assert!(replayed_q.is_empty());
+}
+
+#[test]
+fn stale_session_id_updates_are_ignored() {
+    let mut s = joined_v1();
+    let stale = feed(&mut s, update_for("old-session", "agent_message_chunk", "stale\n"));
+    assert!(printed(&stale).is_empty());
+    let current = feed(&mut s, update_for("s1", "agent_message_chunk", "fresh\n"));
+    assert!(!printed(&current).is_empty());
+}
+
+#[test]
+fn clear_is_refused_while_turn_is_running_and_repeated_cancel_is_idempotent() {
+    let mut s = joined_v1();
+    s.prompt("work");
+    let refused = s.clear_session();
+    assert!(sends(&refused).is_empty());
+    assert!(printed(&refused).iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("Esc"))));
+
+    let first_cancel = s.cancel();
+    assert_eq!(sends(&first_cancel).len(), 1);
+    assert!(printed(&first_cancel).contains(&TranscriptEntry::Notice("Interrupted.".into())));
+
+    // Second Esc while already cancelling must be a no-op.
+    let second_cancel = s.cancel();
+    assert!(sends(&second_cancel).is_empty());
+    assert!(printed(&second_cancel).is_empty());
+}
+
+#[test]
+fn session_replaced_event_updates_watcher_session_id() {
+    let mut s = Session::new(target(false));
+    s.start();
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
+        "_meta": {"backmux": {"role": "observer", "sessionId": "s1", "clientId": 5}}}}));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
+        "_meta": {"backmux": {"role": "observer"}}}}));
+    let out = feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s2", "event": {"type": "session_replaced", "old": "s1", "new": "s2", "sessionId": "s2", "reason": "clear"}}
+    }));
+    assert!(printed(&out).iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("new session"))));
+    // Updates for old s1 are now ignored; updates for s2 are accepted.
+    assert!(printed(&feed(&mut s, update_for("s1", "agent_message_chunk", "old\n"))).is_empty());
+    assert!(!printed(&feed(&mut s, update_for("s2", "agent_message_chunk", "new\n"))).is_empty());
+}
+
+#[test]
+fn plain_user_text_starting_with_msg_from_is_not_reformatted() {
+    let mut s = joined_v1();
+    let plain = json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {
+            "sessionId": "s1",
+            "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "[msg from root] literal text"}}
+        }
+    });
+    assert!(printed(&feed(&mut s, plain)).is_empty());
+    let flushed = printed(&feed(&mut s, update_for("s1", "agent_message_chunk", "ok\n")));
+    assert_eq!(flushed[0], TranscriptEntry::UserMessage("[msg from root] literal text".into()));
 }

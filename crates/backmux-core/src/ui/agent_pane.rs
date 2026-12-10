@@ -65,6 +65,7 @@ impl AgentPane {
         self
     }
 
+    pub fn set_width(&mut self, w: u16) { if let Some((s, _)) = &mut self.attached { s.set_width(w); } }
     pub fn is_attached(&self) -> bool { self.attached.is_some() }
     pub fn picker(&self) -> Option<&AgentPicker> { self.picker.as_ref() }
     pub fn install_prompt(&self) -> Option<&InstallPrompt> { self.install_prompt.as_ref() }

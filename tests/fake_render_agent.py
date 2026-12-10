@@ -138,14 +138,14 @@ def run_r2_r3(rid):
     import os
     home = os.environ.get("HOME", "/tmp")
     rel_dotdot = os.path.relpath(f"{home}/.config/backmux/backmux_msg.json", os.getcwd())
-    # R2: ugly ../../../ path in title & duplicate location
-    upd("tool_call", toolCallId="r2", title=f"Read {rel_dotdot}", kind="read",
+    # Deep relative path in title & duplicate location
+    upd("tool_call", toolCallId="p1", title=f"Read {rel_dotdot}", kind="read",
         status="completed", locations=[{"path": rel_dotdot}])
-    # R3: backmux_msg MCP tool returning {"status":"sent"}
-    upd("tool_call", toolCallId="r3", title="backmux_msg", kind="other",
+    # backmux_msg MCP tool returning {"status":"sent"}
+    upd("tool_call", toolCallId="m1", title="backmux_msg", kind="other",
         status="completed",
         content=[{"type": "content", "content": text_block('{"status":"sent"}')}])
-    upd("agent_message_chunk", content=text_block("R2-R3 complete.\n"))
+    upd("agent_message_chunk", content=text_block("Path and msg formatting complete.\n"))
     send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 
 

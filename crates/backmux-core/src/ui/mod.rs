@@ -18,7 +18,9 @@ pub mod input;
 pub mod input_wrap;
 mod keys;
 pub mod markdown;
+mod markdown_table;
 pub mod menu;
+mod menu_render;
 pub mod permission;
 pub mod plan_view;
 pub mod registry;
@@ -202,6 +204,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         if setup.pump() {
             dirty = true;
         }
+        agent.set_width(last_w);
         if let Some(printed) = agent.pump() {
             print_session(&mut terminal, &mut history, &printed)?;
             dirty = true;

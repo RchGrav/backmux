@@ -4,10 +4,10 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::input_wrap::{char_display_width, display_width};
+use super::input_wrap::{char_display_width, display_width, wrap_styled_lines};
 use super::session::Session;
 use super::session_stream::Live;
-use super::tool_render::live_command_tail;
+use super::tool_render::{grouped_tool_line, live_command_tail};
 use super::tools::{ToolLine, ToolStatus};
 use super::turn::Turn;
 
@@ -42,16 +42,28 @@ pub fn tool_line(t: &ToolLine) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The live area's rows for the turn: running tool calls (updating in place
-/// with live 5-line command tail for running `execute` calls) followed by the
-/// active plan checklist.
+/// The live area's rows for the turn: any accumulating completed group,
+/// running tool calls (updating in place with a wrapped 5-line command tail for
+/// running `execute` calls), and the active plan checklist. Every returned row
+/// fits within `width` display columns.
 pub fn turn_lines(turn: &Turn, width: usize) -> Vec<Line<'static>> {
+    let w16 = u16::try_from(width.max(1)).unwrap_or(u16::MAX);
     let cwd = turn.tools().cwd();
     let home = turn.tools().home();
     let mut rows: Vec<Line<'static>> = Vec::new();
+    let pending = turn.tools().pending_group();
+    if pending.len() == 1 {
+        let line = tool_line(&pending[0].line_for(cwd, home));
+        rows.extend(wrap_styled_lines(&[line], w16));
+    } else if pending.len() >= 2 {
+        let line = tool_line(&grouped_tool_line(&pending[0].kind, pending.len()));
+        rows.extend(wrap_styled_lines(&[line], w16));
+    }
     for call in turn.tools().running() {
-        rows.push(tool_line(&call.line_for(cwd, home)));
-        rows.extend(live_command_tail(call));
+        let line = tool_line(&call.line_for(cwd, home));
+        rows.extend(wrap_styled_lines(&[line], w16));
+        let tail = live_command_tail(call);
+        rows.extend(wrap_styled_lines(&tail, w16));
     }
     rows.extend(turn.plan().lines(width));
     rows
@@ -168,7 +180,7 @@ pub fn agent_panel_lines(
     let cols = usize::from(width.max(10));
     let mut rows = turn_lines(session.turn(), cols);
     match session.live() {
-        Some(Live::Agent(line)) => rows.push(line),
+        Some(Live::Agent(line)) => rows.extend(wrap_styled_lines(&[line], width.max(10))),
         Some(Live::Thought(folded)) => {
             rows.extend(
                 wrap(&folded, cols)
@@ -269,5 +281,25 @@ mod tests {
         assert_eq!(format_elapsed(3), "3s");
         assert_eq!(format_elapsed(72), "1m 12s");
         assert_eq!(format_elapsed(3665), "1h 1m 5s");
+    }
+
+    #[test]
+    fn live_command_tail_and_pending_group_wrap_to_width_40() {
+        let mut t = Turn::default();
+        t.tool_call(&json!({"toolCallId": "r1", "title": "Read a.rs", "kind": "read", "status": "completed"}));
+        t.tool_call(&json!({"toolCallId": "r2", "title": "Read b.rs", "kind": "read", "status": "completed"}));
+        let live_group: Vec<String> = turn_lines(&t, 40).iter().map(ToString::to_string).collect();
+        assert!(live_group.iter().any(|r| r.contains("Read 2 files")), "{live_group:?}");
+
+        let long_out = "x".repeat(90);
+        t.tool_call(&json!({
+            "toolCallId": "e1", "title": "make", "kind": "execute", "status": "in_progress",
+            "content": [{"type": "content", "content": {"type": "text", "text": long_out}}]
+        }));
+        let rows = turn_lines(&t, 40);
+        assert!(rows.len() >= 3, "expected wrapped tail rows: {rows:?}");
+        for row in &rows {
+            assert!(display_width(&row.to_string()) <= 40, "row exceeded width 40: {row:?}");
+        }
     }
 }

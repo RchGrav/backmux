@@ -1,9 +1,11 @@
 //! The agent's tool calls (ACP `tool_call` and `tool_call_update`).
 //!
 //! Each tool call stays in `running` (shown in the live area above the input,
-//! updating in place) until it completes or fails, then commits ONCE to the
-//! transcript with its final status mark and folded output. Active calls also
-//! feed the live working status line and permission request metadata.
+//! updating in place) until it finishes. Consecutive completed `read` or
+//! `search` calls accumulate in `pending_group` (shown live and committed as a
+//! single summary line when the group ends); all other calls commit directly
+//! to the transcript with their final status mark and folded output. Active
+//! calls also feed the live working status line and permission metadata.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,8 +14,13 @@ use serde_json::Value;
 
 use super::commands::TranscriptEntry;
 use super::diff::diff_text;
-use super::format_ui::{format_display_path, format_title_paths};
+use super::format_ui::{format_display_path, format_title_paths, sanitize_agent_text};
 use super::tool_render::{finished_tool_entries, grouped_tool_entry, has_diff_content};
+
+/// Returns true for tool kinds that fold into consecutive summary lines.
+pub fn is_groupable_kind(kind: &str) -> bool {
+    matches!(kind, "read" | "search")
+}
 
 /// A tool call's ACP status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +113,7 @@ impl ToolCall {
     /// Copies every field that `update` carries.
     pub fn apply(&mut self, update: &Value) {
         if let Some(title) = update["title"].as_str() {
-            self.title = title.to_string();
+            self.title = sanitize_agent_text(title);
         }
         if let Some(kind) = update["kind"].as_str() {
             self.kind = kind.to_string();
@@ -129,12 +136,12 @@ impl ToolCall {
         self.line_for(None, None)
     }
 
-    /// R2: Formats the tool line with cwd/`~`-relative paths and omits
-    /// `location` when `title` already contains it.
+    /// Formats the tool line with cwd/`~`-relative paths and omits `location`
+    /// when `title` already contains it.
     pub fn line_for(&self, cwd: Option<&Path>, home: Option<&Path>) -> ToolLine {
         let verb = kind_verb(&self.kind);
         let title = match cwd {
-            Some(base) => format_title_paths(&self.title, base, home),
+            Some(base) => format_title_paths(&self.kind, &self.title, base, home),
             None => self.title.clone(),
         };
         let repeats = title
@@ -218,10 +225,10 @@ impl ToolCall {
 
 /// `path` or `path:line` from an ACP location.
 fn location_text(loc: &Value) -> Option<String> {
-    let path = loc["path"].as_str()?;
+    let path = sanitize_agent_text(loc["path"].as_str()?);
     Some(match loc["line"].as_u64() {
         Some(line) => format!("{path}:{line}"),
-        None => path.to_string(),
+        None => path,
     })
 }
 
@@ -272,6 +279,26 @@ impl Tools {
     /// A `tool_call`: keeps non-ended calls in `running` (live area above the
     /// input, updating in place) and commits to the transcript once on finish.
     pub fn call(&mut self, update: &Value) -> Vec<TranscriptEntry> {
+        let id = update["toolCallId"].as_str().unwrap_or_default();
+        if let Some(pos) = self.pending_group.iter().position(|c| c.id == id) {
+            self.pending_group[pos].apply(update);
+            let updated = self.pending_group[pos].clone();
+            self.note_output(&updated);
+            if updated.status == ToolStatus::Completed
+                && !has_diff_content(&updated)
+                && is_groupable_kind(&updated.kind)
+            {
+                return Vec::new();
+            }
+            self.pending_group.remove(pos);
+            if updated.status.ended() {
+                let mut out = self.flush_group();
+                out.extend(self.print(updated));
+                return out;
+            }
+            self.running.push(updated);
+            return Vec::new();
+        }
         let call = ToolCall::from_update(update);
         self.running.retain(|c| c.id != call.id);
         self.printed.remove(&call.id);
@@ -279,7 +306,9 @@ impl Tools {
         if call.status.ended() {
             return self.finish_call(call);
         }
-        let out = self.flush_group();
+        let keep_group = is_groupable_kind(&call.kind)
+            && self.pending_group.first().is_some_and(|f| f.kind == call.kind);
+        let out = if keep_group { Vec::new() } else { self.flush_group() };
         self.running.push(call);
         out
     }
@@ -297,15 +326,41 @@ impl Tools {
             }
             return Vec::new();
         }
+        if let Some(pos) = self.pending_group.iter().position(|c| c.id == id) {
+            self.pending_group[pos].apply(update);
+            let updated = self.pending_group[pos].clone();
+            self.note_output(&updated);
+            if updated.status == ToolStatus::Completed
+                && !has_diff_content(&updated)
+                && is_groupable_kind(&updated.kind)
+            {
+                return Vec::new();
+            }
+            self.pending_group.remove(pos);
+            if updated.status.ended() {
+                let mut out = self.flush_group();
+                out.extend(self.print(updated));
+                return out;
+            }
+            self.running.push(updated);
+            return Vec::new();
+        }
         let mut call = self.printed.get(id).cloned().unwrap_or_else(|| ToolCall::new(id));
-        let before = (self.printed.contains_key(id), call.status);
+        let was_printed = self.printed.contains_key(id);
+        let prev_status = call.status;
         call.apply(update);
         self.note_output(&call);
-        if before == (true, call.status) {
+        // Never print a second time after Esc already committed it as Cancelled.
+        if was_printed && prev_status == ToolStatus::Cancelled {
+            call.status = ToolStatus::Cancelled;
             self.printed.insert(id.to_string(), call);
             return Vec::new();
         }
-        if call.status.ended() || before.0 {
+        if was_printed && prev_status == call.status {
+            self.printed.insert(id.to_string(), call);
+            return Vec::new();
+        }
+        if call.status.ended() || was_printed {
             return self.finish_call(call);
         }
         self.running.push(call);
@@ -356,6 +411,11 @@ impl Tools {
         &self.running
     }
 
+    /// Consecutive completed `read`/`search` calls waiting to commit as a group.
+    pub fn pending_group(&self) -> &[ToolCall] {
+        &self.pending_group
+    }
+
     /// The known state of tool call `id`, if any.
     pub fn get(&self, id: &str) -> Option<&ToolCall> {
         self.running
@@ -377,7 +437,10 @@ impl Tools {
     }
 
     fn finish_call(&mut self, call: ToolCall) -> Vec<TranscriptEntry> {
-        if call.status != ToolStatus::Completed || has_diff_content(&call) {
+        if call.status != ToolStatus::Completed
+            || has_diff_content(&call)
+            || !is_groupable_kind(&call.kind)
+        {
             let mut out = self.flush_group();
             out.extend(self.print(call));
             return out;
@@ -403,93 +466,5 @@ impl Tools {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn text_content(t: &str) -> Value {
-        json!([{"type": "content", "content": {"type": "text", "text": t}}])
-    }
-
-    #[test]
-    fn a_running_tool_call_updates_in_place_and_prints_once_on_finish() {
-        let mut t = Tools::default();
-        let start = t.call(&json!({"toolCallId": "t1", "title": "README.md", "kind": "read", "status": "pending",
-            "locations": [{"path": "README.md", "line": 3}]}));
-        assert!(start.is_empty());
-        assert_eq!(t.running().len(), 1);
-        assert_eq!(t.running()[0].status, ToolStatus::Pending);
-        assert!(t.update(&json!({"toolCallId": "t1", "status": "in_progress"})).is_empty());
-        assert_eq!(t.running()[0].status, ToolStatus::InProgress);
-        assert_eq!(t.running()[0].working_label(), "Reading README.md");
-        let out = t.update(&json!({"toolCallId": "t1", "status": "completed", "content": text_content("one\ntwo\nthree\nfour\nfive")}));
-        assert!(out.is_empty());
-        let flushed = t.flush_group();
-        assert!(t.running().is_empty());
-        assert_eq!(flushed[0], TranscriptEntry::Tool(ToolLine {
-            status: ToolStatus::Completed,
-            verb: "Read".into(),
-            title: "README.md".into(),
-            location: Some("README.md:3".into()),
-        }));
-        assert_eq!(flushed[1], TranscriptEntry::Dim("  one".into()));
-        assert_eq!(flushed[3], TranscriptEntry::Dim("  three".into()));
-        assert_eq!(flushed[4], TranscriptEntry::Dim("  … +2 lines (Ctrl-O)".into()));
-        assert_eq!(t.last_output(), Some(&("README.md".to_string(), "one\ntwo\nthree\nfour\nfive".to_string())));
-    }
-
-    #[test]
-    fn consecutive_completed_reads_group_and_duplicate_locations_are_omitted() {
-        let mut t = Tools::default();
-        t.set_paths(PathBuf::from("/home/rich/proj"), Some(PathBuf::from("/home/rich")));
-        let call = ToolCall::from_update(&json!({
-            "toolCallId": "d1", "title": "Read /home/rich/proj/src/a.rs", "kind": "read", "status": "completed",
-            "locations": [{"path": "/home/rich/proj/src/a.rs"}]
-        }));
-        let line = call.line_for(t.cwd(), t.home());
-        assert_eq!(line.title, "Read src/a.rs");
-        assert_eq!(line.location, None);
-        for i in 1..=30 {
-            assert!(t.call(&json!({"toolCallId": format!("r{i}"), "title": format!("Read f{i}.c"), "kind": "read", "status": "completed"})).is_empty());
-        }
-        let flushed = t.flush_group();
-        assert_eq!(flushed.len(), 1);
-        assert_eq!(flushed[0], TranscriptEntry::Tool(ToolLine {
-            status: ToolStatus::Completed, verb: String::new(), title: "Read 30 files".into(), location: None,
-        }));
-    }
-
-    #[test]
-    fn a_title_that_starts_with_the_verb_is_not_repeated() {
-        let call = ToolCall::from_update(&json!({"toolCallId": "x", "title": "Run tests", "kind": "execute"}));
-        assert_eq!(call.line().verb, "");
-        let call = ToolCall::from_update(&json!({"toolCallId": "x", "title": "cargo test", "kind": "execute",
-            "rawInput": {"command": "cargo test"}}));
-        assert_eq!(call.line().verb, "Run");
-        assert_eq!(call.subject().as_deref(), Some("cargo test"));
-    }
-
-    #[test]
-    fn diff_and_terminal_content_render_inline() {
-        let call = ToolCall::from_update(&json!({"toolCallId": "e", "title": "a.rs", "kind": "edit", "status": "completed",
-            "content": [
-                {"type": "diff", "path": "a.rs", "oldText": "a\nb\nc\n", "newText": "a\nB\nB2\nc\n"},
-                {"type": "terminal", "terminalId": "term-1"}
-            ]}));
-        let entries = call.entries(None, None);
-        assert_eq!(entries[1], TranscriptEntry::Dim("  ⎿ +2 −1 a.rs".into()));
-        assert_eq!(entries.last(), Some(&TranscriptEntry::Dim("  ⎿ terminal term-1".into())));
-    }
-
-    #[test]
-    fn turn_end_flushes_running_calls_and_a_later_end_prints_again() {
-        let mut t = Tools::default();
-        assert!(t.call(&json!({"toolCallId": "t1", "title": "x", "status": "in_progress"})).is_empty());
-        let flushed = t.flush();
-        assert!(matches!(&flushed[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::InProgress));
-        assert!(t.running().is_empty());
-        assert!(t.update(&json!({"toolCallId": "t1", "title": "y"})).is_empty());
-        let out = t.update(&json!({"toolCallId": "t1", "status": "failed"}));
-        assert!(matches!(&out[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::Failed && l.title == "y"));
-    }
-}
+#[path = "tools_tests.rs"]
+mod tests;

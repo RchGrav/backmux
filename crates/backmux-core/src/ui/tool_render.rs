@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::commands::TranscriptEntry;
 use super::diff::{diff_text, LineKind};
-use super::format_ui::{format_backmux_msg_result, format_display_path};
+use super::format_ui::{format_backmux_msg_result, format_display_path, sanitize_agent_text};
 use super::tools::{ToolCall, ToolLine, ToolStatus};
 
 /// Maximum live tail lines shown above the input while a command runs.
@@ -40,9 +40,9 @@ pub fn live_command_tail(call: &ToolCall) -> Vec<Line<'static>> {
 
 /// Builds the transcript entries for a single finished tool call:
 /// - tool header line (with clean cwd/`~` paths),
-/// - R3 concise `"Message sent."` / `"Message queued."` for `backmux_msg`,
+/// - concise `"Message sent."` / `"Message queued."` for `backmux_msg`,
 /// - inline diff lines (up to 12 lines + `… +N lines (Ctrl-G)`),
-/// - first 3 lines of text output + `… +N lines (Ctrl-O)` when > 3 lines.
+/// - first 3 lines of text output + `… +N lines (Ctrl-O)` when > 4 lines.
 pub fn finished_tool_entries(
     call: &ToolCall,
     cwd: Option<&Path>,
@@ -50,10 +50,11 @@ pub fn finished_tool_entries(
 ) -> Vec<TranscriptEntry> {
     let mut out = vec![TranscriptEntry::Tool(call.line_for(cwd, home))];
     let text_lines = collect_text_lines(&call.content);
-    if let Some(msg) = format_backmux_msg_result(&call.title, &text_lines) {
+    let refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
+    if let Some(msg) = format_backmux_msg_result(&call.title, &refs) {
         out.push(TranscriptEntry::Dim(format!("  {msg}")));
-    } else if !text_lines.is_empty() {
-        let preview = strip_command_preamble(&text_lines);
+    } else if !refs.is_empty() {
+        let preview = strip_command_preamble(&refs);
         // Never hide a single line behind "… +1 line (Ctrl-O)".
         if preview.len() <= COLLAPSE_HEAD_LINES + 1 {
             for line in preview {
@@ -71,11 +72,11 @@ pub fn finished_tool_entries(
         match c["type"].as_str() {
             Some("diff") => out.extend(inline_diff_entries(c, cwd, home)),
             Some("terminal") => {
-                let tid = c["terminalId"].as_str().unwrap_or("?");
+                let tid = sanitize_agent_text(c["terminalId"].as_str().unwrap_or("?"));
                 out.push(TranscriptEntry::Dim(format!("  ⎿ terminal {tid}")));
             }
             Some("content") if c["content"]["text"].is_null() => {
-                let kind = c["content"]["type"].as_str().unwrap_or("content");
+                let kind = sanitize_agent_text(c["content"]["type"].as_str().unwrap_or("content"));
                 out.push(TranscriptEntry::Dim(format!("  ⎿ [{kind}]")));
             }
             _ => {}
@@ -92,10 +93,10 @@ pub fn inline_diff_entries(
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Vec<TranscriptEntry> {
-    let raw_path = c["path"].as_str().unwrap_or_default();
+    let raw_path = sanitize_agent_text(c["path"].as_str().unwrap_or_default());
     let path = cwd
-        .map(|base| format_display_path(raw_path, base, home))
-        .unwrap_or_else(|| raw_path.to_string());
+        .map(|base| format_display_path(&raw_path, base, home))
+        .unwrap_or(raw_path);
     let d = diff_text(c["oldText"].as_str(), c["newText"].as_str().unwrap_or_default());
     let mut out = vec![TranscriptEntry::Dim(format!(
         "  ⎿ +{} −{} {path}",
@@ -127,7 +128,7 @@ pub fn inline_diff_entries(
             LineKind::Added => ("+", Style::default().fg(Color::Green)),
             LineKind::Removed => ("-", Style::default().fg(Color::Red)),
         };
-        let text = l.text.replace('\t', "    ");
+        let text = sanitize_agent_text(&l.text);
         out.push(TranscriptEntry::Styled(Line::from(vec![
             Span::styled(format!("  {num_str} "), dim),
             Span::styled(format!("{sign} {text}"), style),
@@ -202,26 +203,26 @@ fn select_balanced_diff_lines<'a>(
     head.to_vec()
 }
 
-/// Returns a single grouped summary entry for 2+ consecutive completed tool
-/// calls of the same kind (e.g. `✓ Read 30 files`).
-pub fn grouped_tool_entry(kind: &str, count: usize) -> TranscriptEntry {
+/// Returns the summary `ToolLine` for 2+ consecutive completed tool calls of
+/// the same kind (e.g. `✓ Read 30 files`).
+pub fn grouped_tool_line(kind: &str, count: usize) -> ToolLine {
     let label = match kind {
         "read" => format!("Read {count} files"),
         "search" => format!("Searched {count} places"),
-        "execute" => format!("Ran {count} commands"),
-        "edit" => format!("Edited {count} files"),
-        "delete" => format!("Deleted {count} files"),
-        "move" => format!("Moved {count} files"),
-        "fetch" => format!("Fetched {count} resources"),
-        "think" => format!("Thought {count} times"),
         _ => format!("Ran {count} tool calls"),
     };
-    TranscriptEntry::Tool(ToolLine {
+    ToolLine {
         status: ToolStatus::Completed,
         verb: String::new(),
         title: label,
         location: None,
-    })
+    }
+}
+
+/// Returns a single grouped summary entry for 2+ consecutive completed tool
+/// calls of the same kind (e.g. `✓ Read 30 files`).
+pub fn grouped_tool_entry(kind: &str, count: usize) -> TranscriptEntry {
+    TranscriptEntry::Tool(grouped_tool_line(kind, count))
 }
 
 /// True if `call` contains any ACP `diff` content item.
@@ -229,13 +230,16 @@ pub fn has_diff_content(call: &ToolCall) -> bool {
     call.content.iter().any(|c| c["type"].as_str() == Some("diff"))
 }
 
-/// Collects all text lines from `content` items of type `"content"`.
-pub fn collect_text_lines(content: &[Value]) -> Vec<&str> {
+/// Collects all sanitized text lines from `content` items of type `"content"`.
+pub fn collect_text_lines(content: &[Value]) -> Vec<String> {
     content
         .iter()
         .filter(|c| c["type"] == "content")
         .filter_map(|c| c["content"]["text"].as_str())
-        .flat_map(str::lines)
+        .flat_map(|t| {
+            let clean = sanitize_agent_text(t);
+            clean.lines().map(str::to_string).collect::<Vec<_>>()
+        })
         .collect()
 }
 

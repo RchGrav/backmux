@@ -1,15 +1,79 @@
-//! UI display formatting helpers for `backmux msg` headers (R1), clean
-//! workspace-relative / `~`-prefixed paths (R2), and `backmux_msg` MCP tool
-//! results (R3).
+//! UI display formatting helpers:
+//! - ANSI/control-character sanitization for all untrusted agent text,
+//! - parsing broker-tagged `backmux msg` headers into sender + body,
+//! - formatting file paths relative to `cwd` or `$HOME` (never `../../../` chains),
+//! - formatting `backmux_msg` MCP tool JSON responses concisely.
 
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-/// R1: Parses an agent-facing `backmux msg` header:
+/// Strips ANSI/VT escape sequences (CSI, OSC, DCS, 2-byte ESC) and C0/C1
+/// control characters (except `\n`), expanding `\t` to 4 spaces. Applied at
+/// every boundary where agent-supplied text enters the terminal UI.
+pub fn sanitize_agent_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                // CSI: ESC [ ... final byte 0x40..=0x7E
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: ESC ] ... BEL or ST (ESC \)
+                Some(']') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                // DCS / SOS / PM / APC: ESC P/X/^/_ ... ST (ESC \)
+                Some('P' | 'X' | '^' | '_') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                // Two-byte escape sequence
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if ch == '\t' {
+            out.push_str("    ");
+        } else if ch == '\n' {
+            out.push('\n');
+        } else if ch == '\r' || ch.is_control() {
+            // Drop C0/C1 control characters (including BEL, BS, CR, DEL, 0x80..=0x9F).
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Parses a broker-delivered `backmux msg` header:
 /// `[msg from <sender> to <target>...] <body>`.
-/// Returns `Some((sender, body))` when present so the UI can display a clean
-/// dim `"Message from <sender>"` line followed by the message text.
+/// Callers must only invoke this for updates carrying `_meta.backmux.msg` so
+/// user-typed text starting with `"[msg from ..."` is never misclassified.
 pub fn parse_backmux_msg(text: &str) -> Option<(&str, &str)> {
     let trimmed = text.trim_start();
     let rest = trimmed.strip_prefix("[msg from ")?;
@@ -27,7 +91,7 @@ pub fn parse_backmux_msg(text: &str) -> Option<(&str, &str)> {
     Some((sender, body))
 }
 
-/// R2: Formats a file path (with optional `:line` suffix) cleanly for display:
+/// Formats a file path (with optional `:line` suffix) cleanly for display:
 /// - relative to `cwd` when inside `cwd`,
 /// - `~/<rest>` when inside `home`,
 /// - normalized absolute path otherwise (never a `../../../...` chain).
@@ -42,7 +106,6 @@ pub fn format_display_path(raw: &str, cwd: &Path, home: Option<&Path>) -> String
     } else if path_part.starts_with("../") || path_part == ".." || path_part.starts_with("./") {
         normalize_lexical(&cwd.join(p))
     } else {
-        // Already a clean relative path (e.g. "src/foo.c", "README.md").
         return raw.to_string();
     };
 
@@ -76,9 +139,13 @@ pub fn format_display_path(raw: &str, cwd: &Path, home: Option<&Path>) -> String
     }
 }
 
-/// R2: Replaces any `../...` or absolute path tokens inside a tool title with
-/// their clean display form.
-pub fn format_title_paths(title: &str, cwd: &Path, home: Option<&Path>) -> String {
+/// Replaces `../...` or absolute path tokens inside file-oriented tool titles
+/// (`read`, `edit`, `delete`, `move`, `search`) with their clean display form.
+/// Never rewrites `execute` command text so shell commands stay verbatim.
+pub fn format_title_paths(kind: &str, title: &str, cwd: &Path, home: Option<&Path>) -> String {
+    if !matches!(kind, "read" | "edit" | "delete" | "move" | "search") {
+        return title.to_string();
+    }
     let mut out = String::with_capacity(title.len());
     let mut first = true;
     for tok in title.split(' ') {
@@ -95,7 +162,7 @@ pub fn format_title_paths(title: &str, cwd: &Path, home: Option<&Path>) -> Strin
     out
 }
 
-/// R3: Formats a `backmux_msg` MCP tool's JSON result (`{"status":"sent"}` or
+/// Formats a `backmux_msg` MCP tool's JSON result (`{"status":"sent"}` or
 /// `{"status":"queued"}`) as `"Message sent."` or `"Message queued."`.
 pub fn format_backmux_msg_result(tool_title: &str, text_lines: &[&str]) -> Option<&'static str> {
     if !tool_title.to_ascii_lowercase().contains("backmux_msg") {
@@ -154,6 +221,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sanitizes_osc_csi_and_control_bytes() {
+        let evil = "ok\x1b]0;PWNED\x07 \x1b[31mred\x1b[0m\tcol\r\nnext\x08!";
+        let clean = sanitize_agent_text(evil);
+        assert_eq!(clean, "ok red    col\nnext!");
+        assert!(!clean.contains('\x1b') && !clean.contains('\x07') && !clean.contains('\x08'));
+    }
+
+    #[test]
     fn parses_backmux_msg_header_and_ignores_ordinary_text() {
         let raw = "[msg from curious_blade to trained_kernel; reply with the backmux_msg tool to curious_blade] Reply with exactly: got it";
         assert_eq!(
@@ -168,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_paths_relative_to_cwd_or_home_never_dotdot_chains() {
+    fn formats_file_tool_paths_but_leaves_execute_commands_verbatim() {
         let cwd = Path::new("/home/rich/proj/sub");
         let home = Some(Path::new("/home/rich"));
         assert_eq!(
@@ -184,8 +259,16 @@ mod tests {
             "/etc/hosts"
         );
         assert_eq!(
-            format_title_paths("Read ../../../../home/rich/.config/backmux/msg.json", cwd, home),
+            format_title_paths("read", "Read ../../../../home/rich/.config/backmux/msg.json", cwd, home),
             "Read ~/.config/backmux/msg.json"
+        );
+        assert_eq!(
+            format_title_paths("execute", "cd /tmp && rm -rf /work/build", cwd, home),
+            "cd /tmp && rm -rf /work/build"
+        );
+        assert_eq!(
+            format_title_paths("execute", "grep -rn /TODO/ src", cwd, home),
+            "grep -rn /TODO/ src"
         );
     }
 

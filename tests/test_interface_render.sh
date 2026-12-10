@@ -85,7 +85,7 @@ run_render_checks() {
     || fail "send /agent ($tag) failed"
   expect "$pane" 'idle · controller'
 
-  # --- Item 8 & 12: Markdown rendering + 1-blank-line block spacing ---
+  # --- Markdown rendering + 1-blank-line block spacing ---
   "$BM" send "$pane" 'markdown' --enter || fail "send markdown ($tag) failed"
   expect "$pane" 'Done with markdown.' 12000
   expect "$pane" 'idle · controller' 6000
@@ -105,14 +105,19 @@ assert "|------|" not in screen, f"{tag}: raw markdown table separator shown:\n{
 assert "fn sample_code() -> i32 {" in screen, f"{tag}: code block content missing:\n{screen}"
 assert "┌" in screen and "│" in screen and "└" in screen, f"{tag}: box-drawn table missing:\n{screen}"
 assert "main.c" in screen and "+10 -2" in screen, f"{tag}: table cells missing:\n{screen}"
-# No 2+ trailing blank lines after Done with markdown. before the input rule:
+# No 2+ consecutive blank lines inside the markdown block:
 lines = screen.splitlines()
 idx_done = next((i for i, l in enumerate(lines) if "Done with markdown." in l), None)
 idx_rule = next((i for i, l in enumerate(lines) if l.startswith("────")), None)
-assert idx_done is not None and idx_rule is not None
+assert idx_done is not None and idx_rule is not None, f"{tag}: missing done or rule:\n{screen}"
+idx_prompt = next((i for i, l in enumerate(lines) if "> markdown" in l), 0)
+body_lines = lines[idx_prompt:idx_done + 1]
+for i in range(len(body_lines) - 1):
+    assert not (body_lines[i].strip() == "" and body_lines[i + 1].strip() == ""), \
+        f"{tag}: 2+ consecutive blank lines inside markdown block:\n{screen}"
 PY
 
-  # --- Item 9: Live 5-line command tail + 3-line completion collapse ---
+  # --- Live 5-line command tail + 3-line completion collapse ---
   "$BM" send "$pane" 'cmd-stream' --enter || fail "send cmd-stream ($tag) failed"
   expect "$pane" 'cmd-out-line-07' 8000
   snap "$pane" "${tag}_2a_cmd_live"
@@ -127,8 +132,14 @@ tag, path = sys.argv[1], sys.argv[2]
 screen = pathlib.Path(path).read_text()
 assert "cmd-out-line-01" in screen and "cmd-out-line-03" in screen, f"{tag}: first 3 lines missing:\n{screen}"
 assert "… +7 lines (Ctrl-O)" in screen, f"{tag}: completion collapse missing '… +7 lines (Ctrl-O)':\n{screen}"
-# Block spacing: exactly 1 blank line between tool block and final answer:
+# Block spacing: exactly 1 blank line between previous answer and > cmd-stream,
+# and between tool block and final answer:
 lines = screen.splitlines()
+idx_done = next((i for i, l in enumerate(lines) if "Done with markdown." in l), None)
+idx_cmd = next((i for i, l in enumerate(lines) if "> cmd-stream" in l), None)
+if idx_done is not None and idx_cmd is not None:
+    assert idx_cmd - idx_done == 2 and lines[idx_done + 1].strip() == "", \
+        f"{tag}: expected 1 blank line after markdown before > cmd-stream (got {idx_cmd - idx_done - 1}):\n{screen}"
 idx_col = next((i for i, l in enumerate(lines) if "… +7 lines (Ctrl-O)" in l), None)
 idx_ans = next((i for i, l in enumerate(lines) if "Command finished." in l), None)
 assert idx_col is not None and idx_ans is not None, f"{tag}: missing collapse or answer:\n{screen}"
@@ -136,7 +147,7 @@ assert idx_ans - idx_col == 2 and lines[idx_col + 1].strip() == "", \
     f"{tag}: expected exactly 1 blank line between tool collapse and answer (got {idx_ans - idx_col - 1}):\n{screen}"
 PY
 
-  # --- Item 10: Inline edit diff with line numbers + Ctrl-G overflow ---
+  # --- Inline edit diff with line numbers + Ctrl-G overflow ---
   "$BM" send "$pane" 'big-edit' --enter || fail "send big-edit ($tag) failed"
   expect "$pane" 'Big edit done.' 10000
   expect "$pane" 'idle · controller' 6000
@@ -147,11 +158,11 @@ import pathlib, sys
 tag, path = sys.argv[1], sys.argv[2]
 screen = pathlib.Path(path).read_text()
 assert "old_line_01 = 1" in screen, f"{tag}: inline removed diff line missing:\n{screen}"
-assert "new_line_01 = 2" in screen, f"{tag}: Fix 8 balanced inline added diff line missing:\n{screen}"
+assert "new_line_01 = 2" in screen, f"{tag}: balanced inline added diff line missing:\n{screen}"
 assert "(Ctrl-G)" in screen, f"{tag}: inline diff overflow '(Ctrl-G)' missing:\n{screen}"
 PY
 
-  # --- Item 11 & 17: Consecutive tool grouping + Ctrl-O full detailed transcript ---
+  # --- Consecutive tool grouping + Ctrl-O full detailed transcript ---
   "$BM" send "$pane" 'many' --enter || fail "send many ($tag) failed"
   expect "$pane" 'All 30 reads complete.' 10000
   expect "$pane" 'idle · controller' 6000
@@ -177,9 +188,9 @@ PY
   local after_ctrl_o="$TMP/after_ctrl_o_${tag}.txt"
   "$BM" peek "$pane" >"$after_ctrl_o"
   diff -u "$before_ctrl_o" "$after_ctrl_o" \
-    || fail "($tag) Fix 4: Ctrl-O open/close x2 mutated primary screen"
+    || fail "($tag) Ctrl-O open/close x2 mutated primary screen"
 
-  # --- Item 14 & U5: Clean Esc interrupt on unresponsive agent ---
+  # --- Clean Esc interrupt on unresponsive agent ---
   "$BM" send "$pane" 'hang' --enter || fail "send hang ($tag) failed"
   expect "$pane" 'slow-job' 6000
   "$BM" send "$pane" -k Escape || fail "send Esc hang ($tag) failed"
@@ -188,7 +199,7 @@ PY
   snap "$pane" "${tag}_5_interrupt"
   grep -q 'Interrupt sent.' "$SNAP_FILE" \
     && fail "($tag) old 'Interrupt sent.' text still shown:\n$(cat "$SNAP_FILE")"
-  # Input is immediately usable and queues a prompt while stopping (Fix 3: printed once when sent, no noisy notices).
+  # Input is immediately usable and queues a prompt while stopping (printed once when sent).
   "$BM" send "$pane" 'after-interrupt' --enter || fail "send queued prompt ($tag) failed"
   expect "$pane" 'Render reply to after-interrupt.' 10000
   expect "$pane" 'idle · controller' 6000
@@ -198,45 +209,45 @@ PY
 import pathlib, sys
 tag, path = sys.argv[1], sys.argv[2]
 screen = pathlib.Path(path).read_text()
-assert screen.count("> after-interrupt") == 1, f"{tag}: Fix 3 queued prompt echoed more than once:\n{screen}"
-assert "Sending the queued message." not in screen, f"{tag}: Fix 3 noisy queued notice still shown:\n{screen}"
+assert screen.count("> after-interrupt") == 1, f"{tag}: queued prompt echoed more than once:\n{screen}"
+assert "Sending the queued message." not in screen, f"{tag}: noisy queued notice still shown:\n{screen}"
 PY
 
-  # --- R1, R2, R3: backmux msg header, clean ~/cwd paths (no ../../../ or dup), backmux_msg JSON ---
+  # --- Incoming backmux msg header, clean ~/cwd paths, and backmux_msg JSON ---
   "$BM" send "$pane" 'r2-r3' --enter || fail "send r2-r3 ($tag) failed"
-  expect "$pane" 'R2-R3 complete.' 10000
+  expect "$pane" 'Path and msg formatting complete.' 10000
   expect "$pane" 'idle · controller' 6000
   local broker_id
   broker_id="$("$BM" list | awk '$3 == "Service" { print $1; exit }')"
-  [ -n "$broker_id" ] || fail "($tag) could not find broker id for R1 msg"
+  [ -n "$broker_id" ] || fail "($tag) could not find broker id for backmux msg"
   "$BM" msg "$broker_id" "Reply with exactly: got it" >/dev/null 2>&1 \
     || fail "($tag) backmux msg failed"
   expect "$pane" 'got it' 10000
   expect "$pane" 'idle · controller' 6000
   "$BM" wait "$pane" --idle 300 --timeout 3000 >/dev/null || true
-  snap "$pane" "${tag}_5b_r1_r3"
+  snap "$pane" "${tag}_5b_msg_paths"
   python3 - "$tag" "$SNAP_FILE" <<'PY'
 import pathlib, sys
 tag, path = sys.argv[1], sys.argv[2]
 screen = pathlib.Path(path).read_text()
-# R1: clean sender + body, no raw [msg from ...] header, and no double blank lines (Fix 1)
-assert "Message from " in screen, f"{tag}: R1 missing 'Message from ':\n{screen}"
-assert "Reply with exactly: got it" in screen, f"{tag}: R1 missing body:\n{screen}"
-assert "[msg from" not in screen, f"{tag}: R1 raw [msg from header leaked:\n{screen}"
+# Clean sender + body, no raw [msg from ...] header, and no double blank lines
+assert "Message from " in screen, f"{tag}: missing 'Message from ':\n{screen}"
+assert "Reply with exactly: got it" in screen, f"{tag}: missing message body:\n{screen}"
+assert "[msg from" not in screen, f"{tag}: raw [msg from header leaked:\n{screen}"
 idx_msg = next((i for i, l in enumerate(screen.splitlines()) if "Reply with exactly: got it" in l), None)
 idx_got = next((i for i, l in enumerate(screen.splitlines()) if l.strip() == "got it"), None)
 if idx_msg is not None and idx_got is not None:
-    assert idx_got - idx_msg <= 2, f"{tag}: Fix 1 extra blank lines after Message from:\n{screen}"
-# R2: ~/... path, no ../../../ chain, no duplicate location
-assert "../../../" not in screen, f"{tag}: R2 ../../../ path leaked:\n{screen}"
-assert "~/.config/backmux/backmux_msg.json" in screen, f"{tag}: R2 clean ~ path missing:\n{screen}"
-assert screen.count("~/.config/backmux/backmux_msg.json") == 1, f"{tag}: R2 duplicated location:\n{screen}"
-# R3: concise Message sent., no raw JSON
-assert "Message sent." in screen, f"{tag}: R3 missing 'Message sent.':\n{screen}"
-assert '{"status":"sent"}' not in screen, f"{tag}: R3 raw JSON leaked:\n{screen}"
+    assert idx_got - idx_msg <= 2, f"{tag}: extra blank lines after Message from:\n{screen}"
+# Clean ~/... path, no ../../../ chain, no duplicate location
+assert "../../../" not in screen, f"{tag}: ../../../ path leaked:\n{screen}"
+assert "~/.config/backmux/backmux_msg.json" in screen, f"{tag}: clean ~ path missing:\n{screen}"
+assert screen.count("~/.config/backmux/backmux_msg.json") == 1, f"{tag}: duplicated location:\n{screen}"
+# Concise Message sent., no raw JSON
+assert "Message sent." in screen, f"{tag}: missing 'Message sent.':\n{screen}"
+assert '{"status":"sent"}' not in screen, f"{tag}: raw JSON leaked:\n{screen}"
 PY
 
-  # --- Item 15 & Decision A: Prefix-only / and . menus, collisions, dot plain text ---
+  # --- Prefix-only / and . menus, collisions, dot plain text ---
   # /mo must NOT match /purge (whose description contains "Remove").
   "$BM" send "$pane" --text '/mo' || fail "send /mo ($tag) failed"
   expect "$pane" '/monitor' 4000
@@ -245,11 +256,11 @@ PY
   grep -q 'renderfake:' "$SNAP_FILE" && fail "($tag) old harness:cmd prefix still shown:\n$(cat "$SNAP_FILE")"
   "$BM" send "$pane" -k C-u || true
 
-  # /help collision: agent's /help first, Backmux's /help second; [Backmux] never truncated (Fix 5); Enter runs agent's.
+  # /help collision: agent's /help first, Backmux's /help second; [Backmux] never truncated; Enter runs agent's.
   "$BM" send "$pane" --text '/help' || fail "send /help ($tag) failed"
   expect "$pane" 'Agent help command' 4000
   snap "$pane" "${tag}_6b_help_collision"
-  grep -q '\[Backmux\]' "$SNAP_FILE" || fail "($tag) Fix 5: [Backmux] source label truncated:\n$(cat "$SNAP_FILE")"
+  grep -q '\[Backmux\]' "$SNAP_FILE" || fail "($tag) [Backmux] source label truncated:\n$(cat "$SNAP_FILE")"
   "$BM" send "$pane" --enter || fail "send Enter on /help ($tag) failed"
   expect "$pane" 'Render reply to /help.' 6000
   expect "$pane" 'idle · controller' 5000
@@ -280,7 +291,7 @@ PY
   expect "$pane" 'BACKMUX ID' 6000
   snap "$pane" "${tag}_6d_dot_ps"
   grep -Eq 'BACKMUX ID.*STATUS' "$SNAP_FILE" \
-    || fail "($tag) Fix 7: .ps header wrapped STATUS onto a second line:\n$(cat "$SNAP_FILE")"
+    || fail "($tag) .ps header wrapped STATUS onto a second line:\n$(cat "$SNAP_FILE")"
 
   # Plain text starting with '.' that is NOT a Backmux command reaches the agent unchanged.
   "$BM" send "$pane" './configure fails' --enter || fail "send ./configure ($tag) failed"
@@ -288,7 +299,7 @@ PY
   "$BM" send "$pane" '.env is missing' --enter || fail "send .env ($tag) failed"
   expect "$pane" 'Render reply to .env is missing.' 6000
 
-  # --- Item 16: /clear starts a fresh ACP session with the same agent ---
+  # --- /clear starts a fresh ACP session with the same agent ---
   "$BM" send "$pane" 'which-session' --enter || fail "send which-session 1 ($tag) failed"
   expect "$pane" 'Active session: render-session-1' 6000
   "$BM" send "$pane" '/clear' --enter || fail "send /clear ($tag) failed"
