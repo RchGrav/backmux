@@ -2,9 +2,10 @@
 # Harnesses that only need narrow writable state keep their root folder on a
 # private tmpfs_root (projecting host configs read-only). Harnesses that use
 # directory-entry locks (mkdir/rmdir, flock) and atomic-rename credential writes
-# share their config root read-write (rw_root / rw_root_env) with existing config
-# entries overmounted read-only (ro_entry) and script/transient subdirs isolated
-# on private tmpfs (tmpfs_entry) or private ephemeral files (ephemeral_file).
+# share their config root read-write (rw_root / rw_root_env) with DEFAULT-DENY
+# read-only overmounts for EVERY existing entry outside the explicit rw_entry
+# write allow-list, harmless RO placeholders for absent auto-loaded configs, and
+# private tmpfs over script, daemon, control, and transient subdirs.
 #
 # Format:
 #   [harness:NAME]           Matches executable basename NAME, NAME-*, or NAME_*.
@@ -13,10 +14,19 @@
 #                            skipping listed ephemeral entries. Top-level symlinks are
 #                            recreated in the tmpfs.
 #   rw_root ~/PATH           Bind-mount host ~/PATH read-write (created 0700 if absent).
+#                            Every existing entry in ~/PATH is bind-mounted read-only
+#                            unless matched by rw_entry, tmpfs_entry, ephemeral_file, or
+#                            seed_env_file.
 #   rw_root_env ENV ~/PATH   Like rw_root, but when host ENV is set to a safe absolute path,
 #                            mount and keep ENV instead of ~/PATH; when unset, leave ENV unset.
-#   ro_entry NAME            Under the active rw_root, bind-mount existing NAME (file, dir,
-#                            or symlink target) read-only so host configs stay immutable.
+#   rw_entry PATTERN         Under the active rw_root, allow existing entry matching PATTERN
+#                            (supports '*' wildcards) to remain writable on the host.
+#   ro_placeholder_dir NAME  Under the active rw_root, if NAME is absent on host, safely
+#                            create an empty 0700 directory (bound RO by default-deny).
+#   ro_placeholder_file NAME Under the active rw_root, if NAME is absent on host, safely
+#                            create an empty 0600 file (bound RO by default-deny).
+#   ro_placeholder_json NAME Under the active rw_root, if NAME is absent on host, safely
+#                            create a 0600 "{}\n" JSON file (bound RO by default-deny).
 #   tmpfs_entry NAME         Under the active rw_root, ensure host dir NAME exists (0700,
 #                            O_NOFOLLOW) and overmount it with a private writable tmpfs.
 #   ephemeral_file NAME      Under the active rw_root, overmount existing regular file NAME
@@ -37,38 +47,54 @@
 # Verified via ptrace in scratch HOME: OAuth refresh uses mkdir/rmdir locks
 # (.oauth_refresh.lock, .storage-write.lock) and atomic temp+rename writes to
 # .credentials.json, so ~/.claude (or validated host CLAUDE_CONFIG_DIR) is shared
-# read-write. Existing configs stay read-only; session-env, shell-snapshots,
-# daemon, ide, and transient dirs use private tmpfs. When CLAUDE_CONFIG_DIR is
-# unset on host, it stays unset and host ~/.claude.json is seeded into private HOME.
+# read-write. Default-deny RO protects every existing entry outside rw_entry plus
+# RO placeholders for absent config paths; session-env, shell-snapshots, daemon,
+# ide, and caches use private tmpfs.
 # source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR)
 # source: crates/backmux-core/src/acp/harnesses.rs
 rw_root_env CLAUDE_CONFIG_DIR ~/.claude
 seed_file ~/.claude.json ~/.claude.json
 seed_env_file .claude.json
-ro_entry settings.json
-ro_entry settings.local.json
-ro_entry CLAUDE.md
-ro_entry keybindings.json
-ro_entry daemon.json
-ro_entry statusline.sh
-ro_entry commands
-ro_entry agents
-ro_entry hooks
-ro_entry plugins
-ro_entry skills
-ro_entry output-styles
-ro_entry themes
-ro_entry monitors
-ro_entry workflows
+rw_entry projects
+rw_entry sessions
+rw_entry jobs
+rw_entry paste-cache
+rw_entry todos
+rw_entry statsig
+rw_entry plans
+rw_entry file-history
+rw_entry debug
+rw_entry history.jsonl
+rw_entry .credentials.json
+rw_entry .credentials.json.sealed
+rw_entry .oauth_refresh.lock*
+rw_entry .storage-write.lock*
+rw_entry .hybrid_oauth_refresh.lock*
+rw_entry .cloud_sessions_oauth_refresh.lock*
+rw_entry .design_oauth_refresh.lock*
+ro_placeholder_dir hooks
+ro_placeholder_dir agents
+ro_placeholder_dir commands
+ro_placeholder_dir skills
+ro_placeholder_dir plugins
+ro_placeholder_dir output-styles
+ro_placeholder_dir themes
+ro_placeholder_dir monitors
+ro_placeholder_dir workflows
+ro_placeholder_file CLAUDE.md
+ro_placeholder_json settings.json
+ro_placeholder_json settings.local.json
+ro_placeholder_json keybindings.json
+ro_placeholder_json daemon.json
 tmpfs_entry session-env
 tmpfs_entry shell-snapshots
+tmpfs_entry daemon
+tmpfs_entry ide
 tmpfs_entry backups
 tmpfs_entry cache
 tmpfs_entry telemetry
 tmpfs_entry downloads
 tmpfs_entry feedback
-tmpfs_entry daemon
-tmpfs_entry ide
 ephemeral_file daemon.log
 ephemeral_file mcp-needs-auth-cache.json
 ephemeral_file .last-cleanup
@@ -78,18 +104,32 @@ ephemeral_file .last-update-result.json
 # Codex CLI and codex-acp (OpenAI).
 # Verified via ptrace in scratch HOME: auth writes flock auth.lock + auth.json.lock
 # and atomically rename .auth-<rand> onto auth.json (plus SQLite WAL state files),
-# so ~/.codex (or validated host CODEX_HOME) is shared read-write while existing
-# configs stay read-only and transient dirs use private tmpfs.
+# so ~/.codex (or validated host CODEX_HOME) is shared read-write. Default-deny RO
+# protects every existing entry outside rw_entry plus RO placeholders for absent
+# config paths; app-server-control, app-server-daemon, cache, and tmp use private tmpfs.
 # source: crates/backmux-core/src/acp/harnesses.rs
 rw_root_env CODEX_HOME ~/.codex
-ro_entry config.toml
-ro_entry AGENTS.md
-ro_entry AGENTS.override.md
-ro_entry hooks.json
-ro_entry rules
-ro_entry agents
-ro_entry skills
-ro_entry packages
+rw_entry sessions
+rw_entry log
+rw_entry history.jsonl
+rw_entry auth.json
+rw_entry auth.lock
+rw_entry auth.json.lock
+rw_entry session_index.jsonl
+rw_entry slash_command_usage
+rw_entry models_cache.json
+rw_entry *.sqlite*
+ro_placeholder_dir rules
+ro_placeholder_dir agents
+ro_placeholder_dir skills
+ro_placeholder_dir plugins
+ro_placeholder_dir packages
+ro_placeholder_file AGENTS.md
+ro_placeholder_file AGENTS.override.md
+ro_placeholder_file config.toml
+ro_placeholder_json hooks.json
+tmpfs_entry app-server-control
+tmpfs_entry app-server-daemon
 tmpfs_entry cache
 tmpfs_entry tmp
 
@@ -97,16 +137,33 @@ tmpfs_entry tmp
 # Antigravity agy and agy-acp-server (Google).
 # Verified via ptrace in scratch HOME: writes jetski_state.pbtxt (0600) via atomic
 # temp+renameat2, reads antigravity-oauth-token, and maintains SQLite WAL state
-# inside ~/.gemini/antigravity-cli, so it is shared read-write while existing
-# configs stay read-only and crashes/cache use private tmpfs.
+# inside ~/.gemini/antigravity-cli, so it is shared read-write. Default-deny RO
+# protects every existing entry (including bin/agentapi) outside rw_entry plus RO
+# placeholders for absent config paths; daemon, persistent_terminals, crashes, and
+# cache use private tmpfs.
 # source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs), crates/backmux-core/src/acp/harnesses.rs
 rw_root ~/.gemini/antigravity-cli
-ro_entry settings.json
-ro_entry hooks.json
-ro_entry secplugins
-ro_entry skills
-ro_entry rules
-ro_entry plugins
+rw_entry conversations
+rw_entry brain
+rw_entry annotations
+rw_entry implicit
+rw_entry history.jsonl
+rw_entry conversation_summaries.db*
+rw_entry jetski_state.pbtxt
+rw_entry antigravity-oauth-token
+rw_entry presence
+rw_entry log
+rw_entry cli.log
+rw_entry last_check.timestamp
+ro_placeholder_dir bin
+ro_placeholder_dir secplugins
+ro_placeholder_dir skills
+ro_placeholder_dir rules
+ro_placeholder_dir plugins
+ro_placeholder_json settings.json
+ro_placeholder_json hooks.json
+tmpfs_entry daemon
+tmpfs_entry persistent_terminals
 tmpfs_entry crashes
 tmpfs_entry cache
 dir ~/.local/share/agy
@@ -116,12 +173,27 @@ dir ~/.cache/agy
 # Antigravity CLI alias.
 # Verified via ptrace on agy in scratch HOME; alias from src/console/agents.c.
 rw_root ~/.gemini/antigravity-cli
-ro_entry settings.json
-ro_entry hooks.json
-ro_entry secplugins
-ro_entry skills
-ro_entry rules
-ro_entry plugins
+rw_entry conversations
+rw_entry brain
+rw_entry annotations
+rw_entry implicit
+rw_entry history.jsonl
+rw_entry conversation_summaries.db*
+rw_entry jetski_state.pbtxt
+rw_entry antigravity-oauth-token
+rw_entry presence
+rw_entry log
+rw_entry cli.log
+rw_entry last_check.timestamp
+ro_placeholder_dir bin
+ro_placeholder_dir secplugins
+ro_placeholder_dir skills
+ro_placeholder_dir rules
+ro_placeholder_dir plugins
+ro_placeholder_json settings.json
+ro_placeholder_json hooks.json
+tmpfs_entry daemon
+tmpfs_entry persistent_terminals
 tmpfs_entry crashes
 tmpfs_entry cache
 dir ~/.local/share/agy

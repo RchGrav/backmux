@@ -23,6 +23,26 @@ static bool is_under_hidden(const struct backmux_sandbox_cfg *cfg, const char *p
     return false;
 }
 
+static bool entry_glob_matches(const char *pat, const char *str) {
+    const char *star = NULL, *ss = str;
+    while (*str) {
+        if (*pat == '*') {
+            star = pat++;
+            ss = str;
+        } else if (*pat == *str) {
+            pat++;
+            str++;
+        } else if (star) {
+            pat = star + 1;
+            str = ++ss;
+        } else {
+            return false;
+        }
+    }
+    while (*pat == '*') pat++;
+    return *pat == '\0';
+}
+
 /* Return child name if path is a direct child of root (root + "/" + name, no further '/'). */
 static const char *direct_child_name(const char *root, const char *path) {
     size_t rlen = strlen(root);
@@ -30,6 +50,29 @@ static const char *direct_child_name(const char *root, const char *path) {
     const char *name = path + rlen + 1;
     if (!name[0] || strchr(name, '/') != NULL) return NULL;
     return name;
+}
+
+static bool is_in_list_exact(char const (*arr)[BACKMUX_PATH_MAX], int count, const char *full) {
+    for (int i = 0; i < count; i++) {
+        if (strcmp(arr[i], full) == 0) return true;
+    }
+    return false;
+}
+
+static bool is_seed_dst_exact(const struct backmux_sandbox_cfg *cfg, const char *full) {
+    for (int i = 0; i < cfg->seed_count; i++) {
+        if (strcmp(cfg->seed_files[i].dst, full) == 0) return true;
+    }
+    return false;
+}
+
+static bool is_rw_entry_allowed(const struct backmux_sandbox_cfg *cfg,
+                                const char *root, const char *name) {
+    for (int i = 0; i < cfg->rw_entry_count; i++) {
+        const char *pat = direct_child_name(root, cfg->rw_entries[i]);
+        if (pat && entry_glob_matches(pat, name)) return true;
+    }
+    return false;
 }
 
 /* Resolve symlink target relative to base_dir without touching the filesystem. */
@@ -298,31 +341,65 @@ static int mount_one_rw_root(const struct backmux_sandbox_cfg *cfg,
                                 root, strerror(errno));
         return -1;
     }
+    char proc_path[64];
+    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", root_fd);
+    int scan_fd = open(proc_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (scan_fd < 0) {
+        int saved = errno;
+        close(root_fd);
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "failed to scan harness root '%s': %s",
+                                root, strerror(saved));
+        return -1;
+    }
+    DIR *d = fdopendir(scan_fd);
+    if (!d) {
+        int saved = errno;
+        close(scan_fd);
+        close(root_fd);
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "fdopendir failed for harness root '%s': %s",
+                                root, strerror(saved));
+        return -1;
+    }
+
     char dst_root[BACKMUX_PATH_MAX];
     if (backmux_sandbox_join_newroot(newroot, root, dst_root, sizeof(dst_root)) != 0 ||
         backmux_sandbox_bind_mount_fd(root_fd, true, dst_root, false, err, err_cap) != 0) {
         int saved = errno;
+        closedir(d);
         close(root_fd);
         errno = saved;
         return -1;
     }
 
+    /* Default-deny read-only for every existing entry in root unless explicitly
+     * allow-listed as writable (rw_entry) or overmounted as private tmpfs/file. */
     int rc = 0;
-    for (int i = 0; i < cfg->ro_overlay_count && rc == 0; i++) {
-        const char *name = direct_child_name(root, cfg->ro_overlays[i]);
-        if (!name) continue;
-        rc = mount_ro_overlay_entry(cfg, newroot, root, root_fd, dst_root, name, err, err_cap);
+    struct dirent *de;
+    while (rc == 0 && (de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        char full[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", root, de->d_name) != 0) continue;
+        if (is_in_list_exact(cfg->rw_tmpfs_entries, cfg->rw_tmpfs_entry_count, full) ||
+            is_in_list_exact(cfg->ephemeral_files, cfg->ephemeral_file_count, full) ||
+            is_seed_dst_exact(cfg, full) ||
+            is_rw_entry_allowed(cfg, root, de->d_name)) {
+            continue;
+        }
+        rc = mount_ro_overlay_entry(cfg, newroot, root, dirfd(d), dst_root, de->d_name, err, err_cap);
     }
     for (int i = 0; i < cfg->rw_tmpfs_entry_count && rc == 0; i++) {
         const char *name = direct_child_name(root, cfg->rw_tmpfs_entries[i]);
         if (!name) continue;
-        rc = mount_tmpfs_overlay_entry(root, root_fd, dst_root, name, err, err_cap);
+        rc = mount_tmpfs_overlay_entry(root, dirfd(d), dst_root, name, err, err_cap);
     }
     if (rc == 0) {
-        rc = mount_staged_files(cfg, newroot, root, root_fd, dst_root, err, err_cap);
+        rc = mount_staged_files(cfg, newroot, root, dirfd(d), dst_root, err, err_cap);
     }
 
     int saved = errno;
+    closedir(d);
     close(root_fd);
     if (rc != 0) errno = saved;
     return rc;

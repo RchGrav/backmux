@@ -102,12 +102,6 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg,
         sbpl_append_escaped(&b, cfg->rw_roots[i]);
         sbpl_append(&b, "))\n");
     }
-    for (int i = 0; i < cfg->ro_overlay_count; i++) {
-        if (!cfg->ro_overlays[i][0]) continue;
-        sbpl_append(&b, "(deny file-write* (subpath ");
-        sbpl_append_escaped(&b, cfg->ro_overlays[i]);
-        sbpl_append(&b, "))\n");
-    }
     if (strcmp(cfg->network, "host") == 0) {
         sbpl_append(&b, "(allow network*)\n");
     }
