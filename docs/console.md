@@ -139,9 +139,14 @@ when available. An attach to an already ended process returns status 8. Use
 
 A program that closes its terminal and runs on (a daemon dropping its
 stdio) has nothing more to show, and nothing typed can reach it. Its broker
-lets the attached client go at once, without waiting for the program to
-exit, and the client says so: `backmux: web has closed its terminal and runs
-on; there is nothing to attach - see 'backmux logs web'`.
+waits at most 500 ms for the program's exit event, then closes the console
+without waiting for the program to exit. It lets the attached client go, and
+the client says so: `backmux: web has closed its terminal and runs on; there
+is nothing to attach - see 'backmux logs web'`. A `send --wait` or `wait`
+that the console took earlier is let go too. A `wait --match` whose text is
+on the last screen succeeds; otherwise the command says that the program
+closed its terminal and exits with status 8. A `wait` that includes `--exit`
+is answered when the program exits.
 
 Chat and split panes are composed by the attach client (`mux.c`) when
 requested. The broker still manages its own program's PTY, screen, and
