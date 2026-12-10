@@ -19,28 +19,145 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "linux"))]
 const MAX_DIRECT_SUN_PATH: usize = 100;
 
+#[allow(dead_code)]
+fn format_sock_pointer(sock_path: &Path, dev: u64, ino: u64) -> Vec<u8> {
+    let mut out = sock_path.as_os_str().as_bytes().to_vec();
+    out.extend_from_slice(format!("\n{dev}\n{ino}\n").as_bytes());
+    out
+}
+
+#[allow(dead_code)]
+fn parse_sock_pointer(data: &[u8]) -> io::Result<(PathBuf, u64, u64)> {
+    let text = std::str::from_utf8(data)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid socket pointer"))?;
+    let mut lines = text.lines();
+    let path_s = lines
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing socket path"))?;
+    let dev: u64 = lines
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing socket dev"))?
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid socket dev"))?;
+    let ino: u64 = lines
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing socket ino"))?
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid socket ino"))?;
+    Ok((PathBuf::from(path_s), dev, ino))
+}
+
+#[allow(dead_code)]
+fn lstat_path(path: &Path) -> io::Result<libc::stat> {
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in socket path"))?;
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::lstat(c_path.as_ptr(), &mut st) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(st)
+}
+
+#[allow(dead_code)]
+fn verify_short_sock_dir_and_target(
+    tdir: &Path,
+    sock_path: &Path,
+    expected_dev: u64,
+    expected_ino: u64,
+) -> io::Result<()> {
+    let my_uid = unsafe { libc::geteuid() };
+    let dst = lstat_path(tdir)?;
+    if (dst.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "short socket parent is not a directory",
+        ));
+    }
+    if dst.st_uid != my_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "short socket dir is not owned by current user",
+        ));
+    }
+    if (dst.st_mode & 0o777) != 0o700 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "short socket dir is not private 0700",
+        ));
+    }
+    let sst = lstat_path(sock_path)?;
+    if (sst.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "bridge target is not a Unix socket",
+        ));
+    }
+    if sst.st_uid != my_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "bridge socket is not owned by current user",
+        ));
+    }
+    if (sst.st_dev as u64) != expected_dev || (sst.st_ino as u64) != expected_ino {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "bridge socket device/inode mismatch",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn short_sock_base_dir() -> io::Result<PathBuf> {
+    let mut buf = vec![0u8; 256];
+    // SAFETY: buf is a valid writable buffer of length buf.len().
+    let n = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if n == 0 || n > buf.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            "confstr(_CS_DARWIN_USER_TEMP_DIR) failed",
+        ));
+    }
+    let raw = &buf[..n - 1];
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(raw)))
+}
+
+#[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
+fn short_sock_base_dir() -> io::Result<PathBuf> {
+    Ok(std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir))
+}
+
 #[cfg(not(target_os = "linux"))]
 fn mkdtemp_short_sock_dir() -> io::Result<PathBuf> {
-    let mut tmpl = b"/tmp/bmpx.XXXXXX\0".to_vec();
+    let base = short_sock_base_dir()?;
+    let mut tmpl = base.as_os_str().as_bytes().to_vec();
+    while tmpl.len() > 1 && tmpl.last() == Some(&b'/') {
+        tmpl.pop();
+    }
+    tmpl.extend_from_slice(b"/bmpx.XXXXXX\0");
     // SAFETY: tmpl is a mutable NUL-terminated buffer ending in XXXXXX.
     let ptr = unsafe { libc::mkdtemp(tmpl.as_mut_ptr().cast()) };
     if ptr.is_null() {
         return Err(io::Error::last_os_error());
     }
     tmpl.pop(); // drop trailing NUL
-    let dir = PathBuf::from(String::from_utf8_lossy(&tmpl).into_owned());
+    let dir = PathBuf::from(std::ffi::OsStr::from_bytes(&tmpl));
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
     Ok(dir)
 }
 
 #[cfg(not(target_os = "linux"))]
 fn verify_owned_socket(sock_path: &Path) -> io::Result<()> {
-    let c_path = CString::new(sock_path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in socket path"))?;
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::lstat(c_path.as_ptr(), &mut st) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let st = lstat_path(sock_path)?;
     if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -56,18 +173,29 @@ fn verify_owned_socket(sock_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Cleans up any short `/tmp/bmpx.*` socket directory referenced by `path` on
+/// Cleans up any short `bmpx.*` socket directory referenced by `path` on
 /// non-Linux platforms before `sandbox_dir` is removed.
 pub fn cleanup_short_sock_target(path: &Path) {
     #[cfg(not(target_os = "linux"))]
     {
         if let Ok(md) = fs::symlink_metadata(path) {
-            if md.is_file() && md.len() < 128 {
-                if let Ok(target) = fs::read_to_string(path) {
-                    let tp = Path::new(target.trim());
-                    if let Some(dir) = tp.parent() {
-                        if dir.starts_with("/tmp/bmpx.") {
-                            let _ = fs::remove_dir_all(dir);
+            if md.is_file() && md.len() < 256 {
+                if let Ok(data) = fs::read(path) {
+                    if let Ok((tp, _, _)) = parse_sock_pointer(&data) {
+                        if let Some(dir) = tp.parent() {
+                            let is_bmpx = dir
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.starts_with("bmpx."));
+                            if is_bmpx {
+                                if let Ok(dst) = lstat_path(dir) {
+                                    if (dst.st_mode & libc::S_IFMT) == libc::S_IFDIR
+                                        && dst.st_uid == unsafe { libc::geteuid() }
+                                    {
+                                        let _ = fs::remove_dir_all(dir);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -115,7 +243,12 @@ pub fn bind_unix_0600(path: &Path) -> io::Result<UnixListener> {
                 }
             };
             if let Err(e) = fs::set_permissions(&short_sock, fs::Permissions::from_mode(0o600))
-                .and_then(|_| fs::write(path, short_sock.as_os_str().as_bytes()))
+                .and_then(|_| lstat_path(&short_sock))
+                .and_then(|st| {
+                    let payload =
+                        format_sock_pointer(&short_sock, st.st_dev as u64, st.st_ino as u64);
+                    fs::write(path, payload)
+                })
                 .and_then(|_| fs::set_permissions(path, fs::Permissions::from_mode(0o600)))
             {
                 let _ = fs::remove_dir_all(&short_dir);
@@ -212,21 +345,17 @@ pub fn connect_unix_nofollow(path: &Path) -> io::Result<UnixStream> {
                 "bridge socket is not owned by current user",
             ));
         }
-        if (st.st_mode & libc::S_IFMT) == libc::S_IFREG && st.st_size > 0 && st.st_size < 128 {
-            let target = fs::read_to_string(path)?;
-            let tp = Path::new(target.trim());
+        if (st.st_mode & libc::S_IFMT) == libc::S_IFREG && st.st_size > 0 && st.st_size < 256 {
+            let data = fs::read(path)?;
+            let (tp, expected_dev, expected_ino) = parse_sock_pointer(&data)?;
             let Some(tdir) = tp.parent() else {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid socket target"));
-            };
-            let dmd = fs::symlink_metadata(tdir)?;
-            if !dmd.is_dir() || (dmd.permissions().mode() & 0o077) != 0 {
                 return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "short socket dir is not private 0700",
+                    io::ErrorKind::InvalidData,
+                    "invalid socket target",
                 ));
-            }
-            verify_owned_socket(tp)?;
-            return UnixStream::connect(tp);
+            };
+            verify_short_sock_dir_and_target(tdir, &tp, expected_dev, expected_ino)?;
+            return UnixStream::connect(&tp);
         }
         verify_owned_socket(path)?;
         UnixStream::connect(path)
@@ -269,5 +398,36 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn short_sock_pointer_verifies_dir_mode_owner_and_dev_ino() {
+        let mut r = [0u8; 8];
+        OsRng.fill_bytes(&mut r);
+        let dir = std::env::temp_dir().join(format!(
+            "bmpx.{}.{:016x}",
+            std::process::id(),
+            u64::from_le_bytes(r)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let sock = dir.join("s");
+        let _listener = UnixListener::bind(&sock).unwrap();
+        let st = lstat_path(&sock).unwrap();
+
+        let payload = format_sock_pointer(&sock, st.st_dev as u64, st.st_ino as u64);
+        let (parsed, dev, ino) = parse_sock_pointer(&payload).unwrap();
+        assert_eq!(parsed, sock);
+        assert_eq!(dev, st.st_dev as u64);
+        assert_eq!(ino, st.st_ino as u64);
+
+        verify_short_sock_dir_and_target(&dir, &sock, dev, ino).unwrap();
+        assert!(verify_short_sock_dir_and_target(&dir, &sock, dev, ino ^ 1).is_err());
+        assert!(verify_short_sock_dir_and_target(&dir, &sock, dev ^ 1, ino).is_err());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(verify_short_sock_dir_and_target(&dir, &sock, dev, ino).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

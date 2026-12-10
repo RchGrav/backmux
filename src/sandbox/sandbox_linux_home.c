@@ -133,41 +133,7 @@ int backmux_sandbox_home_create(const struct backmux_sandbox_cfg *cfg,
     return 0;
 }
 
-static void cleanup_git_placeholders(const char *root_dir) {
-    char manifest[BACKMUX_PATH_MAX];
-    if (!root_dir || !root_dir[0] ||
-        backmux_checked_snprintf(manifest, sizeof(manifest), "%s.gitph", root_dir) != 0) {
-        return;
-    }
-    FILE *f = fopen(manifest, "r");
-    if (!f) return;
-    char line[BACKMUX_PATH_MAX + 8];
-    while (fgets(line, sizeof(line), f) != NULL) {
-        size_t len = strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
-        if (len < 3 || line[1] != ' ') continue;
-        char kind = line[0];
-        const char *path = line + 2;
-        struct stat st;
-        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (kind == 'E' && st.st_size == 0) {
-            (void)unlink(path);
-        } else if (kind == 'D' && st.st_size == 2) {
-            int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-            if (fd >= 0) {
-                char buf[4] = {0};
-                ssize_t n = read(fd, buf, sizeof(buf));
-                close(fd);
-                if (n == 2 && buf[0] == '.' && buf[1] == '\n') (void)unlink(path);
-            }
-        }
-    }
-    fclose(f);
-    (void)unlink(manifest);
-}
-
 void backmux_sandbox_home_cleanup(const char *home_dir, const char *root_dir) {
-    cleanup_git_placeholders(root_dir);
     if (root_dir && root_dir[0]) rm_tree_path(root_dir);
     if (home_dir && home_dir[0]) rm_tree_path(home_dir);
 }

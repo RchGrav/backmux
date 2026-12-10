@@ -177,13 +177,32 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
 #else
     char bad_path[BACKMUX_PATH_MAX] = "";
     if (verify_root_owned_path(bin_path, bad_path, sizeof(bad_path)) != 0) {
-        fprintf(stderr,
-                "backmux: error: refusing to install an AppArmor userns profile for '%s' "
-                "because '%s' is writable by a non-root user (or missing).\n"
-                "Install backmux into a folder only root can write, remove any "
-                "~/.local/bin/backmux copy (or put the root-owned binary first on PATH), "
-                "and run:\n  sudo /abs/path/backmux sandbox setup\n",
-                bin_path, bad_path);
+        char root_bin[BACKMUX_PATH_MAX] = "";
+        static const char *const root_cands[] = {"/usr/local/bin/backmux", "/usr/bin/backmux"};
+        for (size_t i = 0; i < sizeof(root_cands) / sizeof(root_cands[0]); i++) {
+            char dummy[BACKMUX_PATH_MAX] = "";
+            if (verify_root_owned_path(root_cands[i], dummy, sizeof(dummy)) == 0) {
+                snprintf(root_bin, sizeof(root_bin), "%s", root_cands[i]);
+                break;
+            }
+        }
+        if (root_bin[0]) {
+            fprintf(stderr,
+                    "backmux: error: refusing to install an AppArmor userns profile for '%s' "
+                    "because '%s' is writable by a non-root user (or missing).\n"
+                    "Remove any ~/.local/bin/backmux copy (or put '%s' first on PATH) "
+                    "and run:\n  sudo %s sandbox setup\n",
+                    bin_path, bad_path, root_bin, root_bin);
+        } else {
+            fprintf(stderr,
+                    "backmux: error: refusing to install an AppArmor userns profile for '%s' "
+                    "because '%s' is writable by a non-root user (or missing).\n"
+                    "Install backmux into a folder only root can write, remove any "
+                    "~/.local/bin/backmux copy (or put the root-owned binary first on PATH), "
+                    "and run 'sudo <installed-backmux> sandbox setup' "
+                    "(or fix ownership on '%s' and run 'sudo %s sandbox setup').\n",
+                    bin_path, bad_path, bad_path, bin_path);
+        }
         return 1;
     }
     const char *aa_dir = "/etc/apparmor.d";

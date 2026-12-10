@@ -393,11 +393,15 @@ finally: s.close()"
             mkdir -p .git/modules/sub
             printf '[core]\n\tbare = false\n' > .git/modules/sub/config
             printf 'ref: refs/heads/main\n' > .git/modules/sub/HEAD
+            printf '[core]\n\t# host worktree cfg\n' > .git/config.worktree
             git worktree add -q -b wt-branch "$GIT_WT"
         )
         ORIG_CFG="$(cat "$GIT_WS/.git/config")"
+        ORIG_WT_CFG="$(cat "$GIT_WS/.git/config.worktree")"
         ORIG_SUB_CFG="$(cat "$GIT_WS/.git/modules/sub/config")"
         ORIG_WT_DOTGIT="$(cat "$GIT_WT/.git")"
+        WT_META_DIR="$GIT_WS/.git/worktrees/$(basename "$GIT_WT")"
+        ORIG_WT_COMMONDIR="$(cat "$WT_META_DIR/commondir")"
         out=""; rc=0
         out="$(cd "$GIT_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c '
             set -e
@@ -409,8 +413,7 @@ finally: s.close()"
             printf "#!/bin/sh\necho SANDBOX_HOOK\n" > .git/hooks/pre-commit
             chmod +x .git/hooks/pre-commit
             printf "\n# sandbox-only\n" >> .git/config
-            printf "/tmp/evil\n" > .git/commondir
-            printf "[core]\n\tfsmonitor = /tmp/evil\n" > .git/config.worktree
+            printf "\n# sandbox-wt-cfg\n" >> .git/config.worktree
             printf "\n# sub-sandbox\n" >> .git/modules/sub/config
             printf "*.sb-tmp\n" >> .git/info/exclude
             grep -q "sandbox-only" .git/config
@@ -419,13 +422,13 @@ finally: s.close()"
         ' 2>&1)" || rc=$?
         if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "GIT_PRIV_OK" && \
            [ "$(cat "$GIT_WS/.git/config")" = "$ORIG_CFG" ] && \
+           [ "$(cat "$GIT_WS/.git/config.worktree")" = "$ORIG_WT_CFG" ] && \
            [ "$(cat "$GIT_WS/.git/modules/sub/config")" = "$ORIG_SUB_CFG" ] && \
            [ ! -e "$GIT_WS/.git/hooks/pre-commit" ] && \
            [ ! -e "$GIT_WS/.git/commondir" ] && \
-           [ ! -e "$GIT_WS/.git/config.worktree" ] && \
            [ -z "$(git -C "$GIT_WS" status --short)" ] && \
            ! grep -q 'sb-tmp' "$GIT_WS/.git/info/exclude" 2>/dev/null; then
-            pass ".git + modules anti-rename, private config/commondir/config.worktree/hooks/info & placeholder cleanup"
+            pass ".git + modules anti-rename and private config/config.worktree/hooks/info isolation"
         else
             fail ".git private isolation (rc=$rc out=$out)"
         fi
@@ -434,11 +437,13 @@ finally: s.close()"
             set -e
             ! mv .git .gitx 2>/dev/null
             printf "gitdir: /tmp/evil\n" > .git
+            printf "/tmp/evil\n" > "'"$WT_META_DIR"'/commondir"
             echo WT_PRIV_OK
         ' 2>&1)" || rc=$?
         if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WT_PRIV_OK" && \
-           [ "$(cat "$GIT_WT/.git")" = "$ORIG_WT_DOTGIT" ]; then
-            pass "linked worktree .git file cannot be renamed or modified on host"
+           [ "$(cat "$GIT_WT/.git")" = "$ORIG_WT_DOTGIT" ] && \
+           [ "$(cat "$WT_META_DIR/commondir")" = "$ORIG_WT_COMMONDIR" ]; then
+            pass "linked worktree .git and commondir cannot be renamed or modified on host"
         else
             fail "linked worktree .git isolation (rc=$rc out=$out)"
         fi
