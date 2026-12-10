@@ -388,3 +388,48 @@ fn plain_user_text_starting_with_msg_from_is_not_reformatted() {
     let flushed = printed(&feed(&mut s, update_for("s1", "agent_message_chunk", "ok\n")));
     assert_eq!(flushed[0], TranscriptEntry::UserMessage("[msg from root] literal text".into()));
 }
+
+#[test]
+fn pending_clear_queues_prompt_refuses_duplicate_clear_and_accepts_new_commands() {
+    let mut s = joined_v1();
+    let clear1 = s.clear_session();
+    let req_id = sends(&clear1)[0]["id"].as_u64().unwrap();
+    // Second /clear while first is pending gets a clear notice, not an agent error.
+    let clear2 = s.clear_session();
+    assert!(sends(&clear2).is_empty());
+    assert!(printed(&clear2).iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("Already starting"))));
+    // Prompt submitted while /clear is pending is queued, not sent to old session.
+    let queued = s.prompt("hello new session");
+    assert!(sends(&queued).is_empty());
+    // available_commands_update for the pending new session is accepted before session/new reply.
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s2", "update": {"sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "review", "description": "Review code"}]}}
+    }));
+    assert_eq!(s.take_commands().unwrap()[0].name, "review");
+    // Once session/new replies with s2, queued prompt dispatches to s2!
+    let done = feed(&mut s, json!({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "s2"}}));
+    let sent = sends(&done);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["method"], "session/prompt");
+    assert_eq!(sent[0]["params"]["sessionId"], "s2");
+    assert_eq!(sent[0]["params"]["prompt"][0]["text"], "hello new session");
+}
+
+#[test]
+fn agent_error_messages_strip_escape_sequences() {
+    let mut s = joined_v1();
+    let sent = sends(&s.prompt("boom"));
+    let rid = sent[0]["id"].as_u64().unwrap();
+    let out = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "id": rid,
+        "error": {"code": -32000, "message": "\x1b]0;PWNED\x07\u{009B}31mfailed"}
+    })));
+    let notice_text = out.iter().find_map(|e| match e {
+        TranscriptEntry::Notice(t) => Some(t.as_str()),
+        _ => None,
+    }).unwrap();
+    assert!(!notice_text.contains('\x1b') && !notice_text.contains('\x07') && !notice_text.contains('\u{009B}'));
+    assert!(notice_text.contains("failed"));
+}

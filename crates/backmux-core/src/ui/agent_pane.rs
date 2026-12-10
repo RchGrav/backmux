@@ -478,20 +478,19 @@ impl AgentPane {
         }
     }
 
+    /// Active permission box lines for the `Ctrl-O` overlay footer, if any.
+    pub fn permission_overlay_lines(&self, width: u16) -> Vec<Line<'static>> {
+        self.attached.as_ref().and_then(|(s, _)| s.turn().permission_box()).map_or_else(Vec::new, |b| b.lines(width))
+    }
+
     /// Full-screen lines for the `Ctrl-O` alternate-screen overlay.
     pub fn transcript_overlay_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
-        match &self.attached {
-            Some((session, _)) => self.transcript_view.panel_lines(session.detailed_transcript(), width, max_rows),
-            None => Vec::new(),
-        }
+        self.attached.as_ref().map_or_else(Vec::new, |(s, _)| self.transcript_view.panel_lines(s.detailed_transcript(), width, max_rows))
     }
 
     /// The rows above the working status line / input: running tool calls,
     /// plan, streaming text, queued prompts, and any open permission box.
     pub fn panel_lines(&self, width: u16, _max_rows: usize) -> Vec<Line<'static>> {
-        match &self.attached {
-            Some((session, _)) => agent_panel_lines(session, width),
-            None => Vec::new(),
-        }
+        self.attached.as_ref().map_or_else(Vec::new, |(s, _)| agent_panel_lines(s, width))
     }
 }

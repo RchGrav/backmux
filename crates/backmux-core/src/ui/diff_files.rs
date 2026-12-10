@@ -37,10 +37,11 @@ impl SessionDiffs {
             if item["type"] != "diff" {
                 continue;
             }
-            let (Some(path), Some(new)) = (item["path"].as_str(), item["newText"].as_str()) else {
+            let (Some(raw_path), Some(new)) = (item["path"].as_str(), item["newText"].as_str()) else {
                 continue;
             };
-            self.change(path, item["oldText"].as_str(), new);
+            let path = super::format_ui::sanitize_agent_text(raw_path);
+            self.change(&path, item["oldText"].as_str(), new);
         }
     }
 

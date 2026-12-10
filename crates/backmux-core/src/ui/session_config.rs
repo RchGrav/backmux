@@ -38,20 +38,27 @@ impl ConfigOptions {
     /// The name of the current value of the option of `category`, or the
     /// value itself when no value of that name is listed.
     pub fn current_name(&self, category: &str) -> Option<String> {
-        self.0.iter().find(|o| category_of(o) == Some(category)).and_then(current_name)
+        self.0
+            .iter()
+            .find(|o| category_of(o) == Some(category))
+            .and_then(current_name)
+            .map(|s| super::format_ui::sanitize_agent_text(&s))
     }
 
     /// The name of the current value of the option with ID `id`.
     pub fn current_name_of(&self, id: &str) -> Option<String> {
-        self.by_id(id).and_then(current_name)
+        self.by_id(id)
+            .and_then(current_name)
+            .map(|s| super::format_ui::sanitize_agent_text(&s))
     }
 
     /// The name of the option with ID `id`, or the ID itself.
     pub fn option_name(&self, id: &str) -> String {
-        self.by_id(id)
-            .and_then(|o| o.get("name").and_then(Value::as_str))
-            .unwrap_or(id)
-            .to_string()
+        super::format_ui::sanitize_agent_text(
+            self.by_id(id)
+                .and_then(|o| o.get("name").and_then(Value::as_str))
+                .unwrap_or(id),
+        )
     }
 
     fn by_id(&self, id: &str) -> Option<&Value> {

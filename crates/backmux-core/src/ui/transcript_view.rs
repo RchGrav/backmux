@@ -52,6 +52,7 @@ impl DetailedTranscript {
         self.items.is_empty()
     }
 
+    /// Clears all recorded transcript items when starting a fresh session.
     pub fn clear(&mut self) {
         self.items.clear();
     }
@@ -361,13 +362,25 @@ pub(super) fn run_overlay(
         if dirty {
             term.draw(|frame| {
                 let area = frame.area();
-                let rows = agent.transcript_overlay_lines(area.width, usize::from(area.height));
+                let perm_lines = agent.permission_overlay_lines(area.width);
+                let working_line = agent.working_line(area.width);
+                let footer_h = perm_lines.len() + usize::from(working_line.is_some());
+                let body_h = usize::from(area.height).saturating_sub(footer_h);
+                let mut rows = agent.transcript_overlay_lines(area.width, body_h);
+                while rows.len() < body_h {
+                    rows.push(Line::from(""));
+                }
+                rows.extend(perm_lines);
+                if let Some(w) = working_line {
+                    rows.push(w);
+                }
                 frame.render_widget(Paragraph::new(rows), area);
             })?;
             dirty = false;
         }
-        let ready = wakeup.wait(-1)?;
-        if ready.wakeup || ready.interrupted {
+        let timeout_ms = agent.next_clock_tick_ms().unwrap_or(-1);
+        let ready = wakeup.wait(timeout_ms)?;
+        if ready.timed_out || ready.wakeup || ready.interrupted {
             dirty = true;
         }
         if ready.stdin || ready.interrupted {
@@ -375,8 +388,18 @@ pub(super) fn run_overlay(
                 dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        let sz = term.size()?;
-                        agent.transcript_key(key, sz.width, usize::from(sz.height));
+                        if key.modifiers.contains(KeyModifiers::ALT)
+                            && matches!(key.code, KeyCode::Char('1'..='9'))
+                            && !agent.permission_overlay_lines(80).is_empty()
+                        {
+                            if let KeyCode::Char(c) = key.code {
+                                let idx = c as usize - '0' as usize;
+                                deferred.extend(agent.permission_key(super::permission::PermKey::Number(idx)));
+                            }
+                        } else {
+                            let sz = term.size()?;
+                            agent.transcript_key(key, sz.width, usize::from(sz.height));
+                        }
                     }
                     Event::Resize(_, _) => {
                         term.clear()?;

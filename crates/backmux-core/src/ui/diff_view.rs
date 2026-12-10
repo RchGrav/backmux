@@ -149,7 +149,10 @@ pub fn diff_lines(diff: &FileDiff) -> Vec<Line<'static>> {
             };
             out.push(Line::from(vec![
                 Span::styled(format!("{} {} ", num(l.old), num(l.new)), dim()),
-                Span::styled(format!("{sign} {}", l.text.replace('\t', "    ")), style),
+                Span::styled(
+                    format!("{sign} {}", super::format_ui::sanitize_agent_text(&l.text)),
+                    style,
+                ),
             ]));
         }
     }

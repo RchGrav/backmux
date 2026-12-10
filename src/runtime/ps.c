@@ -150,16 +150,47 @@ static size_t env_columns(void) {
     return (end && !*end && v >= 40 && v <= 4096) ? (size_t)v : 0;
 }
 
-static void table_row(const char *const cols[NCOLS], const size_t widths[NCOLS]) {
-    for (int i = 0; i < NCOLS - 1; i++) {
-        size_t len = strlen(cols[i]);
-        if (len > widths[i] && widths[i] >= 4) {
-            printf("%.*s...  ", (int)(widths[i] - 3), cols[i]);
+static size_t utf8_floor(const char *s, size_t limit) {
+    size_t n = limit;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return n;
+}
+
+static void print_cell(const char *s, size_t width, bool pad_right) {
+    size_t len = strlen(s);
+    if (len > width && width >= 4) {
+        bool quoted = len >= 2 && s[0] == '"' && s[len - 1] == '"' && width >= 6;
+        if (quoted) {
+            size_t cut = utf8_floor(s, width - 4);
+            printf("%.*s...\"", (int)cut, s);
+            size_t printed = cut + 4;
+            while (pad_right && printed++ < width) putchar(' ');
         } else {
-            printf("%-*.*s  ", (int)widths[i], (int)widths[i], cols[i]);
+            size_t cut = utf8_floor(s, width - 3);
+            printf("%.*s...", (int)cut, s);
+            size_t printed = cut + 3;
+            while (pad_right && printed++ < width) putchar(' ');
         }
+    } else {
+        size_t cut = len > width ? utf8_floor(s, width) : len;
+        printf("%.*s", (int)cut, s);
+        size_t printed = cut;
+        while (pad_right && printed++ < width) putchar(' ');
     }
-    puts(cols[NAMES][0] ? cols[NAMES] : "-");
+}
+
+static void table_row(const char *const cols[NCOLS], const size_t widths[NCOLS], bool bounded) {
+    for (int i = 0; i < NCOLS - 1; i++) {
+        print_cell(cols[i], widths[i], true);
+        fputs("  ", stdout);
+    }
+    const char *name = cols[NAMES][0] ? cols[NAMES] : "-";
+    if (bounded) {
+        print_cell(name, widths[NAMES], false);
+        putchar('\n');
+    } else {
+        puts(name);
+    }
 }
 
 int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_options *opts) {
@@ -187,15 +218,22 @@ int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_opti
         }
         size_t max_cols = opts->full ? 0 : env_columns();
         if (max_cols > 0) {
+            static const int shrink_order[NCOLS] = {COMMAND, CREATED, STATUS, PORTS, NAMES, TYPE, ID};
+            static const size_t min_w[NCOLS] = {8, 4, 7, 6, 6, 4, 6};
             size_t total = (NCOLS - 1) * 2;
             for (int c = 0; c < NCOLS; c++) total += widths[c];
-            if (total > max_cols && widths[COMMAND] > 10) {
-                size_t cut = total - max_cols;
-                size_t room = widths[COMMAND] - 10;
-                widths[COMMAND] -= cut < room ? cut : room;
+            for (int k = 0; k < NCOLS && total > max_cols; k++) {
+                int c = shrink_order[k];
+                if (widths[c] > min_w[c]) {
+                    size_t cut = total - max_cols;
+                    size_t room = widths[c] - min_w[c];
+                    size_t take = cut < room ? cut : room;
+                    widths[c] -= take;
+                    total -= take;
+                }
             }
         }
-        table_row(labels, widths);
+        table_row(labels, widths, max_cols > 0);
     }
     if (!opts->quiet && headings) {
         (void)format_row(stdout, format, labels);
@@ -216,7 +254,7 @@ int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_opti
         if (format) {
             (void)format_row(stdout, format, cols);
             putchar('\n');
-        } else table_row(cols, widths);
+        } else table_row(cols, widths, !opts->full && env_columns() > 0);
         free(full);
     }
     return ferror(stdout) ? 3 : 0;

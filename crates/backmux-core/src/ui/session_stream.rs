@@ -12,7 +12,7 @@ use ratatui::text::Line;
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
-use super::format_ui::{parse_backmux_msg, sanitize_agent_text};
+use super::format_ui::{parse_backmux_msg, sanitize_agent_text, AgentTextSanitizer};
 use super::markdown::MarkdownStream;
 
 /// Longest folded reasoning line, in characters after "Thinking… ".
@@ -55,6 +55,10 @@ pub struct Stream {
     need_gap_before_agent: bool,
     /// True when the last emitted entry was a non-blank transcript line.
     last_printed_nonblank: bool,
+    /// Stateful sanitizers so escape sequences split across chunks stay stripped.
+    agent_san: AgentTextSanitizer,
+    thought_san: AgentTextSanitizer,
+    user_san: AgentTextSanitizer,
 }
 
 /// The text of a content block: its `text`, or a mark for other content.
@@ -99,6 +103,21 @@ pub fn msg_queued_notice(event: &Value) -> Vec<TranscriptEntry> {
 }
 
 impl Stream {
+    /// Sanitizes an incoming agent chunk, preserving escape-sequence state across chunks.
+    pub fn sanitize_agent(&mut self, s: &str) -> String {
+        self.agent_san.push(s)
+    }
+
+    /// Sanitizes an incoming reasoning chunk, preserving escape-sequence state across chunks.
+    pub fn sanitize_thought(&mut self, s: &str) -> String {
+        self.thought_san.push(s)
+    }
+
+    /// Sanitizes an incoming user chunk, preserving escape-sequence state across chunks.
+    pub fn sanitize_user(&mut self, s: &str) -> String {
+        self.user_san.push(s)
+    }
+
     /// Sets the terminal width used when formatting Markdown tables and rules.
     pub fn set_width(&mut self, width: u16) {
         self.md.set_width(width);
@@ -157,10 +176,13 @@ impl Stream {
         self.switch(Block::None)
     }
 
-    /// Ends the open block and resets any unclosed code fence at turn boundary.
+    /// Ends the open block and resets any unclosed code fence and sanitizers at turn boundary.
     pub fn end_turn(&mut self) -> Vec<TranscriptEntry> {
         let out = self.switch(Block::None);
         self.md.reset_code_fence();
+        self.agent_san.reset();
+        self.thought_san.reset();
+        self.user_san.reset();
         out
     }
 
@@ -188,10 +210,11 @@ impl Stream {
     }
 
     fn push_md_line(&mut self, line: &str, out: &mut Vec<TranscriptEntry>) {
+        let in_code = self.md.in_code_block();
         let rendered = self.md.push_line(line);
         for styled in rendered {
             let is_empty = styled.spans.iter().all(|s| s.content.trim().is_empty());
-            if is_empty {
+            if is_empty && !in_code {
                 if self.last_printed_nonblank {
                     self.pending_blank = true;
                 }
@@ -332,5 +355,19 @@ mod tests {
         assert_eq!(content_text(&json!({"content": {"type": "text", "text": "hi"}})), "hi");
         assert_eq!(content_text(&json!({"content": {"type": "image", "data": ""}})), "[image]");
         assert_eq!(content_text(&json!({"text": "legacy"})), "legacy");
+    }
+
+    #[test]
+    fn blank_lines_inside_fenced_code_blocks_are_preserved() {
+        let mut s = Stream::default();
+        let out = s.agent_chunk("```txt\na\n\n\nb\n```\n");
+        let lines: Vec<String> = out
+            .iter()
+            .filter_map(|e| match e {
+                TranscriptEntry::Styled(l) => Some(l.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, ["  a", "  ", "  ", "  b"]);
     }
 }

@@ -269,7 +269,7 @@ PY
   "$BM" send "$pane" --text '/help' || fail "send /help 2 ($tag) failed"
   expect "$pane" 'Agent help command' 4000
   "$BM" send "$pane" -k Down --enter || fail "send Down+Enter on /help ($tag) failed"
-  expect "$pane" 'Run a Backmux command directly' 5000
+  expect "$pane" 'Run a Backmux command (skips agent commands)' 5000
 
   # /review runs agent's /review directly (no /renderfake:review).
   "$BM" send "$pane" '/review src/a.c' --enter || fail "send /review ($tag) failed"
@@ -298,6 +298,34 @@ PY
   expect "$pane" 'Render reply to ./configure fails.' 6000
   "$BM" send "$pane" '.env is missing' --enter || fail "send .env ($tag) failed"
   expect "$pane" 'Render reply to .env is missing.' 6000
+
+  # --- ! command output preserves consecutive blank lines ---
+  "$BM" send "$pane" "!printf 'blk_a\n\n\nblk_b\n'" --enter || fail "send !printf ($tag) failed"
+  expect "$pane" 'blk_b' 6000
+  "$BM" wait "$pane" --idle 250 --timeout 3000 >/dev/null || true
+  snap "$pane" "${tag}_6e_bang_blanks"
+  python3 - "$tag" "$SNAP_FILE" <<'PY'
+import pathlib, sys
+tag, path = sys.argv[1], sys.argv[2]
+lines = pathlib.Path(path).read_text().splitlines()
+ia = next((i for i, l in enumerate(lines) if l.strip() == "blk_a"), None)
+ib = next((i for i, l in enumerate(lines) if l.strip() == "blk_b"), None)
+assert ia is not None and ib is not None and ib - ia == 3, \
+    f"{tag}: expected 2 blank lines preserved between blk_a and blk_b:\n" + "\n".join(lines)
+PY
+
+  # --- ps with COLUMNS=60 fits within 60 columns and keeps closing quote ---
+  ps60="$(COLUMNS=60 "$BM" ps)"
+  python3 - "$tag" "$ps60" <<'PY'
+import sys
+tag, out = sys.argv[1], sys.argv[2]
+lines = out.splitlines()
+assert len(lines) >= 2, f"{tag}: expected ps rows:\n{out}"
+for l in lines:
+    assert len(l) <= 60, f"{tag}: COLUMNS=60 ps row exceeded 60 cols ({len(l)}): {l!r}"
+if '..."' in out:
+    pass
+PY
 
   # --- /clear starts a fresh ACP session with the same agent ---
   "$BM" send "$pane" 'which-session' --enter || fail "send which-session 1 ($tag) failed"

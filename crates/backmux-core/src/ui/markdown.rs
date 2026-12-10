@@ -8,7 +8,7 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::markdown_table::{is_table_candidate, is_table_separator, render_table};
+use super::markdown_table::{is_table_candidate, is_table_separator, StreamingTable};
 
 const CODE_COLOR: Color = Color::Cyan;
 const LINK_COLOR: Color = Color::Cyan;
@@ -20,7 +20,9 @@ pub struct MarkdownStream {
     in_code: bool,
     fence_char: char,
     fence_len: usize,
-    table_buf: Vec<String>,
+    /// Buffered header (and optional separator) before the first body row locks widths.
+    table_pre: Vec<String>,
+    active_table: Option<StreamingTable>,
     max_width: usize,
 }
 
@@ -30,17 +32,24 @@ impl Default for MarkdownStream {
             in_code: false,
             fence_char: '`',
             fence_len: 0,
-            table_buf: Vec::new(),
+            table_pre: Vec::new(),
+            active_table: None,
             max_width: 80,
         }
     }
 }
 
 impl MarkdownStream {
+    /// True while inside a fenced code block.
+    pub fn in_code_block(&self) -> bool {
+        self.in_code
+    }
+
     /// Updates the target terminal width for scaling tables and horizontal rules.
     pub fn set_width(&mut self, width: u16) {
         self.max_width = usize::from(width.max(20));
     }
+
     /// Feeds one completed line (without trailing `\n`) and returns any styled
     /// lines ready to print immediately.
     pub fn push_line(&mut self, line: &str) -> Vec<Line<'static>> {
@@ -62,9 +71,38 @@ impl MarkdownStream {
             return out;
         }
 
+        if let Some(table) = &self.active_table {
+            if is_table_candidate(line) {
+                return vec![table.push_row(line)];
+            }
+            let mut out = self.flush_table();
+            out.push(render_block_line(line, self.max_width));
+            return out;
+        }
+
         if is_table_candidate(line) {
-            self.table_buf.push(line.to_string());
-            return Vec::new();
+            match self.table_pre.len() {
+                0 => {
+                    self.table_pre.push(line.to_string());
+                    return Vec::new();
+                }
+                1 => {
+                    if is_table_separator(line) {
+                        self.table_pre.push(line.to_string());
+                        return Vec::new();
+                    }
+                    let out = self.flush_table();
+                    self.table_pre.push(line.to_string());
+                    return out;
+                }
+                _ => {
+                    let pre = std::mem::take(&mut self.table_pre);
+                    let (table, lines) =
+                        StreamingTable::start(&pre[0], &pre[1], Some(line), self.max_width);
+                    self.active_table = Some(table);
+                    return lines;
+                }
+            }
         }
 
         let mut out = self.flush_table();
@@ -101,14 +139,19 @@ impl MarkdownStream {
     }
 
     fn flush_table(&mut self) -> Vec<Line<'static>> {
-        if self.table_buf.is_empty() {
+        if let Some(table) = self.active_table.take() {
+            return vec![table.finish()];
+        }
+        if self.table_pre.is_empty() {
             return Vec::new();
         }
-        let raw = std::mem::take(&mut self.table_buf);
-        if raw.len() >= 2 && is_table_separator(&raw[1]) {
-            render_table(&raw, self.max_width)
+        let pre = std::mem::take(&mut self.table_pre);
+        if pre.len() == 2 && is_table_separator(&pre[1]) {
+            let (table, mut lines) = StreamingTable::start(&pre[0], &pre[1], None, self.max_width);
+            lines.push(table.finish());
+            lines
         } else {
-            raw.iter().map(|l| render_block_line(l, self.max_width)).collect()
+            pre.iter().map(|l| render_block_line(l, self.max_width)).collect()
         }
     }
 }
@@ -199,25 +242,53 @@ pub fn render_inline(text: &str, base: Style) -> Vec<Span<'static>> {
     };
 
     while i < bytes.len() {
-        // Inline code: `...`
-        if bytes[i] == b'`' {
-            if let Some(rel_end) = text[i + 1..].find('`') {
-                let end = i + 1 + rel_end;
-                flush(&mut plain, &mut spans);
-                let code_style = base.fg(CODE_COLOR);
-                spans.push(Span::styled(text[i + 1..end].to_string(), code_style));
-                i = end + 1;
+        // Backslash escape for ASCII Markdown punctuation.
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            if matches!(
+                next,
+                b'\\' | b'*' | b'_' | b'`' | b'[' | b']' | b'(' | b')' | b'#' | b'-' | b'|'
+            ) {
+                plain.push(next as char);
+                i += 2;
                 continue;
             }
         }
 
+        // Inline code: `...` or ``...`` (matching exact backtick run length).
+        if bytes[i] == b'`' {
+            let mut ticks = 0usize;
+            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            if let Some(end) = find_closing_backticks(bytes, i + ticks, ticks) {
+                flush(&mut plain, &mut spans);
+                let mut inner = &text[i + ticks..end];
+                if inner.len() >= 2
+                    && inner.starts_with(' ')
+                    && inner.ends_with(' ')
+                    && inner.bytes().any(|b| b != b' ')
+                {
+                    inner = &inner[1..inner.len() - 1];
+                }
+                let code_style = base.fg(CODE_COLOR);
+                spans.push(Span::styled(inner.to_string(), code_style));
+                i = end + ticks;
+                continue;
+            }
+            plain.push_str(&text[i..i + ticks]);
+            i += ticks;
+            continue;
+        }
+
         // Link: [label](url) — skip code indexing like `arr[0](x)`.
+        // `file://` links render only the styled label (matching Claude Code).
         if bytes[i] == b'[' && is_word_boundary_before(text, i) {
             if let Some((label, url, next_i)) = parse_link(text, i) {
                 flush(&mut plain, &mut spans);
                 let link_style = base.fg(LINK_COLOR).add_modifier(Modifier::UNDERLINED);
                 spans.push(Span::styled(label.to_string(), link_style));
-                if !url.is_empty() {
+                if !url.is_empty() && !url.starts_with("file://") {
                     spans.push(Span::styled(
                         format!(" ({url})"),
                         Style::default().fg(RULE_COLOR),
@@ -293,6 +364,23 @@ pub fn render_inline(text: &str, base: Style) -> Vec<Span<'static>> {
     spans
 }
 
+fn find_closing_backticks(bytes: &[u8], mut j: usize, want: usize) -> Option<usize> {
+    while j < bytes.len() {
+        if bytes[j] == b'`' {
+            let start = j;
+            while j < bytes.len() && bytes[j] == b'`' {
+                j += 1;
+            }
+            if j - start == want {
+                return Some(start);
+            }
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
 fn parse_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     let close_bracket = start + 1 + text[start + 1..].find(']')?;
     let after = close_bracket + 1;
@@ -364,65 +452,5 @@ fn find_closing_underscore(text: &str, from: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn renders_headings_inline_styles_and_links() {
-        let mut md = MarkdownStream::default();
-        let h = md.push_line("## Build Summary");
-        assert_eq!(h.len(), 1);
-        assert_eq!(h[0].to_string(), "Build Summary");
-        assert!(h[0].spans[0].style.add_modifier.contains(Modifier::BOLD));
-
-        let p = md.push_line("The **build** has *it* and _em_ with `foo_bar()` in [docs](https://a.test).");
-        let text = p[0].to_string();
-        assert_eq!(text, "The build has it and em with foo_bar() in docs (https://a.test).");
-        assert!(!text.contains("**") && !text.contains('`'));
-    }
-
-    #[test]
-    fn preserves_identifiers_star_args_and_code_indexing() {
-        for raw in [
-            "src/file_01_test.c",
-            "__init__.py and __main__",
-            "use *args and **kwargs here",
-            "see arr[0](x) now",
-        ] {
-            let spans = render_inline(raw, Style::default());
-            let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
-            assert_eq!(joined, raw, "mangled input: {raw}");
-        }
-    }
-
-    #[test]
-    fn fenced_code_streams_immediately_without_fence_lines() {
-        let mut md = MarkdownStream::default();
-        assert!(md.push_line("```rust").is_empty());
-        let l1 = md.push_line("fn main() {}");
-        assert_eq!(l1.len(), 1);
-        assert_eq!(l1[0].to_string(), "  fn main() {}");
-        assert_eq!(l1[0].spans[1].style.fg, Some(CODE_COLOR));
-        // Unclosed fence still renders live line as code:
-        assert_eq!(md.render_live("let x = 1;").to_string(), "  let x = 1;");
-        assert!(md.push_line("```").is_empty());
-        let after = md.push_line("After");
-        assert_eq!(after[0].to_string(), "After");
-    }
-
-    #[test]
-    fn renders_box_drawn_table() {
-        let mut md = MarkdownStream::default();
-        assert!(md.push_line("| File | Delta |").is_empty());
-        assert!(md.push_line("|------|-------|").is_empty());
-        assert!(md.push_line("| a.c | +1 -0 |").is_empty());
-        let out = md.finish();
-        let rows: Vec<String> = out.iter().map(ToString::to_string).collect();
-        assert_eq!(rows.len(), 5);
-        assert!(rows[0].starts_with('┌') && rows[0].contains('┬') && rows[0].ends_with('┐'));
-        assert!(rows[1].contains("File") && rows[1].contains("Delta"));
-        assert!(rows[2].starts_with('├') && rows[2].contains('┼') && rows[2].ends_with('┤'));
-        assert!(rows[3].contains("a.c") && rows[3].contains("+1 -0"));
-        assert!(rows[4].starts_with('└') && rows[4].contains('┴') && rows[4].ends_with('┘'));
-    }
-}
+#[path = "markdown_tests.rs"]
+mod tests;

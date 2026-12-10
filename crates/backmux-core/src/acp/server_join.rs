@@ -192,19 +192,42 @@ impl BrokerState {
         self.handle_session_join(client_id, Some(req_id), params)
     }
 
+    /// Refuses client `session/prompt` while a `/clear` `session/new` replace
+    /// is still awaiting the agent's reply.
+    pub(crate) fn reject_if_replacing(
+        &mut self,
+        client_id: ClientId,
+        method: &str,
+        id: Option<&JsonRpcId>,
+    ) -> bool {
+        if self.pending_new_session.is_some() && method == "session/prompt" {
+            if let Some(orig) = id {
+                let resp = JsonRpcResponse::err(
+                    orig.clone(),
+                    -32002,
+                    "session is being replaced; retry after /clear finishes",
+                );
+                self.send_json_to(client_id, &resp);
+            }
+            return true;
+        }
+        false
+    }
+
     /// Completes an in-flight `/clear` `session/new` response from the agent:
     /// rotates the event log, clears stale pending agent requests, updates the
     /// active session ID, and records/broadcasts `session_replaced` to all clients.
-    pub(crate) fn finish_new_session(&mut self, agent_num: i64, msg: &Value) {
+    /// Returns true when `agent_num` matched the pending `/clear` request.
+    pub(crate) fn finish_new_session(&mut self, agent_num: i64, msg: &Value) -> bool {
         if self.pending_new_session != Some(agent_num) {
-            return;
+            return false;
         }
         self.pending_new_session = None;
         let Some(result) = msg.get("result") else {
-            return;
+            return true;
         };
         let Some(new_sid) = result.get("sessionId").and_then(Value::as_str) else {
-            return;
+            return true;
         };
         let old_sid = std::mem::replace(&mut self.session_id, new_sid.to_string());
         self.session_result = result.clone();
@@ -226,6 +249,7 @@ impl BrokerState {
             "sessionId": new_sid,
             "reason": "clear",
         }));
+        true
     }
 
     fn apply_requested_role(&mut self, client_id: ClientId, role_req: &str) {

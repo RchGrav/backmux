@@ -68,7 +68,7 @@ pub struct SessionTarget {
 /// One attached ACP broker session.
 #[derive(Debug)]
 pub struct Session {
-    target: SessionTarget,
+    pub(super) target: SessionTarget,
     protocol: u64,
     pub(super) session_id: String,
     pub(super) client_id: Option<u64>,
@@ -264,7 +264,7 @@ impl Session {
         if !self.controlling {
             return refused("This pane is watching, so the message was not sent. Ctrl-T to take control.");
         }
-        if self.prompts_running > 0 && self.protocol < 2 {
+        if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
             self.queued.push_back(text.to_string());
             return Vec::new();
         }
@@ -284,6 +284,9 @@ impl Session {
         }
         if !self.controlling {
             return vec![notice("This pane is watching. Ctrl-T to take control.")];
+        }
+        if self.is_clearing() {
+            return vec![notice("Already starting a new session…")];
         }
         if self.is_turn_running() {
             return vec![notice("A turn is running; press Esc first.")];
@@ -435,24 +438,7 @@ impl Session {
                 }
                 vec![Effect::Print(self.stream.close())]
             }
-            Pending::NewSession => {
-                if let Some(sid) = result["sessionId"].as_str().or_else(|| meta["sessionId"].as_str()) {
-                    self.session_id = sid.to_string();
-                }
-                self.prompts_running = 0;
-                self.agent_turn = false;
-                self.cancelling = false;
-                self.turn_started_at = None;
-                self.queued.clear();
-                self.turn.reset();
-                self.stream.reset();
-                self.transcript.clear();
-                self.config.replace(result.get("configOptions"));
-                if let Some(list) = result.get("availableCommands") {
-                    self.set_commands(list);
-                }
-                vec![notice(format!("Started a new session with {}.", self.target.harness))]
-            }
+            Pending::NewSession => self.on_new_session_reply(result, meta),
             Pending::Prompt => self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn")),
             Pending::TakeControl => {
                 // The broker's controller_changed event, sent first, usually said so.
@@ -473,7 +459,7 @@ impl Session {
 
     fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
         let code = err["code"].as_i64().unwrap_or(0);
-        let message = err["message"].as_str().unwrap_or("error");
+        let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
         if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
             if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
                 self.protocol = v;
@@ -491,6 +477,10 @@ impl Session {
             out.push(notice(format!("The agent returned an error: {message} ({code}).")));
         }
         out
+    }
+
+    pub(super) fn is_clearing(&self) -> bool {
+        self.pending.values().any(|p| matches!(p, Pending::NewSession))
     }
 
     pub(super) fn set_commands(&mut self, list: &Value) {

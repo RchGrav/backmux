@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use super::input_wrap::{char_display_width, display_width};
 use super::menu::{CommandMenu, MenuPrefix};
 use super::registry::CommandGroup;
 
@@ -136,14 +137,16 @@ pub fn render_command_menu(frame: &mut Frame<'_>, area: Rect, menu: &CommandMenu
                     Style::default()
                 };
                 let dim = Style::default().fg(Color::DarkGray);
-                let name_col = format!("{:<12}", item.slash_name);
-                let left_w = 2 + name_col.chars().count() + 1;
+                let name_w = display_width(&item.slash_name);
+                let name_pad = 12usize.saturating_sub(name_w);
+                let name_col = format!("{}{}", item.slash_name, " ".repeat(name_pad));
+                let left_w = 2 + name_w + name_pad + 1;
                 let source_tag = if item.source_label.is_empty() {
                     String::new()
                 } else {
                     format!("  [{}]", item.source_label)
                 };
-                let source_w = source_tag.chars().count();
+                let source_w = display_width(&source_tag);
                 let total_w = usize::from(area.width);
                 let mid_budget = total_w.saturating_sub(left_w + source_w);
 
@@ -152,7 +155,7 @@ pub fn render_command_menu(frame: &mut Frame<'_>, area: Rect, menu: &CommandMenu
                 } else {
                     format!("{}  {}", item.description, item.usage)
                 };
-                let shown_mid = truncate_chars(&full_mid, mid_budget);
+                let shown_mid = truncate_width(&full_mid, mid_budget);
                 let desc_len = item.description.chars().count();
                 let mut spans = vec![
                     Span::styled(marker, desc_style),
@@ -167,7 +170,7 @@ pub fn render_command_menu(frame: &mut Frame<'_>, area: Rect, menu: &CommandMenu
                     spans.push(Span::styled(rest, dim));
                 }
                 if !source_tag.is_empty() {
-                    let pad = mid_budget.saturating_sub(shown_mid.chars().count());
+                    let pad = mid_budget.saturating_sub(display_width(&shown_mid));
                     if pad > 0 {
                         spans.push(Span::raw(" ".repeat(pad)));
                     }
@@ -181,16 +184,27 @@ pub fn render_command_menu(frame: &mut Frame<'_>, area: Rect, menu: &CommandMenu
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
+fn truncate_width(s: &str, max_w: usize) -> String {
+    if display_width(s) <= max_w {
         return s.to_string();
     }
-    if max_chars == 0 {
+    if max_w == 0 {
         return String::new();
     }
-    if max_chars == 1 {
+    if max_w == 1 {
         return "…".to_string();
     }
-    let head: String = s.chars().take(max_chars - 1).collect();
-    format!("{head}…")
+    let limit = max_w - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in s.chars() {
+        let cw = char_display_width(ch);
+        if used + cw > limit {
+            break;
+        }
+        out.push(ch);
+        used += cw;
+    }
+    out.push('…');
+    out
 }

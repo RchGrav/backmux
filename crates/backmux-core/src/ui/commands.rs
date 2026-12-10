@@ -119,7 +119,7 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     },
     CommandHelpRow {
         name: ".<command> [args]",
-        description: "Run a Backmux command directly (skips agent commands)",
+        description: "Run a Backmux command (skips agent commands)",
     },
     CommandHelpRow {
         name: "/wizard",
