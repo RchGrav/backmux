@@ -125,7 +125,7 @@ static void write_output_bytes(struct backmux_output_capture *capture, unsigned 
 void backmux_output_capture_write(struct backmux_output_capture *capture, unsigned stream,
                                   const char *buf, size_t n) {
     if (!capture || capture->log < 0 || !buf || n == 0) return;
-    write_output_bytes(capture, stream, buf, n);
+    backmux_output_save(capture, &capture->meta_mask_stream, stream, buf, n);
 }
 
 void backmux_output_save(struct backmux_output_capture *capture, struct bm_mask_stream **ms,
@@ -165,4 +165,5 @@ void backmux_output_flush_mask(struct backmux_output_capture *capture) {
         backmux_output_flush_stream(capture, &capture->mask_stream[i], BACKMUX_OUTPUT_STDOUT + (unsigned)i);
     for (int i = 0; i < capture->nold_pipes; i++)
         backmux_output_flush_stream(capture, &capture->old_pipes[i].mask_stream, capture->old_pipes[i].stream);
+    backmux_output_flush_stream(capture, &capture->meta_mask_stream, BACKMUX_OUTPUT_STDERR);
 }

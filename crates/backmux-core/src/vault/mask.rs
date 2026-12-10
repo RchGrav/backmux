@@ -14,6 +14,8 @@ use crate::vault::VaultError;
 
 /// Minimum secret length (in bytes) eligible for output masking.
 pub const MIN_SECRET_LEN: usize = 8;
+/// Minimum held partial-prefix length (in bytes) masked at stream end.
+const MIN_PARTIAL_EOF_MASK_LEN: usize = 4;
 
 /// Immutable compiled masker that replaces active secret values with
 /// `[secret:NAME]`.
@@ -180,24 +182,31 @@ impl SecretMasker {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
 
-    /// Returns the length of the longest suffix of `tail` that is a proper
-    /// prefix of any registered secret pattern.
-    fn longest_prefix_suffix(&self, tail: &[u8]) -> usize {
+    /// Returns `(len, pattern_idx)` for the longest suffix of `tail` that is a
+    /// proper prefix of any registered secret pattern, or `None`.
+    fn longest_prefix_suffix_match(&self, tail: &[u8]) -> Option<(usize, usize)> {
         if tail.is_empty() || self.patterns.is_empty() {
-            return 0;
+            return None;
         }
         let max_check = tail.len().min(self.max_pattern_len.saturating_sub(1));
         for len in (1..=max_check).rev() {
             let suffix = &tail[tail.len() - len..];
-            if self
+            if let Some(pat) = self
                 .patterns
                 .iter()
-                .any(|p| p.len() > len && p.starts_with(suffix))
+                .position(|p| p.len() > len && p.starts_with(suffix))
             {
-                return len;
+                return Some((len, pat));
             }
         }
-        0
+        None
+    }
+
+    /// Returns the length of the longest suffix of `tail` that is a proper
+    /// prefix of any registered secret pattern.
+    fn longest_prefix_suffix(&self, tail: &[u8]) -> usize {
+        self.longest_prefix_suffix_match(tail)
+            .map_or(0, |(len, _)| len)
     }
 }
 
@@ -308,6 +317,9 @@ impl MaskStream {
     }
 
     /// Flushes all remaining buffered bytes at end-of-stream.
+    ///
+    /// A held partial match of at least `MIN_PARTIAL_EOF_MASK_LEN` (4) bytes is
+    /// replaced with `[secret:NAME]`; 1–3 trailing prefix bytes are emitted plain.
     pub fn finish(&mut self) -> Vec<u8> {
         if self.pending.is_empty() {
             self.zeroize_pending();
@@ -325,7 +337,17 @@ impl MaskStream {
             out.extend_from_slice(&self.masker.replacements[pat]);
             cursor = end;
         }
-        out.extend_from_slice(&self.pending[cursor..]);
+        let rem = &self.pending[cursor..];
+        if let Some((plen, pat)) = self.masker.longest_prefix_suffix_match(rem) {
+            if plen >= MIN_PARTIAL_EOF_MASK_LEN {
+                out.extend_from_slice(&rem[..rem.len() - plen]);
+                out.extend_from_slice(&self.masker.replacements[pat]);
+            } else {
+                out.extend_from_slice(rem);
+            }
+        } else {
+            out.extend_from_slice(rem);
+        }
         self.zeroize_pending();
         out
     }
@@ -338,160 +360,5 @@ impl Drop for MaskStream {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn masks_longest_leftmost_match_and_ignores_short_secrets() {
-        let masker = SecretMasker::from_pairs([
-            ("SHORT", "sk-12345"),
-            ("LONG", "sk-123456789"),
-            ("TINY", "abcd"),
-            ("EMPTY", ""),
-        ])
-        .unwrap();
-
-        assert_eq!(
-            masker.mask_str("key=sk-123456789 and sk-12345 and abcd!"),
-            "key=[secret:LONG] and [secret:SHORT] and abcd!"
-        );
-    }
-
-    #[test]
-    fn merges_overlapping_non_prefix_secrets() {
-        let masker = SecretMasker::from_pairs([("A", "abcd1234"), ("B", "1234efgh")]).unwrap();
-        let out = masker.mask_str("prefix abcd1234efgh suffix");
-        assert_eq!(out, "prefix [secret:A] suffix");
-        assert!(!out.contains("efgh"));
-    }
-
-    #[test]
-    fn empty_masker_passes_through() {
-        let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-        assert_eq!(masker.mask_str("unchanged text"), "unchanged text");
-    }
-
-    #[test]
-    fn streaming_flushes_immediately_with_large_secret_in_vault() {
-        let big = "S".repeat(3072);
-        let masker = Arc::new(SecretMasker::from_pairs([("BIG", big.as_str())]).unwrap());
-        let mut stream = MaskStream::new(masker);
-        let out = stream.push(b"normal stderr line\n");
-        assert_eq!(out, b"normal stderr line\n");
-        assert!(stream.finish().is_empty());
-    }
-
-    #[test]
-    fn streaming_matches_whole_buffer_for_every_split() {
-        let masker = Arc::new(
-            SecretMasker::from_pairs([
-                ("SHORT", "abcdefgh"),
-                ("LONG", "abcdefghijkl"),
-                ("OVER", "efgh1234"),
-                ("TOKEN", "tok_99999999"),
-            ])
-            .unwrap(),
-        );
-        let input = b"start abcdefgh mid abcdefghijkl over abcdefgh1234 end tok_99999999 tail";
-        let expected = masker.mask_bytes(input);
-
-        let mut stream = MaskStream::new(Arc::clone(&masker));
-        let mut actual = Vec::new();
-        for byte in input.chunks(1) {
-            actual.extend_from_slice(&stream.push(byte));
-        }
-        actual.extend_from_slice(&stream.finish());
-        assert_eq!(actual, expected);
-
-        for split in 0..=input.len() {
-            let mut s = MaskStream::new(Arc::clone(&masker));
-            let mut out = s.push(&input[..split]);
-            out.extend_from_slice(&s.push(&input[split..]));
-            out.extend_from_slice(&s.finish());
-            assert_eq!(out, expected, "mismatch at split {split}");
-        }
-    }
-
-    #[test]
-    fn pending_exposes_held_prefix_and_match_ranges_finds_spans() {
-        let masker = Arc::new(SecretMasker::from_pairs([("TOK", "Zq7-pAFTER")]).unwrap());
-        let mut stream = MaskStream::new(Arc::clone(&masker));
-        let out1 = stream.push(b"before Zq7-p");
-        assert_eq!(out1, b"before ");
-        assert_eq!(stream.pending(), b"Zq7-p");
-        let out2 = stream.push(b"AFTER(hello)");
-        assert_eq!(out2, b"[secret:TOK](hello)");
-        assert!(stream.pending().is_empty());
-
-        let ranges = masker.match_ranges(b"x Zq7-pAFTER y Zq7-pAFTER z");
-        assert_eq!(ranges, vec![(2, 12), (15, 25)]);
-    }
-
-    #[test]
-    fn masks_multiline_secret_in_lf_and_crlf_forms() {
-        let pem = "-----BEGIN KEY-----\nSECRET-LINE-1\n-----END KEY-----";
-        let masker = Arc::new(SecretMasker::from_pairs([("PEM", pem)]).unwrap());
-        assert_eq!(masker.mask_str(pem), "[secret:PEM]");
-        let crlf = "before -----BEGIN KEY-----\r\nSECRET-LINE-1\r\n-----END KEY----- after";
-        assert_eq!(masker.mask_str(crlf), "before [secret:PEM] after");
-
-        let mut stream = MaskStream::new(Arc::clone(&masker));
-        let mut actual = Vec::new();
-        for b in crlf.as_bytes().chunks(1) {
-            actual.extend_from_slice(&stream.push(b));
-        }
-        actual.extend_from_slice(&stream.finish());
-        assert_eq!(actual, b"before [secret:PEM] after");
-    }
-
-    #[test]
-    fn streaming_nested_secrets_leftmost_longest() {
-        let masker = Arc::new(
-            SecretMasker::from_pairs([
-                ("PW", "hunter22hunter"),
-                ("URL", "postgres://u:hunter22hunter@db/x"),
-            ])
-            .unwrap(),
-        );
-        // Completing the outer URL secret across a chunk boundary masks the whole URL.
-        let mut s = MaskStream::new(Arc::clone(&masker));
-        let out1 = s.push(b"dsn=postgres://u:hunter22hunter@d");
-        assert_eq!(out1, b"dsn=");
-        let out2 = s.push(b"b/x ok");
-        assert_eq!(out2, b"[secret:URL] ok");
-        assert!(s.finish().is_empty());
-
-        // If the outer URL does not complete, the inner PW is still masked.
-        let mut s2 = MaskStream::new(Arc::clone(&masker));
-        let mut got = s2.push(b"dsn=postgres://u:hunter22hunter@d");
-        got.extend_from_slice(&s2.push(b"_other"));
-        got.extend_from_slice(&s2.finish());
-        assert_eq!(got, b"dsn=postgres://u:[secret:PW]@d_other");
-    }
-
-    #[test]
-    fn streaming_repeating_secret_bounds_pending_and_masks_exact() {
-        let secret = "abababab";
-        let masker = Arc::new(SecretMasker::from_pairs([("REP", secret)]).unwrap());
-        let mut input = Vec::from(&b"pre "[..]);
-        for _ in 0..500 {
-            input.extend_from_slice(b"ab");
-        }
-        input.extend_from_slice(b" post");
-        let expected = masker.mask_bytes(&input);
-
-        let mut stream = MaskStream::new(Arc::clone(&masker));
-        let mut actual = Vec::new();
-        for chunk in input.chunks(2) {
-            actual.extend_from_slice(&stream.push(chunk));
-            assert!(
-                stream.pending.len() <= masker.max_pattern_len,
-                "unbounded pending buffer: {}",
-                stream.pending.len()
-            );
-        }
-        actual.extend_from_slice(&stream.finish());
-        assert_eq!(actual, expected);
-        assert_eq!(actual, b"pre [secret:REP] post");
-    }
-}
+#[path = "mask_tests.rs"]
+mod tests;

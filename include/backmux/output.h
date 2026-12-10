@@ -36,6 +36,7 @@ struct backmux_output_capture {
     off_t end;
     struct bm_masker *masker; /* borrowed; caller frees */
     struct bm_mask_stream *mask_stream[2];
+    struct bm_mask_stream *meta_mask_stream; /* Backmux's own restart/limit notices */
     int live_fd; /* owned non-blocking framed live-output pipe (-1 if none) */
     bool live_overflow;
     unsigned char *live_q;
