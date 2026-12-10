@@ -120,13 +120,14 @@ void backmux_remove_fifo_exchanges(const char *endpoint_path);
 
 /* THE client loop (console/client.c): attaching to a console and following a
  * log both run here. The output source is a console connection, or a log
- * file read as it grows (out_is_file; file_done says when no more can come,
- * NULL = stop at its end). Keys from in_fd go through *keys (the detach
- * chord and, when set, the interrupt byte); with keys NULL they go straight
- * to on_input. Hooks return <0 error, >0 stop, 0 go on; a missing on_detach
- * or on_interrupt stops. want_sigint makes SIGINT an interrupt instead of
- * killing the client. The caller owns the terminal's mode and, after a
- * SIGNALED end, restores it and calls backmux_term_reraise_stop(). */
+ * file read as it grows (out_is_file; file_done returns enum
+ * backmux_file_status and optionally sets *deadline_ms >= 0 to bound the wait;
+ * NULL stops at EOF). Keys from in_fd go through *keys (the detach chord and,
+ * when set, the interrupt byte); with keys NULL they go straight to on_input.
+ * Hooks return <0 error, >0 stop, 0 go on; a missing on_detach or on_interrupt
+ * stops. want_sigint makes SIGINT an interrupt instead of killing the client.
+ * The caller owns the terminal's mode and, after a SIGNALED end, restores it
+ * and calls backmux_term_reraise_stop(). */
 struct backmux_term_detach;
 enum backmux_client_end {
     BACKMUX_CLIENT_OUTPUT_ENDED, /* the source closed (or the followed process ended) */
@@ -134,10 +135,26 @@ enum backmux_client_end {
     BACKMUX_CLIENT_SIGNALED,     /* SIGTERM or SIGHUP */
     BACKMUX_CLIENT_ERROR,
 };
+enum backmux_file_status {
+    BACKMUX_FILE_RUNNING  = 0, /* process still running; wait on output + exit events */
+    BACKMUX_FILE_DONE     = 1, /* process ended (and stamped if applicable); stop */
+    BACKMUX_FILE_STAMPING = 2, /* leader exited; wait on record_dir watch for exit stamp */
+};
+/* Kernel event sources for following a log file (out_is_file). When active,
+ * backmux_client_run() arms watches via platform/event_wait.c and blocks in
+ * poll() with no polling interval. */
+struct backmux_file_events {
+    int notify_fd;          /* >= 0: waiter-done pipe (EOF = drained + stamped); -1: unused */
+    const char *out_path;   /* path of out_fd for Linux inotify (macOS watches out_fd directly) */
+    const char *record_dir; /* record directory for atomic rename / unlink notifications */
+    pid_t pid;              /* > 0: local process pid for pidfd / EVFILT_PROC exit events */
+};
+
 struct backmux_client {
     int out_fd;
     bool out_is_file;
-    int (*file_done)(void *ctx);
+    int (*file_done)(void *ctx, int *deadline_ms);
+    const struct backmux_file_events *file_events;
     int (*on_output)(void *ctx, const char *buf, size_t n); /* NULL: to stdout */
     bool probe_fifo;
     int in_fd; /* -1: read no input */

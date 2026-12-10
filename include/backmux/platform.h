@@ -113,4 +113,52 @@ int backmux_lookup_passwd_by_uid(uid_t uid, struct backmux_passwd_entry *out);
 int backmux_shells_list(char (*out)[BACKMUX_PATH_MAX], int max);
 int backmux_shell_resolve(const char *value, char *out, size_t n);
 
+/* Shared kernel event wait helper (platform/event_wait.c). Waits on any
+ * combination of caller descriptors, process exit (Linux pidfd / macOS
+ * EVFILT_PROC), and file or directory changes (Linux inotify / macOS
+ * EVFILT_VNODE) with an exact deadline. Always arm watches BEFORE checking
+ * the guarded state so changes between the check and the wait stay queued. */
+#define BACKMUX_EVENT_WATCH_MAX_FDS 4
+#define BACKMUX_EVENT_WATCH_MAX_VNODES 4
+
+enum backmux_event_mask {
+    BACKMUX_EVENT_NONE    = 0,
+    BACKMUX_EVENT_FD      = 1 << 0, /* a caller-added descriptor became ready / HUP */
+    BACKMUX_EVENT_PATH    = 1 << 1, /* a watched file or directory changed */
+    BACKMUX_EVENT_PID     = 1 << 2, /* a watched process exited */
+    BACKMUX_EVENT_TIMEOUT = 1 << 3, /* timeout_ms expired */
+    BACKMUX_EVENT_SIGNAL  = 1 << 4, /* interrupted by signal (EINTR) */
+    BACKMUX_EVENT_ERROR   = 1 << 5, /* poll or watch setup error */
+};
+
+struct backmux_event_watch {
+    int watch_fd;     /* inotify fd (Linux) or kqueue fd (macOS), -1 if unavailable */
+    int pid_fd;       /* Linux pidfd, -1 if unavailable or already fired */
+    int vnode_fds[BACKMUX_EVENT_WATCH_MAX_VNODES]; /* macOS O_EVTONLY fds */
+    int nvnode_fds;
+    int extra_fds[BACKMUX_EVENT_WATCH_MAX_FDS];    /* caller-owned pollable fds */
+    short extra_revents[BACKMUX_EVENT_WATCH_MAX_FDS];
+    int nextra_fds;
+    bool watching_path; /* at least one file or directory watch is active */
+    bool watching_pid;  /* process exit watch is currently armed */
+};
+
+void backmux_event_watch_init(struct backmux_event_watch *w);
+/* Register a caller-owned fd (not closed by backmux_event_watch_close).
+ * Returns its slot index (0..BACKMUX_EVENT_WATCH_MAX_FDS-1) or -1. */
+int backmux_event_watch_add_fd(struct backmux_event_watch *w, int fd);
+void backmux_event_watch_remove_fd(struct backmux_event_watch *w, int slot);
+/* Watch a file for writes/truncation/deletion (Linux uses path; macOS uses fd
+ * when >= 0 or opens path with O_EVTONLY). Returns true if armed. */
+bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const char *path);
+/* Watch a directory for atomic rename, close-write, or unlink. Returns true if armed. */
+bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_path);
+/* Watch a local process pid for exit. Automatically disarmed when it fires. */
+bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid);
+/* Block until any armed event fires or timeout_ms expires (< 0 = no timeout).
+ * Automatically drains inotify/kqueue queues and closes a fired pidfd so
+ * repeated calls never spin. Returns a bitmask of enum backmux_event_mask. */
+unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms);
+void backmux_event_watch_close(struct backmux_event_watch *w);
+
 #endif /* BACKMUX_PLATFORM_H */

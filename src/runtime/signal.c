@@ -399,13 +399,48 @@ int backmux_load_target_record(const struct backmux_resolved_target *target,
 /* ---- raw tail ---------------------------------------------------------- */
 
 struct tail_state {
+    const struct backmux_store *store;
     const struct backmux_run_record *r;
     const char *boot_id;
+    int64_t stopped_ms;
+    dev_t rec_dev;
+    ino_t rec_ino;
+    off_t rec_size;
 };
 
-static int tail_call_ended(void *ctx) {
-    const struct tail_state *t = ctx;
-    return backmux_eval_state(t->r, t->boot_id) != STATE_RUNNING;
+static bool record_stamped_or_gone(const struct backmux_store *store, const struct backmux_run_record *r,
+                                   dev_t *dev, ino_t *ino, off_t *size) {
+    char rec_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(rec_path, sizeof(rec_path), "%s/%s.json", store->record_dir, r->id) != 0)
+        return false;
+    struct stat st;
+    if (stat(rec_path, &st) != 0) return errno == ENOENT;
+    if (*ino != 0 && st.st_dev == *dev && st.st_ino == *ino && st.st_size == *size) return false;
+    struct backmux_run_record current;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(store->record_dir, r->id, &current, path, sizeof(path)) != 0) return true;
+    bool published = current.has_exit_code || current.has_term_signal || strcmp(current.run_id, r->run_id) != 0;
+    backmux_free_run_record(&current);
+    *dev = st.st_dev;
+    *ino = st.st_ino;
+    *size = st.st_size;
+    return published;
+}
+
+static int tail_call_ended(void *ctx, int *deadline_ms) {
+    struct tail_state *t = ctx;
+    if (deadline_ms) *deadline_ms = -1;
+    if (t->store && backmux_call_records_exit(t->r) &&
+        record_stamped_or_gone(t->store, t->r, &t->rec_dev, &t->rec_ino, &t->rec_size))
+        return BACKMUX_FILE_DONE;
+    if (backmux_eval_state(t->r, t->boot_id) == STATE_RUNNING) return BACKMUX_FILE_RUNNING;
+    if (!t->store || !backmux_call_records_exit(t->r)) return BACKMUX_FILE_DONE;
+    int64_t now = backmux_monotonic_ms();
+    if (!t->stopped_ms) t->stopped_ms = now;
+    int64_t elapsed = now - t->stopped_ms;
+    if (elapsed >= 2000) return BACKMUX_FILE_DONE;
+    if (deadline_ms) *deadline_ms = (int)(2000 - elapsed);
+    return BACKMUX_FILE_STAMPING;
 }
 
 /* This run's output, from where it starts in the log (redials append to one
@@ -436,12 +471,21 @@ int backmux_print_run_log(const struct backmux_run_record *r) {
     return 0;
 }
 
-int backmux_tail_log_until_exit(const struct backmux_run_record *r, bool from_end, bool follow_until_exit) {
+int backmux_tail_log_until_exit(const struct backmux_store *store, const struct backmux_run_record *r,
+                                bool from_end, bool follow_until_exit) {
     int fd = open(r->log_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) backmux_die_errno("backmux: failed to open log for tail");
     char boot[128] = {0};
-    struct tail_state t = {.r = r, .boot_id = r->has_boot ? backmux_boot_id_or_null(boot) : NULL};
+    struct tail_state t = {.store = store, .r = r, .boot_id = r->has_boot ? backmux_boot_id_or_null(boot) : NULL};
     if (from_end) lseek(fd, 0, SEEK_END);
+    uint64_t here = backmux_current_pid_ns();
+    bool foreign = r->pid_ns != 0 && here != 0 && r->pid_ns != here;
+    struct backmux_file_events ev = {
+        .notify_fd = -1,
+        .out_path = r->log_path,
+        .record_dir = store ? store->record_dir : NULL,
+        .pid = foreign ? 0 : r->pid,
+    };
     /* Logs are the raw bytes the program wrote; following is a straight copy
      * to stdout, through the one client loop. Ctrl-C (SIGINT) stops following,
      * never the process: a follower is watching a log, not on the process. */
@@ -449,6 +493,7 @@ int backmux_tail_log_until_exit(const struct backmux_run_record *r, bool from_en
         .out_fd = fd,
         .out_is_file = true,
         .file_done = follow_until_exit ? tail_call_ended : NULL,
+        .file_events = follow_until_exit ? &ev : NULL,
         .in_fd = -1,
         .want_sigint = true,
         .ctx = &t,
@@ -494,9 +539,10 @@ static int follow_detach(void *ctx) {
     return 1;
 }
 
-int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_run_record *r, const char *label) {
+int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                 const struct backmux_run_record *r, const char *label, int notify_fd) {
     char boot[128] = {0};
-    struct launch_follow f = {.t = {.r = r, .boot_id = r->has_boot ? backmux_boot_id_or_null(boot) : NULL}};
+    struct launch_follow f = {.t = {.store = store, .r = r, .boot_id = r->has_boot ? backmux_boot_id_or_null(boot) : NULL}};
     bool indexed = (r->recipe.split_output || r->recipe.compressed_output) &&
                    backmux_indexed_log_open(&f.indexed, r->log_path, r->log_start) == 0;
     f.indexed.compressed = r->recipe.compressed_output;
@@ -504,6 +550,18 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
                                        backmux_open_owned_file_no_symlink(r->log_path, NULL);
     if (fd < 0) backmux_die_errno("backmux: failed to open process output");
     if (!indexed && r->log_start > 0) (void)lseek(fd, (off_t)r->log_start, SEEK_SET);
+    char index_path[BACKMUX_PATH_MAX] = {0};
+    const char *watch_path = r->log_path;
+    if (indexed && backmux_output_index_path(r->log_path, index_path, sizeof(index_path)) == 0)
+        watch_path = index_path;
+    uint64_t here = backmux_current_pid_ns();
+    bool foreign = r->pid_ns != 0 && here != 0 && r->pid_ns != here;
+    struct backmux_file_events ev = {
+        .notify_fd = notify_fd,
+        .out_path = watch_path,
+        .record_dir = store ? store->record_dir : NULL,
+        .pid = foreign ? 0 : r->pid,
+    };
     /* Only the terminal's foreground job may read its keyboard. */
     bool keyboard = isatty(STDIN_FILENO) && tcgetpgrp(STDIN_FILENO) == getpgrp();
     struct backmux_term_saved saved;
@@ -518,6 +576,7 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
         .out_fd = fd,
         .out_is_file = true,
         .file_done = tail_call_ended,
+        .file_events = &ev,
         .on_output = indexed ? follow_output : NULL,
         .in_fd = keyboard ? STDIN_FILENO : -1,
         .keys = keyboard ? &keys : NULL,
@@ -536,7 +595,7 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
     } else close(fd);
     if (end == BACKMUX_CLIENT_SIGNALED) backmux_term_reraise_stop();
     if (end == BACKMUX_CLIENT_ERROR && run_errno == EPIPE) {
-        if (!tail_call_ended(&f.t))
+        if (backmux_eval_state(f.t.r, f.t.boot_id) == STATE_RUNNING)
             backmux_sig_note(inv, "backmux: %s keeps running; end it with: backmux end %s\n", label, label);
         signal(SIGPIPE, SIG_DFL);
         raise(SIGPIPE);
@@ -564,7 +623,7 @@ int backmux_cmd_tail_action(const struct backmux_invocation *inv,
     const char *boot_id = backmux_boot_id_or_null(boot);
     bool running = backmux_eval_state(&r, boot_id) == STATE_RUNNING;
     rc = backmux_follow_indexed_log(&target.store, &r, running, running);
-    if (rc < 0) rc = backmux_tail_log_until_exit(&r, running, running);
+    if (rc < 0) rc = backmux_tail_log_until_exit(&target.store, &r, running, running);
     backmux_free_run_record(&r);
     return rc;
 }

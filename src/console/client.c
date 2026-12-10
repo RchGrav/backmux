@@ -2,16 +2,17 @@
 #include "backmux/types.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 #include "backmux/term.h"
 
 /* Shared event loop for console attachment and log following. The caller
  * supplies the output source and input hooks, and owns terminal modes. */
 
-/* A log file never reports "no more data" through poll: read it until EOF,
- * then look again after this long. */
-#define CLIENT_FILE_POLL_MS 100
-/* Check process completion after this many iterations without input. */
-#define CLIENT_FILE_DONE_EVERY 10
+/* Fallback poll interval when OS/filesystem event watches are unavailable, or
+ * when a process leader exited while background children still hold its
+ * process group alive (neither Linux pidfd nor macOS EVFILT_PROC provides a
+ * kernel event for arbitrary process-group exit). */
+#define CLIENT_FILE_FALLBACK_POLL_MS 100
 /* macOS poll() never reports end-of-file on a FIFO: probe this often. */
 #define CLIENT_FIFO_PROBE_MS 250
 
@@ -76,8 +77,26 @@ enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
     backmux_term_signals_install(&sig, c->want_sigint);
     enum backmux_client_end end = BACKMUX_CLIENT_OUTPUT_ENDED;
     bool input_open = c->in_fd >= 0;
-    int quiet_looks = 0;
+    int sig_fd = backmux_term_signal_fd(&sig);
     struct key_sink_ctx ks = {c};
+    struct backmux_event_watch watch;
+    backmux_event_watch_init(&watch);
+    int notify_slot = -1, in_slot = -1, sig_slot = -1;
+    bool watch_out = false, watch_dir = false;
+    bool watching = c->out_is_file && (c->file_done != NULL || (c->file_events && c->file_events->notify_fd >= 0));
+    /* Arm kernel watches BEFORE the first drain/check so events between the
+     * initial check and poll() stay queued and are never lost. */
+    if (watching) {
+        const struct backmux_file_events *ev = c->file_events;
+        if (ev && ev->notify_fd >= 0) notify_slot = backmux_event_watch_add_fd(&watch, ev->notify_fd);
+        if (ev && (ev->out_path || c->out_fd >= 0))
+            watch_out = backmux_event_watch_add_file(&watch, c->out_fd, ev->out_path);
+        if (notify_slot < 0 && ev && ev->record_dir)
+            watch_dir = backmux_event_watch_add_dir(&watch, ev->record_dir);
+        if (notify_slot < 0 && ev && ev->pid > 1) (void)backmux_event_watch_add_pid(&watch, ev->pid);
+        if (input_open) in_slot = backmux_event_watch_add_fd(&watch, c->in_fd);
+        if (sig_fd >= 0) sig_slot = backmux_event_watch_add_fd(&watch, sig_fd);
+    }
 
     for (;;) {
         if (backmux_term_stop_signal()) {
@@ -96,52 +115,98 @@ enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
             if (hook_stops(c->on_interrupt(c->ctx), &end)) break;
         }
 
+        int file_status = BACKMUX_FILE_RUNNING;
+        int deadline_ms = -1;
         if (c->out_is_file) {
             bool at_end = false;
             int rc = drain_file(c, &at_end);
-            if (rc != 0) {
-                if (hook_stops(rc, &end)) break;
-            }
-            if (c->file_done && ++quiet_looks % CLIENT_FILE_DONE_EVERY == 0 && c->file_done(c->ctx)) {
-                /* One final drain: output written between the last read and
-                 * the end still lands. */
-                (void)drain_file(c, &at_end);
-                end = BACKMUX_CLIENT_OUTPUT_ENDED;
-                break;
-            }
-            if (!c->file_done) {
+            if (rc != 0 && hook_stops(rc, &end)) break;
+            if (!watching) {
                 end = BACKMUX_CLIENT_OUTPUT_ENDED; /* not following: what is there is all */
                 break;
             }
+            /* When notify_fd is active, the waiter closes it only after
+             * draining output and stamping the record; do not stop early. */
+            if (notify_slot < 0 && c->file_done) {
+                file_status = c->file_done(c->ctx, &deadline_ms);
+                if (file_status == BACKMUX_FILE_DONE) {
+                    /* One final drain: output written between the last read and
+                     * the end still lands. */
+                    rc = drain_file(c, &at_end);
+                    if (rc != 0 && hook_stops(rc, &end)) break;
+                    end = BACKMUX_CLIENT_OUTPUT_ENDED;
+                    break;
+                }
+            }
         }
 
-        struct pollfd pfds[2];
-        nfds_t nfds = 0;
-        int out_idx = -1, in_idx = -1;
-        if (!c->out_is_file) {
-            out_idx = (int)nfds;
+        short in_revents = 0, notify_revents = 0, out_revents = 0;
+        if (c->out_is_file) {
+            bool have_event;
+            if (notify_slot >= 0) {
+                have_event = watch_out && watch.watching_path;
+            } else if (file_status == BACKMUX_FILE_STAMPING) {
+                /* Leader exited; rely on record_dir inotify/EVFILT_VNODE for
+                 * the atomic exit-stamp rename without polling. */
+                have_event = watch_dir && watch.watching_path;
+            } else {
+                /* Process is running. If watching_pid is false (leader exited
+                 * while background children still hold the process group alive,
+                 * or pidfd/EVFILT_PROC is unavailable), the OS provides no
+                 * kernel event for arbitrary process-group death, so fall back
+                 * to CLIENT_FILE_FALLBACK_POLL_MS. */
+                have_event = watch_out && watch.watching_path && watch.watching_pid;
+            }
+            int timeout = have_event ? -1 : CLIENT_FILE_FALLBACK_POLL_MS;
+            if (deadline_ms >= 0 && (timeout < 0 || deadline_ms < timeout)) timeout = deadline_ms;
+            unsigned fired = backmux_event_watch_wait(&watch, timeout);
+            if (sig_slot >= 0 && watch.extra_revents[sig_slot]) {
+                backmux_term_signal_drain(&sig);
+                continue;
+            }
+            if (fired & BACKMUX_EVENT_SIGNAL) continue;
+            if (fired & BACKMUX_EVENT_ERROR) {
+                end = BACKMUX_CLIENT_ERROR;
+                break;
+            }
+            if (in_slot >= 0) in_revents = watch.extra_revents[in_slot];
+            if (notify_slot >= 0) notify_revents = watch.extra_revents[notify_slot];
+        } else {
+            struct pollfd pfds[3];
+            nfds_t nfds = 0;
+            int out_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = c->out_fd, .events = POLLIN};
-        }
-        if (input_open) {
-            in_idx = (int)nfds;
-            pfds[nfds++] = (struct pollfd){.fd = c->in_fd, .events = POLLIN};
-        }
-        int timeout = c->out_is_file ? CLIENT_FILE_POLL_MS : (c->probe_fifo ? CLIENT_FIFO_PROBE_MS : -1);
-        int sr = nfds ? poll(pfds, nfds, timeout) : (nanosleep(&(struct timespec){0, (long)timeout * 1000000L}, NULL), 0);
-        if (sr < 0) {
-            if (errno == EINTR) continue;
-            end = BACKMUX_CLIENT_ERROR;
-            break;
+            int in_idx = -1, sig_idx = -1;
+            if (input_open) {
+                in_idx = (int)nfds;
+                pfds[nfds++] = (struct pollfd){.fd = c->in_fd, .events = POLLIN};
+            }
+            if (sig_fd >= 0) {
+                sig_idx = (int)nfds;
+                pfds[nfds++] = (struct pollfd){.fd = sig_fd, .events = POLLIN};
+            }
+            int timeout = c->probe_fifo ? CLIENT_FIFO_PROBE_MS : -1;
+            int sr = poll(pfds, nfds, timeout);
+            if (sr < 0) {
+                if (errno == EINTR) continue;
+                end = BACKMUX_CLIENT_ERROR;
+                break;
+            }
+            if (sig_idx >= 0 && pfds[sig_idx].revents) {
+                backmux_term_signal_drain(&sig);
+                continue;
+            }
+            out_revents = pfds[out_idx].revents;
+            if (in_idx >= 0) in_revents = pfds[in_idx].revents;
         }
 
         /* POLLNVAL too: macOS poll() rejects character devices such as
          * /dev/null; reading one then reports its end, instead of spinning. */
-        if (in_idx >= 0 && (pfds[in_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+        if (input_open && (in_revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
             unsigned char buf[4096];
             ssize_t n = read(c->in_fd, buf, sizeof(buf));
             bool stop = false;
             if (n > 0) {
-                quiet_looks = 0;
                 for (ssize_t i = 0; i < n && !stop; i++) {
                     if (!c->keys) {
                         stop = hook_stops(c->on_input ? c->on_input(c->ctx, buf, (size_t)n) : 0, &end);
@@ -176,6 +241,10 @@ enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
                     stop = true;
                 }
                 input_open = false;
+                if (in_slot >= 0) {
+                    backmux_event_watch_remove_fd(&watch, in_slot);
+                    in_slot = -1;
+                }
                 if (!stop && c->on_input_end) stop = hook_stops(c->on_input_end(c->ctx), &end);
             } else if (errno != EINTR) {
                 end = BACKMUX_CLIENT_ERROR;
@@ -184,9 +253,29 @@ enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
             if (stop) break;
         }
 
-        if (out_idx >= 0) {
-            bool probe = c->probe_fifo && !(pfds[out_idx].revents & (POLLIN | POLLHUP | POLLERR));
-            if ((pfds[out_idx].revents & (POLLIN | POLLHUP | POLLERR)) || probe) {
+        if (notify_slot >= 0 && (notify_revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+            int probe_deadline = -1;
+            int done_status = c->file_done ? c->file_done(c->ctx, &probe_deadline) : BACKMUX_FILE_DONE;
+            if (done_status == BACKMUX_FILE_DONE) {
+                bool at_end = false;
+                int rc = drain_file(c, &at_end);
+                if (rc != 0 && hook_stops(rc, &end)) break;
+                end = BACKMUX_CLIENT_OUTPUT_ENDED;
+                break;
+            }
+            /* Waiter closed done_pipe without stamping the record (e.g. waiter
+             * was SIGKILLed): drop done_pipe and fall back to record_dir +
+             * pidfd/EVFILT_PROC watches so we wait for the running program. */
+            backmux_event_watch_remove_fd(&watch, notify_slot);
+            notify_slot = -1;
+            const struct backmux_file_events *ev = c->file_events;
+            if (ev && ev->record_dir) watch_dir = backmux_event_watch_add_dir(&watch, ev->record_dir);
+            if (ev && ev->pid > 1) (void)backmux_event_watch_add_pid(&watch, ev->pid);
+        }
+
+        if (!c->out_is_file) {
+            bool probe = c->probe_fifo && !(out_revents & (POLLIN | POLLHUP | POLLERR));
+            if ((out_revents & (POLLIN | POLLHUP | POLLERR)) || probe) {
                 char buf[4096];
                 int flags = probe ? fcntl(c->out_fd, F_GETFL) : -1;
                 if (flags >= 0) (void)fcntl(c->out_fd, F_SETFL, flags | O_NONBLOCK);
@@ -208,6 +297,7 @@ enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
             }
         }
     }
+    if (watching) backmux_event_watch_close(&watch);
     backmux_term_signals_restore(&sig);
     return end;
 }
