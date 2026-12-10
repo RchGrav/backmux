@@ -89,7 +89,7 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
                 .registry_agents()
                 .iter()
                 .filter(|a| !a.installed)
-                .map(|a| a.id.as_str())
+                .map(|a| a.display_name())
                 .collect();
             if !avail.is_empty() {
                 name_list_rows(&mut lines, "Available", &avail);
@@ -296,19 +296,28 @@ mod tests {
     #[test]
     fn default_agent_step_selects_and_summarizes() {
         use crate::ui::wizard::WizardAgent;
-        let mut w = Wizard::new(Vec::new(), "al".into()).with_registry_agents(vec![
-            WizardAgent { id: "avail-one".into(), installed: false },
-            WizardAgent { id: "inst-one".into(), installed: true },
-        ]);
+        let mut w = Wizard::new(Vec::new(), "al".into())
+            .with_default_agent(Some("agy".into()))
+            .with_registry_agents(vec![
+                WizardAgent { id: "claude-acp".into(), name: "Claude Agent".into(), installed: false },
+                WizardAgent { id: "antigravity-acp".into(), name: "Google Antigravity".into(), installed: true },
+                WizardAgent { id: "plain-id".into(), name: String::new(), installed: false },
+            ]);
+        let step1 = text(&wizard_lines(&w).0);
+        assert!(step1.contains("Available        Claude Agent, plain-id"));
+        assert!(!step1.contains("claude-acp"));
         w.handle_key(WizardKey::Enter);
         w.handle_key(WizardKey::Enter);
         assert_eq!(w.step(), Step::DefaultAgent);
+        // Saved `default-agent agy` preselects `Google Antigravity` (index 1).
+        assert_eq!(w.selected(), 1);
         let t = text(&wizard_lines(&w).0);
         assert!(t.contains("None (start idle)"));
-        assert!(t.contains("inst-one (installed)"));
-        assert!(t.contains("avail-one (available)"));
+        assert!(t.contains("Google Antigravity (installed)"));
+        assert!(t.contains("Claude Agent (available)"));
+        assert!(t.contains("plain-id (available)"));
+        assert!(!t.contains("antigravity-acp ("));
         for k in [
-            WizardKey::Down,
             WizardKey::Enter,
             WizardKey::Enter,
             WizardKey::Enter,
@@ -317,8 +326,8 @@ mod tests {
             w.handle_key(k);
         }
         assert_eq!(w.step(), Step::Summary);
-        assert_eq!(w.answers().default_agent.as_deref(), Some("inst-one"));
+        assert_eq!(w.answers().default_agent.as_deref(), Some("antigravity-acp"));
         let sum = text(&wizard_lines(&w).0);
-        assert!(sum.contains("Default agent    inst-one"));
+        assert!(sum.contains("Default agent    antigravity-acp"));
     }
 }

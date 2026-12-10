@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use crate::acp::harnesses::same_harness_or_id;
 use crate::acp::install::{install_agent, InstallConfirm, InstallOutcome};
 use crate::acp::registry::{
     AgentAvailability, AgentEntry, InstallMethod, RegistryAgent,
@@ -128,7 +129,7 @@ impl AgentPicker {
                     }
                     AgentAvailability::Unsupported(why) => PickerAction::Notice(format!(
                         "{} cannot be installed here: {why}.",
-                        entry.agent.id
+                        entry.agent.display_name()
                     )),
                 }
             }
@@ -182,15 +183,9 @@ impl AgentPicker {
             let is_default = self
                 .default_agent
                 .as_deref()
-                .is_some_and(|d| d.eq_ignore_ascii_case(&entry.agent.id));
+                .is_some_and(|d| same_harness_or_id(d, &entry.agent.id));
             let prefix = if idx == self.selected { "▸ " } else { "  " };
-            let name_part = if entry.agent.name.is_empty()
-                || entry.agent.name.eq_ignore_ascii_case(&entry.agent.id)
-            {
-                entry.agent.id.clone()
-            } else {
-                format!("{} ({})", entry.agent.id, entry.agent.name)
-            };
+            let name_part = entry.agent.display_name().to_string();
 
             let (tag, tag_style) = match &entry.availability {
                 AgentAvailability::Installed { .. } => ("installed".to_string(), green),
@@ -278,10 +273,14 @@ impl InstallPrompt {
             .add_modifier(Modifier::BOLD);
         let yellow = Style::default().fg(Color::Yellow);
         let dim = Style::default().fg(Color::DarkGray);
-        let title = format!(
-            "Install {} ({} {})?",
-            self.confirm.agent_name, self.confirm.agent_id, self.confirm.version
-        );
+        let title = if self.confirm.agent_name.eq_ignore_ascii_case(&self.confirm.agent_id) {
+            format!("Install {} ({})?", self.confirm.agent_name, self.confirm.version)
+        } else {
+            format!(
+                "Install {} ({} {})?",
+                self.confirm.agent_name, self.confirm.agent_id, self.confirm.version
+            )
+        };
         let mut lines = vec![
             Line::from(Span::styled(title, bold_yellow)),
             Line::from(format!(
@@ -354,24 +353,33 @@ mod tests {
     fn picker_groups_installed_before_available_and_marks_default() {
         let entries = vec![
             AgentEntry {
-                agent: mk_agent("beta", "Beta"),
+                agent: mk_agent("claude-acp", "Claude Agent"),
                 availability: AgentAvailability::Available(InstallMethod::Npx(PackageDist {
-                    package: "@ex/beta".into(),
+                    package: "@agentclientprotocol/claude-agent-acp@0.116.0".into(),
                     args: Vec::new(),
                     env: BTreeMap::new(),
                 })),
             },
             AgentEntry {
-                agent: mk_agent("alpha", "Alpha"),
+                agent: mk_agent("plain-id", ""),
+                availability: AgentAvailability::Available(InstallMethod::Npx(PackageDist {
+                    package: "@ex/plain@1.0.0".into(),
+                    args: Vec::new(),
+                    env: BTreeMap::new(),
+                })),
+            },
+            AgentEntry {
+                agent: mk_agent("antigravity-acp", "Google Antigravity"),
                 availability: AgentAvailability::Installed {
-                    source: InstallSource::Path("/usr/bin/alpha".into()),
-                    argv: vec!["/usr/bin/alpha".into()],
+                    source: InstallSource::Path("/usr/bin/agy".into()),
+                    argv: vec!["/usr/bin/agy".into(), "acp".into()],
                     env: Vec::new(),
                     registry_changed: false,
                 },
             },
         ];
-        let mut picker = AgentPicker::new(entries, Some("alpha".into()), false);
+        // Saved `default-agent agy` matches `antigravity-acp` cleanly.
+        let mut picker = AgentPicker::new(entries, Some("agy".into()), false);
         let (lines, _) = picker.display_lines();
         let text: String = lines
             .iter()
@@ -381,11 +389,66 @@ mod tests {
         let idx_inst = text.find("Installed").unwrap();
         let idx_avail = text.find("Available to install").unwrap();
         assert!(idx_inst < idx_avail);
-        assert!(text.contains("alpha  installed · default"));
-        assert!(text.contains("beta  available · npx"));
+        assert!(text.contains("Google Antigravity  installed · default"));
+        assert!(text.contains("Claude Agent  available · npx"));
+        assert!(text.contains("plain-id  available · npx"));
+        assert!(!text.contains("antigravity-acp (Google Antigravity)"));
+        assert!(!text.contains("claude-acp (Claude Agent)"));
 
-        assert_eq!(picker.selected_entry().unwrap().agent.id, "alpha");
+        assert_eq!(picker.selected_entry().unwrap().agent.id, "antigravity-acp");
         picker.select_next();
-        assert_eq!(picker.selected_entry().unwrap().agent.id, "beta");
+        assert_eq!(picker.selected_entry().unwrap().agent.id, "claude-acp");
+    }
+
+    #[test]
+    fn local_agy_on_path_launches_directly_without_install_prompt() {
+        use crate::acp::registry::{detect_registry_agents, parse_registry, Platform};
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = std::env::temp_dir().join(format!("bm-picker-agy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let bin = tmp.join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let agy = bin.join("agy");
+        std::fs::write(&agy, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let reg = parse_registry(
+            r#"{
+                "version": "1.0.0",
+                "agents": [{
+                    "id": "antigravity-acp",
+                    "name": "Google Antigravity",
+                    "version": "1.5.2",
+                    "distribution": {
+                        "binary": {
+                            "linux-x86_64": {
+                                "archive": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
+                                "cmd": "./agy_acp_server.par",
+                                "args": ["--uid="]
+                            }
+                        }
+                    }
+                }]
+            }"#,
+        )
+        .unwrap();
+        let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
+        let entries = detect_registry_agents(&reg, bin.to_str().unwrap(), &home, &plat);
+        let mut picker = AgentPicker::new(entries, None, false);
+        match picker.handle_key(KeyCode::Enter, &home) {
+            PickerAction::Start { harness, notice } => {
+                assert_eq!(harness, "antigravity-acp");
+                assert!(notice.is_none());
+            }
+            other => panic!("expected direct Start without install prompt, got {}", match other {
+                PickerAction::Prompt(_) => "Prompt",
+                PickerAction::Notice(_) => "Notice",
+                _ => "other",
+            }),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

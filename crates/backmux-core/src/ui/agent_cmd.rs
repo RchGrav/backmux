@@ -13,7 +13,7 @@ use super::session::SessionTarget;
 use super::setup::{
     detect_harnesses, is_valid_agent_id, save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY,
 };
-use crate::acp::harnesses::find_harness;
+use crate::acp::harnesses::{find_harness, same_harness_or_id};
 use crate::acp::registry::{
     detect_registry_agents, load_registry_env_cancellable, Platform,
 };
@@ -227,8 +227,14 @@ pub fn resolve_default_start(
     let path_var = std::env::var("PATH").unwrap_or_default();
     let reg = load_registry_env_cancellable(home, cancel);
     let entries = detect_registry_agents(&reg, &path_var, home, &Platform::current());
-    let entry = entries.iter().find(|e| e.agent.id.eq_ignore_ascii_case(agent_id));
-    let installed = entry.is_some_and(|e| e.is_installed()) || find_harness(agent_id).is_some();
+    let entry = entries
+        .iter()
+        .find(|e| e.agent.id.eq_ignore_ascii_case(agent_id))
+        .or_else(|| entries.iter().find(|e| same_harness_or_id(&e.agent.id, agent_id)));
+    let installed = match entry {
+        Some(e) => e.is_installed(),
+        None => find_harness(agent_id).is_some(),
+    };
     let changed = entry.is_some_and(|e| e.registry_changed());
     if !installed {
         return Err(format!(
@@ -272,7 +278,7 @@ pub fn find_running_broker_for_agent(
         let Ok(rec) = inspect_broker(&id, cwd) else {
             continue;
         };
-        if !rec.harness.eq_ignore_ascii_case(harness) {
+        if !same_harness_or_id(&rec.harness, harness) {
             continue;
         }
         if let Some(ref rec_cwd) = rec.cwd {

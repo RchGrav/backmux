@@ -15,6 +15,7 @@ use crate::acp::broker::{
 };
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
+use crate::acp::harnesses::find_harness;
 use crate::acp::server::{run_broker_on_streams, BrokerStreamOptions};
 use crate::acp::server_client::MAX_CLIENT_QUEUE_BYTES;
 use crate::acp::sock::{bind_unix_socket, broker_event_log_path, broker_socket_path, lock_broker};
@@ -94,7 +95,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     let mut cmd = if let Some(host) = &config.host {
         validate_remote_env(&env_pairs)?;
         let remote_harness = if config.command.is_empty() {
-            config.harness.as_deref()
+            config.harness.as_deref().map(|h| find_harness(h).map_or(h, |s| s.name))
         } else {
             None
         };
