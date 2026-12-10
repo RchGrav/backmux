@@ -1,8 +1,8 @@
 /* console/mux_slide.c - the screen moving to what it shows next.
  *
  * The slide: when the view moves (Alt-arrows past the edge, a window key,
- * selecting a pane elsewhere), it travels over the map for about 250 ms
- * instead of jumping, and the windows on the way pass by. Only where the
+ * selecting a pane elsewhere), it travels over the map for about 450 ms
+ * (motion.h) instead of jumping, and the windows on the way pass by. Only where the
  * view is going changes: on the way every pane is drawn as it is in its
  * own window - its shape there follows from what shares the window and
  * from the taller-or-wider preference - at the size its program has, cut
@@ -27,19 +27,7 @@
  * How: each window on the way is laid out and composed once, without
  * telling any program (m->dry), and each frame is cut from those. */
 #include "mux.h"
-
-#define SLIDE_MS 250
-
-/* How long a slide lasts. A test build (-DBACKMUX_TESTING) takes it from
- * BACKMUX_TEST_SLIDE_MS, so the suite can see a frame between two views on a
- * busy machine instead of sampling a short window it may miss. */
-static int slide_ms(void) {
-#ifdef BACKMUX_TESTING
-    const char *t = getenv("BACKMUX_TEST_SLIDE_MS");
-    if (t && atoi(t) > 0) return atoi(t);
-#endif
-    return SLIDE_MS;
-}
+#include "motion.h"
 
 bool mux_sliding(const struct mux *m) {
     return m->slide_from.cells != NULL || m->cam;
@@ -113,11 +101,6 @@ void mux_glide_begin(struct mux *m, struct pane *p) {
     m->glide_row = mux_info_on(m) ? p->brow : p->row;
     m->glide_col = p->col;
     m->dirty = true;
-}
-
-static double ease_out(double t) {
-    double u = 1.0 - t;
-    return 1.0 - u * u * u;
 }
 
 static const struct backmux_cell *cell_at(const struct backmux_snapshot *s, int r, int c) {
@@ -259,7 +242,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
         m->slide_pending = false;
         m->slide_start = m->now;
     }
-    double t = (double)(m->now - m->slide_start) / slide_ms();
+    double t = (double)(m->now - m->slide_start) / motion_ms();
     if (t >= 1.0 || (!m->cam && (m->slide_from.rows != m->slide_to.rows || m->slide_from.cols != m->slide_to.cols))) {
         mux_slide_stop(m);
         return false;
@@ -270,7 +253,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
     int dx = m->slide_dx, dy = m->slide_dy;
     int tx = !dx ? 0 : (dx > 0 ? 1 : -1) * (abs(dx) >= 2 ? cols : (cols + 1) / 2);
     int ty = !dy ? 0 : (dy > 0 ? 1 : -1) * (abs(dy) >= 2 ? rows : (rows + 1) / 2);
-    int sx = (int)(ease_out(t) * tx + (tx < 0 ? -0.5 : 0.5)), sy = (int)(ease_out(t) * ty + (ty < 0 ? -0.5 : 0.5));
+    int sx = (int)(motion_ease(t) * tx + (tx < 0 ? -0.5 : 0.5)), sy = (int)(motion_ease(t) * ty + (ty < 0 ? -0.5 : 0.5));
     struct pane *g = m->glide;
     if (g && (mux_base_slot(m, g) < 0 || !g->visible)) { /* it left, or went out of view */
         mux_slide_stop(m);
@@ -283,13 +266,13 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
         return false;
     }
     if (m->cam) {
-        if (!travel_frame(m, &frame, ease_out(t))) {
+        if (!travel_frame(m, &frame, motion_ease(t))) {
             free(frame.cells);
             mux_slide_stop(m);
             return false;
         }
     } else if (g && m->zooming) {
-        zoom_frame(m, &frame, ease_out(t));
+        zoom_frame(m, &frame, motion_ease(t));
     } else if (g) {
         /* the glide: everything where it ends up, and the pane - as it is
          * at its new place, name bar and all - where it has got to */
@@ -297,7 +280,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
             memcpy(&frame.cells[(size_t)r * cols], cell_at(&m->slide_to, r, 0), (size_t)cols * sizeof(*frame.cells));
         int r1 = mux_info_on(m) ? g->brow : g->row, c1 = g->col;
         int h = g->row + g->rows - r1, w = g->cols;
-        double e = ease_out(t);
+        double e = motion_ease(t);
         int r0 = m->glide_row + (int)((r1 - m->glide_row) * e), c0 = m->glide_col + (int)((c1 - m->glide_col) * e);
         for (int rr = 0; rr < h; rr++) /* its new place is empty until it arrives: one pane on screen, not two */
             for (int cc = 0; cc < w; cc++) {

@@ -484,8 +484,9 @@ size when the view lines up with one window again. The dividers sit by the
 view's ratios, evenly unless dragged.
 
 **The slide.** When the view moves, it travels over the map for about
-250 ms instead of jumping, on both axes when the move is diagonal, and the
-windows on the way pass by. Only where the view is going changes. On the
+450 ms instead of jumping, on both axes when the move is diagonal, and the
+windows on the way pass by. The move starts and ends slowly, so the eye
+can follow it. Only where the view is going changes. On the
 way, each pane is drawn as it is in its own window: its shape there follows
 from what shares the window and from the window's V or H. No
 program is resized while the view travels. Where the view lands, panes take

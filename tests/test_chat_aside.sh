@@ -1,0 +1,38 @@
+# tests/test_chat_aside.sh - the chat window steps aside from the pane a click
+# went to, and comes back on a click on it (src/console/chat_window.c,
+# mux_chat_click). Sourced by test_backmux.sh; its helpers (start_term,
+# add_pane, screen_pos, wait_mouse) are used here.
+
+# Column and row of chat's title once the screen has stopped moving.
+chat_title_at() {
+  "$BACKMUX_TEST_BIN" wait term --idle 400 --timeout 5000 >/dev/null 2>&1 || true
+  screen_pos term 'chat -> '
+}
+
+test_chat_steps_aside_and_comes_back() {
+  local col0 row0 col1 row1 col2 row2
+  "$BACKMUX_TEST_BIN" detach --name ca -- sh -c 'echo CA-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name cb -- sh -c 'echo CB-UP; exec cat' >/dev/null || return 1
+  start_term term ca 120 30 || return 1
+  add_pane term CB-UP || return 1
+  wait_mouse term || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r col0 row0 < <(chat_title_at) || return 1
+  # chat starts at the top right, over the right-hand pane; a click in that
+  # pane below the window moves the window onto the other pane
+  [ "$col0" -ge 60 ] || { echo "chat did not start over the right-hand pane (column $col0)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term --mouse "click,100,26" || return 1
+  read -r col1 row1 < <(chat_title_at) || return 1
+  [ "$col1" -lt 59 ] || { echo "a click in the covered pane left chat over it (column $col1)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" peek term | grep -qF 'chat -> ' || { echo "stepping aside closed chat" >&2; return 1; }
+  # a click on the window brings it back where it was
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((col1 + 2)),$((row1 + 3))" || return 1
+  read -r col2 row2 < <(chat_title_at) || return 1
+  [ "$col2 $row2" = "$col0 $row0" ] || { echo "a click on chat did not bring it back: $col2 $row2, was $col0 $row0" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end ca cb term >/dev/null 2>&1 || true
+}
+
+register_chat_aside_tests() {
+  run_test "a click in a pane the chat window covers moves the window onto another pane without closing it; a click on the window brings it back" test_chat_steps_aside_and_comes_back
+}
