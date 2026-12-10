@@ -854,19 +854,21 @@ The rest of this section is **(filled in)** unless marked.
      through the broker. On Linux, `.git`, each `.git/modules/<sub>`, and
      each `<common>/worktrees/<n>` are bind-mounted onto themselves so
      renaming them fails with `EBUSY`. Inside every git dir (including
-     submodules and worktrees), `.git/config`, `.git/config.worktree`,
+     submodules and worktrees), existing `.git/config`, `.git/config.worktree`,
      `.git/commondir`, `.git/hooks`, `.git/info`, and linked worktree `.git`
-     and `gitdir` files receive private writable copies discarded on exit
-     (Backmux creates temporary no-op placeholders for absent
-     `config.worktree` and `commondir` and removes them at exit if
-     unchanged). Inside the session, `git commit`, in-place `.git/config`
-     edits, session hooks, and `git config --global` (in private HOME) work;
-     `git config --local` and `git remote add` fail with `EBUSY` on Linux
-     because renaming over a file bind-mount is refused by the kernel. Nested
-     repositories, new submodule entries (`x/.git` or new
-     `.git/modules/<new>`), and `core.hooksPath` pointing into the workspace
-     (such as `.husky/_`) show in `git status` and `git diff` as workspace
-     code, like a `Makefile`. **(filled in, 2026-12-09)**
+     and `gitdir` files receive private writable copies discarded on exit.
+     Inside the session, `git commit`, in-place `.git/config` edits, session
+     hooks, and `git config --global` (in private HOME) work; `git config --local`
+     and `git remote add` fail with `EBUSY` on Linux because renaming over a
+     file bind-mount is refused by the kernel. A host write of a protected
+     file during a session (`git config`, `git push -u`, `git remote add`,
+     `git branch -u`, `git submodule update`, or the same from another
+     worktree sharing the common dir) replaces the file by rename, which
+     detaches the sandbox's private copy so the agent can then write the real
+     file. A submodule's own `.git` file in the worktree, new
+     `.git/modules/<new>` folders with a gitlink, and nested repositories are
+     not covered, and a plain `git status` in the parent repository runs their
+     config (`core.fsmonitor`). **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
      deprecated. Seatbelt denies writes to `.git` and its hooks, config,
      config.worktree, commondir, info, modules, and worktrees paths (read-only
