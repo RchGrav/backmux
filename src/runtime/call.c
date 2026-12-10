@@ -173,6 +173,8 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         .sandbox_mounts = old.recipe.sandbox_mounts,
         .sandbox_tmpfsc = old.recipe.sandbox_tmpfsc,
         .sandbox_tmpfs = old.recipe.sandbox_tmpfs,
+        .sandbox_portc = old.recipe.sandbox_portc,
+        .sandbox_ports = old.recipe.sandbox_ports,
     };
     int rc = backmux_perform_start_options(inv, store, &opts);
     backmux_restore_free(&plan);

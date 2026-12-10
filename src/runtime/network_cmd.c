@@ -3,6 +3,7 @@
 #include "backmux/core.h"
 #include "backmux/network.h"
 #include "backmux/runtime.h"
+#include "backmux/runtime_internal.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -17,7 +18,9 @@ static const char network_usage[] =
     "usage: backmux network ls\n"
     "       backmux network create <name> --allow <host>... [--from <network>]\n"
     "       backmux network inspect <name>\n"
-    "       backmux network rm <name>\n";
+    "       backmux network rm <name>\n"
+    "       backmux network connect <network> <target>\n"
+    "       backmux network disconnect <target>\n";
 
 static const char *network_home(const struct backmux_invocation *inv) {
     if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0]) return inv->invoking_home;
@@ -383,9 +386,8 @@ static int cmd_rm(const struct backmux_invocation *inv, const char *home, int ar
     return 0;
 }
 
-int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc,
-                               char **argv) {
-    (void)user_store;
+int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                               const struct backmux_store *system_store, int argc, char **argv) {
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return BACKMUX_RC_SHOW_HELP;
     }
@@ -402,6 +404,20 @@ int backmux_cmd_network_action(const struct backmux_invocation *inv, const struc
     if (!strcmp(argv[0], "create")) return cmd_create(inv, home, argc, argv);
     if (!strcmp(argv[0], "inspect")) return cmd_inspect(home, argc, argv);
     if (!strcmp(argv[0], "rm")) return cmd_rm(inv, home, argc, argv);
+    if (!strcmp(argv[0], "connect")) {
+        if (argc != 3) {
+            fputs(network_usage, stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        return backmux_sandbox_network_live_switch(inv, user_store, system_store, home, argv[1], argv[2]);
+    }
+    if (!strcmp(argv[0], "disconnect")) {
+        if (argc != 2) {
+            fputs(network_usage, stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        return backmux_sandbox_network_live_switch(inv, user_store, system_store, home, "none", argv[1]);
+    }
     fprintf(stderr, "backmux: error: unknown network command '%s'\n%s", argv[0], network_usage);
     return BACKMUX_EXIT_USAGE;
 }

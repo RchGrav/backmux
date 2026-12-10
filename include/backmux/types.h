@@ -53,6 +53,8 @@ struct backmux_recipe {
     char **sandbox_mounts; /* HOST:PATH[:ro] specs */
     int sandbox_tmpfsc;
     char **sandbox_tmpfs;  /* target paths */
+    int sandbox_portc;
+    char **sandbox_ports;  /* [HOSTIP:]HOSTPORT:PORT specs */
 };
 
 /* What a terminal process was doing when last observed (store/term_state.c):

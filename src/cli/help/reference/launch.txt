@@ -73,8 +73,11 @@ PROGRAM SETTINGS
   --read-only      with --sandbox, keep filesystem read-only except cwd,
                    /tmp, writable -v targets, and --tmpfs paths
   --tmpfs PATH     with --sandbox, mount a private writable tmpfs at PATH
-  --network MODE   with --sandbox, select network isolation: none (default)
-                   or host
+  --network MODE   with --sandbox, select network policy: default (built-in
+                   allow list), none, host, or a named network
+  -p, --publish [HOSTIP:]HOSTPORT:PORT
+                   with --sandbox, forward HOSTIP:HOSTPORT (default 127.0.0.1)
+                   to PORT inside the sandbox
 
 ATTACHMENT AND LOGS
   Ctrl-Space ]     detach the active pane; its process keeps running
@@ -105,13 +108,13 @@ COMPATIBILITY
 
 Backmux launches host programs with the invoker's privileges by default.
 Pass --sandbox to enable process isolation with -v, --read-only, --tmpfs,
-and --network. Under --sandbox, HOME and harness config/hook files stay
+--network, and -p. Under --sandbox, HOME and harness config/hook files stay
 read-only; only each harness's state allow-list (sessions, logs, existing
 credentials) is writable. For claude, --sandbox overlays ~/.claude with a
 private tmpfs (CLAUDE_CONFIG_DIR=~/.claude) and seeds ~/.claude/.claude.json
 from host ~/.claude.json so sign-in, settings, trust, and MCP config carry
 in while sandbox edits never persist to host ~/.claude.json. Container
-images, port publishing, --privileged, and capability flags remain refused.
+images, -P/--publish-all, --privileged, and capability flags remain refused.
 Programs normally start in the current working directory; launches under
 sudo start in /. Use a shell or program option to change directories when
 needed.

@@ -2,6 +2,8 @@ usage: backmux network ls
        backmux network create <name> --allow <host>... [--from <network>]
        backmux network inspect <name>
        backmux network rm <name>
+       backmux network connect <network> <target>
+       backmux network disconnect <target>
 
 Manage sandbox networks
 
@@ -25,6 +27,14 @@ by ~/.config/backmux/policies/allow.d/*.txt).
   rm <name>
     Remove ~/.config/backmux/networks/<name>.txt. Built-in networks cannot
     be removed.
+
+  connect <network> <target>
+    Switch a running sandboxed process to <network> live by reloading its
+    host-side proxy allow list. Refused for non-sandboxed or --network host
+    processes.
+
+  disconnect <target>
+    Switch a running sandboxed process to none (deny all) live.
 
 Host rules accept exact hostnames, IP literals, or wildcards of the form
 *.domain.tld (matching subdomains only, not domain.tld itself).

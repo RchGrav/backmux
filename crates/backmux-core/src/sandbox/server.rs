@@ -1,0 +1,368 @@
+//! Host-side sandbox proxy server: `proxy.sock`, live reload `ctl.sock`,
+//! `-p` host TCP -> per-port Unix socket forwarders, and `life_fd` lifecycle.
+
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::time::Duration;
+
+use crate::sandbox::allowlist::AllowList;
+use crate::sandbox::http::{handle_client, init_blocked_log, ProxyContext};
+
+#[derive(Debug, Clone)]
+pub struct PortForward {
+    pub host_ip: String,
+    pub host_port: u16,
+    pub sandbox_port: u16,
+}
+
+pub struct ProxyServerConfig {
+    pub sandbox_dir: PathBuf,
+    pub network_name: String,
+    pub allow_hosts: Vec<String>,
+    pub ports: Vec<PortForward>,
+    pub allow_loopback: bool,
+    pub ready_fd: i32,
+    pub life_fd: i32,
+}
+
+fn create_dir_0700(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+fn bind_unix_0600(path: &Path) -> io::Result<UnixListener> {
+    let _ = fs::remove_file(path);
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+fn notify_ready(ready_fd: i32, msg: &[u8]) {
+    if ready_fd >= 0 {
+        // SAFETY: ready_fd is an owned pipe fd passed from the launcher.
+        unsafe {
+            let _ = libc::write(ready_fd, msg.as_ptr().cast(), msg.len());
+            let _ = libc::close(ready_fd);
+        }
+    }
+}
+
+fn handle_ctl_client(mut stream: UnixStream, allowlist: &Arc<RwLock<AllowList>>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let Ok(cloned) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(cloned);
+    let mut first = String::new();
+    if reader.read_line(&mut first).is_err() {
+        return;
+    }
+    let trimmed = first.trim();
+    if trimmed == "STATUS" {
+        if let Ok(al) = allowlist.read() {
+            let _ = writeln!(stream, "OK {} {}", al.network_name(), al.rule_count());
+        } else {
+            let _ = writeln!(stream, "ERR lock poisoned");
+        }
+        return;
+    }
+    if let Some(net_name) = trimmed.strip_prefix("RELOAD ") {
+        let net_name = net_name.trim().to_string();
+        if net_name.is_empty() {
+            let _ = writeln!(stream, "ERR empty network name");
+            return;
+        }
+        let mut hosts = Vec::new();
+        for _ in 0..65536 {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => {
+                    let _ = writeln!(stream, "ERR unexpected EOF");
+                    return;
+                }
+                Ok(_) => {
+                    let l = line.trim();
+                    if l == "END" {
+                        break;
+                    }
+                    if !l.is_empty() {
+                        hosts.push(l.to_string());
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+        let new_list = AllowList::new(net_name, &hosts);
+        if let Ok(mut guard) = allowlist.write() {
+            *guard = new_list;
+            let _ = writeln!(stream, "OK");
+        } else {
+            let _ = writeln!(stream, "ERR lock poisoned");
+        }
+        return;
+    }
+    let _ = writeln!(stream, "ERR unknown command");
+}
+
+fn relay_port_forward(mut host_tcp: TcpStream, port_sock_path: PathBuf) {
+    let _ = host_tcp.set_nonblocking(false);
+    let mut sb_unix = match UnixStream::connect(&port_sock_path) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let Ok(mut tcp_read) = host_tcp.try_clone() else {
+        return;
+    };
+    let Ok(mut unix_write) = sb_unix.try_clone() else {
+        return;
+    };
+    let t = thread::spawn(move || {
+        let _ = io::copy(&mut tcp_read, &mut unix_write);
+        let _ = unix_write.shutdown(Shutdown::Write);
+    });
+    let _ = io::copy(&mut sb_unix, &mut host_tcp);
+    let _ = host_tcp.shutdown(Shutdown::Write);
+    let _ = t.join();
+}
+
+fn cleanup_sandbox_dir(dir: &Path) {
+    let _ = fs::remove_dir_all(dir);
+}
+
+struct BoundListeners {
+    proxy: UnixListener,
+    ctl: UnixListener,
+    ports: Vec<(TcpListener, PathBuf)>,
+}
+
+/// Runs the host-side sandbox proxy until `life_fd` reaches EOF (or error).
+pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
+    let bridge_dir = cfg.sandbox_dir.join("bridge");
+    let setup_res: Result<BoundListeners, String> = (|| {
+        create_dir_0700(&cfg.sandbox_dir)
+            .map_err(|e| format!("cannot create sandbox dir {}: {e}", cfg.sandbox_dir.display()))?;
+        create_dir_0700(&bridge_dir)
+            .map_err(|e| format!("cannot create sandbox bridge dir: {e}"))?;
+
+        let proxy_sock = bridge_dir.join("proxy.sock");
+        let ctl_sock = cfg.sandbox_dir.join("ctl.sock");
+        let proxy_listener = bind_unix_0600(&proxy_sock)
+            .map_err(|e| format!("cannot bind proxy socket: {e}"))?;
+        let ctl_listener = bind_unix_0600(&ctl_sock)
+            .map_err(|e| format!("cannot bind control socket: {e}"))?;
+
+        let mut port_listeners = Vec::with_capacity(cfg.ports.len());
+        for (idx, p) in cfg.ports.iter().enumerate() {
+            let ip: IpAddr = p
+                .host_ip
+                .parse()
+                .map_err(|_| format!("invalid publish host IP '{}'", p.host_ip))?;
+            let sa = SocketAddr::new(ip, p.host_port);
+            let tcp = TcpListener::bind(sa)
+                .map_err(|e| format!("cannot bind publish port {sa}: {e}"))?;
+            tcp.set_nonblocking(true)
+                .map_err(|e| format!("cannot set publish listener nonblocking: {e}"))?;
+            let port_sock = bridge_dir.join(format!("port_{idx}.sock"));
+            port_listeners.push((tcp, port_sock));
+        }
+        Ok(BoundListeners {
+            proxy: proxy_listener,
+            ctl: ctl_listener,
+            ports: port_listeners,
+        })
+    })();
+
+    let BoundListeners {
+        proxy: proxy_listener,
+        ctl: ctl_listener,
+        ports: port_listeners,
+    } = match setup_res {
+        Ok(v) => v,
+        Err(msg) => {
+            cleanup_sandbox_dir(&cfg.sandbox_dir);
+            let err_frame = format!("E{msg}");
+            notify_ready(cfg.ready_fd, err_frame.as_bytes());
+            return Err(msg);
+        }
+    };
+
+    let allowlist = Arc::new(RwLock::new(AllowList::new(
+        cfg.network_name,
+        &cfg.allow_hosts,
+    )));
+    let ctx = Arc::new(ProxyContext {
+        allowlist: Arc::clone(&allowlist),
+        allow_loopback: cfg.allow_loopback,
+        blocked_log: init_blocked_log(&cfg.sandbox_dir),
+    });
+
+    // Signal launcher that all host sockets are bound and ready.
+    notify_ready(cfg.ready_fd, b"R");
+
+    // Build pollfd vector: [proxy_listener, ctl_listener, life_fd (opt), port_listeners...]
+    let mut fds: Vec<libc::pollfd> = Vec::with_capacity(3 + port_listeners.len());
+    fds.push(libc::pollfd {
+        fd: proxy_listener.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    fds.push(libc::pollfd {
+        fd: ctl_listener.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    let life_idx = if cfg.life_fd >= 0 {
+        let idx = fds.len();
+        fds.push(libc::pollfd {
+            fd: cfg.life_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        Some(idx)
+    } else {
+        None
+    };
+    let port_base = fds.len();
+    for (tcp, _) in &port_listeners {
+        fds.push(libc::pollfd {
+            fd: tcp.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+    }
+
+    loop {
+        for pfd in &mut fds {
+            pfd.revents = 0;
+        }
+        // SAFETY: fds points to a valid slice of libc::pollfd.
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+
+        if let Some(li) = life_idx {
+            let rev = fds[li].revents;
+            if rev & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                break;
+            }
+            if rev & libc::POLLIN != 0 {
+                let mut b = [0u8; 16];
+                // SAFETY: cfg.life_fd is a valid pipe read fd.
+                let n = unsafe { libc::read(cfg.life_fd, b.as_mut_ptr().cast(), b.len()) };
+                if n <= 0 {
+                    break;
+                }
+            }
+        }
+
+        if fds[0].revents & libc::POLLIN != 0 {
+            loop {
+                match proxy_listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let c = Arc::clone(&ctx);
+                        let _ = thread::Builder::new()
+                            .name("bm-proxy-conn".to_string())
+                            .spawn(move || handle_client(stream, c));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+
+        if fds[1].revents & libc::POLLIN != 0 {
+            loop {
+                match ctl_listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        handle_ctl_client(stream, &allowlist);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+
+        for (idx, (tcp, port_sock)) in port_listeners.iter().enumerate() {
+            if fds[port_base + idx].revents & libc::POLLIN != 0 {
+                loop {
+                    match tcp.accept() {
+                        Ok((stream, _)) => {
+                            let sp = port_sock.clone();
+                            let _ = thread::Builder::new()
+                                .name("bm-port-fwd".to_string())
+                                .spawn(move || relay_port_forward(stream, sp));
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+    }
+
+    drop(port_listeners);
+    drop(ctl_listener);
+    drop(proxy_listener);
+    if cfg.life_fd >= 0 {
+        // SAFETY: owned fd.
+        unsafe {
+            let _ = libc::close(cfg.life_fd);
+        }
+    }
+    cleanup_sandbox_dir(&cfg.sandbox_dir);
+    Ok(())
+}
+
+/// Sends a live `RELOAD` command to a running sandbox proxy's `ctl.sock`.
+pub fn reload_proxy(
+    ctl_sock_path: &Path,
+    network_name: &str,
+    allow_hosts: &[String],
+) -> Result<(), String> {
+    let mut stream = UnixStream::connect(ctl_sock_path)
+        .map_err(|e| format!("cannot connect to sandbox proxy control socket: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut payload = format!("RELOAD {network_name}\n");
+    for h in allow_hosts {
+        payload.push_str(h);
+        payload.push('\n');
+    }
+    payload.push_str("END\n");
+    stream
+        .write_all(payload.as_bytes())
+        .map_err(|e| format!("failed to send reload command: {e}"))?;
+    let _ = stream.flush();
+
+    let mut resp = String::new();
+    stream
+        .read_to_string(&mut resp)
+        .map_err(|e| format!("failed to read reload reply: {e}"))?;
+    let line = resp.trim();
+    if line == "OK" {
+        Ok(())
+    } else {
+        Err(format!("sandbox proxy reload failed: {line}"))
+    }
+}
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

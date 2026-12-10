@@ -223,6 +223,10 @@ static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_r
         backmux_emit_kv(f, first, "sandbox_tmpfs");
         backmux_write_json_argv(f, r->recipe.sandbox_tmpfsc, r->recipe.sandbox_tmpfs);
     }
+    if (r->recipe.sandbox_portc > 0 && r->recipe.sandbox_ports) {
+        backmux_emit_kv(f, first, "sandbox_ports");
+        backmux_write_json_argv(f, r->recipe.sandbox_portc, r->recipe.sandbox_ports);
+    }
     if (r->recipe.mode_interactive || r->recipe.mode_tty || r->recipe.mode_detach || r->recipe.mode_wait ||
         r->recipe.allow_multi || r->recipe.mode_chat || r->recipe.mode_shell) {
         backmux_emit_kv(f, first, "mode");

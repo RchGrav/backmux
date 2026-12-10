@@ -111,9 +111,15 @@ expect_fail_grep "reject invalid -v mode" \
 expect_fail_grep "reject relative --tmpfs" \
     "absolute path" \
     "$BIN" run --sandbox --tmpfs relpath true
-expect_fail_grep "reject --network default until proxy lands" \
-    "network proxy" \
-    "$BIN" run --sandbox --network default true
+expect_fail_grep "reject unknown --network name" \
+    "no network named" \
+    "$BIN" run --sandbox --network nonexistent_net true
+expect_fail_grep "reject invalid -p port mapping" \
+    "invalid port mapping" \
+    "$BIN" run --sandbox -p badport true
+expect_fail_grep "reject -p with --network host" \
+    "cannot be combined with --network host" \
+    "$BIN" run --sandbox --network host -p 8080:80 true
 
 # 4. Root refusal & fail-closed userns refusal leave no record behind.
 BEFORE_COUNT="$(count_records)"

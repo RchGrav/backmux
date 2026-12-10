@@ -12,6 +12,28 @@ void backmux_sandbox_close_extra_fds(int keep_fd);
 
 #ifdef __linux__
 #define BACKMUX_SANDBOX_MAX_SCAN_MOUNTS 64
+#define BACKMUX_SANDBOX_NET_BRIDGE_DIR  "/tmp/.backmux-net"
+#define BACKMUX_SANDBOX_NET_PROXY_SOCK  "/tmp/.backmux-net/proxy.sock"
+
+struct backmux_sandbox_net_bridge {
+    bool active;
+    int proxy_listen_fd;
+    uint16_t proxy_port;
+    int port_listen_fds[BACKMUX_SANDBOX_MAX_PORTS];
+    uint16_t port_targets[BACKMUX_SANDBOX_MAX_PORTS];
+    int port_count;
+    int sig_pipe[2];
+};
+
+int backmux_sandbox_net_setup(struct backmux_sandbox_net_bridge *b,
+                              const struct backmux_sandbox_cfg *cfg,
+                              char *err, size_t err_cap);
+void backmux_sandbox_net_apply_env(uint16_t proxy_port);
+void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
+                              pid_t work_pid,
+                              int *work_status,
+                              bool *have_work_status);
+void backmux_sandbox_net_close(struct backmux_sandbox_net_bridge *b);
 
 /* Mount-path and mountinfo helpers (sandbox_linux_paths.c). */
 unsigned long backmux_sandbox_preserve_mount_flags(const char *path);

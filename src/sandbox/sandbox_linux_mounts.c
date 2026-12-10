@@ -216,12 +216,24 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
     int wsl_count = 0, host_count = 0;
     backmux_sandbox_scan_mountinfo(wsl_mps, &wsl_count, host_mps, &host_count);
 
-    /* Pin cwd, home (when under /tmp), and all -v host sources with O_NOFOLLOW BEFORE hiding. */
-    int cwd_fd = -1, home_fd = -1;
+    /* Pin cwd, home (when under /tmp), proxy bridge dir, and all -v host sources BEFORE hiding. */
+    int cwd_fd = -1, home_fd = -1, bridge_fd = -1;
     bool tmp_cwd = cfg->cwd[0] && backmux_sandbox_path_is_under(cfg->cwd, "/tmp") && strcmp(cfg->cwd, "/tmp") != 0;
     bool tmp_home = cfg->home[0] && backmux_sandbox_path_is_under(cfg->home, "/tmp") && strcmp(cfg->home, "/tmp") != 0;
     if (tmp_cwd) cwd_fd = backmux_sandbox_open_nofollow(cfg->cwd, true);
     if (tmp_home) home_fd = backmux_sandbox_open_nofollow(cfg->home, true);
+    if (cfg->proxy_bridge_dir[0]) {
+        bridge_fd = backmux_sandbox_open_nofollow(cfg->proxy_bridge_dir, true);
+        if (bridge_fd < 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to open sandbox proxy bridge dir '%s': %s",
+                                    cfg->proxy_bridge_dir, strerror(errno));
+            if (cwd_fd >= 0) close(cwd_fd);
+            if (home_fd >= 0) close(home_fd);
+            free(wsl_mps);
+            free(host_mps);
+            return -1;
+        }
+    }
 
     int host_fds[BACKMUX_SANDBOX_MAX_MOUNTS];
     bool host_is_dir[BACKMUX_SANDBOX_MAX_MOUNTS];
@@ -328,6 +340,18 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
                 rc = -1;
                 goto cleanup;
             }
+        }
+    }
+
+    /* 4a. Mount pinned host proxy bridge dir inside private /tmp/.backmux-net. */
+    if (bridge_fd >= 0) {
+        char fd_path[64];
+        snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", bridge_fd);
+        if (backmux_sandbox_mkdir_p_tmpfs(BACKMUX_SANDBOX_NET_BRIDGE_DIR, 0700) != 0 ||
+            mount(fd_path, BACKMUX_SANDBOX_NET_BRIDGE_DIR, NULL, MS_BIND, NULL) != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to mount sandbox proxy bridge: %s", strerror(errno));
+            rc = -1;
+            goto cleanup;
         }
     }
 
@@ -439,6 +463,7 @@ cleanup:
         int saved = errno;
         if (cwd_fd >= 0) close(cwd_fd);
         if (home_fd >= 0) close(home_fd);
+        if (bridge_fd >= 0) close(bridge_fd);
         for (int i = 0; i < cfg->mount_count; i++) {
             if (host_fds[i] >= 0) close(host_fds[i]);
         }
