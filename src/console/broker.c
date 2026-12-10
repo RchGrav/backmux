@@ -115,9 +115,14 @@ struct broker {
     struct control_client *ctl; /* the control slots (BROKER_MAX_CONTROL of them) */
     const char *initial_input;  /* recall's input for a rebuilt shell, until typed */
     int64_t initial_due_ms;     /* typed by then even if the terminal stays canonical */
+    struct bm_masker *secret_masker;
+    struct bm_mask_stream *log_mask;
+    unsigned log_mask_channel;
 };
 
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
+    backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask, b->log_mask_channel ? b->log_mask_channel : BACKMUX_OUTPUT_STDOUT);
+    backmux_broker_mask_cleanup(&b->secret_masker, &b->log_mask);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     backmux_shell_exec_free(b->shell_exec);
     if (b->target > 0) {
@@ -518,7 +523,8 @@ static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
 static int replay_attach(struct broker *b, struct attach_client *c) {
     if (b->replayed) return 0;
     b->replayed = true;
-    return backmux_console_replay_output(c->output, c->split_output, b->log_path, b->log_start);
+    if (backmux_console_replay_output(c->output, c->split_output, b->log_path, b->log_start) != 0) return -1;
+    return backmux_broker_replay_pending(c->output, c->split_output, b->log_mask, b->log_mask_channel ? b->log_mask_channel : BACKMUX_OUTPUT_STDOUT);
 }
 
 /* The screen as a repaint for a raw attach client. */
@@ -1055,20 +1061,9 @@ static void record_received(const struct broker *b, const char *id, bool from_ca
     if (ll < 5 || strcmp(b->log_path + ll - 4, ".log") != 0) return;
     char path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), b->log_path) != 0) return;
-    char head[ALIAS_MAX_LEN + ID_STR_LEN + 64];
-    int hn = snprintf(head, sizeof(head), "%s %lld %d %s ", id, (long long)time(NULL), from_call ? 1 : 0,
-                      label && *label ? label : "-");
-    if (hn < 0 || (size_t)hn >= sizeof(head)) return;
-    char *line = malloc((size_t)hn + 2 * len + 2);
+    size_t o = 0;
+    char *line = backmux_broker_format_msg_line(b->secret_masker, id, from_call, label, text, len, &o);
     if (!line) return;
-    memcpy(line, head, (size_t)hn);
-    static const char hx[] = "0123456789abcdef";
-    size_t o = (size_t)hn;
-    for (size_t i = 0; i < len; i++) {
-        line[o++] = hx[(unsigned char)text[i] >> 4];
-        line[o++] = hx[(unsigned char)text[i] & 15];
-    }
-    line[o++] = '\n';
     int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd >= 0) {
         own_like_log(b, fd);
@@ -1257,7 +1252,7 @@ static void deliver_initial_input(struct broker *b, int64_t now) {
     if (program_write(b, b->initial_input, strlen(b->initial_input)) != 0) {
         char message[256];
         snprintf(message, sizeof(message), "Backmux could not submit terminal restoration input. %s\n", strerror(errno));
-        (void)backmux_output_write_compressed(b->logfd, b->output_index, &b->log_offset, BACKMUX_OUTPUT_STDERR, message, strlen(message));
+        backmux_broker_log_write(b->logfd, b->output_index, &b->log_offset, b->secret_masker, &b->log_mask, &b->log_mask_channel, BACKMUX_OUTPUT_STDERR, message, strlen(message));
     }
     b->initial_input = NULL;
 }
@@ -1283,10 +1278,8 @@ static void keep_alt_frame(struct broker *b) {
     struct backmux_snapshot snap;
     unsigned char *blob = NULL;
     size_t len = 0;
-    if (take_snapshot(b, &snap) != 0) return;
-    int rc = backmux_snapshot_serialize(&snap, &blob, &len);
-    backmux_snapshot_free(&snap);
-    if (rc != 0) return;
+    if (take_snapshot(b, &snap) != 0 ||
+        backmux_broker_serialize_snapshot(&snap, b->secret_masker, &blob, &len) != 0) return;
     free(b->last_alt);
     b->last_alt = blob;
     b->last_alt_len = len;
@@ -1360,9 +1353,8 @@ static void write_final_screen(struct broker *b) {
     unsigned char *blob = NULL;
     size_t blob_len = 0;
     if (take_snapshot(b, &snap) != 0) return;
-    int rc = backmux_snapshot_serialize(&snap, &blob, &blob_len);
-    backmux_snapshot_free(&snap);
-    if (rc == 0) write_beside_log(b, ".screen", blob, blob_len);
+    if (backmux_broker_serialize_snapshot(&snap, b->secret_masker, &blob, &blob_len) == 0)
+        write_beside_log(b, ".screen", blob, blob_len);
     free(blob);
     if (b->last_alt) write_beside_log(b, ".altscreen", b->last_alt, b->last_alt_len);
 }
@@ -1657,7 +1649,8 @@ static void broker_serve(struct broker *b) {
             ssize_t n = backmux_term_pump_master_filtered(pfds[stream].fd, buf, sizeof(buf),
                                                        b->eof_echo ? strip_eof_echo : NULL, b);
             if (n > 0) {
-                (void)backmux_output_write_compressed(b->logfd, b->output_index, &b->log_offset, channel, buf, (size_t)n);
+                backmux_broker_log_write(b->logfd, b->output_index, &b->log_offset, b->secret_masker,
+                                         &b->log_mask, &b->log_mask_channel, channel, buf, (size_t)n);
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
                 backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
@@ -1688,7 +1681,10 @@ static void broker_serve(struct broker *b) {
                     close(pfds[stream].fd);
                     *(stream ? &b->ep.err_fd : &b->ep.out_fd) = -1;
                 }
-                if (b->ep.pty || (b->ep.out_fd < 0 && b->ep.err_fd < 0)) b->eof_ms = now_ms();
+                if (b->ep.pty || (b->ep.out_fd < 0 && b->ep.err_fd < 0)) {
+                    backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask, b->log_mask_channel ? b->log_mask_channel : channel);
+                    b->eof_ms = now_ms();
+                }
             }
         }
 
@@ -1742,6 +1738,7 @@ static void broker_serve(struct broker *b) {
 
     reap_target(b, true);
     write_final_screen(b);
+    backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask, b->log_mask_channel ? b->log_mask_channel : BACKMUX_OUTPUT_STDOUT);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     close(b->output_index);
     b->output_index = -1;
@@ -1806,6 +1803,7 @@ void backmux_run_console_broker(int parent_pipe,
         .owner_uid = owner_uid,
         .have_allowed_peer_uid = have_allowed_peer_uid,
         .allowed_peer_uid = allowed_peer_uid,
+        .secret_masker = options ? options->secret_masker : NULL,
     };
     if (argc <= 0 || !argv || !argv[0]) {
         broker_fail_errno(&b, EINVAL);
@@ -1839,6 +1837,7 @@ void backmux_run_console_broker(int parent_pipe,
     /* The spawn handshake sends setup and execution errors to the launcher. */
     char sb_err[512] = {0};
     struct backmux_term_spawn spawn = {
+        .prepare_child = backmux_broker_child_clear_masker, .context = &b.secret_masker,
         .argv = argv, .exec_path = exec_path, .rows = init_rows, .cols = init_cols,
         .sandbox = options ? options->sandbox : NULL, .sandbox_err = sb_err, .sandbox_err_cap = sizeof(sb_err),
     };
@@ -1862,6 +1861,7 @@ void backmux_run_console_broker(int parent_pipe,
         b.ep = (struct program_endpoint){.in_fd = master, .out_fd = master, .err_fd = -1, .pty = true};
         if ((!options || !options->chat) && set_fd_nonblocking(master) != 0) broker_fail_errno(&b, errno);
     }
+    backmux_broker_unset_secret_env(options);
     if (options && options->chat) {
         struct chat_host host = {
             .screen = b.screen,

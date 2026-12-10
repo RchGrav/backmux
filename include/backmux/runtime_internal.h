@@ -86,7 +86,7 @@ int backmux_follow_indexed_log(const struct backmux_store *store, const struct b
  * foreground: Ctrl-C goes to the program, Ctrl-Space ] leaves it running.
  * notify_fd (>= 0) is the waiter-done pipe closed after drain and stamp. */
 int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                 const struct backmux_run_record *r, const char *label, int notify_fd);
+                                 const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd);
 void backmux_rollback_spawned_group(pid_t pid, pid_t pgid);
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms);
 const char *backmux_state_str(enum run_state s);
@@ -197,15 +197,41 @@ bool backmux_restart_policy_enabled(const char *policy);
 bool backmux_restart_status_failed(int status);
 bool backmux_restart_should_run_again(const char *policy, int status, int failures);
 
+struct backmux_sandbox_cfg;
+struct bm_masker;
+struct backmux_restart_supervisor_cfg {
+    const struct backmux_store *store;
+    const char *id;
+    const char *log_path;
+    int handshake_fd;
+    const char *resolved_exec_path;
+    char **launch_argv;
+    const char *restart_policy;
+    int restart_delay_seconds;
+    bool split_output;
+    bool liveness_lock;
+    const struct backmux_sandbox_cfg *sandbox_cfg;
+    struct bm_masker *secret_masker;
+    int record_ready_fd;
+    int done_fd;
+    int live_fd;
+};
+_Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_supervisor_cfg *cfg);
+
 /* The launched program's environment (runtime/child_env.c). Prepare, before
  * fork, the identity a program will have; apply, in the child, the recipe's
  * envc/env overrides (on a clean base when clean_base), HOME when home is
  * set, TERM for a terminal, and that identity. */
 void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
 /* Reads each --secret from the vault that `backmux secret` manages: the user
- * store's, also when a root launch records its process in the system store. */
+ * store's, also when a root launch records its process in the system store.
+ * When `out_masker` is non-NULL and `secretc > 0`, builds a secret masker from
+ * the opened vault for write-time log/screen masking; free with
+ * `backmux_child_secrets_free_masker`. */
+struct bm_masker;
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  int secretc, char **secrets);
+                                  int secretc, char **secrets, struct bm_masker **out_masker);
+void backmux_child_secrets_free_masker(struct bm_masker *masker);
 void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
 struct backmux_secret_masker;

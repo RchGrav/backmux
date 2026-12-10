@@ -6,6 +6,7 @@
 #include "backmux/platform.h"
 #include "backmux/store.h"
 #include "backmux/console.h"
+#include "backmux/console_internal.h"
 #include "backmux/term.h"
 #include "indexed_log.h"
 
@@ -515,14 +516,68 @@ int backmux_tail_log_until_exit(const struct backmux_store *store, const struct 
 
 /* Follow foreground output while forwarding interrupts and handling detach. */
 
+struct live_stream_decoder {
+    unsigned char hdr[BACKMUX_LIVE_HDR_SIZE];
+    size_t used, remaining;
+    int fd;
+    bool split_output;
+    uint64_t log_pos;
+    bool have_pos, resumed;
+};
+
 struct launch_follow {
     struct tail_state t;
     struct backmux_indexed_log indexed;
+    struct live_stream_decoder live_dec;
     bool detached;
 };
 
+static uint64_t unpack_be64(const unsigned char *p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v = (v << 8) | p[i];
+    return v;
+}
+
 static int follow_output(void *ctx, const char *buf, size_t size) {
     return backmux_indexed_log_consume(&((struct launch_follow *)ctx)->indexed, buf, size);
+}
+
+static int follow_live_output(void *ctx, const char *buf, size_t size) {
+    struct live_stream_decoder *d = &((struct launch_follow *)ctx)->live_dec;
+    size_t pos = 0;
+    while (pos < size) {
+        if (d->remaining == 0) {
+            size_t need = BACKMUX_LIVE_HDR_SIZE - d->used;
+            size_t take = size - pos < need ? size - pos : need;
+            memcpy(d->hdr + d->used, buf + pos, take);
+            d->used += take;
+            pos += take;
+            if (d->used < BACKMUX_LIVE_HDR_SIZE) continue;
+            d->used = 0;
+            unsigned char tag = d->hdr[0];
+            size_t plen = ((size_t)d->hdr[1] << 8) | d->hdr[2];
+            uint64_t log_start = unpack_be64(d->hdr + 3);
+            if (tag == 'R') {
+                if (!d->have_pos) {
+                    d->log_pos = log_start;
+                    d->have_pos = true;
+                }
+                d->resumed = true;
+                return 1; /* switch to .log catch-up */
+            }
+            d->log_pos = log_start;
+            d->have_pos = true;
+            d->fd = (tag == 'E' && d->split_output) ? STDERR_FILENO : STDOUT_FILENO;
+            d->remaining = plen;
+            continue;
+        }
+        size_t take = size - pos < d->remaining ? size - pos : d->remaining;
+        if (backmux_write_all(d->fd, buf + pos, take) != 0) return -1;
+        d->log_pos += take;
+        pos += take;
+        d->remaining -= take;
+    }
+    return 0;
 }
 
 static int follow_interrupt(void *ctx) {
@@ -539,17 +594,18 @@ static int follow_detach(void *ctx) {
     return 1;
 }
 
-int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                 const struct backmux_run_record *r, const char *label, int notify_fd) {
-    char boot[128] = {0};
-    struct launch_follow f = {.t = {.store = store, .r = r, .boot_id = r->has_boot ? backmux_boot_id_or_null(boot) : NULL}};
+static enum backmux_client_end follow_file_from(struct launch_follow *f, const struct backmux_store *store,
+                                              const struct backmux_run_record *r, int notify_fd,
+                                              bool keyboard, struct backmux_term_detach *keys,
+                                              bool have_resume, uint64_t log_pos, int *run_errno_out) {
+    off_t start_log = have_resume ? (off_t)log_pos : (off_t)r->log_start;
     bool indexed = (r->recipe.split_output || r->recipe.compressed_output) &&
-                   backmux_indexed_log_open(&f.indexed, r->log_path, r->log_start) == 0;
-    f.indexed.compressed = r->recipe.compressed_output;
-    int fd = indexed ? f.indexed.index : r->recipe.compressed_output ? -1 :
+                   backmux_indexed_log_open(&f->indexed, r->log_path, start_log) == 0;
+    f->indexed.compressed = r->recipe.compressed_output;
+    int fd = indexed ? f->indexed.index : r->recipe.compressed_output ? -1 :
                                        backmux_open_owned_file_no_symlink(r->log_path, NULL);
     if (fd < 0) backmux_die_errno("backmux: failed to open process output");
-    if (!indexed && r->log_start > 0) (void)lseek(fd, (off_t)r->log_start, SEEK_SET);
+    if (!indexed && start_log > 0) (void)lseek(fd, start_log, SEEK_SET);
     char index_path[BACKMUX_PATH_MAX] = {0};
     const char *watch_path = r->log_path;
     if (indexed && backmux_output_index_path(r->log_path, index_path, sizeof(index_path)) == 0)
@@ -562,6 +618,36 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
         .record_dir = store ? store->record_dir : NULL,
         .pid = foreign ? 0 : r->pid,
     };
+    struct backmux_client c = {
+        .out_fd = fd,
+        .out_is_file = true,
+        .file_done = tail_call_ended,
+        .file_events = &ev,
+        .on_output = indexed ? follow_output : NULL,
+        .in_fd = keyboard ? STDIN_FILENO : -1,
+        .keys = keyboard ? keys : NULL,
+        .on_detach = follow_detach,
+        .on_interrupt = follow_interrupt,
+        .want_sigint = true,
+        .ctx = f,
+    };
+    enum backmux_client_end end = backmux_client_run(&c);
+    *run_errno_out = errno;
+    if (indexed) {
+        if (end == BACKMUX_CLIENT_OUTPUT_ENDED && backmux_indexed_log_drain_legacy(&f->indexed) != 0)
+            end = BACKMUX_CLIENT_ERROR, *run_errno_out = errno;
+        backmux_indexed_log_close(&f->indexed);
+    } else close(fd);
+    return end;
+}
+
+int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                 const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd) {
+    char boot[128] = {0};
+    struct launch_follow f = {
+        .t = {.store = store, .r = r, .boot_id = r->has_boot ? backmux_boot_id_or_null(boot) : NULL},
+        .live_dec = {.split_output = r->recipe.split_output},
+    };
     /* Only the terminal's foreground job may read its keyboard. */
     bool keyboard = isatty(STDIN_FILENO) && tcgetpgrp(STDIN_FILENO) == getpgrp();
     struct backmux_term_saved saved;
@@ -572,27 +658,34 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
     backmux_term_detach_init(&keys, dk, ndk);
     backmux_term_detach_set_interrupt(&keys, 0x03); /* Ctrl-C */
     if (keyboard) (void)backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_KEYS, &saved);
-    struct backmux_client c = {
-        .out_fd = fd,
-        .out_is_file = true,
-        .file_done = tail_call_ended,
-        .file_events = &ev,
-        .on_output = indexed ? follow_output : NULL,
-        .in_fd = keyboard ? STDIN_FILENO : -1,
-        .keys = keyboard ? &keys : NULL,
-        .on_detach = follow_detach,
-        .on_interrupt = follow_interrupt,
-        .want_sigint = true, /* SIGINT from outside is passed on, too */
-        .ctx = &f,
-    };
-    enum backmux_client_end end = backmux_client_run(&c);
-    int run_errno = errno;
+    int run_errno = 0;
+    enum backmux_client_end end;
+    if (live_fd >= 0) {
+        struct backmux_client c = {
+            .out_fd = live_fd,
+            .out_is_file = false,
+            .on_output = follow_live_output,
+            .in_fd = keyboard ? STDIN_FILENO : -1,
+            .keys = keyboard ? &keys : NULL,
+            .on_detach = follow_detach,
+            .on_interrupt = follow_interrupt,
+            .want_sigint = true,
+            .ctx = &f,
+        };
+        end = backmux_client_run(&c);
+        run_errno = errno;
+        /* On live overflow ('R'), EOF while running (e.g. output-capture helper
+         * SIGKILLed), or any unread tail past live_dec.log_pos, seamlessly catch
+         * up from the store .log/.output using file-watch mode (record_dir + pidfd). */
+        if (!f.detached && (f.live_dec.resumed || end == BACKMUX_CLIENT_OUTPUT_ENDED)) {
+            int fb_notify = f.live_dec.resumed ? notify_fd : -1;
+            end = follow_file_from(&f, store, r, fb_notify, keyboard, &keys,
+                                   f.live_dec.have_pos, f.live_dec.log_pos, &run_errno);
+        }
+    } else {
+        end = follow_file_from(&f, store, r, notify_fd, keyboard, &keys, false, 0, &run_errno);
+    }
     backmux_term_input_restore(&saved);
-    if (indexed) {
-        if (end == BACKMUX_CLIENT_OUTPUT_ENDED && backmux_indexed_log_drain_legacy(&f.indexed) != 0)
-            end = BACKMUX_CLIENT_ERROR, run_errno = errno;
-        backmux_indexed_log_close(&f.indexed);
-    } else close(fd);
     if (end == BACKMUX_CLIENT_SIGNALED) backmux_term_reraise_stop();
     if (end == BACKMUX_CLIENT_ERROR && run_errno == EPIPE) {
         if (backmux_eval_state(f.t.r, f.t.boot_id) == STATE_RUNNING)
