@@ -198,7 +198,7 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
     let mut cmd = if let Some(host) = &config.host {
         validate_remote_env(&env_pairs)?;
         let remote_harness = if config.command.is_empty() {
-            config.harness.as_deref()
+            config.harness.as_deref().map(|h| find_harness(h).map_or(h, |s| s.name))
         } else {
             None
         };

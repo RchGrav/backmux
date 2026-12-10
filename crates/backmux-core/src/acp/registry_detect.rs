@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::acp::harnesses::find_harness;
+use crate::acp::harnesses::{find_harness, same_harness_or_id};
 use crate::acp::registry::{
     agent_install_dir, agents_cache_root, load_registry, safe_path_segment, safe_relative_cmd,
     validate_registry_env, AcpRegistry, BinaryDist, PackageDist, Platform, RegistryAgent,
@@ -327,7 +327,7 @@ pub fn detect_agent(
         }
     }
 
-    // 2. Legacy `~/.cache/backmux/agents/<id>/acp-run`.
+    // 2. Legacy `~/.cache/backmux/agents/<id>/acp-run` (and `<harness.name>/acp-run`).
     let legacy_run = agents_cache_root(home).join(&agent.id).join("acp-run");
     if is_executable(&legacy_run) {
         return AgentEntry {
@@ -340,32 +340,41 @@ pub fn detect_agent(
             },
         };
     }
+    if let Some(spec) = find_harness(&agent.id) {
+        if !spec.name.eq_ignore_ascii_case(&agent.id) {
+            let harness_legacy = agents_cache_root(home).join(spec.name).join("acp-run");
+            if is_executable(&harness_legacy) {
+                return AgentEntry {
+                    agent: agent.clone(),
+                    availability: AgentAvailability::Installed {
+                        source: InstallSource::Cache(harness_legacy.clone()),
+                        argv: vec![harness_legacy.to_string_lossy().into_owned()],
+                        env: Vec::new(),
+                        registry_changed: false,
+                    },
+                };
+            }
+        }
+    }
 
-    // 3. `PATH` lookup ONLY for built-in `find_harness` entries, using ONLY
+    // 3. `PATH` lookup ONLY for built-in native-ACP-CLI harnesses (not `npx`/`uvx`
+    //    adapter wrappers, which require explicit install approval), using ONLY
     //    `find_harness`'s `acp_args` and NEVER registry `args` or `env`.
     if let Some(spec) = find_harness(&agent.id) {
-        let lookup_name = if spec.command == "npx" || spec.command == "uvx" {
-            spec.name
-        } else {
-            spec.command
-        };
-        if let Some(found) = find_on_path(path_var, lookup_name) {
-            let argv = if spec.command == "npx" || spec.command == "uvx" {
-                spec.argv()
-            } else {
-                let mut a = vec![found.to_string_lossy().into_owned()];
-                a.extend(spec.acp_args.iter().map(|s| (*s).to_string()));
-                a
-            };
-            return AgentEntry {
-                agent: agent.clone(),
-                availability: AgentAvailability::Installed {
-                    source: InstallSource::Path(found),
-                    argv,
-                    env: Vec::new(),
-                    registry_changed: false,
-                },
-            };
+        if spec.command != "npx" && spec.command != "uvx" {
+            if let Some(found) = find_on_path(path_var, spec.command) {
+                let mut argv = vec![found.to_string_lossy().into_owned()];
+                argv.extend(spec.acp_args.iter().map(|s| (*s).to_string()));
+                return AgentEntry {
+                    agent: agent.clone(),
+                    availability: AgentAvailability::Installed {
+                        source: InstallSource::Path(found),
+                        argv,
+                        env: Vec::new(),
+                        registry_changed: false,
+                    },
+                };
+            }
         }
     }
 
@@ -420,6 +429,25 @@ pub fn detect_registry_agents(
 /// Resolved launch `(argv, env)` for an installed registry agent.
 pub type ResolvedAgentLaunch = (Vec<String>, Vec<(String, String)>);
 
+/// Resolves an installed agent in `reg` by exact ID or matching built-in harness.
+pub(crate) fn resolve_installed_agent_in(
+    reg: &AcpRegistry,
+    id: &str,
+    path_var: &str,
+    home: &Path,
+) -> Option<ResolvedAgentLaunch> {
+    let agent = reg
+        .agents
+        .iter()
+        .find(|a| a.id.eq_ignore_ascii_case(id))
+        .or_else(|| reg.agents.iter().find(|a| same_harness_or_id(&a.id, id)))?;
+    let entry = detect_agent(agent, path_var, home, &Platform::current());
+    match entry.availability {
+        AgentAvailability::Installed { argv, env, .. } => Some((argv, env)),
+        _ => None,
+    }
+}
+
 /// Resolves an installed registry agent's launch command and env, preferring
 /// `~/.cache/backmux/agents/<id>/<version>/` (approved `.approved` record) over `PATH`.
 pub fn resolve_installed_agent(
@@ -428,10 +456,5 @@ pub fn resolve_installed_agent(
     home: &Path,
 ) -> Option<ResolvedAgentLaunch> {
     let reg = load_registry(home);
-    let agent = reg.agents.iter().find(|a| a.id.eq_ignore_ascii_case(id))?;
-    let entry = detect_agent(agent, path_var, home, &Platform::current());
-    match entry.availability {
-        AgentAvailability::Installed { argv, env, .. } => Some((argv, env)),
-        _ => None,
-    }
+    resolve_installed_agent_in(&reg, id, path_var, home)
 }

@@ -2,6 +2,7 @@
 //! drawing (`wizard_view.rs` draws it) or saving (`wizard_flow.rs` saves).
 
 use super::setup::{chat_name_error, Harness};
+use crate::acp::harnesses::same_harness_or_id;
 
 /// One screen of the wizard, in the order the person sees them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +21,19 @@ pub enum Step {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WizardAgent {
     pub id: String,
+    pub name: String,
     pub installed: bool,
+}
+
+impl WizardAgent {
+    pub fn display_name(&self) -> &str {
+        let trimmed = self.name.trim();
+        if trimmed.is_empty() {
+            &self.id
+        } else {
+            trimmed
+        }
+    }
 }
 
 /// Number of question steps shown in the progress mark (`2/5`).
@@ -190,7 +203,7 @@ impl Wizard {
                 let mut out = vec!["None (start idle)".into()];
                 for a in &self.registry_agents {
                     let tag = if a.installed { "installed" } else { "available" };
-                    out.push(format!("{} ({tag})", a.id));
+                    out.push(format!("{} ({tag})", a.display_name()));
                 }
                 out
             }
@@ -315,7 +328,16 @@ impl Wizard {
                 .answers
                 .default_agent
                 .as_deref()
-                .and_then(|id| self.registry_agents.iter().position(|a| a.id == id))
+                .and_then(|id| {
+                    self.registry_agents
+                        .iter()
+                        .position(|a| a.id.eq_ignore_ascii_case(id))
+                        .or_else(|| {
+                            self.registry_agents
+                                .iter()
+                                .position(|a| same_harness_or_id(id, &a.id))
+                        })
+                })
                 .map(|i| i + 1)
                 .unwrap_or(0),
             Step::Remote => usize::from(self.answers.connect.is_some()),

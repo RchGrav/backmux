@@ -341,3 +341,152 @@ fn binary_install_always_prompts_first_and_verifies_sha256() {
     assert!(safe_relative_cmd("/usr/bin/sh").is_none());
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn saved_live_registry_fixture_detects_local_native_harnesses_and_keeps_adapter_approval() {
+    use crate::acp::broker::{resolve_target, AcpBrokerConfig};
+    use crate::acp::registry_detect::resolve_installed_agent_in;
+
+    let tmp = scratch("live-fixture");
+    let home = tmp.join("home");
+    let bin_dir = tmp.join("bin");
+    fs::create_dir_all(&home).unwrap();
+    for prog in ["agy", "claude", "codex", "opencode", "gemini", "npx"] {
+        make_exe(&bin_dir.join(prog), "#!/bin/sh\n");
+    }
+
+    // Offline fixture matching the real ACP registry IDs and distributions.
+    let reg = parse_registry(
+        r#"{
+            "version": "1.0.0",
+            "agents": [
+                {
+                    "id": "antigravity-acp",
+                    "name": "Google Antigravity",
+                    "version": "1.5.2",
+                    "distribution": {
+                        "binary": {
+                            "linux-x86_64": {
+                                "archive": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
+                                "cmd": "./agy_acp_server.par",
+                                "args": ["--uid="]
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "claude-acp",
+                    "name": "Claude Agent",
+                    "version": "0.116.0",
+                    "distribution": {
+                        "binary": {
+                            "linux-x86_64": {
+                                "archive": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.116.0/claude-agent-acp-linux-x64.tar.gz",
+                                "cmd": "./claude-agent-acp"
+                            }
+                        },
+                        "npx": { "package": "@agentclientprotocol/claude-agent-acp@0.116.0" }
+                    }
+                },
+                {
+                    "id": "codex-acp",
+                    "name": "Codex",
+                    "version": "2.13.0",
+                    "distribution": {
+                        "npx": { "package": "@agentclientprotocol/codex-acp@2.13.0" }
+                    }
+                },
+                {
+                    "id": "opencode",
+                    "name": "OpenCode",
+                    "version": "2.5.0",
+                    "distribution": {
+                        "binary": {
+                            "linux-x86_64": {
+                                "archive": "https://github.com/anomalyco/opencode/releases/download/v2.5.0/opencode-linux-x64.tar.gz",
+                                "cmd": "./opencode",
+                                "args": ["acp"]
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "gemini",
+                    "name": "Gemini CLI",
+                    "version": "0.73.0",
+                    "distribution": {
+                        "npx": { "package": "@google/gemini-cli@0.73.0", "args": ["--acp"] }
+                    }
+                }
+            ]
+        }"#,
+    )
+    .unwrap();
+
+    let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
+    let path_str = bin_dir.to_str().unwrap();
+    let entries = detect_registry_agents(&reg, path_str, &home, &plat);
+
+    // Native ACP CLIs on PATH win over binary/npx downloads.
+    let expected_agy = bin_dir.join("agy");
+    assert!(matches!(
+        &entries[0].availability,
+        AgentAvailability::Installed { source: InstallSource::Path(p), argv, env, registry_changed: false }
+            if p == &expected_agy && argv == &[expected_agy.to_string_lossy().into_owned(), "acp".into()] && env.is_empty()
+    ));
+    assert_eq!(entries[0].agent.display_name(), "Google Antigravity");
+
+    // Adapter-wrapped CLIs (claude, codex) must NOT bypass pinned `.approved` install approval.
+    assert!(matches!(
+        &entries[1].availability,
+        AgentAvailability::Available(InstallMethod::Binary(_))
+    ));
+    assert!(matches!(
+        &entries[2].availability,
+        AgentAvailability::Available(InstallMethod::Npx(_))
+    ));
+
+    // opencode and gemini native ACP CLIs on PATH are Installed.
+    let expected_opencode = bin_dir.join("opencode");
+    assert!(matches!(
+        &entries[3].availability,
+        AgentAvailability::Installed { source: InstallSource::Path(p), argv, .. }
+            if p == &expected_opencode && argv == &[expected_opencode.to_string_lossy().into_owned(), "acp".into()]
+    ));
+    let expected_gemini = bin_dir.join("gemini");
+    assert!(matches!(
+        &entries[4].availability,
+        AgentAvailability::Installed { source: InstallSource::Path(p), argv, .. }
+            if p == &expected_gemini && argv == &[expected_gemini.to_string_lossy().into_owned(), "--acp".into()]
+    ));
+
+    // `resolve_installed_agent_in` matches by registry ID, harness name, and alias.
+    for query in ["antigravity-acp", "agy", "antigravity"] {
+        let (argv, env) = resolve_installed_agent_in(&reg, query, path_str, &home)
+            .expect("agy on PATH should resolve");
+        assert_eq!(argv, vec![expected_agy.to_string_lossy().into_owned(), "acp".into()]);
+        assert!(env.is_empty());
+    }
+    assert!(resolve_installed_agent_in(&reg, "claude-acp", path_str, &home).is_none());
+    assert!(resolve_installed_agent_in(&reg, "codex-acp", path_str, &home).is_none());
+
+    // `resolve_target` resolves built-in registry IDs and applies codex isolation env.
+    let agy_cfg = AcpBrokerConfig {
+        host: Some("devbox".into()),
+        harness: Some("antigravity-acp".into()),
+        ..AcpBrokerConfig::default()
+    };
+    let (agy_argv, _) = resolve_target(&agy_cfg, None).unwrap();
+    assert_eq!(agy_argv, vec!["agy", "acp"]);
+
+    let codex_cfg = AcpBrokerConfig {
+        host: Some("devbox".into()),
+        harness: Some("codex-acp".into()),
+        ..AcpBrokerConfig::default()
+    };
+    let (_, codex_env) = resolve_target(&codex_cfg, None).unwrap();
+    assert!(codex_env.iter().any(|(k, v)| k == "CODEX_EXEC_SERVER_URL" && v.is_empty()));
+    assert!(codex_env.iter().any(|(k, v)| k == "DISABLE_MCP_CONFIG_FILTERING" && v == "1"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
