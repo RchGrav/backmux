@@ -202,35 +202,66 @@ int backmux_parse_inbox_timeout_ms(const char *text, long *value) {
     return 0;
 }
 
+/* Wait for messages on events: the inbox folder reports a .msgs file made or
+ * a name removed, and the name's .msgs reports an append (macOS reports
+ * appends only on the file itself). Expiry is a time, so each wait is also
+ * bounded by when the name would stop being live; every wake reads again. */
 int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each,
                     long timeout_ms) {
     struct print_ctx p = {.stop_after_one = !forever_each};
     int64_t started = mono_ms();
     off_t off = from_off;
+    char dir[BACKMUX_PATH_MAX], msgs[BACKMUX_PATH_MAX];
+    bool paths = backmux_inbox_dir(store, dir, sizeof(dir)) == 0 &&
+                 backmux_inbox_msgs_path(store, name, msgs, sizeof(msgs)) == 0;
+    bool dir_armed = false, msgs_armed = false;
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
+    int rc;
     for (;;) {
+        /* Armed before reading, so a message written in between still wakes the wait. */
+        if (paths && !dir_armed) dir_armed = backmux_event_watch_add_dir(&w, dir);
+        if (paths && !msgs_armed && access(msgs, F_OK) == 0) msgs_armed = backmux_event_watch_add_file(&w, -1, msgs);
         off_t next = off;
         int got = backmux_inbox_read(store, name, off, &next, print_one, &p);
         if (got < 0) {
             fprintf(stderr, "backmux: cannot read the inbox of %s: %s\n", name, strerror(errno));
-            return 1;
+            rc = 1;
+            break;
         }
+        /* Only new messages move the mark: writing .seen changes the folder,
+         * which would wake this wait again. */
+        if (next > off) (void)backmux_inbox_mark_seen(store, name, next);
         off = next;
-        if (next > from_off) (void)backmux_inbox_mark_seen(store, name, next);
-        if (got > 0 && !forever_each) return 0;
-        if (!backmux_inbox_live(store, name)) {
+        if (got > 0 && !forever_each) {
+            rc = 0;
+            break;
+        }
+        long live_s = backmux_inbox_live_left_s(store, name);
+        if (live_s <= 0) {
             fprintf(stderr, "backmux: the inbox of %s has expired\n", name);
-            return 8;
+            rc = 8;
+            break;
         }
-        if (timeout_ms > 0 && mono_ms() - started >= timeout_ms) {
-            if (forever_each)
-                fprintf(stderr, "backmux: monitoring %s ended after %ld ms\n", name, timeout_ms);
-            else
-                fprintf(stderr, "backmux: no reply for %s within %ld ms\n", name, timeout_ms);
-            return 7;
+        int64_t wait_ms = (int64_t)live_s * 1000;
+        if (timeout_ms > 0) {
+            int64_t left = timeout_ms - (mono_ms() - started);
+            if (left <= 0) {
+                if (forever_each)
+                    fprintf(stderr, "backmux: monitoring %s ended after %ld ms\n", name, timeout_ms);
+                else
+                    fprintf(stderr, "backmux: no reply for %s within %ld ms\n", name, timeout_ms);
+                rc = 7;
+                break;
+            }
+            if (left < wait_ms) wait_ms = left;
         }
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = INBOX_POLL_MS * 1000000L};
-        nanosleep(&sl, NULL);
+        /* An inbox folder the system cannot watch: look again every 200 ms. */
+        if (!w.watching_path && wait_ms > INBOX_POLL_MS) wait_ms = INBOX_POLL_MS;
+        (void)backmux_event_watch_wait(&w, wait_ms > INT_MAX ? INT_MAX : (int)wait_ms);
     }
+    backmux_event_watch_close(&w);
+    return rc;
 }
 
 /* ---- backmux inbox ---------------------------------------------------------- */
