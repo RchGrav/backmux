@@ -240,6 +240,30 @@ static void add_tmpfs_root(struct backmux_sandbox_cfg *cfg, const char *path) {
     }
 }
 
+static void add_ephemeral_path(struct backmux_sandbox_cfg *cfg, const char *path) {
+    if (!cfg || !path || !path[0] || cfg->ephemeral_count >= BACKMUX_SANDBOX_MAX_EPHEMERAL) return;
+    for (int i = 0; i < cfg->ephemeral_count; i++) {
+        if (strcmp(cfg->ephemeral_paths[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(cfg->ephemeral_paths[cfg->ephemeral_count],
+                                 sizeof(cfg->ephemeral_paths[0]), "%s", path) == 0) {
+        cfg->ephemeral_count++;
+    }
+}
+
+static void add_seed_file(struct backmux_sandbox_cfg *cfg, const char *src, const char *dst) {
+    if (!cfg || !src || !src[0] || !dst || !dst[0] || cfg->seed_count >= BACKMUX_SANDBOX_MAX_SEEDS) return;
+    for (int i = 0; i < cfg->seed_count; i++) {
+        if (strcmp(cfg->seed_files[i].dst, dst) == 0) return;
+    }
+    if (backmux_checked_snprintf(cfg->seed_files[cfg->seed_count].src,
+                                 sizeof(cfg->seed_files[0].src), "%s", src) == 0 &&
+        backmux_checked_snprintf(cfg->seed_files[cfg->seed_count].dst,
+                                 sizeof(cfg->seed_files[0].dst), "%s", dst) == 0) {
+        cfg->seed_count++;
+    }
+}
+
 static void add_rw_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     if (!cfg || !path || !path[0] || cfg->rw_count >= BACKMUX_SANDBOX_MAX_RW) return;
     for (int i = 0; i < cfg->rw_count; i++) {
@@ -352,6 +376,21 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
                 char full[BACKMUX_PATH_MAX];
                 if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
                     add_rw_path(cfg, full);
+                }
+            }
+        } else if (strncmp(p, "ephemeral ~/", 12) == 0 && p[12]) {
+            char full[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, p + 12) == 0) {
+                add_ephemeral_path(cfg, full);
+            }
+        } else if (strncmp(p, "seed_file ~/", 12) == 0 && p[12]) {
+            char *sp = strchr(p + 12, ' ');
+            if (sp && strncmp(sp + 1, "~/", 2) == 0 && sp[3]) {
+                *sp = '\0';
+                char src[BACKMUX_PATH_MAX], dst[BACKMUX_PATH_MAX];
+                if (backmux_checked_snprintf(src, sizeof(src), "%s/%s", cfg->home, p + 12) == 0 &&
+                    backmux_checked_snprintf(dst, sizeof(dst), "%s/%s", cfg->home, sp + 3) == 0) {
+                    add_seed_file(cfg, src, dst);
                 }
             }
         } else if (strncmp(p, "env ", 4) == 0) {

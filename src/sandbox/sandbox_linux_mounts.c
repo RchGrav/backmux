@@ -88,113 +88,6 @@ static bool has_mount_target_under(const struct backmux_sandbox_cfg *cfg, const 
     return false;
 }
 
-static bool is_under_any_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const char *p) {
-    for (int i = 0; i < cfg->tmpfs_root_count; i++) {
-        if (backmux_sandbox_path_is_under(p, cfg->tmpfs_roots[i]) && strcmp(p, cfg->tmpfs_roots[i]) != 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool is_rw_path_exact(const struct backmux_sandbox_cfg *cfg, const char *p) {
-    for (int i = 0; i < cfg->rw_count; i++) {
-        if (strcmp(cfg->rw_paths[i], p) == 0) return true;
-    }
-    return false;
-}
-
-#define MAX_TMPFS_ROOT_ENTRIES 128
-
-struct root_proj_entry {
-    char name[NAME_MAX + 1];
-    int fd;
-    bool is_dir;
-    bool is_rw;
-};
-
-static int mount_tmpfs_root_projection(const struct backmux_sandbox_cfg *cfg, const char *root,
-                                       char *err, size_t err_cap) {
-    int dir_fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (dir_fd < 0) return 0;
-    int dup_fd = dup(dir_fd);
-    if (dup_fd < 0) {
-        close(dir_fd);
-        return -1;
-    }
-    DIR *d = fdopendir(dup_fd);
-    if (!d) {
-        close(dup_fd);
-        close(dir_fd);
-        return -1;
-    }
-    struct root_proj_entry *ents = calloc(MAX_TMPFS_ROOT_ENTRIES, sizeof(*ents));
-    if (!ents) {
-        closedir(d);
-        close(dir_fd);
-        errno = ENOMEM;
-        return -1;
-    }
-    int n = 0;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL && n < MAX_TMPFS_ROOT_ENTRIES) {
-        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
-        struct stat st;
-        if (fstatat(dir_fd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
-        if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)) continue;
-        int efd = openat(dir_fd, de->d_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-        if (efd < 0) continue;
-        char full[BACKMUX_PATH_MAX];
-        snprintf(full, sizeof(full), "%s/%s", root, de->d_name);
-        snprintf(ents[n].name, sizeof(ents[n].name), "%s", de->d_name);
-        ents[n].fd = efd;
-        ents[n].is_dir = S_ISDIR(st.st_mode);
-        ents[n].is_rw = is_rw_path_exact(cfg, full);
-        n++;
-    }
-    closedir(d);
-    close(dir_fd);
-
-    int rc = 0;
-    if (mount("tmpfs", root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0700") != 0) {
-        backmux_sandbox_set_err(err, err_cap, "failed to mount tmpfs over harness root '%s': %s",
-                                root, strerror(errno));
-        rc = -1;
-        goto out;
-    }
-    for (int i = 0; i < n; i++) {
-        char dst[BACKMUX_PATH_MAX], src[64];
-        if (backmux_checked_snprintf(dst, sizeof(dst), "%s/%s", root, ents[i].name) != 0) continue;
-        snprintf(src, sizeof(src), "/proc/self/fd/%d", ents[i].fd);
-        if (ents[i].is_dir) {
-            if (mkdir(dst, 0700) != 0 && errno != EEXIST) { rc = -1; goto out; }
-        } else {
-            int f = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (f < 0) { rc = -1; goto out; }
-            close(f);
-        }
-        unsigned long bflags = ents[i].is_dir ? (MS_BIND | MS_REC) : MS_BIND;
-        if (mount(src, dst, NULL, bflags, NULL) != 0) {
-            backmux_sandbox_set_err(err, err_cap, "failed to project harness entry '%s': %s", dst, strerror(errno));
-            rc = -1;
-            goto out;
-        }
-        if (!ents[i].is_rw) {
-            unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(dst);
-            if (mount(NULL, dst, NULL, rf, NULL) != 0) {
-                backmux_sandbox_set_err(err, err_cap, "failed to lock harness entry '%s' read-only: %s",
-                                        dst, strerror(errno));
-                rc = -1;
-                goto out;
-            }
-        }
-    }
-out:
-    for (int i = 0; i < n; i++) close(ents[i].fd);
-    free(ents);
-    return rc;
-}
-
 static bool is_writable_target(const struct backmux_sandbox_cfg *cfg, const char *mp) {
     if (cfg->cwd[0] && strcmp(mp, cfg->cwd) == 0 && strcmp(mp, cfg->home) != 0) return true;
     for (int i = 0; i < cfg->mount_count; i++) {
@@ -385,14 +278,12 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
         }
     }
     /* 7a. Project tmpfs_root harness folders (ephemeral tmpfs with host configs ro and state rw). */
-    for (int i = 0; i < cfg->tmpfs_root_count; i++) {
-        if (mount_tmpfs_root_projection(cfg, cfg->tmpfs_roots[i], err, err_cap) != 0) {
-            rc = -1;
-            goto cleanup;
-        }
+    if (backmux_sandbox_linux_tmpfs_roots(cfg, err, err_cap) != 0) {
+        rc = -1;
+        goto cleanup;
     }
     for (int i = 0; i < cfg->rw_count; i++) {
-        if (is_under_any_tmpfs_root(cfg, cfg->rw_paths[i])) continue;
+        if (backmux_sandbox_is_under_tmpfs_root(cfg, cfg->rw_paths[i])) continue;
         struct stat rst;
         if (cfg->rw_paths[i][0] && lstat(cfg->rw_paths[i], &rst) == 0 && !S_ISLNK(rst.st_mode)) {
             unsigned long bflags = S_ISDIR(rst.st_mode) ? (MS_BIND | MS_REC) : MS_BIND;

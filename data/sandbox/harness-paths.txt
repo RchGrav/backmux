@@ -7,9 +7,12 @@
 # Format:
 #   [harness:NAME]           Matches executable basename NAME, NAME-*, or NAME_*.
 #   tmpfs_root ~/PATH        Mount a private tmpfs over ~/PATH, projecting all existing
-#                            host entries read-only except listed state entries (rw).
-#                            Allows ephemeral atomic renames (e.g. .claude.json) without
-#                            ever persisting new top-level files to the host folder.
+#                            host entries read-only except listed state entries (rw) and
+#                            skipping listed ephemeral entries. Top-level symlinks are
+#                            recreated in the tmpfs.
+#   seed_file ~/SRC ~/DST    Copy host ~/SRC (if regular file, <= 16 MiB) into ~/DST
+#                            inside a tmpfs_root (0600, never written back to host).
+#   ephemeral ~/PATH         Do not project ~/PATH into its tmpfs_root (writes stay ephemeral).
 #   dir ~/PATH               Writable state directory inside read-only HOME (created 0700 if absent).
 #   file ~/PATH              Writable state file (created empty 0600 if absent; e.g. JSONL).
 #   existing_file ~/PATH     Writable state/credential file ONLY if it already exists on host
@@ -18,11 +21,16 @@
 
 [harness:claude]
 # Claude Code and claude-agent-acp (Anthropic).
-# Verified live in scratch HOME: claude --version, claude auth status (fake .credentials.json), claude mcp list.
+# Verified live in scratch HOME: claude --version, claude auth status (fake .credentials.json),
+# claude mcp list, and PTY launch with seeded ~/.claude.json.
 # source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR)
 # source: crates/backmux-core/src/acp/harnesses.rs
 tmpfs_root ~/.claude
+seed_file ~/.claude.json ~/.claude/.claude.json
 dir ~/.claude/projects
+dir ~/.claude/sessions
+dir ~/.claude/jobs
+dir ~/.claude/paste-cache
 dir ~/.claude/todos
 dir ~/.claude/shell-snapshots
 dir ~/.claude/statsig
@@ -33,12 +41,23 @@ dir ~/.claude/file-history
 dir ~/.claude/debug
 file ~/.claude/history.jsonl
 existing_file ~/.claude/.credentials.json
+ephemeral ~/.claude/backups
+ephemeral ~/.claude/cache
+ephemeral ~/.claude/telemetry
+ephemeral ~/.claude/downloads
+ephemeral ~/.claude/feedback
+ephemeral ~/.claude/daemon
+ephemeral ~/.claude/daemon.log
+ephemeral ~/.claude/mcp-needs-auth-cache.json
+ephemeral ~/.claude/.last-cleanup
+ephemeral ~/.claude/.last-update-result.json
 env CLAUDE_CONFIG_DIR=~/.claude
 
 [harness:codex]
 # Codex CLI and codex-acp (OpenAI).
 # Verified live in scratch HOME: codex --version, codex login status.
 # source: crates/backmux-core/src/acp/harnesses.rs
+tmpfs_root ~/.codex
 dir ~/.codex/sessions
 dir ~/.codex/log
 file ~/.codex/history.jsonl
@@ -48,6 +67,7 @@ existing_file ~/.codex/auth.json
 # Antigravity agy and agy-acp-server (Google).
 # Verified live in scratch HOME: agy --version.
 # source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs), crates/backmux-core/src/acp/harnesses.rs
+tmpfs_root ~/.gemini/antigravity-cli
 dir ~/.gemini/antigravity-cli/brain
 dir ~/.gemini/antigravity-cli/logs
 dir ~/.local/share/agy
@@ -56,6 +76,7 @@ dir ~/.cache/agy
 [harness:antigravity]
 # Antigravity CLI alias.
 # Verified live via agy in scratch HOME; alias from src/console/agents.c.
+tmpfs_root ~/.gemini/antigravity-cli
 dir ~/.gemini/antigravity-cli/brain
 dir ~/.gemini/antigravity-cli/logs
 dir ~/.local/share/agy
@@ -63,7 +84,7 @@ dir ~/.cache/agy
 
 [harness:opencode]
 # opencode and opencode-acp.
-# Verified live in scratch HOME: opencode --version requires ~/.config/opencode to exist and writes share/state/cache.
+# Verified live in scratch HOME: opencode --version requires ~/.config/opencode and writes share/state/cache.
 # source: crates/backmux-core/src/acp/harnesses.rs
 tmpfs_root ~/.config/opencode
 dir ~/.local/share/opencode

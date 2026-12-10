@@ -57,9 +57,10 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         return -1;
     }
     if (init_pid > 0) {
-        /* Outer supervisor (outside new PID ns): release keep_fd and stdio so
-         * handshake EOF and output EOF follow the workload directly. */
-        if (keep_fd >= 0) close(keep_fd);
+        /* Outer supervisor (outside new PID ns): close every inherited fd > 2
+         * (including keep_fd and any broker parent handshake pipes) and detach
+         * stdio so handshake EOF and output EOF follow the workload directly. */
+        backmux_sandbox_close_extra_fds(-1);
         detach_stdio();
         install_signal_forwarders(init_pid);
         int st = 0;
@@ -113,8 +114,9 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         child_report_and_exit(keep_fd, errno, NULL);
     }
 
-    /* PID 1 init: reap zombies and forward termination signals to PID 2. */
-    if (keep_fd >= 0) close(keep_fd);
+    /* PID 1 init: close every inherited fd > 2 (including keep_fd and broker
+     * handshake pipes), reap zombies, and forward termination signals to PID 2. */
+    backmux_sandbox_close_extra_fds(-1);
     detach_stdio();
     backmux_sandbox_filter_env_cfg(NULL);
     install_signal_forwarders(work_pid);
