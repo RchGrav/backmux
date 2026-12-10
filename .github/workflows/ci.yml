@@ -7,10 +7,12 @@ on:
   pull_request:
     branches: [main, dev]
 
+# Linux lanes use ubuntu-24.04, not ubuntu-latest: on 2026-12-10 some ubuntu-26.04
+# runners fetched no Ubuntu package archive, so apt could not find micro.
 jobs:
   build-and-test:
     name: Linux user-runner (${{ matrix.cc }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -38,7 +40,7 @@ jobs:
 
   privilege-delegation-test:
     name: Linux privilege-delegation lane (non-root, elevates per-test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -51,7 +53,7 @@ jobs:
 
   root-runner:
     name: Linux root-runner lane (suite run as root)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -71,7 +73,7 @@ jobs:
 
   fifo-console:
     name: Linux FIFO console lanes (forced, and with Unix sockets denied)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -112,7 +114,7 @@ jobs:
         run: bash ./.github/scripts/test_macos_ci.sh
 
   sanitizers:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -136,7 +138,7 @@ jobs:
           exit "$rc"
 
   static-analysis:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -149,7 +151,7 @@ jobs:
 
   layer-dependencies:
     name: Check source layout
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
