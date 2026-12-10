@@ -53,48 +53,47 @@ pub fn broker_event_log_path(store_dir: &Path, id: &str) -> Result<PathBuf, AcpE
     Ok(store_dir.join("logs").join(format!("{id}.acp")))
 }
 
-fn with_parent_dir<T, F>(path: &Path, op: F) -> Result<T, AcpError>
+fn with_parent_dir_io<T, F>(path: &Path, op: F) -> io::Result<T>
 where
     F: FnOnce(&Path) -> io::Result<T>,
 {
     if path.as_os_str().len() < DIRECT_SUN_PATH_MAX {
-        return op(path).map_err(|e| AcpError::Io(format!("{}: {e}", path.display())));
+        return op(path);
     }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| AcpError::Io(format!("socket path has no parent: {}", path.display())))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
     let file_name = path
         .file_name()
-        .ok_or_else(|| AcpError::Io(format!("socket path has no filename: {}", path.display())))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no filename"))?;
 
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::io::AsRawFd;
-        let dir = fs::File::open(parent).map_err(|e| {
-            AcpError::Io(format!("failed to open socket dir {}: {e}", parent.display()))
-        })?;
+        let dir = fs::File::open(parent)?;
         let proc_path = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(file_name);
-        op(&proc_path).map_err(|e| AcpError::Io(format!("{}: {e}", path.display())))
+        op(&proc_path)
     }
 
     #[cfg(not(target_os = "linux"))]
     {
-        let prev = std::env::current_dir()
-            .map_err(|e| AcpError::Io(format!("failed to read current_dir: {e}")))?;
-        std::env::set_current_dir(parent).map_err(|e| {
-            AcpError::Io(format!("failed to chdir to {}: {e}", parent.display()))
-        })?;
+        let prev = std::env::current_dir()?;
+        std::env::set_current_dir(parent)?;
         let res = op(Path::new(file_name));
         let restore = std::env::set_current_dir(&prev);
         if let Err(re) = restore {
-            return Err(AcpError::Io(format!(
-                "failed to restore current_dir {}: {re}",
-                prev.display()
-            )));
+            return Err(re);
         }
-        res.map_err(|e| AcpError::Io(format!("{}: {e}", path.display())))
+        res
     }
+}
+
+fn with_parent_dir<T, F>(path: &Path, op: F) -> Result<T, AcpError>
+where
+    F: FnOnce(&Path) -> io::Result<T>,
+{
+    with_parent_dir_io(path, op).map_err(|e| AcpError::Io(format!("{}: {e}", path.display())))
 }
 
 fn ensure_parent_dir(path: &Path) -> Result<(), AcpError> {
@@ -183,15 +182,17 @@ pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
     Ok(listener)
 }
 
-fn connect_unix_socket_unlocked(path: &Path) -> Result<UnixStream, AcpError> {
-    with_parent_dir(path, |p| UnixStream::connect(p))
+/// Connects to an existing Unix-domain stream socket at `path`, preserving the
+/// underlying `io::ErrorKind` (such as `NotFound` or `ConnectionRefused`).
+pub fn connect_unix_socket_io(path: &Path) -> io::Result<UnixStream> {
+    #[cfg(not(target_os = "linux"))]
+    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    with_parent_dir_io(path, |p| UnixStream::connect(p))
 }
 
 /// Connects to an existing Unix-domain stream socket at `path`.
 pub fn connect_unix_socket(path: &Path) -> Result<UnixStream, AcpError> {
-    #[cfg(not(target_os = "linux"))]
-    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    connect_unix_socket_unlocked(path)
+    connect_unix_socket_io(path).map_err(|e| AcpError::Io(format!("{}: {e}", path.display())))
 }
 
 /// Proxies stdin/stdout bidirectionally to a broker Unix-domain socket.

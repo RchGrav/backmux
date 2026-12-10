@@ -8,9 +8,10 @@ static bool ended(const struct backmux_store *store, const char *id, const char 
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, id, &record, path, sizeof(path)) == 0) {
         enum run_state state = backmux_eval_state(&record, boot);
+        bool queued = backmux_acp_msg_has_pending(store, &record);
         backmux_free_run_record(&record);
         bool eligible = state == STATE_EXITED || state == STATE_FAILED || (include_lost && state == STATE_STALE);
-        return eligible && !backmux_existing_run_claimed(store, id);
+        return eligible && !queued && !backmux_existing_run_claimed(store, id);
     }
     struct stat st;
     if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.json", store->record_dir, id) != 0 ||
@@ -32,6 +33,14 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
             break;
         }
         const char *name = entry->d_name;
+        if (!strncmp(name, ".acp-queue.tmp.", 15) ||
+            (!strncmp(name, ".acp-queue.", 11) && backmux_has_suffix(name, ".tmp"))) {
+            struct stat st;
+            if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+                time(NULL) - st.st_mtime > 60)
+                (void)unlinkat(fd, name, 0);
+            continue;
+        }
         if (strlen(name) <= ID_HEX_LEN) continue;
         const char *ext = name + ID_HEX_LEN;
         bool log = !strcmp(ext, ".log") || !strcmp(ext, ".output");

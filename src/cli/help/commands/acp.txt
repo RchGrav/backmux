@@ -28,7 +28,10 @@ With --serve, backmux acp starts the broker as a server record and prints the
 record's ID. The broker runs the harness that --agent names, or <command> when
 one is given. With both, <command> runs and --agent names the harness. Clients
 connect with backmux acp --attach <id> or /agent <id> in backmux interface.
-list, logs, and end treat the broker as any server.
+Messages sent with backmux msg arrive as ACP session/prompt requests, or wait
+in a durable on-disk queue while the broker is busy, starting, or stopped;
+queued messages survive restarts and backmux purge. list, logs, and end treat
+the broker as any server.
 
 Where Unix sockets are unavailable (BACKMUX_CONSOLE_TRANSPORT=fifo), no ACP
 broker starts: backmux acp runs the agent directly, without sharing or

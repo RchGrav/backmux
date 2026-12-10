@@ -459,7 +459,7 @@ static void unlink_call_artifacts(const struct backmux_store *store, const struc
         if (r->has_log && strcmp(r->log_path, log_path) != 0)
             fprintf(stderr, "backmux: warning: record %s names a log outside the store; left untouched: %s\n", r->id, r->log_path);
         if (purge) {
-            static const char *const transient[] = {".screen", ".altscreen", ".msgs"};
+            static const char *const transient[] = {".screen", ".altscreen", ".msgs", ".acp.queue", ".acp.queue.lock"};
             for (size_t i = 0; i < sizeof(transient) / sizeof(*transient); i++) {
                 char path[BACKMUX_PATH_MAX];
                 if (backmux_checked_snprintf(path, sizeof(path), "%s/%s%s", store->log_dir, r->id, transient[i]) == 0)
@@ -617,7 +617,7 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
         backmux_free_run_record(&r);
         return 2;
     }
-    if (purge && saved_now) {
+    if (purge && (saved_now || backmux_acp_msg_has_pending(store, &r))) {
         backmux_store_unlock(lock_fd);
         backmux_free_run_record(&r);
         return 0;
@@ -646,7 +646,7 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
     return 0;
 }
 
-struct prune_sweep_stats { int removed, orphaned, kept_live, kept_stale, kept_saved, failed, failed_errno; };
+struct prune_sweep_stats { int removed, orphaned, kept_live, kept_stale, kept_saved, kept_queued, failed, failed_errno; };
 
 /* A young .<id>.reserve marks a process mid-creation (log and socket exist
  * before the record JSON); the sweep must not eat it. A stale reserve is a
@@ -668,7 +668,8 @@ static void sweep_tmp_litter(const char *dir) {
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (e->d_name[0] != '.' || !backmux_has_suffix(e->d_name, ".tmp")) continue;
+        bool is_tmp = backmux_has_suffix(e->d_name, ".tmp") || !strncmp(e->d_name, ".acp-queue.tmp.", 15);
+        if (e->d_name[0] != '.' || !is_tmp) continue;
         char path[BACKMUX_PATH_MAX];
         struct stat st;
         if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) != 0) continue;
@@ -727,6 +728,8 @@ static int prune_record_cb(const char *id, const char *path, struct backmux_run_
         /* purge lost: the ended ones are a plain purge's */
     } else if (st == STATE_STALE && !w->include_stale) {
         w->stats->kept_stale++;
+    } else if (backmux_acp_msg_has_pending(w->store, r)) {
+        w->stats->kept_queued++;
     } else if (st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE) {
         /* Under the store lock, as a targeted purge: a racing exit stamp
          * must not recreate the record after this unlink. */
@@ -754,6 +757,11 @@ static int prune_record_cb(const char *id, const char *path, struct backmux_run_
         if (backmux_existing_run_claimed(w->store, r->id)) {
             backmux_store_unlock(lock_fd);
             w->stats->kept_live++;
+            return 0;
+        }
+        if (backmux_acp_msg_has_pending(w->store, r)) {
+            backmux_store_unlock(lock_fd);
+            w->stats->kept_queued++;
             return 0;
         }
         if (backmux_history_retain_name(w->store, r) != 0) {
@@ -791,9 +799,12 @@ static int cmd_prune_store_all(const struct backmux_store *store, int lost, stru
     sweep_orphaned_artifacts(store, store->log_dir, ".screen", stats);
     sweep_orphaned_artifacts(store, store->log_dir, ".altscreen", stats);
     sweep_orphaned_artifacts(store, store->log_dir, ".msgs", stats);
+    sweep_orphaned_artifacts(store, store->log_dir, ".acp.queue", stats);
+    sweep_orphaned_artifacts(store, store->log_dir, ".acp.queue.lock", stats);
     sweep_orphaned_artifacts(store, store->console_dir, ".sock", stats);
     sweep_orphaned_artifacts(store, store->public_dir, ".json", stats);
     sweep_tmp_litter(store->record_dir);
+    if (strcmp(store->log_dir, store->record_dir) != 0) sweep_tmp_litter(store->log_dir);
     sweep_tmp_litter(store->public_dir);
     int collected = 0;
     if (backmux_collect_history(store, w.boot_id, lost != 0, &collected) != 0) {
@@ -834,6 +845,9 @@ int backmux_cmd_purge_action(const struct backmux_invocation *inv, const struct 
     if (rc == 0 && stats.kept_stale > 0)
         backmux_sig_note(inv, "Kept %d lost process%s (gone with no exit recorded, as after a restart): backmux purge lost removes %s.\n",
                       stats.kept_stale, stats.kept_stale == 1 ? "" : "es", stats.kept_stale == 1 ? "it" : "them");
+    if (rc == 0 && stats.kept_queued > 0)
+        backmux_sig_note(inv, "Kept %d ended ACP broker%s with queued messages: backmux rm removes %s.\n",
+                         stats.kept_queued, stats.kept_queued == 1 ? "" : "s", stats.kept_queued == 1 ? "it" : "them");
     if (rc == 0 && stats.failed > 0) {
         fprintf(stderr, "backmux: error: %d ended, unsaved process%s could not be removed: %s\n", stats.failed,
                 stats.failed == 1 ? "" : "es", strerror(stats.failed_errno));

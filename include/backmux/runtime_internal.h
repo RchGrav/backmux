@@ -210,6 +210,8 @@ void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
 struct backmux_secret_masker;
 struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store, bool *out_error);
+int backmux_secret_mask_buf(struct backmux_secret_masker *m, const void *buf, size_t len,
+                            uint8_t **out, size_t *out_len);
 int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len);
 int backmux_secret_mask_write_wrapped(struct backmux_secret_masker *m, int fd, const void *buf, size_t len,
                                       const bool *wrapped_rows, int nrows);
@@ -237,5 +239,26 @@ int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
                                         const char *home,
                                         const char *net_name,
                                         const char *target_token);
+
+/* ACP broker message delivery and durable queue display (runtime/acp_msg.c). */
+int backmux_acp_msg_deliver(const struct backmux_store *target_store,
+                            const struct backmux_store *user_store,
+                            const char *target_id,
+                            const char *target_label,
+                            bool submit,
+                            bool linked,
+                            const char *self_id,
+                            const char *self_name,
+                            const char *opname,
+                            const char *text,
+                            size_t text_len);
+int backmux_acp_msg_show_queued(const struct backmux_store *target_store,
+                                const struct backmux_store *user_store,
+                                const struct backmux_run_record *r,
+                                const char *target_label,
+                                const char *want,
+                                bool *found);
+bool backmux_acp_msg_has_pending(const struct backmux_store *store,
+                                 const struct backmux_run_record *r);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

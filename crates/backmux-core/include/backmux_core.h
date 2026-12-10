@@ -256,6 +256,61 @@ int bm_acp_connect(const char *store_dir,
                    size_t err_cap);
 
 typedef enum {
+    BM_ACP_MSG_SENT           = 0,
+    BM_ACP_MSG_QUEUED         = 1,
+    BM_ACP_MSG_QUEUED_DOWN    = 2,
+    BM_ACP_MSG_QUEUE_FULL     = 3,
+    BM_ACP_MSG_QUEUED_TIMEOUT = 4
+} bm_acp_msg_status_t;
+
+typedef struct {
+    const char *store_dir;    /* Backmux store base directory */
+    const char *id;           /* Target ACP broker record ID */
+    const char *text;         /* Message bytes (may contain embedded NULs) */
+    size_t text_len;          /* Byte length of `text` */
+    const char *from;         /* Optional sender display name */
+    const char *from_id;      /* Optional sender Backmux ID */
+    int is_operator;          /* Non-zero if sender is an outside inbox or remote */
+    int want_reply;           /* Non-zero to include reply instructions */
+    const char *payload_json; /* Optional JSON object string (NULL if none) */
+} bm_acp_msg_req_t;
+
+typedef struct {
+    int status;         /* bm_acp_msg_status_t */
+    char id[16];        /* 6-hex message ID */
+    uint32_t position;  /* 1-based queue position when queued */
+    char reason[128];   /* optional detail when queued (e.g. agent stdin closed) */
+} bm_acp_msg_res_t;
+
+/* Sends a message to an ACP broker via `_backmux/msg`, or enqueues it directly
+ * into `<msg_dir>/<id>.acp.queue` when the broker is not running. */
+int bm_acp_msg_send(const bm_acp_msg_req_t *req,
+                    bm_acp_msg_res_t *out,
+                    char *err,
+                    size_t err_cap);
+
+typedef void (*bm_acp_queued_cb_t)(void *ctx,
+                                   const char *id,
+                                   int64_t ts_secs,
+                                   const char *from,
+                                   const char *status,
+                                   const char *error_msg,
+                                   const char *text,
+                                   size_t text_len);
+
+/* Iterates over pending queued messages for ACP broker `id` under a shared lock. */
+int bm_acp_queue_for_each(const char *store_dir,
+                          const char *id,
+                          bm_acp_queued_cb_t cb,
+                          void *ctx,
+                          char *err,
+                          size_t err_cap);
+
+/* Returns 1 if ACP broker `id` has pending queued messages in its durable queue
+ * (or an unreadable queue file is present), 0 otherwise. */
+int bm_acp_queue_has_pending(const char *store_dir, const char *id);
+
+typedef enum {
     BM_DEPLOY_ALREADY_INSTALLED = 0,
     BM_DEPLOY_INSTALLED         = 1
 } bm_deploy_status_t;

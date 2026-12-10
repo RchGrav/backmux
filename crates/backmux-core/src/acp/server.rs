@@ -1,39 +1,53 @@
 //! Durable headless ACP broker server (`backmux acp _serve`).
 //!
-//! Owns one harness child process (local or `--host`), runs `initialize` and
-//! session start/recovery once with `backmux mcp --session <id>` injected via
-//! `resolve_backmux_bin`, persists a masked `0600` event log in segments
-//! `<store>/logs/<id>.acp.<N>` (one per agent session), and serves
-//! 1 controller + N read-only observers over `<store>/console/<id>.acp.sock`.
-//! While it runs, the broker holds an exclusive lock on
-//! `<store>/console/<id>.acp.lock`.
+//! Owns one harness child process (local or `--host`), starts accepting client
+//! connections on `<store>/console/<id>.acp.sock` before running the agent
+//! `initialize` handshake (so `_backmux/ping` and `_backmux/msg` are answered
+//! immediately while the agent starts), confirms every agent stdin write before
+//! marking messages delivered, persists a masked `0600` event log in segments
+//! `<store>/logs/<id>.acp.<N>`, and serves 1 controller + N read-only observers.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use serde_json::json;
 
+use crate::acp::agent_writer::{AgentStdinWrite, AgentWriterHandle};
 use crate::acp::broker::mask_agent_line;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
-use crate::acp::server_client::{ClientWriter, MAX_CLIENT_QUEUE_BYTES};
-use crate::acp::server_handshake::run_initial_handshake;
-pub use crate::acp::server_spawn::{run_acp_server, AcpServerConfig};
+use crate::acp::msgs_log::load_msgs_index;
+use crate::acp::queue::{now_ms, queue_path};
+use crate::acp::queue_watch::QueueWatcher;
+use crate::acp::server_client::{flush_and_join_all, ClientWriter, CLIENT_WRITE_TIMEOUT};
+use crate::acp::server_handshake::{run_initial_handshake, HandshakeResult};
+use crate::acp::server_pre_init::{handle_pre_init_client_line, PreInitState};
+pub use crate::acp::server_spawn::{
+    run_acp_server, spawn_broker_on_streams, spawn_broker_on_streams_ex, AcpServerConfig,
+    BrokerHandle,
+};
 use crate::acp::server_state::{BrokerState, ClientId};
-use crate::acp::sock::{bind_unix_socket, connect_unix_socket, lock_broker};
+use crate::acp::sock::connect_unix_socket;
 use crate::vault::mask::SecretMasker;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
 /// Internal events delivered to the single-threaded broker coordinator loop.
 pub enum BrokerEvent {
+    HandshakeReady,
+    HandshakeFailed(AcpError),
     AgentLine(String),
+    AgentWriteDone {
+        write_id: u64,
+        ok: bool,
+    },
     AgentEof,
+    QueueTick,
     ClientConnected {
         client_id: ClientId,
         writer: ClientWriter,
@@ -44,31 +58,6 @@ pub enum BrokerEvent {
     },
     ClientDisconnected(ClientId),
     Shutdown,
-}
-
-/// Handle for a background broker started by `spawn_broker_on_streams`.
-/// `event_log_path` is the log's base path; segments are `<base>.<N>`.
-pub struct BrokerHandle {
-    pub shutdown_tx: Sender<BrokerEvent>,
-    pub socket_path: PathBuf,
-    pub event_log_path: PathBuf,
-    join_handle: JoinHandle<Result<(), AcpError>>,
-}
-
-impl BrokerHandle {
-    pub fn shutdown_and_join(self) -> Result<(), AcpError> {
-        let _ = self.shutdown_tx.send(BrokerEvent::Shutdown);
-        let _ = connect_unix_socket(&self.socket_path);
-        self.join_handle
-            .join()
-            .map_err(|_| AcpError::Protocol("ACP broker thread panicked".to_string()))?
-    }
-
-    pub fn join(self) -> Result<(), AcpError> {
-        self.join_handle
-            .join()
-            .map_err(|_| AcpError::Protocol("ACP broker thread panicked".to_string()))?
-    }
 }
 
 struct SocketCleanup(PathBuf);
@@ -121,7 +110,6 @@ fn spawn_accept_loop(
                     match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES) {
                         Ok(BoundedLine::Eof) | Err(_) => break,
                         Ok(BoundedLine::Oversized | BoundedLine::InvalidUtf8) => {
-                            // Send -32700 directly to the client writer and discard the line.
                             let bad = json!({
                                 "jsonrpc": "2.0",
                                 "id": null,
@@ -154,12 +142,16 @@ pub type AgentExitCallback = Box<dyn FnOnce() -> (Option<i32>, Option<i32>) + Se
 pub struct BrokerStreamOptions {
     pub backmux_bin: Option<String>,
     pub host: Option<String>,
+    pub store_dir: PathBuf,
     pub broker_id: String,
     pub cwd: String,
     pub max_client_queue_bytes: usize,
     pub ready_tx: Option<Sender<Sender<BrokerEvent>>>,
+    pub notify_ready_before_handshake: bool,
     pub on_agent_eof: Option<AgentExitCallback>,
 }
+
+type HandshakePayload<R, W> = (HandshakeResult, EventLog, R, W);
 
 /// Runs the broker event loop over arbitrary agent streams and a bound socket.
 pub fn run_broker_on_streams<R, W>(
@@ -173,47 +165,125 @@ pub fn run_broker_on_streams<R, W>(
 ) -> Result<(), AcpError>
 where
     R: BufRead + Send + 'static,
-    W: Write + Send + 'static,
+    W: AgentStdinWrite,
 {
     let _cleanup = SocketCleanup(socket_path.clone());
-    let hs = run_initial_handshake(
-        &mut agent_in,
-        &mut agent_out,
-        &mut event_log,
-        &masker,
-        opts.backmux_bin.as_deref(),
-        opts.host.as_deref(),
-        &opts.broker_id,
-        &opts.cwd,
-    )?;
-
     let (tx, rx) = mpsc::channel::<BrokerEvent>();
-    if let Some(ready_tx) = opts.ready_tx.take() {
-        let _ = ready_tx.send(tx.clone());
-    }
-
-    // Offload agent stdin writes so the coordinator never blocks on a slow agent.
-    let (agent_write_tx, agent_write_rx) = mpsc::channel::<String>();
-    let agent_writer_thread = thread::spawn(move || {
-        for line in agent_write_rx {
-            if agent_out
-                .write_all(line.as_bytes())
-                .and_then(|_| agent_out.write_all(b"\n"))
-                .and_then(|_| agent_out.flush())
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
-
     let stopping = Arc::new(AtomicBool::new(false));
+
+    // Start accepting clients BEFORE running the agent initialize handshake so
+    // `_backmux/ping` and `_backmux/msg` never stall or time out on slow startup.
     let accept_thread = spawn_accept_loop(
         listener,
         tx.clone(),
         Arc::clone(&stopping),
         opts.max_client_queue_bytes,
     );
+    if opts.notify_ready_before_handshake {
+        if let Some(ready_tx) = opts.ready_tx.take() {
+            let _ = ready_tx.send(tx.clone());
+        }
+    }
+
+    let hs_slot: Arc<Mutex<Option<HandshakePayload<R, W>>>> = Arc::new(Mutex::new(None));
+    let hs_slot_bg = Arc::clone(&hs_slot);
+    let hs_tx = tx.clone();
+    let hs_masker = Arc::clone(&masker);
+    let hs_bin = opts.backmux_bin.clone();
+    let hs_host = opts.host.clone();
+    let hs_id = opts.broker_id.clone();
+    let hs_cwd = opts.cwd.clone();
+    let handshake_thread = thread::spawn(move || {
+        match run_initial_handshake(
+            &mut agent_in,
+            &mut agent_out,
+            &mut event_log,
+            &hs_masker,
+            hs_bin.as_deref(),
+            hs_host.as_deref(),
+            &hs_id,
+            &hs_cwd,
+        ) {
+            Ok(hs) => {
+                *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((hs, event_log, agent_in, agent_out));
+                let _ = hs_tx.send(BrokerEvent::HandshakeReady);
+            }
+            Err(e) => {
+                let _ = hs_tx.send(BrokerEvent::HandshakeFailed(e));
+            }
+        }
+    });
+
+    // Scan `.msgs` ONCE at broker startup to populate delivered keys and IDs in memory.
+    let msgs_index = load_msgs_index(&opts.store_dir, &opts.broker_id, now_ms() / 1000);
+
+    // Phase 1: service `_backmux/ping` and `_backmux/msg` while initializing.
+    let mut pre = PreInitState::new(msgs_index.delivered_keys, msgs_index.delivered_ids);
+    let mut init_res: Option<Result<(), AcpError>> = None;
+
+    for event in &rx {
+        match event {
+            BrokerEvent::HandshakeReady => {
+                init_res = Some(Ok(()));
+                break;
+            }
+            BrokerEvent::HandshakeFailed(e) => {
+                init_res = Some(Err(e));
+                break;
+            }
+            BrokerEvent::Shutdown => {
+                init_res = None;
+                break;
+            }
+            BrokerEvent::ClientConnected { client_id, writer } => {
+                pre.clients.insert(client_id, writer);
+            }
+            BrokerEvent::ClientDisconnected(cid) => {
+                pre.remove_client(cid);
+            }
+            BrokerEvent::ClientLine { client_id, line } => {
+                handle_pre_init_client_line(
+                    &opts.store_dir,
+                    &opts.broker_id,
+                    &mut pre,
+                    client_id,
+                    line,
+                );
+            }
+            BrokerEvent::AgentLine(_)
+            | BrokerEvent::AgentWriteDone { .. }
+            | BrokerEvent::AgentEof
+            | BrokerEvent::QueueTick => {}
+        }
+    }
+
+    let payload = match init_res {
+        Some(Ok(())) => hs_slot.lock().unwrap_or_else(|e| e.into_inner()).take(),
+        Some(Err(e)) => {
+            stopping.store(true, Ordering::SeqCst);
+            flush_and_join_all(pre.clients.into_values().collect(), CLIENT_WRITE_TIMEOUT);
+            let _ = connect_unix_socket(&socket_path);
+            let _ = accept_thread.join();
+            let _ = handshake_thread.join();
+            return Err(e);
+        }
+        None => {
+            stopping.store(true, Ordering::SeqCst);
+            flush_and_join_all(pre.clients.into_values().collect(), CLIENT_WRITE_TIMEOUT);
+            let _ = connect_unix_socket(&socket_path);
+            let _ = accept_thread.join();
+            return Ok(());
+        }
+    };
+    let _ = handshake_thread.join();
+    let Some((hs, event_log, agent_in, agent_out)) = payload else {
+        return Err(AcpError::Protocol("ACP handshake payload missing".into()));
+    };
+
+    // Phase 2: agent initialized; spawn bounded non-blocking stdin writer,
+    // stdout reader, and event-driven queue watcher.
+    let (agent_write_tx, agent_writer) = AgentWriterHandle::spawn(agent_out, tx.clone());
 
     let agent_tx = tx.clone();
     let agent_masker = Arc::clone(&masker);
@@ -235,6 +305,20 @@ where
         let _ = agent_tx.send(BrokerEvent::AgentEof);
     });
 
+    let queue_watcher = match queue_path(&opts.store_dir, &opts.broker_id) {
+        Ok(qp) => match QueueWatcher::spawn(qp, tx.clone()) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                eprintln!("backmux: warning: failed to start ACP queue watcher: {e}");
+                None
+            }
+        },
+        Err(e) => {
+            eprintln!("backmux: warning: failed to resolve ACP queue path for watcher: {e}");
+            None
+        }
+    };
+
     let mut state = BrokerState::new(
         agent_write_tx,
         event_log,
@@ -243,40 +327,70 @@ where
         hs.session_id,
         hs.session_result,
         hs.next_agent_req_id,
+        opts.store_dir,
+        opts.broker_id,
+        hs.has_backmux_mcp,
+        pre.msg_sent_at,
+        pre.warned_malformed,
+        pre.delivered_keys,
+        pre.delivered_ids,
     );
+    for (cid, writer) in pre.clients {
+        state.handle_client_connected(cid, writer);
+    }
+    if let Some(ready_tx) = opts.ready_tx.take() {
+        let _ = ready_tx.send(tx.clone());
+    }
 
     let mut run_res = Ok(());
+    for (cid, line) in pre.deferred {
+        if let Err(e) = state.handle_client_line(cid, &line) {
+            run_res = Err(e);
+            break;
+        }
+    }
+    if run_res.is_ok() {
+        state.try_start_next_drain();
+    }
+
     let mut agent_exited = false;
-    for event in rx {
-        match event {
-            BrokerEvent::AgentLine(line) => {
-                if let Err(e) = state.handle_agent_line(&line) {
-                    run_res = Err(e);
+    if run_res.is_ok() {
+        for event in rx {
+            match event {
+                BrokerEvent::AgentLine(line) => {
+                    if let Err(e) = state.handle_agent_line(&line) {
+                        run_res = Err(e);
+                        break;
+                    }
+                }
+                BrokerEvent::AgentWriteDone { write_id, ok } => {
+                    state.handle_agent_write_done(write_id, ok);
+                }
+                BrokerEvent::AgentEof => {
+                    agent_exited = true;
+                    let (code, signal) = opts
+                        .on_agent_eof
+                        .take()
+                        .map(|f| f())
+                        .unwrap_or((Some(0), None));
+                    state.handle_agent_exited(code, signal);
                     break;
                 }
-            }
-            BrokerEvent::AgentEof => {
-                agent_exited = true;
-                let (code, signal) = opts
-                    .on_agent_eof
-                    .take()
-                    .map(|f| f())
-                    .unwrap_or((Some(0), None));
-                state.handle_agent_exited(code, signal);
-                break;
-            }
-            BrokerEvent::Shutdown => break,
-            BrokerEvent::ClientConnected { client_id, writer } => {
-                state.handle_client_connected(client_id, writer);
-            }
-            BrokerEvent::ClientLine { client_id, line } => {
-                if let Err(e) = state.handle_client_line(client_id, &line) {
-                    run_res = Err(e);
-                    break;
+                BrokerEvent::QueueTick => state.handle_queue_tick(),
+                BrokerEvent::Shutdown => break,
+                BrokerEvent::ClientConnected { client_id, writer } => {
+                    state.handle_client_connected(client_id, writer);
                 }
-            }
-            BrokerEvent::ClientDisconnected(client_id) => {
-                state.handle_client_disconnected(client_id);
+                BrokerEvent::ClientLine { client_id, line } => {
+                    if let Err(e) = state.handle_client_line(client_id, &line) {
+                        run_res = Err(e);
+                        break;
+                    }
+                }
+                BrokerEvent::ClientDisconnected(client_id) => {
+                    state.handle_client_disconnected(client_id);
+                }
+                BrokerEvent::HandshakeReady | BrokerEvent::HandshakeFailed(_) => {}
             }
         }
     }
@@ -288,61 +402,12 @@ where
     drop(state);
     let _ = connect_unix_socket(&socket_path);
     let _ = accept_thread.join();
-    let _ = agent_writer_thread.join();
+    if let Some(wt) = queue_watcher {
+        wt.stop_and_join();
+    }
+    agent_writer.stop_and_join();
     if agent_thread.is_finished() {
         let _ = agent_thread.join();
     }
     run_res
-}
-
-/// Spawns `run_broker_on_streams` on a background thread and waits until the
-/// initial agent handshake completes and the broker is accepting clients.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_broker_on_streams<R, W>(
-    agent_in: R,
-    agent_out: W,
-    socket_path: PathBuf,
-    event_log_path: PathBuf,
-    masker: Arc<SecretMasker>,
-    backmux_bin: Option<String>,
-    broker_id: String,
-    cwd: String,
-) -> Result<BrokerHandle, AcpError>
-where
-    R: BufRead + Send + 'static,
-    W: Write + Send + 'static,
-{
-    let lock = lock_broker(&socket_path, &broker_id)?;
-    let listener = bind_unix_socket(&socket_path)?;
-    let event_log = match EventLog::open_latest_segment(&event_log_path, Arc::clone(&masker)) {
-        Ok(log) => log,
-        Err(e) => {
-            let _ = fs::remove_file(&socket_path);
-            return Err(e);
-        }
-    };
-    let (ready_tx, ready_rx) = mpsc::channel();
-    let sp = socket_path.clone();
-    let opts = BrokerStreamOptions {
-        backmux_bin,
-        host: None,
-        broker_id,
-        cwd,
-        max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
-        ready_tx: Some(ready_tx),
-        on_agent_eof: None,
-    };
-    let join_handle = thread::spawn(move || {
-        let _lock = lock;
-        run_broker_on_streams(agent_in, agent_out, listener, sp, event_log, masker, opts)
-    });
-    let shutdown_tx = ready_rx.recv().map_err(|_| {
-        AcpError::Protocol("ACP broker exited before completing initial handshake".to_string())
-    })?;
-    Ok(BrokerHandle {
-        shutdown_tx,
-        socket_path,
-        event_log_path,
-        join_handle,
-    })
 }

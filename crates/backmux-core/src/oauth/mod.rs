@@ -276,41 +276,35 @@ impl RelaySession {
         Ok(Self { listener })
     }
 
+    /// Starts a relay session using a pre-bound loopback listener (avoids bind-drop-rebind races).
+    #[cfg(test)]
+    pub(crate) fn start_with_listener(
+        url: &str, primary: std::net::TcpListener, sink: Arc<dyn TunnelSink>, timeout: Duration,
+    ) -> Result<Self, OAuthError> {
+        let v = validate_oauth_url(url)?;
+        let bound = primary.local_addr().map_err(|e| OAuthError::BindFailed(e.to_string()))?.port();
+        if bound != v.redirect_port {
+            return Err(OAuthError::BindFailed(format!("port {bound} != {}", v.redirect_port)));
+        }
+        Ok(Self { listener: TunnelListener::from_listener(primary, sink, timeout)? })
+    }
+
     /// Starts a new relay session bound directly to loopback `port` (`>= 1024`),
     /// used when the remote shim reports a loopback listener via `SHIM_OAUTH_PORT`.
-    pub fn start_port(
-        port: u16,
-        sink: Arc<dyn TunnelSink>,
-        timeout: Duration,
-    ) -> Result<Self, OAuthError> {
+    pub fn start_port(port: u16, sink: Arc<dyn TunnelSink>, timeout: Duration) -> Result<Self, OAuthError> {
         if port < 1024 {
-            return Err(OAuthError::InvalidUrl(format!(
-                "port {port} is privileged (must be in 1024..=65535)"
-            )));
+            return Err(OAuthError::InvalidUrl(format!("port {port} is privileged (must be in 1024..=65535)")));
         }
-        let listener = TunnelListener::bind("localhost", port, sink, timeout)?;
-        Ok(Self { listener })
+        Ok(Self { listener: TunnelListener::bind("localhost", port, sink, timeout)? })
     }
 
-    pub fn local_port(&self) -> u16 {
-        self.listener.port()
-    }
-
-    pub fn is_expired(&self) -> bool {
-        self.listener.is_expired()
-    }
-
+    pub fn local_port(&self) -> u16 { self.listener.port() }
+    pub fn is_expired(&self) -> bool { self.listener.is_expired() }
     pub fn send_remote_data(&self, conn_id: u32, data: &[u8]) -> Result<(), OAuthError> {
         self.listener.send_data(conn_id, data)
     }
-
-    pub fn close_remote_conn(&self, conn_id: u32) {
-        self.listener.close_conn(conn_id);
-    }
-
-    pub fn shutdown(&self) {
-        self.listener.shutdown();
-    }
+    pub fn close_remote_conn(&self, conn_id: u32) { self.listener.close_conn(conn_id); }
+    pub fn shutdown(&self) { self.listener.shutdown(); }
 }
 
 #[cfg(test)]
@@ -388,11 +382,11 @@ mod tests {
             conn.flush().unwrap();
         });
 
-        // Pick a free local port >= 1024 for the relay session.
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        let local_port = probe.local_addr().unwrap().port();
+        // Bind a free local port >= 1024 and hand the live TcpListener directly
+        // to the relay (no drop-and-rebind TOCTOU race under parallel tests).
+        let local_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let local_port = local_listener.local_addr().unwrap().port();
         assert!(local_port >= 1024);
-        drop(probe);
 
         // 2. Build a TunnelSink that bridges each conn_id to the mock remote server.
         struct MockBridge {
@@ -447,8 +441,9 @@ mod tests {
         let url = format!(
             "https://auth.example.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{local_port}%2Fcallback"
         );
-        let session = RelaySession::start(
+        let session = RelaySession::start_with_listener(
             &url,
+            local_listener,
             Arc::clone(&bridge) as Arc<dyn TunnelSink>,
             Duration::from_secs(10),
         )
