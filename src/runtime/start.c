@@ -866,6 +866,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     struct backmux_run_record r;
     backmux_record_init_running(&r, id, log_path, pid, pid, pid, start_unix_ns,
                              opts->existing_created_unix_ns > 0 ? opts->existing_created_unix_ns : start_unix_ns);
+    if (u.sandbox_cfg && u.sandbox_cfg->sandbox_dir_name[0]) { r.has_sandbox_dir = true; snprintf(r.sandbox_dir, sizeof(r.sandbox_dir), "%s", u.sandbox_cfg->sandbox_dir_name); }
     if (opts->existing_created_at && *opts->existing_created_at) {
         copy_field(&u, r.created_at, sizeof(r.created_at), opts->existing_created_at, "backmux: created timestamp too long");
     }

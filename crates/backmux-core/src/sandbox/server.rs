@@ -1,11 +1,11 @@
 //! Host-side sandbox proxy server: `proxy.sock`, live reload `ctl.sock`,
 //! `-p` host TCP -> per-port Unix socket forwarders, and `life_fd` lifecycle.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -15,9 +15,11 @@ use std::time::Duration;
 
 use crate::sandbox::allowlist::AllowList;
 use crate::sandbox::http::{handle_client, init_blocked_log, send_error, ProxyContext};
+use crate::sandbox::relay::relay_port_with_idle_timeout;
 use crate::sandbox::unix_sock::{bind_unix_0600, connect_unix_nofollow};
 
 const MAX_ACTIVE_CONNS: usize = 64;
+const MAX_PORT_CONNS: usize = 64;
 const ACCEPT_ERR_BACKOFF: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
@@ -38,6 +40,7 @@ pub struct ProxyServerConfig {
 }
 
 struct BoundListeners {
+    _lock: fs::File,
     proxy: UnixListener,
     ctl: UnixListener,
     ports: Vec<(TcpListener, PathBuf)>,
@@ -48,10 +51,10 @@ struct ConnGuard {
 }
 
 impl ConnGuard {
-    fn try_acquire(counter: &Arc<AtomicUsize>) -> Option<Self> {
+    fn try_acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
         let mut cur = counter.load(Ordering::Acquire);
         loop {
-            if cur >= MAX_ACTIVE_CONNS {
+            if cur >= max {
                 return None;
             }
             match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
@@ -150,30 +153,11 @@ fn handle_ctl_client(
     let _ = writeln!(stream, "ERR unknown command");
 }
 
-fn relay_port_forward(mut host_tcp: TcpStream, port_sock_path: PathBuf) {
-    let _ = host_tcp.set_nonblocking(false);
-    let mut sb_unix = match connect_unix_nofollow(&port_sock_path) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let Ok(mut tcp_read) = host_tcp.try_clone() else {
+fn relay_port_forward(host_tcp: TcpStream, port_sock_path: PathBuf) {
+    let Ok(sb_unix) = connect_unix_nofollow(&port_sock_path) else {
         return;
     };
-    let Ok(mut unix_write) = sb_unix.try_clone() else {
-        return;
-    };
-    let Ok(t) = thread::Builder::new()
-        .name("bm-port-tx".to_string())
-        .spawn(move || {
-            let _ = io::copy(&mut tcp_read, &mut unix_write);
-            let _ = unix_write.shutdown(Shutdown::Write);
-        })
-    else {
-        return;
-    };
-    let _ = io::copy(&mut sb_unix, &mut host_tcp);
-    let _ = host_tcp.shutdown(Shutdown::Write);
-    let _ = t.join();
+    relay_port_with_idle_timeout(host_tcp, sb_unix);
 }
 
 fn cleanup_sandbox_dir(dir: &Path) {
@@ -186,6 +170,18 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     let setup_res: Result<BoundListeners, String> = (|| {
         create_dir_0700(&cfg.sandbox_dir)
             .map_err(|e| format!("cannot create sandbox dir {}: {e}", cfg.sandbox_dir.display()))?;
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(cfg.sandbox_dir.join("lock"))
+            .map_err(|e| format!("cannot open sandbox lock: {e}"))?;
+        // SAFETY: valid fd; exclusive non-blocking flock held for server lifetime.
+        if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err("sandbox dir lock already held".to_string());
+        }
         create_dir_0700(&bridge_dir)
             .map_err(|e| format!("cannot create sandbox bridge dir: {e}"))?;
 
@@ -211,6 +207,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
             port_listeners.push((tcp, port_sock));
         }
         Ok(BoundListeners {
+            _lock: lock_file,
             proxy: proxy_listener,
             ctl: ctl_listener,
             ports: port_listeners,
@@ -218,6 +215,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     })();
 
     let BoundListeners {
+        _lock: lock_file,
         proxy: proxy_listener,
         ctl: ctl_listener,
         ports: port_listeners,
@@ -237,6 +235,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     )));
     let generation = Arc::new(AtomicU64::new(1));
     let active_conns = Arc::new(AtomicUsize::new(0));
+    let active_port_conns = Arc::new(AtomicUsize::new(0));
     let ctx = Arc::new(ProxyContext {
         allowlist: Arc::clone(&allowlist),
         generation: Arc::clone(&generation),
@@ -311,7 +310,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                 match proxy_listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        let Some(guard) = ConnGuard::try_acquire(&active_conns) else {
+                        let Some(guard) = ConnGuard::try_acquire(&active_conns, MAX_ACTIVE_CONNS) else {
                             send_error(
                                 &mut stream,
                                 503,
@@ -363,7 +362,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                 loop {
                     match tcp.accept() {
                         Ok((stream, _)) => {
-                            let Some(guard) = ConnGuard::try_acquire(&active_conns) else {
+                            let Some(guard) = ConnGuard::try_acquire(&active_port_conns, MAX_PORT_CONNS) else {
                                 drop(stream);
                                 continue;
                             };
@@ -389,6 +388,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     drop(port_listeners);
     drop(ctl_listener);
     drop(proxy_listener);
+    drop(lock_file);
     if cfg.life_fd >= 0 {
         // SAFETY: owned fd.
         unsafe {

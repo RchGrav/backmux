@@ -137,6 +137,8 @@ struct backmux_run_record {
     bool liveness_lock; /* its supervisor holds a lifetime lock on the log (the fallback) */
     pid_t broker_pid;   /* a TTY process's console broker, a session leader: it speaks for the process */
     bool has_broker;
+    char sandbox_dir[128]; /* per-launch sandbox proxy dir basename under <store>/sandbox/ */
+    bool has_sandbox_dir;
     struct backmux_recipe recipe;
     struct backmux_initial_launch initial;
     bool has_observed;

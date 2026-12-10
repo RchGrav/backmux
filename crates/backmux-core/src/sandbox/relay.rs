@@ -1,4 +1,4 @@
-//! Single-threaded non-blocking `poll()` bidirectional relay with:
+//! Single-threaded non-blocking `poll()` bidirectional relays with:
 //! - Idle timeout (5 minutes)
 //! - Instant live termination when the allow-list generation changes and the
 //!   target host is no longer permitted (e.g. `backmux network disconnect`).
@@ -18,6 +18,10 @@ const POLL_SLICE_MS: i32 = 250;
 
 /// Relays bytes between `client` (Unix) and `upstream` (TCP) until both sides
 /// reach EOF, `IDLE_TIMEOUT` elapses, or an allow-list reload revokes `host`.
+///
+/// When `allow_client_reads` is `false` (plain HTTP after the request + body
+/// have been completely forwarded), upstream is NOT half-closed so origin
+/// servers (such as Cloudflare) do not treat client EOF as an aborted request.
 pub fn relay_with_policy(
     mut client: UnixStream,
     mut upstream: TcpStream,
@@ -39,16 +43,11 @@ pub fn relay_with_policy(
     let mut c_eof = !allow_client_reads;
     let mut u_eof = false;
     let mut c_shut_wr = false;
-    let mut u_shut_wr = false;
-    if c_eof {
-        let _ = upstream.shutdown(Shutdown::Write);
-        u_shut_wr = true;
-    }
+    let mut u_shut_wr = !allow_client_reads;
 
     let mut last_activity = Instant::now();
 
     loop {
-        // Check live reload revocation on every wakeup.
         let latest_gen = ctx.generation.load(Ordering::Acquire);
         if latest_gen != cur_gen {
             cur_gen = latest_gen;
@@ -170,13 +169,116 @@ pub fn relay_with_policy(
             }
         }
 
-        if c_eof && c2u_len == 0 && !u_shut_wr {
+        if allow_client_reads && c_eof && c2u_len == 0 && !u_shut_wr {
             let _ = upstream.shutdown(Shutdown::Write);
             u_shut_wr = true;
         }
         if u_eof && u2c_len == 0 && !c_shut_wr {
             let _ = client.shutdown(Shutdown::Write);
             c_shut_wr = true;
+        }
+    }
+}
+
+/// Single-threaded non-blocking relay for `-p` published-port connections with
+/// the same 5-minute idle timeout.
+pub fn relay_port_with_idle_timeout(mut host_tcp: TcpStream, mut sb_unix: UnixStream) {
+    if host_tcp.set_nonblocking(true).is_err() || sb_unix.set_nonblocking(true).is_err() {
+        return;
+    }
+    let t_fd = host_tcp.as_raw_fd();
+    let u_fd = sb_unix.as_raw_fd();
+    let mut t2u = [0u8; BUF_SIZE];
+    let mut u2t = [0u8; BUF_SIZE];
+    let (mut t2u_off, mut t2u_len) = (0usize, 0usize);
+    let (mut u2t_off, mut u2t_len) = (0usize, 0usize);
+    let (mut t_eof, mut u_eof) = (false, false);
+    let (mut t_shut_wr, mut u_shut_wr) = (false, false);
+    let mut last_activity = Instant::now();
+
+    loop {
+        if last_activity.elapsed() >= IDLE_TIMEOUT || (t_shut_wr && u_shut_wr) {
+            return;
+        }
+        let mut ev_t: i16 = 0;
+        let mut ev_u: i16 = 0;
+        if !t_eof && t2u_len == 0 {
+            ev_t |= libc::POLLIN;
+        }
+        if u2t_len > 0 {
+            ev_t |= libc::POLLOUT;
+        }
+        if !u_eof && u2t_len == 0 {
+            ev_u |= libc::POLLIN;
+        }
+        if t2u_len > 0 {
+            ev_u |= libc::POLLOUT;
+        }
+        let mut pfds = [
+            libc::pollfd { fd: t_fd, events: ev_t, revents: 0 },
+            libc::pollfd { fd: u_fd, events: ev_u, revents: 0 },
+        ];
+        // SAFETY: pfds is a valid 2-element array of libc::pollfd.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, 1000) };
+        if rc < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+        if rc == 0 {
+            continue;
+        }
+        if (pfds[0].revents | pfds[1].revents) & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            return;
+        }
+        if pfds[0].revents & libc::POLLOUT != 0 && u2t_len > 0 {
+            match host_tcp.write(&u2t[u2t_off..u2t_off + u2t_len]) {
+                Ok(n) if n > 0 => {
+                    u2t_off += n;
+                    u2t_len -= n;
+                    if u2t_len == 0 { u2t_off = 0; }
+                    last_activity = Instant::now();
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                _ => return,
+            }
+        }
+        if pfds[1].revents & libc::POLLOUT != 0 && t2u_len > 0 {
+            match sb_unix.write(&t2u[t2u_off..t2u_off + t2u_len]) {
+                Ok(n) if n > 0 => {
+                    t2u_off += n;
+                    t2u_len -= n;
+                    if t2u_len == 0 { t2u_off = 0; }
+                    last_activity = Instant::now();
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                _ => return,
+            }
+        }
+        if pfds[0].revents & (libc::POLLIN | libc::POLLHUP) != 0 && !t_eof && t2u_len == 0 {
+            match host_tcp.read(&mut t2u) {
+                Ok(0) => t_eof = true,
+                Ok(n) => { t2u_off = 0; t2u_len = n; last_activity = Instant::now(); }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+        if pfds[1].revents & (libc::POLLIN | libc::POLLHUP) != 0 && !u_eof && u2t_len == 0 {
+            match sb_unix.read(&mut u2t) {
+                Ok(0) => u_eof = true,
+                Ok(n) => { u2t_off = 0; u2t_len = n; last_activity = Instant::now(); }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+        if t_eof && t2u_len == 0 && !u_shut_wr {
+            let _ = sb_unix.shutdown(Shutdown::Write);
+            u_shut_wr = true;
+        }
+        if u_eof && u2t_len == 0 && !t_shut_wr {
+            let _ = host_tcp.shutdown(Shutdown::Write);
+            t_shut_wr = true;
         }
     }
 }
