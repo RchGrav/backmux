@@ -158,7 +158,11 @@ bar, and Down forward one block. The start and end do not cross. `[` and
 goes on; Esc cancels the export. HTML and MP4 export the clip; an archive
 holds every run, and an output log the whole log. Choose a file type with
 Up or Down, then press Enter. The filename starts as the suggestion and
-takes the text-field keys; Enter saves. Esc goes back a step. Use an
+takes the text-field keys; Enter saves. For HTML and MP4, the save screen
+also shows a `[x] CRT view` checkbox for the CRT (cathode-ray tube) view.
+It starts from the `export-crt` setting, which defaults to `on`. Click it,
+or press Up, Down, or Tab to select it and Space to toggle it for that
+export. Esc goes back a step. Use an
 absolute path to save outside the displayed folder.
 HTML and MP4 show a progress bar. Press Esc to hide the dialog while the
 export continues.

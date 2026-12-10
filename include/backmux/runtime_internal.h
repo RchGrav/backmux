@@ -146,7 +146,7 @@ int backmux_ask_terminal(const struct backmux_store *user_store, const char *bod
 int backmux_collect_history(const struct backmux_store *store, const char *boot, bool include_lost, int *removed);
 struct backmux_session_item;
 int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store,
-                           int argc, char **argv, bool json);
+                           const char *home, int argc, char **argv, bool json);
 /* Remove one named process (delete's removal, src/runtime/remove.c): saved
  * or not; one found running is ended first. Reports "Removed NAME." */
 int backmux_remove_target(const struct backmux_invocation *inv, const struct backmux_store *user_store,
