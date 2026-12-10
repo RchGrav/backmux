@@ -12,6 +12,10 @@
 #define BACKMUX_SANDBOX_MAX_HIDDEN    16
 #define BACKMUX_SANDBOX_MAX_RW          32
 #define BACKMUX_SANDBOX_MAX_TMPFS_ROOTS 4
+#define BACKMUX_SANDBOX_MAX_RW_ROOTS    4
+#define BACKMUX_SANDBOX_MAX_RW_ENTRIES  48
+#define BACKMUX_SANDBOX_MAX_TMPFS_ENTS  16
+#define BACKMUX_SANDBOX_MAX_EPH_FILES   16
 #define BACKMUX_SANDBOX_MAX_EPHEMERAL   24
 #define BACKMUX_SANDBOX_MAX_SEEDS       8
 #define BACKMUX_SANDBOX_MAX_ALLOW_ENV   64
@@ -57,6 +61,14 @@ struct backmux_sandbox_cfg {
     int rw_count;
     char tmpfs_roots[BACKMUX_SANDBOX_MAX_TMPFS_ROOTS][BACKMUX_PATH_MAX];
     int tmpfs_root_count;
+    char rw_roots[BACKMUX_SANDBOX_MAX_RW_ROOTS][BACKMUX_PATH_MAX];
+    int rw_root_count;
+    char rw_entries[BACKMUX_SANDBOX_MAX_RW_ENTRIES][BACKMUX_PATH_MAX];
+    int rw_entry_count;
+    char rw_tmpfs_entries[BACKMUX_SANDBOX_MAX_TMPFS_ENTS][BACKMUX_PATH_MAX];
+    int rw_tmpfs_entry_count;
+    char ephemeral_files[BACKMUX_SANDBOX_MAX_EPH_FILES][BACKMUX_PATH_MAX];
+    int ephemeral_file_count;
     char ephemeral_paths[BACKMUX_SANDBOX_MAX_EPHEMERAL][BACKMUX_PATH_MAX];
     int ephemeral_count;
     struct backmux_sandbox_seed seed_files[BACKMUX_SANDBOX_MAX_SEEDS];

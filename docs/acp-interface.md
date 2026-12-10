@@ -673,8 +673,15 @@ or ACP, for example debugging full-screen terminal programs.
   prison (section 1.1, principle 7). For example, the sandbox gives a
   sandboxed Claude Code the person's own sign-in file and Claude Code's
   lock files, so the sandboxed agent and the person's own Claude Code do
-  not sign each other out. **(decided, the owner, 2026-12-10)** The sign-in
-  file is passed in today; sharing the lock files is in progress.
+  not sign each other out. **(decided, the owner, 2026-12-10)** Implemented:
+  the sandbox shares `~/.claude` (or `CLAUDE_CONFIG_DIR`), `~/.codex` (or
+  `CODEX_HOME`), and `~/.gemini/antigravity-cli` read-write so locks and
+  atomic credential updates coordinate with host runs. Every existing entry
+  outside each harness's write allow-list—plus read-only placeholders for
+  absent auto-loaded configs—stays read-only, while script, daemon, control,
+  and cache directories use private `tmpfs`. Remaining limit: Claude's
+  `projects/*/memory`, Codex's memories database, and the working directory's
+  own `.claude/` and `AGENTS.md` remain writable.
 
 The rest of this section is **(filled in)** unless marked.
 
