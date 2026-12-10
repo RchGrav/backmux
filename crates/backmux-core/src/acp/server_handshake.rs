@@ -96,11 +96,19 @@ fn build_mcp_servers(
     configured_bin: Option<&str>,
     host: Option<&str>,
     broker_id: &str,
+    sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
 ) -> Vec<McpServerConfig> {
     match resolve_backmux_bin(configured_bin, host) {
         Some(abs_bin) => match mcp_bridge_sock {
             Some(sock) => vec![backmux_mcp_bridge_config(&abs_bin, sock)],
+            None if sandboxed => {
+                eprintln!(
+                    "backmux: warning: MCP bridge unavailable for sandboxed ACP broker {broker_id}; \
+                     refusing --session fallback"
+                );
+                Vec::new()
+            }
             None => vec![backmux_mcp_server_config(&abs_bin, broker_id)],
         },
         None => {
@@ -143,6 +151,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     host: Option<&str>,
     broker_id: &str,
     cwd: &str,
+    sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
@@ -172,7 +181,8 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let mcp_servers = build_mcp_servers(configured_bin, host, broker_id, mcp_bridge_sock);
+    let mcp_servers =
+        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock);
     let has_backmux_mcp = !mcp_servers.is_empty();
 
     // Attempt restart recovery if a previous sessionId was recorded.

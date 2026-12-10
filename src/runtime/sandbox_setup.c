@@ -178,28 +178,46 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
     char bad_path[BACKMUX_PATH_MAX] = "";
     if (verify_root_owned_path(bin_path, bad_path, sizeof(bad_path)) != 0) {
         char root_bin[BACKMUX_PATH_MAX] = "";
-        static const char *const root_cands[] = {"/usr/local/bin/backmux", "/usr/bin/backmux"};
-        for (size_t i = 0; i < sizeof(root_cands) / sizeof(root_cands[0]); i++) {
-            char dummy[BACKMUX_PATH_MAX] = "";
-            if (verify_root_owned_path(root_cands[i], dummy, sizeof(dummy)) == 0) {
-                snprintf(root_bin, sizeof(root_bin), "%s", root_cands[i]);
-                break;
+        const char *path_env = getenv("PATH");
+        if (path_env && path_env[0]) {
+            const char *p = path_env;
+            while (*p) {
+                const char *colon = strchr(p, ':');
+                size_t len = colon ? (size_t)(colon - p) : strlen(p);
+                if (len > 0 && len < BACKMUX_PATH_MAX - 16) {
+                    char cand[BACKMUX_PATH_MAX], dummy[BACKMUX_PATH_MAX] = "";
+                    if (backmux_checked_snprintf(cand, sizeof(cand), "%.*s/backmux", (int)len, p) == 0 &&
+                        verify_root_owned_path(cand, dummy, sizeof(dummy)) == 0) {
+                        snprintf(root_bin, sizeof(root_bin), "%s", cand);
+                        break;
+                    }
+                }
+                if (!colon) break;
+                p = colon + 1;
+            }
+        }
+        if (!root_bin[0]) {
+            static const char *const root_cands[] = {"/usr/local/bin/backmux", "/usr/bin/backmux"};
+            for (size_t i = 0; i < sizeof(root_cands) / sizeof(root_cands[0]); i++) {
+                char dummy[BACKMUX_PATH_MAX] = "";
+                if (verify_root_owned_path(root_cands[i], dummy, sizeof(dummy)) == 0) {
+                    snprintf(root_bin, sizeof(root_bin), "%s", root_cands[i]);
+                    break;
+                }
             }
         }
         if (root_bin[0]) {
             fprintf(stderr,
                     "backmux: error: refusing to install an AppArmor userns profile for '%s' "
                     "because '%s' is writable by a non-root user (or missing).\n"
-                    "Remove any ~/.local/bin/backmux copy (or put '%s' first on PATH) "
-                    "and run:\n  sudo %s sandbox setup\n",
-                    bin_path, bad_path, root_bin, root_bin);
+                    "Remove any ~/.local/bin/backmux copy and run:\n  sudo %s sandbox setup\n",
+                    bin_path, bad_path, root_bin);
         } else {
             fprintf(stderr,
                     "backmux: error: refusing to install an AppArmor userns profile for '%s' "
                     "because '%s' is writable by a non-root user (or missing).\n"
-                    "Install backmux into a folder only root can write, remove any "
-                    "~/.local/bin/backmux copy (or put the root-owned binary first on PATH), "
-                    "and run 'sudo <installed-backmux> sandbox setup'.\n",
+                    "Install backmux to a root-owned folder (for example 'sudo make install PREFIX=/usr/local'), "
+                    "remove any ~/.local/bin/backmux copy, and run:\n  sudo /usr/local/bin/backmux sandbox setup\n",
                     bin_path, bad_path);
         }
         return 1;

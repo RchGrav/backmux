@@ -74,6 +74,7 @@ static void write_proxy_config(int fd, const char *sandbox_dir, const struct bac
 
 #ifdef __APPLE__
 static char g_proc_proxy_dir[BACKMUX_PATH_MAX];
+static char g_proc_proxy_lock[BACKMUX_PATH_MAX];
 static char g_proc_proxy_bin[BACKMUX_PATH_MAX];
 static int g_proc_proxy_lock_fd = -1;
 
@@ -83,10 +84,19 @@ static void cleanup_macos_proxy_bin(void) {
         g_proc_proxy_dir[0] = '\0';
         g_proc_proxy_bin[0] = '\0';
     }
+    if (g_proc_proxy_lock[0]) {
+        (void)unlink(g_proc_proxy_lock);
+        g_proc_proxy_lock[0] = '\0';
+    }
     if (g_proc_proxy_lock_fd >= 0) {
         close(g_proc_proxy_lock_fd);
         g_proc_proxy_lock_fd = -1;
     }
+}
+
+static bool ends_with_lock(const char *name) {
+    size_t len = strlen(name);
+    return len > 5 && strcmp(name + len - 5, ".lock") == 0;
 }
 
 static void gc_stale_macos_proxy_bins(const char *bin_dir) {
@@ -94,16 +104,21 @@ static void gc_stale_macos_proxy_bins(const char *bin_dir) {
     if (!d) return;
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
-        if (strncmp(ent->d_name, "p.", 2) != 0) continue;
+        if (strncmp(ent->d_name, "p.", 2) != 0 || ends_with_lock(ent->d_name)) continue;
         char dir_p[BACKMUX_PATH_MAX], lock_p[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(dir_p, sizeof(dir_p), "%s/%s", bin_dir, ent->d_name) != 0 ||
-            backmux_checked_snprintf(lock_p, sizeof(lock_p), "%s/lock", dir_p) != 0) {
+            backmux_checked_snprintf(lock_p, sizeof(lock_p), "%s.lock", dir_p) != 0) {
             continue;
         }
         if (g_proc_proxy_dir[0] && strcmp(dir_p, g_proc_proxy_dir) == 0) continue;
+        /* Only reap a folder whose sibling lock file already exists and can be
+         * exclusively locked (never racing a concurrent process's startup). */
         int lfd = open(lock_p, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
         if (lfd < 0) continue;
-        if (flock(lfd, LOCK_EX | LOCK_NB) == 0) backmux_sandbox_remove_dir_tree(dir_p);
+        if (flock(lfd, LOCK_EX | LOCK_NB) == 0) {
+            backmux_sandbox_remove_dir_tree(dir_p);
+            (void)unlink(lock_p);
+        }
         close(lfd);
     }
     closedir(d);
@@ -157,27 +172,31 @@ static int copy_self_fd_to_private_bin(int sfd, const struct stat *orig,
     if (backmux_checked_snprintf(pdir, sizeof(pdir), "%s/p.%ld.%016llx",
                                  bin_dir, (long)getpid(),
                                  (unsigned long long)ts.tv_sec * 1000000000ULL + (unsigned long long)ts.tv_nsec) != 0 ||
-        backmux_checked_snprintf(lock_p, sizeof(lock_p), "%s/lock", pdir) != 0 ||
+        backmux_checked_snprintf(lock_p, sizeof(lock_p), "%s.lock", pdir) != 0 ||
         backmux_checked_snprintf(bin_p, sizeof(bin_p), "%s/backmux", pdir) != 0) {
         fprintf(stderr, "backmux: error: sandbox proxy binary path too long\n");
         return -1;
     }
-    if (mkdir(pdir, 0700) != 0) {
-        fprintf(stderr, "backmux: error: cannot create private proxy dir '%s': %s\n",
-                pdir, strerror(errno));
-        return -1;
-    }
+    /* Create and lock the sibling lock file BEFORE creating pdir so stale GC
+     * can never race between directory creation and lock acquisition. */
     int lfd = open(lock_p, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lfd < 0 || flock(lfd, LOCK_EX | LOCK_NB) != 0) {
-        if (lfd >= 0) close(lfd);
-        backmux_sandbox_remove_dir_tree(pdir);
+        if (lfd >= 0) { close(lfd); (void)unlink(lock_p); }
         fprintf(stderr, "backmux: error: cannot lock private proxy dir '%s': %s\n", pdir, strerror(errno));
+        return -1;
+    }
+    if (mkdir(pdir, 0700) != 0) {
+        close(lfd);
+        (void)unlink(lock_p);
+        fprintf(stderr, "backmux: error: cannot create private proxy dir '%s': %s\n",
+                pdir, strerror(errno));
         return -1;
     }
     int dfd = open(bin_p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
     if (dfd < 0) {
         close(lfd);
         backmux_sandbox_remove_dir_tree(pdir);
+        (void)unlink(lock_p);
         fprintf(stderr, "backmux: error: failed to stage sandbox proxy binary: %s\n", strerror(errno));
         return -1;
     }
@@ -187,13 +206,13 @@ static int copy_self_fd_to_private_bin(int sfd, const struct stat *orig,
         ssize_t n = pread(sfd, buf, sizeof(buf), off);
         if (n < 0) {
             if (errno == EINTR) continue;
-            close(dfd); close(lfd); backmux_sandbox_remove_dir_tree(pdir);
+            close(dfd); close(lfd); backmux_sandbox_remove_dir_tree(pdir); (void)unlink(lock_p);
             fprintf(stderr, "backmux: error: failed reading backmux binary: %s\n", strerror(errno));
             return -1;
         }
         if (n == 0) break;
         if (write_all_fd(dfd, buf, (size_t)n) != 0) {
-            close(dfd); close(lfd); backmux_sandbox_remove_dir_tree(pdir);
+            close(dfd); close(lfd); backmux_sandbox_remove_dir_tree(pdir); (void)unlink(lock_p);
             fprintf(stderr, "backmux: error: failed writing staged proxy binary: %s\n", strerror(errno));
             return -1;
         }
@@ -203,17 +222,38 @@ static int copy_self_fd_to_private_bin(int sfd, const struct stat *orig,
         !self_stat_unchanged(sfd, orig)) {
         close(lfd);
         backmux_sandbox_remove_dir_tree(pdir);
+        (void)unlink(lock_p);
         fprintf(stderr, "backmux: error: the backmux binary changed since this process started; "
                         "restart it to launch sandboxed agents\n");
         return -1;
     }
     snprintf(g_proc_proxy_dir, sizeof(g_proc_proxy_dir), "%s", pdir);
+    snprintf(g_proc_proxy_lock, sizeof(g_proc_proxy_lock), "%s", lock_p);
     snprintf(g_proc_proxy_bin, sizeof(g_proc_proxy_bin), "%s", bin_p);
     g_proc_proxy_lock_fd = lfd;
     atexit(cleanup_macos_proxy_bin);
     return backmux_checked_snprintf(out_path, out_cap, "%s", g_proc_proxy_bin) == 0 ? 0 : -1;
 }
 #endif
+
+int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap) {
+#ifdef __linux__
+    (void)store_base;
+    return backmux_checked_snprintf(out_path, out_cap, "/proc/self/exe") == 0 ? 0 : -1;
+#elif defined(__APPLE__)
+    struct stat self_orig;
+    int self_fd = backmux_get_self_exe_fd(&self_orig);
+    if (self_fd < 0) {
+        fprintf(stderr, "backmux: error: could not open startup backmux executable for sandbox proxy: %s\n",
+                strerror(backmux_get_self_exe_errno()));
+        return -1;
+    }
+    return copy_self_fd_to_private_bin(self_fd, &self_orig, store_base, out_path, out_cap);
+#else
+    (void)store_base;
+    return backmux_resolve_self_executable_path(NULL, out_path, out_cap);
+#endif
+}
 
 int backmux_sandbox_proxy_start(const struct backmux_store *store,
                                 const char *id,
@@ -253,23 +293,11 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         return -1;
     }
 
-#ifdef __linux__
-    char self_bin[BACKMUX_PATH_MAX] = "/proc/self/exe";
-#else
     char self_bin[BACKMUX_PATH_MAX];
-    struct stat self_orig;
-    int self_fd = backmux_get_self_exe_fd(&self_orig);
-    if (self_fd < 0) {
-        fprintf(stderr, "backmux: error: could not open startup backmux executable for sandbox proxy: %s\n",
-                strerror(backmux_get_self_exe_errno()));
+    if (backmux_sandbox_get_private_self_bin(store->base, self_bin, sizeof(self_bin)) != 0) {
         backmux_net_list_free(&list);
         return -1;
     }
-    if (copy_self_fd_to_private_bin(self_fd, &self_orig, store->base, self_bin, sizeof(self_bin)) != 0) {
-        backmux_net_list_free(&list);
-        return -1;
-    }
-#endif
 
     int cfg_pipe[2] = {-1, -1};
     int ready_pipe[2] = {-1, -1};

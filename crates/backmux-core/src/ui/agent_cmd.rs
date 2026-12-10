@@ -179,9 +179,66 @@ where
     ids.iter().filter_map(|id| inspect(id).ok()).collect()
 }
 
+#[derive(Debug, Clone)]
+struct StartupSelfBin {
+    path: std::path::PathBuf,
+    dev: u64,
+    ino: u64,
+    size: u64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+static STARTUP_SELF_BIN: std::sync::OnceLock<Option<StartupSelfBin>> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+fn stat_self_bin(path: &Path) -> Option<StartupSelfBin> {
+    use std::os::unix::fs::MetadataExt;
+    let md = std::fs::metadata(path).ok()?;
+    Some(StartupSelfBin {
+        path: path.to_path_buf(),
+        dev: md.dev(),
+        ino: md.ino(),
+        size: md.size(),
+        ctime: md.ctime(),
+        ctime_nsec: md.ctime_nsec(),
+    })
+}
+
+#[cfg(not(unix))]
+fn stat_self_bin(_path: &Path) -> Option<StartupSelfBin> {
+    None
+}
+
+pub(crate) fn capture_startup_self_bin() {
+    let _ = STARTUP_SELF_BIN.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        stat_self_bin(&exe)
+    });
+}
+
+fn check_self_binary_unchanged() -> Result<(), String> {
+    capture_startup_self_bin();
+    let Some(Some(orig)) = STARTUP_SELF_BIN.get() else {
+        return Ok(());
+    };
+    let unchanged = stat_self_bin(&orig.path).is_some_and(|cur| {
+        cur.dev == orig.dev
+            && cur.ino == orig.ino
+            && cur.size == orig.size
+            && cur.ctime == orig.ctime
+            && cur.ctime_nsec == orig.ctime_nsec
+    });
+    if !unchanged {
+        return Err("the backmux binary changed since this interface started; restart it".to_string());
+    }
+    Ok(())
+}
+
 /// Runs `backmux <args>` in `cwd` and returns its standard output, or the
-/// first line of its standard error on failure.
+/// first line of its standard error (or exit signal/code) on failure.
 fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
+    check_self_binary_unchanged()?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))?;
     let out = Command::new(exe)
         .args(args)
@@ -194,7 +251,17 @@ fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
     }
     let err = String::from_utf8_lossy(&out.stderr);
     let first = err.lines().next().unwrap_or("").trim();
-    Err(first.strip_prefix("backmux: error: ").unwrap_or(first).to_string())
+    if !first.is_empty() {
+        return Err(first.strip_prefix("backmux: error: ").unwrap_or(first).to_string());
+    }
+    #[cfg(unix)]
+    if let Some(sig) = std::os::unix::process::ExitStatusExt::signal(&out.status) {
+        return Err(format!("backmux {} was killed by signal {sig}", args[0]));
+    }
+    if let Some(code) = out.status.code() {
+        return Err(format!("backmux {} exited with code {code}", args[0]));
+    }
+    Err(format!("backmux {} failed", args[0]))
 }
 
 /// Resolves `(policy_name, sandbox_mode)` for an interface-initiated agent

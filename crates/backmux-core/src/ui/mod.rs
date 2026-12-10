@@ -149,6 +149,7 @@ struct UiContext<'a> {
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
 /// on an empty input.
 pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
+    agent_cmd::capture_startup_self_bin();
     if !io::stdin().is_tty() || !io::stdout().is_tty() {
         return Err(UiError::NotATty);
     }

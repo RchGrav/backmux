@@ -142,6 +142,8 @@ pub(crate) fn resolve_safe_bridge_bin(
             fallbacks.push(dir.join("backmux"));
         }
     }
+    #[cfg(target_os = "linux")]
+    fallbacks.push(PathBuf::from("/proc/self/exe"));
     resolve_with_fallbacks(configured, caller_sandbox, &fallbacks)
 }
 

@@ -5,23 +5,76 @@
 #ifdef __linux__
 #include <sched.h>
 #include <sys/mount.h>
+#include <sys/syscall.h>
+
+static bool path_is_root_owned_only(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+        return false;
+    }
+    char cur[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(cur, sizeof(cur), "%s", path) != 0) return false;
+    for (;;) {
+        char *sl = strrchr(cur, '/');
+        if (!sl) break;
+        if (sl == cur) cur[1] = '\0';
+        else *sl = '\0';
+        if (lstat(cur, &st) != 0 || !S_ISDIR(st.st_mode) ||
+            st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+            return false;
+        }
+        if (strcmp(cur, "/") == 0) break;
+    }
+    return true;
+}
+
+static bool find_root_owned_backmux(char *out, size_t cap) {
+    const char *path_env = getenv("PATH");
+    if (path_env && path_env[0]) {
+        const char *p = path_env;
+        while (*p) {
+            const char *colon = strchr(p, ':');
+            size_t len = colon ? (size_t)(colon - p) : strlen(p);
+            if (len > 0 && len < BACKMUX_PATH_MAX - 16) {
+                char cand[BACKMUX_PATH_MAX];
+                if (backmux_checked_snprintf(cand, sizeof(cand), "%.*s/backmux", (int)len, p) == 0 &&
+                    path_is_root_owned_only(cand)) {
+                    return backmux_checked_snprintf(out, cap, "%s", cand) == 0;
+                }
+            }
+            if (!colon) break;
+            p = colon + 1;
+        }
+    }
+    static const char *const defaults[] = {"/usr/local/bin/backmux", "/usr/bin/backmux"};
+    for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
+        if (path_is_root_owned_only(defaults[i])) {
+            return backmux_checked_snprintf(out, cap, "%s", defaults[i]) == 0;
+        }
+    }
+    return false;
+}
 
 /* `step` is the refused call: unshare itself, or (Ubuntu's AppArmor restriction,
  * which creates the namespace without capabilities) the ID-map write after it. */
 static void set_userns_refused(char *err, size_t err_cap, const char *step) {
-    char exe[BACKMUX_PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    const char *bin = "backmux";
-    if (n > 0 && (size_t)n < sizeof(exe)) {
-        exe[n] = '\0';
-        bin = exe;
+    char root_bin[BACKMUX_PATH_MAX] = "";
+    if (find_root_owned_backmux(root_bin, sizeof(root_bin))) {
+        backmux_sandbox_set_err(err, err_cap,
+                                "sandbox requires user namespaces (%s: Permission denied). "
+                                "With kernel.apparmor_restrict_unprivileged_userns=1, remove any "
+                                "~/.local/bin/backmux copy and run 'sudo %s sandbox setup'",
+                                step, root_bin);
+    } else {
+        backmux_sandbox_set_err(err, err_cap,
+                                "sandbox requires user namespaces (%s: Permission denied). "
+                                "With kernel.apparmor_restrict_unprivileged_userns=1, install backmux "
+                                "to a root-owned folder (for example 'sudo make install PREFIX=/usr/local'), "
+                                "remove any ~/.local/bin/backmux copy, and run "
+                                "'sudo /usr/local/bin/backmux sandbox setup'",
+                                step);
     }
-    backmux_sandbox_set_err(err, err_cap,
-                            "sandbox requires user namespaces (%s: Permission denied). "
-                            "With kernel.apparmor_restrict_unprivileged_userns=1, install backmux "
-                            "in a folder only root can write (remove any ~/.local/bin/backmux copy) "
-                            "and run 'sudo %s sandbox setup'",
-                            step, bin);
 }
 
 static int set_map_err(char *err, size_t err_cap, const char *path) {
@@ -159,6 +212,31 @@ struct probe_result {
     int errnum;
 };
 
+static int run_probe_pid1_steps(int *errnum_out) {
+    if (mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0700,size=1m") != 0) {
+        *errnum_out = errno;
+        return 6;
+    }
+    if (chdir("/tmp") != 0 || mkdir("old", 0700) != 0 ||
+        syscall(SYS_pivot_root, ".", "old") != 0) {
+        *errnum_out = errno;
+        return 7;
+    }
+    (void)umount2("old", MNT_DETACH);
+    (void)rmdir("old");
+    if (mkdir("proc", 0555) != 0 ||
+        mount("proc", "proc", "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
+        *errnum_out = errno;
+        return 8;
+    }
+    char sec_err[128] = "";
+    if (backmux_sandbox_linux_seccomp(sec_err, sizeof(sec_err)) != 0) {
+        *errnum_out = errno ? errno : EPERM;
+        return 9;
+    }
+    return 0;
+}
+
 int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
     if (backmux_sandbox_is_root()) {
         errno = EPERM;
@@ -207,9 +285,38 @@ int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
                     } else if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
                         res.step = 5;
                         res.errnum = errno;
-                    } else if (mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "size=1m") != 0) {
-                        res.step = 6;
-                        res.errnum = errno;
+                    } else {
+                        int cp[2];
+                        if (pipe2(cp, O_CLOEXEC) != 0) {
+                            res.step = 10;
+                            res.errnum = errno;
+                        } else {
+                            pid_t init_pid = fork();
+                            if (init_pid < 0) {
+                                res.step = 10;
+                                res.errnum = errno;
+                                close(cp[0]);
+                                close(cp[1]);
+                            } else if (init_pid == 0) {
+                                close(cp[0]);
+                                struct probe_result cres = {0, 0};
+                                cres.step = run_probe_pid1_steps(&cres.errnum);
+                                ssize_t cw = write(cp[1], &cres, sizeof(cres));
+                                (void)cw;
+                                close(cp[1]);
+                                _exit(cres.step == 0 ? 0 : 1);
+                            } else {
+                                close(cp[1]);
+                                ssize_t cn = read(cp[0], &res, sizeof(res));
+                                close(cp[0]);
+                                int cst = 0;
+                                while (waitpid(init_pid, &cst, 0) < 0 && errno == EINTR) continue;
+                                if (cn != (ssize_t)sizeof(res)) {
+                                    res.step = 10;
+                                    res.errnum = EIO;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -230,20 +337,17 @@ int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
     }
     int e = (n == (ssize_t)sizeof(res) && res.errnum > 0) ? res.errnum : EPERM;
     errno = e;
+    static const char *const step_names[] = {
+        "", "unshare failed", "writing /proc/self/setgroups failed",
+        "writing /proc/self/uid_map failed", "writing /proc/self/gid_map failed",
+        "private mount failed", "tmpfs mount failed", "pivot_root failed",
+        "/proc mount failed", "seccomp filter failed", "PID namespace fork failed"
+    };
+    const char *label = (res.step >= 1 && res.step <= 10) ? step_names[res.step] : "sandbox probe failed";
     if ((e == EPERM || e == EACCES) && res.step >= 1 && res.step <= 4) {
-        static const char *const steps[] = {
-            "", "unshare failed", "writing /proc/self/setgroups failed",
-            "writing /proc/self/uid_map failed", "writing /proc/self/gid_map failed"
-        };
-        set_userns_refused(err, err_cap, steps[res.step]);
-    } else if (res.step == 5) {
-        backmux_sandbox_set_err(err, err_cap, "sandbox private mount probe failed: %s", strerror(e));
-    } else if (res.step == 6) {
-        backmux_sandbox_set_err(err, err_cap, "sandbox tmpfs mount probe failed: %s", strerror(e));
+        set_userns_refused(err, err_cap, label);
     } else {
-        backmux_sandbox_set_err(err, err_cap,
-                                "sandbox requires user, mount, PID, and network namespaces (unshare failed: %s)",
-                                strerror(e));
+        backmux_sandbox_set_err(err, err_cap, "sandbox setup probe (%s): %s", label, strerror(e));
     }
     return -1;
 }
