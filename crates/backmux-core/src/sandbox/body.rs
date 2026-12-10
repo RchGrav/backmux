@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::sandbox::http::ProxyContext;
 use crate::sandbox::http_parse::is_tchar;
+use crate::sandbox::relay::lingering_close_client;
 
 const BUF_SIZE: usize = 16 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -289,9 +290,11 @@ pub fn forward_request_body(
         }
 
         // Upstream closed and all buffered response bytes have been flushed to client:
-        // end the connection immediately so we do not wait for more client body bytes.
+        // half-close and linger-drain unread upload bytes so close() does not reset
+        // the client socket before it reads the early response.
         if u_eof && u2c_len == 0 {
-            let _ = client.shutdown(Shutdown::Write);
+            let _ = upstream.shutdown(Shutdown::Both);
+            lingering_close_client(client);
             return BodyOutcome::Closed;
         }
 
