@@ -49,8 +49,12 @@ the view's size and the divider positions of each view.
 
 NEW PANES AND ATTACHING
 Ctrl-Space Enter opens a new pane (your shell), and Ctrl-Space / opens a
-new pane running backmux interface. Both start in the active pane's
-working directory and take the active pane's window's first free quad in
+new pane running backmux interface. From the command line or an operator
+agent, backmux open [--name <name>] [--cwd <dir>] <cmd...> launches a command
+in a new pane, and backmux open <target> attaches or relaunches a record into
+one (even outside a pane; see backmux help open). Both start in the active
+pane's working directory (or the caller's directory for backmux open) and
+take the active pane's window's first free quad in
 the order A, D, B, C. A, then D, puts the second pane on the diagonal, so
 the window's [|] or [-] decides at once whether the two stand side by side
 or one above the other. With the window full, the new pane goes to the

@@ -212,6 +212,8 @@ void backmux_remember_agent(const struct backmux_invocation *inv, int argc, char
 int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 int backmux_cmd_swap_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                          const struct backmux_store *system_store, int argc, char **argv);
+int backmux_cmd_open_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                            const struct backmux_store *system_store, int argc, char **argv);
 int backmux_cmd_inbox_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 int backmux_cmd_monitor_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 int backmux_cmd_msg_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,

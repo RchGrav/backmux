@@ -1,6 +1,7 @@
 usage: backmux acp --attach <id>
        backmux acp --serve [--name <name>] [--agent <harness>] [--host <name>]
-                   [--cwd <dir>] [--vault] [--] [<command> [<args>...]]
+                   [--cwd <dir>] [--role <role>] [--vault]
+                   [--] [<command> [<args>...]]
        backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
        backmux acp [--agent <harness>] [--session <id>] [--vault]
                    [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
@@ -17,6 +18,7 @@ and output to an agent harness or to a running ACP broker.
   --cwd <dir>        session working directory (absolute path on remote host)
   --agent <harness>  registered harness (claude, codex, opencode, agy, gemini)
   --session <id>     inject backmux mcp --session <id> into ACP sessions
+  --role <role>      set BACKMUX_ROLE (operator: full help and turn-1 primer)
   --vault            load vault secrets and mask secret values in output
 
 With --host alone, backmux acp forwards JSON-RPC lines to <command> on the

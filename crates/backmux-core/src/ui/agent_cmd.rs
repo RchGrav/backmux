@@ -147,9 +147,9 @@ fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
     Err(first.strip_prefix("backmux: error: ").unwrap_or(first).to_string())
 }
 
-/// Starts a broker with `backmux acp --serve` and returns its record ID.
+/// Starts a broker with `backmux acp --serve --role operator` and returns its record ID.
 pub fn start_broker(harness: &str, command: &[String], cwd: &Path) -> Result<String, String> {
-    let mut args = vec!["acp", "--serve", "--agent", harness];
+    let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
     if !command.is_empty() {
         args.push("--");
         args.extend(command.iter().map(String::as_str));

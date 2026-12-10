@@ -67,6 +67,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"set", NULL, 2, -1, SPEC_OWN_HELP, "usage: backmux set <target> <setting>[=<value>]"},
     {"unset", NULL, 2, 2, SPEC_OWN_HELP, "usage: backmux unset <target> <setting>"},
     {"swap", NULL, 1, 2, SPEC_STRICT, "usage: backmux swap <target>,<target>"},
+    {"open", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux open [--name <name>] [--cwd <dir>] [--] <cmd...> | <target>"},
     {"layout", NULL, 1, 3, SPEC_STRICT, "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | rename <name> <new-name>"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
@@ -176,7 +177,7 @@ static const struct owned_flag {
 int backmux_cli_collect_owned_args(const char *command, int argc, char **argv,
                                 char **cmd_argv, int *cmd_argc,
                                 struct backmux_cli_owned_opts *opts) {
-    if (command && !strcmp(command, "exec")) {
+    if (command && (!strcmp(command, "exec") || !strcmp(command, "open"))) {
         memcpy(cmd_argv + *cmd_argc, argv, (size_t)argc * sizeof(*argv));
         *cmd_argc += argc;
         return 0;
@@ -253,6 +254,9 @@ int backmux_show_help_for(const char *topic, bool full) {
     struct backmux_help_view view;
     backmux_help_reader_view(&view, full);
     if (!topic || !*topic) {
+        if (view.operator_role) {
+            return backmux_help_print_view("operator", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
+        }
         if (!view.agent) {
             backmux_usage();
             return 0;
