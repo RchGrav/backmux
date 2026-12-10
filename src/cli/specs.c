@@ -113,7 +113,9 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux config get <setting>\n"
      "       backmux config set <setting> <value>\n"
      "       backmux config unset <setting>\n"
-     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off"},
+     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
+     "          agent-features on|off, default-agent ID, start shell|interface, wizard done|skipped,\n"
+     "          export-crt on|off"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
     {"network", NULL, 1, -1, SPEC_OWN_HELP,

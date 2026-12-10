@@ -292,15 +292,28 @@ static void draw_export(struct mux *m, struct comp_want *want) {
         return;
     }
     bool done = manager->export_step == EXPORT_DONE, saving = manager->export_step == EXPORT_SAVING;
+    bool has_crt = !saving && !done && kind <= EXPORT_VIDEO;
+    if (has_crt) want->mouse = BACKMUX_MOUSE_DRAG;
     const char *title = done ? "Export complete" : saving ? "Exporting" : "Save export";
-    const char *hint = done ? "Enter Close  Esc" : saving ? "Esc Hide" : "Enter Save  Esc Back";
+    const char *hint = done ? "Enter Close  Esc" : saving ? "Esc Hide"
+                       : !has_crt ? (w >= 27 ? "Enter Save  Esc Back" : "Enter  Esc")
+                       : w >= 56 ? "Up/Down Field  Space Change  Enter Save  Esc Back"
+                       : w >= 33 ? "Up/Down  Space  Enter  Esc"
+                       : "Space Enter Esc";
     mux_draw_frame(m, y, x, 8, w, title, hint);
     mux_put(m, y + 1, x + 2, width, export_choices[kind].label, &ST_HEAD);
     mux_put(m, y + 2, x + 2, width, done ? "Saved file" : "Filename", &ST_BOX);
     const char *path = manager->input[0] ? manager->input : export_choices[kind].filename;
     if (!saving && !done) { /* emptied: the suggestion, with the cursor at its start */
-        comp_fill(m->comp, y + 3, x + 2, width, &ST_NB_EDIT);
-        mux_field_draw(m, want, y + 3, x + 2, width, path, manager->input[0] ? manager->cursor : 0, &ST_NB_EDIT);
+        manager->export_input_y = y + 3;
+        manager->export_input_x = x + 2;
+        manager->export_input_w = width;
+        if (has_crt && manager->export_crt_focus) {
+            mux_put(m, y + 3, x + 2, width, path, &ST_BOX);
+        } else {
+            comp_fill(m->comp, y + 3, x + 2, width, &ST_NB_EDIT);
+            mux_field_draw(m, want, y + 3, x + 2, width, path, manager->input[0] ? manager->cursor : 0, &ST_NB_EDIT);
+        }
     } else { /* the end of a long path: the filename */
         size_t len = strlen(path);
         if (len >= (size_t)width) {
@@ -313,6 +326,13 @@ static void draw_export(struct mux *m, struct comp_want *want) {
     if (manager->input[0] != '/' && getcwd(cwd, sizeof(cwd))) {
         snprintf(folder, sizeof(folder), "Current folder: %s", cwd);
         mux_put(m, y + 4, x + 2, width, folder, &ST_BOX_DIM);
+    }
+    if (has_crt) {
+        const char *crt_box = manager->export_crt ? "[x] CRT view" : "[ ] CRT view";
+        manager->export_crt_y = y + 5;
+        manager->export_crt_x = x + 2;
+        manager->export_crt_w = (int)strlen(crt_box);
+        mux_put(m, y + 5, x + 2, width, crt_box, manager->export_crt_focus ? &ST_SEL : &ST_BOX);
     }
     if (saving || done) {
         if (kind <= EXPORT_VIDEO) {
@@ -356,6 +376,8 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     want->cursor_visible = false;
     g->list_rows = 0;
     g->box_w = 0;
+    g->export_crt_w = 0;
+    g->export_input_w = 0;
     for (int t = 0; t < TAB_COUNT; t++) g->tab_w[t] = 0;
     if (g->export_step && g->export_step != EXPORT_RANGE) { /* the range is chosen on the player */
         draw_export(m, want);

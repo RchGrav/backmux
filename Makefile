@@ -272,6 +272,7 @@ $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh
@@ -293,6 +294,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@$(MAKE) screen-test
 	@$(MAKE) marks-test
 	@$(MAKE) lines-test
+	@$(MAKE) crt-frame-test
 	@$(MAKE) viewer-test
 	@bash tests/test_version_makefile.sh
 	@bash tests/test_release_installer.sh
@@ -308,6 +310,10 @@ lines-test: tests/lines_test.c src/screen/lines.c include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o lines-test tests/lines_test.c src/screen/lines.c
 	@./lines-test
 
+crt-frame-test: tests/crt_frame_test.c src/viewer/crt_frame.c src/viewer/crt_frame.h include/backmux/config.h
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o crt-frame-test tests/crt_frame_test.c src/viewer/crt_frame.c -lm
+	@./crt-frame-test
+
 network-test: tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN) include/backmux/network.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o network-test tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN)
 	@./network-test
@@ -321,7 +327,7 @@ marks-test: tests/marks_test.c $(SCREEN_TEST_SRCS) $(wildcard include/backmux/*.
 	@./marks-test
 
 # The legacy viewer harness exercises a plain text log without libth.
-VIEWER_SRCS := $(filter-out src/viewer/archive%.c,$(wildcard src/viewer/*.c))
+VIEWER_SRCS := $(filter-out src/viewer/archive%.c src/viewer/crt_frame.c,$(wildcard src/viewer/*.c))
 # The viewer takes one thing from another layer: how an id is shown (core).
 VIEWER_CORE := src/core/util.c src/core/json.c
 viewer-test: tests/viewer_filter_test.c $(VIEWER_SRCS) $(VIEWER_CORE) src/viewer/viewer.h src/viewer/profile.h $(wildcard include/backmux/*.h)
@@ -356,9 +362,9 @@ lint:
 -include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test network-test viewer-test viewer-demo shim-oauth-test
+	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test crt-frame-test network-test viewer-test viewer-demo shim-oauth-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test network-test viewer-test shim-oauth-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test network-test viewer-test shim-oauth-test print-version
 
 obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)

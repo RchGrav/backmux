@@ -21,7 +21,8 @@ reports inventory and flags.
   runs <target>                         List numbered runs
   play <target> [<run>]                  Open recording playback
   export <target> archive|log <path>      Copy a recording or raw log
-  export <target> html|video <path> [<run> [<from-seconds> <to-seconds>]]
+  export <target> html|video <path> [--crt|--no-crt]
+                                    [<run> [<from-seconds> <to-seconds>]]
                                         Export standalone HTML or MP4
 
 protect and unprotect set what purge keeps. For log and recording, Keep
@@ -54,7 +55,11 @@ A comma on any session opens the latest run paused. In backmux manager,
 Enter always opens the latest run. Use [ or ] to switch runs. Press x to
 export. Choose a file type with Up or Down, then press Enter. Type the
 filename and press Enter to save. Press Enter on an empty field to use the
-suggested name. HTML and MP4 use the selected run in playback or the latest
+suggested name. For HTML and MP4, the save screen shows a [x] CRT view
+checkbox for the CRT (cathode-ray tube) view. It starts from the export-crt
+setting, which defaults to on. Click the checkbox, or press Up, Down, or Tab
+to select it and Space to toggle it for that export. Press Enter from either
+field to save. HTML and MP4 use the selected run in playback or the latest
 run from the session list. HTML and MP4 show the percentage processed. Esc
 hides a running export.
 
@@ -67,9 +72,11 @@ in the directory that recall uses and ignores multi.
 
 HTML includes the compressed recording and a standalone player. The file
 marks the section you can copy into another page. Video needs FFmpeg with
-the libx264 encoder. Specify a run number to export an earlier run and
-elapsed seconds to export a clip.
-An archive export includes all runs.
+the libx264 encoder. Both HTML and MP4 use the CRT view by default, set by
+backmux config set export-crt on|off. Pass --crt or --no-crt to override
+that setting for one export. --crt with --no-crt is refused with a usage
+error. Specify a run number to export an earlier run and elapsed seconds to
+export a clip. An archive export includes all runs.
 For CLI progress, append --progress after the export arguments. Backmux
 prints percentage values on separate lines. 100 means the file was saved.
 

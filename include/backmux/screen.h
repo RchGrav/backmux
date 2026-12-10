@@ -206,6 +206,11 @@ int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char
 /* One row's plain text into out (NUL-terminated, truncated to n). */
 void backmux_snapshot_row_text(const struct backmux_snapshot *snap, int row, char *out, size_t n);
 
+/* Default dark blue-grey terminal background shared by PNG/MP4 and HTML exports. */
+#define BACKMUX_THEME_BG_R 0x16u
+#define BACKMUX_THEME_BG_G 0x18u
+#define BACKMUX_THEME_BG_B 0x1du
+
 /* PNG rendering (src/screen/render.c). Cells are 8x16 pixels times scale,
  * drawn with an embedded GNU Unifont subset; box drawing, blocks, shades and
  * Braille are drawn procedurally. The ruler adds labeled column/row margins
@@ -223,6 +228,9 @@ struct backmux_render_options {
 };
 void backmux_render_options_init(struct backmux_render_options *o);
 int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct backmux_render_options *o, FILE *f);
+/* Render snap to a tight row-major RGB24 buffer (*rgb_out, freed by caller). */
+int backmux_snapshot_render_rgb(const struct backmux_snapshot *snap, const struct backmux_render_options *o,
+                                uint8_t **rgb_out, int *w_out, int *h_out);
 
 /* UTF-8 encode one codepoint; returns bytes written (1-4), 0 if n too small. */
 size_t backmux_utf8_encode(uint32_t cp, char *out, size_t n);

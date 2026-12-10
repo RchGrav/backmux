@@ -191,8 +191,10 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
     char scoped_id[ID_STR_LEN + sizeof("system:")];
     snprintf(scoped_id, sizeof(scoped_id), "%s:%s", system_scope ? "system" : "user", selection.id);
     const char *verb = argv[0];
-    if (!strcmp(verb, "runs") || !strcmp(verb, "export") || !strcmp(verb, "play"))
-        return backmux_manager_recording(&selection, store, argc, argv, json);
+    if (!strcmp(verb, "runs") || !strcmp(verb, "export") || !strcmp(verb, "play")) {
+        const char *home = inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+        return backmux_manager_recording(&selection, store, home, argc, argv, json);
+    }
     if (argc == 2 && !strcmp(verb, "show")) {
         show_session(&selection, json);
         if (json) putchar('\n');
