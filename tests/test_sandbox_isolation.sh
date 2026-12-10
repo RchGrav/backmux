@@ -375,9 +375,11 @@ finally: s.close()"
         fail "writable symlink exposed parent dir inside sandbox (rc=$rc out=$out)"
     fi
 
-    # 5m. .git/hooks, .git/config, and .git/info are read-only inside sandbox while git commit succeeds.
+    # 5m. .git anti-rename mount + private writable copies for config/hooks/info,
+    #     missing hooks dir, and linked worktree .git file isolation.
     if command -v git >/dev/null 2>&1; then
-        GIT_WS="$TEST_ROOT/git_ro_ws"
+        GIT_WS="$TEST_ROOT/git_priv_ws"
+        GIT_WT="$TEST_ROOT/git_priv_wt"
         mkdir -p "$GIT_WS"
         (
             cd "$GIT_WS"
@@ -387,23 +389,59 @@ finally: s.close()"
             echo "hello" >a.txt
             git add a.txt
             git commit -q -m "init"
+            rm -rf .git/hooks
+            git worktree add -q -b wt-branch "$GIT_WT"
         )
+        ORIG_CFG="$(cat "$GIT_WS/.git/config")"
+        ORIG_WT_DOTGIT="$(cat "$GIT_WT/.git")"
         out=""; rc=0
         out="$(cd "$GIT_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c '
             set -e
+            ! mv .git .gitx 2>/dev/null
             echo "world" >> a.txt
             git add a.txt
             git commit -q -m "second"
-            ! (echo "#!/bin/sh" > .git/hooks/pre-commit 2>/dev/null)
-            ! (echo "[core]" >> .git/config 2>/dev/null)
-            ! (echo "*.tmp" >> .git/info/exclude 2>/dev/null)
-            echo GIT_RO_PROTECTED_OK
+            printf "#!/bin/sh\necho SANDBOX_HOOK\n" > .git/hooks/pre-commit
+            chmod +x .git/hooks/pre-commit
+            printf "\n# sandbox-only\n" >> .git/config
+            printf "*.sb-tmp\n" >> .git/info/exclude
+            grep -q "sandbox-only" .git/config
+            test -x .git/hooks/pre-commit
+            echo GIT_PRIV_OK
         ' 2>&1)" || rc=$?
-        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "GIT_RO_PROTECTED_OK"; then
-            pass ".git/hooks, .git/config, .git/info read-only while git commit succeeds"
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "GIT_PRIV_OK" && \
+           [ "$(cat "$GIT_WS/.git/config")" = "$ORIG_CFG" ] && \
+           [ ! -e "$GIT_WS/.git/hooks/pre-commit" ] && \
+           ! grep -q 'sb-tmp' "$GIT_WS/.git/info/exclude" 2>/dev/null; then
+            pass ".git anti-rename + private config/hooks/info leave host untouched while git commit succeeds"
         else
-            fail ".git sensitive path protection (rc=$rc out=$out)"
+            fail ".git private isolation (rc=$rc out=$out)"
         fi
+        out=""; rc=0
+        out="$(cd "$GIT_WT" && "$BIN" run --sandbox --network none -- /bin/sh -c '
+            set -e
+            ! mv .git .gitx 2>/dev/null
+            printf "gitdir: /tmp/evil\n" > .git
+            echo WT_PRIV_OK
+        ' 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WT_PRIV_OK" && \
+           [ "$(cat "$GIT_WT/.git")" = "$ORIG_WT_DOTGIT" ]; then
+            pass "linked worktree .git file cannot be renamed or modified on host"
+        else
+            fail "linked worktree .git isolation (rc=$rc out=$out)"
+        fi
+    fi
+
+    # 5n. Long HOME (>110 chars) succeeds with sandbox proxy (SUN_LEN safe).
+    LONG_HOME="$TEST_ROOT/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccc"
+    mkdir -p "$LONG_HOME"
+    out=""; rc=0
+    out="$(HOME="$LONG_HOME" XDG_CONFIG_HOME="$LONG_HOME/.config" XDG_STATE_HOME="$LONG_HOME/.local/state" \
+        "$BIN" run --sandbox --network default -- /bin/sh -c 'echo LONG_HOME_PROXY_OK' 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "LONG_HOME_PROXY_OK"; then
+        pass "sandbox proxy binds cleanly under >110-char HOME"
+    else
+        fail "long HOME sandbox proxy (rc=$rc out=$out)"
     fi
 else
     echo "=== test_sandbox_isolation.sh: SKIP (unprivileged user namespaces unavailable) ==="

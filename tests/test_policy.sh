@@ -299,7 +299,7 @@ echo "  PASS: interface --dangerously-skip-permissions and revert on detach"
 "$BM" detach --name ui-fb --size 110 24 -e BACKMUX_TEST_NO_USERNS=1 -- "$BM" interface >/dev/null
 expect ui-fb 'idle · no agent'
 "$BM" send ui-fb "/agent fake -- python3 $FAKE" --enter
-expect ui-fb 'sudo backmux sandbox setup'
+expect ui-fb 'sandbox setup'
 expect ui-fb 'idle · no agent'
 "$BM" send ui-fb "/agent --no-sandbox fake -- python3 $FAKE" --enter
 expect ui-fb 'idle · controller'

@@ -35,13 +35,27 @@ pub struct HarnessSpec {
     pub secret_mappings: &'static [(&'static str, &'static str)],
 }
 
-/// Pinned npm package versions for npx-launched ACP adapters so starts are
-/// reproducible and version bumps are explicit commits.
-pub const CLAUDE_ACP_VERSION: &str = "0.115.1";
-pub const CODEX_ACP_VERSION: &str = "2.13.0";
+macro_rules! define_pinned_npx {
+    ($ver_const:ident, $pkg_const:ident, $pkg:literal, $ver:literal) => {
+        pub const $ver_const: &str = $ver;
+        pub const $pkg_const: &str = concat!($pkg, "@", $ver);
+    };
+}
 
-const CLAUDE_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.115.1";
-const CODEX_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.13.0";
+// Pinned npm package versions for npx-launched ACP adapters so starts are
+// reproducible and version bumps are explicit commits.
+define_pinned_npx!(
+    CLAUDE_ACP_VERSION,
+    CLAUDE_ACP_NPX_PACKAGE,
+    "@agentclientprotocol/claude-agent-acp",
+    "0.115.1"
+);
+define_pinned_npx!(
+    CODEX_ACP_VERSION,
+    CODEX_ACP_NPX_PACKAGE,
+    "@agentclientprotocol/codex-acp",
+    "2.13.0"
+);
 
 const HARNESSES: &[HarnessSpec] = &[
     HarnessSpec {

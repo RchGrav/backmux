@@ -15,6 +15,56 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
+use std::sync::Mutex;
+
+#[cfg(not(target_os = "linux"))]
+static CWD_SOCK_LOCK: Mutex<()> = Mutex::new(());
+
+/// Runs `f` with the process working directory temporarily switched to `parent`
+/// via `fchdir` so Unix socket bind/connect uses only the short basename and
+/// never exceeds macOS's 103-byte `SUN_LEN` limit.
+#[cfg(not(target_os = "linux"))]
+fn with_parent_cwd<T, F>(parent: &Path, f: F) -> io::Result<T>
+where
+    F: FnOnce() -> io::Result<T>,
+{
+    let _guard = CWD_SOCK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let c_dot = CString::new(".").unwrap();
+    let c_parent = CString::new(parent.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in socket dir"))?;
+    // SAFETY: valid C strings and standard POSIX open/fchdir/close calls.
+    let saved_raw = unsafe {
+        libc::open(
+            c_dot.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if saved_raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let saved_fd = unsafe { OwnedFd::from_raw_fd(saved_raw) };
+
+    let dir_raw = unsafe {
+        libc::open(
+            c_parent.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if dir_raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let dir_fd = unsafe { OwnedFd::from_raw_fd(dir_raw) };
+
+    if unsafe { libc::fchdir(dir_fd.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let res = f();
+    unsafe {
+        let _ = libc::fchdir(saved_fd.as_raw_fd());
+    }
+    res
+}
 
 /// Binds a non-blocking `0600` Unix-domain listener at `path`, working around
 /// the 108-byte `sun_path` limit via `/proc/self/fd/<dirfd>/<name>` on Linux.
@@ -36,7 +86,7 @@ pub fn bind_unix_0600(path: &Path) -> io::Result<UnixListener> {
     };
 
     #[cfg(not(target_os = "linux"))]
-    let listener = UnixListener::bind(path)?;
+    let listener = with_parent_cwd(parent, || UnixListener::bind(Path::new(file_name)))?;
 
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
@@ -110,8 +160,28 @@ pub fn connect_unix_nofollow(path: &Path) -> io::Result<UnixStream> {
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (parent, file_name);
-        UnixStream::connect(path)
+        let c_name = CString::new(file_name.as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in socket name"))?;
+        with_parent_cwd(parent, || {
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { libc::lstat(c_name.as_ptr(), &mut st) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "bridge target is not a Unix socket",
+                ));
+            }
+            let my_uid = unsafe { libc::geteuid() };
+            if st.st_uid != my_uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "bridge socket is not owned by current user",
+                ));
+            }
+            UnixStream::connect(Path::new(file_name))
+        })
     }
 }
 

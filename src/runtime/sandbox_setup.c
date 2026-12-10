@@ -76,8 +76,36 @@ static int run_apparmor_parser(const char *profile_path) {
     }
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
-    if (WIFEXITED(st) && (WEXITSTATUS(st) == 0 || WEXITSTATUS(st) == 127)) return 0;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return 0;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 127) return -2;
     return -1;
+}
+
+/* Returns 0 only if `bin_path` is a root-owned regular file and every parent
+ * directory up to `/` is root-owned and not group/world writable. */
+static int verify_root_owned_path(const char *bin_path, char *bad_path, size_t bad_cap) {
+    struct stat st;
+    if (lstat(bin_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+        snprintf(bad_path, bad_cap, "%s", bin_path);
+        return -1;
+    }
+    char cur[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(cur, sizeof(cur), "%s", bin_path) != 0) {
+        snprintf(bad_path, bad_cap, "%s", bin_path);
+        return -1;
+    }
+    for (;;) {
+        char *sl = strrchr(cur, '/');
+        if (!sl) break;
+        if (sl == cur) cur[1] = '\0';
+        else *sl = '\0';
+        if (lstat(cur, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+            snprintf(bad_path, bad_cap, "%s", cur);
+            return -1;
+        }
+        if (strcmp(cur, "/") == 0) break;
+    }
+    return 0;
 }
 #endif
 
@@ -130,7 +158,7 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
         fprintf(stderr, "backmux: error: could not resolve backmux executable path\n");
         return 1;
     }
-    if (strpbrk(bin_path, "\r\n\"{} \t") != NULL) {
+    if (bin_path[0] != '/' || strpbrk(bin_path, "\r\n\"'{}*?[] \t") != NULL) {
         fprintf(stderr, "backmux: error: backmux path '%s' contains characters unsupported in an AppArmor profile\n",
                 bin_path);
         return 1;
@@ -147,6 +175,16 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
     printf("AppArmor user-namespace setup applies only on Linux.\n");
     return 0;
 #else
+    char bad_path[BACKMUX_PATH_MAX] = "";
+    if (verify_root_owned_path(bin_path, bad_path, sizeof(bad_path)) != 0) {
+        fprintf(stderr,
+                "backmux: error: refusing to install an AppArmor userns profile for '%s' "
+                "because '%s' is writable by a non-root user (or missing).\n"
+                "Install backmux into a root-owned path first:\n"
+                "  sudo make install PREFIX=/usr/local\n",
+                bin_path, bad_path);
+        return 1;
+    }
     const char *aa_dir = "/etc/apparmor.d";
     bool test_dir = false;
 #ifdef BACKMUX_TESTING
@@ -173,9 +211,18 @@ int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv) {
         fprintf(stderr, "backmux: error: failed to write %s/backmux: %s\n", aa_dir, strerror(errno));
         return 1;
     }
-    if (!test_dir && run_apparmor_parser(out_path) != 0) {
-        fprintf(stderr, "backmux: warning: wrote %s, but apparmor_parser -r failed\n", out_path);
-        return 1;
+    if (!test_dir) {
+        int prc = run_apparmor_parser(out_path);
+        if (prc == -2) {
+            fprintf(stderr, "backmux: error: wrote %s, but apparmor_parser was not found; profile not loaded\n",
+                    out_path);
+            return 1;
+        }
+        if (prc != 0) {
+            fprintf(stderr, "backmux: error: wrote %s, but apparmor_parser -r failed; profile not loaded\n",
+                    out_path);
+            return 1;
+        }
     }
     printf("Installed AppArmor profile %s for %s\n", out_path, bin_path);
     return 0;

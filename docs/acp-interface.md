@@ -851,9 +851,21 @@ The rest of this section is **(filled in)** unless marked.
      standard three and the bridge sockets; Backmux's control variables
      are removed from the environment; each harness gets its own sign-in
      folders mounted (from the harness table); a browser sign-in opens
-     through the broker. **(filled in, 2026-12-09)**
+     through the broker. On Linux, `.git` is bind-mounted onto itself so
+     renaming it fails with `EBUSY`, and `.git/config`, `.git/hooks`,
+     `.git/info`, submodule equivalents, and linked worktree `.git`,
+     `gitdir`, and `commondir` files receive private writable copies
+     discarded on exit (host git metadata stays unchanged; `core.hooksPath`
+     pointing into the workspace such as `.husky/_` is workspace code like a
+     `Makefile`). **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
-     deprecated.
+     deprecated. Seatbelt denies writes to `.git` and its hooks, config,
+     info, modules, and worktrees paths (read-only rather than private
+     copies). For allow-list networks, the host proxy binds an unauthenticated
+     loopback TCP port (`127.0.0.1:<port>`) reachable only via Seatbelt's
+     `(remote tcp "localhost:<port>")` rule; any local host process can also
+     connect to that loopback port and use the allow list or consume the
+     64-connection limit.
 8. When a sandbox with the requested options cannot be made, terminal
    launches, explicit `--sandbox` launches, misconfigured policy launches, and
    default-sandboxed ACP brokers are refused with the reason (including the

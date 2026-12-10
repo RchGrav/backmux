@@ -19,7 +19,6 @@ pub(crate) struct BrokerPolicyOpts {
     pub policy: BrokerPolicy,
     pub home_dir: PathBuf,
     pub sandboxed: bool,
-    pub sandbox_fallback: Option<String>,
     pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
 }
 

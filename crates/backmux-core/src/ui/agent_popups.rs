@@ -316,7 +316,7 @@ pub(super) fn read_broker_failure_detail(store: &std::path::Path, broker_id: &st
         lines = lines.split_off(lines.len() - 3);
     }
     let joined = lines.join(" | ");
-    let clipped: String = joined.chars().take(320).collect();
+    let clipped: String = joined.chars().take(512).collect();
     (!clipped.is_empty()).then_some(clipped)
 }
 

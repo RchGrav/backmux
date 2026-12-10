@@ -373,7 +373,7 @@ fn run_backmux_cli(
     if caller_sandbox.sandboxed {
         cmd.env("BACKMUX_MASK_ENV", "1");
         cmd.env("BACKMUX_BRIDGE_SAFE_MSG", "1");
-        if args.first().map(String::as_str) == Some("ps") {
+        if matches!(args.first().map(String::as_str), Some("ps" | "list")) {
             let allowed = crate::mcp::bridge_guard::allowed_ids(
                 backmux_bin,
                 session_id,

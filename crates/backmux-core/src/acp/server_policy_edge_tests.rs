@@ -270,7 +270,7 @@ fn allow_all_reverts_to_launch_policy_when_controller_detaches() {
 }
 
 #[test]
-fn sandbox_unavailable_falls_back_to_ask_and_logs_sandbox_fallback() {
+fn sandbox_unavailable_refuses_explicit_and_implicit_sandbox() {
     let store = temp_store("pol-sbfb");
     fs::create_dir_all(&store).unwrap();
     let script = store.join("mini_agent.py");

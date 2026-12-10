@@ -18,8 +18,7 @@ use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
     backmux_mcp_bridge_config, backmux_mcp_server_config, InitializeParams, JsonRpcId,
-    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
-    ACP_MAX_PROTOCOL_VERSION,
+    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams, ACP_PROTOCOL_VERSION,
 };
 use crate::acp::transport::resolve_backmux_bin;
 use crate::vault::mask::SecretMasker;
@@ -150,7 +149,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     let mut next_id: i64 = 1;
 
     let init_params = InitializeParams::new(
-        ACP_MAX_PROTOCOL_VERSION,
+        ACP_PROTOCOL_VERSION,
         "backmux-broker",
         env!("CARGO_PKG_VERSION"),
     );

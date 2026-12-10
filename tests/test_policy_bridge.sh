@@ -183,6 +183,7 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "host-sh"]}}},
             {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["ps", "-a", "--no-trunc"]}}},
             {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "pi-script", "text": "import os; os.system('touch $TOUCH_TARGET')"}}},
+            {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["list", "all", "--json"]}}},
         ]
         resps = {}
         for r in reqs:
@@ -212,6 +213,9 @@ for line in sys.stdin:
         assert "my-worker" in ps_txt, f"ps --no-trunc missing delegated my-worker: {ps_txt}"
         pi_txt = resps[17]["result"]["content"][0]["text"]
         assert '"status":"inbox"' in pi_txt or '"status": "inbox"' in pi_txt, f"pi parent dir treated as harness: {pi_txt}"
+        list_json_txt = resps[18]["result"]["content"][0]["text"]
+        assert "host-sh" not in list_json_txt and "pi-script" not in list_json_txt, f"list all --json leaked unrelated records: {list_json_txt}"
+        assert "my-worker" in list_json_txt, f"list all --json missing delegated my-worker: {list_json_txt}"
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/guard_agent.py"

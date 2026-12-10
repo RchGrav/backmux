@@ -241,7 +241,6 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         policy: spawned.effective_policy,
         home_dir,
         sandboxed: spawned.sandboxed,
-        sandbox_fallback: spawned.sandbox_fallback,
         mcp_bridge_sock,
         shared_policy: Some(shared_policy),
         on_handshake_failed: Some(Box::new(move || {
@@ -352,7 +351,6 @@ where
         BrokerPolicy::Ask,
         home_dir,
         false,
-        None,
     )
 }
 
@@ -389,7 +387,6 @@ where
         policy,
         home_dir,
         sandboxed,
-        None,
     )
 }
 
@@ -407,7 +404,6 @@ fn spawn_broker_on_streams_inner<R, W>(
     policy: BrokerPolicy,
     home_dir: PathBuf,
     sandboxed: bool,
-    sandbox_fallback: Option<String>,
 ) -> Result<BrokerHandle, AcpError>
 where
     R: BufRead + Send + 'static,
@@ -442,7 +438,6 @@ where
         policy,
         home_dir,
         sandboxed,
-        sandbox_fallback,
         mcp_bridge_sock: None,
         shared_policy: None,
         on_handshake_failed: None,
