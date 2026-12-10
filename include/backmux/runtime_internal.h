@@ -330,5 +330,6 @@ void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int ar
 bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path);
 void backmux_sandbox_remove_dir_tree(const char *dir);
 void backmux_sandbox_gc_stale_dirs(const char *store_base);
+int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

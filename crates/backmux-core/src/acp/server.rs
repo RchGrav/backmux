@@ -212,6 +212,7 @@ where
             hs_host.as_deref(),
             &hs_id,
             &hs_cwd,
+            opts.sandboxed,
             hs_mcp_bridge.as_deref(),
         ) {
             Ok(hs) => {

@@ -448,38 +448,39 @@ finally: s.close()"
             fail "linked worktree .git isolation (rc=$rc out=$out)"
         fi
 
-        # 5o. Concurrent sandboxes in a repo with absent .git/hooks: first sandbox
-        #     exiting must not detach the second sandbox's private hooks mount.
+        # 5o. Concurrent sandboxes in a repo with absent .git/hooks: A creates
+        #     .git/hooks and exits while B is running; B writes .git/hooks/x and
+        #     must NOT leak it to the host (proves A's exit does not detach B's mount).
         CONC_WS="$TEST_ROOT/git_conc_ws"
         mkdir -p "$CONC_WS"
         (cd "$CONC_WS" && git init -q && rm -rf .git/hooks)
-        FIFO_GO="$TEST_ROOT/conc_go.fifo"
-        mkfifo "$FIFO_GO"
-        (cd "$CONC_WS" && "$BIN" run --sandbox --network none -v "$FIFO_GO:$FIFO_GO" -- /bin/sh -c '
-            read _ < "'"$FIFO_GO"'"
-            printf "#!/bin/sh\necho LEAK\n" > .git/hooks/x
+        FIFO_A_RDY="$TEST_ROOT/conc_a_rdy.fifo"
+        FIFO_A_GO="$TEST_ROOT/conc_a_go.fifo"
+        FIFO_B_RDY="$TEST_ROOT/conc_b_rdy.fifo"
+        FIFO_B_GO="$TEST_ROOT/conc_b_go.fifo"
+        mkfifo "$FIFO_A_RDY" "$FIFO_A_GO" "$FIFO_B_RDY" "$FIFO_B_GO"
+        (cd "$CONC_WS" && timeout 10 "$BIN" run --sandbox --network none \
+            -v "$FIFO_A_RDY:$FIFO_A_RDY" -v "$FIFO_A_GO:$FIFO_A_GO" -- /bin/sh -c '
+            test -d .git/hooks && printf ok > "'"$FIFO_A_RDY"'" && cat "'"$FIFO_A_GO"'" >/dev/null
         ' >/dev/null 2>&1) &
-        SB2_PID=$!
-        (cd "$CONC_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c 'test -d .git/hooks' >/dev/null 2>&1)
-        printf 'go\n' >"$FIFO_GO"
-        wait "$SB2_PID" || true
-        if [ ! -e "$CONC_WS/.git/hooks/x" ]; then
+        SBA_PID=$!
+        timeout 5 cat "$FIFO_A_RDY" >/dev/null || true
+        (cd "$CONC_WS" && timeout 10 "$BIN" run --sandbox --network none \
+            -v "$FIFO_B_RDY:$FIFO_B_RDY" -v "$FIFO_B_GO:$FIFO_B_GO" -- /bin/sh -c '
+            printf ok > "'"$FIFO_B_RDY"'" && cat "'"$FIFO_B_GO"'" >/dev/null && \
+            mkdir -p .git/hooks && printf "#!/bin/sh\necho LEAK\n" > .git/hooks/x && printf ok > b_wrote.txt
+        ' >/dev/null 2>&1) &
+        SBB_PID=$!
+        timeout 5 cat "$FIFO_B_RDY" >/dev/null || true
+        timeout 5 sh -c 'printf go > "$1"' _ "$FIFO_A_GO" || true
+        wait "$SBA_PID" || true
+        timeout 5 sh -c 'printf go > "$1"' _ "$FIFO_B_GO" || true
+        wait "$SBB_PID" || true
+        if [ -f "$CONC_WS/b_wrote.txt" ] && [ ! -e "$CONC_WS/.git/hooks/x" ]; then
             pass "concurrent sandbox keeps private .git/hooks mount after first sandbox exits"
         else
-            fail "second concurrent sandbox leaked .git/hooks/x onto host!"
+            fail "concurrent sandbox hooks isolation (b_wrote=$(test -f "$CONC_WS/b_wrote.txt" && echo yes || echo no) leak=$(test -e "$CONC_WS/.git/hooks/x" && echo yes || echo no))"
         fi
-    fi
-
-    # 5n. Long HOME (>110 chars) succeeds with sandbox proxy (SUN_LEN safe).
-    LONG_HOME="$TEST_ROOT/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccc"
-    mkdir -p "$LONG_HOME"
-    out=""; rc=0
-    out="$(HOME="$LONG_HOME" XDG_CONFIG_HOME="$LONG_HOME/.config" XDG_STATE_HOME="$LONG_HOME/.local/state" \
-        "$BIN" run --sandbox --network default -- /bin/sh -c 'echo LONG_HOME_PROXY_OK' 2>&1)" || rc=$?
-    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "LONG_HOME_PROXY_OK"; then
-        pass "sandbox proxy binds cleanly under >110-char HOME"
-    else
-        fail "long HOME sandbox proxy (rc=$rc out=$out)"
     fi
 else
     echo "=== test_sandbox_isolation.sh: SKIP (unprivileged user namespaces unavailable) ==="

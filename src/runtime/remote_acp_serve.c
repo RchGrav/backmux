@@ -122,7 +122,17 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     }
     (void)signal(SIGPIPE, SIG_IGN); /* a client that goes away is a failed write, not the broker's end */
     char self[BACKMUX_PATH_MAX] = "backmux";
+#ifdef __APPLE__
+    if (!host && sandbox_mode != 0 && store->base[0]) {
+        if (backmux_sandbox_get_private_self_bin(store->base, self, sizeof(self)) != 0) {
+            return 1;
+        }
+    } else {
+        (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+    }
+#else
     (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+#endif
     char vault_path[BACKMUX_PATH_MAX] = "";
     char vp[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(vp, sizeof(vp), "%s/vault", store->base) == 0 &&
@@ -235,6 +245,10 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
             }
         }
         free(sb);
+    }
+    if (!backmux_self_exe_unchanged()) {
+        fputs("backmux: error: the backmux binary changed since this process started; restart it\n", stderr);
+        return 1;
     }
     char self[BACKMUX_PATH_MAX];
     const char **args = calloc((size_t)argc + 28, sizeof(*args));

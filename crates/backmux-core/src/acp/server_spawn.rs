@@ -124,15 +124,17 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
             cwd: Some(PathBuf::from(&effective_cwd)),
             delegated_ids: Default::default(),
         };
-        McpBridgeHandle::start(
-            &config.store_dir,
-            &config.id,
-            bin,
-            McpRegistry::default_path(),
-            vault_path,
-            caller_sandbox,
+        Some(
+            McpBridgeHandle::start(
+                &config.store_dir,
+                &config.id,
+                bin,
+                McpRegistry::default_path(),
+                vault_path,
+                caller_sandbox,
+            )
+            .map_err(|e| remove_sock(AcpError::Io(format!("failed to start MCP bridge: {e}"))))?,
         )
-        .ok()
     } else {
         None
     };

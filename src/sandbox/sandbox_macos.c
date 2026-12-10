@@ -119,6 +119,39 @@ static int make_npm_cache(const struct backmux_sandbox_cfg *cfg, char *out, size
     return mkdir(out, 0700);
 }
 
+/* Resolve `path` via realpath (or resolve its parent + basename if `path` does
+ * not exist yet) so Seatbelt rules cover both symlinked (/tmp, /var/folders)
+ * and canonical (/private/tmp, /private/var/folders) spellings. */
+static bool resolve_path_or_parent(const char *path, char *out, size_t cap) {
+    if (!path || path[0] != '/') return false;
+    char res[PATH_MAX];
+    if (realpath(path, res) != NULL) {
+        return backmux_checked_snprintf(out, cap, "%s", res) == 0;
+    }
+    const char *sl = strrchr(path, '/');
+    if (!sl || sl == path || !sl[1]) return false;
+    char parent[BACKMUX_PATH_MAX];
+    size_t plen = (size_t)(sl - path);
+    if (plen >= sizeof(parent)) return false;
+    memcpy(parent, path, plen);
+    parent[plen] = '\0';
+    if (realpath(parent, res) == NULL) return false;
+    return backmux_checked_snprintf(out, cap, "%s/%s", res, sl + 1) == 0;
+}
+
+static void sbpl_append_path_rule(struct sbpl_buf *b, const char *prefix,
+                                  const char *path, const char *suffix) {
+    sbpl_append(b, prefix);
+    sbpl_append_escaped(b, path);
+    sbpl_append(b, suffix);
+    char res[BACKMUX_PATH_MAX];
+    if (resolve_path_or_parent(path, res, sizeof(res)) && strcmp(res, path) != 0) {
+        sbpl_append(b, prefix);
+        sbpl_append_escaped(b, res);
+        sbpl_append(b, suffix);
+    }
+}
+
 static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const char *npm_cache,
                                 char *err, size_t err_cap) {
     struct sbpl_buf b = {0};
@@ -135,37 +168,27 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     /* Default HOME read-only; allow writes to cwd, /tmp, rw_paths, and stdio devices. */
     static const char *const rw_devs[] = {"/dev/null", "/dev/zero", "/dev/tty", "/dev/ptmx"};
     for (size_t i = 0; i < sizeof(rw_devs) / sizeof(rw_devs[0]); i++) {
-        sbpl_append(&b, "(allow file-write* (literal ");
-        sbpl_append_escaped(&b, rw_devs[i]);
-        sbpl_append(&b, "))\n");
+        sbpl_append_path_rule(&b, "(allow file-write* (literal ", rw_devs[i], "))\n");
     }
     sbpl_append(&b, "(allow file-write* (subpath \"/tmp\") (subpath \"/private/tmp\"))\n");
     if (cfg->cwd[0] && (!cfg->home[0] || strcmp(cfg->cwd, cfg->home) != 0)) {
-        sbpl_append(&b, "(allow file-write* (subpath ");
-        sbpl_append_escaped(&b, cfg->cwd);
-        sbpl_append(&b, "))\n");
+        sbpl_append_path_rule(&b, "(allow file-write* (subpath ", cfg->cwd, "))\n");
     }
     for (int i = 0; i < cfg->rw_count; i++) {
         if (!cfg->rw_paths[i][0]) continue;
-        sbpl_append(&b, "(allow file-write* (subpath ");
-        sbpl_append_escaped(&b, cfg->rw_paths[i]);
-        sbpl_append(&b, "))\n");
+        sbpl_append_path_rule(&b, "(allow file-write* (subpath ", cfg->rw_paths[i], "))\n");
     }
     for (int i = 0; i < cfg->rw_root_count; i++) {
         if (!cfg->rw_roots[i][0]) continue;
-        sbpl_append(&b, "(allow file-write* (subpath ");
-        sbpl_append_escaped(&b, cfg->rw_roots[i]);
-        sbpl_append(&b, "))\n");
+        sbpl_append_path_rule(&b, "(allow file-write* (subpath ", cfg->rw_roots[i], "))\n");
     }
 
     /* Hide store, config, and vault paths AFTER all write allows (including
-     * /tmp and /private/tmp) so Seatbelt's last-match-wins never reopens a
-     * store located under /tmp. */
+     * /tmp and /private/tmp), emitting both original and canonical spellings
+     * so Seatbelt's last-match-wins never reopens a store under /tmp or /var. */
     for (int i = 0; i < cfg->hidden_count; i++) {
         if (!cfg->hidden_paths[i][0]) continue;
-        sbpl_append(&b, "(deny file-read* file-write* (subpath ");
-        sbpl_append_escaped(&b, cfg->hidden_paths[i]);
-        sbpl_append(&b, "))\n");
+        sbpl_append_path_rule(&b, "(deny file-read* file-write* (subpath ", cfg->hidden_paths[i], "))\n");
     }
 
     /* Internal broker mounts (MCP bridge socket dir, runtime RO paths):
@@ -176,19 +199,12 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         if (!m->internal || !m->host[0]) continue;
         if (strcmp(m->target, "/tmp/.backmux-mcp") == 0) {
             /* Read and connect only, as on Linux, where the folder is mounted read-only. */
-            sbpl_append(&b, "(allow file-read* (subpath ");
-            sbpl_append_escaped(&b, m->host);
-            sbpl_append(&b, "))\n(allow network-outbound (remote unix-socket (subpath ");
-            sbpl_append_escaped(&b, m->host);
-            sbpl_append(&b, ")))\n");
+            sbpl_append_path_rule(&b, "(allow file-read* (subpath ", m->host, "))\n");
+            sbpl_append_path_rule(&b, "(allow network-outbound (remote unix-socket (subpath ", m->host, ")))\n");
         } else {
-            sbpl_append(&b, "(allow file-read* (subpath ");
-            sbpl_append_escaped(&b, m->host);
-            sbpl_append(&b, "))\n");
+            sbpl_append_path_rule(&b, "(allow file-read* (subpath ", m->host, "))\n");
             if (m->read_only) {
-                sbpl_append(&b, "(deny file-write* (subpath ");
-                sbpl_append_escaped(&b, m->host);
-                sbpl_append(&b, "))\n");
+                sbpl_append_path_rule(&b, "(deny file-write* (subpath ", m->host, "))\n");
             }
         }
     }
@@ -196,26 +212,20 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     /* After the store's deny, so this one folder in it is writable. npm also
      * reads the metadata of each folder above its cache: the store and its
      * sandbox folder, which stay unlistable. */
-    sbpl_append(&b, "(allow file-read* file-write* (subpath ");
-    sbpl_append_escaped(&b, npm_cache);
-    sbpl_append(&b, "))\n(allow file-read-metadata (literal ");
-    sbpl_append_escaped(&b, cfg->sandbox_dir);
+    sbpl_append_path_rule(&b, "(allow file-read* file-write* (subpath ", npm_cache, "))\n");
+    sbpl_append_path_rule(&b, "(allow file-read-metadata (literal ", cfg->sandbox_dir, "))\n");
     char store[BACKMUX_PATH_MAX];
     snprintf(store, sizeof(store), "%s", cfg->sandbox_dir);
     char *slash = strrchr(store, '/');
     if (slash && slash != store) {
         *slash = '\0';
-        sbpl_append(&b, ") (literal ");
-        sbpl_append_escaped(&b, store);
+        sbpl_append_path_rule(&b, "(allow file-read-metadata (literal ", store, "))\n");
     }
-    sbpl_append(&b, "))\n");
     if (cfg->cwd[0]) {
         /* Deny writes to .git itself (blocking mv .git .gitx) and sensitive git metadata. */
         char dotgit[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cfg->cwd) == 0) {
-            sbpl_append(&b, "(deny file-write* (literal ");
-            sbpl_append_escaped(&b, dotgit);
-            sbpl_append(&b, "))\n");
+            sbpl_append_path_rule(&b, "(deny file-write* (literal ", dotgit, "))\n");
         }
         static const char *const git_ro[] = {
             "/.git/hooks", "/.git/config", "/.git/config.worktree",
@@ -224,9 +234,7 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         for (size_t i = 0; i < sizeof(git_ro) / sizeof(git_ro[0]); i++) {
             char gp[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(gp, sizeof(gp), "%s%s", cfg->cwd, git_ro[i]) == 0) {
-                sbpl_append(&b, "(deny file-write* (subpath ");
-                sbpl_append_escaped(&b, gp);
-                sbpl_append(&b, "))\n");
+                sbpl_append_path_rule(&b, "(deny file-write* (subpath ", gp, "))\n");
             }
         }
     }

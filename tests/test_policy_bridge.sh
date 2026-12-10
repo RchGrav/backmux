@@ -295,6 +295,22 @@ EOF
   chmod +x "$TEST_ROOT/nvm-target/bin/npx"
   ln -s "$TEST_ROOT/nvm-target/bin/npx" "$TEST_ROOT/ro-sysbin/npx"
   SYM_BID=$(cd "$WORK" && "$BM" acp --serve --cwd "$WORK" -- "$TEST_ROOT/ro-sysbin/npx")
+  python3 - "$STORE/console/${SYM_BID}.acp.sock" <<'PY'
+import ctypes, os, select, sys
+sock = sys.argv[1]
+parent = os.path.dirname(sock)
+if not os.path.exists(sock):
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(0o2004000) # IN_NONBLOCK | IN_CLOEXEC
+    libc.inotify_add_watch(fd, parent.encode(), 0x100 | 0x80) # IN_CREATE | IN_MOVED_TO
+    while not os.path.exists(sock):
+        r, _, _ = select.select([fd], [], [], 8.0)
+        if not r: break
+        try: os.read(fd, 4096)
+        except BlockingIOError: pass
+    os.close(fd)
+assert os.path.exists(sock), f"broker socket never appeared: {sock}"
+PY
   sym_meta=$(broker_meta "$SYM_BID")
   printf '%s' "$sym_meta" | grep -q 'sandboxed=True' || fail "symlinked npx ACP broker failed: $sym_meta ($(cat "$STORE/${SYM_BID}.log" 2>/dev/null))"
   BRIDGE_SOCK="$STORE/console/${SYM_BID}.mcp/mcp.sock"
@@ -305,6 +321,20 @@ EOF
   printf '%s' "$mcp_out" | grep -q 'backmux_call' || fail "mcp --bridge failed with unwritable HOME/store: $mcp_out"
   end_all
   echo "  PASS: symlinked npx ACP broker starts cleanly and mcp --bridge skips store init"
+
+  # 3g. PATH-resolved tool under $HOME exposes ONLY the resolved file itself,
+  #     NOT sibling files in the same $HOME directory.
+  mkdir -p "$HOME/my-tools/bin"
+  printf '#!/bin/sh\necho UV_OK\n' >"$HOME/my-tools/bin/uv"
+  printf 'SIBLING_SECRET\n' >"$HOME/my-tools/bin/sibling-tool"
+  chmod +x "$HOME/my-tools/bin/uv" "$HOME/my-tools/bin/sibling-tool"
+  sib_out=$(cd "$WORK" && PATH="$HOME/my-tools/bin:$PATH" \
+    "$BM" run --sandbox --network none -- /bin/sh -c '
+      uv && test ! -e "'"$HOME/my-tools/bin/sibling-tool"'" && echo SIBLING_HIDDEN_OK
+    ')
+  printf '%s' "$sib_out" | grep -q 'UV_OK' && printf '%s' "$sib_out" | grep -q 'SIBLING_HIDDEN_OK' \
+    || fail "HOME tool sibling isolation failed: $sib_out"
+  echo "  PASS: PATH tool under \$HOME exposes only itself, not sibling files"
 
   # 3f. Stale sandbox GC follows valid short-socket pointers (bmpx.* 0700 +
   #     matching dev/ino) and refuses non-bmpx, wrong-mode, and mismatched-ino targets.
@@ -340,6 +370,14 @@ PY
   [ -d "$GC_TMP/bmpx.mode755" ] || fail "stale GC removed 0755 bmpx dir!"
   [ -d "$GC_TMP/bmpx.badino" ] || fail "stale GC removed mismatched-inode bmpx dir!"
   echo "  PASS: stale GC removes valid bmpx.* pointer targets and refuses invalid ones"
+
+  # 3h. Long HOME (>110 chars) succeeds with sandbox proxy (SUN_LEN safe).
+  LONG_HOME="$TEST_ROOT/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccc"
+  mkdir -p "$LONG_HOME"
+  lh_out=$(HOME="$LONG_HOME" XDG_CONFIG_HOME="$LONG_HOME/.config" XDG_STATE_HOME="$LONG_HOME/.local/state" \
+    "$BM" run --sandbox --network default -- /bin/sh -c 'echo LONG_HOME_PROXY_OK')
+  printf '%s' "$lh_out" | grep -q 'LONG_HOME_PROXY_OK' || fail "long HOME sandbox proxy failed: $lh_out"
+  echo "  PASS: sandbox proxy binds cleanly under >110-char HOME"
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi

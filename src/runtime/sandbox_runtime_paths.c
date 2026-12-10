@@ -277,13 +277,52 @@ static void maybe_expose_sibling_lib(struct backmux_sandbox_cfg *sb, const char 
     }
 }
 
-/* Exposes the parent directory of `bin_path` (resolving symlinked parent dirs
- * such as fnm's `/run/user/.../fnm_multishells/.../bin`) read-only, plus
- * sibling `../lib` when `include_sibling_lib` is true. If `bin_path`'s parent
- * lives under `/run`, also prepends the resolved real directory to sandbox PATH. */
+static bool is_under_home(const struct backmux_sandbox_cfg *sb, const char *path) {
+    if (!sb || !sb->home[0] || !path || path[0] != '/') return false;
+    if (path_under(path, sb->home)) return true;
+    char home_res[PATH_MAX];
+    return realpath(sb->home, home_res) && path_under(path, home_res);
+}
+
+static bool is_node_install_prefix(const char *bin_dir) {
+    size_t dlen = strlen(bin_dir);
+    if (dlen <= 4 || strcmp(bin_dir + dlen - 4, "/bin") != 0) return false;
+    char nm[BACKMUX_PATH_MAX];
+    struct stat st;
+    return backmux_checked_snprintf(nm, sizeof(nm), "%.*s/lib/node_modules", (int)(dlen - 4), bin_dir) == 0 &&
+           stat(nm, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* Exposes runtime binaries read-only:
+ * - Under $HOME: expose ONLY the resolved file itself (never sibling files in
+ *   the same folder), plus for a Node install prefix (`.../bin` + `../lib/node_modules`)
+ *   that specific version's `bin` and `lib`.
+ * - Outside $HOME (e.g. `/usr/local/bin`, `/opt/...`): expose the parent dir
+ *   and optional sibling `../lib`. */
 static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bin_path, bool include_sibling_lib) {
     if (!sb || !bin_path || bin_path[0] != '/') return;
     if (backmux_sandbox_has_writable_symlink_component(sb, bin_path)) return;
+
+    char resolved[PATH_MAX];
+    bool has_res = realpath(bin_path, resolved) != NULL;
+    const char *eff = has_res ? resolved : bin_path;
+
+    if (is_under_home(sb, eff)) {
+        char rdir[BACKMUX_PATH_MAX];
+        if (parent_dir_of(eff, rdir, sizeof(rdir))) {
+            if (include_sibling_lib && is_node_install_prefix(rdir)) {
+                add_ro_mount(sb, rdir, true);
+                maybe_expose_sibling_lib(sb, rdir);
+            } else {
+                add_ro_mount(sb, eff, false);
+            }
+            if (strcmp(eff, bin_path) != 0) {
+                prepend_sandbox_path(sb, rdir);
+            }
+        }
+        return;
+    }
+
     char dir[BACKMUX_PATH_MAX];
     if (parent_dir_of(bin_path, dir, sizeof(dir))) {
         char dir_res[PATH_MAX];
@@ -307,8 +346,7 @@ static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bi
             }
         }
     }
-    char resolved[PATH_MAX];
-    if (realpath(bin_path, resolved) && strcmp(resolved, bin_path) != 0) {
+    if (has_res && strcmp(resolved, bin_path) != 0) {
         char rdir[BACKMUX_PATH_MAX];
         if (parent_dir_of(resolved, rdir, sizeof(rdir)) && !is_ro_system_mount(rdir)) {
             add_ro_mount(sb, rdir, true);
