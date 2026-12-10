@@ -58,6 +58,8 @@ impl Write for PipeWriter {
     }
 }
 
+impl crate::acp::agent_writer::AgentStdinWrite for PipeWriter {}
+
 impl Drop for PipeWriter {
     fn drop(&mut self) {
         self.0.lock().unwrap().1 = true;

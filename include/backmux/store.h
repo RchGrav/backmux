@@ -107,6 +107,10 @@ int backmux_run_name_exists(const struct backmux_store *store, const char *name,
 int backmux_generate_run_name_for_id(const struct backmux_store *store, const char *id, const char *requested,
                                   char out[ALIAS_MAX_LEN + 1]);
 const char *backmux_record_execution_type(const struct backmux_run_record *r);
+/* True when argv starts an ACP broker (`backmux acp _serve ...`). */
+bool backmux_argv_is_acp_broker(int argc, char *const *argv);
+/* True when record r is an ACP broker (explicit flag or `acp _serve` argv). */
+bool backmux_record_is_acp_broker(const struct backmux_run_record *r);
 
 /* Terminal state (src/store/term_state.c). */
 bool backmux_argv_is_hosting_shell(int argc, char **argv);

@@ -65,6 +65,7 @@ const struct backmux_record_field backmux_record_fields[] = {
     F("sandbox_read_only", RF_BOOL, 0, recipe.sandbox_read_only),
     SH("sandbox_network", RF_NONEMPTY, recipe.sandbox_network, recipe.has_sandbox_network),
     SH("sandbox_dir", RF_NONEMPTY, sandbox_dir, has_sandbox_dir),
+    FH("acp_broker", RF_BOOL, 0, acp_broker, has_acp_broker),
     FH("restart_delay_seconds", RF_INT, 0, recipe.restart_delay_seconds, recipe.has_restart_delay),
     FH("invoked_by_uid", RF_UID, 0, invoked_by_uid, has_invocation),
     FH("invoked_by_gid", RF_GID, 0, invoked_by_gid, has_invocation),
@@ -291,4 +292,18 @@ int backmux_write_record_atomic(const char *dir, const struct backmux_run_record
 const char *backmux_record_execution_type(const struct backmux_run_record *r) {
     if (r->recipe.mode_tty) return "Terminal";
     return r->has_console || (r->recipe.mode_interactive && !r->has_started_at) ? "Pipe" : "Service";
+}
+
+bool backmux_argv_is_acp_broker(int argc, char *const *argv) {
+    if (!argv || argc < 3 || !argv[0] || !argv[1] || !argv[2]) return false;
+    const char *base = strrchr(argv[0], '/');
+    base = base ? base + 1 : argv[0];
+    if (strncmp(base, "backmux", 7) != 0) return false;
+    return strcmp(argv[1], "acp") == 0 && strcmp(argv[2], "_serve") == 0;
+}
+
+bool backmux_record_is_acp_broker(const struct backmux_run_record *r) {
+    if (!r) return false;
+    if (r->acp_broker) return true;
+    return backmux_argv_is_acp_broker(r->recipe.argc, r->recipe.argv);
 }

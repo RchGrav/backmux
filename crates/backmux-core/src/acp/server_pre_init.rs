@@ -1,0 +1,419 @@
+//! Phase-1 (pre-`initialize`) client request handling and shared `_backmux/msg`
+//! parameter parsing, monotonic rate limiting, and malformed-line reporting.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::acp::msg_client::{
+    is_valid_idempotency_key, is_valid_msg_id, validate_from_id_opt, validate_prompt_line_size,
+    validate_sender_opt,
+};
+use crate::acp::msgs_log::resolve_unique_msg_id_with_set;
+use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_MSG_QUEUE_FULL, ERR_MSG_RATE_LIMIT};
+use crate::acp::queue::{
+    find_duplicate_key_pos, generate_idempotency_key, now_ms, queue_path, record_dir_for_store,
+    MsgState, QueueError, QueueLock, QueuedMsg, BROKER_MSG_RATE, MAX_QUEUE_BYTES, MAX_QUEUE_LEN,
+};
+use crate::acp::server_client::{ClientId, ClientWriter};
+
+const BROKER_MSG_WINDOW: Duration = Duration::from_secs(60);
+/// Cap on buffered pre-initialize non-`_backmux` client requests (1 MiB).
+pub const MAX_PRE_INIT_DEFERRED_BYTES: usize = 1024 * 1024;
+
+pub(crate) struct ParsedMsg {
+    pub id: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub text: String,
+    pub from: Option<String>,
+    pub from_id: Option<String>,
+    pub operator: bool,
+    pub reply: bool,
+    pub payload: Option<Value>,
+}
+
+pub(crate) fn parse_msg_params(params: Option<&Value>) -> Result<ParsedMsg, String> {
+    let Some(p) = params.and_then(Value::as_object) else {
+        return Err("invalid params: expected object".into());
+    };
+    let Some(text) = p.get("text").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Err("invalid params: non-empty 'text' required".into());
+    };
+    let id = match p.get("id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if is_valid_msg_id(s) => Some(s.clone()),
+        Some(_) => return Err("invalid params: 'id' must be 6 lowercase hex characters".into()),
+    };
+    let idempotency_key = match p.get("idempotencyKey") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if is_valid_idempotency_key(s) => Some(s.clone()),
+        Some(_) => {
+            return Err(
+                "invalid params: 'idempotencyKey' must be 32 lowercase hex characters".into(),
+            )
+        }
+    };
+    let from_raw = match p.get("from") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(_) => return Err("invalid params: 'from' must be a string".into()),
+    };
+    let from = validate_sender_opt(from_raw)?;
+    let from_id_raw = match p.get("fromId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(_) => return Err("invalid params: 'fromId' must be a string".into()),
+    };
+    let from_id = validate_from_id_opt(from_id_raw)?;
+    let payload = match p.get("payload") {
+        None | Some(Value::Null) => None,
+        Some(v) if v.is_object() => Some(v.clone()),
+        Some(_) => return Err("invalid params: 'payload' must be a JSON object".into()),
+    };
+    let operator = p.get("operator").and_then(Value::as_bool).unwrap_or(false);
+    let reply = p.get("reply").and_then(Value::as_bool).unwrap_or(true);
+    Ok(ParsedMsg {
+        id,
+        idempotency_key,
+        text: text.to_string(),
+        from,
+        from_id,
+        operator,
+        reply,
+        payload,
+    })
+}
+
+pub(crate) fn check_and_record_rate(sent_at: &mut VecDeque<Instant>) -> Result<(), String> {
+    let now = Instant::now();
+    while sent_at
+        .front()
+        .is_some_and(|&t| now.saturating_duration_since(t) >= BROKER_MSG_WINDOW)
+    {
+        sent_at.pop_front();
+    }
+    if sent_at.len() >= BROKER_MSG_RATE {
+        return Err(format!("rate limit: {BROKER_MSG_RATE} messages a minute to one process"));
+    }
+    sent_at.push_back(now);
+    Ok(())
+}
+
+/// Logs malformed `.acp.queue` line count at most once without quoting contents.
+pub(crate) fn warn_malformed_once(
+    warned: &mut bool,
+    malformed_count: usize,
+    store_dir: &Path,
+    broker_id: &str,
+) {
+    if malformed_count > 0 && !*warned {
+        *warned = true;
+        let p = queue_path(store_dir, broker_id)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| format!("{broker_id}.acp.queue"));
+        eprintln!("backmux: warning: preserving {malformed_count} malformed line(s) in {p}");
+    }
+}
+
+pub(crate) fn recipient_label_in(store_dir: &Path, broker_id: &str) -> String {
+    let rec_path = record_dir_for_store(store_dir).join(format!("{broker_id}.json"));
+    if let Ok(raw) = fs::read_to_string(&rec_path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(name) = v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                return name.to_string();
+            }
+        }
+    }
+    broker_id.to_string()
+}
+
+fn push_writer_json(
+    clients: &mut HashMap<ClientId, ClientWriter>,
+    cid: ClientId,
+    resp: &JsonRpcResponse,
+) {
+    let Ok(line) = serde_json::to_string(resp) else {
+        return;
+    };
+    if let Some(w) = clients.get(&cid) {
+        let _ = w.try_push(line);
+    }
+}
+
+/// Mutable state tracked during Phase 1 (before agent `initialize` completes).
+pub(crate) struct PreInitState {
+    pub clients: HashMap<ClientId, ClientWriter>,
+    pub deferred: Vec<(ClientId, String)>,
+    pub deferred_bytes: usize,
+    pub msg_sent_at: VecDeque<Instant>,
+    pub warned_malformed: bool,
+    pub warned_deferred_full: bool,
+    pub delivered_keys: HashMap<String, String>,
+    pub delivered_ids: HashSet<String>,
+}
+
+impl PreInitState {
+    pub fn new(
+        delivered_keys: HashMap<String, String>,
+        delivered_ids: HashSet<String>,
+    ) -> Self {
+        Self {
+            clients: HashMap::new(),
+            deferred: Vec::new(),
+            deferred_bytes: 0,
+            msg_sent_at: VecDeque::new(),
+            warned_malformed: false,
+            warned_deferred_full: false,
+            delivered_keys,
+            delivered_ids,
+        }
+    }
+
+    pub fn remove_client(&mut self, cid: ClientId) {
+        if let Some(w) = self.clients.remove(&cid) {
+            w.abort();
+        }
+        let mut kept = Vec::with_capacity(self.deferred.len());
+        let mut bytes = 0usize;
+        for (id, line) in self.deferred.drain(..) {
+            if id != cid {
+                bytes = bytes.saturating_add(line.len());
+                kept.push((id, line));
+            }
+        }
+        self.deferred = kept;
+        self.deferred_bytes = bytes;
+    }
+}
+
+/// Handles client lines arriving BEFORE the agent `initialize` handshake completes.
+/// `_backmux/ping` and `_backmux/msg` are answered immediately (queueing messages
+/// durably); other requests are buffered up to `MAX_PRE_INIT_DEFERRED_BYTES`.
+pub(crate) fn handle_pre_init_client_line(
+    store_dir: &Path,
+    broker_id: &str,
+    pre: &mut PreInitState,
+    client_id: ClientId,
+    line: String,
+) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let val: Value = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(_) => {
+            buffer_deferred(pre, client_id, line, None);
+            return;
+        }
+    };
+    let method = val.get("method").and_then(Value::as_str).unwrap_or("");
+    let id: Option<JsonRpcId> = val.get("id").and_then(|v| serde_json::from_value(v.clone()).ok());
+    if method == "_backmux/ping" {
+        if let Some(req_id) = id {
+            push_writer_json(&mut pre.clients, client_id, &JsonRpcResponse::ok(req_id, json!({})));
+        }
+        return;
+    }
+    if method != "_backmux/msg" {
+        buffer_deferred(pre, client_id, line, id);
+        return;
+    }
+    let req_id = id.unwrap_or(JsonRpcId::Null);
+    let parsed = match parse_msg_params(val.get("params")) {
+        Ok(p) => p,
+        Err(msg) => {
+            push_writer_json(&mut pre.clients, client_id, &JsonRpcResponse::err(req_id, -32602, msg));
+            return;
+        }
+    };
+    let lock = match QueueLock::exclusive(store_dir, broker_id) {
+        Ok(l) => l,
+        Err(e) => {
+            push_writer_json(
+                &mut pre.clients,
+                client_id,
+                &JsonRpcResponse::err(req_id, -32603, e.to_string()),
+            );
+            return;
+        }
+    };
+    let mut snap = match lock.read_snapshot() {
+        Ok(s) => s,
+        Err(e) => {
+            push_writer_json(
+                &mut pre.clients,
+                client_id,
+                &JsonRpcResponse::err(req_id, -32603, e.to_string()),
+            );
+            return;
+        }
+    };
+    warn_malformed_once(&mut pre.warned_malformed, snap.malformed_count, store_dir, broker_id);
+    if let Some(key) = parsed.idempotency_key.as_deref() {
+        if let Some(i) = find_duplicate_key_pos(&snap.entries, key) {
+            let dup = &snap.entries[i];
+            push_writer_json(
+                &mut pre.clients,
+                client_id,
+                &JsonRpcResponse::ok(
+                    req_id,
+                    json!({"id": dup.id, "status": "queued", "position": i + 1}),
+                ),
+            );
+            return;
+        }
+        if let Some(prev_id) = pre.delivered_keys.get(key) {
+            push_writer_json(
+                &mut pre.clients,
+                client_id,
+                &JsonRpcResponse::ok(req_id, json!({"id": prev_id, "status": "sent"})),
+            );
+            return;
+        }
+    }
+    if snap.entries.len() >= MAX_QUEUE_LEN {
+        push_writer_json(
+            &mut pre.clients,
+            client_id,
+            &JsonRpcResponse::err(req_id, ERR_MSG_QUEUE_FULL, QueueError::Full.to_string()),
+        );
+        return;
+    }
+    let entry = QueuedMsg {
+        id: resolve_unique_msg_id_with_set(parsed.id.as_deref(), &snap.entries, &pre.delivered_ids),
+        idempotency_key: parsed.idempotency_key.unwrap_or_else(generate_idempotency_key),
+        state: MsgState::Pending,
+        ts_ms: now_ms(),
+        text: parsed.text,
+        from: parsed.from,
+        from_id: parsed.from_id,
+        operator: parsed.operator,
+        reply: parsed.reply,
+        payload: parsed.payload,
+    };
+    let recipient = recipient_label_in(store_dir, broker_id);
+    if let Err(e) = validate_prompt_line_size(&entry, &recipient) {
+        push_writer_json(
+            &mut pre.clients,
+            client_id,
+            &JsonRpcResponse::err(req_id, -32602, e.to_string()),
+        );
+        return;
+    }
+    let serialized_len = serde_json::to_string(&entry).map(|s| s.len() + 1).unwrap_or(0);
+    if snap.total_bytes.saturating_add(serialized_len) > MAX_QUEUE_BYTES {
+        push_writer_json(
+            &mut pre.clients,
+            client_id,
+            &JsonRpcResponse::err(req_id, ERR_MSG_QUEUE_FULL, QueueError::FullBytes.to_string()),
+        );
+        return;
+    }
+    if let Err(msg) = check_and_record_rate(&mut pre.msg_sent_at) {
+        push_writer_json(
+            &mut pre.clients,
+            client_id,
+            &JsonRpcResponse::err(req_id, ERR_MSG_RATE_LIMIT, msg),
+        );
+        return;
+    }
+    snap.entries.push(entry.clone());
+    let pos = snap.entries.len();
+    if let Err(e) = lock.write_snapshot(&snap) {
+        push_writer_json(
+            &mut pre.clients,
+            client_id,
+            &JsonRpcResponse::err(req_id, -32603, e.to_string()),
+        );
+        return;
+    }
+    push_writer_json(
+        &mut pre.clients,
+        client_id,
+        &JsonRpcResponse::ok(req_id, json!({"id": entry.id, "status": "queued", "position": pos})),
+    );
+}
+
+fn buffer_deferred(
+    pre: &mut PreInitState,
+    client_id: ClientId,
+    line: String,
+    req_id: Option<JsonRpcId>,
+) {
+    if pre.deferred_bytes.saturating_add(line.len()) > MAX_PRE_INIT_DEFERRED_BYTES {
+        if !pre.warned_deferred_full {
+            pre.warned_deferred_full = true;
+            eprintln!(
+                "backmux: warning: pre-initialization request buffer full; dropping excess requests"
+            );
+        }
+        if let Some(id) = req_id {
+            push_writer_json(
+                &mut pre.clients,
+                client_id,
+                &JsonRpcResponse::err(
+                    id,
+                    -32603,
+                    "broker starting up: pre-initialization request buffer full",
+                ),
+            );
+        }
+        return;
+    }
+    pre.deferred_bytes = pre.deferred_bytes.saturating_add(line.len());
+    pre.deferred.push((client_id, line));
+}
+
+pub(crate) fn mask_json_value(val: &mut Value, mask: &impl Fn(&str) -> String) {
+    match val {
+        Value::String(s) => *s = mask(s),
+        Value::Array(arr) => {
+            for v in arr {
+                mask_json_value(v, mask);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                mask_json_value(v, mask);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn format_msg_prompt_text(
+    entry: &QueuedMsg,
+    recipient: &str,
+    has_backmux_mcp: bool,
+) -> String {
+    let Some(sender) = entry.from.as_deref().filter(|s| !s.is_empty()) else {
+        return format!("[msg to {recipient}] {}", entry.text);
+    };
+    if !entry.reply {
+        return format!("[msg from {sender} to {recipient}] {}", entry.text);
+    }
+    if has_backmux_mcp {
+        format!(
+            "[msg from {sender} to {recipient}; reply with the backmux_msg tool to {sender}] {}",
+            entry.text
+        )
+    } else {
+        format!(
+            "[msg from {sender} to {recipient}; reply: backmux msg --as {recipient} {sender} \"...\"] {}",
+            entry.text
+        )
+    }
+}
+
+pub(crate) fn steering_advertised_in(init_result: &Value) -> bool {
+    let Some(meta) = init_result["agentCapabilities"]["_meta"].as_object() else {
+        return false;
+    };
+    meta.get("steering").and_then(Value::as_bool) == Some(true)
+        || meta.get("steering_supported").and_then(Value::as_bool) == Some(true)
+        || meta.get("_session/steering").and_then(Value::as_bool) == Some(true)
+}

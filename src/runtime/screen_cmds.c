@@ -946,6 +946,14 @@ static bool is_msg_id(const char *s) {
     return true;
 }
 
+/* Decodes one ASCII hex digit to 0..15, or -1 if invalid. */
+static int hex_nibble(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 /* backmux msg [TARGET] --received [ID]: a process's message history (by default
  * the pane we run in or for, or --as), from its <id>.msgs log: one line per message, or with
  * ID that message's sender and full text. */
@@ -997,8 +1005,10 @@ static int msg_received(const struct backmux_invocation *inv, const struct backm
             char *hex = line + off;
             size_t n = strlen(hex) / 2;
             for (size_t k = 0; k < n; k++) {
+                int hi = hex_nibble((unsigned char)hex[2 * k]);
+                int lo = hex_nibble((unsigned char)hex[2 * k + 1]);
                 unsigned v = 0;
-                (void)sscanf(hex + 2 * k, "%2x", &v);
+                if (hi >= 0) v = lo >= 0 ? (unsigned)((hi << 4) | lo) : (unsigned)hi;
                 hex[k] = (char)v;
             }
             hex[n] = '\0';
@@ -1025,7 +1035,10 @@ static int msg_received(const struct backmux_invocation *inv, const struct backm
         rc = 1;
     }
     if (mf) fclose(mf);
-    if (want && !found) {
+    if (rc == 0 && backmux_record_is_acp_broker(&t.r) && (!want || !found)) {
+        rc = backmux_acp_msg_show_queued(&t.target.store, user_store, &t.r, t.label, want, &found);
+    }
+    if (want && !found && rc == 0) {
         fprintf(stderr, "backmux: %s: no message %s in its message history\n", t.label, want);
         rc = 1;
     }
@@ -1162,7 +1175,12 @@ static int msg_action_impl(const struct backmux_invocation *inv,
     struct screen_target t;
     rc = open_screen_target(inv, user_store, system_store, "msg", token, &t);
     if (rc != 0) goto out;
-    if (!t.r.has_console) {
+    if (backmux_record_is_acp_broker(&t.r)) {
+        rc = backmux_acp_msg_deliver(&t.target.store, user_store, t.r.id, t.label, submit, linked, self_id, self_name,
+                                     opname, text.p, text.len);
+        if (rc == 0 && made) backmux_operator_first_note(opname);
+        if (rc == 0 && wait_reply) rc = backmux_inbox_wait(user_store, opname, reply_from, false, reply_timeout_ms);
+    } else if (!t.r.has_console) {
         rc = no_screen(&t);
     } else if (state_ended(t.st)) {
         fprintf(stderr, "backmux: %s has ended\n", t.label);

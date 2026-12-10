@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod ffi_acp;
+pub mod ffi_acp_msg;
 pub mod ffi_mask;
 pub mod ffi_mcp;
 pub mod ffi_oauth;

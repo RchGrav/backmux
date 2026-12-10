@@ -220,6 +220,10 @@ impl EventLog {
         self.last_seq
     }
 
+    pub fn mask_str(&self, s: &str) -> String {
+        self.masker.mask_str(s)
+    }
+
     /// Masks `msg`, appends a new JSONL record to disk, flushes, and returns
     /// the masked `EventRecord`.
     pub fn append(&mut self, dir: EventDir, mut msg: Value) -> Result<EventRecord, AcpError> {

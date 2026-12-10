@@ -139,6 +139,8 @@ struct backmux_run_record {
     bool has_broker;
     char sandbox_dir[128]; /* per-launch sandbox proxy dir basename under <store>/sandbox/ */
     bool has_sandbox_dir;
+    bool acp_broker;       /* true for durable ACP broker server records (`backmux acp --serve`) */
+    bool has_acp_broker;
     struct backmux_recipe recipe;
     struct backmux_initial_launch initial;
     bool has_observed;

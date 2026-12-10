@@ -7,14 +7,17 @@
 //! draining. The client handshake handlers are in `server_join.rs`; prompts,
 //! turn state, and client names are in `server_turns.rs`.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::Sender;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
+use crate::acp::agent_writer::{AgentWriteReq, AgentWriteTx};
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog, EventRecord};
 use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
+use crate::acp::queue::{now_ms, FileStamp, QueuedMsg};
 use crate::acp::server_client::{
     flush_and_join_all, ClientHandle, ClientRole, ClientWriter, PushError, CLIENT_WRITE_TIMEOUT,
 };
@@ -24,9 +27,17 @@ use crate::acp::server_replay::{
     attach_backmux_meta, broker_event_notification, is_observer_allowed_method,
 };
 
+/// Tracks an in-flight `_backmux/msg` or drained queue entry awaiting writer
+/// confirmation so write failure can revert it to `Pending` once.
+pub(crate) struct PendingMsgWrite {
+    pub msg_id: String,
+    pub agent_id: i64,
+    pub use_steering: bool,
+}
+
 /// Central single-threaded coordinator state for an ACP broker instance.
 pub struct BrokerState {
-    pub(crate) agent_tx: Sender<String>,
+    pub(crate) agent_tx: AgentWriteTx,
     pub(crate) event_log: EventLog,
     pub(crate) cached_init_result: Value,
     pub(crate) protocol_version: u32,
@@ -37,24 +48,45 @@ pub struct BrokerState {
     pub(crate) ever_joined: bool,
     pub(crate) next_agent_req_id: i64,
     pub(crate) next_broker_req_id: i64,
+    pub(crate) next_write_id: u64,
     pub(crate) in_flight_c2a: HashMap<i64, (ClientId, JsonRpcId)>,
     pub(crate) pending_a2c: PendingA2cQueue,
     /// Agent request IDs of forwarded prompts that have no response yet.
     pub(crate) running_prompts: HashSet<i64>,
     /// The `turn_started` record of the running turn.
     pub(crate) turn_record: Option<EventRecord>,
+    pub(crate) store_dir: PathBuf,
+    pub(crate) broker_id: String,
+    pub(crate) has_backmux_mcp: bool,
+    pub(crate) agent_exited: bool,
+    pub(crate) writer_dead: bool,
+    pub(crate) writer_backpressured: bool,
+    pub(crate) warned_malformed: bool,
+    pub(crate) last_queue_stamp: Option<FileStamp>,
+    pub(crate) pending_msg_writes: HashMap<u64, PendingMsgWrite>,
+    pub(crate) in_flight_msgs: HashMap<i64, QueuedMsg>,
+    pub(crate) delivered_keys: HashMap<String, String>,
+    pub(crate) delivered_ids: HashSet<String>,
+    pub(crate) msg_sent_at: VecDeque<Instant>,
 }
 
 impl BrokerState {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        agent_tx: Sender<String>,
+    pub(crate) fn new(
+        agent_tx: AgentWriteTx,
         event_log: EventLog,
         cached_init_result: Value,
         protocol_version: u32,
         session_id: String,
         session_result: Value,
         initial_agent_req_id: i64,
+        store_dir: PathBuf,
+        broker_id: String,
+        has_backmux_mcp: bool,
+        msg_sent_at: VecDeque<Instant>,
+        warned_malformed: bool,
+        delivered_keys: HashMap<String, String>,
+        delivered_ids: HashSet<String>,
     ) -> Self {
         Self {
             agent_tx,
@@ -68,10 +100,24 @@ impl BrokerState {
             ever_joined: false,
             next_agent_req_id: initial_agent_req_id,
             next_broker_req_id: 1,
+            next_write_id: 1,
             in_flight_c2a: HashMap::new(),
             pending_a2c: PendingA2cQueue::default(),
             running_prompts: HashSet::new(),
             turn_record: None,
+            store_dir,
+            broker_id,
+            has_backmux_mcp,
+            agent_exited: false,
+            writer_dead: false,
+            writer_backpressured: false,
+            warned_malformed,
+            last_queue_stamp: None,
+            pending_msg_writes: HashMap::new(),
+            in_flight_msgs: HashMap::new(),
+            delivered_keys,
+            delivered_ids,
+            msg_sent_at,
         }
     }
 
@@ -123,9 +169,12 @@ impl BrokerState {
         }
     }
 
-    /// Handles clean agent exit: logs `agent_exited`, fails every open `c2a`
-    /// client request with `-32603`, and flushes + joins all client writers.
+    /// Handles clean agent exit: preserves any unconfirmed `_backmux/msg` writes
+    /// in `.acp.queue`, logs `agent_exited`, fails every open `c2a` client
+    /// request with `-32603`, and flushes + joins all client writers.
     pub fn handle_agent_exited(&mut self, code: Option<i32>, signal: Option<i32>) {
+        self.agent_exited = true;
+        self.fail_pending_msg_writes_on_exit();
         let exit_data = json!({"code": code, "signal": signal});
         self.end_turn_on_exit();
         self.record_and_broadcast_broker_event(json!({
@@ -170,6 +219,9 @@ impl BrokerState {
                 self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, json!({})));
             }
             return Ok(());
+        }
+        if method == "_backmux/msg" {
+            return self.handle_msg_rpc(client_id, id, val.get("params"));
         }
         self.register_client(client_id);
         let params = val.get("params").cloned();
@@ -226,11 +278,21 @@ impl BrokerState {
             return Ok(());
         }
         if let Some(agent_num) = msg.get("id").and_then(Value::as_i64) {
-            self.prompt_answered(agent_num, &msg);
+            let agent_err = msg.get("error").map(|err| {
+                err.get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| err.to_string())
+            });
+            self.confirm_in_flight_msg(agent_num, agent_err.as_deref());
+            let turn_ended = self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
                 let mut resp = msg;
                 resp["id"] = serde_json::to_value(orig_id).unwrap_or(Value::Null);
                 self.send_json_to(client_id, &resp);
+            }
+            if turn_ended {
+                self.try_start_next_drain();
             }
         }
         Ok(())
@@ -250,10 +312,29 @@ impl BrokerState {
             val["id"] = json!(new_id);
             agent_id = Some(new_id);
         }
-        let rec = self.event_log.append(EventDir::C2a, val.clone())?;
-        self.write_agent_json(&val)?;
+        // Write to the bounded agent queue BEFORE logging so a refused prompt
+        // is never recorded in the event log or broadcast as sent.
+        if let Err(e) = self.write_agent_json(&val) {
+            if matches!(e, AcpError::Closed) {
+                self.mark_writer_dead();
+            }
+            eprintln!("backmux: warning: failed to forward request to agent: {e}");
+            if let Some(aid) = agent_id {
+                if let Some((cid, orig_id)) = self.in_flight_c2a.remove(&aid) {
+                    self.send_json_to(cid, &JsonRpcResponse::err(orig_id, -32603, e.to_string()));
+                }
+            }
+            return Ok(());
+        }
+        let rec = match self.event_log.append(EventDir::C2a, val.clone()) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("backmux: warning: failed to append c2a message to event log: {e}");
+                EventRecord { seq: self.event_log.last_seq(), ts_ms: now_ms(), dir: EventDir::C2a, msg: val.clone() }
+            }
+        };
         if method == "session/prompt" {
-            self.prompt_forwarded(client_id, &rec, agent_id);
+            self.prompt_forwarded(Some(client_id), &rec, agent_id);
         }
 
         // Per ACP, cancelling a turn resolves pending permission requests as cancelled.
@@ -261,9 +342,18 @@ impl BrokerState {
             for perm in self.pending_a2c.drain_permissions() {
                 let outcome = json!({"outcome": "cancelled"});
                 let resp = JsonRpcResponse::ok(perm.agent_id, json!({"outcome": outcome}));
-                let resp_val = serde_json::to_value(&resp).map_err(|e| AcpError::Json(e.to_string()))?;
-                self.event_log.append(EventDir::C2a, resp_val)?;
-                self.write_agent_json(&resp)?;
+                if let Err(e) = self.write_agent_json(&resp) {
+                    if matches!(e, AcpError::Closed) {
+                        self.mark_writer_dead();
+                    }
+                    eprintln!("backmux: warning: failed to send permission cancel to agent: {e}");
+                    continue;
+                }
+                if let Ok(resp_val) = serde_json::to_value(&resp) {
+                    if let Err(e) = self.event_log.append(EventDir::C2a, resp_val) {
+                        eprintln!("backmux: warning: failed to append permission cancel to log: {e}");
+                    }
+                }
                 self.record_and_broadcast_broker_event(json!({
                     "type": "permission_answered",
                     "sessionId": self.session_id,
@@ -277,58 +367,26 @@ impl BrokerState {
         Ok(())
     }
 
-    fn handle_client_response(
-        &mut self,
-        client_id: ClientId,
-        mut val: Value,
-    ) -> Result<(), AcpError> {
-        let Ok(resp_id) = serde_json::from_value::<JsonRpcId>(val["id"].clone()) else {
-            return Ok(());
-        };
-        if !self.is_controller(client_id) {
-            let resp = JsonRpcResponse::err(resp_id, ERR_READ_ONLY_OBSERVER, "read-only observer");
-            self.send_json_to(client_id, &resp);
-            return Ok(());
-        }
-
-        if let Some(req) = self.pending_a2c.take_matching(client_id, &resp_id) {
-            val["id"] = serde_json::to_value(&req.agent_id).unwrap_or(Value::Null);
-            self.event_log.append(EventDir::C2a, val.clone())?;
-            self.write_agent_json(&val)?;
-
-            if req.method == "session/request_permission" {
-                let outcome = val
-                    .get("result")
-                    .and_then(|r| r.get("outcome").cloned().or_else(|| Some(r.clone())))
-                    .or_else(|| val.get("error").cloned())
-                    .unwrap_or(Value::Null);
-                self.record_and_broadcast_broker_event(json!({
-                    "type": "permission_answered",
-                    "sessionId": self.session_id,
-                    "toolCall": req.params.get("toolCall").cloned().unwrap_or(Value::Null),
-                    "outcome": outcome,
-                    "answeredBy": client_id,
-                    "answeredByName": self.client_name(client_id)
-                }));
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn deliver_pending_a2c(&mut self, controller_id: ClientId) {
-        for req in self.pending_a2c.prepare_for_controller(controller_id, &mut self.next_broker_req_id) {
-            if !self.send_json_to(controller_id, &req) {
-                break;
-            }
-        }
-    }
-
-    /// Logs a broker event and sends it to every joined client. Returns the
-    /// log record, or `None` when the log write failed.
+    /// Logs a broker event and sends it to every joined client. On event-log
+    /// write failure, logs a diagnostic to stderr and broadcasts both the event
+    /// and an `event_log_error` notice so callers and operators see the failure.
     pub(crate) fn record_and_broadcast_broker_event(&mut self, event: Value) -> Option<EventRecord> {
-        let rec = self.event_log.append(EventDir::Broker, event).ok()?;
-        self.broadcast_to_joined(&broker_event_notification(&rec, &self.session_id, false));
-        Some(rec)
+        match self.event_log.append(EventDir::Broker, event.clone()) {
+            Ok(rec) => {
+                self.broadcast_to_joined(&broker_event_notification(&rec, &self.session_id, false));
+                Some(rec)
+            }
+            Err(e) => {
+                eprintln!("backmux: warning: failed to append broker event to log: {e}");
+                let seq = self.event_log.last_seq();
+                let ts_ms = now_ms();
+                for msg in [event, json!({"type": "event_log_error", "error": e.to_string()})] {
+                    let rec = EventRecord { seq, ts_ms, dir: EventDir::Broker, msg };
+                    self.broadcast_to_joined(&broker_event_notification(&rec, &self.session_id, false));
+                }
+                None
+            }
+        }
     }
 
     /// Removes a client whose push failed, and records why: `client_overflow`
@@ -373,7 +431,7 @@ impl BrokerState {
         self.clients.get(&client_id).map(|c| c.role).unwrap_or(ClientRole::Observer)
     }
 
-    fn alloc_agent_req_id(&mut self) -> i64 {
+    pub(crate) fn alloc_agent_req_id(&mut self) -> i64 {
         let id = self.next_agent_req_id;
         self.next_agent_req_id += 1;
         id
@@ -412,8 +470,15 @@ impl BrokerState {
         }
     }
 
-    fn write_agent_json<T: serde::Serialize>(&mut self, msg: &T) -> Result<(), AcpError> {
+    pub(crate) fn send_agent_raw<T: serde::Serialize>(&mut self, msg: &T) -> Result<u64, AcpError> {
         let line = serde_json::to_string(msg).map_err(|e| AcpError::Json(e.to_string()))?;
-        self.agent_tx.send(line).map_err(|_| AcpError::Closed)
+        let write_id = self.next_write_id;
+        self.next_write_id += 1;
+        self.agent_tx.try_send(AgentWriteReq { write_id, line })?;
+        Ok(write_id)
+    }
+
+    pub(crate) fn write_agent_json<T: serde::Serialize>(&mut self, msg: &T) -> Result<(), AcpError> {
+        self.send_agent_raw(msg).map(|_| ())
     }
 }

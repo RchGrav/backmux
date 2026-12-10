@@ -2,12 +2,12 @@ usage: backmux rm [OPTIONS] TARGET [TARGET...]
 
 Docker-style removal
 
-Remove one or more managed processes: each one's record, log, saved screens
-and message history, freeing its name. Each process also leaves every
-layout that has it, and stderr names those layouts. Each removed TARGET is
-printed as given. A TARGET that cannot be removed is reported on stderr,
-the others are still removed, and the exit status is 1. A saved process is
-removed like any other.
+Remove one or more managed processes: each one's record, log, saved screens,
+message history, and any queued ACP broker messages, freeing its name. Each
+process also leaves every layout that has it, and stderr names those layouts.
+Each removed TARGET is printed as given. A TARGET that cannot be removed is
+reported on stderr, the others are still removed, and the exit status is 1.
+A saved process is removed like any other.
 
   -f, --force      remove a running process too, killing it first (SIGKILL);
                    a TARGET that names no process is skipped silently

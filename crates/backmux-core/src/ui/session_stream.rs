@@ -69,6 +69,19 @@ pub fn fold_thought(text: &str) -> String {
     format!("Thinking… {cut}…")
 }
 
+/// Formats a live `msg_queued` broker event as a concise transcript notice.
+pub fn msg_queued_notice(event: &Value) -> Vec<TranscriptEntry> {
+    let from = event["from"].as_str().filter(|s| !s.is_empty());
+    let pos = event["position"].as_u64();
+    let text = match (from, pos) {
+        (Some(f), Some(p)) => format!("Message from {f} queued (position {p})."),
+        (None, Some(p)) => format!("Message queued (position {p})."),
+        (Some(f), None) => format!("Message from {f} queued."),
+        (None, None) => "Message queued.".to_string(),
+    };
+    vec![TranscriptEntry::Notice(text)]
+}
+
 impl Stream {
     /// Text of the person's message (from replay or another client).
     pub fn user_chunk(&mut self, text: &str) -> Vec<TranscriptEntry> {
