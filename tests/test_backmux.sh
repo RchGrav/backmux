@@ -3890,12 +3890,14 @@ PY
   rc=$?
   set -e
   [ "$rc" -eq 0 ] || { echo "run -it rc=$rc" >&2; cat "$TEST_ROOT/docker-tty.out" "$TEST_ROOT/docker-tty.err" >&2; return 1; }
-  grep -q 'tty:hello-tty' "$TEST_ROOT/docker-tty.out" || { cat "$TEST_ROOT/docker-tty.out" >&2; return 1; }
   # Docker parity: foreground -it prints no id; the detached run is found via listing.
   # The lone running process is the detached -it child; take the first table row's
   # PROCESS ID (the Docker-shaped COMMAND column ellipsizes the long temp path).
   id=$("$BACKMUX_TEST_BIN" list all | awk 'NR==2 {print $1; exit}')
   [ -n "$id" ] || { "$BACKMUX_TEST_BIN" list all >&2; return 1; }
+  # The child may answer after the detach on a slow machine: wait for its line in the log.
+  "$BACKMUX_TEST_BIN" wait "$id" --match 'tty:hello-tty' --timeout 5000 >/dev/null ||
+    { cat "$TEST_ROOT/docker-tty.out" >&2; "$BACKMUX_TEST_BIN" logs "$id" >&2 || true; return 1; }
   record=$(record_path "$id") || { find "$HOME/.local/state/backmux" -maxdepth 1 -type f -print >&2 || true; return 1; }
   grep -q '"console_sock": "' "$record" || { cat "$record" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps >"$TEST_ROOT/docker-tty-ps.out" || return 1
