@@ -39,6 +39,19 @@ static void close_stop_pipe(void) {
     }
 }
 
+static void supervisor_note(struct backmux_output_capture *capture, bool use_capture,
+                            const char *fmt, ...) {
+    char msg[BACKMUX_PATH_MAX + 128];
+    va_list ap;
+    va_start(ap, fmt);
+    int mn = vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    if (mn <= 0) return;
+    size_t mlen = (size_t)mn < sizeof(msg) ? (size_t)mn : sizeof(msg) - 1;
+    if (use_capture) backmux_output_capture_write(capture, BACKMUX_OUTPUT_STDERR, msg, mlen);
+    else (void)backmux_write_all(STDERR_FILENO, msg, mlen);
+}
+
 static void sleep_restart_delay(int seconds, struct backmux_output_capture *capture, bool use_capture) {
     if (seconds <= 0 || g_restart_stop) return;
     if (use_capture) {
@@ -103,7 +116,8 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
         clock_gettime(CLOCK_MONOTONIC, &run_start);
         bool first = handshake_fd >= 0;
         if (use_capture && !first && backmux_output_capture_next_worker(&capture) != 0) {
-            fprintf(stderr, "backmux: could not capture restarted process output: %s\n", strerror(errno));
+            supervisor_note(&capture, capture_open, "backmux: could not capture restarted process output: %s\n",
+                            strerror(errno));
             break;
         }
         int exec_pipe[2] = {-1, -1};
@@ -111,7 +125,8 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
         pid_t worker = fork();
         if (worker < 0) {
             if (first) supervisor_fail_errno(handshake_fd);
-            fprintf(stderr, "backmux: restart supervisor failed to fork: %s\n", strerror(errno));
+            supervisor_note(&capture, capture_open, "backmux: restart supervisor failed to fork: %s\n",
+                            strerror(errno));
             if (capture_open) {
                 backmux_output_capture_finish(&capture);
                 backmux_output_capture_close(&capture);
@@ -173,10 +188,11 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
         else failures = 0;
         if (!backmux_restart_should_run_again(cfg->restart_policy, status, failures)) break;
         if (WIFSIGNALED(status))
-            fprintf(stderr, "backmux: restarting %s after signal %d\n", cfg->resolved_exec_path, WTERMSIG(status));
+            supervisor_note(&capture, capture_open, "backmux: restarting %s after signal %d\n",
+                            cfg->resolved_exec_path, WTERMSIG(status));
         else
-            fprintf(stderr, "backmux: restarting %s after exit status %d\n", cfg->resolved_exec_path,
-                    WIFEXITED(status) ? WEXITSTATUS(status) : status);
+            supervisor_note(&capture, capture_open, "backmux: restarting %s after exit status %d\n",
+                            cfg->resolved_exec_path, WIFEXITED(status) ? WEXITSTATUS(status) : status);
         if (cfg->restart_delay_seconds != BACKMUX_RESTART_BACKOFF) {
             sleep_restart_delay(cfg->restart_delay_seconds, &capture, use_capture);
         } else {

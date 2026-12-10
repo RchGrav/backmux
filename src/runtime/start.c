@@ -157,67 +157,6 @@ static void waiter_on_child_exit(void *vctx, int status) {
     c->rr_fd = c->done_fd = -1;
 }
 
-/* ---- sudo-home store routing ----
- * A root or sudo start of something under the invoking user's home goes into
- * that user's store: the user started it, and people keep track of what they
- * start in their own store. */
-
-bool backmux_start_target_is_within_invoking_home(const struct backmux_invocation *inv,
-                                                 bool owned,
-                                                 const char *command,
-                                                 int argc,
-                                                 char **argv) {
-    /* Only launch targets are inspected; management commands do not select
-     * a store from their program arguments. */
-    if (argc <= 0 || !argv || !argv[0] || !*argv[0] ||
-        (owned && !(command && strcmp(command, "start") == 0))) {
-        return false;
-    }
-    const char *target = argv[0];
-
-    const char *home = NULL;
-    if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0]) {
-        home = inv->invoking_home;
-    } else {
-        home = getenv("HOME");
-    }
-    if (!home || !*home) {
-        return false;
-    }
-
-    char resolved[BACKMUX_PATH_MAX];
-    if (backmux_resolve_binary_path(target, resolved, sizeof(resolved)) != 0) {
-        return false;
-    }
-    if (backmux_path_is_within_dir(resolved, home)) {
-        return true;
-    }
-
-    char cwd[BACKMUX_PATH_MAX] = {0};
-    if (!getcwd(cwd, sizeof(cwd))) {
-        cwd[0] = '\0';
-    }
-    for (int i = 1; i < argc; i++) {
-        const char *arg = argv ? argv[i] : NULL;
-        if (!arg || !*arg) {
-            continue;
-        }
-        if (arg[0] == '-') {
-            const char *eq = strchr(arg, '=');
-            if (!eq || !eq[1]) {
-                continue;
-            }
-            arg = eq + 1;
-        }
-        char path[BACKMUX_PATH_MAX];
-        if (backmux_resolve_existing_path_from_cwd(arg, cwd[0] ? cwd : NULL, path, sizeof(path)) == 0 &&
-            backmux_path_is_within_dir(path, home)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* ---- the one launch unwind ---- */
 
 /* Every launch failure rolls back through here: close what is open, kill and
@@ -543,24 +482,42 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
      * behind; a TTY or pipe-brokered process's broker is its parent. */
     bool waiter = !brokered && (opts->wait || tail || opts->auto_remove || restart_enabled || opts->secretc > 0);
     bool capture_output = waiter && (opts->split_output || opts->secretc > 0);
-    if (!restart_enabled && (brokered || waiter) && backmux_cloexec_pipe(io + TP_R) != 0) launch_die(&u, "backmux: pipe failed");
-    if (waiter && backmux_signal_pipe_open(io + RR_R) != 0) launch_die(&u, "backmux: pipe failed");
-    if (waiter && tail && backmux_cloexec_pipe(io + DONE_R) != 0) launch_die(&u, "backmux: pipe failed");
-    if (capture_output && tail && opts->secretc > 0 && backmux_cloexec_pipe(io + LIVE_R) != 0) launch_die(&u, "backmux: pipe failed");
+    if (!restart_enabled && (brokered || waiter) && backmux_cloexec_pipe(io + TP_R) != 0) {
+        launch_die(&u, "backmux: pipe failed");
+    }
+    if (waiter && backmux_signal_pipe_open(io + RR_R) != 0) {
+        launch_die(&u, "backmux: pipe failed");
+    }
+    if (waiter && tail && backmux_cloexec_pipe(io + DONE_R) != 0) {
+        launch_die(&u, "backmux: pipe failed");
+    }
+    if (capture_output && tail && opts->secretc > 0 && backmux_cloexec_pipe(io + LIVE_R) != 0) {
+        launch_die(&u, "backmux: pipe failed");
+    }
 
     child_home = opts->inherited_home;
     backmux_child_identity_prepare(id, run_name, console_mode);
     bool fallback = !brokered && backmux_console_fallback_selected();
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
-    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg) != 0) { launch_undo(&u); return 1; }
+    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg) != 0) {
+        launch_undo(&u);
+        return 1;
+    }
     struct bm_masker *secret_masker = NULL;
-    if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets, &secret_masker) != 0) { launch_undo(&u); return 1; }
+    if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets, &secret_masker) != 0) {
+        launch_undo(&u);
+        return 1;
+    }
     console_options.secret_masker = secret_masker;
     console_options.secret_specs = opts->secrets;
     console_options.secret_spec_count = opts->secretc;
     pid_t pid = fork();
-    if (pid < 0) { backmux_child_secrets_clear(); backmux_child_secrets_free_masker(secret_masker); launch_die(&u, "backmux: fork failed"); }
+    if (pid < 0) {
+        backmux_child_secrets_clear();
+        backmux_child_secrets_free_masker(secret_masker);
+        launch_die(&u, "backmux: fork failed");
+    }
     if (pid == 0) {
         close(io[HS_R]);
         if (io[TP_R] >= 0) close(io[TP_R]);
@@ -609,8 +566,17 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             if (target < 0) child_fail_errno(io[HS_W]);
             if (target != 0) {
                 backmux_child_secrets_clear();
+                /* Under the fallback (sockets denied, or forced), a passive
+                 * lifetime lock on the log tells shells in other PID namespaces
+                 * the process is alive - taken after the fork, so the target never
+                 * holds it. The waiter itself is the original, below. */
                 if (g_liveness_lock) backmux_supervisor_lock_log(log_path);
-                if (io[TP_W] >= 0) { (void)backmux_write_all(io[TP_W], &target, sizeof(target)); close(io[TP_W]); }
+                /* Write the target pid BEFORE closing the handshake pipe, so
+                 * the parent never sees exec-success without a pid to read. */
+                if (io[TP_W] >= 0) {
+                    (void)backmux_write_all(io[TP_W], &target, sizeof(target));
+                    close(io[TP_W]);
+                }
                 close(io[HS_W]);
                 backmux_close_stdio_to_devnull();
                 signal(SIGTERM, SIG_IGN);
@@ -634,6 +600,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 if (WIFSIGNALED(status)) _exit(128 + WTERMSIG(status));
                 _exit(255);
             }
+            /* Close waiter-only pipe ends before capture, sandbox setup, or exec
+             * so neither the workload nor any grandchild inherits them. */
             if (io[TP_W] >= 0) close(io[TP_W]);
             if (io[RR_R] >= 0) close(io[RR_R]);
             if (io[DONE_W] >= 0) close(io[DONE_W]);
@@ -711,9 +679,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             launch_die(&u, "backmux: failed to read target pid");
         }
         pid = target_pid;
-        backmux_child_secrets_clear();
-    if (u.sandbox_cfg && u.sandbox_cfg->life_fd >= 0) { close(u.sandbox_cfg->life_fd); u.sandbox_cfg->life_fd = -1; }
-    u.reap_pid = pid;
+        u.reap_pid = pid;
         u.group = pid;
     }
 
@@ -1024,27 +990,4 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     free(u.sandbox_cfg);
     free_launch_and_observed_argv(launch_argv, observed_argv, argc);
     return 0;
-}
-
-int backmux_ensure_start_store_for_command(const struct backmux_invocation *inv,
-                                          bool requested_system,
-                                          bool owned,
-                                          const char *command,
-                                          int argc,
-                                          char **argv,
-                                          struct backmux_store *store) {
-    bool wants_system_store = (inv && inv->euid_root) || requested_system;
-
-    if (wants_system_store &&
-        backmux_start_target_is_within_invoking_home(inv, owned, command, argc, argv)) {
-        if (inv && inv->euid_root && inv->have_sudo_user) {
-            return backmux_ensure_invoking_user_store(inv, store);
-        }
-        return backmux_ensure_user_store_for_current_user(store);
-    }
-
-    if (wants_system_store) {
-        return backmux_ensure_system_store(store);
-    }
-    return backmux_ensure_user_store_for_current_user(store);
 }

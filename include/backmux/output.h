@@ -23,6 +23,8 @@ struct bm_mask_stream;
 struct backmux_capture_old_pipe {
     int fd;
     unsigned stream;
+    unsigned run_num;
+    struct bm_mask_stream *mask_stream;
 };
 
 struct backmux_output_capture {
@@ -30,11 +32,10 @@ struct backmux_output_capture {
     int pipe[2][2];
     struct backmux_capture_old_pipe old_pipes[BACKMUX_CAPTURE_MAX_OLD_PIPES];
     int nold_pipes;
+    unsigned run_num;
     off_t end;
     struct bm_masker *masker; /* borrowed; caller frees */
-    struct bm_mask_stream *mask_stream;
-    unsigned char *held_tags;
-    size_t held_len, held_cap;
+    struct bm_mask_stream *mask_stream[2];
     int live_fd; /* owned non-blocking framed live-output pipe (-1 if none) */
     bool live_overflow;
     unsigned char *live_q;
@@ -64,6 +65,8 @@ void backmux_output_capture_set_on_exit(struct backmux_output_capture *capture,
                                         void (*cb)(void *ctx, int status), void *ctx);
 void backmux_output_capture_sleep(struct backmux_output_capture *capture, int seconds,
                                   volatile sig_atomic_t *stop);
+void backmux_output_capture_write(struct backmux_output_capture *capture, unsigned stream,
+                                  const char *buf, size_t n);
 void backmux_output_capture_finish(struct backmux_output_capture *capture);
 int backmux_output_capture_child(struct backmux_output_capture *capture);
 int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status,

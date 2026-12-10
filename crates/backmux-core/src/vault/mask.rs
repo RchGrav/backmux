@@ -228,6 +228,10 @@ pub fn mask_json_value(val: &mut Value, masker: &SecretMasker) {
 pub struct MaskStream {
     masker: Arc<SecretMasker>,
     pending: Vec<u8>,
+    /// Number of bytes at the front of `pending` already covered by an emitted
+    /// `[secret:NAME]` replacement, retained only so an overlapping match
+    /// starting inside them merges into that replacement.
+    masked_prefix: usize,
 }
 
 impl MaskStream {
@@ -235,17 +239,20 @@ impl MaskStream {
         Self {
             masker,
             pending: Vec::new(),
+            masked_prefix: 0,
         }
     }
 
-    /// Returns the bytes currently held back because they match a proper
-    /// prefix of a registered secret (or a tail-extending match).
+    /// Returns the un-emitted bytes currently held back because they match a
+    /// proper prefix of a registered secret.
     pub fn pending(&self) -> &[u8] {
-        &self.pending
+        &self.pending[self.masked_prefix..]
     }
 
     /// Appends `chunk` and returns all bytes guaranteed not to be part of a
-    /// secret spanning into a future chunk.
+    /// secret spanning into a future chunk. Pending bytes never exceed
+    /// `max_pattern_len - 1`, so each push scans only the bounded tail plus
+    /// `chunk`.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
         if self.masker.ac.is_none() {
             return chunk.to_vec();
@@ -257,53 +264,36 @@ impl MaskStream {
         self.pending.extend_from_slice(chunk);
         let spans = self.masker.merged_matches(&self.pending);
         let tail_prefix_len = self.masker.longest_prefix_suffix(&self.pending);
-        let tail_prefix_start = if tail_prefix_len > 0 {
-            Some(self.pending.len() - tail_prefix_len)
-        } else {
-            None
-        };
+        let tps = self.pending.len() - tail_prefix_len;
 
         let mut out = Vec::new();
-        let mut cursor = 0;
-        let mut held_start: Option<usize> = None;
+        let mut cursor = self.masked_prefix;
 
         for (start, end, pat) in spans {
-            // Leftmost-longest: if an incomplete longer secret starts at or
-            // before `start`, hold back from that earlier start; if one starts
-            // inside `(start..end)`, hold back from `start` so overlapping
-            // matches can still merge once more bytes arrive.
-            if let Some(tps) = tail_prefix_start {
-                if tps <= start {
-                    held_start = Some(tps);
-                    break;
-                }
-                if tps < end {
-                    held_start = Some(start);
-                    break;
-                }
+            // Only finalize spans that start strictly before `tps`; any span
+            // starting at or after `tps` might be overtaken by a longer secret
+            // starting at `tps` once more bytes arrive.
+            if start >= tps {
+                break;
+            }
+            if start < cursor {
+                cursor = cursor.max(end);
+                continue;
             }
             out.extend_from_slice(&self.pending[cursor..start]);
             out.extend_from_slice(&self.masker.replacements[pat]);
             cursor = end;
         }
 
-        // From `cursor..`, hold back ONLY the longest suffix that is a proper
-        // prefix of any secret (0 bytes for normal non-secret output!), while
-        // never emitting past a held-back match at `held_start`.
-        let emit_until = if let Some(hs) = held_start {
-            hs
-        } else {
-            let holdback = self.masker.longest_prefix_suffix(&self.pending[cursor..]);
-            self.pending.len().saturating_sub(holdback)
-        };
-        if emit_until > cursor {
-            out.extend_from_slice(&self.pending[cursor..emit_until]);
-            cursor = emit_until;
+        if tps > cursor {
+            out.extend_from_slice(&self.pending[cursor..tps]);
+            cursor = tps;
         }
 
-        if cursor > 0 {
-            self.pending.drain(..cursor);
+        if tps > 0 {
+            self.pending.drain(..tps);
         }
+        self.masked_prefix = cursor - tps;
         out
     }
 
@@ -314,6 +304,7 @@ impl MaskStream {
             self.pending.zeroize();
             self.pending.clear();
         }
+        self.masked_prefix = 0;
     }
 
     /// Flushes all remaining buffered bytes at end-of-stream.
@@ -322,7 +313,19 @@ impl MaskStream {
             self.zeroize_pending();
             return Vec::new();
         }
-        let out = self.masker.mask_bytes(&self.pending);
+        let spans = self.masker.merged_matches(&self.pending);
+        let mut out = Vec::with_capacity(self.pending.len());
+        let mut cursor = self.masked_prefix;
+        for (start, end, pat) in spans {
+            if start < cursor {
+                cursor = cursor.max(end);
+                continue;
+            }
+            out.extend_from_slice(&self.pending[cursor..start]);
+            out.extend_from_slice(&self.masker.replacements[pat]);
+            cursor = end;
+        }
+        out.extend_from_slice(&self.pending[cursor..]);
         self.zeroize_pending();
         out
     }
@@ -464,5 +467,31 @@ mod tests {
         got.extend_from_slice(&s2.push(b"_other"));
         got.extend_from_slice(&s2.finish());
         assert_eq!(got, b"dsn=postgres://u:[secret:PW]@d_other");
+    }
+
+    #[test]
+    fn streaming_repeating_secret_bounds_pending_and_masks_exact() {
+        let secret = "abababab";
+        let masker = Arc::new(SecretMasker::from_pairs([("REP", secret)]).unwrap());
+        let mut input = Vec::from(&b"pre "[..]);
+        for _ in 0..500 {
+            input.extend_from_slice(b"ab");
+        }
+        input.extend_from_slice(b" post");
+        let expected = masker.mask_bytes(&input);
+
+        let mut stream = MaskStream::new(Arc::clone(&masker));
+        let mut actual = Vec::new();
+        for chunk in input.chunks(2) {
+            actual.extend_from_slice(&stream.push(chunk));
+            assert!(
+                stream.pending.len() <= masker.max_pattern_len,
+                "unbounded pending buffer: {}",
+                stream.pending.len()
+            );
+        }
+        actual.extend_from_slice(&stream.finish());
+        assert_eq!(actual, expected);
+        assert_eq!(actual, b"pre [secret:REP] post");
     }
 }
