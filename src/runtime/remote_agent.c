@@ -204,9 +204,13 @@ static void flush_final_ack(struct remote_link *link, struct transport *t, uint6
     remote_put_u64(at, applied);
     if (remote_link_send(link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) != 0) return;
     int64_t until = mono_ms() + 1500;
-    while (remote_link_queued(link) && mono_ms() < until && remote_link_flush(link) == 0) {
+    while (remote_link_queued(link)) {
+        if (remote_link_flush(link) != 0 || !remote_link_queued(link)) break;
+        int64_t left = until - mono_ms();
+        if (left <= 0) break;
         struct pollfd p = {.fd = t->in, .events = POLLOUT};
-        (void)poll(&p, 1, 50);
+        int ready = poll(&p, 1, (int)left);
+        if (ready == 0 || (ready < 0 && errno != EINTR)) break;
     }
 }
 

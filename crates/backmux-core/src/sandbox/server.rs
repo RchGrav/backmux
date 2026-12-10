@@ -8,13 +8,14 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use crate::sandbox::allowlist::AllowList;
 use crate::sandbox::http::{handle_client, init_blocked_log, send_error, ProxyContext};
+use crate::sandbox::policy_watch::PolicyStore;
 use crate::sandbox::relay::relay_port_with_idle_timeout;
 use crate::sandbox::unix_sock::{bind_unix_0600, connect_unix_nofollow};
 
@@ -90,11 +91,7 @@ fn notify_ready(ready_fd: i32, msg: &[u8]) {
     }
 }
 
-fn handle_ctl_client(
-    mut stream: UnixStream,
-    allowlist: &Arc<RwLock<AllowList>>,
-    generation: &Arc<AtomicU64>,
-) {
+fn handle_ctl_client(mut stream: UnixStream, policy: &PolicyStore) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(cloned) = stream.try_clone() else {
@@ -107,8 +104,8 @@ fn handle_ctl_client(
     }
     let trimmed = first.trim();
     if trimmed == "STATUS" {
-        if let Ok(al) = allowlist.read() {
-            let _ = writeln!(stream, "OK {} {}", al.network_name(), al.rule_count());
+        if let Some((name, count)) = policy.status() {
+            let _ = writeln!(stream, "OK {name} {count}");
         } else {
             let _ = writeln!(stream, "ERR lock poisoned");
         }
@@ -141,9 +138,7 @@ fn handle_ctl_client(
             }
         }
         let new_list = AllowList::new(net_name, &hosts);
-        if let Ok(mut guard) = allowlist.write() {
-            *guard = new_list;
-            generation.fetch_add(1, Ordering::SeqCst);
+        if policy.reload(new_list).is_some() {
             let _ = writeln!(stream, "OK");
         } else {
             let _ = writeln!(stream, "ERR lock poisoned");
@@ -229,16 +224,14 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         }
     };
 
-    let allowlist = Arc::new(RwLock::new(AllowList::new(
+    let policy = Arc::new(PolicyStore::new(AllowList::new(
         cfg.network_name,
         &cfg.allow_hosts,
     )));
-    let generation = Arc::new(AtomicU64::new(1));
     let active_conns = Arc::new(AtomicUsize::new(0));
     let active_port_conns = Arc::new(AtomicUsize::new(0));
     let ctx = Arc::new(ProxyContext {
-        allowlist: Arc::clone(&allowlist),
-        generation: Arc::clone(&generation),
+        policy: Arc::clone(&policy),
         allow_loopback: cfg.allow_loopback,
         blocked_log: init_blocked_log(&cfg.sandbox_dir),
     });
@@ -334,6 +327,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(_) => {
+                        // No OS event reports a freed descriptor after EMFILE/ENFILE.
                         thread::sleep(ACCEPT_ERR_BACKOFF);
                         break;
                     }
@@ -346,10 +340,11 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                 match ctl_listener.accept() {
                     Ok((stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        handle_ctl_client(stream, &allowlist, &generation);
+                        handle_ctl_client(stream, &policy);
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(_) => {
+                        // No OS event reports a freed descriptor after EMFILE/ENFILE.
                         thread::sleep(ACCEPT_ERR_BACKOFF);
                         break;
                     }
@@ -376,6 +371,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                         Err(_) => {
+                            // No OS event reports a freed descriptor after EMFILE/ENFILE.
                             thread::sleep(ACCEPT_ERR_BACKOFF);
                             break;
                         }

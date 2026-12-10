@@ -43,10 +43,24 @@ struct holder {
 };
 
 static volatile sig_atomic_t g_child;
+static int g_child_pipe[2] = {-1, -1};
+static volatile sig_atomic_t g_child_pipe_wr = -1;
 
 static void on_child(int sig) {
     (void)sig;
     g_child = 1;
+    int fd = (int)g_child_pipe_wr;
+    if (fd >= 0) {
+        int saved = errno;
+        char c = 'C';
+        (void)!write(fd, &c, 1);
+        errno = saved;
+    }
+}
+
+static void cap_timeout(int64_t *timeout, int64_t ms) {
+    if (ms < 0) ms = 0;
+    if (*timeout < 0 || ms < *timeout) *timeout = ms;
 }
 
 static int64_t mono_ms(void) {
@@ -300,6 +314,13 @@ static int spawn(struct holder *h, const struct shim_start *s) {
 static void start(struct holder *h, const struct shim_start *s, int ready) {
     char why[512];
     signal(SIGPIPE, SIG_IGN);
+    if (pipe(g_child_pipe) == 0) {
+        for (int i = 0; i < 2; i++) {
+            (void)fcntl(g_child_pipe[i], F_SETFD, FD_CLOEXEC);
+            (void)fcntl(g_child_pipe[i], F_SETFL, fcntl(g_child_pipe[i], F_GETFL) | O_NONBLOCK);
+        }
+        g_child_pipe_wr = g_child_pipe[1];
+    }
     struct sigaction sa = {.sa_handler = on_child, .sa_flags = SA_NOCLDSTOP};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGCHLD, &sa, NULL);
@@ -351,12 +372,15 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
             drop_client(h);
             _exit(0);
         }
-        int64_t timeout = h->finished ? 60000 : 1000;
+        int64_t timeout = h->finished ? 60000 : -1;
+        /* Fallback poll cap only when SIGCHLD self-pipe creation failed (EMFILE). */
+        if (g_child_pipe[0] < 0 && !h->exited) cap_timeout(&timeout, 250);
         if (h->rec) {
-            timeout = backmux_recorder_tick(&h->rec, h->screen, timeout);
+            int64_t rec_due = backmux_recorder_tick(&h->rec, h->screen, INT_MAX);
+            if (h->rec && rec_due < INT_MAX) cap_timeout(&timeout, rec_due);
             th5_spool_collect(&h->th5, &h->log, false);
         }
-        if (h->exited && !h->finished && timeout > 50) timeout = 50;
+        if (h->exited && !h->finished) cap_timeout(&timeout, h->exited_ms + DRAIN_MS - mono_ms());
         if (h->client >= 0 && h->live && !h->exited && h->pid > 0) {
             int64_t now = mono_ms();
             if (now - h->oauth_scan_ms >= 250) {
@@ -369,16 +393,18 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
                         h->oauth_port = p;
                 }
             }
-            if (timeout > 250) timeout = 250;
+            /* Table 6 tracks restricting this 250 ms listening-port scan to active sign-in. */
+            cap_timeout(&timeout, h->oauth_scan_ms + 250 - now);
         }
         /* Sent now, so the poll below waits on the connection only when it
          * is full: a frame queued here and sent after the poll would end
          * the poll at once, and every pass records a moment. */
         pump(h);
         if (h->client >= 0 && (remote_link_flush(&h->link) != 0 || h->link.closed)) drop_client(h);
-        struct pollfd p[3 + SHIM_TUNNEL_MAX];
-        int n = 0, pi = -1, li = -1, ci = -1;
+        struct pollfd p[4 + SHIM_TUNNEL_MAX];
+        int n = 0, si = -1, pi = -1, li = -1, ci = -1;
         int t_map[SHIM_TUNNEL_MAX];
+        if (g_child_pipe[0] >= 0) si = n, p[n++] = (struct pollfd){.fd = g_child_pipe[0], .events = POLLIN};
         if (h->pty >= 0) pi = n, p[n++] = (struct pollfd){.fd = h->pty, .events = POLLIN | (h->inlen ? POLLOUT : 0)};
         li = n, p[n++] = (struct pollfd){.fd = h->listen_fd, .events = POLLIN};
         if (h->client >= 0)
@@ -387,7 +413,12 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
         bool allow_tcp_read = h->client >= 0 && remote_link_queued(&h->link) < QUEUE_BYTES;
         int t_n = shim_tunnel_poll_fill(&h->tunnel, p + n, t_map, SHIM_TUNNEL_MAX, allow_tcp_read);
         n += t_n;
-        if (poll(p, (nfds_t)n, (int)timeout) < 0 && errno != EINTR) _exit(1);
+        int poll_to = timeout < 0 ? -1 : (timeout > INT_MAX ? INT_MAX : (int)timeout);
+        if (poll(p, (nfds_t)n, poll_to) < 0 && errno != EINTR) _exit(1);
+        if (si >= 0 && (p[si].revents & POLLIN)) {
+            char drain[64];
+            while (read(g_child_pipe[0], drain, sizeof(drain)) > 0) continue;
+        }
         if (pi >= 0 && (p[pi].revents & POLLOUT)) flush_input(h);
         if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) read_terminal(h);
         if (p[li].revents & POLLIN) {
