@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Sandbox harness tests: tmpfs_root projection, seed_file, ephemeral paths,
-# symlink preservation, real claude PTY onboarding/auth, and codex/opencode/agy.
+# Sandbox harness tests: shared rw_root with RO config overlays and private
+# tmpfs entries (claude), OAuth lock coordination, stale-inode regression,
+# tmpfs_root projection, symlink refusal, and real harness checks.
 set -euo pipefail
 
 BIN="${BACKMUX_TEST_BIN:-./backmux-test}"
@@ -32,6 +33,7 @@ export REAL_HOME="${HOME:-}"
 export HOME="$TEST_ROOT/home"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_STATE_HOME="$HOME/.local/state"
+unset CLAUDE_CONFIG_DIR
 mkdir -p "$HOME/.config/backmux" "$HOME/.local/state/backmux" "$TEST_ROOT/work/fakebin" "$TEST_ROOT/outside"
 cd "$TEST_ROOT/work"
 
@@ -54,40 +56,50 @@ else
     fail "non-harness ~/.claude isolation (rc=$rc out=$out)"
 fi
 
-# 2. Fake claude: seed_file, ephemeral backups, top-level symlink, ro configs, rw state,
-#    and other harnesses (~/.codex/auth.json, ~/.gemini/oauth_creds.json) stay ENOENT.
-mkdir -p "$HOME/.claude/output-styles" "$HOME/.claude/backups" "$HOME/.codex" "$HOME/.gemini"
+# 2. Fake claude: shared rw ~/.claude, RO config overlays, private tmpfs on
+#    session-env/shell-snapshots/backups/daemon/ide, ephemeral daemon.log,
+#    CLAUDE_CONFIG_DIR unset by default, and seeded ~/.claude.json in private HOME.
+mkdir -p "$HOME/.claude/output-styles" "$HOME/.claude/backups" "$HOME/.claude/hooks" \
+         "$HOME/.claude/session-env" "$HOME/.claude/shell-snapshots" \
+         "$HOME/.codex" "$HOME/.gemini"
 printf '{"token":"codex-secret"}\n' > "$HOME/.codex/auth.json"
 printf '{"token":"gemini-secret"}\n' > "$HOME/.gemini/oauth_creds.json"
 printf '#!/bin/sh\necho ok\n' > "$HOME/.claude/statusline.sh"
 printf 'style\n' > "$HOME/.claude/output-styles/x.md"
 printf '{"model":"sonnet"}\n' > "$HOME/.claude/settings.json"
+printf 'host-hook\n' > "$HOME/.claude/hooks/h.sh"
 printf 'host-backup\n' > "$HOME/.claude/backups/old.json"
+printf 'host-daemon-log\n' > "$HOME/.claude/daemon.log"
 printf 'dotfiles-instructions\n' > "$HOME/dotfiles_claude.md"
 ln -s "$HOME/dotfiles_claude.md" "$HOME/.claude/CLAUDE.md"
 printf '{"hasCompletedOnboarding":true,"seedMarker":"from-host"}\n' > "$HOME/.claude.json"
-printf '{"staleHost":true}\n' > "$HOME/.claude/.claude.json"
 
 cat > "$TEST_ROOT/work/fakebin/claude" <<'EOF'
 #!/bin/sh
 set -e
-test "$CLAUDE_CONFIG_DIR" = "$HOME/.claude"
+# CLAUDE_CONFIG_DIR stays unset when unset on host
+test -z "${CLAUDE_CONFIG_DIR+x}"
+# Seeded ~/.claude.json is readable in private HOME
+grep -q "from-host" "$HOME/.claude.json"
+# Existing configs and symlinked CLAUDE.md are readable
 grep -q "sonnet" "$HOME/.claude/settings.json"
 grep -q "dotfiles-instructions" "$HOME/.claude/CLAUDE.md"
-grep -q "from-host" "$HOME/.claude/.claude.json"
-# Ephemeral backups: host backup not projected; new backup writable in tmpfs
+grep -q "host-hook" "$HOME/.claude/hooks/h.sh"
+# Private tmpfs entries hide host files and isolate writes
 ! test -e "$HOME/.claude/backups/old.json"
-mkdir -p "$HOME/.claude/backups"
 echo tmp-backup > "$HOME/.claude/backups/new.json"
-# Atomic rename of seeded .claude.json succeeds in tmpfs
-echo '{"mutated":true}' > "$HOME/.claude/.claude.json.tmp"
-mv "$HOME/.claude/.claude.json.tmp" "$HOME/.claude/.claude.json"
-# Persistent state writable
+echo "evil-hook" > "$HOME/.claude/session-env/injected.sh"
+echo "evil-snap" > "$HOME/.claude/shell-snapshots/snap.sh"
+echo "daemon-sock" > "$HOME/.claude/daemon/control.sock"
+echo "ide-lock" > "$HOME/.claude/ide/9999.lock"
+# Existing ephemeral file daemon.log is private empty tmpfs file
+! grep -q "host-daemon-log" "$HOME/.claude/daemon.log"
+echo "sandbox-daemon-log" > "$HOME/.claude/daemon.log"
+# Shared state inside ~/.claude persists to host
+mkdir -p "$HOME/.claude/projects" "$HOME/.claude/sessions"
 echo session > "$HOME/.claude/projects/test"
 echo s1 > "$HOME/.claude/sessions/s1"
 echo '{"ts":1}' >> "$HOME/.claude/history.jsonl"
-# Ephemeral new top-level file never persists to host
-echo ephemeral > "$HOME/.claude/newfile"
 # Other harnesses' credentials are ENOENT under claude
 ! test -e "$HOME/.codex/auth.json"
 ! test -e "$HOME/.gemini/oauth_creds.json"
@@ -96,6 +108,7 @@ echo ephemeral > "$HOME/.claude/newfile"
 ! sh -c 'echo pwn >> "$HOME/.claude/statusline.sh"' 2>/dev/null
 ! sh -c 'echo pwn > "$HOME/.claude/output-styles/x.md"' 2>/dev/null
 ! sh -c 'echo pwn > "$HOME/.claude/settings.json"' 2>/dev/null
+! sh -c 'echo pwn > "$HOME/.claude/hooks/h.sh"' 2>/dev/null
 ! sh -c 'echo pwn > "$HOME/.claude/CLAUDE.md"' 2>/dev/null
 echo FAKE_CLAUDE_OK
 EOF
@@ -105,13 +118,171 @@ rc=0
 out="$(PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --read-only --network none -- claude 2>&1)" || rc=$?
 if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "FAKE_CLAUDE_OK" && \
    [ -f "$HOME/.claude/projects/test" ] && [ -f "$HOME/.claude/sessions/s1" ] && \
-   [ ! -e "$HOME/.claude/.credentials.json" ] && [ ! -e "$HOME/.claude/newfile" ] && \
-   [ "$(cat "$HOME/.claude/.claude.json")" = '{"staleHost":true}' ] && [ ! -e "$HOME/.claude/backups/new.json" ] && \
+   [ ! -e "$HOME/.claude/.credentials.json" ] && \
+   [ ! -e "$HOME/.claude/backups/new.json" ] && \
+   [ ! -e "$HOME/.claude/session-env/injected.sh" ] && \
+   [ ! -e "$HOME/.claude/shell-snapshots/snap.sh" ] && \
+   [ ! -e "$HOME/.claude/daemon/control.sock" ] && \
+   [ ! -e "$HOME/.claude/ide/9999.lock" ] && \
+   [ "$(cat "$HOME/.claude/daemon.log")" = "host-daemon-log" ] && \
    grep -q "from-host" "$HOME/.claude.json" && ! grep -q "mutated" "$HOME/.claude.json" && \
    [ "$(cat "$HOME/.claude/output-styles/x.md")" = "style" ]; then
-    pass "claude tmpfs_root: seed_file, ephemeral backups, top-level symlink, ro configs, rw state"
+    pass "claude rw_root: RO configs/symlink, private tmpfs session-env/shell-snapshots/ephemerals, seeded ~/.claude.json"
 else
-    fail "claude tmpfs_root (rc=$rc out=$out)"
+    fail "claude rw_root (rc=$rc out=$out)"
+fi
+
+# 2b. Default RW private HOME: atomic rename of seeded ~/.claude.json never mutates host ~/.claude.json.
+cat > "$TEST_ROOT/work/fakebin/claude-seed" <<'EOF'
+#!/bin/sh
+set -e
+grep -q "from-host" "$HOME/.claude.json"
+echo '{"mutated":true}' > "$HOME/.claude.json.tmp"
+mv "$HOME/.claude.json.tmp" "$HOME/.claude.json"
+grep -q "mutated" "$HOME/.claude.json"
+echo SEED_PRIVATE_OK
+EOF
+chmod 755 "$TEST_ROOT/work/fakebin/claude-seed"
+out=""
+rc=0
+out="$(PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- claude-seed 2>&1)" || rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SEED_PRIVATE_OK" && \
+   grep -q "from-host" "$HOME/.claude.json" && ! grep -q "mutated" "$HOME/.claude.json"; then
+    pass "seeded ~/.claude.json edits in private HOME never persist to host"
+else
+    fail "seeded ~/.claude.json isolation (rc=$rc out=$out)"
+fi
+
+# 2c. Validated host CLAUDE_CONFIG_DIR is mounted RW + kept in env; unsafe values are refused.
+CUSTOM_CFG="$TEST_ROOT/custom_claude_cfg"
+mkdir -p "$CUSTOM_CFG"
+printf '{"model":"opus"}\n' > "$CUSTOM_CFG/settings.json"
+printf '{"customSeed":true}\n' > "$CUSTOM_CFG/.claude.json"
+cat > "$TEST_ROOT/work/fakebin/claude-cfgdir" <<'EOF'
+#!/bin/sh
+set -e
+test "$CLAUDE_CONFIG_DIR" = "$1"
+grep -q "opus" "$CLAUDE_CONFIG_DIR/settings.json"
+! sh -c 'echo pwn > "$CLAUDE_CONFIG_DIR/settings.json"' 2>/dev/null
+grep -q "customSeed" "$CLAUDE_CONFIG_DIR/.claude.json"
+echo '{"mutatedCustom":true}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+echo "ephemeral-snap" > "$CLAUDE_CONFIG_DIR/shell-snapshots/s.sh"
+echo "ok" > "$CLAUDE_CONFIG_DIR/shared_marker"
+echo CUSTOM_CFG_OK
+EOF
+chmod 755 "$TEST_ROOT/work/fakebin/claude-cfgdir"
+out=""
+rc=0
+out="$(CLAUDE_CONFIG_DIR="$CUSTOM_CFG" PATH="$TEST_ROOT/work/fakebin:$PATH" \
+    "$BIN" run --sandbox --network none -- claude-cfgdir "$CUSTOM_CFG" 2>&1)" || rc=$?
+bad_rc=0
+bad_out=""
+bad_out="$(CLAUDE_CONFIG_DIR="$HOME" PATH="$TEST_ROOT/work/fakebin:$PATH" \
+    "$BIN" run --sandbox --network none -- claude-cfgdir "$HOME" 2>&1)" || bad_rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "CUSTOM_CFG_OK" && \
+   [ -f "$CUSTOM_CFG/shared_marker" ] && [ ! -e "$CUSTOM_CFG/shell-snapshots/s.sh" ] && \
+   [ "$(cat "$CUSTOM_CFG/.claude.json")" = '{"customSeed":true}' ] && \
+   [ "$bad_rc" -ne 0 ] && printf '%s\n' "$bad_out" | grep -qiE "refused|HOME"; then
+    pass "host CLAUDE_CONFIG_DIR preserved safely (RO settings, private snapshots/.claude.json) and unsafe value refused"
+else
+    fail "CLAUDE_CONFIG_DIR handling (rc=$rc out=$out bad_rc=$bad_rc bad_out=$bad_out)"
+fi
+
+# 2d. OAuth refresh lock coordination (host-held blocks sandbox, sandbox-held blocks host).
+LOCK_HOME="$TEST_ROOT/lock_home"
+mkdir -p "$LOCK_HOME/.config/backmux" "$LOCK_HOME/.local/state/backmux" "$LOCK_HOME/.claude"
+printf '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-expired","refreshToken":"sk-ant-ort01-fake","expiresAt":1000,"scopes":["user:inference"]}}\n' \
+    > "$LOCK_HOME/.claude/.credentials.json"
+chmod 600 "$LOCK_HOME/.claude/.credentials.json"
+
+cat > "$TEST_ROOT/work/fakebin/claude-lock" <<'EOF'
+#!/bin/sh
+set -e
+mode="$1"
+lock="$HOME/.claude/.oauth_refresh.lock"
+if [ "$mode" = "try" ]; then
+    if mkdir "$lock" 2>/dev/null; then
+        rmdir "$lock"
+        echo ACQUIRED
+    else
+        echo BLOCKED
+    fi
+elif [ "$mode" = "hold" ]; then
+    mkdir "$lock"
+    touch "$2"
+    while [ ! -f "$3" ]; do sleep 0.05; done
+    rmdir "$lock"
+    echo RELEASED
+fi
+EOF
+chmod 755 "$TEST_ROOT/work/fakebin/claude-lock"
+
+# Host holds .oauth_refresh.lock -> sandboxed claude is blocked (EEXIST).
+mkdir "$LOCK_HOME/.claude/.oauth_refresh.lock"
+out1="$(HOME="$LOCK_HOME" XDG_CONFIG_HOME="$LOCK_HOME/.config" XDG_STATE_HOME="$LOCK_HOME/.local/state" \
+    PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- claude-lock try 2>&1 || true)"
+rmdir "$LOCK_HOME/.claude/.oauth_refresh.lock"
+out2="$(HOME="$LOCK_HOME" XDG_CONFIG_HOME="$LOCK_HOME/.config" XDG_STATE_HOME="$LOCK_HOME/.local/state" \
+    PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- claude-lock try 2>&1 || true)"
+
+# Sandbox holds .oauth_refresh.lock -> host mkdir is blocked (EEXIST), succeeds after release.
+READY_LOCK="$TEST_ROOT/work/lock_ready"
+GO_LOCK="$TEST_ROOT/work/lock_go"
+rm -f "$READY_LOCK" "$GO_LOCK"
+HOME="$LOCK_HOME" XDG_CONFIG_HOME="$LOCK_HOME/.config" XDG_STATE_HOME="$LOCK_HOME/.local/state" \
+    PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- \
+    claude-lock hold "$READY_LOCK" "$GO_LOCK" >"$TEST_ROOT/lock_hold.out" 2>&1 &
+HOLD_PID=$!
+for _i in $(seq 1 100); do [ -f "$READY_LOCK" ] && break; sleep 0.05; done
+host_blocked=0
+if ! mkdir "$LOCK_HOME/.claude/.oauth_refresh.lock" 2>/dev/null; then
+    host_blocked=1
+fi
+touch "$GO_LOCK"
+wait "$HOLD_PID" || true
+host_after=0
+if mkdir "$LOCK_HOME/.claude/.oauth_refresh.lock" 2>/dev/null; then
+    rmdir "$LOCK_HOME/.claude/.oauth_refresh.lock"
+    host_after=1
+fi
+if printf '%s\n' "$out1" | grep -q "BLOCKED" && printf '%s\n' "$out2" | grep -q "ACQUIRED" && \
+   [ "$host_blocked" -eq 1 ] && [ "$host_after" -eq 1 ] && \
+   grep -q "RELEASED" "$TEST_ROOT/lock_hold.out"; then
+    pass "claude .oauth_refresh.lock coordinates bidirectionally between host and sandbox"
+else
+    fail "claude lock coordination (out1=$out1 out2=$out2 host_blocked=$host_blocked host_after=$host_after)"
+fi
+
+# 2e. Stale-inode regression: host atomically renames new .credentials.json while sandbox is running.
+STALE_HOME="$TEST_ROOT/stale_home"
+mkdir -p "$STALE_HOME/.config/backmux" "$STALE_HOME/.local/state/backmux" "$STALE_HOME/.claude"
+printf '{"token":"token-v1"}\n' > "$STALE_HOME/.claude/.credentials.json"
+chmod 600 "$STALE_HOME/.claude/.credentials.json"
+cat > "$TEST_ROOT/work/fakebin/claude-stale" <<'EOF'
+#!/bin/sh
+set -e
+v1="$(cat "$HOME/.claude/.credentials.json")"
+printf '%s\n' "$v1" > "$1"
+while [ ! -f "$2" ]; do sleep 0.05; done
+cat "$HOME/.claude/.credentials.json"
+EOF
+chmod 755 "$TEST_ROOT/work/fakebin/claude-stale"
+STALE_READY="$TEST_ROOT/work/stale_ready"
+STALE_GO="$TEST_ROOT/work/stale_go"
+rm -f "$STALE_READY" "$STALE_GO"
+HOME="$STALE_HOME" XDG_CONFIG_HOME="$STALE_HOME/.config" XDG_STATE_HOME="$STALE_HOME/.local/state" \
+    PATH="$TEST_ROOT/work/fakebin:$PATH" "$BIN" run --sandbox --network none -- \
+    claude-stale "$STALE_READY" "$STALE_GO" >"$TEST_ROOT/stale.out" 2>&1 &
+STALE_PID=$!
+for _i in $(seq 1 100); do [ -f "$STALE_READY" ] && break; sleep 0.05; done
+printf '{"token":"token-v2"}\n' > "$STALE_HOME/.claude/.credentials.json.tmp.host"
+mv "$STALE_HOME/.claude/.credentials.json.tmp.host" "$STALE_HOME/.claude/.credentials.json"
+touch "$STALE_GO"
+wait "$STALE_PID" || true
+if [ -f "$STALE_READY" ] && grep -q "token-v1" "$STALE_READY" && grep -q "token-v2" "$TEST_ROOT/stale.out"; then
+    pass "running sandboxed claude immediately sees host atomic-renamed .credentials.json (no stale inode)"
+else
+    fail "stale-inode regression (ready=$(cat "$STALE_READY" 2>/dev/null || true) out=$(cat "$TEST_ROOT/stale.out" 2>/dev/null || true))"
 fi
 
 # 3. Symlinked harness root ~/.codex refused.
@@ -128,7 +299,7 @@ else
     fail "symlinked ~/.codex refusal (rc=$rc out=$out)"
 fi
 
-# 4. Real claude: auth status, mcp list, AND PTY launch with seeded ~/.claude.json (no onboarding).
+# 4. Real claude: auth status, mcp list, host-lock coordination, AND PTY launch.
 REAL_CLAUDE=""
 for cand in "$(command -v claude 2>/dev/null || true)" "${REAL_HOME:+$REAL_HOME/.local/bin/claude}"; do
     if [ -n "$cand" ] && [ -x "$cand" ]; then REAL_CLAUDE="$cand"; break; fi
@@ -158,6 +329,22 @@ if [ -n "$REAL_CLAUDE" ]; then
     else
         fail "real claude auth/mcp (rc=$rc rc2=$rc2 auth_out=$auth_out)"
     fi
+
+    # Real claude with expired fake credentials respects host-held .oauth_refresh.lock.
+    EXP_HOME="$TEST_ROOT/exp_claude_home"
+    mkdir -p "$EXP_HOME/.config/backmux" "$EXP_HOME/.local/state/backmux" "$EXP_HOME/.claude/.oauth_refresh.lock"
+    printf '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-expired","refreshToken":"sk-ant-ort01-fake","expiresAt":1000,"scopes":["user:inference"]}}\n' \
+        > "$EXP_HOME/.claude/.credentials.json"
+    chmod 600 "$EXP_HOME/.claude/.credentials.json"
+    printf '{"hasCompletedOnboarding":true,"numStartups":5}\n' > "$EXP_HOME/.claude.json"
+    exp_out="$(HOME="$EXP_HOME" XDG_CONFIG_HOME="$EXP_HOME/.config" XDG_STATE_HOME="$EXP_HOME/.local/state" \
+        timeout 15 "$BIN" run --sandbox --network none -- "$REAL_CLAUDE" auth status 2>&1 || true)"
+    if [ -d "$EXP_HOME/.claude/.oauth_refresh.lock" ] && printf '%s\n' "$exp_out" | grep -q '"loggedIn": true'; then
+        pass "real claude offline respects host-held .oauth_refresh.lock without removing it"
+    else
+        fail "real claude host-lock check (lock_exists=$([ -d "$EXP_HOME/.claude/.oauth_refresh.lock" ] && echo yes || echo no) out=$exp_out)"
+    fi
+    rmdir "$EXP_HOME/.claude/.oauth_refresh.lock" 2>/dev/null || true
 
     # Launch real claude in a backmux PTY pane inside --sandbox --network none.
     ACTIVE_CLAUDE_HOME="$CLAUDE_HOME"

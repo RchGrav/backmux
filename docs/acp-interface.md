@@ -673,8 +673,12 @@ or ACP, for example debugging full-screen terminal programs.
   prison (section 1.1, principle 7). For example, the sandbox gives a
   sandboxed Claude Code the person's own sign-in file and Claude Code's
   lock files, so the sandboxed agent and the person's own Claude Code do
-  not sign each other out. **(decided, the owner, 2026-12-10)** The sign-in
-  file is passed in today; sharing the lock files is in progress.
+  not sign each other out. **(decided, the owner, 2026-12-10)** Implemented:
+  the sandbox shares `~/.claude` (or validated `CLAUDE_CONFIG_DIR`) so
+  `mkdir`-based refresh locks and atomic `.credentials.json` updates
+  coordinate with host Claude Code, while existing configs stay read-only
+  and `session-env`, `shell-snapshots`, and transient directories use
+  private `tmpfs`.
 
 The rest of this section is **(filled in)** unless marked.
 
