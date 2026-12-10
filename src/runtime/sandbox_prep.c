@@ -9,6 +9,19 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 
+static int expand_tilde_path(const char *home, char *path, size_t cap) {
+    if (path[0] != '~' || (path[1] != '/' && path[1] != '\0')) return 0;
+    if (!home || home[0] != '/') return -1;
+    char expanded[BACKMUX_PATH_MAX];
+    if (path[1] == '\0') {
+        if (backmux_checked_snprintf(expanded, sizeof(expanded), "%s", home) != 0) return -1;
+    } else {
+        if (backmux_checked_snprintf(expanded, sizeof(expanded), "%s/%s", home, path + 2) != 0) return -1;
+    }
+    if (backmux_checked_snprintf(path, cap, "%s", expanded) != 0) return -1;
+    return 0;
+}
+
 static void add_hidden_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     if (!cfg || !path || !path[0] || cfg->hidden_count >= BACKMUX_SANDBOX_MAX_HIDDEN) return;
     for (int i = 0; i < cfg->hidden_count; i++) {
@@ -87,6 +100,12 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
+        if (expand_tilde_path(cfg->home, m.host, sizeof(m.host)) != 0 ||
+            expand_tilde_path(cfg->home, m.target, sizeof(m.target)) != 0) {
+            fprintf(stderr, "backmux: error: cannot expand '~' in mount '%s'\n", opts->sandbox_mounts[i]);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
         if (m.host[0] != '/' && cfg->cwd[0]) {
             char abs_host[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(abs_host, sizeof(abs_host), "%s/%s", cfg->cwd, m.host) != 0) {
@@ -142,8 +161,9 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
     for (int i = 0; i < opts->envc; i++) add_allow_env_from_spec(cfg, opts->env[i]);
     for (int i = 0; i < opts->secretc; i++) add_allow_env_from_spec(cfg, opts->secrets[i]);
 
-    /* Always hide the store, vault, and ~/.config/backmux. */
+    /* Always protect the store, vault, and ~/.config/backmux; stage per-launch sandbox HOME in store. */
     if (store && store->base[0]) {
+        (void)backmux_checked_snprintf(cfg->sandbox_dir, sizeof(cfg->sandbox_dir), "%s/sandbox", store->base);
         add_hidden_path(cfg, store->base);
         char vault_path[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(vault_path, sizeof(vault_path), "%s/vault", store->base) == 0) {

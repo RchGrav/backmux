@@ -50,6 +50,7 @@ struct backmux_sandbox_cfg {
     char network[64]; /* "", "none", "host", "default", or network name */
     char cwd[BACKMUX_PATH_MAX];
     char home[BACKMUX_PATH_MAX];
+    char sandbox_dir[BACKMUX_PATH_MAX]; /* <store>/sandbox for per-launch private HOME & root */
     char hidden_paths[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
     int hidden_count;
     char rw_paths[BACKMUX_SANDBOX_MAX_RW][BACKMUX_PATH_MAX];
@@ -74,6 +75,9 @@ struct backmux_sandbox_cfg {
 
 /* Compiled harness writable-paths table (gen/harness_paths.c). */
 extern const char *const backmux_harness_paths_lines[];
+
+/* Compiled read-only host toolchain table (gen/toolchain_paths.c). */
+extern const char *const backmux_toolchain_paths_lines[];
 
 /* Match launched program against data/sandbox/harness-paths.txt, safely create
  * absent 0700 harness directories under HOME (never following symlinks), and

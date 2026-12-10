@@ -39,6 +39,65 @@ static bool path_has_dotdot(const char *p) {
     return false;
 }
 
+bool backmux_sandbox_path_is_under(const char *path, const char *prefix) {
+    if (!path || !prefix || !prefix[0]) return false;
+    size_t plen = strlen(prefix);
+    if (plen == 1 && prefix[0] == '/') return path[0] == '/';
+    while (plen > 1 && prefix[plen - 1] == '/') plen--;
+    return strncmp(path, prefix, plen) == 0 && (path[plen] == '\0' || path[plen] == '/');
+}
+
+static void trim_trailing_slashes(const char *src, char *dst, size_t cap) {
+    size_t n = snprintf(dst, cap, "%s", src ? src : "");
+    if (n >= cap) n = cap - 1;
+    while (n > 1 && dst[n - 1] == '/') dst[--n] = '\0';
+}
+
+static bool check_one_dangerous(const struct backmux_sandbox_cfg *cfg,
+                                const char *norm, const char **reason_out) {
+    if (strcmp(norm, "/") == 0) {
+        if (reason_out) *reason_out = "cannot expose host root '/'";
+        return true;
+    }
+    if (cfg && cfg->home[0]) {
+        char home_norm[BACKMUX_PATH_MAX];
+        trim_trailing_slashes(cfg->home, home_norm, sizeof(home_norm));
+        if (strcmp(norm, home_norm) == 0) {
+            if (reason_out) *reason_out = "cannot expose host HOME directly";
+            return true;
+        }
+    }
+    if (cfg) {
+        for (int i = 0; i < cfg->hidden_count; i++) {
+            if (!cfg->hidden_paths[i][0]) continue;
+            if (backmux_sandbox_path_is_under(cfg->hidden_paths[i], norm)) {
+                if (reason_out) *reason_out = "path contains Backmux store, config, or vault";
+                return true;
+            }
+            if (backmux_sandbox_path_is_under(norm, cfg->hidden_paths[i])) {
+                if (reason_out) *reason_out = "path is inside Backmux store, config, or vault";
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool backmux_sandbox_is_dangerous_host_path(const struct backmux_sandbox_cfg *cfg,
+                                            const char *path,
+                                            const char **reason_out) {
+    if (!path || path[0] != '/') return false;
+    char norm[BACKMUX_PATH_MAX];
+    trim_trailing_slashes(path, norm, sizeof(norm));
+    if (check_one_dangerous(cfg, norm, reason_out)) return true;
+    char resolved[PATH_MAX];
+    if (realpath(norm, resolved) != NULL) {
+        trim_trailing_slashes(resolved, norm, sizeof(norm));
+        if (check_one_dangerous(cfg, norm, reason_out)) return true;
+    }
+    return false;
+}
+
 int backmux_sandbox_parse_mount(const char *spec, struct backmux_sandbox_mount *out,
                                 char *err, size_t err_cap) {
     if (!spec || !spec[0]) {
@@ -83,7 +142,7 @@ int backmux_sandbox_parse_mount(const char *spec, struct backmux_sandbox_mount *
     memcpy(target, rest, target_len);
     target[target_len] = '\0';
 
-    if (target[0] != '/') {
+    if (target[0] != '/' && !(target[0] == '~' && (target[1] == '/' || target[1] == '\0'))) {
         backmux_sandbox_set_err(err, err_cap, "invalid volume target '%s': must be an absolute path", target);
         return -1;
     }
@@ -255,9 +314,16 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
         backmux_sandbox_set_err(err, err_cap, "-p/--publish cannot be combined with --network host");
         return -1;
     }
-    if (cfg->cwd[0] && (cfg->cwd[0] != '/' || path_has_dotdot(cfg->cwd))) {
-        backmux_sandbox_set_err(err, err_cap, "invalid sandbox cwd '%s'", cfg->cwd);
-        return -1;
+    if (cfg->cwd[0]) {
+        if (cfg->cwd[0] != '/' || path_has_dotdot(cfg->cwd)) {
+            backmux_sandbox_set_err(err, err_cap, "invalid sandbox cwd '%s'", cfg->cwd);
+            return -1;
+        }
+        const char *reason = NULL;
+        if (backmux_sandbox_is_dangerous_host_path(cfg, cfg->cwd, &reason)) {
+            backmux_sandbox_set_err(err, err_cap, "sandbox cwd '%s' refused: %s", cfg->cwd, reason);
+            return -1;
+        }
     }
     for (int i = 0; i < cfg->mount_count; i++) {
         const struct backmux_sandbox_mount *m = &cfg->mounts[i];
@@ -265,6 +331,11 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
             path_has_dotdot(m->host) || path_has_dotdot(m->target) ||
             strcmp(m->target, "/") == 0) {
             backmux_sandbox_set_err(err, err_cap, "invalid sandbox mount entry #%d", i + 1);
+            return -1;
+        }
+        const char *reason = NULL;
+        if (backmux_sandbox_is_dangerous_host_path(cfg, m->host, &reason)) {
+            backmux_sandbox_set_err(err, err_cap, "sandbox mount source '%s' refused: %s", m->host, reason);
             return -1;
         }
     }
@@ -320,6 +391,41 @@ void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg) {
             if (cfg->set_env[i].key[0]) {
                 /* overwrite=0: explicit -e KEY=VAL from the user takes precedence. */
                 (void)setenv(cfg->set_env[i].key, cfg->set_env[i].val, 0);
+            }
+        }
+        /* Filter out $HOME/... PATH entries that are not mounted in the sandbox root. */
+        const char *cur_path = getenv("PATH");
+        if (cur_path && cur_path[0] && cfg->home[0]) {
+            size_t cap = strlen(cur_path) + 1;
+            char *out = malloc(cap);
+            if (out) {
+                size_t olen = 0;
+                const char *p = cur_path;
+                while (*p) {
+                    const char *colon = strchr(p, ':');
+                    size_t len = colon ? (size_t)(colon - p) : strlen(p);
+                    bool keep = true;
+                    if (len > 0 && len < BACKMUX_PATH_MAX) {
+                        char ent[BACKMUX_PATH_MAX];
+                        memcpy(ent, p, len);
+                        ent[len] = '\0';
+                        if (backmux_sandbox_path_is_under(ent, cfg->home) && access(ent, F_OK) != 0) {
+                            keep = false;
+                        }
+                    } else if (len == 0) {
+                        keep = false;
+                    }
+                    if (keep && olen + len + 2 <= cap) {
+                        if (olen > 0) out[olen++] = ':';
+                        memcpy(out + olen, p, len);
+                        olen += len;
+                    }
+                    if (!colon) break;
+                    p = colon + 1;
+                }
+                out[olen] = '\0';
+                (void)setenv("PATH", out, 1);
+                free(out);
             }
         }
     }
