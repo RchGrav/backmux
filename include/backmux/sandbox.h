@@ -15,6 +15,13 @@
 #define BACKMUX_SANDBOX_MAX_EPHEMERAL   24
 #define BACKMUX_SANDBOX_MAX_SEEDS       8
 #define BACKMUX_SANDBOX_MAX_ALLOW_ENV   64
+#define BACKMUX_SANDBOX_MAX_PORTS       16
+
+struct backmux_sandbox_port {
+    char host_ip[64];
+    uint16_t host_port;
+    uint16_t sandbox_port;
+};
 
 struct backmux_sandbox_seed {
     char src[BACKMUX_PATH_MAX];
@@ -57,6 +64,10 @@ struct backmux_sandbox_cfg {
     int allow_env_count;
     struct backmux_sandbox_set_env set_env[BACKMUX_SANDBOX_MAX_SET_ENV];
     int set_env_count;
+    struct backmux_sandbox_port ports[BACKMUX_SANDBOX_MAX_PORTS];
+    int port_count;
+    char proxy_bridge_dir[BACKMUX_PATH_MAX]; /* host <store>/sandbox/<id>/bridge */
+    int life_fd; /* write end of host proxy lifetime pipe; -1 = none */
     int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
 };
 
@@ -79,6 +90,10 @@ int backmux_sandbox_validate_tmpfs(const char *path, char *err, size_t err_cap);
 
 /* Validate a --network value ("none", "host", "default", or network name). */
 int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap);
+
+/* Parse [HOSTIP:]HOSTPORT:PORT into *out (default host_ip = "127.0.0.1"). */
+int backmux_sandbox_parse_port(const char *spec, struct backmux_sandbox_port *out,
+                               char *err, size_t err_cap);
 
 /* Validate a complete sandbox configuration before fork. */
 int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,

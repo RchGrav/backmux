@@ -58,7 +58,7 @@ static int enter_namespaces_and_mounts(const struct backmux_sandbox_cfg *cfg,
     /* User + mount namespaces are mandatory; never fall back to Landlock/seccomp alone. */
     int ns_flags = CLONE_NEWUSER | CLONE_NEWNS;
     if (with_pidns) ns_flags |= CLONE_NEWPID;
-    if (!cfg->network[0] || strcmp(cfg->network, "none") == 0) {
+    if (strcmp(cfg->network, "host") != 0) {
         ns_flags |= CLONE_NEWNET;
     }
     if (unshare(ns_flags) != 0) {

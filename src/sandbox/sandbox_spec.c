@@ -5,6 +5,7 @@
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
+#include <arpa/inet.h>
 
 extern char **environ;
 
@@ -129,7 +130,7 @@ int backmux_sandbox_validate_tmpfs(const char *path, char *err, size_t err_cap) 
 
 int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap) {
     if (!net || !net[0]) return 0;
-    if (strcmp(net, "none") == 0 || strcmp(net, "host") == 0) return 0;
+    if (strcmp(net, "none") == 0 || strcmp(net, "host") == 0 || strcmp(net, "default") == 0) return 0;
     size_t len = strlen(net);
     if (len >= 64) {
         backmux_sandbox_set_err(err, err_cap, "invalid --network name: too long");
@@ -137,15 +138,85 @@ int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap)
     }
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)net[i];
-        if (!isalnum(c) && c != '-' && c != '_' && c != '.') {
+        bool alnum = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (i == 0 ? !alnum : !(alnum || c == '-' || c == '_')) {
             backmux_sandbox_set_err(err, err_cap, "invalid --network name '%s'", net);
             return -1;
         }
     }
-    backmux_sandbox_set_err(err, err_cap,
-                            "--network '%s' requires the sandbox network proxy (not yet enabled; use --network none or --network host)",
-                            net);
-    return -1;
+    return 0;
+}
+
+static int parse_u16_port(const char *s, size_t len, uint16_t *out) {
+    if (!s || len == 0 || len > 5) return -1;
+    unsigned long v = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        v = v * 10 + (unsigned long)(s[i] - '0');
+    }
+    if (v == 0 || v > 65535) return -1;
+    *out = (uint16_t)v;
+    return 0;
+}
+
+int backmux_sandbox_parse_port(const char *spec, struct backmux_sandbox_port *out,
+                               char *err, size_t err_cap) {
+    if (!spec || !spec[0]) {
+        backmux_sandbox_set_err(err, err_cap, "invalid port mapping: empty (expected [HOSTIP:]HOSTPORT:PORT)");
+        return -1;
+    }
+    char host_ip[64] = "127.0.0.1";
+    const char *ports_part = spec;
+    const char *last_colon = strrchr(spec, ':');
+    if (!last_colon || last_colon == spec || !last_colon[1]) {
+        backmux_sandbox_set_err(err, err_cap, "invalid port mapping '%s' (expected [HOSTIP:]HOSTPORT:PORT)", spec);
+        return -1;
+    }
+    uint16_t sandbox_port = 0;
+    if (parse_u16_port(last_colon + 1, strlen(last_colon + 1), &sandbox_port) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "invalid sandbox port in '%s' (expected 1-65535)", spec);
+        return -1;
+    }
+    const char *prev_colon = NULL;
+    for (const char *p = last_colon - 1; p >= spec; p--) {
+        if (*p == ':') {
+            prev_colon = p;
+            break;
+        }
+    }
+    uint16_t host_port = 0;
+    if (prev_colon) {
+        size_t ip_len = (size_t)(prev_colon - spec);
+        const char *ip_start = spec;
+        if (ip_len >= 2 && ip_start[0] == '[' && ip_start[ip_len - 1] == ']') {
+            ip_start++;
+            ip_len -= 2;
+        }
+        if (ip_len == 0 || ip_len >= sizeof(host_ip)) {
+            backmux_sandbox_set_err(err, err_cap, "invalid host IP in port mapping '%s'", spec);
+            return -1;
+        }
+        memcpy(host_ip, ip_start, ip_len);
+        host_ip[ip_len] = '\0';
+        struct in_addr v4;
+        struct in6_addr v6;
+        if (inet_pton(AF_INET, host_ip, &v4) != 1 && inet_pton(AF_INET6, host_ip, &v6) != 1) {
+            backmux_sandbox_set_err(err, err_cap, "invalid host IP '%s' in port mapping '%s'", host_ip, spec);
+            return -1;
+        }
+        ports_part = prev_colon + 1;
+    }
+    if (parse_u16_port(ports_part, (size_t)(last_colon - ports_part), &host_port) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "invalid host port in '%s' (expected 1-65535)", spec);
+        return -1;
+    }
+    if (out) {
+        memset(out, 0, sizeof(*out));
+        snprintf(out->host_ip, sizeof(out->host_ip), "%s", host_ip);
+        out->host_port = host_port;
+        out->sandbox_port = sandbox_port;
+    }
+    return 0;
 }
 
 int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
@@ -175,7 +246,15 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
         backmux_sandbox_set_err(err, err_cap, "too many writable sandbox paths (max %d)", BACKMUX_SANDBOX_MAX_RW);
         return -1;
     }
+    if (cfg->port_count < 0 || cfg->port_count > BACKMUX_SANDBOX_MAX_PORTS) {
+        backmux_sandbox_set_err(err, err_cap, "too many published ports (max %d)", BACKMUX_SANDBOX_MAX_PORTS);
+        return -1;
+    }
     if (backmux_sandbox_validate_network(cfg->network, err, err_cap) != 0) return -1;
+    if (cfg->port_count > 0 && strcmp(cfg->network, "host") == 0) {
+        backmux_sandbox_set_err(err, err_cap, "-p/--publish cannot be combined with --network host");
+        return -1;
+    }
     if (cfg->cwd[0] && (cfg->cwd[0] != '/' || path_has_dotdot(cfg->cwd))) {
         backmux_sandbox_set_err(err, err_cap, "invalid sandbox cwd '%s'", cfg->cwd);
         return -1;

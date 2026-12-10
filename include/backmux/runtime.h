@@ -64,6 +64,8 @@ struct backmux_start_options {
     char **sandbox_mounts;
     int sandbox_tmpfsc;
     char **sandbox_tmpfs;
+    int sandbox_portc;
+    char **sandbox_ports;
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);
@@ -219,7 +221,7 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
 /* backmux secret set|ls|rm|get (src/runtime/secret_cmd.c). */
 int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 /* backmux network ls|create|inspect|rm (src/runtime/network_cmd.c). */
-int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
+int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv);
 /* backmux mcp add|ls|rm and broker mode (src/runtime/mcp_cmd.c). */
 int backmux_cmd_mcp_action(int argc, char **argv);
 /* The saved detach-size default: 0 with the size, 1 when unset, -1 (message

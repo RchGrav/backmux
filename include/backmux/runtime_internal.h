@@ -212,4 +212,14 @@ int backmux_recipe_copy_sandbox(struct backmux_recipe *dst, const struct backmux
 void backmux_recipe_free_launch_lists(struct backmux_recipe *r);
 int backmux_report_start_failure(const char *name, int err_no, const char *detail);
 
+/* Host-side sandbox proxy lifecycle and live network switching (runtime/sandbox_proxy.c). */
+int backmux_sandbox_proxy_start(const struct backmux_store *store, const char *id,
+                                struct backmux_sandbox_cfg *cfg);
+int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
+                                        const struct backmux_store *user_store,
+                                        const struct backmux_store *system_store,
+                                        const char *home,
+                                        const char *net_name,
+                                        const char *target_token);
+
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

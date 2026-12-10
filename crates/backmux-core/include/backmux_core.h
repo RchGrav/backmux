@@ -323,6 +323,40 @@ int bm_interface_run(const bm_interface_cfg_t *cfg,
                      char *err,
                      size_t err_cap);
 
+/* --- Sandbox HTTP/HTTPS allow-list proxy and port forwarder --- */
+
+typedef struct {
+    const char *host_ip;
+    uint16_t host_port;
+    uint16_t sandbox_port;
+} bm_sandbox_port_t;
+
+typedef struct {
+    const char *sandbox_dir;
+    const char *network_name;
+    const char *const *allow_hosts;
+    size_t allow_host_count;
+    const bm_sandbox_port_t *ports;
+    size_t port_count;
+    int allow_loopback;
+    int ready_fd;
+    int life_fd;
+} bm_sandbox_proxy_cfg_t;
+
+/* Runs the host-side sandbox proxy server on `<sandbox_dir>/bridge/proxy.sock`
+ * and `<sandbox_dir>/ctl.sock` until `life_fd` reaches EOF. */
+int bm_sandbox_proxy_run(const bm_sandbox_proxy_cfg_t *cfg,
+                         char *err,
+                         size_t err_cap);
+
+/* Atomically replaces a running sandbox proxy's allow-list via `ctl_sock_path`. */
+int bm_sandbox_proxy_reload(const char *ctl_sock_path,
+                            const char *network_name,
+                            const char *const *allow_hosts,
+                            size_t allow_host_count,
+                            char *err,
+                            size_t err_cap);
+
 #ifdef __cplusplus
 }
 #endif

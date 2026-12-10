@@ -9,6 +9,7 @@
 #include "backmux/console.h"
 #include "backmux/access.h"
 #include "backmux/output.h"
+#include "backmux/sandbox.h"
 
 /* runtime/start: launch orchestration — hashed-id reservation (via the store
  * reserve API), name generation, recipe capture, transactional record+index
@@ -414,6 +415,7 @@ static void launch_undo(struct launch_undo *u) {
     if (u->unlink_log && u->log_path[0]) backmux_unlink_log_artifacts(u->log_path);
     if (u->console_sock[0]) unlink(u->console_sock);
     free_launch_and_observed_argv(u->launch_argv, u->observed_argv, u->argc);
+    if (u->sandbox_cfg && u->sandbox_cfg->life_fd >= 0) close(u->sandbox_cfg->life_fd);
     free(u->sandbox_cfg);
     u->launch_argv = u->observed_argv = NULL;
     u->sandbox_cfg = NULL;
@@ -709,6 +711,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     bool fallback = !brokered && backmux_console_fallback_selected();
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
+    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg) != 0) { launch_undo(&u); return 1; }
     pid_t pid = fork();
     if (pid < 0) { backmux_child_secrets_clear(); launch_die(&u, "backmux: fork failed"); }
     if (pid == 0) {
@@ -797,6 +800,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     }
 
     backmux_child_secrets_clear();
+    if (u.sandbox_cfg && u.sandbox_cfg->life_fd >= 0) { close(u.sandbox_cfg->life_fd); u.sandbox_cfg->life_fd = -1; }
     u.reap_pid = pid;
     u.group = pid;
     u.supervisor = pid;
@@ -847,6 +851,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         }
         pid = target_pid;
         backmux_child_secrets_clear();
+    if (u.sandbox_cfg && u.sandbox_cfg->life_fd >= 0) { close(u.sandbox_cfg->life_fd); u.sandbox_cfg->life_fd = -1; }
     u.reap_pid = pid;
         u.group = pid;
     }

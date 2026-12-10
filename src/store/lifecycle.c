@@ -180,6 +180,7 @@ void backmux_free_run_record(struct backmux_run_record *r) {
     backmux_free_argv_alloc(r->recipe.secrets, r->recipe.secretc);
     backmux_free_argv_alloc(r->recipe.sandbox_mounts, r->recipe.sandbox_mountc);
     backmux_free_argv_alloc(r->recipe.sandbox_tmpfs, r->recipe.sandbox_tmpfsc);
+    backmux_free_argv_alloc(r->recipe.sandbox_ports, r->recipe.sandbox_portc);
     backmux_free_argv_alloc(r->observed_argv, r->observed_argc);
     backmux_free_argv_alloc(r->initial.argv, r->initial.argc);
     backmux_free_argv_alloc(r->initial.env, r->initial.envc);
@@ -189,12 +190,14 @@ void backmux_free_run_record(struct backmux_run_record *r) {
     r->recipe.secrets = NULL;
     r->recipe.sandbox_mounts = NULL;
     r->recipe.sandbox_tmpfs = NULL;
+    r->recipe.sandbox_ports = NULL;
     r->observed_argv = NULL;
     r->recipe.argc = 0;
     r->recipe.envc = 0;
     r->recipe.secretc = 0;
     r->recipe.sandbox_mountc = 0;
     r->recipe.sandbox_tmpfsc = 0;
+    r->recipe.sandbox_portc = 0;
     r->observed_argc = 0;
     r->initial.argv = r->initial.env = NULL;
     r->initial.argc = r->initial.envc = 0;
