@@ -7,23 +7,24 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::Line;
 
 use super::agent_cmd::{
-    handle_default_cmd, inspect_broker, live_brokers, plan, start_broker, AgentPlan, BrokerRecord,
+    handle_default_cmd, inspect_broker, live_brokers, plan, resolve_launch_policy_and_sandbox,
+    start_broker, AgentPlan, BrokerRecord,
 };
 use super::agent_conn::{ConnEvent, Connection};
-use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
+use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt};
 use super::agent_tasks::{LoadedRegistry, PendingTask, TaskFinished};
 use super::commands::TranscriptEntry;
+use super::config_picker::{ConfigPicker, PolicyChoice};
 use super::diff_files::SessionDiffs;
 use super::menu::CommandMenu;
 use super::permission::{PermKey, PermissionBox};
 use super::session::{Effect, Session, SessionTarget};
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
-use super::tool_view::{agent_panel_lines, working_status_line};
+use super::tool_view::working_status_line;
 use super::transcript_view::TranscriptView;
 use super::wakeup::WakeSender;
 use crate::acp::harnesses::same_harness_or_id;
@@ -47,17 +48,31 @@ fn client_name(chat_name: Option<&str>) -> String {
 pub struct AgentPane {
     store: Option<PathBuf>,
     cwd: PathBuf,
-    attached: Option<(Session, Connection)>,
-    pending: Option<PendingTask>,
-    picker: Option<AgentPicker>,
-    install_prompt: Option<InstallPrompt>,
-    transcript_view: TranscriptView,
-    wake: Option<WakeSender>,
+    pub(crate) attached: Option<(Session, Connection)>,
+    pub(crate) pending: Option<PendingTask>,
+    pub(crate) picker: Option<AgentPicker>,
+    pub(crate) install_prompt: Option<InstallPrompt>,
+    pub(crate) config_picker: Option<ConfigPicker>,
+    /// Interface-wide `--dangerously-skip-permissions` flag (never mutated by `/permissions`).
+    pub(crate) skip_permissions: bool,
+    pub(crate) transcript_view: TranscriptView,
+    pub(crate) wake: Option<WakeSender>,
 }
 
 impl AgentPane {
-    pub fn new(store: Option<PathBuf>, cwd: &Path) -> Self {
-        Self { store, cwd: cwd.to_path_buf(), attached: None, pending: None, picker: None, install_prompt: None, transcript_view: TranscriptView::default(), wake: None }
+    pub fn new(store: Option<PathBuf>, cwd: &Path, skip_permissions: bool) -> Self {
+        Self {
+            store,
+            cwd: cwd.to_path_buf(),
+            attached: None,
+            pending: None,
+            picker: None,
+            install_prompt: None,
+            config_picker: None,
+            skip_permissions,
+            transcript_view: TranscriptView::default(),
+            wake: None,
+        }
     }
 
     pub fn with_wake(mut self, wake: WakeSender) -> Self {
@@ -76,8 +91,18 @@ impl AgentPane {
         let Some(store) = self.store.clone() else { return Vec::new() };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        self.pending = Some(PendingTask::spawn_start(store, home, self.cwd.clone(), default_agent.to_string(), cname, self.wake.clone()));
-        vec![TranscriptEntry::Notice(format!("Starting default agent {default_agent}… (Esc to cancel)"))]
+        self.pending = Some(PendingTask::spawn_start(
+            store,
+            home,
+            self.cwd.clone(),
+            default_agent.to_string(),
+            cname,
+            self.skip_permissions.then_some(PolicyChoice::AllowAll),
+            self.wake.clone(),
+        ));
+        vec![TranscriptEntry::Notice(format!(
+            "Starting default agent {default_agent}… (Esc to cancel)"
+        ))]
     }
 
     /// `/agent ARGS`: handles immediate commands or loads the registry on a
@@ -95,7 +120,9 @@ impl AgentPane {
         }
         if args.iter().any(|a| a == "--") {
             return match plan(args, &[], &[]) {
-                Ok(AgentPlan::Start { harness, command }) => self.launch_broker(&harness, &command),
+                Ok(AgentPlan::Start { harness, command, policy, no_sandbox }) => {
+                    self.launch_broker(&harness, &command, policy.as_deref(), no_sandbox)
+                }
                 Err(msg) => vec![TranscriptEntry::Notice(msg)],
                 _ => Vec::new(),
             };
@@ -140,7 +167,7 @@ impl AgentPane {
                 ));
                 Vec::new()
             }
-            Ok(AgentPlan::Start { harness, command }) => {
+            Ok(AgentPlan::Start { harness, command, policy, no_sandbox }) => {
                 if command.is_empty() {
                     let pos = loaded.entries.iter().position(|e| e.agent.id.eq_ignore_ascii_case(&harness))
                         .or_else(|| loaded.entries.iter().position(|e| same_harness_or_id(&e.agent.id, &harness)));
@@ -161,77 +188,39 @@ impl AgentPane {
                                     .then(|| TranscriptEntry::Notice("registry changed; /agent to review".into()))
                                     .into_iter()
                                     .collect();
-                                out.extend(self.launch_broker(&harness, &command));
+                                out.extend(self.launch_broker(&harness, &command, policy.as_deref(), no_sandbox));
                                 return out;
                             }
                         }
                     }
                 }
-                self.launch_broker(&harness, &command)
+                self.launch_broker(&harness, &command, policy.as_deref(), no_sandbox)
             }
             Ok(AgentPlan::Attach { target }) => self.attach_broker(&target),
         }
     }
 
-    /// Handles a key while the `/agent` registry selector is open.
-    pub fn picker_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
-        let Some(picker) = self.picker.as_mut() else {
-            return Vec::new();
-        };
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let act = picker.handle_key(code, &home);
-        if !matches!(act, PickerAction::Stay) {
-            self.picker = None;
-        }
-        self.finish_picker_action(act)
-    }
-
-    /// Handles a key while the first-install confirmation prompt is open.
-    pub fn install_prompt_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
-        let Some(prompt) = self.install_prompt.as_ref() else {
-            return Vec::new();
-        };
-        let act = prompt.handle_key(code);
-        if !matches!(act, PickerAction::Stay) {
-            self.install_prompt = None;
-        }
-        self.finish_picker_action(act)
-    }
-
-    fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
-        match act {
-            PickerAction::Stay | PickerAction::Close => Vec::new(),
-            PickerAction::Notice(msg) => vec![TranscriptEntry::Notice(msg)],
-            PickerAction::Prompt(prompt) => {
-                self.install_prompt = Some(*prompt);
-                Vec::new()
-            }
-            PickerAction::InstallBackground(prompt) => {
-                let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-                let agent_id = prompt.agent.id.clone();
-                self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
-                vec![TranscriptEntry::Notice(format!(
-                    "Installing {agent_id}… (Esc to cancel)"
-                ))]
-            }
-            PickerAction::Start { harness, notice } => {
-                let mut out: Vec<TranscriptEntry> =
-                    notice.into_iter().map(TranscriptEntry::Notice).collect();
-                out.extend(self.launch_broker(&harness, &[]));
-                out
-            }
-        }
-    }
-
-    fn launch_broker(&mut self, harness: &str, command: &[String]) -> Vec<TranscriptEntry> {
+    pub(crate) fn launch_broker(
+        &mut self,
+        harness: &str,
+        command: &[String],
+        explicit_policy: Option<&str>,
+        no_sandbox: bool,
+    ) -> Vec<TranscriptEntry> {
         let Some(store) = self.store.clone() else {
             return vec![TranscriptEntry::Notice("The Backmux store cannot be found, so no agent can start.".into())];
         };
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        let id = match start_broker(harness, command, &self.cwd) {
+        let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(explicit_policy, no_sandbox);
+        let id = match start_broker(harness, command, &self.cwd, launch_pol.as_deref(), sb_mode) {
             Ok(id) => id,
             Err(msg) => return vec![TranscriptEntry::Notice(msg)],
+        };
+        let desired_policy = if explicit_policy.is_some() {
+            None
+        } else {
+            self.skip_permissions.then_some(PolicyChoice::AllowAll)
         };
         let target = SessionTarget {
             broker_id: id,
@@ -240,6 +229,7 @@ impl AgentPane {
             cwd: self.cwd_text(),
             want_control: true,
             client_name: cname,
+            desired_policy,
         };
         self.connect_target(&store, target, true)
     }
@@ -265,6 +255,7 @@ impl AgentPane {
             cwd: self.cwd_text(),
             want_control: false,
             client_name: cname,
+            desired_policy: self.skip_permissions.then_some(PolicyChoice::AllowAll),
         };
         self.connect_target(&store, target, false)
     }
@@ -313,7 +304,7 @@ impl AgentPane {
                                 "Installed {agent_id} into {}.",
                                 install_dir.display()
                             ))];
-                            v.extend(self.launch_broker(&agent_id, &[]));
+                            v.extend(self.launch_broker(&agent_id, &[], None, false));
                             v
                         }
                         Ok(InstallOutcome::NeedsConfirm(_)) => {
@@ -337,7 +328,18 @@ impl AgentPane {
                 ConnEvent::Connected => effects.extend(session.start()),
                 ConnEvent::Line(line) => effects.extend(session.handle_line(&line)),
                 ConnEvent::Closed(why) => {
-                    effects.extend(session.closed(&why));
+                    let detail = if session.saw_clean_exit() {
+                        None
+                    } else {
+                        self.store
+                            .as_deref()
+                            .and_then(|st| super::agent_popups::read_broker_failure_detail(st, session.broker_id()))
+                    };
+                    let msg = match detail {
+                        Some(d) if !why.contains(&d) => format!("{why}: {d}"),
+                        _ => why,
+                    };
+                    effects.extend(session.closed(&msg));
                     ended = true;
                     break;
                 }
@@ -366,7 +368,7 @@ impl AgentPane {
         out
     }
 
-    fn with_session(&mut self, act: impl FnOnce(&mut Session) -> Vec<Effect>) -> Vec<TranscriptEntry> {
+    pub(crate) fn with_session(&mut self, act: impl FnOnce(&mut Session) -> Vec<Effect>) -> Vec<TranscriptEntry> {
         let effects = match self.attached.as_mut() {
             Some((session, _)) => act(session),
             None => return vec![TranscriptEntry::Notice("No agent is attached. Run /agent to start one.".into())],
@@ -434,37 +436,21 @@ impl AgentPane {
         Some(1000u128.saturating_sub(elapsed.as_millis() % 1000).clamp(1, 1000) as i32)
     }
 
-    /// Ctrl-O: opens or closes the full detailed transcript view.
-    pub fn toggle_transcript(&mut self) -> Vec<TranscriptEntry> {
-        if self.transcript_view.is_open() {
-            self.transcript_view.close();
-            return Vec::new();
-        }
-        if !self.attached.as_ref().is_some_and(|(s, _)| !s.detailed_transcript().is_empty()) {
-            return vec![TranscriptEntry::Notice("No transcript details yet.".into())];
-        }
-        self.transcript_view.open();
-        Vec::new()
-    }
-
-    /// Handles a key while the Ctrl-O detailed transcript view is open.
-    pub fn transcript_key(&mut self, key: KeyEvent, width: u16, max_rows: usize) {
-        let Some((session, _)) = &self.attached else { self.transcript_view.close(); return; };
-        let total = session.detailed_transcript().render_lines(usize::from(width.max(10))).len();
-        self.transcript_view.handle_key(key, total, max_rows.saturating_sub(1).max(1));
-    }
-
     /// Copies the session's state into the status line and its commands into
     /// the menu.
     pub fn sync(&mut self, status: &mut StatusState, menu: &mut CommandMenu) {
+        status.policy = self.active_status_policy();
         if self.pending.is_some() {
             status.session = SessionState::Connecting;
+            status.sandboxed = None;
             return;
         }
         match self.attached.as_mut() {
             Some((session, _)) => {
                 status.session = session.state();
                 status.agent = Some(session.agent_status());
+                status.sandboxed = (status.session != SessionState::Connecting)
+                    .then(|| session.is_sandboxed());
                 if let Some(commands) = session.take_commands() {
                     menu.set_harness_commands(commands);
                 }
@@ -472,25 +458,10 @@ impl AgentPane {
             None if status.agent.is_some() || status.session != SessionState::IdleNoAgent => {
                 status.session = SessionState::IdleNoAgent;
                 status.agent = None;
+                status.sandboxed = None;
                 menu.set_harness_commands(Vec::new());
             }
-            None => {}
+            None => status.sandboxed = None,
         }
-    }
-
-    /// Active permission box lines for the `Ctrl-O` overlay footer, if any.
-    pub fn permission_overlay_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.attached.as_ref().and_then(|(s, _)| s.turn().permission_box()).map_or_else(Vec::new, |b| b.lines(width))
-    }
-
-    /// Full-screen lines for the `Ctrl-O` alternate-screen overlay.
-    pub fn transcript_overlay_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
-        self.attached.as_ref().map_or_else(Vec::new, |(s, _)| self.transcript_view.panel_lines(s.detailed_transcript(), width, max_rows))
-    }
-
-    /// The rows above the working status line / input: running tool calls,
-    /// plan, streaming text, queued prompts, and any open permission box.
-    pub fn panel_lines(&self, width: u16, _max_rows: usize) -> Vec<Line<'static>> {
-        self.attached.as_ref().map_or_else(Vec::new, |(s, _)| agent_panel_lines(s, width))
     }
 }

@@ -134,6 +134,8 @@ static int refuse(const char *fmt, const char *arg) {
 
 int backmux_start_remote(const struct backmux_invocation *inv, const struct backmux_store *store,
                          const struct backmux_start_options *opts) {
+    if (opts->sandbox || (opts->policy && opts->policy[0]))
+        return refuse("%s cannot be combined with --host yet", opts->sandbox ? "--sandbox" : "--policy");
     const char *home = getenv("HOME");
     struct backmux_remote machine;
     char now[ALIAS_MAX_LEN + 1]; /* a name from before backmux remote rename */

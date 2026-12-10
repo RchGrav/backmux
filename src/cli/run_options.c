@@ -64,6 +64,7 @@ struct backmux_start_options cli_start_options_from_run(const struct cli_run_opt
         .sandbox_tmpfs = run->sandbox_tmpfs,
         .sandbox_portc = run->sandbox_portc,
         .sandbox_ports = run->sandbox_ports,
+        .policy = run->policy,
     };
 }
 
@@ -104,7 +105,7 @@ static bool parse_docker_run_flag(const char *arg,
 
 /* ---- launch options: one table drives both spellings of every value flag ---- */
 
-enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY, OPT_VOLUME, OPT_TMPFS, OPT_NETWORK, OPT_PUBLISH };
+enum run_opt_id { OPT_NAME, OPT_HOST, OPT_ENV, OPT_ENV_FILE, OPT_SECRET, OPT_DETACH_KEYS, OPT_CHAT_KEY, OPT_RESTART, OPT_RESTART_DELAY, OPT_VOLUME, OPT_TMPFS, OPT_NETWORK, OPT_PUBLISH, OPT_POLICY };
 
 /* Rows with eq_form accept both --flag value and --flag=value. */
 static const struct run_value_opt {
@@ -127,6 +128,7 @@ static const struct run_value_opt {
     {NULL, "--network", true, OPT_NETWORK},
     {NULL, "--net", true, OPT_NETWORK},
     {"-p", "--publish", true, OPT_PUBLISH},
+    {NULL, "--policy", true, OPT_POLICY},
 };
 
 /* Command names take precedence over process names at the top level.
@@ -190,13 +192,26 @@ static int apply_run_value_opt(enum run_opt_id id, const char *value, struct cli
         return 0;
     case OPT_PUBLISH:
         return append_str_opt(value, &run->sandbox_ports, &run->sandbox_portc);
+    case OPT_POLICY:
+        if (!value || !value[0]) {
+            fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        run->policy = value;
+        return 0;
     }
     return 1;
 }
 
 int cli_validate_sandbox_options(const struct cli_run_options *run) {
     if (!run) return 0;
+    if ((run->sandbox || (run->policy && run->policy[0])) && run->host && run->host[0]) {
+        fprintf(stderr, "backmux: error: %s cannot be combined with --host yet\n",
+                run->sandbox ? "--sandbox" : "--policy");
+        return BACKMUX_EXIT_USAGE;
+    }
     if (!run->sandbox) {
+        if (run->policy) return 0;
         if (run->sandbox_mountc > 0) {
             fprintf(stderr,
                     "backmux: error: Backmux is not containerized and does not mount or remap volumes; pass host paths directly or use --sandbox to enable isolation\n");

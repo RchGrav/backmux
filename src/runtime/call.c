@@ -166,7 +166,7 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         .existing_record = &old,
         .inherited_home = old.dynamic_home ? home : NULL,
         .env_source = old.recipe.has_env_source ? old.recipe.env_source : NULL,
-        .sandbox = old.recipe.sandbox,
+        .sandbox = old.recipe.has_policy ? old.recipe.sandbox_explicit : old.recipe.sandbox,
         .sandbox_read_only = old.recipe.sandbox_read_only,
         .sandbox_network = old.recipe.has_sandbox_network ? old.recipe.sandbox_network : NULL,
         .sandbox_mountc = old.recipe.sandbox_mountc,
@@ -175,6 +175,7 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         .sandbox_tmpfs = old.recipe.sandbox_tmpfs,
         .sandbox_portc = old.recipe.sandbox_portc,
         .sandbox_ports = old.recipe.sandbox_ports,
+        .policy = old.recipe.has_policy ? old.recipe.policy : NULL,
     };
     int rc = backmux_perform_start_options(inv, store, &opts);
     backmux_restore_free(&plan);

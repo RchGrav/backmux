@@ -11,6 +11,8 @@ dir ~/.cargo/bin
 dir ~/.rustup
 dir ~/.nvm
 dir ~/.fnm
+dir ~/.local/share/fnm
+dir ~/.local/share/uv
 dir ~/.volta
 dir ~/.bun/bin
 dir ~/go/bin

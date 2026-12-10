@@ -14,6 +14,8 @@ pub struct bm_interface_cfg_t {
     pub cwd: *const c_char,
     /// The user's store directory, where ACP broker sockets are; may be null.
     pub store_dir: *const c_char,
+    /// Nonzero for `--dangerously-skip-permissions`.
+    pub skip_permissions: c_int,
 }
 
 /// Runs the Backmux primary-screen interactive interface until exit.
@@ -60,7 +62,8 @@ pub unsafe extern "C" fn bm_interface_run(
             }
         };
 
-        match ui::run(InterfaceConfig { version, cwd, store_dir }) {
+        let skip_permissions = cfg_ref.skip_permissions != 0;
+        match ui::run(InterfaceConfig { version, cwd, store_dir, skip_permissions }) {
             Ok(()) => BM_OK,
             Err(UiError::NotATty) => {
                 write_error(err, err_cap, "backmux interface requires a terminal");

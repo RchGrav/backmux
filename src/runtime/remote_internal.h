@@ -3,6 +3,7 @@
  * share: the transport (remote_connect.c) and what a machine is
  * (remote_probe.c). */
 #include "backmux/remote.h"
+#include "backmux_core.h"
 
 struct backmux_remote;
 
@@ -255,3 +256,20 @@ struct remote_auth_approval {
 enum shim_oauth_decision remote_auth_approve_start(void *vctx, const char *url, char *err, size_t err_n);
 enum shim_oauth_decision remote_auth_approve_poll(struct remote_auth_approval *ctx, char *err, size_t err_n);
 void remote_auth_approve_cancel(struct remote_auth_approval *ctx);
+
+/* Durable ACP broker serve, sandbox launch, and record launch (remote_acp_serve.c, remote_acp_sandbox.c). */
+struct remote_acp_sandbox_ctx {
+    const struct backmux_store *store;
+    const char *backmux_bin;
+};
+int remote_acp_sandbox_spawn(void *vctx, const char *id, const char *cwd, const char *policy_name,
+                             const char *mcp_bridge_dir,
+                             const char *const *argv, size_t argc,
+                             const char *const *env_pairs, size_t env_count,
+                             bm_acp_sandbox_child_t *out, char *err, size_t err_cap);
+int remote_acp_run_broker(const struct backmux_store *store, const char *host, const char *cwd,
+                          const char *agent, const char *session_id, bool use_vault, int argc, char **argv);
+int remote_acp_serve(const struct backmux_store *store, int argc, char **argv);
+int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
+                               const char *cwd, const char *agent, const char *policy,
+                               int sandbox_mode, bool use_vault, int argc, char **argv);

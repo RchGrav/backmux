@@ -14,6 +14,7 @@ fn target(want_control: bool) -> SessionTarget {
         cwd: "/work".into(),
         want_control,
         client_name: "rich's interface".into(),
+        desired_policy: None,
     }
 }
 
@@ -97,7 +98,7 @@ fn joined_v1() -> Session {
 fn joins_replays_and_reports_status_and_commands() {
     let mut s = joined_v1();
     assert_eq!(s.state(), SessionState::Idle { controlling: true });
-    assert_eq!(s.agent_status().format_right(), "fake · opus · thinking: high");
+    assert_eq!(s.agent_status().format_right(), "fake · opus · thinking: high · mode: Default");
     let cmds = s.take_commands().expect("commands");
     assert_eq!(cmds[0].slash_name(), "/review");
     assert_eq!(cmds[0].usage, "path");

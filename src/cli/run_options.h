@@ -34,6 +34,7 @@ struct cli_run_options {
     int sandbox_tmpfsc;
     char **sandbox_ports;
     int sandbox_portc;
+    const char *policy;
 };
 
 void cli_free_run_options(struct cli_run_options *run);

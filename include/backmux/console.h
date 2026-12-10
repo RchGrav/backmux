@@ -242,6 +242,8 @@ bool backmux_agent_word(char *const *argv, int argc, char *out, size_t n);
 bool backmux_agent_of_process(pid_t pid, char *out, size_t n);
 /* A process record: the program it was started as, then (running) what runs now. */
 bool backmux_agent_of_record(const struct backmux_run_record *r, char *out, size_t n);
+/* Uncached check of whether a known agent harness holds the PTY's foreground pgrp. */
+bool backmux_agent_in_foreground(int pty_fd, pid_t root_pid, char *out, size_t n);
 
 /* The compositor takes the terminal from the start and keeps it - the bar,
  * chat open - instead of plain attach: backmux shell, the one launch meant

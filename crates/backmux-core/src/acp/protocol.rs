@@ -370,6 +370,22 @@ pub fn backmux_mcp_server_config(backmux_bin: &str, backmux_session_id: &str) ->
     }
 }
 
+/// Builds the ACP `mcpServers` entry for a sandboxed agent connecting to the
+/// host broker's MCP Unix socket bridge.
+pub fn backmux_mcp_bridge_config(backmux_bin: &str, bridge_sock: &str) -> McpServerConfig {
+    McpServerConfig {
+        transport_type: default_stdio_type(),
+        name: "backmux".to_string(),
+        command: backmux_bin.to_string(),
+        args: vec![
+            "mcp".to_string(),
+            "--bridge".to_string(),
+            bridge_sock.to_string(),
+        ],
+        env: Vec::new(),
+    }
+}
+
 /// Ensures `params["mcpServers"]` contains the Backmux MCP server entry.
 pub fn inject_backmux_mcp_server(params: &mut Value, cfg: &McpServerConfig) {
     let Some(obj) = params.as_object_mut() else {

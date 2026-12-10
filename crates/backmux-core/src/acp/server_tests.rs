@@ -376,7 +376,7 @@ fn controller_observer_allowlist_take_control_id_remap_and_errors() {
 }
 
 #[test]
-fn pending_permission_queued_without_controller_and_replayed_as_answered() {
+fn pending_permission_answered_by_controller_and_replayed_as_answered() {
     let store = temp_store("perm");
     let masker = Arc::new(SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap());
     let (b2a_r, b2a_w) = pipe_pair();
@@ -399,11 +399,26 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
             };
             writeln!(a2b_w, "{resp}").unwrap();
         }
+        // With no controller attached, a permission request is denied (never approved!).
         writeln!(a2b_w, "{}", json!({
-            "jsonrpc": "2.0", "id": 777, "method": "session/request_permission",
-            "params": {"sessionId": "sess-perm", "toolCall": {"title": "deploy_prod"},
+            "jsonrpc": "2.0", "id": 776, "method": "session/request_permission",
+            "params": {"sessionId": "sess-perm", "toolCall": {"title": "unattended"},
                        "options": [{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"}]}
         })).unwrap();
+        line.clear();
+        if reader.read_line(&mut line).unwrap() > 0 {
+            let denied: Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(denied["result"]["outcome"]["outcome"], "cancelled");
+        }
+        // Wait for controller's prompt before sending the interactive permission request.
+        line.clear();
+        if reader.read_line(&mut line).unwrap() > 0 {
+            writeln!(a2b_w, "{}", json!({
+                "jsonrpc": "2.0", "id": 777, "method": "session/request_permission",
+                "params": {"sessionId": "sess-perm", "toolCall": {"title": "deploy_prod"},
+                           "options": [{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"}]}
+            })).unwrap();
+        }
         line.clear();
         if reader.read_line(&mut line).unwrap() > 0 {
             *perm_clone.lock().unwrap() = serde_json::from_str(line.trim()).unwrap();
@@ -439,7 +454,13 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
     // At v1, no invented session/update replay_complete — only _backmux/event.
     assert!(v1_replay.iter().all(|m| m["method"] == "_backmux/event"));
 
-    let perm_req = ctrl.recv();
+    ctrl.send(&json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "sess-perm", "prompt": []}}));
+    let perm_req = loop {
+        let m = ctrl.recv();
+        if m["method"] == "session/request_permission" {
+            break m;
+        }
+    };
     assert_eq!(perm_req["method"], "session/request_permission");
     assert_ne!(perm_req["id"], json!(777));
 
@@ -462,7 +483,8 @@ fn pending_permission_queued_without_controller_and_replayed_as_answered() {
     assert!(replayed.iter().all(|m| m.get("id").is_none()));
     let event_types: Vec<&Value> = replayed.iter().map(|m| &m["params"]["event"]["type"]).collect();
     let asked = event_types.iter().position(|t| *t == "permission_requested");
-    assert!(asked.is_some() && asked < event_types.iter().position(|t| *t == "permission_answered"), "{event_types:?}");
+    let answered = event_types.iter().rposition(|t| *t == "permission_answered");
+    assert!(asked.is_some() && asked < answered, "{event_types:?}");
     assert!(replayed.iter().any(|m| {
         m["method"] == "_backmux/event"
             && m["params"]["event"]["type"] == "permission_answered"

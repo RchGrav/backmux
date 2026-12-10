@@ -151,6 +151,7 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
                 },
             ));
             lines.push(note("  Saves with backmux config set to ~/.config/backmux/config."));
+            lines.push(note("  Writes default policy to ~/.config/backmux/policies/default.txt if absent."));
         }
     }
 
@@ -278,6 +279,7 @@ mod tests {
         assert!(t.contains("off (no agents)"));
         assert!(t.contains("Chat name        al"));
         assert!(t.contains("Start with       the interface"));
+        assert!(t.contains("~/.config/backmux/policies/default.txt"));
         assert!(t.contains("Enter save · Esc back"));
     }
 

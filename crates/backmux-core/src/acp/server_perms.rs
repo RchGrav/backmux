@@ -94,10 +94,19 @@ impl PendingA2cQueue {
     /// Removes and returns all pending `session/request_permission` requests
     /// (used when `session/cancel` cancels an active turn).
     pub fn drain_permissions(&mut self) -> Vec<PendingA2cRequest> {
+        self.drain_matching_permissions(|_| true)
+    }
+
+    /// Removes and returns pending `session/request_permission` requests that
+    /// satisfy `pred`, preserving all other pending requests in order.
+    pub fn drain_matching_permissions(
+        &mut self,
+        mut pred: impl FnMut(&PendingA2cRequest) -> bool,
+    ) -> Vec<PendingA2cRequest> {
         let mut drained = Vec::new();
         let mut kept = Vec::new();
         for req in self.items.drain(..) {
-            if req.method == "session/request_permission" {
+            if req.method == "session/request_permission" && pred(&req) {
                 drained.push(req);
             } else {
                 kept.push(req);
@@ -159,6 +168,7 @@ impl BrokerState {
                     "type": "permission_answered",
                     "sessionId": self.session_id,
                     "toolCall": req.params.get("toolCall").cloned().unwrap_or(Value::Null),
+                    "decidedBy": "client",
                     "outcome": outcome,
                     "answeredBy": client_id,
                     "answeredByName": self.client_name(client_id)

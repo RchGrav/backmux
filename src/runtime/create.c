@@ -35,13 +35,18 @@ int backmux_create_process(const struct backmux_invocation *inv, const struct ba
                                     .explicit_working = opts->working != NULL,
                                     .envc = opts->envc, .env = opts->env,
                                     .secretc = opts->secretc, .secrets = opts->secrets,
-                                    .sandbox = opts->sandbox, .sandbox_read_only = opts->sandbox_read_only,
+                                    .sandbox = opts->sandbox, .sandbox_explicit = opts->sandbox,
+                                    .sandbox_read_only = opts->sandbox_read_only,
                                     .sandbox_mountc = opts->sandbox_mountc, .sandbox_mounts = opts->sandbox_mounts,
                                     .sandbox_tmpfsc = opts->sandbox_tmpfsc, .sandbox_tmpfs = opts->sandbox_tmpfs,
                                     .sandbox_portc = opts->sandbox_portc, .sandbox_ports = opts->sandbox_ports};
     if (opts->sandbox_network && opts->sandbox_network[0]) {
         r.recipe.has_sandbox_network = true;
         snprintf(r.recipe.sandbox_network, sizeof(r.recipe.sandbox_network), "%s", opts->sandbox_network);
+    }
+    if (opts->policy && opts->policy[0]) {
+        r.recipe.has_policy = true;
+        snprintf(r.recipe.policy, sizeof(r.recipe.policy), "%s", opts->policy);
     }
     snprintf(r.recipe.working, sizeof(r.recipe.working), "%s", cwd);
     r.recipe.has_executable = backmux_find_binary_path(opts->argv[0], r.recipe.executable, sizeof(r.recipe.executable)) == 0;

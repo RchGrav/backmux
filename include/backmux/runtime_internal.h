@@ -224,6 +224,24 @@ struct backmux_sandbox_cfg;
 int backmux_sandbox_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
                             const struct backmux_start_options *opts, const char *cwd,
                             struct backmux_sandbox_cfg **out);
+
+/* Policy loading, sandbox merging, and terminal harness skip-permission flag
+ * injection (runtime/policy_apply.c). */
+struct backmux_policy_plan {
+    int argc;
+    char **argv; /* non-NULL only when argv was augmented with skip-permission flags */
+};
+int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                   const struct backmux_start_options *opts, const char *cwd,
+                                   bool *allow_skip_perms_out, struct backmux_sandbox_cfg **sandbox_out);
+int backmux_policy_apply(const struct backmux_invocation *inv, const struct backmux_store *store,
+                         const struct backmux_start_options *opts, const char *cwd,
+                         struct backmux_policy_plan *plan, struct backmux_sandbox_cfg **sandbox_out);
+int backmux_policy_prepare_launch(const struct backmux_invocation *inv, const struct backmux_store *store,
+                                  const struct backmux_start_options *opts, const char *cwd,
+                                  int *argc_inout, char ***observed_out, char ***launch_out,
+                                  struct backmux_sandbox_cfg **sandbox_out);
+void backmux_policy_plan_free(struct backmux_policy_plan *plan);
 void backmux_sandbox_exec_or_fail(const struct backmux_sandbox_cfg *cfg, int handshake_fd,
                                   const char *exec_path, char *const *argv);
 int backmux_recipe_copy_sandbox(struct backmux_recipe *dst, const struct backmux_start_options *opts);
@@ -260,5 +278,8 @@ int backmux_acp_msg_show_queued(const struct backmux_store *target_store,
                                 bool *found);
 bool backmux_acp_msg_has_pending(const struct backmux_store *store,
                                  const struct backmux_run_record *r);
+
+void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id);
+void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

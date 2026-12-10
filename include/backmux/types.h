@@ -55,6 +55,9 @@ struct backmux_recipe {
     char **sandbox_tmpfs;  /* target paths */
     int sandbox_portc;
     char **sandbox_ports;  /* [HOSTIP:]HOSTPORT:PORT specs */
+    char policy[65];
+    bool has_policy;
+    bool sandbox_explicit;
 };
 
 /* What a terminal process was doing when last observed (store/term_state.c):

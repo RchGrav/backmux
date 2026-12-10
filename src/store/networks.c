@@ -426,6 +426,35 @@ int backmux_network_load(const char *home, const char *name, struct backmux_net_
     return 0;
 }
 
+int backmux_network_load_filtered(const char *home, const char *name, const char *const *exclude_sections,
+                                  size_t exclude_count, struct backmux_net_list *out, char *err, size_t err_n) {
+    if (backmux_network_load(home, name, out, err, err_n) != 0) return -1;
+    if (!exclude_sections || exclude_count == 0 || out->count == 0) return 0;
+    size_t write_idx = 0;
+    for (size_t i = 0; i < out->count; i++) {
+        bool excluded = false;
+        const char *sec = out->rules[i].section;
+        if (sec && sec[0]) {
+            for (size_t j = 0; j < exclude_count; j++) {
+                if (exclude_sections[j] && strcmp(sec, exclude_sections[j]) == 0) {
+                    excluded = true;
+                    break;
+                }
+            }
+        }
+        if (excluded) {
+            free(out->rules[i].host);
+            free(out->rules[i].section);
+            free(out->rules[i].source);
+        } else {
+            if (write_idx != i) out->rules[write_idx] = out->rules[i];
+            write_idx++;
+        }
+    }
+    out->count = write_idx;
+    return 0;
+}
+
 int backmux_network_write_atomic(const char *home, const char *name, const char *content, size_t len) {
     if (!backmux_network_name_valid(name) || backmux_network_name_is_builtin(name)) {
         errno = EINVAL;

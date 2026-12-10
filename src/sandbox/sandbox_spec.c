@@ -337,6 +337,8 @@ int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
             backmux_sandbox_set_err(err, err_cap, "invalid sandbox mount entry #%d", i + 1);
             return -1;
         }
+        /* The internal MCP bridge dir (<store>/console/<id>.mcp) holds only mcp.sock. */
+        if (m->internal && strcmp(m->target, "/tmp/.backmux-mcp") == 0) continue;
         const char *reason = NULL;
         if (backmux_sandbox_is_dangerous_host_path(cfg, m->host, &reason)) {
             backmux_sandbox_set_err(err, err_cap, "sandbox mount source '%s' refused: %s", m->host, reason);
@@ -395,6 +397,18 @@ void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg) {
             if (cfg->set_env[i].key[0]) {
                 /* overwrite=0: explicit -e KEY=VAL from the user takes precedence. */
                 (void)setenv(cfg->set_env[i].key, cfg->set_env[i].val, 0);
+            }
+        }
+        /* Prepend runtime PATH dirs without clobbering an explicit -e PATH=. */
+        if (cfg->extra_path[0]) {
+            const char *cur = getenv("PATH");
+            size_t need = strlen(cfg->extra_path) + (cur && cur[0] ? strlen(cur) + 2 : 1);
+            char *merged = malloc(need);
+            if (merged) {
+                if (cur && cur[0]) snprintf(merged, need, "%s:%s", cfg->extra_path, cur);
+                else snprintf(merged, need, "%s", cfg->extra_path);
+                (void)setenv("PATH", merged, 1);
+                free(merged);
             }
         }
         /* Filter out $HOME/... PATH entries that are not mounted in the sandbox root. */

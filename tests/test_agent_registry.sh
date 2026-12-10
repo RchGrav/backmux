@@ -58,10 +58,11 @@ case "$arch_raw" in
 esac
 PLAT="${os_raw}-${arch_raw}"
 
-# Build fake binary archive for "reg-demo" (wrapping tests/fake_acp_agent.py).
-cat >"$TMP/pkg-src/bin/reg-demo-acp" <<EOF
+# Build fake binary archive for "reg-demo" (bundling tests/fake_acp_agent.py inside the archive).
+cp "$FAKE" "$TMP/pkg-src/bin/fake_acp_agent.py"
+cat >"$TMP/pkg-src/bin/reg-demo-acp" <<'EOF'
 #!/bin/sh
-exec python3 "$FAKE" "\$@"
+exec python3 "$(dirname "$0")/fake_acp_agent.py" "$@"
 EOF
 chmod +x "$TMP/pkg-src/bin/reg-demo-acp"
 tar -czf "$TMP/reg-demo.tar.gz" -C "$TMP/pkg-src" .
@@ -266,12 +267,16 @@ for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
   "$BM" end "$id" >/dev/null 2>&1 || true
   "$BM" wait "$id" --exit --timeout 10s >/dev/null 2>&1 || true
 done
-cat >"$TMP/fakebin/agy" <<EOF
-#!/bin/sh
-[ "\$1" = "acp" ] || exit 2
-shift
-exec python3 "$FAKE" "\$@"
+{
+  cat <<'EOF'
+#!/usr/bin/env python3
+import sys
+if len(sys.argv) < 2 or sys.argv[1] != "acp":
+    sys.exit(2)
+del sys.argv[1]
 EOF
+  tail -n +2 "$FAKE"
+} >"$TMP/fakebin/agy"
 chmod +x "$TMP/fakebin/agy"
 REG_AGY="$TMP/registry-agy.json"
 cat >"$REG_AGY" <<EOF
