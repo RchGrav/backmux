@@ -357,6 +357,9 @@ int mux_command(struct mux *m, unsigned char key) {
     case '\n':
         mux_new_terminal(m, -1);
         return 0;
+    case '/': /* a new pane: backmux interface, placed as prefix Enter places a shell */
+        mux_new_interface(m, -1);
+        return 0;
     case 'T': /* the terminal panel on or off, as its map on the bar */
         mux_panel_toggle(m, PANEL_ZONES);
         return 0;

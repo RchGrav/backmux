@@ -10,7 +10,8 @@ Open the Backmux interface
 
 Open the Backmux interactive interface on the primary terminal screen. The
 terminal's scrollback keeps the transcript; Backmux does not switch to the
-alternate screen.
+alternate screen. In a Backmux terminal, Ctrl-Space / opens a new pane
+running backmux interface in the active pane's working directory.
 
 The screen shows a welcome header with the Backmux version, the current working
 directory, and usage tips. Below the transcript sits a multi-line input area
@@ -146,9 +147,9 @@ The agent's own commands are in the menu after Backmux's, as
 /<harness>:<command>; the interface sends /<command> to the agent as a
 prompt.
 
-With agent-features off, the menu leaves out /agent, /diff, /mcp, and /acp, the
-status line says "no agents", and plain text or an agent command prints a
-notice.
+With agent-features off, the menu leaves out /agent, /diff, /mcp, and /acp,
+the status line says "no agents", and plain text or an agent command prints
+a notice.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
 text prints a notice instead of sending input to an agent.
