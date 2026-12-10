@@ -16,9 +16,11 @@
 #include "run_options.h"
 
 int backmux_cli_main(int argc, char **argv) {
+    backmux_capture_self_exe_fd();
     int bare_rc = 0;
     if (cli_bare_argv(&argc, &argv, &bare_rc)) return bare_rc;
     if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
+    if (argc >= 2 && !strcmp(argv[1], "_sandbox-proxy")) return backmux_cmd_sandbox_proxy_main(argc - 2, argv + 2);
     const char *workdir = NULL;
     bool create = !strcmp(argv[1], "create"), docker = create || !strcmp(argv[1], "run");
     if (docker) {
@@ -240,6 +242,16 @@ int backmux_cli_main(int argc, char **argv) {
         return 3;
     }
 
+    /* `backmux mcp --bridge <sock>` runs inside a sandbox where HOME and the
+     * user store are read-only or hidden; it only connects over `<sock>` and
+     * must not initialize or touch storage. */
+    if (owned && !strcmp(canon, "mcp") && cmd_argc >= 1 &&
+        (!strcmp(cmd_argv[0], "--bridge") || !strncmp(cmd_argv[0], "--bridge=", 9))) {
+        int brc = backmux_cli_mcp(BACKMUX_BUILD_VERSION, cmd_argc, cmd_argv);
+        free(cmd_argv);
+        return brc;
+    }
+
     struct backmux_store user_store;
     struct backmux_store system_store;
     memset(&user_store, 0, sizeof(user_store));
@@ -368,6 +380,8 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_resize_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "network")) {
         rc = backmux_cmd_network_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
+    } else if (!strcmp(canon, "sandbox")) {
+        rc = backmux_cmd_sandbox_action(argv[0], cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "config") || !strcmp(canon, "secret")) {
         rc = (!strcmp(canon, "secret") ? backmux_cmd_secret_action
                                        : backmux_cmd_config_action)(&inv, &user_store, cmd_argc, cmd_argv);

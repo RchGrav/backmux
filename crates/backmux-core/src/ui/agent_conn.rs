@@ -16,6 +16,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::agent_conn_rec::{
+    describe_early_broker_exit, read_broker_record_state, BrokerRecState,
+};
+#[cfg(target_os = "linux")]
+use super::agent_conn_rec::wait_for_record_exit_stamp;
 use super::wakeup::WakeSender;
 use crate::acp::sock::connect_unix_socket;
 
@@ -46,6 +51,25 @@ impl Connection {
 
     /// Starts connecting to `sock`, signalling `wake` whenever an event arrives.
     pub fn open_with_wake(sock: PathBuf, wait: Duration, wake: Option<WakeSender>) -> Self {
+        Self::open_inner(sock, wait, wake, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_with_wake_and_armed(
+        sock: PathBuf,
+        wait: Duration,
+        wake: Option<WakeSender>,
+        armed: mpsc::SyncSender<()>,
+    ) -> Self {
+        Self::open_inner(sock, wait, wake, Some(armed))
+    }
+
+    fn open_inner(
+        sock: PathBuf,
+        wait: Duration,
+        wake: Option<WakeSender>,
+        armed: Option<mpsc::SyncSender<()>>,
+    ) -> Self {
         let (out_tx, out_rx) = mpsc::channel::<String>();
         let (ev_tx, ev_rx) = mpsc::channel::<ConnEvent>();
         let shared = Arc::new(Mutex::new(None));
@@ -58,7 +82,7 @@ impl Connection {
                     w.wake();
                 }
             };
-            let stream = match wait_connect(&sock, wait, stop_r) {
+            let stream = match wait_connect(&sock, wait, stop_r, armed) {
                 Ok(s) => s,
                 Err(why) => {
                     close_fd(stop_r);
@@ -163,39 +187,13 @@ fn make_stop_pipe() -> (libc::c_int, libc::c_int) {
     }
 }
 
-enum BrokerRecState {
-    Unknown,
-    Exited,
-    Running(i32),
-}
-
-fn read_broker_record_state(sock: &Path) -> BrokerRecState {
-    let Some(name) = sock.file_name().and_then(|s| s.to_str()) else {
-        return BrokerRecState::Unknown;
-    };
-    let Some(id) = name.strip_suffix(".acp.sock") else {
-        return BrokerRecState::Unknown;
-    };
-    let Some(store) = sock.parent().and_then(|p| p.parent()) else {
-        return BrokerRecState::Unknown;
-    };
-    let Ok(text) = std::fs::read_to_string(store.join(format!("{id}.json"))) else {
-        return BrokerRecState::Unknown;
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return BrokerRecState::Unknown;
-    };
-    if matches!(v.get("state").and_then(|s| s.as_str()), Some("exited" | "stopped" | "failed")) {
-        return BrokerRecState::Exited;
-    }
-    match v.get("pid").and_then(|p| p.as_i64()) {
-        Some(pid) if pid > 1 => BrokerRecState::Running(pid as i32),
-        _ => BrokerRecState::Unknown,
-    }
-}
-
 #[cfg(target_os = "linux")]
-fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<UnixStream, String> {
+fn wait_connect(
+    sock: &Path,
+    wait: Duration,
+    stop_r: libc::c_int,
+    armed: Option<mpsc::SyncSender<()>>,
+) -> Result<UnixStream, String> {
     let deadline = Instant::now() + wait;
     let inotify_fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     if inotify_fd >= 0 {
@@ -213,10 +211,9 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
     }
     let mut pidfd: libc::c_int = -1;
     match read_broker_record_state(sock) {
-        BrokerRecState::Exited => {
+        BrokerRecState::Exited(why) => {
             close_fd(inotify_fd);
-            return connect_unix_socket(sock)
-                .map_err(|_| "the broker exited while starting".to_string());
+            return connect_unix_socket(sock).map_err(|_| why);
         }
         BrokerRecState::Running(pid) => {
             let fd = unsafe {
@@ -226,11 +223,15 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                 pidfd = fd;
             } else if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
                 close_fd(inotify_fd);
+                wait_for_record_exit_stamp(sock, Duration::from_millis(200));
                 return connect_unix_socket(sock)
-                    .map_err(|_| "the broker exited while starting".to_string());
+                    .map_err(|_| describe_early_broker_exit(sock, None));
             }
         }
         BrokerRecState::Unknown => {}
+    }
+    if let Some(tx) = armed {
+        let _ = tx.try_send(());
     }
 
     let res = loop {
@@ -261,8 +262,9 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err("connection cancelled".to_string());
                 }
                 if (pfds[2].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                    wait_for_record_exit_stamp(sock, Duration::from_millis(200));
                     break connect_unix_socket(sock)
-                        .map_err(|_| "the broker exited while starting".to_string());
+                        .map_err(|_| describe_early_broker_exit(sock, None));
                 }
                 if (pfds[1].revents & libc::POLLIN) != 0 {
                     let mut drain = [0u8; 1024];
@@ -284,7 +286,12 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
 }
 
 #[cfg(target_os = "macos")]
-fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<UnixStream, String> {
+fn wait_connect(
+    sock: &Path,
+    wait: Duration,
+    stop_r: libc::c_int,
+    armed: Option<mpsc::SyncSender<()>>,
+) -> Result<UnixStream, String> {
     let deadline = Instant::now() + wait;
     let kq = unsafe { libc::kqueue() };
     let mut dir_fd: libc::c_int = -1;
@@ -318,31 +325,50 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
         }
     }
     match read_broker_record_state(sock) {
-        BrokerRecState::Exited => {
+        BrokerRecState::Exited(why) => {
             close_fd(dir_fd);
             close_fd(kq);
-            return connect_unix_socket(sock)
-                .map_err(|_| "the broker exited while starting".to_string());
+            return connect_unix_socket(sock).map_err(|_| why);
         }
         BrokerRecState::Running(pid) if kq >= 0 => {
             let ev = libc::kevent {
                 ident: pid as usize,
                 filter: libc::EVFILT_PROC,
                 flags: libc::EV_ADD | libc::EV_ONESHOT,
-                fflags: libc::NOTE_EXIT,
+                fflags: libc::NOTE_EXIT | libc::NOTE_EXITSTATUS,
                 data: 0,
                 udata: std::ptr::null_mut(),
             };
-            if unsafe { libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0
-                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            {
-                close_fd(dir_fd);
-                close_fd(kq);
-                return connect_unix_socket(sock)
-                    .map_err(|_| "the broker exited while starting".to_string());
+            if unsafe { libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ESRCH) {
+                    close_fd(dir_fd);
+                    close_fd(kq);
+                    return connect_unix_socket(sock)
+                        .map_err(|_| describe_early_broker_exit(sock, None));
+                }
+                // NOTE_EXITSTATUS can fail (e.g. EPERM) when the broker is not
+                // our direct child; retry with NOTE_EXIT alone before failing.
+                let fallback = libc::kevent { fflags: libc::NOTE_EXIT, ..ev };
+                if unsafe {
+                    libc::kevent(kq, &fallback, 1, std::ptr::null_mut(), 0, std::ptr::null())
+                } < 0
+                {
+                    let ferr = io::Error::last_os_error();
+                    close_fd(dir_fd);
+                    close_fd(kq);
+                    if ferr.raw_os_error() == Some(libc::ESRCH) {
+                        return connect_unix_socket(sock)
+                            .map_err(|_| describe_early_broker_exit(sock, None));
+                    }
+                    return Err(format!("cannot watch broker process {pid}: {ferr}"));
+                }
             }
         }
         _ => {}
+    }
+    if let Some(tx) = armed {
+        let _ = tx.try_send(());
     }
 
     let res = loop {
@@ -374,8 +400,9 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                     break Err("connection cancelled".to_string());
                 }
                 if out.filter == libc::EVFILT_PROC {
+                    let st = ((out.fflags & libc::NOTE_EXITSTATUS) != 0).then_some(out.data as i32);
                     break connect_unix_socket(sock)
-                        .map_err(|_| "the broker exited while starting".to_string());
+                        .map_err(|_| describe_early_broker_exit(sock, st));
                 }
             }
         }
@@ -423,59 +450,16 @@ fn read_lines(stream: UnixStream, events: &Sender<ConnEvent>, wake: Option<&Wake
                 notify();
             }
             Err(e) => {
+                // Deliver any bytes already read into the line/buffer before
+                // reporting the connection error so a refusal is never lost.
+                if !line.trim().is_empty() {
+                    let _ = events.send(ConnEvent::Line(line.trim_end().to_string()));
+                    notify();
+                }
                 let _ = events.send(ConnEvent::Closed(e.to_string()));
                 notify();
                 return;
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixListener;
-
-    fn wait_for(conn: &Connection, want: impl Fn(&ConnEvent) -> bool) -> Vec<ConnEvent> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut seen = Vec::new();
-        while Instant::now() < deadline {
-            seen.extend(conn.poll());
-            if seen.iter().any(&want) {
-                return seen;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        panic!("event not seen: {seen:?}");
-    }
-
-    #[test]
-    fn connects_after_the_socket_appears_and_passes_lines_both_ways() {
-        let dir = std::env::temp_dir().join(format!("bm-conn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("x.acp.sock");
-        let conn = Connection::open(sock.clone(), Duration::from_secs(5));
-        thread::sleep(Duration::from_millis(120));
-        let listener = UnixListener::bind(&sock).unwrap();
-        let (server, _) = listener.accept().unwrap();
-        let mut w = server.try_clone().unwrap();
-        writeln!(w, "{{\"hello\":1}}").unwrap();
-        let seen = wait_for(&conn, |e| matches!(e, ConnEvent::Line(_)));
-        assert_eq!(seen[0], ConnEvent::Connected);
-        assert!(seen.contains(&ConnEvent::Line("{\"hello\":1}".to_string())));
-        conn.send("ping".to_string());
-        let mut got = String::new();
-        BufReader::new(server).read_line(&mut got).unwrap();
-        assert_eq!(got, "ping\n");
-        drop(w);
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn reports_a_missing_socket_after_the_wait() {
-        let conn = Connection::open(PathBuf::from("/nonexistent/x.acp.sock"), Duration::from_millis(100));
-        wait_for(&conn, |e| matches!(e, ConnEvent::Closed(_)));
     }
 }

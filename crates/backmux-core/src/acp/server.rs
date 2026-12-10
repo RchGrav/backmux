@@ -154,7 +154,6 @@ pub struct BrokerStreamOptions {
     pub policy: BrokerPolicy,
     pub home_dir: PathBuf,
     pub sandboxed: bool,
-    pub sandbox_fallback: Option<String>,
     pub mcp_bridge_sock: Option<String>,
     pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
     pub on_handshake_failed: Option<Box<dyn FnOnce() -> Option<String> + Send>>,
@@ -213,6 +212,7 @@ where
             hs_host.as_deref(),
             &hs_id,
             &hs_cwd,
+            opts.sandboxed,
             hs_mcp_bridge.as_deref(),
         ) {
             Ok(hs) => {
@@ -351,7 +351,6 @@ where
         }
     };
 
-    let fallback_log_msg = opts.sandbox_fallback.clone();
     let mut state = BrokerState::new(
         agent_write_tx,
         event_log,
@@ -373,18 +372,9 @@ where
             policy: opts.policy,
             home_dir: opts.home_dir,
             sandboxed: opts.sandboxed,
-            sandbox_fallback: opts.sandbox_fallback,
             shared_policy: opts.shared_policy,
         },
     );
-    if let Some(msg) = fallback_log_msg {
-        state.record_and_broadcast_broker_event(json!({
-            "type": "sandbox_fallback",
-            "message": msg,
-            "policyMode": state.policy.mode_str(),
-            "sandboxed": false,
-        }));
-    }
     for (cid, writer) in pre.clients {
         state.handle_client_connected(cid, writer);
     }

@@ -138,6 +138,24 @@ impl PolicySpec {
     }
 }
 
+/// Single source of truth for whether a local ACP broker runs sandboxed:
+/// remote `--host` launches never use the local sandbox, an explicit
+/// `--sandbox`/`--no-sandbox` overrides the policy, and an unset `sandbox`
+/// setting in a policy defaults to off (must be explicitly `sandbox on`).
+pub fn policy_wants_local_sandbox(
+    has_host: bool,
+    explicit_sandbox: Option<bool>,
+    policy_sandbox: Option<bool>,
+) -> bool {
+    if has_host {
+        return false;
+    }
+    if let Some(explicit) = explicit_sandbox {
+        return explicit;
+    }
+    policy_sandbox == Some(true)
+}
+
 /// Active permission policy held by an ACP broker server.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum BrokerPolicy {

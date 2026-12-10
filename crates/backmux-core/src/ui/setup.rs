@@ -81,7 +81,7 @@ pub fn setting_in(text: &str, name: &str) -> Option<String> {
 /// Saves one setting with `backmux config set NAME VALUE`. On failure,
 /// returns the command's error text.
 pub fn save_setting(name: &str, value: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))?;
+    let exe = super::agent_cmd::resolve_unchanged_self_exe()?;
     let out = Command::new(exe)
         .args(["config", "set", name, value])
         .stdin(Stdio::null())
@@ -102,7 +102,7 @@ pub fn save_setting(name: &str, value: &str) -> Result<(), String> {
 
 /// Removes one setting with `backmux config unset NAME`.
 pub fn unset_setting(name: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))?;
+    let exe = super::agent_cmd::resolve_unchanged_self_exe()?;
     let out = Command::new(exe)
         .args(["config", "unset", name])
         .stdin(Stdio::null())

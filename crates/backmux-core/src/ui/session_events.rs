@@ -187,6 +187,18 @@ impl Session {
                     self.stream.note_tool_printed();
                     entries.extend(flushed);
                 }
+                if (!self.controlling || replayed)
+                    && event["error"].as_str().is_some_and(|e| !e.is_empty())
+                {
+                    let err_msg = super::format_ui::sanitize_agent_text(
+                        event["error"].as_str().unwrap_or_default(),
+                    );
+                    entries.push(TranscriptEntry::Notice(format_agent_error_notice(
+                        &self.target.harness,
+                        &err_msg,
+                        None,
+                    )));
+                }
                 if self.stream.needs_trailing_blank() {
                     entries.push(blank());
                     self.stream.note_blank_emitted();
@@ -355,8 +367,63 @@ impl Session {
             self.controlling = false;
             out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
         } else {
-            out.push(notice(format!("The agent returned an error: {message} ({code}).")));
+            out.push(notice(format_agent_error_notice(
+                &self.target.harness,
+                &message,
+                Some(code),
+            )));
         }
         out
+    }
+}
+
+fn auth_signin_hint(harness: &str) -> Option<&'static str> {
+    let lower = harness.to_ascii_lowercase();
+    if lower.contains("claude") {
+        Some("backmux secret set claude-token (or claude login)")
+    } else if lower.contains("codex") {
+        Some("backmux secret set openai-api-key (or codex login)")
+    } else if lower.contains("gemini") {
+        Some("backmux secret set gemini-api-key (or gemini)")
+    } else if lower.contains("agy") || lower.contains("antigravity") {
+        Some("backmux secret set gemini-api-key (or agy login)")
+    } else if lower.contains("opencode") {
+        Some("backmux secret set anthropic-api-key (or opencode auth login)")
+    } else {
+        None
+    }
+}
+
+fn format_agent_error_notice(harness: &str, message: &str, code: Option<i64>) -> String {
+    let lower = message.to_ascii_lowercase();
+    let is_auth = code == Some(-32000)
+        && (lower.contains("auth") || lower.contains("login") || lower.contains("sign in"))
+        || lower.contains("authentication required")
+        || lower.contains("not authenticated")
+        || lower.contains("unauthorized");
+    let base = match code {
+        Some(c) => format!("The agent returned an error: {message} ({c})."),
+        None => format!("The agent returned an error: {message}."),
+    };
+    if is_auth {
+        if let Some(hint) = auth_signin_hint(harness) {
+            return format!("{base} Sign in with: {hint}.");
+        }
+    }
+    base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_agent_error_notice;
+
+    #[test]
+    fn auth_error_notice_includes_harness_signin_hint() {
+        let msg = format_agent_error_notice("claude", "Authentication required", Some(-32000));
+        assert!(msg.contains("Authentication required"));
+        assert!(msg.contains("-32000"));
+        assert!(msg.contains("backmux secret set claude-token"));
+        let plain = format_agent_error_notice("claude", "rate limit", Some(-32003));
+        assert!(!plain.contains("Sign in with:"));
     }
 }

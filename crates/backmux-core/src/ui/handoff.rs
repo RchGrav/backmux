@@ -41,7 +41,7 @@ pub fn run_on_terminal(
     disable_raw_mode()?;
 
     let mut entries = Vec::new();
-    match std::env::current_exe() {
+    match super::agent_cmd::resolve_unchanged_self_exe() {
         Ok(exe) => {
             let mut command = Command::new(exe);
             command.arg(cmd).args(args).current_dir(cwd);
@@ -53,9 +53,7 @@ pub fn run_on_terminal(
                 ))),
             }
         }
-        Err(e) => entries.push(TranscriptEntry::Notice(format!(
-            "Failed to resolve backmux executable: {e}"
-        ))),
+        Err(e) => entries.push(TranscriptEntry::Notice(e)),
     }
 
     enable_raw_mode()?;

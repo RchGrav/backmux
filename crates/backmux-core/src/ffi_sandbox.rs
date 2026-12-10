@@ -25,6 +25,7 @@ pub struct bm_sandbox_proxy_cfg_t {
     pub ports: *const bm_sandbox_port_t,
     pub port_count: usize,
     pub allow_loopback: c_int,
+    pub bind_tcp_proxy: c_int,
     pub ready_fd: c_int,
     pub life_fd: c_int,
 }
@@ -116,6 +117,7 @@ pub unsafe extern "C" fn bm_sandbox_proxy_run(
             allow_hosts,
             ports,
             allow_loopback: c.allow_loopback != 0,
+            bind_tcp_proxy: c.bind_tcp_proxy != 0,
             ready_fd: c.ready_fd,
             life_fd: c.life_fd,
         }) {

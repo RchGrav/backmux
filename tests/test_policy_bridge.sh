@@ -76,16 +76,15 @@ p.wait(timeout=5)
 PY
 }
 
-# 1. Root fallback emits clear reason ("running as root; sandboxing refuses root")
-#    and falls back to ask mode.
-ROOT_BID=$(cd "$WORK" && BACKMUX_TEST_FAKE_ROOT=1 "$BM" acp --serve --cwd "$WORK" -- python3 "$FAKE")
-meta=$(broker_meta "$ROOT_BID")
-case "$meta" in
-  sandboxed=False\ mode=ask\ *running\ as\ root*\ sandboxing\ refuses\ root*) ;;
-  *) fail "root fallback notice/mode mismatch: $meta" ;;
-esac
+# 1. Root refusal emits clear reason ("running as root; sandboxing refuses root")
+#    and refuses launch immediately instead of falling back to unsandboxed.
+if (cd "$WORK" && BACKMUX_TEST_FAKE_ROOT=1 "$BM" acp --serve --cwd "$WORK" -- python3 "$FAKE" >"$TEST_ROOT/root.out" 2>"$TEST_ROOT/root.err"); then
+  fail "root acp --serve should have exited non-zero"
+fi
+grep -q 'running as root; sandboxing refuses root' "$TEST_ROOT/root.err" || fail "root refusal stderr missing reason: $(cat "$TEST_ROOT/root.err")"
+! grep -q 'Started service' "$TEST_ROOT/root.out" || fail "root refusal printed Started service"
 end_all
-echo "  PASS: root fallback reports clear reason and falls back to ask"
+echo "  PASS: root refusal reports clear reason and refuses launch"
 
 # 2. Interface surfaces real broker startup failure reason AND shows
 #    sandboxed / not sandboxed on the status line.
@@ -183,6 +182,9 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "bob@remote", "text": "hi"}}},
             {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "backmux_delegate", "arguments": {"agent": "host-sh", "message": "hi", "harness": "claude"}}},
             {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "host-sh"]}}},
+            {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["ps", "-a", "--no-trunc"]}}},
+            {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "pi-script", "text": "import os; os.system('touch $TOUCH_TARGET')"}}},
+            {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["list", "all", "--json"]}}},
         ]
         resps = {}
         for r in reqs:
@@ -207,9 +209,21 @@ for line in sys.stdin:
         assert "error" in resps[13], f"linked target msg should be refused: {resps[13]}"
         assert resps[14].get("result", {}).get("isError") or "error" in resps[14], f"duplicate delegate should fail: {resps[14]}"
         assert "error" in resps[15], f"failed delegate must not mark host-sh delegated: {resps[15]}"
+        ps_txt = resps[16]["result"]["content"][0]["text"]
+        assert "host-sh" not in ps_txt, f"ps --no-trunc leaked unrelated host-sh: {ps_txt}"
+        assert "my-worker" in ps_txt, f"ps --no-trunc missing delegated my-worker: {ps_txt}"
+        pi_txt = resps[17]["result"]["content"][0]["text"]
+        assert '"status":"inbox"' in pi_txt or '"status": "inbox"' in pi_txt, f"pi parent dir treated as harness: {pi_txt}"
+        list_json_txt = resps[18]["result"]["content"][0]["text"]
+        assert "host-sh" not in list_json_txt and "pi-script" not in list_json_txt, f"list all --json leaked unrelated records: {list_json_txt}"
+        assert "my-worker" in list_json_txt, f"list all --json missing delegated my-worker: {list_json_txt}"
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/guard_agent.py"
+  mkdir -p "$WORK/pi"
+  printf 'x = 1\n' >"$WORK/pi/x.py"
+  "$BM" detach --name pi-script -- python3 -i "$WORK/pi/x.py" >/dev/null
+  "$BM" wait pi-script --match '>>>' --timeout 5000 >/dev/null
   GB_BID=$(cd "$WORK" && PATH="$WORK/bin:$PATH" "$BM" acp --serve --cwd "$WORK" -- python3 "$WORK/guard_agent.py")
   python3 - "$BM" "$GB_BID" <<'PY'
 import json, subprocess, sys
@@ -269,6 +283,137 @@ EOF
     "$BM" run --sandbox --network none myagent)
   printf '%s\n' "$out" | grep -q "MYNODE_RAN:$HOME/fake-harness/bin/myagent" || fail "fnm interpreter failed inside sandbox: $out"
   echo "  PASS: harness and #!/usr/bin/env interpreter under \$HOME run cleanly inside sandbox"
+
+  # 3e. Symlinked ACP target (like /usr/local/bin/npx -> ~/.nvm/.../bin/npx)
+  #     starts cleanly inside a sandboxed ACP broker, AND `backmux mcp --bridge`
+  #     works without touching HOME / user store.
+  mkdir -p "$TEST_ROOT/ro-sysbin" "$TEST_ROOT/nvm-target/bin"
+  cat >"$TEST_ROOT/nvm-target/bin/npx" <<EOF
+#!/bin/sh
+exec python3 "$FAKE" "\$@"
+EOF
+  chmod +x "$TEST_ROOT/nvm-target/bin/npx"
+  ln -s "$TEST_ROOT/nvm-target/bin/npx" "$TEST_ROOT/ro-sysbin/npx"
+  SYM_BID=$(cd "$WORK" && "$BM" acp --serve --cwd "$WORK" -- "$TEST_ROOT/ro-sysbin/npx")
+  python3 - "$STORE/console/${SYM_BID}.acp.sock" <<'PY'
+import ctypes, os, select, sys
+sock = sys.argv[1]
+parent = os.path.dirname(sock)
+if not os.path.exists(sock):
+    if sys.platform == "darwin":
+        kq = select.kqueue()
+        dfd = os.open(parent, getattr(os, "O_EVTONLY", 0x8000))
+        ev = select.kevent(dfd, filter=select.KQ_FILTER_VNODE,
+                           flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                           fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_RENAME)
+        kq.control([ev], 0, 0)
+        while not os.path.exists(sock):
+            if not kq.control(None, 1, 8.0): break
+        os.close(dfd); kq.close()
+    else:
+        libc = ctypes.CDLL(None)
+        fd = libc.inotify_init1(0o2004000) # IN_NONBLOCK | IN_CLOEXEC
+        libc.inotify_add_watch(fd, parent.encode(), 0x100 | 0x80) # IN_CREATE | IN_MOVED_TO
+        while not os.path.exists(sock):
+            r, _, _ = select.select([fd], [], [], 8.0)
+            if not r: break
+            try: os.read(fd, 4096)
+            except BlockingIOError: pass
+        os.close(fd)
+assert os.path.exists(sock), f"broker socket never appeared: {sock}"
+PY
+  sym_meta=$(broker_meta "$SYM_BID")
+  printf '%s' "$sym_meta" | grep -q 'sandboxed=True' || fail "symlinked npx ACP broker failed: $sym_meta ($(cat "$STORE/${SYM_BID}.log" 2>/dev/null))"
+  BRIDGE_SOCK="$STORE/console/${SYM_BID}.mcp/mcp.sock"
+  [ -S "$BRIDGE_SOCK" ] || fail "MCP bridge socket missing at $BRIDGE_SOCK"
+  mcp_out=$(HOME=/nonexistent-ro-home XDG_STATE_HOME=/nonexistent-ro-state \
+    printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | \
+    HOME=/nonexistent-ro-home XDG_STATE_HOME=/nonexistent-ro-state "$BM" mcp --bridge "$BRIDGE_SOCK")
+  printf '%s' "$mcp_out" | grep -q 'backmux_call' || fail "mcp --bridge failed with unwritable HOME/store: $mcp_out"
+  "$BM" end "$SYM_BID" >/dev/null
+  "$BM" rm "$SYM_BID" >/dev/null
+  [ ! -e "$STORE/console/${SYM_BID}.acp.sock" ] && [ ! -e "$STORE/console/${SYM_BID}.acp.lock" ] \
+    || fail "backmux rm left ${SYM_BID}.acp.sock or .acp.lock behind"
+  end_all
+  echo "  PASS: symlinked npx ACP broker starts cleanly, mcp --bridge skips store init, and rm cleans .acp.sock/.acp.lock"
+
+  # 3g. PATH-resolved tool under $HOME/.local/bin exposes ONLY the resolved file
+  #     itself, NOT sibling files in $HOME/.local/bin.
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho UV_OK\n' >"$HOME/.local/bin/uv"
+  printf 'SIBLING_SECRET\n' >"$HOME/.local/bin/sibling-tool"
+  chmod +x "$HOME/.local/bin/uv" "$HOME/.local/bin/sibling-tool"
+  sib_out=$(cd "$WORK" && PATH="$HOME/.local/bin:$PATH" \
+    "$BM" run --sandbox --network none -- /bin/sh -c '
+      uv && test ! -e "'"$HOME/.local/bin/sibling-tool"'" && echo SIBLING_HIDDEN_OK
+    ')
+  printf '%s' "$sib_out" | grep -q 'UV_OK' && printf '%s' "$sib_out" | grep -q 'SIBLING_HIDDEN_OK' \
+    || fail "HOME/.local/bin sibling isolation failed: $sib_out"
+  echo "  PASS: PATH tool under \$HOME/.local/bin exposes only itself, not sibling files"
+
+  # 3g2. npm-global layout under $HOME (`~/.npm-global/bin/codex` ->
+  #      `../lib/node_modules/@openai/codex/bin/codex.js` reading `vendor/helper.txt`)
+  #      exposes ONLY `bin` and `lib/node_modules`, NOT sibling files in `lib/`.
+  mkdir -p "$HOME/.npm-global/bin" "$HOME/.npm-global/lib/node_modules/@openai/codex/bin" \
+           "$HOME/.npm-global/lib/node_modules/@openai/codex/vendor"
+  printf 'VENDOR_BIN_OK\n' >"$HOME/.npm-global/lib/node_modules/@openai/codex/vendor/helper.txt"
+  printf 'PYTHON_SECRET\n' >"$HOME/.npm-global/lib/python-secret.txt"
+  cat >"$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js" <<EOF
+#!/bin/sh
+real=\$(readlink -f "\$0" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "\$0")
+cat "\$(dirname "\$real")/../vendor/helper.txt"
+test ! -e "$HOME/.npm-global/lib/python-secret.txt" && echo LIB_SIBLING_HIDDEN_OK
+EOF
+  chmod +x "$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js"
+  ln -s "../lib/node_modules/@openai/codex/bin/codex.js" "$HOME/.npm-global/bin/codex"
+  npmg_out=$(cd "$WORK" && PATH="$HOME/.npm-global/bin:$PATH" \
+    "$BM" run --sandbox --network none -- codex)
+  printf '%s' "$npmg_out" | grep -q 'VENDOR_BIN_OK' && printf '%s' "$npmg_out" | grep -q 'LIB_SIBLING_HIDDEN_OK' \
+    || fail "npm-global codex isolation failed: $npmg_out"
+  echo "  PASS: npm-global layout under \$HOME exposes bin and lib/node_modules only (not sibling lib/ files)"
+
+  # 3f. Stale sandbox GC follows valid short-socket pointers (bmpx.* 0700 +
+  #     matching dev/ino) and refuses non-bmpx, wrong-mode, and mismatched-ino targets.
+  GC_TMP="$TEST_ROOT/gc_tmp"
+  mkdir -p "$GC_TMP" "$STORE/sandbox"
+  python3 - "$GC_TMP" "$STORE/sandbox" <<'PY'
+import os, socket, sys, time
+gc_tmp, sb = sys.argv[1], sys.argv[2]
+old = time.time() - 120
+def make_case(sb_name, dir_name, mode, ino_xor=0):
+    d = os.path.join(gc_tmp, dir_name)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, mode)
+    sp = os.path.join(d, "s")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(sp)
+    sock.close()
+    st = os.lstat(sp)
+    sd = os.path.join(sb, sb_name)
+    os.makedirs(os.path.join(sd, "bridge"), mode=0o700, exist_ok=True)
+    open(os.path.join(sd, "lock"), "w").close()
+    with open(os.path.join(sd, "ctl.sock"), "w") as f:
+        f.write(f"{sp}\n{st.st_dev}\n{st.st_ino ^ ino_xor}\n")
+    os.utime(sd, (old, old))
+make_case("stale-ok.99991.1", "bmpx.valid1", 0o700, 0)
+make_case("stale-name.99992.1", "other.dir1", 0o700, 0)
+make_case("stale-mode.99993.1", "bmpx.mode755", 0o755, 0)
+make_case("stale-ino.99994.1", "bmpx.badino", 0o700, 1)
+PY
+  (cd "$WORK" && "$BM" run --sandbox --network default -- /bin/true >/dev/null)
+  [ ! -e "$GC_TMP/bmpx.valid1" ] || fail "stale GC did not remove valid bmpx.valid1 dir"
+  [ -d "$GC_TMP/other.dir1" ] || fail "stale GC removed non-bmpx dir!"
+  [ -d "$GC_TMP/bmpx.mode755" ] || fail "stale GC removed 0755 bmpx dir!"
+  [ -d "$GC_TMP/bmpx.badino" ] || fail "stale GC removed mismatched-inode bmpx dir!"
+  echo "  PASS: stale GC removes valid bmpx.* pointer targets and refuses invalid ones"
+
+  # 3h. Long HOME (>110 chars) succeeds with sandbox proxy (SUN_LEN safe).
+  LONG_HOME="$TEST_ROOT/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccc"
+  mkdir -p "$LONG_HOME"
+  lh_out=$(HOME="$LONG_HOME" XDG_CONFIG_HOME="$LONG_HOME/.config" XDG_STATE_HOME="$LONG_HOME/.local/state" \
+    "$BM" run --sandbox --network default -- /bin/sh -c 'echo LONG_HOME_PROXY_OK')
+  printf '%s' "$lh_out" | grep -q 'LONG_HOME_PROXY_OK' || fail "long HOME sandbox proxy failed: $lh_out"
+  echo "  PASS: sandbox proxy binds cleanly under >110-char HOME"
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi

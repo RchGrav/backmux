@@ -126,6 +126,7 @@ void backmux_auto_remove_settle(const struct backmux_store *store, const char *i
  * name: removal leaves it behind so `backmux wait` can still report it. */
 bool backmux_auto_removed_exit(const struct backmux_store *store, const char *token, int *code);
 bool backmux_record_matches_alias_intent(const char *command, const struct backmux_run_record *r, enum run_state st);
+bool backmux_bridge_id_allowed(const char *id);
 int backmux_report_not_found(const char *token);
 int backmux_report_requires_root(const char *token);
 struct backmux_restore {
@@ -326,5 +327,9 @@ bool backmux_acp_msg_has_pending(const struct backmux_store *store,
 
 void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id);
 void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv);
+bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path);
+void backmux_sandbox_remove_dir_tree(const char *dir);
+void backmux_sandbox_gc_stale_dirs(const char *store_base);
+int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

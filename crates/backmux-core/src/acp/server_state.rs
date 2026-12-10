@@ -73,7 +73,6 @@ pub struct BrokerState {
     pub(crate) allow_all_owner: Option<ClientId>,
     pub(crate) home_dir: PathBuf,
     pub(crate) sandboxed: bool,
-    pub(crate) sandbox_fallback: Option<String>,
     pub(crate) shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
 }
 
@@ -136,7 +135,6 @@ impl BrokerState {
             allow_all_owner: None,
             home_dir: policy_opts.home_dir,
             sandboxed: policy_opts.sandboxed,
-            sandbox_fallback: policy_opts.sandbox_fallback,
             shared_policy: policy_opts.shared_policy,
         }
     }

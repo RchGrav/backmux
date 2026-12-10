@@ -72,7 +72,7 @@ static bool is_covered_by_toolchain_dir(const struct backmux_sandbox_cfg *sb, co
     static const char *const rels[] = {
         ".cargo/bin", ".rustup", ".nvm", ".fnm", ".local/share/fnm",
         ".local/share/uv", ".volta", ".bun/bin", "go/bin", "go/pkg/mod",
-        ".pyenv/shims", ".pyenv/versions", ".local/bin"
+        ".pyenv/shims", ".pyenv/versions"
     };
     for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
         char tc[BACKMUX_PATH_MAX];
@@ -83,9 +83,30 @@ static bool is_covered_by_toolchain_dir(const struct backmux_sandbox_cfg *sb, co
     return false;
 }
 
+static bool find_git_worktree_top(const struct backmux_sandbox_cfg *sb, char *out, size_t cap) {
+    if (!sb || !sb->cwd[0]) return false;
+    char cur[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(cur, sizeof(cur), "%s", sb->cwd) != 0) return false;
+    for (;;) {
+        if (strcmp(cur, "/") == 0 || (sb->home[0] && strcmp(cur, sb->home) == 0)) break;
+        char dotgit[BACKMUX_PATH_MAX];
+        struct stat st;
+        if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cur) == 0 &&
+            lstat(dotgit, &st) == 0 && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
+            return backmux_checked_snprintf(out, cap, "%s", cur) == 0;
+        }
+        char *sl = strrchr(cur, '/');
+        if (!sl || sl == cur) break;
+        *sl = '\0';
+    }
+    return false;
+}
+
 static bool is_writable_sandbox_source(const struct backmux_sandbox_cfg *sb, const char *resolved) {
     if (!sb || !resolved || !resolved[0]) return false;
     if (sb->cwd[0] && path_under(resolved, sb->cwd)) return true;
+    char wt_top[BACKMUX_PATH_MAX];
+    if (find_git_worktree_top(sb, wt_top, sizeof(wt_top)) && path_under(resolved, wt_top)) return true;
     for (int i = 0; i < sb->rw_count; i++) {
         if (sb->rw_paths[i][0] && path_under(resolved, sb->rw_paths[i])) return true;
     }
@@ -104,8 +125,82 @@ static bool is_writable_sandbox_source(const struct backmux_sandbox_cfg *sb, con
     return false;
 }
 
+/* Returns true if any symlink encountered while resolving `path` lives inside
+ * an agent-writable directory (so a sandboxed agent could have planted it to
+ * expose arbitrary host directories read-only). */
+bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path) {
+    if (!sb || !path || path[0] != '/') return false;
+    char work[PATH_MAX];
+    if (backmux_checked_snprintf(work, sizeof(work), "%s", path) != 0) return true;
+    for (int depth = 0; depth < 40; depth++) {
+        char cur[PATH_MAX] = "/";
+        size_t cur_len = 1;
+        const char *p = work;
+        bool restarted = false;
+        while (*p) {
+            while (*p == '/') p++;
+            if (!*p) break;
+            const char *seg = p;
+            while (*p && *p != '/') p++;
+            size_t seglen = (size_t)(p - seg);
+            if (seglen == 1 && seg[0] == '.') continue;
+            if (seglen == 2 && seg[0] == '.' && seg[1] == '.') {
+                if (cur_len > 1) {
+                    char *sl = strrchr(cur, '/');
+                    if (sl == cur) { cur[1] = '\0'; cur_len = 1; }
+                    else if (sl) { *sl = '\0'; cur_len = (size_t)(sl - cur); }
+                }
+                continue;
+            }
+            char parent[PATH_MAX];
+            memcpy(parent, cur, cur_len + 1);
+            if (cur_len > 1) {
+                if (cur_len + 1 + seglen >= sizeof(cur)) return true;
+                cur[cur_len++] = '/';
+            } else if (cur_len + seglen >= sizeof(cur)) {
+                return true;
+            }
+            memcpy(cur + cur_len, seg, seglen);
+            cur_len += seglen;
+            cur[cur_len] = '\0';
+
+            struct stat st;
+            if (lstat(cur, &st) != 0) return false;
+            if (S_ISLNK(st.st_mode)) {
+                if (is_writable_sandbox_source(sb, cur) || is_writable_sandbox_source(sb, parent)) {
+                    return true;
+                }
+                char parent_res[PATH_MAX];
+                if (realpath(parent, parent_res) && is_writable_sandbox_source(sb, parent_res)) {
+                    return true;
+                }
+                char target[PATH_MAX];
+                ssize_t n = readlink(cur, target, sizeof(target) - 1);
+                if (n <= 0) return true;
+                target[n] = '\0';
+                char next[PATH_MAX];
+                int rc;
+                if (target[0] == '/') {
+                    rc = backmux_checked_snprintf(next, sizeof(next), "%s%s", target, p);
+                } else if (strcmp(parent, "/") == 0) {
+                    rc = backmux_checked_snprintf(next, sizeof(next), "/%s%s", target, p);
+                } else {
+                    rc = backmux_checked_snprintf(next, sizeof(next), "%s/%s%s", parent, target, p);
+                }
+                if (rc != 0) return true;
+                memcpy(work, next, strlen(next) + 1);
+                restarted = true;
+                break;
+            }
+        }
+        if (!restarted) return false;
+    }
+    return true;
+}
+
 static void add_ro_mount(struct backmux_sandbox_cfg *sb, const char *target, bool want_dir) {
     if (!sb || !target || target[0] != '/' || sb->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) return;
+    if (backmux_sandbox_has_writable_symlink_component(sb, target)) return;
     char resolved[PATH_MAX];
     if (!realpath(target, resolved)) return;
     struct stat st;
@@ -182,12 +277,69 @@ static void maybe_expose_sibling_lib(struct backmux_sandbox_cfg *sb, const char 
     }
 }
 
-/* Exposes the parent directory of `bin_path` (resolving symlinked parent dirs
- * such as fnm's `/run/user/.../fnm_multishells/.../bin`) read-only, plus
- * sibling `../lib` when `include_sibling_lib` is true. If `bin_path`'s parent
- * lives under `/run`, also prepends the resolved real directory to sandbox PATH. */
+static bool is_under_home(const struct backmux_sandbox_cfg *sb, const char *path) {
+    if (!sb || !sb->home[0] || !path || path[0] != '/') return false;
+    if (path_under(path, sb->home)) return true;
+    char home_res[PATH_MAX];
+    return realpath(sb->home, home_res) && path_under(path, home_res);
+}
+
+static bool is_node_install_prefix(const char *bin_dir) {
+    size_t dlen = strlen(bin_dir);
+    if (dlen <= 4 || strcmp(bin_dir + dlen - 4, "/bin") != 0) return false;
+    char nm[BACKMUX_PATH_MAX];
+    struct stat st;
+    return backmux_checked_snprintf(nm, sizeof(nm), "%.*s/lib/node_modules", (int)(dlen - 4), bin_dir) == 0 &&
+           stat(nm, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void maybe_expose_node_modules(struct backmux_sandbox_cfg *sb, const char *bin_dir) {
+    size_t dlen = strlen(bin_dir);
+    if (dlen > 4 && strcmp(bin_dir + dlen - 4, "/bin") == 0) {
+        char nm[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(nm, sizeof(nm), "%.*s/lib/node_modules", (int)(dlen - 4), bin_dir) == 0) {
+            add_ro_mount(sb, nm, true);
+        }
+    }
+}
+
+/* Exposes runtime binaries read-only:
+ * - Under $HOME: expose ONLY the resolved file itself (never sibling files in
+ *   the same folder), plus for a Node install prefix (`.../bin` + `../lib/node_modules`)
+ *   that specific prefix's `bin` and `lib/node_modules` (never all of `~/.local/lib`).
+ * - Outside $HOME (e.g. `/usr/local/bin`, `/opt/...`): expose the parent dir
+ *   and optional sibling `../lib`. */
 static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bin_path, bool include_sibling_lib) {
     if (!sb || !bin_path || bin_path[0] != '/') return;
+    if (backmux_sandbox_has_writable_symlink_component(sb, bin_path)) return;
+
+    char resolved[PATH_MAX];
+    bool has_res = realpath(bin_path, resolved) != NULL;
+    const char *eff = has_res ? resolved : bin_path;
+
+    if (is_under_home(sb, eff) || is_under_home(sb, bin_path)) {
+        char orig_dir[BACKMUX_PATH_MAX];
+        if (include_sibling_lib && parent_dir_of(bin_path, orig_dir, sizeof(orig_dir)) &&
+            is_node_install_prefix(orig_dir)) {
+            add_ro_mount(sb, orig_dir, true);
+            maybe_expose_node_modules(sb, orig_dir);
+            return;
+        }
+        char rdir[BACKMUX_PATH_MAX];
+        if (parent_dir_of(eff, rdir, sizeof(rdir))) {
+            if (include_sibling_lib && is_node_install_prefix(rdir)) {
+                add_ro_mount(sb, rdir, true);
+                maybe_expose_node_modules(sb, rdir);
+            } else {
+                add_ro_mount(sb, eff, false);
+            }
+            if (strcmp(eff, bin_path) != 0) {
+                prepend_sandbox_path(sb, rdir);
+            }
+        }
+        return;
+    }
+
     char dir[BACKMUX_PATH_MAX];
     if (parent_dir_of(bin_path, dir, sizeof(dir))) {
         char dir_res[PATH_MAX];
@@ -211,8 +363,7 @@ static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bi
             }
         }
     }
-    char resolved[PATH_MAX];
-    if (realpath(bin_path, resolved) && strcmp(resolved, bin_path) != 0) {
+    if (has_res && strcmp(resolved, bin_path) != 0) {
         char rdir[BACKMUX_PATH_MAX];
         if (parent_dir_of(resolved, rdir, sizeof(rdir)) && !is_ro_system_mount(rdir)) {
             add_ro_mount(sb, rdir, true);

@@ -41,7 +41,7 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
         .command = argc > 0 ? (const char *const *)argv : NULL,
         .command_argc = argc > 0 ? (size_t)argc : 0,
     };
-    char err[256] = {0};
+    char err[512] = {0};
     int exit_code = 0;
     int rc = bm_acp_run_broker(&cfg, &exit_code, err, sizeof(err));
     if (rc != BM_OK) {
@@ -122,7 +122,17 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     }
     (void)signal(SIGPIPE, SIG_IGN); /* a client that goes away is a failed write, not the broker's end */
     char self[BACKMUX_PATH_MAX] = "backmux";
+#ifdef __APPLE__
+    if (!host && sandbox_mode != 0 && store->base[0]) {
+        if (backmux_sandbox_get_private_self_bin(store->base, self, sizeof(self)) != 0) {
+            return 1;
+        }
+    } else {
+        (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+    }
+#else
     (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+#endif
     char vault_path[BACKMUX_PATH_MAX] = "";
     char vp[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(vp, sizeof(vp), "%s/vault", store->base) == 0 &&
@@ -148,7 +158,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         .command = (argc - at) > 0 ? (const char *const *)(argv + at) : NULL,
         .command_argc = (argc - at) > 0 ? (size_t)(argc - at) : 0,
     };
-    char err[256] = {0};
+    char err[512] = {0};
     int exit_code = 0;
     int rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
     if (rc != BM_OK) {
@@ -157,7 +167,8 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     }
     if (exit_code < 0) {
         fprintf(stderr, "backmux: warning: ACP agent exit status unknown\n");
-        return 1;
+        (void)backmux_mark_run_finished(store, id, BACKMUX_STATUS_LOST, getpid());
+        return 255;
     }
     return exit_code;
 }
@@ -172,60 +183,73 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
         return 1;
     }
-    bool policy_sandbox_on = false;
+    bool want_sandbox = false;
+    const char *home = getenv("HOME");
+    bm_policy_t *pol = NULL;
     if (policy) {
         if (!policy[0]) {
             fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
             return BACKMUX_EXIT_USAGE;
         }
-        const char *home = getenv("HOME");
-        bm_policy_t *pol = NULL;
         char perr[256] = {0};
         if (bm_policy_load(home ? home : "", policy, &pol, perr, sizeof(perr)) != BM_OK) {
             fprintf(stderr, "backmux: error: %s\n", perr[0] ? perr : "failed to load policy");
             return BACKMUX_EXIT_USAGE;
         }
-        policy_sandbox_on = (pol->sandbox == 1);
-        bm_policy_free(pol);
-        if (host && host[0] && policy_sandbox_on && sandbox_mode != 0) {
+        if (host && host[0] && pol->sandbox == 1 && sandbox_mode != 0) {
+            bm_policy_free(pol);
             fprintf(stderr, "backmux: error: policy '%s' requires --sandbox, which cannot be combined with --host yet\n",
                     policy);
             return BACKMUX_EXIT_USAGE;
         }
     }
-    if (store && !host && (sandbox_mode == 1 || (sandbox_mode != 0 && policy_sandbox_on))) {
+    want_sandbox = bm_policy_wants_local_sandbox(host && host[0] ? 1 : 0, sandbox_mode, pol) != 0;
+    if (pol) bm_policy_free(pol);
+    if (store && want_sandbox) {
         bool is_root = (geteuid() == 0);
 #ifdef BACKMUX_TESTING
         const char *fake_root = getenv("BACKMUX_TEST_FAKE_ROOT");
         if (fake_root && fake_root[0] && strcmp(fake_root, "0") != 0) is_root = true;
 #endif
-        if (sandbox_mode == 1 || !is_root) {
-            struct backmux_start_options vopts;
-            memset(&vopts, 0, sizeof(vopts));
-            vopts.sandbox = true;
-            vopts.policy = policy;
-            vopts.argc = argc;
-            vopts.argv = argv;
-            char cwd_buf[BACKMUX_PATH_MAX] = "";
-            const char *eff_cwd = cwd;
-            if (!eff_cwd || !eff_cwd[0]) eff_cwd = getcwd(cwd_buf, sizeof(cwd_buf));
-            struct backmux_sandbox_cfg *sb = NULL;
-            int vrc = backmux_policy_prepare_sandbox(NULL, store, &vopts, eff_cwd, NULL, &sb);
-            if (vrc != 0 || !sb) {
-                free(sb);
-                return vrc ? vrc : 1;
-            }
-            for (int i = 0; i < sb->mount_count; i++) {
-                struct stat st;
-                if (stat(sb->mounts[i].host, &st) != 0) {
-                    fprintf(stderr, "backmux: error: sandbox volume host path '%s': %s\n",
-                            sb->mounts[i].host, strerror(errno));
-                    free(sb);
-                    return BACKMUX_EXIT_USAGE;
-                }
-            }
-            free(sb);
+        if (is_root) {
+            fprintf(stderr, "backmux: error: running as root; sandboxing refuses root\n");
+            return 1;
         }
+        struct backmux_start_options vopts;
+        memset(&vopts, 0, sizeof(vopts));
+        vopts.sandbox = true;
+        vopts.policy = policy;
+        vopts.argc = argc;
+        vopts.argv = argv;
+        char cwd_buf[BACKMUX_PATH_MAX] = "";
+        const char *eff_cwd = cwd;
+        if (!eff_cwd || !eff_cwd[0]) eff_cwd = getcwd(cwd_buf, sizeof(cwd_buf));
+        struct backmux_sandbox_cfg *sb = NULL;
+        int vrc = backmux_policy_prepare_sandbox(NULL, store, &vopts, eff_cwd, NULL, &sb);
+        if (vrc != 0 || !sb) {
+            free(sb);
+            return vrc ? vrc : 1;
+        }
+        for (int i = 0; i < sb->mount_count; i++) {
+            struct stat st;
+            if (stat(sb->mounts[i].host, &st) != 0) {
+                fprintf(stderr, "backmux: error: sandbox volume host path '%s': %s\n",
+                        sb->mounts[i].host, strerror(errno));
+                free(sb);
+                return BACKMUX_EXIT_USAGE;
+            }
+        }
+        char uerr[512] = {0};
+        if (backmux_sandbox_probe_userns(sb, uerr, sizeof(uerr)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", uerr[0] ? uerr : "sandbox setup unavailable");
+            free(sb);
+            return 1;
+        }
+        free(sb);
+    }
+    if (!backmux_self_exe_unchanged()) {
+        fputs("backmux: error: the backmux binary changed since this process started; restart it\n", stderr);
+        return 1;
     }
     char self[BACKMUX_PATH_MAX];
     const char **args = calloc((size_t)argc + 28, sizeof(*args));

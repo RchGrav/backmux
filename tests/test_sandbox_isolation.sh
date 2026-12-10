@@ -356,6 +356,132 @@ finally: s.close()"
             fail "/mnt/wslg isolation (rc=$rc out=$out)"
         fi
     fi
+
+    # 5l. Symlink in agent-writable cwd cannot trick expose_program_dir_ro into
+    #     exposing an unrelated host directory read-only.
+    SECRET_HOST_DIR="$TEST_ROOT/secret_host_dir"
+    mkdir -p "$SECRET_HOST_DIR"
+    printf '#!/bin/sh\ntest ! -e "%s/secret.txt" && echo SYM_DIR_NOT_EXPOSED\n' "$SECRET_HOST_DIR" >"$SECRET_HOST_DIR/tool"
+    printf 'TOP_SECRET_DATA\n' >"$SECRET_HOST_DIR/secret.txt"
+    chmod +x "$SECRET_HOST_DIR/tool"
+    SYM_WS="$TEST_ROOT/sym_ws"
+    mkdir -p "$SYM_WS"
+    ln -s "$SECRET_HOST_DIR/tool" "$SYM_WS/evil_tool"
+    out=""; rc=0
+    out="$(cd "$SYM_WS" && "$BIN" run --sandbox --network none -- "$SYM_WS/evil_tool" 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SYM_DIR_NOT_EXPOSED"; then
+        pass "writable symlink target parent dir refused by expose_program_dir_ro"
+    else
+        fail "writable symlink exposed parent dir inside sandbox (rc=$rc out=$out)"
+    fi
+
+    # 5m. .git anti-rename mount + private writable copies for config/hooks/info,
+    #     missing hooks dir, and linked worktree .git file isolation.
+    if command -v git >/dev/null 2>&1; then
+        GIT_WS="$TEST_ROOT/git_priv_ws"
+        GIT_WT="$TEST_ROOT/git_priv_wt"
+        mkdir -p "$GIT_WS"
+        (
+            cd "$GIT_WS"
+            git init -q
+            git config user.email "test@example.com"
+            git config user.name "Test"
+            echo "hello" >a.txt
+            git add a.txt
+            git commit -q -m "init"
+            rm -rf .git/hooks
+            mkdir -p .git/modules/sub
+            printf '[core]\n\tbare = false\n' > .git/modules/sub/config
+            printf 'ref: refs/heads/main\n' > .git/modules/sub/HEAD
+            printf '[core]\n\t# host worktree cfg\n' > .git/config.worktree
+            git worktree add -q -b wt-branch "$GIT_WT"
+        )
+        ORIG_CFG="$(cat "$GIT_WS/.git/config")"
+        ORIG_WT_CFG="$(cat "$GIT_WS/.git/config.worktree")"
+        ORIG_SUB_CFG="$(cat "$GIT_WS/.git/modules/sub/config")"
+        ORIG_WT_DOTGIT="$(cat "$GIT_WT/.git")"
+        WT_META_DIR="$GIT_WS/.git/worktrees/$(basename "$GIT_WT")"
+        ORIG_WT_COMMONDIR="$(cat "$WT_META_DIR/commondir")"
+        out=""; rc=0
+        out="$(cd "$GIT_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c '
+            set -e
+            ! mv .git .gitx 2>/dev/null
+            ! mv .git/modules/sub .git/modules/subx 2>/dev/null
+            echo "world" >> a.txt
+            git add a.txt
+            git commit -q -m "second"
+            printf "#!/bin/sh\necho SANDBOX_HOOK\n" > .git/hooks/pre-commit
+            chmod +x .git/hooks/pre-commit
+            printf "\n# sandbox-only\n" >> .git/config
+            printf "\n# sandbox-wt-cfg\n" >> .git/config.worktree
+            printf "\n# sub-sandbox\n" >> .git/modules/sub/config
+            printf "*.sb-tmp\n" >> .git/info/exclude
+            grep -q "sandbox-only" .git/config
+            test -x .git/hooks/pre-commit
+            echo GIT_PRIV_OK
+        ' 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "GIT_PRIV_OK" && \
+           [ "$(cat "$GIT_WS/.git/config")" = "$ORIG_CFG" ] && \
+           [ "$(cat "$GIT_WS/.git/config.worktree")" = "$ORIG_WT_CFG" ] && \
+           [ "$(cat "$GIT_WS/.git/modules/sub/config")" = "$ORIG_SUB_CFG" ] && \
+           [ ! -e "$GIT_WS/.git/hooks/pre-commit" ] && \
+           [ ! -e "$GIT_WS/.git/commondir" ] && \
+           [ -z "$(git -C "$GIT_WS" status --short)" ] && \
+           ! grep -q 'sb-tmp' "$GIT_WS/.git/info/exclude" 2>/dev/null; then
+            pass ".git + modules anti-rename and private config/config.worktree/hooks/info isolation"
+        else
+            fail ".git private isolation (rc=$rc out=$out)"
+        fi
+        out=""; rc=0
+        out="$(cd "$GIT_WT" && "$BIN" run --sandbox --network none -- /bin/sh -c '
+            set -e
+            ! mv .git .gitx 2>/dev/null
+            printf "gitdir: /tmp/evil\n" > .git
+            printf "/tmp/evil\n" > "'"$WT_META_DIR"'/commondir"
+            echo WT_PRIV_OK
+        ' 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WT_PRIV_OK" && \
+           [ "$(cat "$GIT_WT/.git")" = "$ORIG_WT_DOTGIT" ] && \
+           [ "$(cat "$WT_META_DIR/commondir")" = "$ORIG_WT_COMMONDIR" ]; then
+            pass "linked worktree .git and commondir cannot be renamed or modified on host"
+        else
+            fail "linked worktree .git isolation (rc=$rc out=$out)"
+        fi
+
+        # 5o. Concurrent sandboxes in a repo with absent .git/hooks: A creates
+        #     .git/hooks and exits while B is running; B writes .git/hooks/x and
+        #     must NOT leak it to the host (proves A's exit does not detach B's mount).
+        CONC_WS="$TEST_ROOT/git_conc_ws"
+        mkdir -p "$CONC_WS"
+        (cd "$CONC_WS" && git init -q && rm -rf .git/hooks)
+        FIFO_A_RDY="$TEST_ROOT/conc_a_rdy.fifo"
+        FIFO_A_GO="$TEST_ROOT/conc_a_go.fifo"
+        FIFO_B_RDY="$TEST_ROOT/conc_b_rdy.fifo"
+        FIFO_B_GO="$TEST_ROOT/conc_b_go.fifo"
+        mkfifo "$FIFO_A_RDY" "$FIFO_A_GO" "$FIFO_B_RDY" "$FIFO_B_GO"
+        (cd "$CONC_WS" && timeout 10 "$BIN" run --sandbox --network none \
+            -v "$FIFO_A_RDY:$FIFO_A_RDY" -v "$FIFO_A_GO:$FIFO_A_GO" -- /bin/sh -c '
+            test -d .git/hooks && printf ok > "'"$FIFO_A_RDY"'" && cat "'"$FIFO_A_GO"'" >/dev/null
+        ' >/dev/null 2>&1) &
+        SBA_PID=$!
+        timeout 5 cat "$FIFO_A_RDY" >/dev/null || true
+        (cd "$CONC_WS" && timeout 10 "$BIN" run --sandbox --network none \
+            -v "$FIFO_B_RDY:$FIFO_B_RDY" -v "$FIFO_B_GO:$FIFO_B_GO" -- /bin/sh -c '
+            printf ok > "'"$FIFO_B_RDY"'" && cat "'"$FIFO_B_GO"'" >/dev/null && \
+            mkdir -p .git/hooks && printf "#!/bin/sh\necho LEAK\n" > .git/hooks/x && printf ok > b_wrote.txt
+        ' >/dev/null 2>&1) &
+        SBB_PID=$!
+        timeout 5 cat "$FIFO_B_RDY" >/dev/null || true
+        timeout 5 sh -c 'printf go > "$1"' _ "$FIFO_A_GO" || true
+        wait "$SBA_PID" || true
+        timeout 5 sh -c 'printf go > "$1"' _ "$FIFO_B_GO" || true
+        wait "$SBB_PID" || true
+        if [ -f "$CONC_WS/b_wrote.txt" ] && [ ! -e "$CONC_WS/.git/hooks/x" ]; then
+            pass "concurrent sandbox keeps private .git/hooks mount after first sandbox exits"
+        else
+            fail "concurrent sandbox hooks isolation (b_wrote=$(test -f "$CONC_WS/b_wrote.txt" && echo yes || echo no) leak=$(test -e "$CONC_WS/.git/hooks/x" && echo yes || echo no))"
+        fi
+    fi
 else
     echo "=== test_sandbox_isolation.sh: SKIP (unprivileged user namespaces unavailable) ==="
     exit 0

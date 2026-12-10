@@ -4,6 +4,7 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
+#include "backmux/term.h"
 #include "backmux/sandbox.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -27,21 +28,7 @@ static void set_err(char *err, size_t cap, const char *msg) {
 }
 
 static int cloexec_pipe(int p[2]) {
-#ifdef __linux__
-    if (pipe2(p, O_CLOEXEC) != 0) return -1;
-    return 0;
-#else
-    if (pipe(p) != 0) return -1;
-    if (fcntl(p[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(p[1], F_SETFD, FD_CLOEXEC) != 0) {
-        int saved = errno;
-        close(p[0]);
-        close(p[1]);
-        p[0] = p[1] = -1;
-        errno = saved;
-        return -1;
-    }
-    return 0;
-#endif
+    return backmux_cloexec_pipe(p);
 }
 
 static bool path_under(const char *path, const char *root) {
@@ -73,6 +60,7 @@ static bool is_running_as_root(void) {
 
 static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *path, bool want_dir) {
     if (!sb || !path || path[0] != '/' || sb->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) return;
+    if (backmux_sandbox_has_writable_symlink_component(sb, path)) return;
     char resolved[PATH_MAX];
     if (!realpath(path, resolved)) return;
     struct stat st;
@@ -84,12 +72,15 @@ static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *pat
         if (sb->hidden_paths[i][0] && path_under(resolved, sb->hidden_paths[i])) return;
     }
     for (int i = 0; i < sb->mount_count; i++) {
-        if (strcmp(sb->mounts[i].target, path) == 0) return;
+        if (strcmp(sb->mounts[i].target, resolved) == 0 ||
+            path_under(resolved, sb->mounts[i].target)) {
+            return;
+        }
     }
     struct backmux_sandbox_mount m;
     memset(&m, 0, sizeof(m));
     if (backmux_checked_snprintf(m.host, sizeof(m.host), "%s", resolved) != 0 ||
-        backmux_checked_snprintf(m.target, sizeof(m.target), "%s", path) != 0) {
+        backmux_checked_snprintf(m.target, sizeof(m.target), "%s", resolved) != 0) {
         return;
     }
     m.read_only = true;
@@ -101,6 +92,16 @@ static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *pat
  * system directories and cwd, so `mcpServers` (`backmux mcp --bridge
  * /tmp/.backmux-mcp/mcp.sock`) runs while store/vault/config stay hidden. */
 static void maybe_expose_backmux_bin(struct backmux_sandbox_cfg *sb, const char *bin) {
+#ifdef __APPLE__
+    if (sb && bin && bin[0] == '/') {
+        for (int i = 0; i < sb->hidden_count; i++) {
+            if (sb->hidden_paths[i][0] && path_under(bin, sb->hidden_paths[i])) {
+                (void)backmux_checked_snprintf(sb->private_self_bin, sizeof(sb->private_self_bin), "%s", bin);
+                return;
+            }
+        }
+    }
+#endif
     maybe_expose_ro_path(sb, bin, false);
 }
 
@@ -283,21 +284,23 @@ int remote_acp_sandbox_spawn(void *vctx,
         close_pair(out_p);
         close_pair(err_p);
         close_pair(hs_p);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         free(argv_copy);
         free(sb);
         if (err && err_cap) snprintf(err, err_cap, "pipe failed: %s", strerror(saved));
         return -1;
     }
 
+    backmux_fork_lock();
     pid_t pid = fork();
+    if (pid != 0) backmux_fork_unlock();
     if (pid < 0) {
         int saved = errno;
         close_pair(in_p);
         close_pair(out_p);
         close_pair(err_p);
         close_pair(hs_p);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         free(argv_copy);
         free(sb);
         if (err && err_cap) snprintf(err, err_cap, "fork failed: %s", strerror(saved));
@@ -305,6 +308,7 @@ int remote_acp_sandbox_spawn(void *vctx,
     }
 
     if (pid == 0) {
+        backmux_fork_reset_child();
         close(in_p[1]);
         close(out_p[0]);
         close(err_p[0]);
@@ -317,7 +321,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         if (in_p[0] > STDERR_FILENO) close(in_p[0]);
         if (out_p[1] > STDERR_FILENO) close(out_p[1]);
         if (err_p[1] > STDERR_FILENO) close(err_p[1]);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         if (cwd && cwd[0] && chdir(cwd) != 0) {
             backmux_write_exec_handshake_msg(hs_p[1], errno ? errno : EIO, "chdir failed");
             _exit(127);
@@ -348,7 +352,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         close(in_p[1]);
         close(out_p[0]);
         close(err_p[0]);
-        if (sb->life_fd >= 0) close(sb->life_fd);
+        if (sb->life_fd >= 0) { close(sb->life_fd); sb->life_fd = -1; }
         free(sb);
         if (child_msg[0]) {
             set_err(err, err_cap, child_msg);
@@ -368,11 +372,15 @@ int remote_acp_sandbox_spawn(void *vctx,
 }
 
 /* Remove the store-backed MCP bridge directory `<store>/console/<id>.mcp`
- * (and `mcp.sock` inside it) for broker `id`. Safe against symlinks and other
- * users' files: inspects lstat(), uid, and removes only `mcp.sock` + rmdir(). */
+ * (and `mcp.sock` inside it) plus `<id>.acp.sock` and `<id>.acp.lock` for
+ * broker `id`. Safe against symlinks and other users' files. */
 void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id) {
     if (!store || !store->console_dir[0] || !id || !id[0]) return;
     char dir_path[BACKMUX_PATH_MAX], sock_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(sock_path, sizeof(sock_path), "%s/%s.acp.sock", store->console_dir, id) == 0)
+        (void)unlink(sock_path);
+    if (backmux_checked_snprintf(sock_path, sizeof(sock_path), "%s/%s.acp.lock", store->console_dir, id) == 0)
+        (void)unlink(sock_path);
     if (backmux_checked_snprintf(dir_path, sizeof(dir_path), "%s/%s.mcp", store->console_dir, id) != 0) return;
     struct stat st;
     if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return;

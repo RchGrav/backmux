@@ -14,6 +14,8 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,106 +24,241 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <sys/syscall.h>
 
-static void close_other_fds(int keep1, int keep2) {
-#ifdef SYS_close_range
-    int lo = keep1 < keep2 ? keep1 : keep2;
-    int hi = keep1 < keep2 ? keep2 : keep1;
-    bool ok = true;
-    if (lo > 3 && syscall(SYS_close_range, 3U, (unsigned int)(lo - 1), 0U) != 0) ok = false;
-    if (ok && hi > lo + 1 && syscall(SYS_close_range, (unsigned int)(lo + 1), (unsigned int)(hi - 1), 0U) != 0) ok = false;
-    if (ok && syscall(SYS_close_range, (unsigned int)(hi + 1), ~0U, 0U) != 0) ok = false;
-    if (ok) return;
+extern char **environ;
+
+#if defined(__linux__) || defined(__APPLE__)
+
+static int move_fd_ge5(int *fd) {
+    if (*fd >= 5) return 0;
+    int nfd = fcntl(*fd, F_DUPFD_CLOEXEC, 5);
+    if (nfd < 0) return -1;
+    close(*fd);
+    *fd = nfd;
+    return 0;
+}
+
+static int write_all_fd(int fd, const char *buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, buf + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+static void write_proxy_config(int fd, const char *sandbox_dir, const struct backmux_sandbox_cfg *cfg,
+                               const struct backmux_net_list *list, int allow_loopback, int bind_tcp_proxy) {
+    char line[BACKMUX_PATH_MAX + 64];
+    int n = snprintf(line, sizeof(line),
+                     "sandbox_dir=%s\nnetwork=%s\nallow_loopback=%d\nbind_tcp_proxy=%d\n",
+                     sandbox_dir, cfg->network, allow_loopback, bind_tcp_proxy);
+    if (n > 0 && (size_t)n < sizeof(line)) (void)write_all_fd(fd, line, (size_t)n);
+    for (size_t i = 0; i < list->count; i++) {
+        n = snprintf(line, sizeof(line), "host=%s\n", list->rules[i].host);
+        if (n > 0 && (size_t)n < sizeof(line)) (void)write_all_fd(fd, line, (size_t)n);
+    }
+    for (int i = 0; i < cfg->port_count && i < BACKMUX_SANDBOX_MAX_PORTS; i++) {
+        n = snprintf(line, sizeof(line), "port=%s,%u,%u\n",
+                     cfg->ports[i].host_ip, (unsigned)cfg->ports[i].host_port,
+                     (unsigned)cfg->ports[i].sandbox_port);
+        if (n > 0 && (size_t)n < sizeof(line)) (void)write_all_fd(fd, line, (size_t)n);
+    }
+    (void)write_all_fd(fd, "END\n", 4);
+}
 #endif
-    DIR *d = opendir("/proc/self/fd");
-    if (d) {
-        int dfd = dirfd(d);
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (ent->d_name[0] == '.') continue;
-            char *end = NULL;
-            long fd = strtol(ent->d_name, &end, 10);
-            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == keep1 || fd == keep2) continue;
-            close((int)fd);
-        }
-        closedir(d);
-        return;
+
+#ifdef __APPLE__
+static char g_proc_proxy_dir[BACKMUX_PATH_MAX];
+static char g_proc_proxy_lock[BACKMUX_PATH_MAX];
+static char g_proc_proxy_bin[BACKMUX_PATH_MAX];
+static int g_proc_proxy_lock_fd = -1;
+
+static void cleanup_macos_proxy_bin(void) {
+    if (g_proc_proxy_dir[0]) {
+        backmux_sandbox_remove_dir_tree(g_proc_proxy_dir);
+        g_proc_proxy_dir[0] = '\0';
+        g_proc_proxy_bin[0] = '\0';
     }
-    long max_fd = sysconf(_SC_OPEN_MAX);
-    if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
-    for (int fd = 3; fd < (int)max_fd; fd++) {
-        if (fd != keep1 && fd != keep2) close(fd);
+    if (g_proc_proxy_lock[0]) {
+        (void)unlink(g_proc_proxy_lock);
+        g_proc_proxy_lock[0] = '\0';
+    }
+    if (g_proc_proxy_lock_fd >= 0) {
+        close(g_proc_proxy_lock_fd);
+        g_proc_proxy_lock_fd = -1;
     }
 }
 
-static void remove_dir_tree(const char *dir) {
-    DIR *d = opendir(dir);
-    if (!d) {
-        (void)unlink(dir);
-        return;
-    }
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
-        char child[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(child, sizeof(child), "%s/%s", dir, ent->d_name) != 0) continue;
-        struct stat st;
-        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
-            remove_dir_tree(child);
-        } else {
-            (void)unlink(child);
-        }
-    }
-    closedir(d);
-    (void)rmdir(dir);
+static bool ends_with_lock(const char *name) {
+    size_t len = strlen(name);
+    return len > 5 && strcmp(name + len - 5, ".lock") == 0;
 }
 
-/* Remove stale <store>/sandbox/<id>.* directories whose flock is no longer held
- * and whose mtime is at least 60 seconds old (avoiding concurrent startup races). */
-static void gc_stale_sandbox_dirs(const char *store_base) {
-    char root[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(root, sizeof(root), "%s/sandbox", store_base) != 0) return;
-    DIR *d = opendir(root);
+static void gc_stale_macos_proxy_bins(const char *bin_dir) {
+    DIR *d = opendir(bin_dir);
     if (!d) return;
-    time_t now = time(NULL);
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-        char dir_path[BACKMUX_PATH_MAX], lock_path[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(dir_path, sizeof(dir_path), "%s/%s", root, ent->d_name) != 0 ||
-            backmux_checked_snprintf(lock_path, sizeof(lock_path), "%s/lock", dir_path) != 0) {
+        if (strncmp(ent->d_name, "p.", 2) != 0 || ends_with_lock(ent->d_name)) continue;
+        char dir_p[BACKMUX_PATH_MAX], lock_p[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir_p, sizeof(dir_p), "%s/%s", bin_dir, ent->d_name) != 0 ||
+            backmux_checked_snprintf(lock_p, sizeof(lock_p), "%s.lock", dir_p) != 0) {
             continue;
         }
-        struct stat st;
-        if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        if (now > 0 && (st.st_mtime > now || (now - st.st_mtime) < 60)) continue;
-        int lfd = open(lock_path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        if (g_proc_proxy_dir[0] && strcmp(dir_p, g_proc_proxy_dir) == 0) continue;
+        /* Only reap a folder whose sibling lock file already exists and can be
+         * exclusively locked (never racing a concurrent process's startup). */
+        int lfd = open(lock_p, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
         if (lfd < 0) continue;
         if (flock(lfd, LOCK_EX | LOCK_NB) == 0) {
-            remove_dir_tree(dir_path);
+            backmux_sandbox_remove_dir_tree(dir_p);
+            (void)unlink(lock_p);
         }
         close(lfd);
     }
     closedir(d);
 }
+
+static bool self_stat_unchanged(int sfd, const struct stat *orig) {
+    struct stat cur;
+    return fstat(sfd, &cur) == 0 && S_ISREG(cur.st_mode) &&
+           cur.st_dev == orig->st_dev && cur.st_ino == orig->st_ino &&
+           cur.st_size == orig->st_size &&
+           cur.st_ctimespec.tv_sec == orig->st_ctimespec.tv_sec &&
+           cur.st_ctimespec.tv_nsec == orig->st_ctimespec.tv_nsec;
+}
+
+static int copy_self_fd_to_private_bin(int sfd, const struct stat *orig,
+                                       const char *store_base,
+                                       char *out_path, size_t out_cap) {
+    if (!self_stat_unchanged(sfd, orig)) {
+        fprintf(stderr, "backmux: error: the backmux binary changed since this process started; "
+                        "restart it to launch sandboxed agents\n");
+        return -1;
+    }
+    if (g_proc_proxy_bin[0] && g_proc_proxy_lock_fd >= 0 && access(g_proc_proxy_bin, X_OK) == 0) {
+        return backmux_checked_snprintf(out_path, out_cap, "%s", g_proc_proxy_bin) == 0 ? 0 : -1;
+    }
+
+    char sb_root[BACKMUX_PATH_MAX], bin_dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(sb_root, sizeof(sb_root), "%s/sandbox", store_base) != 0 ||
+        backmux_checked_snprintf(bin_dir, sizeof(bin_dir), "%s/sandbox/proxy-bin", store_base) != 0) {
+        fprintf(stderr, "backmux: error: sandbox proxy binary path too long\n");
+        return -1;
+    }
+    if ((mkdir(sb_root, 0700) != 0 && errno != EEXIST) ||
+        (mkdir(bin_dir, 0700) != 0 && errno != EEXIST)) {
+        fprintf(stderr, "backmux: error: cannot create sandbox proxy binary dir '%s': %s\n",
+                bin_dir, strerror(errno));
+        return -1;
+    }
+    struct stat dst_st;
+    if (lstat(bin_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode) || dst_st.st_uid != geteuid()) {
+        fprintf(stderr, "backmux: error: sandbox proxy binary dir '%s' is not an owned directory\n",
+                bin_dir);
+        return -1;
+    }
+    (void)chmod(bin_dir, 0700);
+    gc_stale_macos_proxy_bins(bin_dir);
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    char pdir[BACKMUX_PATH_MAX], lock_p[BACKMUX_PATH_MAX], bin_p[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(pdir, sizeof(pdir), "%s/p.%ld.%016llx",
+                                 bin_dir, (long)getpid(),
+                                 (unsigned long long)ts.tv_sec * 1000000000ULL + (unsigned long long)ts.tv_nsec) != 0 ||
+        backmux_checked_snprintf(lock_p, sizeof(lock_p), "%s.lock", pdir) != 0 ||
+        backmux_checked_snprintf(bin_p, sizeof(bin_p), "%s/backmux", pdir) != 0) {
+        fprintf(stderr, "backmux: error: sandbox proxy binary path too long\n");
+        return -1;
+    }
+    /* Create and lock the sibling lock file BEFORE creating pdir so stale GC
+     * can never race between directory creation and lock acquisition. */
+    int lfd = open(lock_p, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lfd < 0 || flock(lfd, LOCK_EX | LOCK_NB) != 0) {
+        if (lfd >= 0) { close(lfd); (void)unlink(lock_p); }
+        fprintf(stderr, "backmux: error: cannot lock private proxy dir '%s': %s\n", pdir, strerror(errno));
+        return -1;
+    }
+    if (mkdir(pdir, 0700) != 0) {
+        close(lfd);
+        (void)unlink(lock_p);
+        fprintf(stderr, "backmux: error: cannot create private proxy dir '%s': %s\n",
+                pdir, strerror(errno));
+        return -1;
+    }
+    int dfd = open(bin_p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+    if (dfd < 0) {
+        close(lfd);
+        backmux_sandbox_remove_dir_tree(pdir);
+        (void)unlink(lock_p);
+        fprintf(stderr, "backmux: error: failed to stage sandbox proxy binary: %s\n", strerror(errno));
+        return -1;
+    }
+    char buf[32768];
+    off_t off = 0;
+    while (off < orig->st_size) {
+        ssize_t n = pread(sfd, buf, sizeof(buf), off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(dfd); close(lfd); backmux_sandbox_remove_dir_tree(pdir); (void)unlink(lock_p);
+            fprintf(stderr, "backmux: error: failed reading backmux binary: %s\n", strerror(errno));
+            return -1;
+        }
+        if (n == 0) break;
+        if (write_all_fd(dfd, buf, (size_t)n) != 0) {
+            close(dfd); close(lfd); backmux_sandbox_remove_dir_tree(pdir); (void)unlink(lock_p);
+            fprintf(stderr, "backmux: error: failed writing staged proxy binary: %s\n", strerror(errno));
+            return -1;
+        }
+        off += n;
+    }
+    if (off != orig->st_size || fchmod(dfd, 0700) != 0 || close(dfd) != 0 ||
+        !self_stat_unchanged(sfd, orig)) {
+        close(lfd);
+        backmux_sandbox_remove_dir_tree(pdir);
+        (void)unlink(lock_p);
+        fprintf(stderr, "backmux: error: the backmux binary changed since this process started; "
+                        "restart it to launch sandboxed agents\n");
+        return -1;
+    }
+    snprintf(g_proc_proxy_dir, sizeof(g_proc_proxy_dir), "%s", pdir);
+    snprintf(g_proc_proxy_lock, sizeof(g_proc_proxy_lock), "%s", lock_p);
+    snprintf(g_proc_proxy_bin, sizeof(g_proc_proxy_bin), "%s", bin_p);
+    g_proc_proxy_lock_fd = lfd;
+    atexit(cleanup_macos_proxy_bin);
+    return backmux_checked_snprintf(out_path, out_cap, "%s", g_proc_proxy_bin) == 0 ? 0 : -1;
+}
 #endif
 
-static const char **build_host_ptrs(const struct backmux_net_list *list) {
-    if (!list || list->count == 0) return NULL;
-    const char **ptrs = calloc(list->count, sizeof(*ptrs));
-    if (!ptrs) return NULL;
-    for (size_t i = 0; i < list->count; i++) {
-        ptrs[i] = list->rules[i].host;
+int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap) {
+#ifdef __linux__
+    (void)store_base;
+    return backmux_checked_snprintf(out_path, out_cap, "/proc/self/exe") == 0 ? 0 : -1;
+#elif defined(__APPLE__)
+    struct stat self_orig;
+    int self_fd = backmux_get_self_exe_fd(&self_orig);
+    if (self_fd < 0) {
+        fprintf(stderr, "backmux: error: could not open startup backmux executable for sandbox proxy: %s\n",
+                strerror(backmux_get_self_exe_errno()));
+        return -1;
     }
-    return ptrs;
+    return copy_self_fd_to_private_bin(self_fd, &self_orig, store_base, out_path, out_cap);
+#else
+    (void)store_base;
+    return backmux_resolve_self_executable_path(NULL, out_path, out_cap);
+#endif
 }
 
 int backmux_sandbox_proxy_start(const struct backmux_store *store,
                                 const char *id,
                                 struct backmux_sandbox_cfg *cfg) {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (!cfg || !cfg->enabled) return 0;
     if (strcmp(cfg->network, "host") == 0) return 0;
     if (!store || !store->base[0] || !id || !id[0]) {
@@ -140,7 +277,7 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         return -1;
     }
 
-    gc_stale_sandbox_dirs(store->base);
+    backmux_sandbox_gc_stale_dirs(store->base);
 
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -156,10 +293,24 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
         return -1;
     }
 
+    char self_bin[BACKMUX_PATH_MAX];
+    if (backmux_sandbox_get_private_self_bin(store->base, self_bin, sizeof(self_bin)) != 0) {
+        backmux_net_list_free(&list);
+        return -1;
+    }
+
+    int cfg_pipe[2] = {-1, -1};
     int ready_pipe[2] = {-1, -1};
     int life_pipe[2] = {-1, -1};
-    if (backmux_cloexec_pipe(ready_pipe) != 0 || backmux_cloexec_pipe(life_pipe) != 0) {
+    if (backmux_cloexec_pipe(cfg_pipe) != 0 ||
+        backmux_cloexec_pipe(ready_pipe) != 0 ||
+        backmux_cloexec_pipe(life_pipe) != 0 ||
+        move_fd_ge5(&cfg_pipe[0]) != 0 ||
+        move_fd_ge5(&ready_pipe[1]) != 0 ||
+        move_fd_ge5(&life_pipe[0]) != 0) {
         fprintf(stderr, "backmux: error: failed to create sandbox proxy pipes: %s\n", strerror(errno));
+        if (cfg_pipe[0] >= 0) close(cfg_pipe[0]);
+        if (cfg_pipe[1] >= 0) close(cfg_pipe[1]);
         if (ready_pipe[0] >= 0) close(ready_pipe[0]);
         if (ready_pipe[1] >= 0) close(ready_pipe[1]);
         if (life_pipe[0] >= 0) close(life_pipe[0]);
@@ -173,57 +324,64 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     const char *allow_lo_env = getenv("BACKMUX_TEST_PROXY_ALLOW_LOOPBACK");
     if (allow_lo_env && strcmp(allow_lo_env, "1") == 0) allow_loopback = 1;
 #endif
+#ifdef __APPLE__
+    int bind_tcp_proxy = 1;
+#else
+    int bind_tcp_proxy = 0;
+#endif
 
-    pid_t mid = fork();
-    if (mid < 0) {
-        fprintf(stderr, "backmux: error: failed to fork sandbox proxy: %s\n", strerror(errno));
+    posix_spawn_file_actions_t fa;
+    if (posix_spawn_file_actions_init(&fa) != 0) {
+        fprintf(stderr, "backmux: error: failed to init posix_spawn file actions\n");
+        close(cfg_pipe[0]); close(cfg_pipe[1]);
+        close(ready_pipe[0]); close(ready_pipe[1]);
+        close(life_pipe[0]); close(life_pipe[1]);
+        backmux_net_list_free(&list);
+        return -1;
+    }
+    (void)posix_spawn_file_actions_adddup2(&fa, cfg_pipe[0], STDIN_FILENO);
+    (void)posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    (void)posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    (void)posix_spawn_file_actions_adddup2(&fa, ready_pipe[1], 3);
+    (void)posix_spawn_file_actions_adddup2(&fa, life_pipe[0], 4);
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_t *attr_ptr = NULL;
+#if defined(__APPLE__) && defined(POSIX_SPAWN_CLOEXEC_DEFAULT)
+    if (posix_spawnattr_init(&attr) == 0) {
+        (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+        attr_ptr = &attr;
+    }
+#else
+    (void)attr;
+#endif
+
+    char *spawn_argv[3] = {self_bin, "_sandbox-proxy", NULL};
+    pid_t pid = -1;
+    backmux_fork_lock();
+    int sp_rc = posix_spawn(&pid, self_bin, &fa, attr_ptr, spawn_argv, environ);
+    backmux_fork_unlock();
+    posix_spawn_file_actions_destroy(&fa);
+    if (attr_ptr) posix_spawnattr_destroy(attr_ptr);
+
+    close(cfg_pipe[0]);
+    close(ready_pipe[1]);
+    close(life_pipe[0]);
+    if (sp_rc != 0) {
+        fprintf(stderr, "backmux: error: failed to spawn sandbox proxy: %s\n", strerror(sp_rc));
+        close(cfg_pipe[1]);
         close(ready_pipe[0]);
-        close(ready_pipe[1]);
-        close(life_pipe[0]);
         close(life_pipe[1]);
         backmux_net_list_free(&list);
         return -1;
     }
-    if (mid == 0) {
-        (void)setsid();
-        pid_t helper = fork();
-        if (helper < 0) _exit(127);
-        if (helper > 0) _exit(0);
 
-        close_other_fds(ready_pipe[1], life_pipe[0]);
-        backmux_close_stdio_to_devnull();
-
-        const char **host_ptrs = build_host_ptrs(&list);
-        bm_sandbox_port_t cports[BACKMUX_SANDBOX_MAX_PORTS];
-        for (int i = 0; i < cfg->port_count && i < BACKMUX_SANDBOX_MAX_PORTS; i++) {
-            cports[i].host_ip = cfg->ports[i].host_ip;
-            cports[i].host_port = cfg->ports[i].host_port;
-            cports[i].sandbox_port = cfg->ports[i].sandbox_port;
-        }
-
-        bm_sandbox_proxy_cfg_t pcfg = {
-            .sandbox_dir = sandbox_dir,
-            .network_name = cfg->network,
-            .allow_hosts = host_ptrs,
-            .allow_host_count = host_ptrs ? list.count : 0,
-            .ports = cfg->port_count > 0 ? cports : NULL,
-            .port_count = (size_t)cfg->port_count,
-            .allow_loopback = allow_loopback,
-            .ready_fd = ready_pipe[1],
-            .life_fd = life_pipe[0],
-        };
-        char perr[256] = {0};
-        (void)bm_sandbox_proxy_run(&pcfg, perr, sizeof(perr));
-        free(host_ptrs);
-        backmux_net_list_free(&list);
-        _exit(0);
-    }
-
-    /* Reap middle child immediately so no zombie remains. */
-    while (waitpid(mid, NULL, 0) < 0 && errno == EINTR) continue;
-    close(ready_pipe[1]);
-    close(life_pipe[0]);
+    write_proxy_config(cfg_pipe[1], sandbox_dir, cfg, &list, allow_loopback, bind_tcp_proxy);
+    close(cfg_pipe[1]);
     backmux_net_list_free(&list);
+
+    /* Reap _sandbox-proxy wrapper immediately (it forks the daemon and exits). */
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) continue;
 
     char msg[512] = {0};
     size_t got = 0;
@@ -236,6 +394,17 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     close(ready_pipe[0]);
 
     if (got >= 1 && msg[0] == 'R') {
+        if (got > 1) {
+            char *end = NULL;
+            unsigned long port = strtoul(msg + 1, &end, 10);
+            if (!end || *end != '\0' || port == 0 || port > 65535UL) {
+                close(life_pipe[1]);
+                cfg->proxy_bridge_dir[0] = '\0';
+                fprintf(stderr, "backmux: error: sandbox proxy returned invalid TCP port\n");
+                return -1;
+            }
+            cfg->proxy_port = (uint16_t)port;
+        }
         cfg->life_fd = life_pipe[1];
         return 0;
     }
@@ -254,108 +423,4 @@ int backmux_sandbox_proxy_start(const struct backmux_store *store,
     (void)cfg;
     return 0;
 #endif
-}
-
-int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
-                                        const struct backmux_store *user_store,
-                                        const struct backmux_store *system_store,
-                                        const char *home,
-                                        const char *net_name,
-                                        const char *target_token) {
-    if (!net_name || !net_name[0] || !target_token || !target_token[0]) {
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (strcmp(net_name, "host") == 0) {
-        fprintf(stderr, "backmux: error: cannot switch a running sandboxed process to 'host' network\n");
-        return 1;
-    }
-
-    struct backmux_net_list list = {0};
-    char err[256] = {0};
-    if (backmux_network_load(home, net_name, &list, err, sizeof(err)) != 0) {
-        fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load network");
-        return 1;
-    }
-
-    struct backmux_resolved_target resolved;
-    bool hit = false;
-    int rc = backmux_resolve_single(inv, user_store, system_store, "inspect", "network", target_token, &resolved, &hit);
-    if (!hit) {
-        backmux_net_list_free(&list);
-        return rc;
-    }
-
-    struct backmux_run_record r = {0};
-    char rec_path[BACKMUX_PATH_MAX] = {0};
-    bool ok = false;
-    rc = backmux_load_target_record(&resolved, false, &r, rec_path, sizeof(rec_path), &ok);
-    if (!ok) {
-        backmux_net_list_free(&list);
-        return rc;
-    }
-
-    char boot[128] = {0};
-    enum run_state st = backmux_eval_state(&r, backmux_boot_id_or_null(boot));
-    if (st != STATE_RUNNING) {
-        fprintf(stderr, "backmux: error: process '%s' is not running\n", target_token);
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
-    }
-    if (!r.recipe.sandbox) {
-        fprintf(stderr, "backmux: error: process '%s' is not running in a sandbox\n", target_token);
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
-    }
-    if (r.recipe.has_sandbox_network && strcmp(r.recipe.sandbox_network, "host") == 0) {
-        fprintf(stderr, "backmux: error: process '%s' uses --network host and cannot be switched live\n", target_token);
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
-    }
-
-    if (!r.has_sandbox_dir || !r.sandbox_dir[0] ||
-        strchr(r.sandbox_dir, '/') != NULL || strstr(r.sandbox_dir, "..") != NULL) {
-        fprintf(stderr, "backmux: error: process '%s' has no active sandbox proxy directory\n", target_token);
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
-    }
-    char ctl_sock[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(ctl_sock, sizeof(ctl_sock), "%s/sandbox/%s/ctl.sock",
-                                 resolved.store.base, r.sandbox_dir) != 0) {
-        fprintf(stderr, "backmux: error: sandbox proxy control socket path too long\n");
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
-    }
-
-    const char **host_ptrs = build_host_ptrs(&list);
-    if (list.count > 0 && !host_ptrs) {
-        fprintf(stderr, "backmux: error: out of memory\n");
-        backmux_free_run_record(&r);
-        backmux_net_list_free(&list);
-        return 1;
-    }
-
-    int reload_rc = bm_sandbox_proxy_reload(ctl_sock, net_name, host_ptrs, list.count, err, sizeof(err));
-    free(host_ptrs);
-    backmux_net_list_free(&list);
-
-    if (reload_rc != BM_OK) {
-        fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to update sandbox proxy network");
-        backmux_free_run_record(&r);
-        return 1;
-    }
-
-    r.recipe.has_sandbox_network = true;
-    snprintf(r.recipe.sandbox_network, sizeof(r.recipe.sandbox_network), "%s", net_name);
-    char out_path[BACKMUX_PATH_MAX];
-    if (backmux_write_record_atomic(resolved.store.record_dir, &r, r.recipe.argc, r.recipe.argv,
-                                    out_path, sizeof(out_path)) != 0) {
-        fprintf(stderr, "backmux: warning: proxy updated, but failed to update record: %s\n", strerror(errno));
-    }
-    backmux_free_run_record(&r);
-    return 0;
 }

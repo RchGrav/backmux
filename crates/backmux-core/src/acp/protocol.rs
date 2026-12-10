@@ -154,6 +154,20 @@ pub struct InitializeParams {
     pub client_info: Option<ClientInfo>,
 }
 
+impl InitializeParams {
+    /// Builds ACP v1 `initialize` parameters (`clientInfo` + `clientCapabilities`).
+    pub fn new(protocol_version: u32, client_name: &str, client_version: &str) -> Self {
+        Self {
+            protocol_version,
+            client_capabilities: ClientCapabilities::default(),
+            client_info: Some(ClientInfo {
+                name: client_name.to_string(),
+                version: client_version.to_string(),
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeResult {
@@ -404,5 +418,24 @@ pub fn inject_backmux_mcp_server(params: &mut Value, cfg: &McpServerConfig) {
         if let Ok(val) = serde_json::to_value(cfg) {
             arr.push(val);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_params_use_v1_schema_fields() {
+        let params = InitializeParams::new(ACP_PROTOCOL_VERSION, "backmux-broker", "0.1.0");
+        let val = serde_json::to_value(&params).unwrap();
+        assert_eq!(val["protocolVersion"], ACP_PROTOCOL_VERSION);
+        assert!(val.get("info").is_none());
+        assert!(val.get("capabilities").is_none());
+        assert_eq!(val["clientInfo"]["name"], "backmux-broker");
+        assert_eq!(val["clientInfo"]["version"], "0.1.0");
+        assert_eq!(val["clientCapabilities"]["fs"]["readTextFile"], false);
+        assert_eq!(val["clientCapabilities"]["fs"]["writeTextFile"], false);
+        assert_eq!(val["clientCapabilities"]["terminal"], false);
     }
 }

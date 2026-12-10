@@ -294,12 +294,14 @@ PY
 stop_brokers
 echo "  PASS: interface --dangerously-skip-permissions and revert on detach"
 
-# 3b. Forced sandbox unavailable (BACKMUX_TEST_NO_USERNS=1) -> safe fallback to Ask + honest /permissions.
+# 3b. Forced sandbox unavailable (BACKMUX_TEST_NO_USERNS=1) -> refuses default-sandboxed /agent;
+#     explicit --no-sandbox still works with honest /permissions.
 "$BM" detach --name ui-fb --size 110 24 -e BACKMUX_TEST_NO_USERNS=1 -- "$BM" interface >/dev/null
 expect ui-fb 'idle · no agent'
 "$BM" send ui-fb "/agent fake -- python3 $FAKE" --enter
-expect ui-fb 'Sandbox could not start'
-expect ui-fb 'permissions set to ask'
+expect ui-fb 'sandbox setup'
+expect ui-fb 'idle · no agent'
+"$BM" send ui-fb "/agent --no-sandbox fake -- python3 $FAKE" --enter
 expect ui-fb 'idle · controller'
 "$BM" send ui-fb '/permissions' --enter
 expect ui-fb 'this agent is not sandboxed'
@@ -311,7 +313,7 @@ expect ui-fb 'Permission request'
 expect ui-fb 'idle · controller'
 "$BM" end ui-fb >/dev/null 2>&1 || true
 stop_brokers
-echo "  PASS: sandbox unavailable falls back to Ask with honest /permissions"
+echo "  PASS: sandbox unavailable refuses default /agent with setup command; --no-sandbox works"
 
 # 3c. Default sandboxed /agent (when userns works) auto-allows under default policy!
 if [ "$CAN_SANDBOX" -eq 1 ]; then

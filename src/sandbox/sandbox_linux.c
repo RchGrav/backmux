@@ -6,14 +6,74 @@
 #include <sched.h>
 #include <sys/mount.h>
 
+static bool path_is_root_owned_only(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+        return false;
+    }
+    char cur[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(cur, sizeof(cur), "%s", path) != 0) return false;
+    for (;;) {
+        char *sl = strrchr(cur, '/');
+        if (!sl) break;
+        if (sl == cur) cur[1] = '\0';
+        else *sl = '\0';
+        if (lstat(cur, &st) != 0 || !S_ISDIR(st.st_mode) ||
+            st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+            return false;
+        }
+        if (strcmp(cur, "/") == 0) break;
+    }
+    return true;
+}
+
+static bool find_root_owned_backmux(char *out, size_t cap) {
+    const char *path_env = getenv("PATH");
+    if (path_env && path_env[0]) {
+        const char *p = path_env;
+        while (*p) {
+            const char *colon = strchr(p, ':');
+            size_t len = colon ? (size_t)(colon - p) : strlen(p);
+            if (len > 0 && len < BACKMUX_PATH_MAX - 16) {
+                char cand[BACKMUX_PATH_MAX];
+                if (backmux_checked_snprintf(cand, sizeof(cand), "%.*s/backmux", (int)len, p) == 0 &&
+                    path_is_root_owned_only(cand)) {
+                    return backmux_checked_snprintf(out, cap, "%s", cand) == 0;
+                }
+            }
+            if (!colon) break;
+            p = colon + 1;
+        }
+    }
+    static const char *const defaults[] = {"/usr/local/bin/backmux", "/usr/bin/backmux"};
+    for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
+        if (path_is_root_owned_only(defaults[i])) {
+            return backmux_checked_snprintf(out, cap, "%s", defaults[i]) == 0;
+        }
+    }
+    return false;
+}
+
 /* `step` is the refused call: unshare itself, or (Ubuntu's AppArmor restriction,
  * which creates the namespace without capabilities) the ID-map write after it. */
 static void set_userns_refused(char *err, size_t err_cap, const char *step) {
-    backmux_sandbox_set_err(err, err_cap,
-                            "sandbox requires unprivileged user namespaces (%s: Permission denied). "
-                            "On Ubuntu 24.04+, kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged "
-                            "user namespaces; install the Backmux AppArmor profile to allow userns for backmux",
-                            step);
+    char root_bin[BACKMUX_PATH_MAX] = "";
+    if (find_root_owned_backmux(root_bin, sizeof(root_bin))) {
+        backmux_sandbox_set_err(err, err_cap,
+                                "sandbox requires user namespaces (%s: Permission denied). "
+                                "With kernel.apparmor_restrict_unprivileged_userns=1, remove any "
+                                "~/.local/bin/backmux copy and run 'sudo %s sandbox setup'",
+                                step, root_bin);
+    } else {
+        backmux_sandbox_set_err(err, err_cap,
+                                "sandbox requires user namespaces (%s: Permission denied). "
+                                "With kernel.apparmor_restrict_unprivileged_userns=1, install backmux "
+                                "to a root-owned folder (for example 'sudo make install PREFIX=/usr/local'), "
+                                "remove any ~/.local/bin/backmux copy, and run "
+                                "'sudo /usr/local/bin/backmux sandbox setup'",
+                                step);
+    }
 }
 
 static int set_map_err(char *err, size_t err_cap, const char *path) {
@@ -146,6 +206,75 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     return rc;
 }
 
+int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap) {
+    if (backmux_sandbox_is_root()) {
+        errno = EPERM;
+        backmux_sandbox_set_err(err, err_cap, "running as root; sandboxing refuses root");
+        return -1;
+    }
+#ifdef BACKMUX_TESTING
+    const char *no_userns = getenv("BACKMUX_TEST_NO_USERNS");
+    if (no_userns && no_userns[0]) {
+        errno = EPERM;
+        set_userns_refused(err, err_cap, "unshare failed");
+        return -1;
+    }
+#endif
+    if (!cfg) return 0;
+
+    /* Run the EXACT real sandbox start path (up to right before execve) in a
+     * child with a handshake pipe so the probe and real start can never drift.
+     * Intentionally skips: agent binary exposure (no program is exec'd),
+     * Landlock (network is forced to "none"), and the host proxy bridge. */
+    struct backmux_sandbox_cfg probe = *cfg;
+    probe.enabled = true;
+    snprintf(probe.network, sizeof(probe.network), "none");
+    probe.proxy_bridge_dir[0] = '\0';
+    probe.life_fd = -1;
+    probe.port_count = 0;
+    probe.proxy_port = 0;
+
+    int hs_p[2];
+    if (pipe2(hs_p, O_CLOEXEC) != 0) return 0;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(hs_p[0]);
+        close(hs_p[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        close(hs_p[0]);
+        char sb_err[512] = {0};
+        (void)backmux_sandbox_exec(&probe, hs_p[1], NULL, NULL, sb_err, sizeof(sb_err));
+        backmux_write_exec_handshake_msg(hs_p[1], errno ? errno : EPERM, sb_err);
+        _exit(127);
+    }
+    close(hs_p[1]);
+    int child_errno = 0;
+    char child_msg[512] = {0};
+    int hs_rc = backmux_read_exec_handshake_msg(hs_p[0], &child_errno, child_msg, sizeof(child_msg));
+    close(hs_p[0]);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
+    if (hs_rc == 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+        return 0;
+    }
+    errno = child_errno ? child_errno : EPERM;
+    if (child_msg[0]) {
+        backmux_sandbox_set_err(err, err_cap, "%s", child_msg);
+    } else {
+        backmux_sandbox_set_err(err, err_cap, "sandbox setup probe failed: %s", strerror(errno));
+    }
+    return -1;
+}
+
 #else
-typedef int backmux_sandbox_linux_unused_t;
+int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap) {
+    (void)cfg;
+    (void)err;
+    (void)err_cap;
+    return 0;
+}
 #endif /* __linux__ */

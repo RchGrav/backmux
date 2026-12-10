@@ -39,7 +39,7 @@ impl BrokerState {
             self.apply_requested_role(client_id, role_req);
         }
         let mut result = self.cached_init_result.clone();
-        let mut meta = json!({
+        let meta = json!({
             "role": self.client_role(client_id).as_str(),
             "sessionId": self.session_id,
             "clientId": client_id,
@@ -47,9 +47,6 @@ impl BrokerState {
             "policyName": self.policy.policy_name(),
             "sandboxed": self.sandboxed,
         });
-        if let Some(ref fb) = self.sandbox_fallback {
-            meta["sandboxFallback"] = json!(fb);
-        }
         set_result_backmux_meta(&mut result, meta);
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
         Ok(())
@@ -120,16 +117,13 @@ impl BrokerState {
         } else {
             result = json!({"sessionId": self.session_id});
         }
-        let mut meta = json!({
+        let meta = json!({
             "role": self.client_role(client_id).as_str(),
             "sessionId": self.session_id,
             "policyMode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
             "sandboxed": self.sandboxed,
         });
-        if let Some(ref fb) = self.sandbox_fallback {
-            meta["sandboxFallback"] = json!(fb);
-        }
         set_result_backmux_meta(&mut result, meta);
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
         if self.is_controller(client_id) {

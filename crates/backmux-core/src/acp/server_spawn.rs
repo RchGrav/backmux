@@ -17,7 +17,9 @@ use crate::acp::event_log::EventLog;
 use crate::acp::policy::BrokerPolicy;
 use crate::acp::server::{run_broker_on_streams, BrokerEvent, BrokerStreamOptions};
 use crate::acp::server_client::MAX_CLIENT_QUEUE_BYTES;
-use crate::acp::server_sandbox::{spawn_agent_process, want_local_sandbox, SandboxSpawnFn};
+use crate::acp::server_sandbox::{
+    reject_pending_clients, spawn_agent_process, want_local_sandbox, SandboxSpawnFn,
+};
 use crate::acp::sock::{
     bind_unix_socket, broker_event_log_path, broker_socket_path, connect_unix_socket, lock_broker,
 };
@@ -92,6 +94,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     let _lock = lock_broker(&sock_path, &config.id)?;
     let listener = bind_unix_socket(&sock_path)?;
     let remove_sock = |e: AcpError| {
+        reject_pending_clients(&listener, &e.to_string());
         let _ = std::fs::remove_file(&sock_path);
         e
     };
@@ -121,15 +124,17 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
             cwd: Some(PathBuf::from(&effective_cwd)),
             delegated_ids: Default::default(),
         };
-        McpBridgeHandle::start(
-            &config.store_dir,
-            &config.id,
-            bin,
-            McpRegistry::default_path(),
-            vault_path,
-            caller_sandbox,
+        Some(
+            McpBridgeHandle::start(
+                &config.store_dir,
+                &config.id,
+                bin,
+                McpRegistry::default_path(),
+                vault_path,
+                caller_sandbox,
+            )
+            .map_err(|e| remove_sock(AcpError::Io(format!("failed to start MCP bridge: {e}"))))?,
         )
-        .ok()
     } else {
         None
     };
@@ -241,7 +246,6 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         policy: spawned.effective_policy,
         home_dir,
         sandboxed: spawned.sandboxed,
-        sandbox_fallback: spawned.sandbox_fallback,
         mcp_bridge_sock,
         shared_policy: Some(shared_policy),
         on_handshake_failed: Some(Box::new(move || {
@@ -352,7 +356,6 @@ where
         BrokerPolicy::Ask,
         home_dir,
         false,
-        None,
     )
 }
 
@@ -389,7 +392,6 @@ where
         policy,
         home_dir,
         sandboxed,
-        None,
     )
 }
 
@@ -407,7 +409,6 @@ fn spawn_broker_on_streams_inner<R, W>(
     policy: BrokerPolicy,
     home_dir: PathBuf,
     sandboxed: bool,
-    sandbox_fallback: Option<String>,
 ) -> Result<BrokerHandle, AcpError>
 where
     R: BufRead + Send + 'static,
@@ -442,7 +443,6 @@ where
         policy,
         home_dir,
         sandboxed,
-        sandbox_fallback,
         mcp_bridge_sock: None,
         shared_policy: None,
         on_handshake_failed: None,

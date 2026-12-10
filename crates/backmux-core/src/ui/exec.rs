@@ -104,12 +104,10 @@ pub fn run_backmux_cli(
     term_width: u16,
 ) -> Vec<TranscriptEntry> {
     let mut entries = vec![TranscriptEntry::UserMessage(raw_input.to_string())];
-    let exe = match std::env::current_exe() {
+    let exe = match super::agent_cmd::resolve_unchanged_self_exe() {
         Ok(p) => p,
         Err(e) => {
-            entries.push(TranscriptEntry::Notice(format!(
-                "Failed to resolve backmux executable: {e}"
-            )));
+            entries.push(TranscriptEntry::Notice(e));
             return entries;
         }
     };
