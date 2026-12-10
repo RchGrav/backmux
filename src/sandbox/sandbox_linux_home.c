@@ -66,6 +66,27 @@ static bool parse_stale_pid_entry(const char *name, pid_t *pid_out) {
     return true;
 }
 
+static void cleanup_created_git_dirs(const char *root_dir) {
+    char manifest[BACKMUX_PATH_MAX];
+    if (!root_dir || !root_dir[0] ||
+        backmux_checked_snprintf(manifest, sizeof(manifest), "%s.gitdirs", root_dir) != 0) {
+        return;
+    }
+    FILE *f = fopen(manifest, "r");
+    if (!f) return;
+    char line[BACKMUX_PATH_MAX + 2];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        if (len > 0 && line[0] == '/') {
+            /* rmdir only succeeds if the directory is still empty. */
+            (void)rmdir(line);
+        }
+    }
+    fclose(f);
+    (void)unlink(manifest);
+}
+
 static void gc_stale_sandbox_dirs(const char *base_dir) {
     int dfd = open(base_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dfd < 0) return;
@@ -81,6 +102,13 @@ static void gc_stale_sandbox_dirs(const char *base_dir) {
         if (!parse_stale_pid_entry(de->d_name, &owner)) continue;
         if (owner == self) continue;
         if (kill(owner, 0) != 0 && errno == ESRCH) {
+            if (strncmp(de->d_name, "root.", 5) == 0) {
+                char root_path[BACKMUX_PATH_MAX];
+                if (backmux_checked_snprintf(root_path, sizeof(root_path), "%s/%s",
+                                             base_dir, de->d_name) == 0) {
+                    cleanup_created_git_dirs(root_path);
+                }
+            }
             rm_tree_fd(dirfd(d), de->d_name);
         }
     }
@@ -134,6 +162,7 @@ int backmux_sandbox_home_create(const struct backmux_sandbox_cfg *cfg,
 }
 
 void backmux_sandbox_home_cleanup(const char *home_dir, const char *root_dir) {
+    cleanup_created_git_dirs(root_dir);
     if (root_dir && root_dir[0]) rm_tree_path(root_dir);
     if (home_dir && home_dir[0]) rm_tree_path(home_dir);
 }

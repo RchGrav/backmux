@@ -77,11 +77,12 @@ PY
 }
 
 # 1. Root refusal emits clear reason ("running as root; sandboxing refuses root")
-#    and refuses launch instead of falling back to unsandboxed.
-ROOT_BID=$(cd "$WORK" && BACKMUX_TEST_FAKE_ROOT=1 "$BM" acp --serve --cwd "$WORK" -- python3 "$FAKE")
-"$BM" wait "$ROOT_BID" --exit --timeout 8000 >/dev/null || true
-[ "$(broker_meta "$ROOT_BID")" = "no-broker" ] || fail "root refusal fell back instead of refusing"
-grep -q 'running as root; sandboxing refuses root' "$STORE/${ROOT_BID}.log" || fail "root refusal log missing reason: $(cat "$STORE/${ROOT_BID}.log" 2>/dev/null)"
+#    and refuses launch immediately instead of falling back to unsandboxed.
+if (cd "$WORK" && BACKMUX_TEST_FAKE_ROOT=1 "$BM" acp --serve --cwd "$WORK" -- python3 "$FAKE" >"$TEST_ROOT/root.out" 2>"$TEST_ROOT/root.err"); then
+  fail "root acp --serve should have exited non-zero"
+fi
+grep -q 'running as root; sandboxing refuses root' "$TEST_ROOT/root.err" || fail "root refusal stderr missing reason: $(cat "$TEST_ROOT/root.err")"
+! grep -q 'Started service' "$TEST_ROOT/root.out" || fail "root refusal printed Started service"
 end_all
 echo "  PASS: root refusal reports clear reason and refuses launch"
 
@@ -282,6 +283,29 @@ EOF
     "$BM" run --sandbox --network none myagent)
   printf '%s\n' "$out" | grep -q "MYNODE_RAN:$HOME/fake-harness/bin/myagent" || fail "fnm interpreter failed inside sandbox: $out"
   echo "  PASS: harness and #!/usr/bin/env interpreter under \$HOME run cleanly inside sandbox"
+
+  # 3e. Symlinked ACP target (like /usr/local/bin/npx -> ~/.nvm/.../bin/npx)
+  #     starts cleanly inside a sandboxed ACP broker, AND `backmux mcp --bridge`
+  #     works without touching HOME / user store.
+  mkdir -p "$TEST_ROOT/ro-sysbin" "$TEST_ROOT/nvm-target/bin"
+  cat >"$TEST_ROOT/nvm-target/bin/npx" <<EOF
+#!/bin/sh
+exec python3 "$FAKE" "\$@"
+EOF
+  chmod +x "$TEST_ROOT/nvm-target/bin/npx"
+  ln -s "$TEST_ROOT/nvm-target/bin/npx" "$TEST_ROOT/ro-sysbin/npx"
+  SYM_BID=$(cd "$WORK" && "$BM" acp --serve --cwd "$WORK" -- "$TEST_ROOT/ro-sysbin/npx")
+  "$BM" wait "$SYM_BID" --match 'broker ready' --timeout 8000 >/dev/null 2>&1 || sleep 0.5
+  sym_meta=$(broker_meta "$SYM_BID")
+  printf '%s' "$sym_meta" | grep -q 'sandboxed=True' || fail "symlinked npx ACP broker failed: $sym_meta ($(cat "$STORE/${SYM_BID}.log" 2>/dev/null))"
+  BRIDGE_SOCK="$STORE/console/${SYM_BID}.mcp/mcp.sock"
+  [ -S "$BRIDGE_SOCK" ] || fail "MCP bridge socket missing at $BRIDGE_SOCK"
+  mcp_out=$(HOME=/nonexistent-ro-home XDG_STATE_HOME=/nonexistent-ro-state \
+    printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | \
+    HOME=/nonexistent-ro-home XDG_STATE_HOME=/nonexistent-ro-state "$BM" mcp --bridge "$BRIDGE_SOCK")
+  printf '%s' "$mcp_out" | grep -q 'backmux_call' || fail "mcp --bridge failed with unwritable HOME/store: $mcp_out"
+  end_all
+  echo "  PASS: symlinked npx ACP broker starts cleanly and mcp --bridge skips store init"
 else
   echo "  SKIP: sandbox userns unavailable on this host"
 fi

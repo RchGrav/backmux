@@ -865,14 +865,20 @@ The rest of this section is **(filled in)** unless marked.
      `git branch -u`, `git submodule update`, or the same from another
      worktree sharing the common dir) replaces the file by rename, which
      detaches the sandbox's private copy so the agent can then write the real
-     file. A submodule's own `.git` file in the worktree, new
-     `.git/modules/<new>` folders with a gitlink, and nested repositories are
-     not covered, and a plain `git status` in the parent repository runs their
-     config (`core.fsmonitor`). **(filled in, 2026-12-09)**
+     file. Absent `.git/commondir`, `.git/config.worktree`, and
+     `.git/modules/<sub>/commondir` files are not blocked (since `.git` is
+     read-write, an agent can create them and host `git` then reads config
+     and hooks from the folder `commondir` names). A submodule's own `.git`
+     file in the worktree, new `.git/modules/<new>` folders with a gitlink,
+     and nested repositories are also not covered, and a plain `git status`
+     in the parent repository runs their config (`core.fsmonitor`).
+     **(filled in, 2026-12-09)**
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
-     deprecated. Seatbelt denies writes to `.git` and its hooks, config,
+     deprecated. Seatbelt denies writes to `cwd/.git` and its hooks, config,
      config.worktree, commondir, info, modules, and worktrees paths (read-only
-     rather than private copies). For allow-list networks, the host proxy
+     rather than private copies); submodule `.git` files in the worktree and
+     nested repositories are not covered (only `cwd/.git` and below are
+     denied). For allow-list networks, the host proxy
      binds an unauthenticated loopback TCP port (`127.0.0.1:<port>`) reachable
      only via Seatbelt's `(remote tcp "localhost:<port>")` rule; any local
      host process can also connect to that loopback port and use the allow
