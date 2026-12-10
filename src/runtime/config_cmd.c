@@ -13,7 +13,8 @@ static const char config_usage[] =
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
-    "          agent-features on|off, default-agent ID, start shell|interface, wizard done|skipped\n";
+    "          agent-features on|off, default-agent ID, start shell|interface, wizard done|skipped,\n"
+    "          export-crt on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -129,6 +130,11 @@ static int parse_wizard_value(int argc, char **argv, char *out, size_t n) {
     return parse_one_of("wizard", "done", "skipped", argc, argv, out, n);
 }
 
+/* Whether HTML and MP4 exports use the CRT view (on unless set off). */
+static int parse_export_crt_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("export-crt", "on", "off", argc, argv, out, n);
+}
+
 /* Default ACP registry agent ID for backmux interface startup; empty clears it. */
 static int parse_default_agent_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1) {
@@ -162,6 +168,7 @@ static const struct setting {
     {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface offers the first-run wizard"},
+    {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},
 };
 
 static const struct setting *find_setting(const char *name) {

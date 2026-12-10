@@ -75,8 +75,20 @@ static bool export_range(struct backmux_recording *recording, int n, char **args
     return true;
 }
 
+static uint16_t record_cols(const struct backmux_store *store, const char *id) {
+    struct backmux_run_record rec;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(store->record_dir, id, &rec, path, sizeof(path)) != 0) return 0;
+    unsigned cols = 0;
+    if (rec.has_term && rec.term.cols > 0) cols = rec.term.cols;
+    else if (rec.recipe.has_size && rec.recipe.size_cols > 0) cols = (unsigned)rec.recipe.size_cols;
+    else if (rec.recipe.mode_tty) cols = BACKMUX_TERM_DEFAULT_COLS;
+    backmux_free_run_record(&rec);
+    return cols <= UINT16_MAX ? (uint16_t)cols : UINT16_MAX;
+}
+
 static int export_file(const struct backmux_store *store, const char *id, const char *format, const char *path,
-                       int range_args, char **range, FILE *progress) {
+                       bool crt, int range_args, char **range, FILE *progress) {
     struct stat existing;
     if (lstat(path, &existing) == 0) { errno = EEXIST; return -1; }
     if (errno != ENOENT) return -1;
@@ -99,13 +111,13 @@ static int export_file(const struct backmux_store *store, const char *id, const 
             } else if (!export_range(&recording, range_args, range, &first, &last)) {
                 errno = EINVAL;
             } else if (!strcmp(format, "html")) {
-                rc = backmux_recording_export_html(&recording, first, last, out, progress);
+                rc = backmux_recording_export_html(&recording, first, last, crt, record_cols(store, id), out, progress);
             } else {
                 char absolute[BACKMUX_PATH_MAX];
                 int closed = fclose(out);
                 out = NULL;
                 if (!closed && realpath(temporary, absolute))
-                    rc = backmux_recording_export_video(&recording, first, last, absolute, progress);
+                    rc = backmux_recording_export_video(&recording, first, last, crt, absolute, progress);
             }
             backmux_recording_close(&recording);
         }
@@ -146,22 +158,42 @@ static int list_runs(const struct backmux_store *store, const char *id, bool jso
 }
 
 int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store,
-                           int argc, char **argv, bool json) {
+                           const char *home, int argc, char **argv, bool json) {
     if (argc == 2 && !strcmp(argv[0], "runs")) {
         if (list_runs(store, item->id, json) == 0) return 0;
     } else if (argc >= 4 && !strcmp(argv[0], "export")) {
-        bool report = argc > 4 && !strcmp(argv[argc - 1], "--progress");
-        if (report) argc--;
-        bool native = !strcmp(argv[2], "archive") || !strcmp(argv[2], "log");
-        bool rendered = !strcmp(argv[2], "html") || !strcmp(argv[2], "video");
-        if ((native && argc != 4) || (!native && !rendered) || argc == 6 || argc > 7) return BACKMUX_EXIT_USAGE;
+        bool report = false, saw_crt = false, saw_no_crt = false;
+        char *pos[8];
+        int pos_argc = 0;
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--progress")) report = true;
+            else if (!strcmp(argv[i], "--crt")) saw_crt = true;
+            else if (!strcmp(argv[i], "--no-crt")) saw_no_crt = true;
+            else if (pos_argc < (int)(sizeof(pos) / sizeof(pos[0]))) pos[pos_argc++] = argv[i];
+            else return BACKMUX_EXIT_USAGE;
+        }
+        if (saw_crt && saw_no_crt) {
+            fputs("backmux: error: --crt and --no-crt cannot be used together\n", stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        int crt_flag = saw_crt ? 1 : saw_no_crt ? 0 : -1;
+        if (pos_argc < 2) return BACKMUX_EXIT_USAGE;
+        const char *format = pos[0], *path = pos[1];
+        bool native = !strcmp(format, "archive") || !strcmp(format, "log");
+        bool rendered = !strcmp(format, "html") || !strcmp(format, "video");
+        if (native && crt_flag >= 0) {
+            fputs("backmux: error: --crt and --no-crt apply only to html and video exports\n", stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if ((native && pos_argc != 2) || (!native && !rendered) || pos_argc == 4 || pos_argc > 5) return BACKMUX_EXIT_USAGE;
+        bool crt = crt_flag >= 0 ? crt_flag != 0 : backmux_export_crt_default(home);
         char ffmpeg[BACKMUX_PATH_MAX];
-        if (!strcmp(argv[2], "video") && backmux_find_binary_path("ffmpeg", ffmpeg, sizeof(ffmpeg)) != 0) {
+        if (!strcmp(format, "video") && backmux_find_binary_path("ffmpeg", ffmpeg, sizeof(ffmpeg)) != 0) {
             fputs("Install FFmpeg with libx264 to export MP4.\n", stderr);
             return 1;
         }
         if (report) { puts("000"); fflush(stdout); }
-        if (export_file(store, item->id, argv[2], argv[3], argc - 4, argv + 4, report ? stdout : NULL) == 0) {
+        if (export_file(store, item->id, format, path, crt, pos_argc - 2, pos + 2, report ? stdout : NULL) == 0) {
             if (report) puts("100");
             return 0;
         }
@@ -184,7 +216,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         fprintf(stderr, "usage: backmux manager runs <target>\n"
                         "       backmux manager play <target> [<run>]\n"
                         "       backmux manager export <target> archive|log <path>\n"
-                        "       backmux manager export <target> html|video <path> [<run> [<from-seconds> <to-seconds>]]\n");
+                        "       backmux manager export <target> html|video <path> [--crt|--no-crt] [<run> [<from-seconds> <to-seconds>]]\n");
         return BACKMUX_EXIT_USAGE;
     }
     fprintf(stderr, "backmux: could not %s %s: %s\n", argv[0], argv[1], strerror(errno));

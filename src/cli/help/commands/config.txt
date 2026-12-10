@@ -3,7 +3,8 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          default-agent <id>, start shell|interface, wizard done|skipped
+          default-agent <id>, start shell|interface, wizard done|skipped,
+          export-crt on|off
 
 Change your defaults
 
@@ -63,6 +64,12 @@ Read or change user defaults in ~/.config/backmux/config.
     Whether the first-run wizard was saved or declined. While it is
     unset, backmux interface offers the wizard when it starts. Unset it
     to see the offer again; /wizard runs the wizard at any time.
+
+  export-crt on|off
+    Whether HTML and MP4 exports use the CRT (cathode-ray tube) view.
+    It is on unless set off. HTML opens with CRT checked, and MP4 renders
+    the curved tube and bezel. Pass --crt or --no-crt to override this
+    setting for one export.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

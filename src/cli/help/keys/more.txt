@@ -74,7 +74,9 @@ THE RECORD MANAGER (Ctrl-Space r)
   chosen: a press or drag on the bar moves the nearer end. Space
   switches the end the keys move: Left and Right finely, Up and Down a
   block. ? shows the keys. Enter confirms the clip, then the file type
-  and the filename; Esc goes back a step, and on the clip cancels.
+  and the filename; for HTML and MP4, click [x] CRT view or press
+  Up/Down or Tab to select it and Space to toggle the CRT (cathode-ray
+  tube) view. Esc goes back a step, and on the clip cancels.
   n               Save the zone in view as a new layout (Ctrl-Space S)
   On a linked machine's row (backmux remote link; State shows the machine):
   Enter           Attach it in the active pane's place; the pane there
