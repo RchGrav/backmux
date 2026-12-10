@@ -27,14 +27,6 @@ unsigned long backmux_sandbox_preserve_mount_flags(const char *path) {
     return flags;
 }
 
-bool backmux_sandbox_path_is_under(const char *path, const char *prefix) {
-    if (!path || !prefix || !prefix[0]) return false;
-    size_t plen = strlen(prefix);
-    if (plen == 1 && prefix[0] == '/') return path[0] == '/';
-    while (plen > 1 && prefix[plen - 1] == '/') plen--;
-    return strncmp(path, prefix, plen) == 0 && (path[plen] == '\0' || path[plen] == '/');
-}
-
 struct bm_open_how {
     uint64_t flags;
     uint64_t mode;
@@ -89,7 +81,11 @@ int backmux_sandbox_open_nofollow(const char *path, bool want_dir) {
     return cur;
 }
 
-int backmux_sandbox_mkdir_p_tmpfs(const char *path, mode_t mode) {
+int backmux_sandbox_mkdir_p(const char *path, mode_t mode) {
+    if (!path || path[0] != '/') {
+        errno = EINVAL;
+        return -1;
+    }
     char tmp[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(tmp, sizeof(tmp), "%s", path) != 0) {
         errno = ENAMETOOLONG;
@@ -106,71 +102,124 @@ int backmux_sandbox_mkdir_p_tmpfs(const char *path, mode_t mode) {
     return 0;
 }
 
-static void unescape_mountinfo_path(const char *src, char *dst, size_t cap) {
-    size_t di = 0;
-    for (size_t i = 0; src[i] && di + 1 < cap; i++) {
-        if (src[i] == '\\' && src[i + 1] >= '0' && src[i + 1] <= '3' &&
-            src[i + 2] >= '0' && src[i + 2] <= '7' &&
-            src[i + 3] >= '0' && src[i + 3] <= '7') {
-            int val = ((src[i + 1] - '0') << 6) | ((src[i + 2] - '0') << 3) | (src[i + 3] - '0');
-            dst[di++] = (char)val;
-            i += 3;
-        } else {
-            dst[di++] = src[i];
-        }
+int backmux_sandbox_join_newroot(const char *newroot, const char *abs_path,
+                                 char *out, size_t cap) {
+    if (!newroot || !abs_path || abs_path[0] != '/') {
+        errno = EINVAL;
+        return -1;
     }
-    dst[di] = '\0';
+    const char *rel = abs_path;
+    while (*rel == '/') rel++;
+    if (!*rel) {
+        if (backmux_checked_snprintf(out, cap, "%s", newroot) != 0) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        return 0;
+    }
+    if (backmux_checked_snprintf(out, cap, "%s/%s", newroot, rel) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return 0;
 }
 
-static bool is_virtual_fstype(const char *fs) {
-    static const char *const virt[] = {
-        "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2",
-        "mqueue", "hugetlbfs", "pstore", "securityfs", "debugfs", "tracefs",
-        "configfs", "fusectl", "binfmt_misc", "autofs", "9p", "drvfs", "nsfs"
-    };
-    for (size_t i = 0; i < sizeof(virt) / sizeof(virt[0]); i++) {
-        if (strcmp(fs, virt[i]) == 0) return true;
+static int ensure_mountpoint(const char *dst, bool is_dir, char *err, size_t err_cap) {
+    struct stat st;
+    if (lstat(dst, &st) == 0) {
+        if (S_ISLNK(st.st_mode)) {
+            errno = ELOOP;
+            backmux_sandbox_set_err(err, err_cap, "sandbox mount target '%s' must not be a symlink", dst);
+            return -1;
+        }
+        if (is_dir && !S_ISDIR(st.st_mode)) {
+            errno = ENOTDIR;
+            backmux_sandbox_set_err(err, err_cap, "sandbox mount target '%s' is not a directory", dst);
+            return -1;
+        }
+        if (!is_dir && S_ISDIR(st.st_mode)) {
+            errno = EISDIR;
+            backmux_sandbox_set_err(err, err_cap, "sandbox mount target '%s' is a directory", dst);
+            return -1;
+        }
+        return 0;
     }
-    return false;
+    if (is_dir) {
+        if (backmux_sandbox_mkdir_p(dst, 0755) != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to create mount point '%s': %s",
+                                    dst, strerror(errno));
+            return -1;
+        }
+        return 0;
+    }
+    char parent[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(parent, sizeof(parent), "%s", dst) != 0) {
+        errno = ENAMETOOLONG;
+        backmux_sandbox_set_err(err, err_cap, "mount target path too long: '%s'", dst);
+        return -1;
+    }
+    char *slash = strrchr(parent, '/');
+    if (slash && slash > parent) {
+        *slash = '\0';
+        if (backmux_sandbox_mkdir_p(parent, 0755) != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to create mount parent '%s': %s",
+                                    parent, strerror(errno));
+            return -1;
+        }
+    }
+    int fd = open(dst, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to create file mount point '%s': %s",
+                                dst, strerror(errno));
+        return -1;
+    }
+    close(fd);
+    return 0;
 }
 
-void backmux_sandbox_scan_mountinfo(char (*wsl_mps)[BACKMUX_PATH_MAX], int *wsl_count,
-                                    char (*host_mps)[BACKMUX_PATH_MAX], int *host_count) {
-    *wsl_count = 0;
-    *host_count = 0;
-    FILE *f = fopen("/proc/self/mountinfo", "r");
-    if (!f) return;
-    char line[BACKMUX_PATH_MAX * 2];
-    while (fgets(line, sizeof(line), f)) {
-        char *sep = strstr(line, " - ");
-        if (!sep) continue;
-        char *fstype = sep + 3;
-        char *fs_end = fstype;
-        while (*fs_end && *fs_end != ' ' && *fs_end != '\n') fs_end++;
-        *fs_end = '\0';
-        char *p = line;
-        for (int field = 0; field < 4 && p; field++) {
-            p = strchr(p, ' ');
-            if (p) p++;
-        }
-        if (!p) continue;
-        char *mp_end = strchr(p, ' ');
-        if (!mp_end) continue;
-        *mp_end = '\0';
-        char mp[BACKMUX_PATH_MAX];
-        unescape_mountinfo_path(p, mp, sizeof(mp));
-        if (mp[0] != '/') continue;
-        if (strcmp(fstype, "9p") == 0 || strcmp(fstype, "drvfs") == 0) {
-            if (*wsl_count < BACKMUX_SANDBOX_MAX_SCAN_MOUNTS) {
-                snprintf(wsl_mps[(*wsl_count)++], BACKMUX_PATH_MAX, "%s", mp);
-            }
-        } else if (!is_virtual_fstype(fstype) && strcmp(mp, "/") != 0) {
-            if (*host_count < BACKMUX_SANDBOX_MAX_SCAN_MOUNTS) {
-                snprintf(host_mps[(*host_count)++], BACKMUX_PATH_MAX, "%s", mp);
-            }
+int backmux_sandbox_bind_mount_fd(int src_fd, bool is_dir, const char *dst,
+                                  bool ro, char *err, size_t err_cap) {
+    if (ensure_mountpoint(dst, is_dir, err, err_cap) != 0) return -1;
+    char fd_path[64];
+    snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", src_fd);
+    unsigned long bflags = is_dir ? (MS_BIND | MS_REC) : MS_BIND;
+    if (mount(fd_path, dst, NULL, bflags, NULL) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to bind-mount '%s': %s", dst, strerror(errno));
+        return -1;
+    }
+    if (ro) {
+        unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(dst);
+        if (mount(NULL, dst, NULL, rf, NULL) != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to remount '%s' read-only: %s",
+                                    dst, strerror(errno));
+            return -1;
         }
     }
-    fclose(f);
+    return 0;
+}
+
+int backmux_sandbox_bind_mount_path(const char *src, const char *dst,
+                                    bool ro, char *err, size_t err_cap) {
+    int fd = backmux_sandbox_open_nofollow(src, false);
+    if (fd < 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to open mount source '%s': %s",
+                                src, strerror(errno));
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "failed to stat mount source '%s': %s",
+                                src, strerror(saved));
+        return -1;
+    }
+    int rc = backmux_sandbox_bind_mount_fd(fd, S_ISDIR(st.st_mode), dst, ro, err, err_cap);
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return rc;
 }
 
 #else

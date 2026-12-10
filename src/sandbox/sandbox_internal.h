@@ -6,12 +6,15 @@
 
 void backmux_sandbox_set_err(char *err, size_t err_cap, const char *fmt, ...);
 bool backmux_sandbox_is_root(void);
+bool backmux_sandbox_path_is_under(const char *path, const char *prefix);
+bool backmux_sandbox_is_dangerous_host_path(const struct backmux_sandbox_cfg *cfg,
+                                            const char *path,
+                                            const char **reason_out);
 
 /* Close every inherited fd > 2 except keep_fd (when >= 0). */
 void backmux_sandbox_close_extra_fds(int keep_fd);
 
 #ifdef __linux__
-#define BACKMUX_SANDBOX_MAX_SCAN_MOUNTS 64
 #define BACKMUX_SANDBOX_NET_BRIDGE_DIR  "/tmp/.backmux-net"
 #define BACKMUX_SANDBOX_NET_PROXY_SOCK  "/tmp/.backmux-net/proxy.sock"
 
@@ -35,28 +38,59 @@ void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b,
                               bool *have_work_status);
 void backmux_sandbox_net_close(struct backmux_sandbox_net_bridge *b);
 
-/* Mount-path and mountinfo helpers (sandbox_linux_paths.c). */
+/* Mount and path helpers (sandbox_linux_paths.c). */
 unsigned long backmux_sandbox_preserve_mount_flags(const char *path);
-bool backmux_sandbox_path_is_under(const char *path, const char *prefix);
 int backmux_sandbox_open_nofollow(const char *path, bool want_dir);
-int backmux_sandbox_mkdir_p_tmpfs(const char *path, mode_t mode);
-void backmux_sandbox_scan_mountinfo(char (*wsl_mps)[BACKMUX_PATH_MAX], int *wsl_count,
-                                    char (*host_mps)[BACKMUX_PATH_MAX], int *host_count);
+int backmux_sandbox_mkdir_p(const char *path, mode_t mode);
+int backmux_sandbox_join_newroot(const char *newroot, const char *abs_path,
+                                 char *out, size_t cap);
+int backmux_sandbox_bind_mount_fd(int src_fd, bool is_dir, const char *dst,
+                                  bool ro, char *err, size_t err_cap);
+int backmux_sandbox_bind_mount_path(const char *src, const char *dst,
+                                    bool ro, char *err, size_t err_cap);
+
+/* Per-launch private disk-backed HOME + stale-PID GC (sandbox_linux_home.c). */
+int backmux_sandbox_home_create(const struct backmux_sandbox_cfg *cfg,
+                                char *home_dir, size_t home_cap,
+                                char *root_dir, size_t root_cap,
+                                char *err, size_t err_cap);
+void backmux_sandbox_home_cleanup(const char *home_dir, const char *root_dir);
+
+/* Git worktree detection and mounting (sandbox_linux_git.c). */
+int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cfg,
+                                            const char *newroot,
+                                            char *mounted_root, size_t mounted_cap,
+                                            char *err, size_t err_cap);
+
+/* Launched program binary + symlink chain + #! interpreter (sandbox_linux_exec.c). */
+int backmux_sandbox_linux_mount_exec(const struct backmux_sandbox_cfg *cfg,
+                                     const char *newroot,
+                                     const char *mounted_root,
+                                     const char *exec_path,
+                                     char *const *argv,
+                                     char *err, size_t err_cap);
 
 /* tmpfs_root projection and seed-file copying (sandbox_linux_tmpfs_root.c). */
 bool backmux_sandbox_is_under_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const char *p);
 int backmux_sandbox_linux_tmpfs_roots(const struct backmux_sandbox_cfg *cfg,
+                                      const char *newroot,
                                       char *err, size_t err_cap);
 
-/* Set up Linux mount namespace isolation (WSL, D-Bus, /dev/shm, /tmp, HOME ro,
- * --read-only, --tmpfs, -v, rw_paths, hidden_paths). */
-int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
-                                 char *err, size_t err_cap);
+/* Default-deny pivot_root filesystem builder (sandbox_linux_root.c). */
+int backmux_sandbox_linux_root(const struct backmux_sandbox_cfg *cfg,
+                               const char *private_home,
+                               const char *newroot_mp,
+                               const char *exec_path,
+                               char *const *argv,
+                               bool with_pidns,
+                               char *err, size_t err_cap);
 
-/* Fork PID 1 init inside the new PID namespace, mount fresh /proc, and exec
- * the workload as PID 2 with Landlock scoping + seccomp-BPF. */
-int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
-                                   const char *exec_path, char *const *argv,
+/* Fork PID 1 init inside the new PID namespace, pivot_root, mount fresh /proc,
+ * and exec the workload as PID 2 with Landlock scoping + seccomp-BPF. */
+int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
+                                   const char *home_dir, const char *root_dir,
+                                   int keep_fd, const char *exec_path,
+                                   char *const *argv,
                                    char *err, size_t err_cap);
 
 /* Enforce Landlock ABI >= 6 scoping (abstract Unix sockets + signals) for

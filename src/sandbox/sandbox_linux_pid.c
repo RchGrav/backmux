@@ -3,6 +3,7 @@
 #include "sandbox_internal.h"
 
 #ifdef __linux__
+#include <sched.h>
 #include <sys/mount.h>
 
 static volatile sig_atomic_t g_fwd_pid = 0;
@@ -48,8 +49,10 @@ static void detach_stdio(void) {
     }
 }
 
-int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
-                                   const char *exec_path, char *const *argv,
+int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
+                                   const char *home_dir, const char *root_dir,
+                                   int keep_fd, const char *exec_path,
+                                   char *const *argv,
                                    char *err, size_t err_cap) {
     pid_t init_pid = fork();
     if (init_pid < 0) {
@@ -57,17 +60,20 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         return -1;
     }
     if (init_pid > 0) {
-        /* Outer supervisor (outside new PID ns): keep cfg->life_fd open so the
-         * host proxy stays alive for the sandbox's lifetime; close every other
-         * inherited fd > 2 and detach stdio so handshake/output EOF follow the workload. */
+        /* Outer supervisor (host mount ns, outside new PID ns): keep cfg->life_fd
+         * open so the host proxy stays alive for the sandbox's lifetime; close every
+         * other inherited fd > 2 and detach stdio so handshake/output EOF follow the
+         * workload, wait for init_pid, and clean up private HOME + root dirs on exit. */
         backmux_sandbox_close_extra_fds(cfg->life_fd);
         detach_stdio();
         install_signal_forwarders(init_pid);
         int st = 0;
         while (waitpid(init_pid, &st, 0) < 0) {
             if (errno == EINTR) continue;
+            backmux_sandbox_home_cleanup(home_dir, root_dir);
             _exit(127);
         }
+        backmux_sandbox_home_cleanup(home_dir, root_dir);
         if (WIFEXITED(st)) _exit(WEXITSTATUS(st));
         if (WIFSIGNALED(st)) {
             int sig = WTERMSIG(st);
@@ -78,9 +84,24 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         _exit(1);
     }
 
-    /* Inside the new PID namespace as PID 1: mount fresh private /proc. */
+    /* Inside the new PID namespace as PID 1: enter mount (+ optional net) ns,
+     * build default-deny pivot_root filesystem, and mount fresh private /proc. */
+    char p_err[512] = {0};
+    int ns_flags = CLONE_NEWNS;
+    if (strcmp(cfg->network, "host") != 0) ns_flags |= CLONE_NEWNET;
+    if (unshare(ns_flags) != 0) {
+        snprintf(p_err, sizeof(p_err), "failed to enter sandbox mount/net namespace: %s", strerror(errno));
+        child_report_and_exit(keep_fd, errno, p_err);
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0) {
+        snprintf(p_err, sizeof(p_err), "failed to make mounts slave: %s", strerror(errno));
+        child_report_and_exit(keep_fd, errno, p_err);
+    }
+    if (backmux_sandbox_linux_root(cfg, home_dir, root_dir, exec_path, argv, true,
+                                   p_err, sizeof(p_err)) != 0) {
+        child_report_and_exit(keep_fd, errno ? errno : EPERM, p_err);
+    }
     if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
-        char p_err[256];
         snprintf(p_err, sizeof(p_err), "failed to mount private /proc: %s", strerror(errno));
         child_report_and_exit(keep_fd, errno, p_err);
     }
@@ -97,15 +118,14 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
 
     pid_t work_pid = fork();
     if (work_pid < 0) {
-        char f_err[256];
-        snprintf(f_err, sizeof(f_err), "failed to fork sandbox workload: %s", strerror(errno));
+        snprintf(p_err, sizeof(p_err), "failed to fork sandbox workload: %s", strerror(errno));
         backmux_sandbox_net_close(&net_bridge);
-        child_report_and_exit(keep_fd, errno, f_err);
+        child_report_and_exit(keep_fd, errno, p_err);
     }
 
     if (work_pid == 0) {
         /* PID 2: apply Landlock scoping (if --network host), close extra fds,
-         * apply strict allow-list env (+ proxy env), install seccomp-BPF, and exec. */
+         * apply strict allow-list env (+ PATH filter + proxy env), seccomp-BPF, exec. */
         char w_err[512] = {0};
         if (strcmp(cfg->network, "host") == 0) {
             if (backmux_sandbox_linux_landlock_scope(w_err, sizeof(w_err)) != 0) {

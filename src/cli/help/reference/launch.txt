@@ -66,12 +66,12 @@ PROGRAM SETTINGS
                    set a fixed delay for an active restart policy; 0 means
                    no delay. Default: 1 s, doubling to 30 s; reset after
                    a run lasting at least 10 s.
-  --sandbox        run the program in an isolated sandbox (hides the store,
-                   config, and vault; private /tmp; strips BACKMUX_* env)
+  --sandbox        run the program in a default-deny pivot_root sandbox
+                   with a private per-launch HOME and stripped env
   -v, --volume HOST:PATH[:ro]
                    with --sandbox, bind-mount HOST at PATH (:ro read-only)
-  --read-only      with --sandbox, keep filesystem read-only except cwd,
-                   /tmp, writable -v targets, and --tmpfs paths
+  --read-only      with --sandbox, keep filesystem and private HOME read-only
+                   except cwd, /tmp, writable -v, --tmpfs, and harness state
   --tmpfs PATH     with --sandbox, mount a private writable tmpfs at PATH
   --network MODE   with --sandbox, select network policy: default (built-in
                    allow list), none, host, or a named network. CONNECT
@@ -109,16 +109,32 @@ COMPATIBILITY
                    The console command is a separate alias for attach.
 
 Backmux launches host programs with the invoker's privileges by default.
-Pass --sandbox to enable process isolation with -v, --read-only, --tmpfs,
---network, and -p. Under --sandbox, HOME and harness config/hook files stay
-read-only; only each harness's state allow-list (sessions, logs, existing
-credentials) is writable. For claude, --sandbox overlays ~/.claude with a
-private tmpfs (CLAUDE_CONFIG_DIR=~/.claude) and seeds ~/.claude/.claude.json
-from host ~/.claude.json so sign-in, settings, trust, and MCP config carry
-in while sandbox edits never persist to host ~/.claude.json. Container
-images, -P/--publish-all, --privileged, and capability flags remain refused.
-Programs normally start in the current working directory; launches under
-sudo start in /. Use a shell or program option to change directories when
-needed.
+Pass --sandbox to isolate the program inside a default-deny root filesystem
+(Linux pivot_root) with -v, --read-only, --tmpfs, --network, and -p: only
+read-only system directories, minimal /dev with a private /dev/pts, private
+/tmp and /var/tmp, the working directory (or git worktree), read-only host
+toolchains, and the matched harness's state are mounted. Host /home, /mnt,
+/media, /srv, and /run are absent; dangerous cwd or -v sources (/, host HOME,
+or store/config/vault ancestors) are refused.
+
+Under --sandbox, HOME is an empty per-launch disk directory that Backmux
+deletes on exit. Build and package caches (~/.npm, ~/.cache, ~/.cargo) write
+there and do not persist between launches; pass
+-v ~/.cargo/registry:~/.cargo/registry to share a cache. Host ~/.gitconfig
+and ~/.config/git/config are mounted read-only when present as regular files
+(review them if they store tokens in insteadOf or http.extraHeader). For
+claude, --sandbox overlays ~/.claude with a private tmpfs
+(CLAUDE_CONFIG_DIR=~/.claude) and seeds ~/.claude/.claude.json from host
+~/.claude.json so sandbox edits never persist to host ~/.claude.json.
+
+Because host HOME is hidden, ~/bin, dangling symlinks in ~/.local/bin (such
+as uv or pipx tools pointing into ~/.local/share), host credentials (~/.ssh,
+~/.aws, ~/.netrc), and sibling repositories are not visible by default. Pass
+-v HOST:TARGET[:ro] to expose needed directories (for example
+-v ~/bin:~/bin:ro or a sibling repo) and --secret ENV=NAME to inject vault
+credentials. Container images, -P/--publish-all, --privileged, and capability
+flags remain refused. Programs normally start in the current working
+directory; launches under sudo start in /. Use a shell or program option to
+change directories when needed.
 
 See backmux help targets, system, scripting, and aliases.

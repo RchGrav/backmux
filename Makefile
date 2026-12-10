@@ -77,6 +77,8 @@ DEFAULT_ALLOW_TXT := data/sandbox/default-allow.txt
 DEFAULT_ALLOW_GEN := gen/default_allow.c
 HARNESS_PATHS_TXT := data/sandbox/harness-paths.txt
 HARNESS_PATHS_GEN := gen/harness_paths.c
+TOOLCHAIN_PATHS_TXT := data/sandbox/toolchain-paths.txt
+TOOLCHAIN_PATHS_GEN := gen/toolchain_paths.c
 # The shims a --host launch copies to a remote machine, embedded: the one
 # built here, and those for other systems and processors in remote-builds/
 # (scripts/build_remote_builds.sh makes them). The shim built here is named
@@ -98,9 +100,9 @@ endif
 REMOTE_GEN := gen/remote_embed.c
 STRIP ?= strip
 
-OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/harness_paths.o obj/gen/remote_embed.o $(VTERM_OBJS)
-SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) obj/gen/harness_paths.o $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/harness_paths.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,obj/%.o,$(SRCS)) obj/gen/help_text.o obj/gen/default_allow.o obj/gen/harness_paths.o obj/gen/toolchain_paths.o obj/gen/remote_embed.o $(VTERM_OBJS)
+SHIM_OBJS := $(patsubst src/%.c,obj/%.o,$(SHIM_SRCS)) obj/gen/harness_paths.o obj/gen/toolchain_paths.o $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,obj-test/%.o,$(SRCS)) obj-test/gen/help_text.o obj-test/gen/default_allow.o obj-test/gen/harness_paths.o obj-test/gen/toolchain_paths.o obj-test/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -192,6 +194,18 @@ obj-test/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
+$(TOOLCHAIN_PATHS_GEN): $(TOOLCHAIN_PATHS_TXT) scripts/gen_toolchain_paths.sh
+	@mkdir -p $(dir $@)
+	sh scripts/gen_toolchain_paths.sh $(TOOLCHAIN_PATHS_TXT) > $@.tmp && mv $@.tmp $@
+
+obj/gen/toolchain_paths.o: $(TOOLCHAIN_PATHS_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
+obj-test/gen/toolchain_paths.o: $(TOOLCHAIN_PATHS_GEN) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
+
 backmux-shim: $(SHIM_OBJS) $(TH_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(SHIM_OBJS) $(TH_LIBS)
 
@@ -261,6 +275,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_proxy.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_root.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_harnesses.sh
 	@$(MAKE) network-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
