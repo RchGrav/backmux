@@ -357,18 +357,20 @@ int backmux_sandbox_linux_root(const struct backmux_sandbox_cfg *cfg,
         if (mount_symlink_or_dir_ro(newroot_mp, root_links[i], err, err_cap) != 0) return -1;
     }
 
-    /* 2. Minimal /proc placeholder, /dev, /tmp, /var/tmp, /var/run. */
+    /* 2. /proc, /dev, /tmp, /var/tmp, /var/run. With a PID namespace, a fresh /proc is
+     * mounted now, while the host's /proc is still visible: Linux 6.1 and 6.8 refuse a
+     * proc mount in a user namespace that can see no other one (after step 7). */
     char dst_proc[BACKMUX_PATH_MAX];
     if (backmux_sandbox_join_newroot(newroot_mp, "/proc", dst_proc, sizeof(dst_proc)) != 0 ||
         mkdir(dst_proc, 0555) != 0) {
         backmux_sandbox_set_err(err, err_cap, "failed to create /proc mount point: %s", strerror(errno));
         return -1;
     }
-    if (!with_pidns) {
-        if (mount("/proc", dst_proc, NULL, MS_BIND | MS_REC, NULL) != 0) {
-            backmux_sandbox_set_err(err, err_cap, "failed to bind-mount /proc: %s", strerror(errno));
-            return -1;
-        }
+    if (with_pidns ? mount("proc", dst_proc, "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0
+                   : mount("/proc", dst_proc, NULL, MS_BIND | MS_REC, NULL) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to %s /proc: %s", with_pidns ? "mount private" : "bind-mount",
+                                strerror(errno));
+        return -1;
     }
     if (mount_minimal_dev(newroot_mp, err, err_cap) != 0 ||
         mount_tmp_and_var(newroot_mp, err, err_cap) != 0) {

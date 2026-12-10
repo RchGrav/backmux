@@ -85,7 +85,7 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     }
 
     /* Inside the new PID namespace as PID 1: enter mount (+ optional net) ns,
-     * build default-deny pivot_root filesystem, and mount fresh private /proc. */
+     * build default-deny pivot_root filesystem with a fresh private /proc. */
     char p_err[512] = {0};
     int ns_flags = CLONE_NEWNS;
     if (strcmp(cfg->network, "host") != 0) ns_flags |= CLONE_NEWNET;
@@ -100,10 +100,6 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     if (backmux_sandbox_linux_root(cfg, home_dir, root_dir, exec_path, argv, true,
                                    p_err, sizeof(p_err)) != 0) {
         child_report_and_exit(keep_fd, errno ? errno : EPERM, p_err);
-    }
-    if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
-        snprintf(p_err, sizeof(p_err), "failed to mount private /proc: %s", strerror(errno));
-        child_report_and_exit(keep_fd, errno, p_err);
     }
 
     /* Close all inherited fds > 2 (including life_fd) except keep_fd before
