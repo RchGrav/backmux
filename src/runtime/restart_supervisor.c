@@ -80,11 +80,14 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
     if (dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0) supervisor_fail_errno(handshake_fd);
     if (fd > STDERR_FILENO) close(fd);
 
-    if (backmux_cloexec_pipe(g_restart_stop_pipe) == 0) {
-        for (int i = 0; i < 2; i++) {
-            int fl = fcntl(g_restart_stop_pipe[i], F_GETFL);
-            if (fl >= 0) (void)fcntl(g_restart_stop_pipe[i], F_SETFL, fl | O_NONBLOCK);
-        }
+    if (backmux_cloexec_pipe(g_restart_stop_pipe) != 0) {
+        int e = errno;
+        backmux_write_exec_handshake_msg(handshake_fd, e ? e : EIO, "failed to create restart stop pipe");
+        _exit(127);
+    }
+    for (int i = 0; i < 2; i++) {
+        int fl = fcntl(g_restart_stop_pipe[i], F_GETFL);
+        if (fl >= 0) (void)fcntl(g_restart_stop_pipe[i], F_SETFL, fl | O_NONBLOCK);
     }
     struct sigaction sa = {0};
     sa.sa_handler = handle_restart_signal;

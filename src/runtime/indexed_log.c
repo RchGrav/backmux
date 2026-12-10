@@ -56,7 +56,6 @@ static int print_data(struct backmux_indexed_log *reader, const char *buf, size_
         const char *nl = memchr(p, '\n', (size_t)(last - p));
         const char *next = nl ? nl + 1 : last;
         if (reader->line_start[stream]) {
-            if (reader->masker && backmux_secret_mask_stream_finish(reader->masker, -1) != 0) return -1;
             if (print_time(time, fd) != 0) return -1;
         }
         if (backmux_secret_mask_stream_write(reader->masker, fd, p, (size_t)(next - p)) != 0) return -1;

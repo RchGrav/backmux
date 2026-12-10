@@ -12,14 +12,15 @@ static void close_fd(int *fd) {
     *fd = -1;
 }
 
-static int g_capture_chld_wfd = -1;
+static volatile sig_atomic_t g_capture_chld_wfd = -1;
 
 static void handle_capture_sigchld(int signo) {
     (void)signo;
     int saved = errno;
-    if (g_capture_chld_wfd >= 0) {
+    int wfd = (int)g_capture_chld_wfd;
+    if (wfd >= 0) {
         char b = 1;
-        ssize_t r = write(g_capture_chld_wfd, &b, 1);
+        ssize_t r = write(wfd, &b, 1);
         (void)r;
     }
     errno = saved;
@@ -381,7 +382,12 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
     backmux_output_flush_mask(capture);
     backmux_output_live_flush(capture);
     while (!ended) {
-        if (!stop && capture->stop_fd < 0) {
+        if (stop && *stop && !signaled) {
+            signaled = true;
+            (void)kill(child, SIGTERM);
+        }
+        int pid_wfd = watch.watching_pid ? (watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd) : chld_pipe[0];
+        if ((!stop && capture->stop_fd < 0) || pid_wfd < 0) {
             pid_t rc = waitpid(child, status, 0);
             if (rc == child) {
                 ended = true;
@@ -393,10 +399,6 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
                 return -1;
             }
             continue;
-        }
-        if (stop && *stop && !signaled) {
-            signaled = true;
-            (void)kill(child, SIGTERM);
         }
         pid_t rc = waitpid(child, status, WNOHANG);
         if (rc == child) {
@@ -412,11 +414,8 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
         struct pollfd pfds[2];
         nfds_t nfds = 0;
         int pid_idx = -1, stop_idx = -1;
-        int pid_wfd = watch.watching_pid ? (watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd) : chld_pipe[0];
-        if (pid_wfd >= 0) {
-            pid_idx = (int)nfds;
-            pfds[nfds++] = (struct pollfd){.fd = pid_wfd, .events = POLLIN};
-        }
+        pid_idx = (int)nfds;
+        pfds[nfds++] = (struct pollfd){.fd = pid_wfd, .events = POLLIN};
         if (!signaled && capture->stop_fd >= 0) {
             stop_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = capture->stop_fd, .events = POLLIN};

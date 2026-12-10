@@ -275,26 +275,45 @@ grep -q 'line=04500 .*\[secret:tok\]' "$stall_log" || fail "fg-stall raw .log mi
 # 9. Background child writing after main program exits gets no SIGPIPE and its output is masked.
 bg_go="$TMP/bg-go.fifo"
 bg_done="$TMP/bg-done.fifo"
+bg_hpid="$TMP/bg-helper.pid"
 mkfifo "$bg_go" "$bg_done"
 "$BM" run -d --name bg-child --secret T=tok -- sh -c "
+printf '%s\n' \"\$PPID\" > \"$bg_hpid\"
 (read x < \"$bg_go\"; printf 'bg=%s\n' \"\$T\"; exec >&- 2>&-; printf 'ok\n' > \"$bg_done\") &
 " >/dev/null
 "$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child main did not exit"
 printf 'go\n' > "$bg_go"
 [ "$(cat "$bg_done")" = "ok" ] || fail "bg-child did not finish cleanly"
-"$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child wait --exit failed"
-bg_log="$(log_path_of bg-child)"
-python3 - "$bg_log" "$TOK" <<'PY' || fail "bg-child raw .log missing bg=[secret:tok] or leaked secret"
-import sys, time
-path, tok = sys.argv[1], sys.argv[2]
-deadline = time.monotonic() + 5.0
-while True:
-    data = open(path, "r", errors="replace").read()
-    assert tok not in data, f"bg-child raw .log leaked plain secret: {data!r}"
-    if "bg=[secret:tok]" in data: break
-    assert time.monotonic() < deadline, f"bg-child raw .log missing bg=[secret:tok]: {data!r}"
-    time.sleep(0.01)
+python3 - "$(cat "$bg_hpid")" <<'PY' || fail "bg-child helper did not exit within 5s"
+import errno, os, select, sys
+pid = int(sys.argv[1])
+if hasattr(os, "pidfd_open"):
+    try:
+        fd = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        sys.exit(0)
+    try:
+        assert select.select([fd], [], [], 5.0)[0], "timed out waiting for helper pidfd"
+    finally:
+        os.close(fd)
+elif hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_PROC"):
+    kq = select.kqueue()
+    try:
+        ev = select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                           flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                           fflags=select.KQ_NOTE_EXIT)
+        try:
+            assert kq.control([ev], 1, 5.0), "timed out waiting for helper kqueue exit"
+        except OSError as e:
+            if e.errno != errno.ESRCH:
+                raise
+    finally:
+        kq.close()
 PY
+bg_log="$(log_path_of bg-child)"
+bg_text="$(cat "$bg_log")"
+case "$bg_text" in *"bg=[secret:tok]"*) ;; *) fail "bg-child raw .log missing bg=[secret:tok]: $bg_text" ;; esac
+case "$bg_text" in *"$TOK"*) fail "bg-child raw .log leaked plain secret!" ;; esac
 
 # 10. Multi-line secret over PTY (\r\n) is masked on write.
 ML_VAL="$(printf '%s\n%s\n%s' '-----BEGIN KEY-----' 'ML-SECRET-LINE-99' '-----END KEY-----')"

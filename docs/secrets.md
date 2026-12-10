@@ -154,20 +154,21 @@ tokens, and gives them to the programs that use them.
    What each view shows:
    - Foreground `run` (without `-i` or `-t`), `logs`, `logs -f`,
      `backmux --tail`, and `peek` show masked output; held prefix bytes appear
-     once the next bytes arrive. At stream end, a held partial match of 4 or
-     more bytes is replaced with `[secret:NAME]`, while 1–3 bytes appear as
-     written.
+     once the next bytes arrive. A stream ending with the first 4 or more
+     characters of a secret shows its `[secret:NAME]` label (for example,
+     output ending in `"https"` against a URL secret becomes the label), while
+     1–3 trailing prefix bytes appear as written.
    - A `-t` attach and a workspace pane show the live terminal screen unmasked.
    - A pipe-mode client (`run -i` / `-di` without `-t`) first replays the
      masked `.log` (plus any currently held prefix) for output printed before
      it connected, then receives live raw (unmasked) output.
    Detached `-d --secret` launches keep a background helper process to record
    the exit status and mask saved output on write. With `--restart` and active
-   output capture pipes (for example `--restart --secret`), the restart loop
-   keeps reading output from background children of earlier runs (up to 32 open
-   pipes); when the restarting process ends or the 32-pipe limit closes an old
-   pipe, any background children still holding those pipes open receive
-   `SIGPIPE` on their next write.
+   output capture pipes (for example `--restart --secret`), the Backmux process
+   that restarts the program keeps reading output from background children of
+   earlier runs (up to 32 open pipes); once that process ends or the 32-pipe
+   limit closes an old pipe, background children still holding those pipes open
+   receive `SIGPIPE` on their next write (or `EPIPE` if `SIGPIPE` is ignored).
    If a vault file exists on disk but cannot be opened or decrypted, Backmux
    emits a warning on stderr: a process launched with `--secret` fails closed
    (refusing to print unmasked `peek` or `logs` output), while a process

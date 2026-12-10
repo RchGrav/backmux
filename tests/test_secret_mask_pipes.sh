@@ -32,6 +32,7 @@ try:
     out, err = (o1 + o2).decode(), (e1 + e2).decode()
     assert p.returncode == 0 and out == "A:[secret:tok]\n" and err == "err-mid\n", (p.returncode, out, err)
 finally:
+    subprocess.run([bm, "end", "interleave-fds"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if p.poll() is None: p.kill(); p.wait()
 # Part 2: bg child from run 1 interleaved with run 2 output (with clean timeout/signal teardown).
 g1, fl, dn, pidf = [os.path.join(tmp, x) for x in ("il-go", "il-flag", "il-done", "il-bg.pid")]

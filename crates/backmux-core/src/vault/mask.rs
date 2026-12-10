@@ -337,16 +337,20 @@ impl MaskStream {
             out.extend_from_slice(&self.masker.replacements[pat]);
             cursor = end;
         }
-        let rem = &self.pending[cursor..];
-        if let Some((plen, pat)) = self.masker.longest_prefix_suffix_match(rem) {
-            if plen >= MIN_PARTIAL_EOF_MASK_LEN {
-                out.extend_from_slice(&rem[..rem.len() - plen]);
-                out.extend_from_slice(&self.masker.replacements[pat]);
+        if cursor < self.pending.len() {
+            if let Some((plen, pat)) = self.masker.longest_prefix_suffix_match(&self.pending) {
+                if plen >= MIN_PARTIAL_EOF_MASK_LEN {
+                    let prefix_start = self.pending.len() - plen;
+                    if prefix_start > cursor {
+                        out.extend_from_slice(&self.pending[cursor..prefix_start]);
+                    }
+                    out.extend_from_slice(&self.masker.replacements[pat]);
+                } else {
+                    out.extend_from_slice(&self.pending[cursor..]);
+                }
             } else {
-                out.extend_from_slice(rem);
+                out.extend_from_slice(&self.pending[cursor..]);
             }
-        } else {
-            out.extend_from_slice(rem);
         }
         self.zeroize_pending();
         out

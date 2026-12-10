@@ -8,10 +8,12 @@
  * in user-facing command output such as `backmux peek` and `backmux logs`
  * (docs/secrets.md, section 7). */
 
+#define BACKMUX_MASK_MAX_CHANNELS 4
+
 struct backmux_secret_masker {
     bm_masker_t *masker;
-    bm_mask_stream_t *stream;
-    int stream_fd;
+    bm_mask_stream_t *streams[BACKMUX_MASK_MAX_CHANNELS];
+    int stream_fds[BACKMUX_MASK_MAX_CHANNELS];
 };
 
 struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store, bool *out_error) {
@@ -48,7 +50,7 @@ struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_st
         return NULL;
     }
     m->masker = masker;
-    m->stream_fd = -1;
+    for (int i = 0; i < BACKMUX_MASK_MAX_CHANNELS; i++) m->stream_fds[i] = -1;
     return m;
 }
 
@@ -127,37 +129,52 @@ int backmux_secret_mask_write_wrapped(struct backmux_secret_masker *m, int fd, c
     return rc;
 }
 
-int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd) {
-    if (!m || !m->stream) return 0;
-    int target_fd = fd >= 0 ? fd : m->stream_fd;
+static int finish_stream_slot(struct backmux_secret_masker *m, int slot, int override_fd) {
+    if (!m->streams[slot]) return 0;
+    int target_fd = override_fd >= 0 ? override_fd : m->stream_fds[slot];
     uint8_t *out = NULL;
     size_t out_len = 0;
     char err[128] = {0};
     int rc = 0;
-    if (bm_mask_stream_finish(m->stream, &out, &out_len, err, sizeof(err)) == BM_OK && out_len && target_fd >= 0)
+    if (bm_mask_stream_finish(m->streams[slot], &out, &out_len, err, sizeof(err)) == BM_OK &&
+        out_len && target_fd >= 0)
         rc = backmux_write_all(target_fd, out, out_len);
     bm_bytes_free(out, out_len);
-    bm_mask_stream_free(m->stream);
-    m->stream = NULL;
-    m->stream_fd = -1;
+    bm_mask_stream_free(m->streams[slot]);
+    m->streams[slot] = NULL;
+    m->stream_fds[slot] = -1;
+    return rc;
+}
+
+int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd) {
+    if (!m) return 0;
+    int rc = 0;
+    for (int i = 0; i < BACKMUX_MASK_MAX_CHANNELS; i++) {
+        if (!m->streams[i]) continue;
+        if (fd >= 0 && m->stream_fds[i] != fd) continue;
+        if (finish_stream_slot(m, i, fd) != 0) rc = -1;
+    }
     return rc;
 }
 
 int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len) {
     if (len == 0) return 0;
     if (!m || !m->masker) return backmux_write_all(fd, buf, len);
-    if (m->stream && m->stream_fd != fd) {
-        if (backmux_secret_mask_stream_finish(m, m->stream_fd) != 0) return -1;
+    int slot = -1;
+    for (int i = 0; i < BACKMUX_MASK_MAX_CHANNELS; i++) {
+        if (m->stream_fds[i] == fd) { slot = i; break; }
+        if (slot < 0 && m->stream_fds[i] < 0) slot = i;
     }
+    if (slot < 0) return backmux_secret_mask_write(m, fd, buf, len);
     char err[128] = {0};
-    if (!m->stream) {
-        m->stream = bm_mask_stream_new(m->masker, err, sizeof(err));
-        if (!m->stream) return backmux_secret_mask_write(m, fd, buf, len);
-        m->stream_fd = fd;
+    if (!m->streams[slot]) {
+        m->streams[slot] = bm_mask_stream_new(m->masker, err, sizeof(err));
+        if (!m->streams[slot]) return backmux_secret_mask_write(m, fd, buf, len);
+        m->stream_fds[slot] = fd;
     }
     uint8_t *out = NULL;
     size_t out_len = 0;
-    if (bm_mask_stream_push(m->stream, buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
+    if (bm_mask_stream_push(m->streams[slot], buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
         return backmux_write_all(fd, buf, len);
     int rc = out_len ? backmux_write_all(fd, out, out_len) : 0;
     bm_bytes_free(out, out_len);
@@ -166,7 +183,9 @@ int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, co
 
 void backmux_secret_masker_close(struct backmux_secret_masker *m) {
     if (!m) return;
-    if (m->stream) bm_mask_stream_free(m->stream);
+    for (int i = 0; i < BACKMUX_MASK_MAX_CHANNELS; i++) {
+        if (m->streams[i]) bm_mask_stream_free(m->streams[i]);
+    }
     if (m->masker) bm_masker_free(m->masker);
     free(m);
 }

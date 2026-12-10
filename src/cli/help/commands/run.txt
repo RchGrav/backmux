@@ -24,9 +24,10 @@ Backmux ID and retains the program's exit status.
                      -t); see backmux help remote.
   --restart POLICY   Set the restart policy. When output capture pipes are
                      active (e.g. with --secret), background children still
-                     holding pipes open receive SIGPIPE on their next write
-                     once the restarting process ends or the 32-pipe limit
-                     closes their pipe.
+                     holding pipes open receive SIGPIPE (or EPIPE if ignored)
+                     on their next write once the Backmux process that
+                     restarts the program ends or the 32-pipe limit closes
+                     their pipe.
   --detach-keys KEYS Set the terminal detach sequence.
   --sandbox          Run the program in a sandbox (hides store/config/vault).
                      For known CLI harnesses, adds skip-permission flags even
