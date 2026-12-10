@@ -280,32 +280,13 @@ int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
     for (int i = 0; i < cfg->rw_count; i++) {
         struct stat rst;
         if (cfg->rw_paths[i][0] && lstat(cfg->rw_paths[i], &rst) == 0 && !S_ISLNK(rst.st_mode)) {
-            if (mount(cfg->rw_paths[i], cfg->rw_paths[i], NULL, MS_BIND | MS_REC, NULL) != 0) {
+            unsigned long bflags = S_ISDIR(rst.st_mode) ? (MS_BIND | MS_REC) : MS_BIND;
+            if (mount(cfg->rw_paths[i], cfg->rw_paths[i], NULL, bflags, NULL) != 0) {
                 backmux_sandbox_set_err(err, err_cap, "failed to bind-mount rw path '%s': %s",
                                         cfg->rw_paths[i], strerror(errno));
                 rc = -1;
                 goto cleanup;
             }
-        }
-    }
-
-    /* 7b. Pin harness config/hook/command/plugin paths read-only inside writable harness dirs. */
-    for (int i = 0; i < cfg->ro_count; i++) {
-        const char *rp = cfg->ro_paths[i];
-        if (!rp[0]) continue;
-        struct stat rost;
-        if (lstat(rp, &rost) != 0 || S_ISLNK(rost.st_mode)) {
-            backmux_sandbox_set_err(err, err_cap, "sandbox read-only harness path '%s' missing or symlink", rp);
-            rc = -1;
-            goto cleanup;
-        }
-        unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(rp);
-        if (mount(rp, rp, NULL, MS_BIND | MS_REC, NULL) != 0 ||
-            mount(NULL, rp, NULL, rf, NULL) != 0) {
-            backmux_sandbox_set_err(err, err_cap, "failed to mount harness path '%s' read-only: %s",
-                                    rp, strerror(errno));
-            rc = -1;
-            goto cleanup;
         }
     }
 

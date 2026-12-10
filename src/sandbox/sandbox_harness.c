@@ -189,16 +189,6 @@ static void add_rw_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     }
 }
 
-static void add_ro_path(struct backmux_sandbox_cfg *cfg, const char *path) {
-    if (!cfg || !path || !path[0] || cfg->ro_count >= BACKMUX_SANDBOX_MAX_RO) return;
-    for (int i = 0; i < cfg->ro_count; i++) {
-        if (strcmp(cfg->ro_paths[i], path) == 0) return;
-    }
-    if (backmux_checked_snprintf(cfg->ro_paths[cfg->ro_count], sizeof(cfg->ro_paths[0]), "%s", path) == 0) {
-        cfg->ro_count++;
-    }
-}
-
 static void add_set_env(struct backmux_sandbox_cfg *cfg, const char *key, const char *val) {
     if (!cfg || !key || !key[0] || !val) return;
     if (cfg->allow_env_count < BACKMUX_SANDBOX_MAX_ALLOW_ENV) {
@@ -279,19 +269,12 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
             if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
                 add_rw_path(cfg, full);
             }
-        } else if (strncmp(p, "ro_dir ~/", 9) == 0 && p[9]) {
-            const char *rel = p + 9;
-            if (ensure_home_dir_0700(cfg->home, rel, err, err_cap) != 0) return -1;
-            char full[BACKMUX_PATH_MAX];
-            if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
-                add_ro_path(cfg, full);
-            }
-        } else if (strncmp(p, "ro_file ~/", 10) == 0 && p[10]) {
-            const char *rel = p + 10;
+        } else if (strncmp(p, "file ~/", 7) == 0 && p[7]) {
+            const char *rel = p + 7;
             if (ensure_home_file_0600(cfg->home, rel, err, err_cap) != 0) return -1;
             char full[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
-                add_ro_path(cfg, full);
+                add_rw_path(cfg, full);
             }
         } else if (strncmp(p, "env ", 4) == 0) {
             char *eq = strchr(p + 4, '=');
