@@ -21,6 +21,11 @@ int backmux_sandbox_mkdir_p_tmpfs(const char *path, mode_t mode);
 void backmux_sandbox_scan_mountinfo(char (*wsl_mps)[BACKMUX_PATH_MAX], int *wsl_count,
                                     char (*host_mps)[BACKMUX_PATH_MAX], int *host_count);
 
+/* tmpfs_root projection and seed-file copying (sandbox_linux_tmpfs_root.c). */
+bool backmux_sandbox_is_under_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const char *p);
+int backmux_sandbox_linux_tmpfs_roots(const struct backmux_sandbox_cfg *cfg,
+                                      char *err, size_t err_cap);
+
 /* Set up Linux mount namespace isolation (WSL, D-Bus, /dev/shm, /tmp, HOME ro,
  * --read-only, --tmpfs, -v, rw_paths, hidden_paths). */
 int backmux_sandbox_linux_mounts(const struct backmux_sandbox_cfg *cfg,
