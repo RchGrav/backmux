@@ -12,6 +12,52 @@ static void close_fd(int *fd) {
     *fd = -1;
 }
 
+static int g_capture_chld_wfd = -1;
+
+static void handle_capture_sigchld(int signo) {
+    (void)signo;
+    int saved = errno;
+    if (g_capture_chld_wfd >= 0) {
+        char b = 1;
+        ssize_t r = write(g_capture_chld_wfd, &b, 1);
+        (void)r;
+    }
+    errno = saved;
+}
+
+static void drain_signal_fd(int fd) {
+    char drain[16];
+    while (read(fd, drain, sizeof(drain)) > 0) continue;
+}
+
+static bool chld_watch_open(int chld_pipe[2], struct sigaction *old_chld) {
+    chld_pipe[0] = chld_pipe[1] = -1;
+    if (backmux_cloexec_pipe(chld_pipe) != 0) return false;
+    for (int i = 0; i < 2; i++) {
+        int fl = fcntl(chld_pipe[i], F_GETFL);
+        if (fl >= 0) (void)fcntl(chld_pipe[i], F_SETFL, fl | O_NONBLOCK);
+    }
+    g_capture_chld_wfd = chld_pipe[1];
+    struct sigaction sa = {0};
+    sa.sa_handler = handle_capture_sigchld;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_NOCLDSTOP;
+    if (sigaction(SIGCHLD, &sa, old_chld) != 0) {
+        g_capture_chld_wfd = -1;
+        close_fd(&chld_pipe[0]);
+        close_fd(&chld_pipe[1]);
+        return false;
+    }
+    return true;
+}
+
+static void chld_watch_close(int chld_pipe[2], bool installed, const struct sigaction *old_chld) {
+    if (installed) (void)sigaction(SIGCHLD, old_chld, NULL);
+    g_capture_chld_wfd = -1;
+    close_fd(&chld_pipe[0]);
+    close_fd(&chld_pipe[1]);
+}
+
 void backmux_output_capture_close(struct backmux_output_capture *capture) {
     close_fd(&capture->log);
     close_fd(&capture->index);
@@ -30,6 +76,10 @@ void backmux_output_capture_close(struct backmux_output_capture *capture) {
             bm_mask_stream_free(capture->mask_stream[i]);
             capture->mask_stream[i] = NULL;
         }
+    }
+    if (capture->meta_mask_stream) {
+        bm_mask_stream_free(capture->meta_mask_stream);
+        capture->meta_mask_stream = NULL;
     }
     backmux_output_live_drop(capture);
     free(capture->live_q);
@@ -249,6 +299,9 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
     struct backmux_event_watch watch;
     backmux_event_watch_init(&watch);
     (void)backmux_event_watch_add_pid(&watch, child);
+    int chld_pipe[2] = {-1, -1};
+    struct sigaction old_chld;
+    bool chld_installed = !watch.watching_pid && chld_watch_open(chld_pipe, &old_chld);
     bool ended = false, signaled = false, notified = false;
     for (;;) {
         if (!ended) {
@@ -259,6 +312,7 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
             pid_t rc = waitpid(child, status, WNOHANG);
             if (rc < 0 && errno != EINTR) {
                 backmux_output_flush_mask(capture);
+                chld_watch_close(chld_pipe, chld_installed, &old_chld);
                 backmux_event_watch_close(&watch);
                 return -1;
             }
@@ -267,6 +321,7 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
                 watch.watching_pid = false;
                 drain_ready_pipes(capture);
                 if (capture->return_on_exit) {
+                    chld_watch_close(chld_pipe, chld_installed, &old_chld);
                     backmux_event_watch_close(&watch);
                     return 0;
                 }
@@ -297,7 +352,11 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
             live_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = capture->live_fd, .events = POLLOUT};
         }
-        int pid_wfd = !ended && watch.watching_pid ? (watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd) : -1;
+        int pid_wfd = -1;
+        if (!ended) {
+            if (watch.watching_pid) pid_wfd = watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd;
+            else pid_wfd = chld_pipe[0];
+        }
         if (pid_wfd >= 0) {
             pid_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = pid_wfd, .events = POLLIN};
@@ -306,26 +365,35 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
             stop_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = capture->stop_fd, .events = POLLIN};
         }
-        /* Event-driven block (-1) whenever child already exited or OS provides
-         * pidfd/kqueue exit watch; 50 ms fallback only on kernels without either. */
-        int timeout = (ended || pid_idx >= 0) ? -1 : 50;
-        int n = poll(pfds, nfds, timeout);
+        int n = poll(pfds, nfds, -1);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) {
             backmux_output_flush_mask(capture);
+            chld_watch_close(chld_pipe, chld_installed, &old_chld);
             backmux_event_watch_close(&watch);
             return -1;
         }
-        if (stop_idx >= 0 && pfds[stop_idx].revents) {
-            char drain[16];
-            while (read(capture->stop_fd, drain, sizeof(drain)) > 0) continue;
-        }
+        if (pid_idx >= 0 && !watch.watching_pid && pfds[pid_idx].revents) drain_signal_fd(chld_pipe[0]);
+        if (stop_idx >= 0 && pfds[stop_idx].revents) drain_signal_fd(capture->stop_fd);
         if (live_idx >= 0 && pfds[live_idx].revents) backmux_output_live_flush(capture);
         read_ready_pipes(capture, pfds, p_idx, old_start);
     }
     backmux_output_flush_mask(capture);
     backmux_output_live_flush(capture);
     while (!ended) {
+        if (!stop && capture->stop_fd < 0) {
+            pid_t rc = waitpid(child, status, 0);
+            if (rc == child) {
+                ended = true;
+                break;
+            }
+            if (rc < 0 && errno != EINTR) {
+                chld_watch_close(chld_pipe, chld_installed, &old_chld);
+                backmux_event_watch_close(&watch);
+                return -1;
+            }
+            continue;
+        }
         if (stop && *stop && !signaled) {
             signaled = true;
             (void)kill(child, SIGTERM);
@@ -336,6 +404,7 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
             break;
         }
         if (rc < 0 && errno != EINTR) {
+            chld_watch_close(chld_pipe, chld_installed, &old_chld);
             backmux_event_watch_close(&watch);
             return -1;
         }
@@ -343,7 +412,7 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
         struct pollfd pfds[2];
         nfds_t nfds = 0;
         int pid_idx = -1, stop_idx = -1;
-        int pid_wfd = watch.watching_pid ? (watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd) : -1;
+        int pid_wfd = watch.watching_pid ? (watch.pid_fd >= 0 ? watch.pid_fd : watch.watch_fd) : chld_pipe[0];
         if (pid_wfd >= 0) {
             pid_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = pid_wfd, .events = POLLIN};
@@ -352,20 +421,17 @@ int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t ch
             stop_idx = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = capture->stop_fd, .events = POLLIN};
         }
-        /* Event-driven block (-1) when OS provides pidfd/kqueue exit watch;
-         * 50 ms fallback only on kernels without either. */
-        int timeout = (pid_idx >= 0) ? -1 : 50;
-        int n = poll(pfds, nfds, timeout);
+        int n = poll(pfds, nfds, -1);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) {
+            chld_watch_close(chld_pipe, chld_installed, &old_chld);
             backmux_event_watch_close(&watch);
             return -1;
         }
-        if (stop_idx >= 0 && pfds[stop_idx].revents) {
-            char drain[16];
-            while (read(capture->stop_fd, drain, sizeof(drain)) > 0) continue;
-        }
+        if (pid_idx >= 0 && !watch.watching_pid && pfds[pid_idx].revents) drain_signal_fd(chld_pipe[0]);
+        if (stop_idx >= 0 && pfds[stop_idx].revents) drain_signal_fd(capture->stop_fd);
     }
+    chld_watch_close(chld_pipe, chld_installed, &old_chld);
     backmux_event_watch_close(&watch);
     if (capture->on_child_exit && !notified) {
         capture->on_child_exit(capture->on_child_exit_ctx, *status);
