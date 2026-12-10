@@ -14,17 +14,24 @@ struct backmux_output_event {
     bool compressed;
 };
 
+#define BACKMUX_LIVE_HDR_SIZE 19
+
 struct bm_masker;
 struct bm_mask_stream;
 
 struct backmux_output_capture {
     int log, index;
     int pipe[2][2];
-    off_t end;
+    off_t end, index_end;
     struct bm_masker *masker; /* borrowed; caller frees */
-    struct bm_mask_stream *mask_stream[2];
-    int live_fd; /* borrowed raw live-output pipe for foreground viewer (-1 if none) */
-    bool live_framed;
+    struct bm_mask_stream *mask_stream;
+    unsigned mask_last_stream;
+    int live_fd; /* borrowed non-blocking framed live-output pipe (-1 if none) */
+    bool live_overflow;
+    unsigned char *live_q;
+    size_t live_q_head, live_q_len, live_q_cap;
+    void (*on_child_exit)(void *ctx, int status);
+    void *on_child_exit_ctx;
 };
 
 int backmux_output_index_path(const char *log, char *out, size_t n);
@@ -38,7 +45,9 @@ int backmux_output_write_compressed(int log, int index, uint64_t *offset, uint32
 int backmux_output_read_compressed(int fd, const struct backmux_output_event *event, char bytes[BACKMUX_OUTPUT_BLOCK_SIZE], size_t *size);
 int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path);
 void backmux_output_capture_set_masker(struct backmux_output_capture *capture, struct bm_masker *masker);
-void backmux_output_capture_set_live(struct backmux_output_capture *capture, int fd, bool framed);
+void backmux_output_capture_set_live(struct backmux_output_capture *capture, int fd);
+void backmux_output_capture_set_on_exit(struct backmux_output_capture *capture,
+                                        void (*cb)(void *ctx, int status), void *ctx);
 int backmux_output_capture_child(struct backmux_output_capture *capture);
 int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status,
                               volatile sig_atomic_t *stop);

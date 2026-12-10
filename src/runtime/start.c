@@ -108,21 +108,13 @@ static void sleep_restart_delay(int seconds) {
     }
 }
 
-static void run_restart_supervisor(const struct backmux_store *store,
-                                   const char *id,
-                                   int handshake_fd,
-                                   bool interactive_stdin,
-                                   int envc,
-                                   char **env,
-                                   bool clean_child_env,
-                                   const char *resolved_exec_path,
-                                   char **launch_argv,
-                                   const char *restart_policy,
-                                   int restart_delay_seconds,
+static void run_restart_supervisor(const struct backmux_store *store, const char *id, int handshake_fd,
+                                   bool interactive_stdin, int envc, char **env, bool clean_child_env,
+                                   const char *resolved_exec_path, char **launch_argv,
+                                   const char *restart_policy, int restart_delay_seconds,
                                    bool pin_privileged_cwd, bool split_output,
                                    const struct backmux_sandbox_cfg *sandbox_cfg,
-                                   struct bm_masker *secret_masker,
-                                   int record_ready_fd, int done_fd, int live_fd) {
+                                   struct bm_masker *secret_masker, int record_ready_fd, int done_fd, int live_fd) {
     child_session_setup(handshake_fd, pin_privileged_cwd, envc, env, clean_child_env, !interactive_stdin);
     char log_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0) {
@@ -156,7 +148,7 @@ static void run_restart_supervisor(const struct backmux_store *store,
         }
         if (use_capture) {
             backmux_output_capture_set_masker(&capture, secret_masker);
-            backmux_output_capture_set_live(&capture, live_fd, split_output);
+            backmux_output_capture_set_live(&capture, live_fd);
         }
         int exec_pipe[2] = {-1, -1};
         if (first && backmux_cloexec_pipe(exec_pipe) != 0) child_fail_errno(handshake_fd);
@@ -171,6 +163,7 @@ static void run_restart_supervisor(const struct backmux_store *store,
             if (record_ready_fd >= 0) close(record_ready_fd);
             if (done_fd >= 0) close(done_fd);
             if (live_fd >= 0) close(live_fd);
+            backmux_child_secrets_free_masker(secret_masker);
             signal(SIGPIPE, SIG_DFL);
             signal(SIGTERM, SIG_DFL);
             signal(SIGINT, SIG_DFL);
@@ -290,6 +283,20 @@ static void spawn_auto_remove_watcher(const struct backmux_store *store, const s
             continue;
         }
     }
+}
+
+struct waiter_exit_ctx {
+    const struct backmux_store *store;
+    const char *id;
+    pid_t target;
+    int rr_fd, done_fd, *live_fd;
+};
+
+static void waiter_on_child_exit(void *vctx, int status) {
+    struct waiter_exit_ctx *c = vctx;
+    if (c->live_fd && *c->live_fd >= 0) { close(*c->live_fd); *c->live_fd = -1; }
+    backmux_mark_finished_and_notify(c->store, c->id, status, c->target, c->rr_fd, c->done_fd);
+    c->rr_fd = c->done_fd = -1;
 }
 
 /* ---- sudo-home store routing ----
@@ -685,17 +692,15 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
 
     child_home = opts->inherited_home;
     backmux_child_identity_prepare(id, run_name, console_mode);
+    bool fallback = !brokered && backmux_console_fallback_selected();
+    g_liveness_lock = fallback && waiter;
+    g_output_lock = fallback && !waiter;
+    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg) != 0) { launch_undo(&u); return 1; }
     struct bm_masker *secret_masker = NULL;
     if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets, &secret_masker) != 0) { launch_undo(&u); return 1; }
     console_options.secret_masker = secret_masker;
     console_options.secret_specs = opts->secrets;
     console_options.secret_spec_count = opts->secretc;
-    bool fallback = !brokered && backmux_console_fallback_selected();
-    g_liveness_lock = fallback && waiter;
-    g_output_lock = fallback && !waiter;
-    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg) != 0) {
-        backmux_child_secrets_clear(); backmux_child_secrets_free_masker(secret_masker); launch_undo(&u); return 1;
-    }
     pid_t pid = fork();
     if (pid < 0) { backmux_child_secrets_clear(); backmux_child_secrets_free_masker(secret_masker); launch_die(&u, "backmux: fork failed"); }
     if (pid == 0) {
@@ -726,7 +731,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 child_fail_errno(io[HS_W]);
             if (capture_output) {
                 backmux_output_capture_set_masker(&capture, secret_masker);
-                backmux_output_capture_set_live(&capture, io[LIVE_W], opts->split_output);
+                backmux_output_capture_set_live(&capture, io[LIVE_W]);
             }
             pid_t target = fork();
             if (target < 0) child_fail_errno(io[HS_W]);
@@ -736,12 +741,11 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 if (io[TP_W] >= 0) { (void)backmux_write_all(io[TP_W], &target, sizeof(target)); close(io[TP_W]); }
                 close(io[HS_W]);
                 backmux_close_stdio_to_devnull();
-                signal(SIGTERM, SIG_IGN);
-                signal(SIGINT, SIG_IGN);
-                signal(SIGHUP, SIG_IGN);
-                signal(SIGPIPE, SIG_IGN);
+                signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
                 int status = 0;
+                struct waiter_exit_ctx wctx = {store, id, target, io[RR_R], io[DONE_W], &io[LIVE_W]};
                 if (capture_output) {
+                    backmux_output_capture_set_on_exit(&capture, waiter_on_child_exit, &wctx);
                     if (backmux_output_capture_wait(&capture, target, &status, NULL) != 0) status = 127 << 8;
                     backmux_output_capture_close(&capture);
                 } else while (waitpid(target, &status, 0) < 0) {
@@ -749,9 +753,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                     status = 127 << 8;
                     break;
                 }
-                if (io[LIVE_W] >= 0) close(io[LIVE_W]);
                 backmux_child_secrets_free_masker(secret_masker);
-                backmux_mark_finished_and_notify(store, id, status, target, io[RR_R], io[DONE_W]);
+                if (wctx.rr_fd >= 0 || wctx.done_fd >= 0 || !capture_output) waiter_on_child_exit(&wctx, status);
                 if (WIFEXITED(status)) _exit(WEXITSTATUS(status));
                 if (WIFSIGNALED(status)) _exit(128 + WTERMSIG(status));
                 _exit(255);
@@ -760,27 +763,20 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             if (io[RR_R] >= 0) close(io[RR_R]);
             if (io[DONE_W] >= 0) close(io[DONE_W]);
             if (io[LIVE_W] >= 0) close(io[LIVE_W]);
+            backmux_child_secrets_free_masker(secret_masker);
             if (capture_output && backmux_output_capture_child(&capture) != 0) child_fail_errno(io[HS_W]);
         }
         child_session_setup(io[HS_W], pin_privileged_cwd, envc, env, clean_child_env,
                             !console_mode && !interactive_stdin);
         if (brokered) {
             int nullfd = open("/dev/null", O_RDWR);
-            if (nullfd < 0 ||
-                dup2(nullfd, STDIN_FILENO) < 0 ||
-                dup2(nullfd, STDOUT_FILENO) < 0 ||
-                dup2(nullfd, STDERR_FILENO) < 0) {
+            if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0 || dup2(nullfd, STDOUT_FILENO) < 0 || dup2(nullfd, STDERR_FILENO) < 0)
                 child_fail_errno(io[HS_W]);
-            }
-            if (nullfd > STDERR_FILENO) {
-                close(nullfd);
-            }
-            backmux_run_console_broker(io[HS_W], io[TP_W], store, id, log_path,
-                                      console_sock, console_owner_uid,
-                                      console_have_allowed_peer_uid,
-                                      console_allowed_peer_uid,
-                                      opts->exec_argv ? opts->exec_argc : argc, opts->exec_argv ? opts->exec_argv : launch_argv,
-                                      resolved_exec_path, &console_options);
+            if (nullfd > STDERR_FILENO) close(nullfd);
+            backmux_run_console_broker(io[HS_W], io[TP_W], store, id, log_path, console_sock, console_owner_uid,
+                                       console_have_allowed_peer_uid, console_allowed_peer_uid,
+                                       opts->exec_argv ? opts->exec_argc : argc, opts->exec_argv ? opts->exec_argv : launch_argv,
+                                       resolved_exec_path, &console_options);
             _exit(127);
         }
         if (!capture_output) redirect_output_to_log(log_path, io[HS_W], g_output_lock);

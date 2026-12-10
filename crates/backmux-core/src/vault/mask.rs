@@ -60,11 +60,31 @@ impl SecretMasker {
             if bytes.len() < MIN_SECRET_LEN {
                 continue;
             }
+            let replacement = format!("[secret:{name}]").into_bytes();
             if bytes.len() > max_pattern_len {
                 max_pattern_len = bytes.len();
             }
             patterns.push(bytes.to_vec());
-            replacements.push(format!("[secret:{name}]").into_bytes());
+            replacements.push(replacement.clone());
+
+            // PTY line discipline (onlcr) translates '\n' to "\r\n", so register
+            // the CRLF form of multi-line secrets (e.g. PEM keys, pretty JSON).
+            if bytes.contains(&b'\n') {
+                let mut crlf = Vec::with_capacity(bytes.len() + 8);
+                for &b in bytes {
+                    if b == b'\n' && crlf.last() != Some(&b'\r') {
+                        crlf.push(b'\r');
+                    }
+                    crlf.push(b);
+                }
+                if crlf != bytes {
+                    if crlf.len() > max_pattern_len {
+                        max_pattern_len = crlf.len();
+                    }
+                    patterns.push(crlf);
+                    replacements.push(replacement);
+                }
+            }
         }
 
         if patterns.is_empty() {
@@ -399,5 +419,22 @@ mod tests {
 
         let ranges = masker.match_ranges(b"x Zq7-pAFTER y Zq7-pAFTER z");
         assert_eq!(ranges, vec![(2, 12), (15, 25)]);
+    }
+
+    #[test]
+    fn masks_multiline_secret_in_lf_and_crlf_forms() {
+        let pem = "-----BEGIN KEY-----\nSECRET-LINE-1\n-----END KEY-----";
+        let masker = Arc::new(SecretMasker::from_pairs([("PEM", pem)]).unwrap());
+        assert_eq!(masker.mask_str(pem), "[secret:PEM]");
+        let crlf = "before -----BEGIN KEY-----\r\nSECRET-LINE-1\r\n-----END KEY----- after";
+        assert_eq!(masker.mask_str(crlf), "before [secret:PEM] after");
+
+        let mut stream = MaskStream::new(Arc::clone(&masker));
+        let mut actual = Vec::new();
+        for b in crlf.as_bytes().chunks(1) {
+            actual.extend_from_slice(&stream.push(b));
+        }
+        actual.extend_from_slice(&stream.finish());
+        assert_eq!(actual, b"before [secret:PEM] after");
     }
 }
