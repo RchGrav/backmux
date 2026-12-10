@@ -245,6 +245,8 @@ struct mux {
     struct pane *app; /* the pane Assist asks about: the last one in focus that is not an agent */
     char notice[160];
     int64_t notice_until;
+    bool first_run_hint; /* shown in active name bar on first start until setup finishes/skips */
+    struct backmux_event_watch cfg_watch; /* event-driven watch on config file/dir while hint is active */
     bool link_click; /* a Ctrl-click opened a link: its release is not the program's */
     /* The user's chat window, floating over the panes. */
     struct chat *chat;

@@ -16,6 +16,26 @@ static int copy_field(char *dst, size_t n, const char *src) {
     return (src && *src) ? backmux_checked_snprintf(dst, n, "%s", src) : 0;
 }
 
+int backmux_resolve_env_or_passwd_home(char *out, size_t cap) {
+    if (!out || cap == 0) { errno = EINVAL; return -1; }
+    out[0] = '\0';
+    const char *env_home = getenv("HOME");
+    if (env_home != NULL) {
+        if (env_home[0] != '/') { errno = EINVAL; return -1; }
+        return backmux_checked_snprintf(out, cap, "%s", env_home) == 0 ? 0 : -1;
+    }
+    struct backmux_passwd_entry pw;
+    if (backmux_lookup_passwd_by_uid(geteuid(), &pw) == 0 && pw.home[0] == '/') {
+        return backmux_checked_snprintf(out, cap, "%s", pw.home) == 0 ? 0 : -1;
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+const char *backmux_home_dir(char *out, size_t cap) {
+    return backmux_resolve_env_or_passwd_home(out, cap) == 0 ? out : NULL;
+}
+
 int backmux_lookup_passwd_by_uid(uid_t uid, struct backmux_passwd_entry *out) {
     if (!out) { errno = EINVAL; return -1; }
     memset(out, 0, sizeof(*out));

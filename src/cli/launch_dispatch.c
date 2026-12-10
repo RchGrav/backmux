@@ -25,7 +25,7 @@ static const char shell_usage[] =
 bool cli_bare_argv(int *argc, char ***argv, int *exit_rc) {
     /* Bare backmux on a terminal shows panes there, as backmux shell does;
      * with no terminal, or inside a backmux process, it prints help (docs/shell.md).
-     * When the start setting is interface, the first pane runs backmux interface. */
+     * When start is explicitly set to interface, the first pane runs backmux interface. */
     static char *bare_shell[] = {NULL, "shell", NULL};
     static char self_path[BACKMUX_PATH_MAX];
     static char *bare_iface[] = {NULL, "shell", "--", self_path, "interface", NULL};
@@ -36,10 +36,13 @@ bool cli_bare_argv(int *argc, char ***argv, int *exit_rc) {
         *exit_rc = 0;
         return true;
     }
-    const char *home = getenv("HOME");
-    char start_val[32];
-    if (home && *home && backmux_settings_get(home, "start", start_val, sizeof(start_val)) == 0 &&
-        !strcmp(start_val, "interface") &&
+    struct backmux_invocation inv;
+    const struct backmux_invocation *inv_ptr = backmux_detect_invocation(&inv, false) == 0 ? &inv : NULL;
+    char home_buf[BACKMUX_PATH_MAX] = "";
+    const char *home = backmux_resolve_home(inv_ptr, home_buf, sizeof(home_buf)) == 0 ? home_buf : NULL;
+    char start_val[32] = "";
+    int start_rc = (home && *home) ? backmux_settings_get(home, "start", start_val, sizeof(start_val)) : -1;
+    if (start_rc == 0 && !strcmp(start_val, "interface") &&
         backmux_resolve_self_executable_path((*argv)[0], self_path, sizeof(self_path)) == 0) {
         bare_iface[0] = (*argv)[0];
         *argv = bare_iface;

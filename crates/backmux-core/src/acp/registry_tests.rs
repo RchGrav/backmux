@@ -436,14 +436,22 @@ fn saved_live_registry_fixture_detects_local_native_harnesses_and_keeps_adapter_
     ));
     assert_eq!(entries[0].agent.display_name(), "Google Antigravity");
 
-    // Adapter-wrapped CLIs (claude, codex) must NOT bypass pinned `.approved` install approval.
+    // Adapter-wrapped CLIs on PATH (`claude`, `codex`) show as installed
+    // (adapter fetches on first use) while STILL requiring `.approved` approval
+    // before launch (`resolve_installed_agent_in` returns None below).
     assert!(matches!(
         &entries[1].availability,
-        AgentAvailability::Available(InstallMethod::Binary(_))
+        AgentAvailability::InstalledNeedsAdapter {
+            cli_path,
+            method: InstallMethod::Binary(_),
+        } if cli_path == &bin_dir.join("claude")
     ));
     assert!(matches!(
         &entries[2].availability,
-        AgentAvailability::Available(InstallMethod::Npx(_))
+        AgentAvailability::InstalledNeedsAdapter {
+            cli_path,
+            method: InstallMethod::Npx(_),
+        } if cli_path == &bin_dir.join("codex")
     ));
 
     // opencode and gemini native ACP CLIs on PATH are Installed.

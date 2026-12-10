@@ -10,6 +10,7 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
+#include "backmux/access.h"
 #include "backmux/console.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
@@ -26,9 +27,9 @@ void backmux_remember_agent(const struct backmux_invocation *inv, int argc, char
         backmux_sig_note(inv, "backmux: --agent is remembered in your own config: run it without sudo\n");
         return;
     }
-    const char *home = getenv("HOME");
+    char home[BACKMUX_PATH_MAX] = "";
     char list[1024] = "";
-    if (!home || !*home) return;
+    if (backmux_resolve_home(inv, home, sizeof(home)) != 0) return;
     if (backmux_settings_get(home, "agents", list, sizeof(list)) != 0) list[0] = '\0';
     backmux_agents_set_extra(list);
     if (backmux_agent_name(word, NULL, 0)) return; /* an agent already: known by name, or listed */
@@ -49,8 +50,8 @@ void backmux_prepare_mux(const struct backmux_invocation *inv, const struct back
     if (!store || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return;
     kept = *store;
     char own[ALIAS_MAX_LEN + 1] = "", name[ALIAS_MAX_LEN + 1] = "";
-    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home
-                                                                                           : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX] = "";
+    const char *home = backmux_resolve_home(inv, home_buf, sizeof(home_buf)) == 0 ? home_buf : NULL;
     if (home && backmux_settings_get(home, "chat-name", own, sizeof(own)) != 0) own[0] = '\0';
     if (backmux_person_chat_name(&kept, own, name, sizeof(name)) != 0) name[0] = '\0';
     backmux_console_set_mux(&kept, name);

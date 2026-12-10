@@ -9,7 +9,7 @@
  * a row with no recording, or one that cannot be played, at the file type. */
 static void open_export(struct mux *m, const struct backmux_session_item *item) {
     struct mux_manager *manager = m->manager;
-    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    const char *home = backmux_console_home();
     manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
     manager->export_part = false;
     manager->export_crt = backmux_export_crt_default(home);

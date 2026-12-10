@@ -15,7 +15,7 @@ static int links_dir(const struct mux *m, char *out, size_t n) {
 }
 
 static const char *home_of(void) {
-    return backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    return backmux_console_home();
 }
 
 /* Each process of each linked machine (link_lists.c), as a row of the

@@ -255,5 +255,7 @@ bool backmux_agent_in_foreground(int pty_fd, pid_t root_pid, char *out, size_t n
  * chat open - instead of plain attach: backmux shell, the one launch meant
  * for a person rather than a script. */
 void backmux_console_set_resident(bool on);
+/* Tell running terminals over the bus that first-run setup was answered or disabled. */
+void backmux_console_tell_setup_done(const struct backmux_store *store);
 
 #endif /* BACKMUX_CONSOLE_H */

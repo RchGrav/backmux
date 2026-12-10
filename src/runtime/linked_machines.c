@@ -462,7 +462,8 @@ int linked_serve(const struct backmux_store *store, const char *from) {
      * this machine uses it (section 11, rule 3). */
     char keep[ALIAS_MAX_LEN + 1], sock[ALIAS_MAX_LEN + 8], key[ALIAS_MAX_LEN + 16], called[ALIAS_MAX_LEN + 2] = "";
     struct backmux_remote m;
-    const char *home = getenv("HOME"), *base = from;
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf)), *base = from;
     snprintf(key, sizeof(key), LINKED_NAME_KEY "%s", from);
     if (home && backmux_settings_get(home, key, called, sizeof(called)) == 0 && backmux_valid_alias(called)) base = called;
     for (int k = 1; k <= 9; k++) {

@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 #include "backmux/store.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
@@ -70,7 +71,8 @@ bool backmux_remote_forward(const struct backmux_store *store, const char *verb,
     snprintf(name, sizeof(name), "%.*s", (int)(at - argv[t]), argv[t]);
     snprintf(machine, sizeof(machine), "%s", at + 1);
     struct backmux_remote m;
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home) return false;
     bool remote = backmux_remote_find(home, machine, &m) == 0;
     char now[ALIAS_MAX_LEN + 1];

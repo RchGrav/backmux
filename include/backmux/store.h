@@ -76,6 +76,7 @@ void backmux_free_run_record(struct backmux_run_record *r);
 /* Initialize launch history from borrowed launch arguments and settings. */
 void backmux_record_initial_launch(struct backmux_run_record *r, int argc, char **argv, const char *cwd);
 void backmux_unlink_log_artifacts(const char *log_path);
+void backmux_sweep_auth_wraps(const char *store_base);
 struct backmux_history {
     char name[ALIAS_MAX_LEN + 1];
     int64_t created_ns;
@@ -151,6 +152,12 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
 int backmux_settings_put(const char *home, const char *name, const char *value);
 /* Whether HTML and MP4 exports use the CRT view (true unless export-crt is "off"). */
 bool backmux_export_crt_default(const char *home);
+/* True when first-run setup has not been answered yet: home is known, wizard
+ * is unset, default-agent is unset (or "none"), and agent-features is not off. */
+bool backmux_setup_is_pending(const char *home);
+/* Initial mux command for backmux shell: 0 on first start (wizard unset and
+ * default-agent unset), else 'c' on every non-first start (exact dev rule). */
+unsigned char backmux_shell_start_cmd(const char *home);
 /* True when s is a valid ACP registry agent ID: [a-z0-9][a-z0-9-]*, 1..=64 chars. */
 bool backmux_valid_agent_id(const char *s);
 /* The folder of the saved layouts: layouts beside the settings file

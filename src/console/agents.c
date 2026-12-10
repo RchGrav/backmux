@@ -32,6 +32,7 @@ static const char *const known[] = {
 static char g_extra[AGENTS_EXTRA_MAX][AGENT_NAME_MAX];
 static int g_nextra;
 static char g_home[BACKMUX_PATH_MAX]; /* whose config to read the list from again */
+static bool g_home_set;
 static int64_t g_read_at;
 
 static int64_t now_ms(void);
@@ -79,11 +80,14 @@ static bool name_matches(const char *word, const char *name) {
 }
 
 const char *backmux_console_home(void) {
-    return g_home[0] ? g_home : NULL;
+    if (g_home_set) return g_home[0] ? g_home : NULL;
+    static char fallback[BACKMUX_PATH_MAX];
+    return backmux_home_dir(fallback, sizeof(fallback));
 }
 
 void backmux_agents_set_home(const char *home) {
     snprintf(g_home, sizeof(g_home), "%s", home ? home : "");
+    g_home_set = true;
     g_read_at = 0;
 }
 

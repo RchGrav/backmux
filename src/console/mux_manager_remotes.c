@@ -14,7 +14,7 @@
 static int linking_here(const struct mux *m, char names[][ALIAS_MAX_LEN + 1], int max) {
     char dir[BACKMUX_PATH_MAX];
     struct backmux_remote r;
-    const char *home = backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    const char *home = backmux_console_home();
     int n = 0;
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/links", m->store->base) != 0) return 0;
     DIR *d = opendir(dir);
@@ -29,7 +29,7 @@ static int linking_here(const struct mux *m, char names[][ALIAS_MAX_LEN + 1], in
 }
 
 static const char *home_dir(void) {
-    return backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    return backmux_console_home();
 }
 
 void mux_manager_add_remotes(struct mux *m, struct backmux_session_item **items, int **kinds, size_t *count) {

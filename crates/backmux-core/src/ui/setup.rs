@@ -1,4 +1,4 @@
-//! User settings the interface reads and the first-run wizard writes, and the
+//! User settings the interface reads and first-run setup writes, and the
 //! check for installed agent harnesses.
 //!
 //! Reads parse `~/.config/backmux/config` directly (one `name value` line per
@@ -10,11 +10,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Setting that records that the first-run offer was answered: `done` after
-/// the wizard saves, `skipped` after the person declines.
+/// Setting that records that first-run setup was answered: `done` after
+/// saving, `skipped` after the person declines.
 pub const WIZARD_KEY: &str = "wizard";
 /// Setting that turns the agent features on or off (`on` unless set `off`).
-/// `agents` already holds the list of extra harness program names.
+/// `agents` already holds the list of extra terminal chat harness program names.
 pub const AGENT_FEATURES_KEY: &str = "agent-features";
 pub const DEFAULT_AGENT_KEY: &str = "default-agent";
 pub const CHAT_NAME_KEY: &str = "chat-name";
@@ -221,6 +221,54 @@ pub fn is_agent_command(name: &str) -> bool {
         name,
         "mcp" | "acp" | "agent" | "diff" | "clear" | "model" | "mode" | "options" | "permissions"
     )
+}
+
+/// The reply to a submission while agent features are off: plain text and
+/// agent-only commands get a notice instead of running. `None` lets the
+/// submission run as usual.
+pub fn agents_off_reply(input: &str) -> Option<Vec<super::commands::TranscriptEntry>> {
+    let trimmed = input.trim();
+    if trimmed.starts_with('!') || trimmed.is_empty() {
+        return None;
+    }
+    let msg = if let Some(rest) = trimmed.strip_prefix('/') {
+        let words = super::exec::split_command_args(rest).ok()?;
+        let cmd = words.first()?;
+        if !is_agent_command(cmd) || words.iter().any(|w| w == "-h" || w == "--help") {
+            return None;
+        }
+        format!("/{cmd} is an agent command, and agent features are off.")
+    } else if let Some(rest) = trimmed.strip_prefix('.') {
+        let mut dot_agent_cmd = None;
+        if !rest.starts_with(char::is_whitespace) {
+            if let Ok(words) = super::exec::split_command_args(rest) {
+                if let Some(cmd) = words.first() {
+                    if super::registry::find_backmux_command(cmd).is_some() {
+                        if !is_agent_command(cmd)
+                            || words.iter().any(|w| w == "-h" || w == "--help")
+                        {
+                            return None;
+                        }
+                        dot_agent_cmd = Some(cmd.clone());
+                    }
+                }
+            }
+        }
+        match dot_agent_cmd {
+            Some(cmd) => format!(".{cmd} is an agent command, and agent features are off."),
+            None => "Agent features are off. Type / for commands, !<command> for a shell command, or /exit to quit.".to_string(),
+        }
+    } else {
+        "Agent features are off. Type / for commands, !<command> for a shell command, or /exit to quit."
+            .to_string()
+    };
+    Some(vec![
+        super::commands::TranscriptEntry::UserMessage(input.to_string()),
+        super::commands::TranscriptEntry::Notice(msg),
+        super::commands::TranscriptEntry::Notice(
+            "To turn them on, run /wizard or /config set agent-features on.".to_string(),
+        ),
+    ])
 }
 
 #[cfg(test)]

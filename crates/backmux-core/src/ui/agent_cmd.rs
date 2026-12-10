@@ -4,20 +4,14 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
-use super::config_picker::PolicyChoice;
-use super::session::SessionTarget;
 use super::setup::{
     detect_harnesses, is_valid_agent_id, save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY,
 };
-use crate::acp::harnesses::{find_harness, same_harness_or_id};
-use crate::acp::registry::{
-    detect_registry_agents, load_registry_env_cancellable, Platform,
-};
+use crate::acp::harnesses::find_harness;
 use crate::acp::sock::connect_unix_socket;
 
 /// What `/agent` does.
@@ -247,7 +241,7 @@ pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String>
 
 /// Runs `backmux <args>` in `cwd` and returns its standard output, or the
 /// first line of its standard error (or exit signal/code) on failure.
-fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
+pub(super) fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
     let exe = resolve_unchanged_self_exe()?;
     let out = Command::new(exe)
         .args(args)
@@ -358,111 +352,6 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
             }
         }
     }
-}
-
-/// Resolves auto-start/auto-attach for `default_agent` in `cwd`: attaches to a
-/// matching running broker in `cwd` if one exists, otherwise starts a new one.
-/// Honors `cancel` so a cancelled startup never starts a broker.
-/// Returns `(target, started, registry_changed)`.
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_default_start(
-    store: &Path,
-    home: &Path,
-    cwd: &Path,
-    agent_id: &str,
-    client_name: String,
-    desired_policy: Option<PolicyChoice>,
-    cancel: &AtomicBool,
-) -> Result<(SessionTarget, bool, bool), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Agent startup cancelled.".to_string());
-    }
-    let cwd_str = cwd.to_string_lossy().into_owned();
-    if let Some(rec) = find_running_broker_for_agent(store, agent_id, cwd) {
-        return Ok((
-            SessionTarget {
-                broker_id: rec.id,
-                harness: rec.harness,
-                machine: rec.host,
-                cwd: cwd_str,
-                want_control: false,
-                client_name,
-                desired_policy,
-            },
-            false,
-            false,
-        ));
-    }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Agent startup cancelled.".to_string());
-    }
-    let path_var = std::env::var("PATH").unwrap_or_default();
-    let reg = load_registry_env_cancellable(home, cancel);
-    let entries = detect_registry_agents(&reg, &path_var, home, &Platform::current());
-    let entry = entries
-        .iter()
-        .find(|e| e.agent.id.eq_ignore_ascii_case(agent_id))
-        .or_else(|| entries.iter().find(|e| same_harness_or_id(&e.agent.id, agent_id)));
-    let installed = match entry {
-        Some(e) => e.is_installed(),
-        None => find_harness(agent_id).is_some(),
-    };
-    let changed = entry.is_some_and(|e| e.registry_changed());
-    if !installed {
-        return Err(format!(
-            "Default agent '{agent_id}' is not installed. Run /agent to install it."
-        ));
-    }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Agent startup cancelled.".to_string());
-    }
-    let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(None, false);
-    let started = start_broker(agent_id, &[], cwd, launch_pol.as_deref(), sb_mode)?;
-    // Esc pressed while the broker was starting: end it rather than leave
-    // an agent running that nobody asked for.
-    if cancel.load(Ordering::Relaxed) {
-        let _ = backmux_output(&["end", &started], cwd);
-        return Err("Agent startup cancelled.".to_string());
-    }
-    Ok(started).map(|id| {
-        (
-            SessionTarget {
-                broker_id: id,
-                harness: agent_id.to_string(),
-                machine: None,
-                cwd: cwd_str,
-                want_control: true,
-                client_name,
-                desired_policy,
-            },
-            true,
-            changed,
-        )
-    })
-}
-
-/// Finds a running broker for `harness` in `cwd`, if any.
-pub fn find_running_broker_for_agent(
-    store: &Path,
-    harness: &str,
-    cwd: &Path,
-) -> Option<BrokerRecord> {
-    let want_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    for id in running_brokers(store) {
-        let Ok(rec) = inspect_broker(&id, cwd) else {
-            continue;
-        };
-        if !same_harness_or_id(&rec.harness, harness) {
-            continue;
-        }
-        if let Some(ref rec_cwd) = rec.cwd {
-            let got = std::fs::canonicalize(rec_cwd).unwrap_or_else(|_| Path::new(rec_cwd).to_path_buf());
-            if got == want_cwd {
-                return Some(rec);
-            }
-        }
-    }
-    None
 }
 
 /// The broker details in a record's `argv`, which runs

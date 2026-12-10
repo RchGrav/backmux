@@ -183,6 +183,9 @@ static void from_primary(struct mux *m, const char *line) {
         mux_approval_on_open(m, line + 14);
     } else if (!strncmp(line, "approval_done ", 14)) {
         mux_approval_on_done(m, line + 14);
+    } else if (!strcmp(line, "setup_done")) {
+        m->first_run_hint = false;
+        m->dirty = true;
     } else if (!strcmp(line, "end")) {
         joined(m);
     } else if (!strncmp(line, "version ", 8) && !sh->joined) {
@@ -224,6 +227,10 @@ static void from_client(struct mux *m, int peer, const char *line) {
     } else if (!strncmp(line, "approval_done ", 14)) {
         bus_send(m->bus, -1, line);
         mux_approval_on_done(m, line + 14);
+    } else if (!strcmp(line, "setup_done")) {
+        m->first_run_hint = false;
+        m->dirty = true;
+        bus_send(m->bus, -1, line);
     }
 }
 

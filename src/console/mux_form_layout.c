@@ -29,7 +29,7 @@ static void next(struct mux *m, int f, char *value) { (void)m, (void)f, (void)va
 
 static bool layout_exists(const char *name) {
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
-    const char *home = getenv("HOME");
+    const char *home = backmux_console_home();
     return home && backmux_layouts_dir(home, dir, sizeof(dir)) == 0 &&
            backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) == 0 && backmux_path_exists(path);
 }
@@ -91,7 +91,7 @@ void mux_form_layout_open(struct mux *m) {
     int z = g->page_fixed ? 0 : mux_layout_autoload_zone(m, item->name);
     if (z) snprintf(g->form_value[L_ZONE], sizeof(g->form_value[L_ZONE]), "Zone %d", z);
     else snprintf(g->form_value[L_ZONE], sizeof(g->form_value[L_ZONE]), "No");
-    const char *home = getenv("HOME");
+    const char *home = backmux_console_home();
     bool read = g->page_fixed ? link_lists_layout(m->store, home, item->machine, item->name, &text) == 0
                               : home && backmux_layouts_dir(home, dir, sizeof(dir)) == 0 &&
                                     backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, item->name) == 0 &&

@@ -6,6 +6,7 @@
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
 
@@ -22,12 +23,8 @@ bool backmux_start_target_is_within_invoking_home(const struct backmux_invocatio
     }
     const char *target = argv[0];
 
-    const char *home = NULL;
-    if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0]) {
-        home = inv->invoking_home;
-    } else {
-        home = getenv("HOME");
-    }
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
     if (!home || !*home) {
         return false;
     }

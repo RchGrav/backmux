@@ -500,7 +500,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     bool fallback = !brokered && backmux_console_fallback_selected();
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
-    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg) != 0) {
+    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg, NULL, 0) != 0) {
         launch_undo(&u);
         return 1;
     }
@@ -711,7 +711,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         copy_field(&u, r.name, sizeof(r.name), run_name, "backmux: process name too long");
     }
     r.auto_remove = opts->auto_remove;
-    const char *home = child_home ? child_home : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX]; const char *home = child_home ? child_home : backmux_home_dir(home_buf, sizeof(home_buf));
     for (int i = 0; i < envc; i++) if (!strncmp(env[i], "HOME=", 5)) home = env[i] + 5;
     if (home && *home == '/') snprintf(r.effective_home, sizeof(r.effective_home), "%s", home);
     r.pid_ns = backmux_current_pid_ns();
@@ -923,7 +923,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         if (brokered) {
             /* placed from inside another process: this attach is nested in it */
             struct backmux_store home_store;
-            const char *home = getenv("HOME");
+            char home_buf[BACKMUX_PATH_MAX]; const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
             bool have_home = home && *home && backmux_init_user_store_from_home(home, &home_store) == 0;
             backmux_note_enclosing_call(store, have_home ? &home_store : NULL);
             backmux_console_set_composited(opts->chat);

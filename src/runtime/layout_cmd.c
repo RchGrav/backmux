@@ -7,6 +7,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
 
@@ -161,7 +162,8 @@ static int rename_layout(const struct backmux_invocation *inv, const char *home,
 }
 
 int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv) {
-    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
     char dir[BACKMUX_PATH_MAX];
     if (argc < 1 || !home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) {
         fputs(usage, stderr);

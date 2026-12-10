@@ -156,7 +156,7 @@ run_size_suite() {
 
   # 3. Open and close wizard (`/wizard` then `Esc`).
   "$BM" send "$name" '/wizard' --enter || fail "send /wizard ($tag) failed"
-  expect "$name" 'Set up Backmux · 1/5'
+  expect "$name" 'Set up Backmux · Step 1 of '
   "$BM" send "$name" -k Escape || fail "send Esc to wizard ($tag) failed"
   "$BM" wait "$name" --idle 300 --timeout 5000 >/dev/null || true
   assert_clean_bottom "$name" "$rows" '^idle · controller' "$tag after wizard Esc" \
