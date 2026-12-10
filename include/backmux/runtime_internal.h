@@ -161,6 +161,9 @@ int backmux_linked_find(const struct backmux_store *store, const char *word, boo
  * redial finds it: 1 found (its ID in out), 0 none, -2 ambiguous (said on
  * stderr), -1 unreadable. */
 int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN]);
+pid_t backmux_pick_target_terminal(const struct backmux_store *user_store, const char *verb);
+int backmux_ask_terminal_pid(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
+                             char *answer, size_t an);
 int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
                          char *answer, size_t an);
 int backmux_collect_history(const struct backmux_store *store, const char *boot, bool include_lost, int *removed);

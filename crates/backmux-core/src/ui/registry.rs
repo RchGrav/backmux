@@ -172,6 +172,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("inbox", "Read replies sent to you", "[name] [options]", false),
     tty("monitor", "Follow replies as they come", "[name] [--timeout ms]", false),
     // Panes
+    cmd("open", "Open a command or record in a new pane", "[--name <name>] [--cwd <dir>] <cmd...> | <target>", true),
     cmd("swap", "Exchange two panes' places", "<target>,<target>", true),
     cmd("layout", "Save and load pane layouts", "list | save | load | rm | rename", true),
     tty("manager", "Manage sessions and recordings", "[list | show <target> | ...]", false),

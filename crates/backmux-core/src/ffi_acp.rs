@@ -24,6 +24,7 @@ pub struct bm_acp_broker_cfg_t {
     pub host: *const c_char,
     pub cwd: *const c_char,
     pub harness: *const c_char,
+    pub role: *const c_char,
     pub vault_path: *const c_char,
     pub command: *const *const c_char,
     pub command_argc: usize,
@@ -100,6 +101,13 @@ pub unsafe extern "C" fn bm_acp_run_broker(
                 return code;
             }
         };
+        let role = match opt_cstr(cfg_ref.role, "role") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
         let vault_path = match opt_cstr(cfg_ref.vault_path, "vault_path") {
             Ok(v) => v,
             Err((code, msg)) => {
@@ -140,6 +148,7 @@ pub unsafe extern "C" fn bm_acp_run_broker(
             host,
             cwd,
             harness,
+            role,
             command,
         };
 
@@ -167,6 +176,7 @@ pub struct bm_acp_serve_cfg_t {
     pub host: *const c_char,
     pub cwd: *const c_char,
     pub harness: *const c_char,
+    pub role: *const c_char,
     pub vault_path: *const c_char,
     pub policy: *const c_char,
     pub sandbox_mode: c_int,
@@ -235,6 +245,13 @@ pub unsafe extern "C" fn bm_acp_serve(
             }
         };
         let harness = match opt_cstr(cfg_ref.harness, "harness") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+        let role = match opt_cstr(cfg_ref.role, "role") {
             Ok(v) => v,
             Err((code, msg)) => {
                 write_error(err, err_cap, &msg);
@@ -312,6 +329,7 @@ pub unsafe extern "C" fn bm_acp_serve(
             host,
             cwd,
             harness,
+            role,
             command,
             policy,
             sandbox,

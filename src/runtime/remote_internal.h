@@ -268,8 +268,8 @@ int remote_acp_sandbox_spawn(void *vctx, const char *id, const char *cwd, const 
                              const char *const *env_pairs, size_t env_count,
                              bm_acp_sandbox_child_t *out, char *err, size_t err_cap);
 int remote_acp_run_broker(const struct backmux_store *store, const char *host, const char *cwd,
-                          const char *agent, const char *session_id, bool use_vault, int argc, char **argv);
+                          const char *agent, const char *session_id, const char *role, bool use_vault, int argc, char **argv);
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv);
 int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
-                               const char *cwd, const char *agent, const char *policy,
+                               const char *cwd, const char *agent, const char *policy, const char *role,
                                int sandbox_mode, bool use_vault, int argc, char **argv);

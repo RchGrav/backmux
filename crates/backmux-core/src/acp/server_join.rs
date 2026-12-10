@@ -243,6 +243,7 @@ impl BrokerState {
         self.session_result = result.clone();
         self.running_prompts.clear();
         self.turn_record = None;
+        self.reset_operator_primer();
         for perm in self.pending_a2c.drain_permissions() {
             let outcome = json!({"outcome": "cancelled"});
             let resp = JsonRpcResponse::ok(perm.agent_id, json!({"outcome": outcome}));

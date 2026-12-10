@@ -236,11 +236,7 @@ bool backmux_shown_in_terminal(const struct backmux_store *user_store) {
     return false;
 }
 
-int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
-                         char *answer, size_t an) {
-    answer[0] = '\0';
-    char dir[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
+static pid_t pick_target_terminal(const struct backmux_store *user_store, const char *dir, const char *verb) {
     struct mux_seen seen[16];
     int nseen = scan_terminals(dir, seen);
     int pick = -1;
@@ -255,20 +251,45 @@ int backmux_ask_terminal(const struct backmux_store *user_store, const char *bod
         else fprintf(stderr, "backmux: several terminals have panes; run backmux %s inside the one you mean\n", verb);
         return -1;
     }
-    char req[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX + 8], res[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(req, sizeof(req), "%s/mux.%d.ask", dir, (int)seen[pick].pid) != 0 ||
+    return seen[pick].pid;
+}
+
+pid_t backmux_pick_target_terminal(const struct backmux_store *user_store, const char *verb) {
+    char dir[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
+    return pick_target_terminal(user_store, dir, verb);
+}
+
+static uint64_t ask_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+int backmux_ask_terminal_pid(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
+                             char *answer, size_t an) {
+    answer[0] = '\0';
+    char dir[BACKMUX_PATH_MAX], req[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX + 8], res[BACKMUX_PATH_MAX];
+    if (target <= 0 || backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0 ||
+        backmux_checked_snprintf(req, sizeof(req), "%s/mux.%d.ask", dir, (int)target) != 0 ||
         backmux_checked_snprintf(tmp, sizeof(tmp), "%s.tmp", req) != 0 ||
-        backmux_checked_snprintf(res, sizeof(res), "%s/mux.%d.result", dir, (int)seen[pick].pid) != 0)
+        backmux_checked_snprintf(res, sizeof(res), "%s/mux.%d.result", dir, (int)target) != 0)
         return -1;
     unlink(res); /* an answer left from before is not this one's */
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
+    (void)backmux_event_watch_add_dir(&w, dir);
+    (void)backmux_event_watch_add_pid(&w, target);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0 || backmux_write_all(fd, body, strlen(body)) != 0 || close(fd) != 0 || rename(tmp, req) != 0) {
         if (fd >= 0) unlink(tmp);
+        backmux_event_watch_close(&w);
         fprintf(stderr, "backmux: error: cannot reach the terminal: %s\n", strerror(errno));
         return -1;
     }
-    /* the compositor answers from its event loop */
-    for (int waited = 0; waited < wait_ms; waited += 50) {
+    /* Wait on directory/exit kernel events until the compositor writes res or the deadline expires. */
+    uint64_t deadline = ask_now_ms() + (uint64_t)(wait_ms > 0 ? wait_ms : 0);
+    for (;;) {
         int rfd = open(res, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (rfd >= 0) {
             ssize_t n = read(rfd, answer, an - 1);
@@ -276,13 +297,36 @@ int backmux_ask_terminal(const struct backmux_store *user_store, const char *bod
             unlink(res);
             answer[n > 0 ? n : 0] = '\0';
             answer[strcspn(answer, "\n")] = '\0';
+            backmux_event_watch_close(&w);
             return 0;
         }
-        struct timespec sl = {0, 50 * 1000000L};
-        nanosleep(&sl, NULL);
+        if (kill(target, 0) != 0 && errno == ESRCH) {
+            snprintf(answer, an, "error the terminal exited");
+            backmux_event_watch_close(&w);
+            return 0;
+        }
+        uint64_t now = ask_now_ms();
+        if (now >= deadline) break;
+        int rem = (int)(deadline - now);
+        if (w.watching_path || w.watching_pid) {
+            (void)backmux_event_watch_wait(&w, rem);
+        } else {
+            /* Fallback only when the OS provides neither directory nor pid watches. */
+            int step = rem < 50 ? rem : 50;
+            struct timespec sl = {0, (long)step * 1000000L};
+            nanosleep(&sl, NULL);
+        }
     }
+    backmux_event_watch_close(&w);
     snprintf(answer, an, "error the terminal did not answer");
     return 0;
+}
+
+int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
+                         char *answer, size_t an) {
+    pid_t target = backmux_pick_target_terminal(user_store, verb);
+    if (target <= 0) return -1;
+    return backmux_ask_terminal_pid(user_store, target, body, wait_ms, answer, an);
 }
 
 /* backmux swap: two places, names or ids, by the terminal showing them (it

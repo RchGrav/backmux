@@ -147,6 +147,8 @@ pub struct BrokerStreamOptions {
     pub store_dir: PathBuf,
     pub broker_id: String,
     pub cwd: String,
+    pub role: Option<String>,
+    pub operator_location: String,
     pub max_client_queue_bytes: usize,
     pub ready_tx: Option<Sender<Sender<BrokerEvent>>>,
     pub notify_ready_before_handshake: bool,
@@ -202,6 +204,7 @@ where
     let hs_id = opts.broker_id.clone();
     let hs_cwd = opts.cwd.clone();
     let hs_mcp_bridge = opts.mcp_bridge_sock.clone();
+    let hs_role = opts.role.clone();
     let handshake_thread = thread::spawn(move || {
         match run_initial_handshake(
             &mut agent_in,
@@ -214,6 +217,7 @@ where
             &hs_cwd,
             opts.sandboxed,
             hs_mcp_bridge.as_deref(),
+            hs_role.as_deref(),
         ) {
             Ok(hs) => {
                 *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -375,6 +379,7 @@ where
             shared_policy: opts.shared_policy,
         },
     );
+    state.configure_operator(opts.role, opts.operator_location, hs.is_new_session);
     for (cid, writer) in pre.clients {
         state.handle_client_connected(cid, writer);
     }

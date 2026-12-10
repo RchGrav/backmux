@@ -19,6 +19,7 @@ Example: backmux swap editor,reviewer
 
 On the screen, Ctrl-Alt-arrows move the active pane and trade places with a
 pane in the way, and the windows panel (a click on the left braille map on
-the bar) moves panes and whole windows by dragging. See backmux help panes.
+the bar) moves panes and whole windows by dragging. See backmux help panes
+and backmux help open.
 [agent]
 An agent's tasks don't need this command; backmux help lists them.
