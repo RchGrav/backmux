@@ -76,6 +76,7 @@ impl SetupState {
                     .filter(|e| e.is_installed() || e.is_available())
                     .map(|e| WizardAgent {
                         installed: e.is_installed(),
+                        name: e.agent.display_name().to_string(),
                         id: e.agent.id,
                     })
                     .collect();

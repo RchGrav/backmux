@@ -59,10 +59,11 @@ pub struct RegistryAgent {
 
 impl RegistryAgent {
     pub fn display_name(&self) -> &str {
-        if self.name.is_empty() {
+        let trimmed = self.name.trim();
+        if trimmed.is_empty() {
             &self.id
         } else {
-            &self.name
+            trimmed
         }
     }
 }

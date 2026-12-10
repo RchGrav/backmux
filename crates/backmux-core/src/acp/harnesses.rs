@@ -9,6 +9,8 @@ use crate::vault::Vault;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessSpec {
     pub name: &'static str,
+    pub registry_id: &'static str,
+    pub aliases: &'static [&'static str],
     pub command: &'static str,
     pub acp_args: &'static [&'static str],
     /// Static environment overrides applied on spawn (e.g. per-pane isolation).
@@ -20,6 +22,8 @@ pub struct HarnessSpec {
 const HARNESSES: &[HarnessSpec] = &[
     HarnessSpec {
         name: "claude",
+        registry_id: "claude-acp",
+        aliases: &[],
         command: "npx",
         acp_args: &["-y", "@agentclientprotocol/claude-agent-acp"],
         env_overrides: &[],
@@ -30,6 +34,8 @@ const HARNESSES: &[HarnessSpec] = &[
     },
     HarnessSpec {
         name: "codex",
+        registry_id: "codex-acp",
+        aliases: &[],
         command: "npx",
         acp_args: &["-y", "@agentclientprotocol/codex-acp"],
         // Disable shared exec server and MCP config filtering so each pane
@@ -42,6 +48,8 @@ const HARNESSES: &[HarnessSpec] = &[
     },
     HarnessSpec {
         name: "opencode",
+        registry_id: "opencode",
+        aliases: &[],
         command: "opencode",
         acp_args: &["acp"],
         env_overrides: &[],
@@ -52,6 +60,8 @@ const HARNESSES: &[HarnessSpec] = &[
     },
     HarnessSpec {
         name: "agy",
+        registry_id: "antigravity-acp",
+        aliases: &["antigravity"],
         command: "agy",
         acp_args: &["acp"],
         env_overrides: &[],
@@ -59,6 +69,8 @@ const HARNESSES: &[HarnessSpec] = &[
     },
     HarnessSpec {
         name: "gemini",
+        registry_id: "gemini",
+        aliases: &[],
         command: "gemini",
         acp_args: &["--acp"],
         env_overrides: &[],
@@ -66,11 +78,25 @@ const HARNESSES: &[HarnessSpec] = &[
     },
 ];
 
-/// Looks up a built-in harness by name (case-insensitive).
+/// Looks up a built-in harness by name, ACP registry ID, or alias (case-insensitive).
 pub fn find_harness(name: &str) -> Option<&'static HarnessSpec> {
-    HARNESSES
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case(name))
+    HARNESSES.iter().find(|h| {
+        h.name.eq_ignore_ascii_case(name)
+            || h.registry_id.eq_ignore_ascii_case(name)
+            || h.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Returns true when `a` and `b` refer to the same agent, either directly
+/// (case-insensitive) or by matching the same built-in `HarnessSpec`.
+pub fn same_harness_or_id(a: &str, b: &str) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    match (find_harness(a), find_harness(b)) {
+        (Some(ha), Some(hb)) => ha.name == hb.name,
+        _ => false,
+    }
 }
 
 impl HarnessSpec {
@@ -131,6 +157,18 @@ mod tests {
 
         let agy = find_harness("agy").unwrap();
         assert_eq!(agy.argv(), vec!["agy", "acp"]);
+        assert_eq!(agy.registry_id, "antigravity-acp");
+        assert_eq!(find_harness("antigravity-acp").unwrap().name, "agy");
+        assert_eq!(find_harness("antigravity").unwrap().name, "agy");
+        assert_eq!(find_harness("claude-acp").unwrap().name, "claude");
+        assert_eq!(find_harness("codex-acp").unwrap().name, "codex");
+        assert_eq!(find_harness("opencode").unwrap().registry_id, "opencode");
+        assert_eq!(find_harness("gemini").unwrap().registry_id, "gemini");
+        assert!(same_harness_or_id("agy", "antigravity-acp"));
+        assert!(same_harness_or_id("antigravity", "antigravity-acp"));
+        assert!(same_harness_or_id("claude", "claude-acp"));
+        assert!(same_harness_or_id("codex", "codex-acp"));
+        assert!(!same_harness_or_id("agy", "claude-acp"));
         assert!(find_harness("unknown-agent").is_none());
     }
 }
