@@ -108,10 +108,17 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
     let console = dir.join("console");
     std::fs::create_dir_all(&console).unwrap();
 
-    // 1. Socket appears after open -> connects and exchanges lines (event-driven).
+    // 1. Socket appears AFTER open arms its watch -> connects and exchanges lines.
     let wake = Wakeup::new().unwrap();
+    let (armed_tx, armed_rx) = std::sync::mpsc::sync_channel(1);
     let sock = console.join("ok1.acp.sock");
-    let conn = Connection::open_with_wake(sock.clone(), Duration::from_secs(5), Some(wake.sender()));
+    let conn = Connection::open_with_wake_and_armed(
+        sock.clone(),
+        Duration::from_secs(5),
+        Some(wake.sender()),
+        armed_tx,
+    );
+    armed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let listener = UnixListener::bind(&sock).unwrap();
     let (server, _) = listener.accept().unwrap();
     let mut w = server.try_clone().unwrap();
@@ -126,9 +133,10 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
     drop(w);
     drop(conn);
 
-    // 2. Broker killed by SIGKILL before creating socket -> reported immediately
-    //    (well before the 60s connect timeout, zero sleeps/polling).
+    // 2. Broker killed by SIGKILL AFTER pidfd/EVFILT_PROC watch is armed ->
+    //    reported immediately (well before the 60s connect timeout).
     let wake2 = Wakeup::new().unwrap();
+    let (armed2_tx, armed2_rx) = std::sync::mpsc::sync_channel(1);
     let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let id = "deadbroker1";
     std::fs::write(
@@ -137,11 +145,13 @@ fn connection_connects_and_reports_early_broker_exit_immediately() {
     )
     .unwrap();
     let start = Instant::now();
-    let conn = Connection::open_with_wake(
+    let conn = Connection::open_with_wake_and_armed(
         console.join(format!("{id}.acp.sock")),
         Duration::from_secs(60),
         Some(wake2.sender()),
+        armed2_tx,
     );
+    armed2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let _ = child.kill();
     let _ = child.wait();
     let seen = wait_for(&wake2, &conn, &|e| matches!(e, ConnEvent::Closed(_)));

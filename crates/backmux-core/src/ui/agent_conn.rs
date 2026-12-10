@@ -51,6 +51,25 @@ impl Connection {
 
     /// Starts connecting to `sock`, signalling `wake` whenever an event arrives.
     pub fn open_with_wake(sock: PathBuf, wait: Duration, wake: Option<WakeSender>) -> Self {
+        Self::open_inner(sock, wait, wake, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_with_wake_and_armed(
+        sock: PathBuf,
+        wait: Duration,
+        wake: Option<WakeSender>,
+        armed: mpsc::SyncSender<()>,
+    ) -> Self {
+        Self::open_inner(sock, wait, wake, Some(armed))
+    }
+
+    fn open_inner(
+        sock: PathBuf,
+        wait: Duration,
+        wake: Option<WakeSender>,
+        armed: Option<mpsc::SyncSender<()>>,
+    ) -> Self {
         let (out_tx, out_rx) = mpsc::channel::<String>();
         let (ev_tx, ev_rx) = mpsc::channel::<ConnEvent>();
         let shared = Arc::new(Mutex::new(None));
@@ -63,7 +82,7 @@ impl Connection {
                     w.wake();
                 }
             };
-            let stream = match wait_connect(&sock, wait, stop_r) {
+            let stream = match wait_connect(&sock, wait, stop_r, armed) {
                 Ok(s) => s,
                 Err(why) => {
                     close_fd(stop_r);
@@ -169,7 +188,12 @@ fn make_stop_pipe() -> (libc::c_int, libc::c_int) {
 }
 
 #[cfg(target_os = "linux")]
-fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<UnixStream, String> {
+fn wait_connect(
+    sock: &Path,
+    wait: Duration,
+    stop_r: libc::c_int,
+    armed: Option<mpsc::SyncSender<()>>,
+) -> Result<UnixStream, String> {
     let deadline = Instant::now() + wait;
     let inotify_fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     if inotify_fd >= 0 {
@@ -199,11 +223,15 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
                 pidfd = fd;
             } else if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
                 close_fd(inotify_fd);
+                wait_for_record_exit_stamp(sock, Duration::from_millis(200));
                 return connect_unix_socket(sock)
                     .map_err(|_| describe_early_broker_exit(sock, None));
             }
         }
         BrokerRecState::Unknown => {}
+    }
+    if let Some(tx) = armed {
+        let _ = tx.try_send(());
     }
 
     let res = loop {
@@ -258,7 +286,12 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
 }
 
 #[cfg(target_os = "macos")]
-fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<UnixStream, String> {
+fn wait_connect(
+    sock: &Path,
+    wait: Duration,
+    stop_r: libc::c_int,
+    armed: Option<mpsc::SyncSender<()>>,
+) -> Result<UnixStream, String> {
     let deadline = Instant::now() + wait;
     let kq = unsafe { libc::kqueue() };
     let mut dir_fd: libc::c_int = -1;
@@ -308,16 +341,34 @@ fn wait_connect(sock: &Path, wait: Duration, stop_r: libc::c_int) -> Result<Unix
             };
             if unsafe { libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
                 let err = io::Error::last_os_error();
-                close_fd(dir_fd);
-                close_fd(kq);
                 if err.raw_os_error() == Some(libc::ESRCH) {
+                    close_fd(dir_fd);
+                    close_fd(kq);
                     return connect_unix_socket(sock)
                         .map_err(|_| describe_early_broker_exit(sock, None));
                 }
-                return Err(format!("cannot watch broker process {pid}: {err}"));
+                // NOTE_EXITSTATUS can fail (e.g. EPERM) when the broker is not
+                // our direct child; retry with NOTE_EXIT alone before failing.
+                let fallback = libc::kevent { fflags: libc::NOTE_EXIT, ..ev };
+                if unsafe {
+                    libc::kevent(kq, &fallback, 1, std::ptr::null_mut(), 0, std::ptr::null())
+                } < 0
+                {
+                    let ferr = io::Error::last_os_error();
+                    close_fd(dir_fd);
+                    close_fd(kq);
+                    if ferr.raw_os_error() == Some(libc::ESRCH) {
+                        return connect_unix_socket(sock)
+                            .map_err(|_| describe_early_broker_exit(sock, None));
+                    }
+                    return Err(format!("cannot watch broker process {pid}: {ferr}"));
+                }
             }
         }
         _ => {}
+    }
+    if let Some(tx) = armed {
+        let _ = tx.try_send(());
     }
 
     let res = loop {

@@ -293,10 +293,20 @@ static bool is_node_install_prefix(const char *bin_dir) {
            stat(nm, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+static void maybe_expose_node_modules(struct backmux_sandbox_cfg *sb, const char *bin_dir) {
+    size_t dlen = strlen(bin_dir);
+    if (dlen > 4 && strcmp(bin_dir + dlen - 4, "/bin") == 0) {
+        char nm[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(nm, sizeof(nm), "%.*s/lib/node_modules", (int)(dlen - 4), bin_dir) == 0) {
+            add_ro_mount(sb, nm, true);
+        }
+    }
+}
+
 /* Exposes runtime binaries read-only:
  * - Under $HOME: expose ONLY the resolved file itself (never sibling files in
  *   the same folder), plus for a Node install prefix (`.../bin` + `../lib/node_modules`)
- *   that specific version's `bin` and `lib`.
+ *   that specific prefix's `bin` and `lib/node_modules` (never all of `~/.local/lib`).
  * - Outside $HOME (e.g. `/usr/local/bin`, `/opt/...`): expose the parent dir
  *   and optional sibling `../lib`. */
 static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bin_path, bool include_sibling_lib) {
@@ -312,14 +322,14 @@ static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bi
         if (include_sibling_lib && parent_dir_of(bin_path, orig_dir, sizeof(orig_dir)) &&
             is_node_install_prefix(orig_dir)) {
             add_ro_mount(sb, orig_dir, true);
-            maybe_expose_sibling_lib(sb, orig_dir);
+            maybe_expose_node_modules(sb, orig_dir);
             return;
         }
         char rdir[BACKMUX_PATH_MAX];
         if (parent_dir_of(eff, rdir, sizeof(rdir))) {
             if (include_sibling_lib && is_node_install_prefix(rdir)) {
                 add_ro_mount(sb, rdir, true);
-                maybe_expose_sibling_lib(sb, rdir);
+                maybe_expose_node_modules(sb, rdir);
             } else {
                 add_ro_mount(sb, eff, false);
             }
