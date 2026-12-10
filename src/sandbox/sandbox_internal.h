@@ -14,6 +14,16 @@ bool backmux_sandbox_is_dangerous_host_path(const struct backmux_sandbox_cfg *cf
 /* Close every inherited fd > 2 except keep_fd (when >= 0). */
 void backmux_sandbox_close_extra_fds(int keep_fd);
 
+/* Harness host-side no-symlink filesystem helpers (sandbox_harness_fs.c). */
+int backmux_sandbox_harness_ensure_dir(const char *base_dir, const char *rel_path,
+                                       char *err, size_t err_cap);
+int backmux_sandbox_harness_ensure_placeholder(const char *base_dir, const char *name,
+                                               int kind, char *err, size_t err_cap);
+int backmux_sandbox_harness_ensure_file(const char *home, const char *rel_path,
+                                        char *err, size_t err_cap);
+int backmux_sandbox_harness_check_file(const char *home, const char *rel_path,
+                                       char *err, size_t err_cap);
+
 #ifdef __linux__
 #define BACKMUX_SANDBOX_NET_BRIDGE_DIR  "/tmp/.backmux-net"
 #define BACKMUX_SANDBOX_NET_PROXY_SOCK  "/tmp/.backmux-net/proxy.sock"

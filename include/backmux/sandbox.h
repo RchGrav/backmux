@@ -13,7 +13,7 @@
 #define BACKMUX_SANDBOX_MAX_RW          32
 #define BACKMUX_SANDBOX_MAX_TMPFS_ROOTS 4
 #define BACKMUX_SANDBOX_MAX_RW_ROOTS    4
-#define BACKMUX_SANDBOX_MAX_RO_OVERLAYS 32
+#define BACKMUX_SANDBOX_MAX_RW_ENTRIES  48
 #define BACKMUX_SANDBOX_MAX_TMPFS_ENTS  16
 #define BACKMUX_SANDBOX_MAX_EPH_FILES   16
 #define BACKMUX_SANDBOX_MAX_EPHEMERAL   24
@@ -63,8 +63,8 @@ struct backmux_sandbox_cfg {
     int tmpfs_root_count;
     char rw_roots[BACKMUX_SANDBOX_MAX_RW_ROOTS][BACKMUX_PATH_MAX];
     int rw_root_count;
-    char ro_overlays[BACKMUX_SANDBOX_MAX_RO_OVERLAYS][BACKMUX_PATH_MAX];
-    int ro_overlay_count;
+    char rw_entries[BACKMUX_SANDBOX_MAX_RW_ENTRIES][BACKMUX_PATH_MAX];
+    int rw_entry_count;
     char rw_tmpfs_entries[BACKMUX_SANDBOX_MAX_TMPFS_ENTS][BACKMUX_PATH_MAX];
     int rw_tmpfs_entry_count;
     char ephemeral_files[BACKMUX_SANDBOX_MAX_EPH_FILES][BACKMUX_PATH_MAX];
