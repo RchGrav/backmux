@@ -157,28 +157,32 @@ pub fn lock_broker(sock_path: &Path, id: &str) -> Result<BrokerLock, AcpError> {
 
 /// Binds a Unix-domain stream listener at `path` with owner-only `0600` mode.
 /// The caller must hold the broker's lock (`lock_broker`): any file already
-/// at `path` is then a stale socket and is removed.
+/// at `path` is then a stale socket, and the new one replaces it.
+///
+/// The socket is bound and listening under a temporary name, then renamed into
+/// place, so a client that sees `path` appear can connect. Why: a client that
+/// woke on the name and connected between bind and listen was refused, and on
+/// macOS no later event woke it again (it waited out its whole timeout).
 pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
     ensure_parent_dir(path)?;
     let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.new"));
+    let _ = fs::remove_file(&tmp);
 
     let old_umask = unsafe { libc::umask(0o077) };
-    let bind_res = with_parent_dir(path, |p| UnixListener::bind(p));
+    let bind_res = with_parent_dir(&tmp, |p| UnixListener::bind(p));
     unsafe {
         libc::umask(old_umask);
     }
     let listener = bind_res?;
 
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
-        let _ = fs::remove_file(path);
-        AcpError::Io(format!(
-            "failed to set mode 0600 on socket {}: {e}",
-            path.display()
-        ))
-    })?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+        .and_then(|_| fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            AcpError::Io(format!("failed to place socket {}: {e}", path.display()))
+        })?;
     Ok(listener)
 }
 
@@ -278,6 +282,7 @@ mod tests {
         let listener = bind_unix_socket(&sock_path).unwrap();
         let mode = fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+        assert!(!deep.join(".session123.acp.sock.new").exists(), "the temporary name is left");
 
         // A second broker on the same id is refused while the lock is held.
         let dup_err = lock_broker(&sock_path, "session123").err().unwrap();
