@@ -200,6 +200,21 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         free(cfg);
         return BACKMUX_EXIT_USAGE;
     }
+    backmux_sandbox_expose_runtime_paths(cfg, opts->argc, opts->argv);
+
+    if (opts->sandbox_exclude_count > 0 && opts->sandbox_exclude_sections) {
+        for (int i = 0; i < opts->sandbox_exclude_count; i++) {
+            if (!opts->sandbox_exclude_sections[i] || !opts->sandbox_exclude_sections[i][0]) continue;
+            if (cfg->exclude_section_count >= BACKMUX_SANDBOX_MAX_EXCLUDE) {
+                fprintf(stderr, "backmux: error: too many excluded network sections (max %d)\n",
+                        BACKMUX_SANDBOX_MAX_EXCLUDE);
+                free(cfg);
+                return BACKMUX_EXIT_USAGE;
+            }
+            snprintf(cfg->exclude_sections[cfg->exclude_section_count++],
+                     sizeof(cfg->exclude_sections[0]), "%s", opts->sandbox_exclude_sections[i]);
+        }
+    }
 
     if (backmux_sandbox_validate_cfg(cfg, err, sizeof(err)) != 0) {
         fprintf(stderr, "backmux: error: %s\n", err);
@@ -208,7 +223,11 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
     }
     if (strcmp(cfg->network, "none") != 0 && strcmp(cfg->network, "host") != 0) {
         struct backmux_net_list check = {0};
-        if (backmux_network_load(cfg->home, cfg->network, &check, err, sizeof(err)) != 0) {
+        const char *excl_ptrs[BACKMUX_SANDBOX_MAX_EXCLUDE];
+        for (int i = 0; i < cfg->exclude_section_count; i++) excl_ptrs[i] = cfg->exclude_sections[i];
+        if (backmux_network_load_filtered(cfg->home, cfg->network,
+                                          cfg->exclude_section_count > 0 ? excl_ptrs : NULL,
+                                          (size_t)cfg->exclude_section_count, &check, err, sizeof(err)) != 0) {
             fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load sandbox network");
             free(cfg);
             return BACKMUX_EXIT_USAGE;
@@ -248,6 +267,7 @@ int backmux_recipe_copy_sandbox(struct backmux_recipe *dst,
                                 const struct backmux_start_options *opts) {
     if (!dst || !opts) return 0;
     dst->sandbox = opts->sandbox;
+    dst->sandbox_explicit = opts->sandbox;
     dst->sandbox_read_only = opts->sandbox_read_only;
     if (opts->sandbox_network && opts->sandbox_network[0]) {
         dst->has_sandbox_network = true;
@@ -264,6 +284,10 @@ int backmux_recipe_copy_sandbox(struct backmux_recipe *dst,
     if (opts->sandbox_portc > 0 && opts->sandbox_ports) {
         if (backmux_copy_argv(&dst->sandbox_ports, opts->sandbox_portc, opts->sandbox_ports) != 0) return -1;
         dst->sandbox_portc = opts->sandbox_portc;
+    }
+    if (opts->policy && opts->policy[0]) {
+        dst->has_policy = true;
+        snprintf(dst->policy, sizeof(dst->policy), "%s", opts->policy);
     }
     return 0;
 }

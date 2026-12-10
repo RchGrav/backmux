@@ -291,6 +291,9 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_polish.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_usability.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_render.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_extra.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_bridge.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_registry.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_acp_msg.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh

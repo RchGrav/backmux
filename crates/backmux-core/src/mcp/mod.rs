@@ -5,6 +5,8 @@
 //! 4-tool discovery interface or scoped `--expose` passthrough, and masks all
 //! secret values in outputs.
 
+pub mod bridge;
+mod bridge_guard;
 pub mod discovery;
 pub mod msg_tool;
 pub mod registry;
@@ -16,6 +18,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::acp::protocol::{JsonRpcRequest, JsonRpcResponse};
+use crate::mcp::bridge::CallerSandboxPolicy;
 use crate::mcp::discovery::{
     discovery_tools, exposed_tools, handle_call, handle_delegate, handle_describe,
     handle_exposed_call, render_catalog, text_result,
@@ -39,6 +42,8 @@ pub struct McpServerConfig {
     /// Empty = 4-tool discovery mode; non-empty = scoped passthrough for listed servers.
     pub expose: Vec<String>,
     pub backmux_bin: String,
+    /// Host-enforced sandbox/policy constraints when serving a sandboxed broker over the bridge.
+    pub caller_sandbox: CallerSandboxPolicy,
 }
 
 impl Default for McpServerConfig {
@@ -49,6 +54,7 @@ impl Default for McpServerConfig {
             vault_path: None,
             expose: Vec::new(),
             backmux_bin: "backmux".to_string(),
+            caller_sandbox: CallerSandboxPolicy::default(),
         }
     }
 }
@@ -266,6 +272,7 @@ impl McpServer {
                     &mut self.pool,
                     self.vault.as_ref(),
                     &self.masker,
+                    &self.config.caller_sandbox,
                 )
             }
             "backmux_msg" => handle_msg(
@@ -273,6 +280,7 @@ impl McpServer {
                 &self.config.backmux_bin,
                 &self.config.session_id,
                 &self.masker,
+                &self.config.caller_sandbox,
             ),
             "backmux_delegate" => {
                 let agent = arguments
@@ -291,6 +299,7 @@ impl McpServer {
                     &self.config.backmux_bin,
                     &self.config.session_id,
                     &self.masker,
+                    &self.config.caller_sandbox,
                 )
             }
             other => Err(McpError::NotFound(format!("unknown tool: {other}"))),
@@ -381,6 +390,7 @@ done
                 vault_path: Some(vault_path.clone()),
                 expose: Vec::new(),
                 backmux_bin: "backmux".to_string(),
+                caller_sandbox: Default::default(),
             };
             let mut server = McpServer::open(cfg).unwrap();
 

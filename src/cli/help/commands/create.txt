@@ -16,3 +16,4 @@ the program.
   --name NAME        Set the process name.
   --rm               Remove the process record after exit.
   --restart POLICY   Set the restart policy.
+  --policy NAME      Apply policy NAME from ~/.config/backmux/policies/.

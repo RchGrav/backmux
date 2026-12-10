@@ -9,10 +9,11 @@
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::mcp::bridge::CallerSandboxPolicy;
 use crate::mcp::msg_tool::backmux_msg_tool_def;
 use crate::mcp::registry::McpError;
 use crate::mcp::upstream::{UpstreamPool, DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
@@ -214,6 +215,7 @@ pub fn handle_call(
     pool: &mut UpstreamPool,
     vault: Option<&Vault>,
     masker: &SecretMasker,
+    caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<Value, McpError> {
     if let Some((server, tool_name)) = target.split_once('/') {
         return pool.call_tool(server, tool_name, arguments, vault, masker);
@@ -221,12 +223,43 @@ pub fn handle_call(
 
     if target == "backmux" {
         validate_backmux_call_args(args)?;
-        return run_backmux_cli(backmux_bin, args, session_id, masker, DEFAULT_CALL_TIMEOUT);
+        crate::mcp::bridge_guard::check_bridge_call_scope(
+            backmux_bin,
+            args,
+            session_id,
+            caller_sandbox,
+        )?;
+        return run_backmux_cli(
+            backmux_bin,
+            args,
+            session_id,
+            masker,
+            DEFAULT_CALL_TIMEOUT,
+            caller_sandbox,
+        );
     }
 
     Err(McpError::InvalidArg(format!(
         "target must be 'backmux' or '<server>/<tool>', got '{target}'"
     )))
+}
+
+fn build_delegate_launch_args(
+    agent: &str,
+    harness_name: &str,
+    caller_sandbox: &CallerSandboxPolicy,
+) -> Vec<String> {
+    let mut launch_args = vec!["detach".to_string(), "--name".to_string(), agent.to_string()];
+    if caller_sandbox.sandboxed {
+        launch_args.push("--sandbox".to_string());
+        if let Some(pol) = caller_sandbox.delegate_policy_name() {
+            launch_args.push("--policy".to_string());
+            launch_args.push(pol);
+        }
+    }
+    launch_args.push("--".to_string());
+    launch_args.push(harness_name.to_string());
+    launch_args
 }
 
 /// Handles `backmux_delegate(agent, message, harness)`.
@@ -237,10 +270,22 @@ pub fn handle_delegate(
     backmux_bin: &str,
     session_id: &str,
     masker: &SecretMasker,
+    caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<Value, McpError> {
+    if caller_sandbox.delegate_denied() {
+        return Err(McpError::InvalidArg(
+            "backmux_delegate is denied by this session's permission policy".to_string(),
+        ));
+    }
     if agent.trim().is_empty() || agent.starts_with('-') {
         return Err(McpError::InvalidArg(
             "agent must be non-empty and must not start with '-'".to_string(),
+        ));
+    }
+    if caller_sandbox.sandboxed && agent.contains('@') {
+        return Err(McpError::InvalidArg(
+            "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
+                .to_string(),
         ));
     }
     if let Some(h) = harness {
@@ -250,20 +295,25 @@ pub fn handle_delegate(
                     "unknown harness '{h}' (supported: claude, codex, opencode, agy, gemini)"
                 ))
             })?;
-            let launch_args = vec![
-                "detach".to_string(),
-                "--name".to_string(),
-                agent.to_string(),
-                "--".to_string(),
-                spec.name.to_string(),
-            ];
-            let _ = run_backmux_cli(
+            let launch_args = build_delegate_launch_args(agent, spec.name, caller_sandbox);
+            let launch_res = run_backmux_cli(
                 backmux_bin,
                 &launch_args,
                 session_id,
                 masker,
                 DEFAULT_CALL_TIMEOUT,
+                caller_sandbox,
             )?;
+            if launch_res.get("isError").and_then(Value::as_bool) == Some(true) {
+                return Ok(launch_res);
+            }
+            let out_txt = launch_res
+                .pointer("/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if let Some(started_id) = crate::mcp::bridge_guard::parse_started_id(out_txt) {
+                caller_sandbox.record_delegated_id(&started_id);
+            }
         }
     }
     let msg_args = vec![
@@ -278,6 +328,7 @@ pub fn handle_delegate(
         session_id,
         masker,
         DEFAULT_CALL_TIMEOUT,
+        caller_sandbox,
     )
 }
 
@@ -308,13 +359,22 @@ fn run_backmux_cli(
     session_id: &str,
     masker: &SecretMasker,
     timeout: Duration,
+    caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<Value, McpError> {
-    let mut child = Command::new(backmux_bin)
-        .args(args)
+    let mut cmd = Command::new(backmux_bin);
+    cmd.args(args)
         .env("BACKMUX_SESSION_ID", session_id)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = &caller_sandbox.cwd {
+        cmd.current_dir(dir);
+    }
+    if caller_sandbox.sandboxed {
+        cmd.env("BACKMUX_MASK_ENV", "1");
+        cmd.env("BACKMUX_BRIDGE_SAFE_MSG", "1");
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| McpError::Io(format!("failed to execute {backmux_bin}: {e}")))?;
 
@@ -335,28 +395,23 @@ fn run_backmux_cli(
         buf
     });
 
-    let deadline = Instant::now() + timeout.min(MAX_CALL_TIMEOUT);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = out_t.join();
-                    let _ = err_t.join();
-                    return Err(McpError::Io(format!(
-                        "{backmux_bin} timed out after {}s",
-                        timeout.min(MAX_CALL_TIMEOUT).as_secs()
-                    )));
-                }
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(McpError::Io(format!("wait failed for {backmux_bin}: {e}")));
-            }
+    let effective_timeout = timeout.min(MAX_CALL_TIMEOUT);
+    let status = match crate::acp::pid_wait::wait_child_exit(&mut child, effective_timeout) {
+        Ok(Some(st)) => st,
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            return Err(McpError::Io(format!(
+                "{backmux_bin} timed out after {}s",
+                effective_timeout.as_secs()
+            )));
+        }
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(McpError::Io(format!("wait failed for {backmux_bin}: {e}")));
         }
     };
 
@@ -402,40 +457,5 @@ fn describe_backmux_task(task: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::mcp::registry::McpRegistry;
-
-    #[test]
-    fn backmux_call_blocks_disallowed_subcommands_and_secret_flag() {
-        let mut pool = UpstreamPool::new(McpRegistry::default());
-        let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-        let blocked = [
-            vec!["secret", "rm", "demo"],
-            vec!["secret", "get", "demo"],
-            vec!["call", "--secret", "K=demo", "env"],
-            vec!["run", "sh", "-c", "id"],
-            vec!["detach", "sh"],
-            vec!["send", "pane1", "rm -rf /"],
-            vec!["end", "pane1"],
-            vec!["stop", "pane1"],
-            vec!["peek", "--secret=K=demo", "foo"],
-        ];
-        for case in blocked {
-            let args: Vec<String> = case.iter().map(|s| (*s).to_string()).collect();
-            let err = handle_call("backmux", &args, json!({}), "backmux", "s1", &mut pool, None, &masker)
-                .unwrap_err();
-            assert!(matches!(err, McpError::InvalidArg(_)), "expected InvalidArg for {case:?}, got {err:?}");
-        }
-        assert!(validate_backmux_call_args(&["peek".to_string(), "pane1".to_string()]).is_ok());
-    }
-
-    #[test]
-    fn backmux_delegate_rejects_unknown_harness() {
-        let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-        let err = handle_delegate("worker1", "hi", Some("sh"), "backmux", "s1", &masker).unwrap_err();
-        assert!(matches!(err, McpError::InvalidArg(_)));
-        let err2 = handle_delegate("worker1", "hi", Some("-o"), "backmux", "s1", &masker).unwrap_err();
-        assert!(matches!(err2, McpError::InvalidArg(_)));
-    }
-}
+#[path = "discovery_tests.rs"]
+mod tests;

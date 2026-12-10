@@ -4,15 +4,31 @@
 //! overrides, and vault secret mappings (`ENV_VAR -> SECRET_NAME`). Remote
 //! installation is defined in `crate::acp::deploy`.
 
+use std::os::raw::c_char;
+
 use crate::vault::Vault;
+
+/// Thread-safe static C string pointer for FFI skip-permission flag tables.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaticCStr(pub *const c_char);
+
+// Safety: constructed only from `'static CStr` literals.
+unsafe impl Sync for StaticCStr {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessSpec {
+    /// Exact case-sensitive terminal CLI binary basename (e.g. `claude`, `codex`).
     pub name: &'static str,
     pub registry_id: &'static str,
     pub aliases: &'static [&'static str],
     pub command: &'static str,
     pub acp_args: &'static [&'static str],
+    /// Skip-permission CLI arguments as NUL-terminated static C pointers (single source of truth).
+    pub skip_permissions_cargs: &'static [StaticCStr],
+    /// Harness permission/approval flags or aliases that, when already passed
+    /// by the user, suppress automatic skip-permission flag injection.
+    pub permission_conflict_flags: &'static [&'static str],
     /// Static environment overrides applied on spawn (e.g. per-pane isolation).
     pub env_overrides: &'static [(&'static str, &'static str)],
     /// Default mappings from child environment variable to vault secret name.
@@ -26,6 +42,8 @@ const HARNESSES: &[HarnessSpec] = &[
         aliases: &[],
         command: "npx",
         acp_args: &["-y", "@agentclientprotocol/claude-agent-acp"],
+        skip_permissions_cargs: &[StaticCStr(c"--dangerously-skip-permissions".as_ptr())],
+        permission_conflict_flags: &["--dangerously-skip-permissions", "--permission-mode"],
         env_overrides: &[],
         secret_mappings: &[
             ("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"),
@@ -38,6 +56,16 @@ const HARNESSES: &[HarnessSpec] = &[
         aliases: &[],
         command: "npx",
         acp_args: &["-y", "@agentclientprotocol/codex-acp"],
+        skip_permissions_cargs: &[StaticCStr(
+            c"--dangerously-bypass-approvals-and-sandbox".as_ptr(),
+        )],
+        permission_conflict_flags: &[
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--yolo",
+            "-a",
+            "--ask-for-approval",
+            "--full-auto",
+        ],
         // Disable shared exec server and MCP config filtering so each pane
         // runs isolated and retains Backmux's injected mcpServers.
         env_overrides: &[
@@ -52,6 +80,8 @@ const HARNESSES: &[HarnessSpec] = &[
         aliases: &[],
         command: "opencode",
         acp_args: &["acp"],
+        skip_permissions_cargs: &[StaticCStr(c"--auto".as_ptr())],
+        permission_conflict_flags: &["--auto"],
         env_overrides: &[],
         secret_mappings: &[
             ("ANTHROPIC_API_KEY", "anthropic-api-key"),
@@ -64,6 +94,8 @@ const HARNESSES: &[HarnessSpec] = &[
         aliases: &["antigravity"],
         command: "agy",
         acp_args: &["acp"],
+        skip_permissions_cargs: &[StaticCStr(c"--dangerously-skip-permissions".as_ptr())],
+        permission_conflict_flags: &["--dangerously-skip-permissions"],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
     },
@@ -73,10 +105,34 @@ const HARNESSES: &[HarnessSpec] = &[
         aliases: &[],
         command: "gemini",
         acp_args: &["--acp"],
+        skip_permissions_cargs: &[StaticCStr(c"--yolo".as_ptr())],
+        permission_conflict_flags: &["--yolo", "-y", "--approval-mode"],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
     },
 ];
+
+/// Strict, case-sensitive lookup matching ONLY terminal CLI binary basenames
+/// (`claude`, `codex`, `opencode`, `agy`, `gemini`) — never ACP adapter IDs
+/// or aliases.
+pub fn find_cli_harness(program: &str) -> Option<&'static HarnessSpec> {
+    HARNESSES.iter().find(|h| h.name == program)
+}
+
+/// Returns true if `arg` matches any conflicting permission flag on `spec`
+/// (exact flag match, `--flag=...`, or attached short value form `-aVALUE` for `-a`).
+pub fn is_permission_conflict_arg(spec: &HarnessSpec, arg: &str) -> bool {
+    spec.permission_conflict_flags.iter().any(|&flag| {
+        if arg == flag {
+            return true;
+        }
+        if flag == "-a" && arg.starts_with("-a") && arg.len() > 2 {
+            return true;
+        }
+        arg.strip_prefix(flag)
+            .is_some_and(|rest| rest.starts_with('='))
+    })
+}
 
 /// Looks up a built-in harness by name, ACP registry ID, or alias (case-insensitive).
 pub fn find_harness(name: &str) -> Option<&'static HarnessSpec> {
@@ -117,6 +173,15 @@ impl HarnessSpec {
             }
         }
         out
+    }
+
+    /// Returns the skip-permission CLI arguments as UTF-8 strings, read directly
+    /// from the single `skip_permissions_cargs` table.
+    pub fn skip_permissions_args(&self) -> Vec<&'static str> {
+        self.skip_permissions_cargs
+            .iter()
+            .filter_map(|p| unsafe { std::ffi::CStr::from_ptr(p.0) }.to_str().ok())
+            .collect()
     }
 
     /// Returns the full argv (`[command, acp_args...]`) for launching this harness.
@@ -169,6 +234,31 @@ mod tests {
         assert!(same_harness_or_id("claude", "claude-acp"));
         assert!(same_harness_or_id("codex", "codex-acp"));
         assert!(!same_harness_or_id("agy", "claude-acp"));
+        assert_eq!(claude.skip_permissions_args(), vec!["--dangerously-skip-permissions"]);
+        assert_eq!(codex.skip_permissions_args(), vec!["--dangerously-bypass-approvals-and-sandbox"]);
+        assert_eq!(agy.skip_permissions_args(), vec!["--dangerously-skip-permissions"]);
+        assert_eq!(find_harness("opencode").unwrap().skip_permissions_args(), vec!["--auto"]);
+        assert_eq!(find_harness("gemini").unwrap().skip_permissions_args(), vec!["--yolo"]);
         assert!(find_harness("unknown-agent").is_none());
+
+        // Strict case-sensitive CLI binary matching.
+        for cli in ["claude", "codex", "opencode", "agy", "gemini"] {
+            assert_eq!(find_cli_harness(cli).unwrap().name, cli);
+        }
+        for rejected in ["Claude", "CODEX", "claude-acp", "codex-acp", "antigravity", "antigravity-acp"] {
+            assert!(find_cli_harness(rejected).is_none(), "{rejected} must not match CLI harness");
+        }
+        assert!(is_permission_conflict_arg(claude, "--permission-mode"));
+        assert!(is_permission_conflict_arg(claude, "--permission-mode=plan"));
+        assert!(is_permission_conflict_arg(codex, "--yolo"));
+        assert!(is_permission_conflict_arg(codex, "-a"));
+        assert!(is_permission_conflict_arg(codex, "-anever"));
+        assert!(is_permission_conflict_arg(codex, "--ask-for-approval=never"));
+        assert!(is_permission_conflict_arg(codex, "--full-auto"));
+        let gemini = find_cli_harness("gemini").unwrap();
+        assert!(is_permission_conflict_arg(gemini, "-y"));
+        assert!(is_permission_conflict_arg(gemini, "--approval-mode=yolo"));
+        assert!(!is_permission_conflict_arg(gemini, "-yes"));
+        assert!(!is_permission_conflict_arg(codex, "--model"));
     }
 }

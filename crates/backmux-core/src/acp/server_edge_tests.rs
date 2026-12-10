@@ -11,7 +11,6 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -47,9 +46,25 @@ fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
             };
             writeln!(a2b_w, "{r}").unwrap();
         }
-        // Trigger two concurrent a2c requests: fs/read_text_file + session/request_permission.
+        // Wait for controller's prompt, then trigger two concurrent a2c requests.
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let prompt_msg: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(prompt_msg["method"], "session/prompt");
         writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": 501, "method": "fs/read_text_file", "params": {"path": "/etc/hosts"}})).unwrap();
         writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": 502, "method": "session/request_permission", "params": {"sessionId": "s-reissue", "toolCall": {"title": "write_file"}, "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}})).unwrap();
+
+        // When c1 disconnects leaving no controller, 502 is denied immediately.
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        ans_clone.lock().unwrap().push(serde_json::from_str(line.trim()).unwrap());
+
+        // Wait for c2's prompt, then send permission 503 while c2 is attached for c3 take_control handover.
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let prompt2: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(prompt2["method"], "session/prompt");
+        writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": 503, "method": "session/request_permission", "params": {"sessionId": "s-reissue", "toolCall": {"title": "write_file_2"}, "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}})).unwrap();
 
         for _ in 0..2 {
             line.clear();
@@ -72,24 +87,33 @@ fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
     )
     .unwrap();
 
-    // c1 connects as controller, receives both a2c requests, then disconnects without answering.
+    // c1 connects as controller, prompts, receives both a2c requests, then disconnects without answering.
     let mut c1 = TestClient::connect(&broker.socket_path);
     c1.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-reissue"}}));
     let _ = c1.recv_until_id(1);
-    let r_a = c1.recv();
-    let r_b = c1.recv();
-    let c1_ids = (r_a["id"].clone(), r_b["id"].clone());
+    c1.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "s-reissue", "prompt": []}}));
+    let recv_a2c = |c: &mut TestClient| loop {
+        let m = c.recv();
+        if m.get("id").is_some() && m.get("method").is_some() {
+            return m;
+        }
+    };
+    let r_a = recv_a2c(&mut c1);
+    let _r_b = recv_a2c(&mut c1);
+    let c1_fs_id = r_a["id"].clone();
     drop(c1);
-    thread::sleep(Duration::from_millis(30));
 
-    // c2 connects as new controller and receives BOTH re-issued with fresh IDs.
+    // c2 connects as new controller and receives preserved fs/read_text_file with a fresh ID
+    // (permission 502 was denied when no controller remained).
     let mut c2 = TestClient::connect(&broker.socket_path);
     c2.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-reissue"}}));
     let _ = c2.recv_until_id(1);
-    let r2_a = c2.recv();
-    let r2_b = c2.recv();
-    assert_ne!(r2_a["id"], c1_ids.0);
-    assert_ne!(r2_b["id"], c1_ids.1);
+    let r2_a = recv_a2c(&mut c2);
+    assert_eq!(r2_a["method"], "fs/read_text_file");
+    assert_ne!(r2_a["id"], c1_fs_id);
+    c2.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "s-reissue", "prompt": []}}));
+    let r2_b = recv_a2c(&mut c2);
+    assert_eq!(r2_b["method"], "session/request_permission");
 
     // c3 joins as observer, then calls _backmux/take_control mid-request -> receives BOTH with fresh IDs.
     let mut c3 = TestClient::connect(&broker.socket_path);
@@ -98,8 +122,8 @@ fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
     c3.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "_backmux/take_control", "params": {}}));
     let _ = c3.recv_until_id(2);
 
-    let r3_a = c3.recv();
-    let r3_b = c3.recv();
+    let r3_a = recv_a2c(&mut c3);
+    let r3_b = recv_a2c(&mut c3);
     assert_ne!(r3_a["id"], r2_a["id"]);
     assert_ne!(r3_b["id"], r2_b["id"]);
 
@@ -115,9 +139,10 @@ fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
 
     agent.join().unwrap();
     let answers = agent_answers.lock().unwrap().clone();
-    assert_eq!(answers.len(), 2);
+    assert_eq!(answers.len(), 3);
+    assert!(answers.iter().any(|a| a["id"] == 502 && a["result"]["outcome"]["outcome"] == "cancelled"));
     assert!(answers.iter().any(|a| a["id"] == 501 && a["result"]["content"] == "127.0.0.1 localhost"));
-    assert!(answers.iter().any(|a| a["id"] == 502 && a["result"]["outcome"]["optionId"] == "ok"));
+    assert!(answers.iter().any(|a| a["id"] == 503 && a["result"]["outcome"]["optionId"] == "ok"));
 
     broker.shutdown_and_join().unwrap();
     let _ = fs::remove_dir_all(&store);
@@ -145,6 +170,9 @@ fn session_cancel_cancels_pending_permissions() {
             };
             writeln!(a2b_w, "{r}").unwrap();
         }
+        // Wait for controller's prompt before sending permission request 601.
+        line.clear();
+        reader.read_line(&mut line).unwrap();
         writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": 601, "method": "session/request_permission", "params": {"sessionId": "s-cancel", "toolCall": {"title": "rm"}, "options": []}})).unwrap();
         loop {
             line.clear();
@@ -174,7 +202,13 @@ fn session_cancel_cancels_pending_permissions() {
     let mut ctrl = TestClient::connect(&broker.socket_path);
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-cancel"}}));
     let _ = ctrl.recv_until_id(1);
-    let _perm = ctrl.recv();
+    ctrl.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "s-cancel", "prompt": []}}));
+    loop {
+        let m = ctrl.recv();
+        if m["method"] == "session/request_permission" {
+            break;
+        }
+    }
     ctrl.send(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "s-cancel"}}));
 
     agent.join().unwrap();

@@ -17,14 +17,14 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::commands::TranscriptEntry;
+use super::config_picker::PolicyChoice;
 use super::registry::HarnessCommand;
 use super::session_config::ConfigOptions;
 use super::permission::PermKey;
 use super::session_stream::{Live, Stream};
-use super::status::{AgentStatus, SessionState};
+use super::status::SessionState;
 use super::transcript_view::DetailedTranscript;
 use super::turn::Turn;
-use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
 /// What a call asks the caller to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,7 +37,7 @@ pub enum Effect {
 
 /// The request an outstanding ID belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Pending {
+pub(crate) enum Pending {
     Initialize,
     Join,
     NewSession,
@@ -45,6 +45,10 @@ enum Pending {
     TakeControl,
     /// `session/set_config_option` for the option with this ID.
     SetConfig(String),
+    /// Legacy v1 `session/set_mode` for `(option_id, mode_value)`.
+    SetMode(String, String),
+    /// `_backmux/set_policy`.
+    SetPolicy,
 }
 
 /// Where the session is attached and how this pane joins it.
@@ -63,17 +67,20 @@ pub struct SessionTarget {
     pub want_control: bool,
     /// The name other clients' notices use (`_meta.backmux.client.name`).
     pub client_name: String,
+    /// Optional policy the interface applies automatically upon holding control.
+    pub desired_policy: Option<PolicyChoice>,
 }
 
 /// One attached ACP broker session.
 #[derive(Debug)]
 pub struct Session {
-    pub(super) target: SessionTarget,
+    pub(crate) target: SessionTarget,
     pub(super) protocol: u64,
-    pub(super) session_id: String,
+    pub(crate) session_id: String,
     pub(super) client_id: Option<u64>,
-    pub(super) controlling: bool,
+    pub(crate) controlling: bool,
     joined: bool,
+    pub(super) clean_exit: bool,
     next_id: u64,
     pending: HashMap<u64, Pending>,
     pub(super) prompts_running: usize,
@@ -82,7 +89,11 @@ pub struct Session {
     pub(super) turn_started_at: Option<Instant>,
     pub(super) queued: VecDeque<String>,
     pub(super) turn: Turn,
-    pub(super) config: ConfigOptions,
+    pub(crate) config: ConfigOptions,
+    pub(crate) policy: PolicyChoice,
+    pub(crate) sandboxed: bool,
+    pub(crate) sandbox_fallback: Option<String>,
+    pub(crate) sandbox_fallback_shown: bool,
     pub(super) commands: Option<Vec<HarnessCommand>>,
     pub(super) pending_commands: HashMap<String, Vec<HarnessCommand>>,
     pub(super) stream: Stream,
@@ -94,7 +105,7 @@ pub(super) fn blank() -> TranscriptEntry {
 }
 
 /// A notice and the blank line after it.
-fn notice(text: impl Into<String>) -> Effect {
+pub(super) fn notice(text: impl Into<String>) -> Effect {
     Effect::Print(vec![TranscriptEntry::Notice(text.into()), blank()])
 }
 
@@ -114,6 +125,7 @@ impl Session {
             client_id: None,
             controlling: false,
             joined: false,
+            clean_exit: false,
             next_id: 1,
             pending: HashMap::new(),
             prompts_running: 0,
@@ -123,6 +135,10 @@ impl Session {
             queued: VecDeque::new(),
             turn,
             config: ConfigOptions::default(),
+            policy: PolicyChoice::Ask,
+            sandboxed: false,
+            sandbox_fallback: None,
+            sandbox_fallback_shown: false,
             commands: None,
             pending_commands: HashMap::new(),
             stream: Stream::default(),
@@ -132,6 +148,10 @@ impl Session {
 
     pub fn broker_id(&self) -> &str {
         &self.target.broker_id
+    }
+
+    pub fn saw_clean_exit(&self) -> bool {
+        self.clean_exit
     }
 
     pub fn harness(&self) -> &str {
@@ -188,16 +208,6 @@ impl Session {
         }
     }
 
-    /// The right side of the status line, from the config options.
-    pub fn agent_status(&self) -> AgentStatus {
-        AgentStatus {
-            harness: self.target.harness.clone(),
-            model: self.config.current_name("model"),
-            thinking: self.config.current_name("thought_level"),
-            machine: self.target.machine.clone(),
-        }
-    }
-
     /// The harness's commands, once after each change.
     pub fn take_commands(&mut self) -> Option<Vec<HarnessCommand>> {
         self.commands.take()
@@ -227,7 +237,7 @@ impl Session {
         self.turn.key(key)
     }
 
-    fn request(&mut self, method: &str, params: Value, kind: Pending) -> Effect {
+    pub(crate) fn request(&mut self, method: &str, params: Value, kind: Pending) -> Effect {
         let id = self.next_id;
         self.next_id += 1;
         self.pending.insert(id, kind);
@@ -339,18 +349,6 @@ impl Session {
         vec![self.request("_backmux/take_control", json!({}), Pending::TakeControl)]
     }
 
-    /// Shift-Tab: the next value of the `mode` option.
-    pub fn cycle_mode(&mut self) -> Vec<Effect> {
-        if !self.controlling {
-            return vec![notice("This pane is watching. Ctrl-T to take control.")];
-        }
-        let Some((id, next)) = self.config.next_value("mode") else {
-            return vec![notice("The agent offers no modes.")];
-        };
-        let params = json!({"sessionId": self.session_id, "configId": id, "value": next.value});
-        vec![self.request("session/set_config_option", params, Pending::SetConfig(id))]
-    }
-
     /// The connection to the broker ended.
     pub fn closed(&mut self, why: &str) -> Vec<Effect> {
         self.prompts_running = 0;
@@ -412,6 +410,7 @@ impl Session {
                 self.session_id = meta["sessionId"].as_str().unwrap_or_default().to_string();
                 self.client_id = meta["clientId"].as_u64();
                 self.controlling = meta["role"] == "controller";
+                self.apply_backmux_meta(meta);
                 let method = if self.protocol >= 2 { "session/resume" } else { "session/load" };
                 let params = json!({
                     "sessionId": self.session_id, "cwd": self.target.cwd, "mcpServers": [],
@@ -434,58 +433,39 @@ impl Session {
             Pending::Join => {
                 self.joined = true;
                 self.controlling = meta["role"] == "controller";
-                self.config.replace(result.get("configOptions"));
+                self.apply_backmux_meta(meta);
+                self.config.replace_from_result(result);
                 if let Some(list) = result.get("availableCommands") {
                     self.set_commands(list);
                 }
-                vec![Effect::Print(self.stream.close())]
+                let mut out = vec![Effect::Print(self.stream.close())];
+                if let Some(fb) = self.take_sandbox_fallback_notice() {
+                    out.push(fb);
+                }
+                out.extend(self.maybe_apply_desired_policy());
+                out
             }
             Pending::NewSession => self.on_new_session_reply(result, meta),
             Pending::Prompt => self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn")),
             Pending::TakeControl => {
                 // The broker's controller_changed event, sent first, usually said so.
                 let was = std::mem::replace(&mut self.controlling, true);
-                if was {
-                    Vec::new()
-                } else {
-                    vec![notice("This pane controls the session.")]
-                }
+                let mut out = if was { Vec::new() } else { vec![notice("This pane controls the session.")] };
+                out.extend(self.maybe_apply_desired_policy());
+                out
             }
             Pending::SetConfig(id) => {
                 self.config.replace(result.get("configOptions"));
                 let value = self.config.current_name_of(&id);
                 vec![notice(format!("{}: {}", self.config.option_name(&id), value.unwrap_or_default()))]
             }
-        }
-    }
-
-    fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
-        let code = err["code"].as_i64().unwrap_or(0);
-        let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
-        if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
-            if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
-                self.protocol = v;
-                return self.start();
+            Pending::SetMode(id, val) => {
+                self.config.set_current_by_id(&id, &val);
+                let value = self.config.current_name_of(&id);
+                vec![notice(format!("{}: {}", self.config.option_name(&id), value.unwrap_or(val)))]
             }
+            Pending::SetPolicy => self.on_set_policy_response(result),
         }
-        let mut out = Vec::new();
-        if kind == Pending::NewSession {
-            out.push(notice(format!(
-                "Could not start a new session: {message}. The current session continues."
-            )));
-            self.flush_queued_prompts(&mut out);
-            return out;
-        }
-        if kind == Pending::Prompt {
-            out.extend(self.turn_ended("error"));
-        }
-        if code == ERR_READ_ONLY_OBSERVER {
-            self.controlling = false;
-            out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
-        } else {
-            out.push(notice(format!("The agent returned an error: {message} ({code}).")));
-        }
-        out
     }
 
     pub(super) fn is_clearing(&self) -> bool {

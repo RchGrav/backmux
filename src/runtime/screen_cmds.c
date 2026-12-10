@@ -1187,8 +1187,10 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         rc = WAIT_EXIT_ENDED;
     } else {
         struct reqbuf req = {0};
+        const char *safe_env = getenv("BACKMUX_BRIDGE_SAFE_MSG");
+        bool safe_msg = safe_env && !strcmp(safe_env, "1");
         char num[96];
-        snprintf(num, sizeof(num), "msg%s", submit ? "" : " submit=0");
+        snprintf(num, sizeof(num), "msg%s%s", submit ? "" : " submit=0", safe_msg ? " safe=1" : "");
         int bad = rb_str(&req, num);
         /* The exact id names one process; the receiver shows its name. An
          * operator sends its inbox name, marked op=1. */
@@ -1210,6 +1212,8 @@ static int msg_action_impl(const struct backmux_invocation *inv,
                 if (il > 0 && il < 16) printf("%.*s\n", (int)il, idp);
             }
             fflush(stdout);
+            if (!strncmp((char *)reply, "ok inbox", 8))
+                fputs("delivered to inbox (target pane is not an agent harness)\n", stderr);
             if (made) backmux_operator_first_note(opname);
         }
         free(reply);

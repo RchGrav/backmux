@@ -16,7 +16,7 @@
 
 struct docker_run {
     bool detach, interactive, tty, rm, help, sandbox, read_only;
-    const char *name, *restart, *detach_keys, *workdir, *network;
+    const char *name, *restart, *detach_keys, *workdir, *network, *policy;
     const char **env; /* -e, --env-file, --secret, -v, --tmpfs, -p, in order, as native words */
     int nenv;
     bool has_volume, has_tmpfs, has_publish;
@@ -118,8 +118,13 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
                  long_value(argc, argv, i, "--restart", &d->restart, &rc) ||
                  long_value(argc, argv, i, "--detach-keys", &d->detach_keys, &rc) ||
                  long_value(argc, argv, i, "--network", &d->network, &rc) ||
-                 long_value(argc, argv, i, "--net", &d->network, &rc)) {
+                 long_value(argc, argv, i, "--net", &d->network, &rc) ||
+                 long_value(argc, argv, i, "--policy", &d->policy, &rc)) {
             if (rc) return rc;
+            if (d->policy && !d->policy[0]) {
+                fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
+                return 125;
+            }
         } else if (long_value(argc, argv, i, "--volume", &v, &rc)) {
             d->has_volume = true;
             if (rc || push_env(d, "-v", v) != 0) return rc ? rc : 125;
@@ -201,7 +206,7 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
         fprintf(stderr, "backmux create: --detach applies to run\n");
         return 125;
     }
-    if (!d.sandbox && (d.has_volume || d.read_only || d.has_tmpfs || d.network || d.has_publish)) {
+    if (!d.sandbox && !d.policy && (d.has_volume || d.read_only || d.has_tmpfs || d.network || d.has_publish)) {
         free(d.env);
         for (int k = 0; k < d.nmade; k++) free(d.made[k]);
         if (d.has_volume)
@@ -235,7 +240,7 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
     static char **out;
     memcpy(mode_copy, mode, sizeof(mode_copy));
     free(out);
-    out = calloc((size_t)(argc + d.nenv + 24), sizeof(char *));
+    out = calloc((size_t)(argc + d.nenv + 28), sizeof(char *));
     if (!out) return 125;
     int k = 0;
     out[k++] = argv[0];
@@ -246,6 +251,7 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
     if (d.sandbox) out[k++] = "--sandbox";
     if (d.read_only) out[k++] = "--read-only";
     if (d.network) out[k++] = "--network", out[k++] = (char *)d.network;
+    if (d.policy) out[k++] = "--policy", out[k++] = (char *)d.policy;
     if (d.restart) out[k++] = "--restart", out[k++] = (char *)d.restart;
     if (d.detach_keys) out[k++] = "--detach-keys", out[k++] = (char *)d.detach_keys;
     for (int e = 0; e < d.nenv; e++) out[k++] = (char *)d.env[e];

@@ -390,6 +390,7 @@ fn writer_dead_reason_permission_preserve_timeout_fallback_and_slow_flush() {
     let (a2b_r, mut a2b_w) = pipe_pair();
     let keep = Arc::new(Mutex::new(true));
     let keep_bg = Arc::clone(&keep);
+    let (joined_tx, joined_rx) = std::sync::mpsc::channel();
     let agent = thread::spawn(move || {
         let mut reader = BufReader::new(b2a_r);
         let mut line = String::new();
@@ -417,36 +418,20 @@ fn writer_dead_reason_permission_preserve_timeout_fallback_and_slow_flush() {
                 _ => {}
             }
         }
-        // Close stdin BEFORE emitting permission request so any subsequent write gets EPIPE.
+        // Wait for controller join before closing stdin and emitting permission 77.
+        let _ = joined_rx.recv();
         drop(reader);
-        writeln!(
-            a2b_w,
-            "{}",
-            json!({
-                "jsonrpc": "2.0", "id": 77, "method": "session/request_permission",
-                "params": {"sessionId": "s-wd", "toolCall": {"title": "rm"}, "options": []}
-            })
-        )
-        .unwrap();
-        while *keep_bg.lock().unwrap() {
-            thread::sleep(Duration::from_millis(15));
-        }
+        writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": 77, "method": "session/request_permission",
+            "params": {"sessionId": "s-wd", "toolCall": {"title": "rm"}, "options": []}})).unwrap();
+        while *keep_bg.lock().unwrap() { thread::sleep(Duration::from_millis(15)); }
     });
 
-    let broker = spawn_broker_on_streams_ex(
-        BufReader::new(a2b_r),
-        b2a_w,
-        store.join("console").join("wd1.acp.sock"),
-        store.join("logs").join("wd1.acp"),
-        empty_masker(),
-        None,
-        "wd1".to_string(),
-        "/tmp".to_string(),
-        false,
-    )
-    .unwrap();
+    let broker = spawn_broker_on_streams_ex(BufReader::new(a2b_r), b2a_w,
+        store.join("console").join("wd1.acp.sock"), store.join("logs").join("wd1.acp"),
+        empty_masker(), None, "wd1".to_string(), "/tmp".to_string(), false).unwrap();
     let mut ctrl = TestClient::connect(&broker.socket_path);
     join(&mut ctrl, 1, "s-wd");
+    let _ = joined_tx.send(());
     let (_, perm_req) = recv_until(&mut ctrl, |m| m["method"] == "session/request_permission");
     let _ = rpc_msg(&broker.socket_path, json!({"text": "trigger-epipe", "from": "op"}));
     let _ = recv_until(&mut ctrl, |m| is_event(m, "turn_ended"));

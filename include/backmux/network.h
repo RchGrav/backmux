@@ -61,6 +61,11 @@ int backmux_network_parse_lines(const char *const *lines, const char *source, st
  * Returns 0 on success, -1 on error (ENOENT if user network does not exist). */
 int backmux_network_load(const char *home, const char *name, struct backmux_net_list *out, char *err, size_t err_n);
 
+/* Like backmux_network_load, removing rules belonging to any section listed in
+ * exclude_sections[0..exclude_count]. */
+int backmux_network_load_filtered(const char *home, const char *name, const char *const *exclude_sections,
+                                  size_t exclude_count, struct backmux_net_list *out, char *err, size_t err_n);
+
 /* List sorted user-defined network names from ~/.config/backmux/networks/<name>.txt.
  * Caller frees each string and the array via backmux_network_names_free. */
 int backmux_network_list_user(const char *home, char ***names_out, size_t *count_out);

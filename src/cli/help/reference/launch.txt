@@ -67,7 +67,16 @@ PROGRAM SETTINGS
                    no delay. Default: 1 s, doubling to 30 s; reset after
                    a run lasting at least 10 s.
   --sandbox        run the program in a default-deny pivot_root sandbox
-                   with a private per-launch HOME and stripped env
+                   with a private per-launch HOME and stripped env; for
+                   known CLI harnesses, adds skip-permission flags even
+                   without --policy unless a conflicting approval flag is
+                   present or a policy sets skip_permissions off
+  --policy NAME    load ~/.config/backmux/policies/NAME.txt (default is built
+                   in when absent), merge sandbox options (CLI scalars win,
+                   lists extend), and when sandboxed add harness
+                   skip-permission flags unless skip_permissions off or a
+                   conflict flag is already present (re-evaluated fresh on
+                   each relaunch)
   -v, --volume HOST:PATH[:ro]
                    with --sandbox, bind-mount HOST at PATH (:ro read-only)
   --read-only      with --sandbox, keep filesystem and private HOME read-only
@@ -143,5 +152,24 @@ credentials. Container images, -P/--publish-all, --privileged, and capability
 flags remain refused. Programs normally start in the current working
 directory; launches under sudo start in /. Use a shell or program option to
 change directories when needed.
+
+POLICY FILES
+Policy files live in ~/.config/backmux/policies/<name>.txt (mode 0600 in a
+0700 directory; symlinks and group/world-writable files or directories are
+refused). Format: plain-text "key value" lines with # comments; unknown keys,
+duplicate scalar/permission keys, and unknown exclude_section names fail
+closed. Supported keys:
+  sandbox on|off
+  network <name>
+  read_only on|off
+  volume HOST:PATH[:ro]          (repeatable)
+  tmpfs PATH                     (repeatable)
+  port [HOSTIP:]HOSTPORT:PORT    (repeatable)
+  exclude_section <section>      (repeatable; removes hosts from the default
+                                  network allow-list only)
+  skip_permissions on|off
+  permission <kind> allow|ask|deny
+    (kinds: read, edit, delete, move, search, execute, think, fetch, other,
+     or default for unspecified kinds)
 
 See backmux help targets, system, scripting, and aliases.

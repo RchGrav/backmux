@@ -331,12 +331,13 @@ fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
                     new_count += 1;
                     let sid = if new_count == 1 { "s-1" } else { "s-2" };
                     let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": sid}}));
-                    if new_count == 1 {
-                        let _ = writeln!(a2b_w, "{}", json!({
-                            "jsonrpc": "2.0", "id": 701, "method": "session/request_permission",
-                            "params": {"sessionId": "s-1", "toolCall": {"title": "old perm"}, "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}
-                        }));
-                    }
+                }
+                Some("session/set_config_option") => {
+                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {}}));
+                    let _ = writeln!(a2b_w, "{}", json!({
+                        "jsonrpc": "2.0", "id": 701, "method": "session/request_permission",
+                        "params": {"sessionId": "s-1", "toolCall": {"title": "old perm"}, "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}
+                    }));
                 }
                 _ => {}
             }
@@ -358,6 +359,10 @@ fn clear_cancels_stale_pending_permissions_so_new_controller_never_sees_them() {
     let mut c1 = TestClient::connect(&broker.socket_path);
     c1.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "session/resume", "params": {"sessionId": "s-1"}}));
     let _ = c1.recv_until_id(1);
+    // Trigger the permission request while c1 is attached as controller (with
+    // no controller attached, Ask denies immediately instead of queueing).
+    c1.send(&json!({"jsonrpc": "2.0", "id": 10, "method": "session/set_config_option", "params": {"sessionId": "s-1", "configId": "mode", "value": "code"}}));
+    let _ = c1.recv_until_id(10);
     let _old_perm = c1.recv();
 
     c1.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"_meta": {"backmux": {"replace": true}}}}));

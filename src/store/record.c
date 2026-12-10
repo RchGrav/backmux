@@ -62,8 +62,10 @@ const struct backmux_record_field backmux_record_fields[] = {
     SH("shell", RF_ABS, recipe.shell, recipe.has_shell), /* Shell on: the shell the program is typed into (set NAME shell=) */
     SH("host", RF_ALIAS, recipe.host, recipe.has_host), /* --host: the remote machine it runs on */
     F("sandbox", RF_BOOL, 0, recipe.sandbox),
+    F("sandbox_explicit", RF_BOOL, 0, recipe.sandbox_explicit),
     F("sandbox_read_only", RF_BOOL, 0, recipe.sandbox_read_only),
     SH("sandbox_network", RF_NONEMPTY, recipe.sandbox_network, recipe.has_sandbox_network),
+    SH("policy", RF_NONEMPTY, recipe.policy, recipe.has_policy),
     SH("sandbox_dir", RF_NONEMPTY, sandbox_dir, has_sandbox_dir),
     FH("acp_broker", RF_BOOL, 0, acp_broker, has_acp_broker),
     FH("restart_delay_seconds", RF_INT, 0, recipe.restart_delay_seconds, recipe.has_restart_delay),

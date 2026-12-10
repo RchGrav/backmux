@@ -66,6 +66,9 @@ struct backmux_start_options {
     char **sandbox_tmpfs;
     int sandbox_portc;
     char **sandbox_ports;
+    const char *policy;
+    int sandbox_exclude_count;
+    char **sandbox_exclude_sections;
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);

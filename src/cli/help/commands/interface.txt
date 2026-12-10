@@ -4,7 +4,7 @@ it. Its tasks: backmux help.
 
 The whole page: backmux help --full interface
 [person]
-usage: backmux interface
+usage: backmux interface [--dangerously-skip-permissions]
 
 Open the Backmux interface
 
@@ -12,6 +12,15 @@ Open the Backmux interactive interface on the primary terminal screen. The
 terminal's scrollback keeps the transcript; Backmux does not switch to the
 alternate screen. In a Backmux terminal, Ctrl-Space / opens a new pane
 running backmux interface in the active pane's working directory.
+
+Options:
+  --dangerously-skip-permissions
+                          Use allow-all permission mode for agents this
+                          interface starts or controls (status line shows
+                          "skipping permissions"). Every decision is written
+                          to the broker event log. Reverts to the agent's
+                          launch policy when this pane detaches or releases
+                          control.
 
 The screen shows a welcome header with the Backmux version, the current
 working directory, and usage tips. The input area sits pinned at the bottom
@@ -48,8 +57,15 @@ Diff panel keys (while the diff panel is open):
 
 Commands:
   /help [topic]           Show interface keys or a Backmux help topic
-  /agent [list|default|id]
-                          Browse, install, set default, or attach an agent
+  /agent [--policy <name>] [--no-sandbox] [<harness>|list|default|<id>]
+                          Browse, install, set default, start, or attach agent
+  /model [<name|value>]   Show or switch the session model
+  /mode [<name|value>]    Show or switch the session mode
+  /options [<opt> [<val>]]
+                          Browse or change session config options
+  /permissions [ask|allow-all|<policy>]
+                          Switch permission mode or policy for the attached
+                          agent only (does not carry over to later launches)
   /diff                   Show the files the agent changed in this session
   /clear                  Start a new session with the attached agent
   /<command> [args]       Run an agent or Backmux command (agent wins on ties)
@@ -83,10 +99,12 @@ closes the wizard. The steps:
   4. Remote machines: later, or an address for backmux connect.
   5. Start with: the shell (panes) or the interface for bare backmux.
 The summary saves the answers with backmux config set, so the values are
-checked as that command checks them. A refused value, such as a chat name that
-is taken, stays on the summary with the error. After a save, backmux connect
-runs on the terminal when you gave an address. backmux help config describes
-the agent-features, start, and wizard settings.
+checked as that command checks them, and creates
+~/.config/backmux/policies/default.txt if it does not already exist. A
+refused value, such as a chat name that is taken, stays on the summary with
+the error. After a save, backmux connect runs on the terminal when you gave
+an address. backmux help config describes the agent-features, start, and
+wizard settings.
 
 Agents: /agent opens the ACP registry selector when no single broker runs,
 listing agents as Installed, Available to install, or Unsupported (use
@@ -98,14 +116,21 @@ default-agent setting. With agent-features on and default-agent set,
 backmux interface attaches to a running broker of that agent in the
 current directory or starts one (Esc cancels startup and leaves it idle).
 /agent <harness> -- <command> runs <command> as the agent, and /agent <id>
-attaches to a running broker. The broker is a server record: it keeps
-running after the interface exits, and backmux end <id> stops it.
+attaches to a running broker. Agents started with /agent or default-agent run
+sandboxed under the default policy unless --no-sandbox or a policy with
+sandbox off is given. Policy or sandbox configuration errors refuse the
+launch. If the kernel or environment refuses the sandbox (missing user
+namespaces, AppArmor, or root), the agent runs unsandboxed and permissions
+fall back to ask (or allow-all with --dangerously-skip-permissions). The
+broker is a server record: it keeps running after the interface exits, and
+backmux end <id> stops it.
 
 When this pane attaches, the broker replays the session's agent messages,
 reasoning, and tool calls. Enter sends the input as a prompt. The agent's
 text appears as it arrives, and its reasoning appears as one dimmed
 "Thinking…" line. The status line shows idle, running, or "waiting
-for you", and controller or watching; on the right, the harness, the model,
+for you", controller or watching, the active policy or "skipping permissions",
+and "sandboxed" or "not sandboxed"; on the right, the harness, the model,
 the thinking level, and the machine when it is not this one. Esc interrupts
 a turn that this pane started. An ACP v1 agent takes one prompt at a time: a
 prompt sent during a turn is queued and sent when the turn ends. A watching
@@ -146,7 +171,21 @@ for you (N)". The input box keeps focus so you can keep typing or editing;
 only Alt+1 to Alt+9 answers the request, and Esc, Enter, and plain digits
 never answer it. The answer goes to the agent through the broker, and the tool
 call commits with its final status. A watching pane shows no box; its status
-line says "waiting for <controller>", and it shows who answered.
+line says "waiting for <controller>", and it shows who answered. With ask and
+no controller attached, the broker denies the request immediately.
+
+Permissions: /permissions [ask|allow-all|<policy>] changes only permission
+answers on a running agent; a running agent cannot gain a sandbox after
+launch. On an unsandboxed agent, a named policy's allow rules ask instead
+(deny rules still deny); only explicit allow-all or
+--dangerously-skip-permissions allows every tool call, and allow-all reverts
+to the agent's launch policy when that controller detaches or releases
+control.
+
+Session options: /model, /mode, and /options open an inline picker or apply a
+value directly (by raw value or display name). Shift-Tab cycles mode. The
+status line shows the active model, thinking level, mode, and speed when
+reported by the agent.
 
 Commands with / and .: both menus match command names by prefix only, with
 exact matches first. When an agent is attached, bare / lists agent commands
@@ -160,9 +199,9 @@ match only when typed alone); any other text starting with . (such as
 ./configure, .env, or ". ps") is sent unchanged to the agent. /clear starts a
 fresh session with the same attached agent when idle.
 
-With agent-features off, the menu leaves out /agent, /diff, /clear, /mcp, and
-/acp, the status line says "no agents", and plain text or an agent command
-prints a notice.
+With agent-features off, the menu leaves out /agent, /model, /mode, /options,
+/permissions, /diff, /clear, /mcp, and /acp, the status line says "no agents",
+and plain text or an agent command prints a notice.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached, plain
 text prints a notice instead of sending input to an agent.
