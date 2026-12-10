@@ -75,42 +75,19 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    **(decided)**
 6. Backmux works across several machines that people use, not only one
    (section 9.7). **(decided)**
-7. Backmux gives agents tools that protect their work and the person's
-   work. Its sandbox and secret handling exist to prevent leaks, not to
-   confine agents. **(decided, the owner, 2026-12-10)** An agent that runs
-   as the person can reach the person's sign-ins if it is determined to,
-   and no design prevents that. A design can reduce two other risks:
-   accidents, and an agent that follows instructions planted in a page or
-   file that it reads. Backmux reduces these risks in three ways:
-   - It keeps secrets out of an agent's context. A program receives vault
-     values in its environment, the broker masks secret values in
-     everything it forwards and logs, and the MCP bridge, which runs
-     outside the sandbox, holds the vault.
-   - It limits where data can go. A sandbox shows a program only the
-     folders that its work needs, and the program reaches only the hosts
-     on its network's allow list.
-   - It records what happened, in the event log and the recordings.
-
-   Each sandbox option and secret feature is judged by the leaks that it
-   prevents and the work that it lets agents do. An option that makes an
-   agent's work harder without preventing a leak does not belong in
-   Backmux. Each protection must also work as designed, and tests must
-   show it from inside the sandbox. The sandbox is what lets a person run
-   agents without permission prompts (section 9.5), so a protection that
-   fails silently puts that person's work at risk.
-
-   The owner's own image for this layer, kept in the owner's words:
+7. Backmux's protection layer follows the owner's image for it, kept in
+   the owner's words. **(decided, the owner, 2026-12-10)**
 
    > Your agent security shouldn't be a firewall that locks agents in a
-   > cage. It should be a Diamond-Like Carbon (DLC) coating on the
-   > execution runtime. Traditional guardrails act like mechanical
-   > brakes, adding friction, latency, and constant permission stalls
-   > that grind workflows to a halt. A DLC security layer is atomically
-   > thin, near-diamond hard, and frictionless: agents move at full
-   > velocity without drag or interruption, while prompt injections,
-   > credential leaks, and rogue side effects simply cannot bond to the
-   > surface. It doesn't block the work; it makes malicious state
-   > impossible to stick.
+   > cage—it should be a Diamond-Like Carbon (DLC) coating on the
+   > execution runtime.
+   > Traditional guardrails act like mechanical brakes, adding friction,
+   > latency, and constant permission stalls that grind workflows to a
+   > halt. A DLC security layer is atomically thin, near-diamond hard,
+   > and frictionless: agents move at full velocity without drag or
+   > interruption, while prompt injections, credential leaks, and rogue
+   > side effects simply cannot bond to the surface. It doesn't block the
+   > work—it makes malicious state impossible to stick.
 
    What the image requires, in plain terms: the protection layer is thin
    and stays out of the way. **(decided, the owner, 2026-12-10)** It asks no questions while an agent works,
@@ -121,6 +98,20 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    working folder, writable `-v` folders, and the harness folders that the
    sandbox shares with the person's own harness. Everything else that the
    program wrote is discarded, including its private home and its `/tmp`.
+
+   How Backmux works toward it **(filled in)**:
+   - Secret values stay out of what an agent reads and what Backmux
+     stores. A program receives vault values in its environment, and the
+     broker masks secret values in everything it forwards and logs. The
+     MCP bridge (section 9.5, planned) will hold the vault outside the
+     sandbox.
+   - A sandbox shows a program only the folders that its work needs, and
+     the program reaches only the hosts on its network's allow list.
+   - The event log and the recordings record what happened.
+   - Each protection must work as designed, and tests show it from inside
+     the sandbox. The sandbox is what lets a person run agents without
+     permission prompts (section 9.5), so a protection that fails
+     silently puts that person's work at risk.
 
 ## 2. What exists today
 
@@ -709,9 +700,9 @@ or ACP, for example debugging full-screen terminal programs.
   the same options are reachable through MCP, ACP, and the Backmux
   interface.
 - Agents can be launched directly, as well as from workflows.
-- A sandbox is a tool that keeps work and secrets from leaking, not a
-  prison (section 1.1, principle 7). For example, the sandbox gives a
-  sandboxed Claude Code the person's own sign-in file and Claude Code's
+- A sandbox does not block the work (section 1.1, principle 7). For
+  example, the sandbox gives a sandboxed Claude Code the person's own
+  sign-in file and Claude Code's
   lock files, so the sandboxed agent and the person's own Claude Code do
   not sign each other out. **(decided, the owner, 2026-12-10)** Implemented:
   the sandbox shares `~/.claude` (or `CLAUDE_CONFIG_DIR`), `~/.codex` (or
