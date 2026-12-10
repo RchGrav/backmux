@@ -1,6 +1,6 @@
 usage: backmux sandbox setup [--print] [--bin <path>]
 
-Configure Linux AppArmor permissions for Backmux sandboxes
+Set up the AppArmor profile
 
 On Ubuntu 24.04 and later, kernel.apparmor_restrict_unprivileged_userns=1
 blocks unprivileged user namespaces unless the binary has an AppArmor
