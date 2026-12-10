@@ -141,14 +141,20 @@ always plays the latest run, and `r` launches without attaching, in the
 directory that `backmux manager` was run from.
 
 Use `[` and `]` to switch runs in playback.
-Press `x` to export. For a recording, the export starts on the playback
-bar with all of the run chosen, the bar filled between the start and the
-end, `Trim` at its left and `Enter` at its right. A press on the bar takes
-the part's start or end, whichever is closer to the press, moves it there,
-and a drag goes on moving it: with the part at 85% to 95% of the run, a
-press at 80% moves the start. The start and end do not cross. From the keyboard, `S` moves the playhead to
-the start and `E` to the end, and the playback keys then move that end. `[` and `]` change runs and choose all of the new run. Enter goes on;
-Esc cancels the export. HTML and MP4 export the chosen part; an archive
+Press `x` to export. For a recording, the export starts with clip
+selection on the playback bar: all of the run is chosen, the bar filled
+between the clip's start and end, and the Clip Selection window in the
+middle of the screen lists the keys. The first key or press hides the
+window; `?` shows it again. A press on the bar takes the clip's start or
+end, whichever is closer to the press, moves it there, and a drag goes on
+moving it: with the clip at 85% to 95% of the run, a press at 80% moves the
+start. From the keyboard, Space switches between moving the start and the
+end; the start moves first. Left and Right move it slowly, as in playback:
+a press starts it moving that way, another press speeds it up, and the
+other key slows and stops it. Up moves it back one block, a column of the
+bar, and Down forward one block. The start and end do not cross. `[` and
+`]` change runs and choose all of the new run. Enter confirms the clip and
+goes on; Esc cancels the export. HTML and MP4 export the clip; an archive
 holds every run, and an output log the whole log. Choose a file type with
 Up or Down, then press Enter. The filename starts as the suggestion and
 takes the text-field keys; Enter saves. Esc goes back a step. Use an

@@ -127,6 +127,18 @@ void recording_player_range_pick(struct recording_player *p, bool end) {
     p->at = end ? p->to : p->from;
 }
 
+void recording_player_range_toggle(struct recording_player *p) { recording_player_range_pick(p, !p->end_moving); }
+
+/* One block is a column of the bar: the step a press on the bar can make. */
+void recording_player_range_block(struct recording_player *p, int dir) {
+    vcr_stop(&p->transport);
+    uint64_t span = p->end - p->start, block = p->hit.bar_w > 1 ? span / (uint64_t)(p->hit.bar_w - 1) : span / 100;
+    if (!block) block = 1;
+    if (dir < 0) p->at = p->at - low(p) > block ? p->at - block : low(p);
+    else p->at = high(p) - p->at > block ? p->at + block : high(p);
+    follow(p);
+}
+
 bool recording_player_range_part(const struct recording_player *p, uint64_t *from_ns, uint64_t *to_ns) {
     *from_ns = p->from - p->start;
     *to_ns = p->to - p->start;
@@ -216,7 +228,7 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
                            (!cursor.blink || done % TH_SECOND_NS < TH_SECOND_NS / 2);
     struct play_bar bar = {.playing = recording_player_moving(p), .dir = p->transport.dir, .speed = p->transport.v,
                            .done_ns = done, .total_ns = p->end - p->start, .remaining = p->remaining,
-                           .run = p->run, .run_count = p->run_count, .range = p->ranging, .end_moving = p->end_moving,
+                           .run = p->run, .run_count = p->run_count, .range = p->ranging,
                            .from_ns = p->from - p->start, .to_ns = p->to - p->start};
     play_bar_draw(comp, rows - 1, 0, cols, &bar, &p->hit);
     return 0;

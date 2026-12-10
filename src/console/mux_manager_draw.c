@@ -330,6 +330,26 @@ static void draw_export(struct mux *m, struct comp_want *want) {
     }
 }
 
+/* The Clip Selection window, in the middle of the player while the clip
+ * step opens and after ? (the user's design and text). */
+static void draw_clip_help(struct mux *m) {
+    static const char *const lines[] = {
+        "Use the mouse to select the start and end of the clip.",
+        "Use the arrow keys to fine-tune either position.",
+        "",
+        "  \u2190 / \u2192    Fine Adjustment",
+        "  \u2191 / \u2193    Block Adjustment",
+        "  Space    Toggle Start / End",
+        "  Enter    Confirm Selection",
+    };
+    enum { LINES = sizeof(lines) / sizeof(lines[0]) };
+    int h = LINES + 4, w = m->tcols > 61 ? 59 : m->tcols - 2;
+    if (w < 22 || m->arows - 1 < h) return;
+    int y = (m->arows - 1 - h) / 2, x = (m->tcols - w) / 2;
+    mux_draw_frame(m, y, x, h, w, "Clip Selection", "Esc Cancel");
+    for (int i = 0; i < LINES; i++) mux_put(m, y + 2 + i, x + 2, w - 4, lines[i], &ST_BOX);
+}
+
 void mux_manager_draw(struct mux *m, struct comp_want *want) {
     struct mux_manager *g = m->manager;
     want->cursor_visible = false;
@@ -341,7 +361,10 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
         return;
     }
     if (g->player) {
-        if (recording_player_draw(g->player, m->comp, want, m->arows, m->tcols, m->now) == 0) return;
+        if (recording_player_draw(g->player, m->comp, want, m->arows, m->tcols, m->now) == 0) {
+            if (g->export_step == EXPORT_RANGE && g->export_help) draw_clip_help(m);
+            return;
+        }
         recording_player_close(g->player);
         g->player = NULL;
         if (g->playback_only) { m->fl = FL_NONE; return; }

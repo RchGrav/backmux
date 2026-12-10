@@ -7141,7 +7141,8 @@ run_test "pane playback opens in reverse and supports shuttle and fine speed ste
 run_test "the playback bar keeps its end while the pane's recording grows" test_playback_bar_keeps_its_end
 run_test "text fields edit at the cursor: Home, End, arrows, Delete" test_fields_edit_in_place
 register_chat_name_tests
-run_test "export: x chooses the part of the run, then the file type and the filename" test_export_part_of_a_run
+run_test "export: x chooses the clip, then the file type and the filename" test_export_part_of_a_run
+run_test "export: the clip from the keyboard: Space switches the end, Up and Down move it a block, ? shows the keys" test_export_clip_keys
 run_test "exec works in sh, leaves no hook in the shell's environment, and refuses a line that holds text" test_exec_leaves_no_hook
 run_test "exec passes input larger than a pipe, and keys a foreground program reads do not mark the shell's line" test_exec_big_input_and_foreground_keys
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file

@@ -18,7 +18,6 @@ static const struct comp_style ST_REV = {BACKMUX_ATTR_BOLD, 80, 236};   /* cyan:
 static const struct comp_style ST_STOP = {BACKMUX_ATTR_BOLD, 221, 236}; /* yellow: stopped */
 static const struct comp_style ST_CODE = {BACKMUX_ATTR_BOLD, 231, 238};
 static const struct comp_style ST_DIM = {0, 243, 236};
-static const struct comp_style ST_END_ON = {BACKMUX_ATTR_BOLD, 16, 221}; /* the end being moved */
 
 static int put(struct compositor *comp, int row, int col, int max, const char *text, const struct comp_style *st) {
     return max > 0 ? comp_text(comp, row, col, max, text, strlen(text), st) : 0;
@@ -71,8 +70,6 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
      * (their keys still work), the speed, the timecode. The progress bar
      * takes what is left. */
     int time_w = (int)strlen(code) + 1, run_w = run[0] ? (int)strlen(run) + 1 : 0;
-    int ends_w = bar->range ? 5 + 6 : 0; /* "Trim " and " Enter": kept, as they say what the bar does now */
-    width -= ends_w;
     int buttons_w = 3 * BUTTON_W + 1, speed_w = SPEED_W + 1;
     if (width < buttons_w + speed_w + time_w + run_w + BAR_MIN) run_w = 0;
     if (width < buttons_w + speed_w + time_w + BAR_MIN) buttons_w = 0;
@@ -101,11 +98,9 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         put(comp, row, x, run_w - 1, run, &ST_DIM);
         x += run_w;
     }
-    if (bar->range) { /* choosing the part to export: a press on the bar drags the nearer end */
-        put(comp, row, x, 4, "Trim", &ST_END_ON);
-        x += 5;
-    }
-    hit->bar_x = x, hit->bar_w = col + width + (ends_w ? 5 : 0) - x;
+    /* While the clip to export is chosen, a press on the bar drags the
+     * nearer end (recording_player_press). */
+    hit->bar_x = x, hit->bar_w = col + width - x;
     double total = bar->total_ns ? (double)bar->total_ns : 1.0;
     double from = bar->range ? (double)bar->from_ns / total : 0.0;
     double to = bar->range ? (double)bar->to_ns / total : bar->total_ns ? (double)bar->done_ns / total : 1.0;
@@ -115,7 +110,6 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         if (to > 1.0) from = 1.0 - eighth, to = 1.0;
     }
     if (hit->bar_w > 0) draw_progress(comp, row, hit->bar_x, hit->bar_w, from, to, state);
-    if (bar->range) put(comp, row, hit->bar_x + hit->bar_w + 1, 5, "Enter", &ST_DIM);
 }
 
 enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {

@@ -23,6 +23,7 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
     recording_player_range_begin(manager->player);
     manager->status[0] = '\0';
     manager->export_step = EXPORT_RANGE;
+    manager->export_help = true;
 }
 
 /* The export is over or cancelled: the player is as it was before x. */
@@ -37,19 +38,25 @@ static void close_export(struct mux_manager *manager) {
     }
 }
 
-/* The part of the run: S and E pick the end the playback keys move, Enter
- * goes on to the file type, and Esc cancels the export. */
+/* Choosing the clip: Space switches the end the keys move, Up and Down
+ * move it a block, the other playback keys as in playback (Left and Right
+ * finely). Enter goes on to the file type, Esc cancels the export, and ?
+ * shows the Clip Selection window again; any other key hides it. */
 static void range_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
+    bool arrow = len >= 3 && key[0] == 27 && (key[1] == '[' || key[1] == 'O');
+    manager->export_help = len == 1 && key[0] == '?';
     if (len == 1 && key[0] == 27) {
         close_export(manager);
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
         manager->export_run = recording_player_run(manager->player);
         manager->export_part = recording_player_range_part(manager->player, &manager->export_from, &manager->export_to);
         manager->export_step = EXPORT_FORMAT;
-    } else if (len == 1 && (key[0] == 's' || key[0] == 'S' || key[0] == 'e' || key[0] == 'E')) {
-        recording_player_range_pick(manager->player, key[0] == 'e' || key[0] == 'E');
-    } else if (!(len == 1 && (key[0] == 'q' || key[0] == 3 || key[0] == 'x'))) {
+    } else if (len == 1 && key[0] == ' ') {
+        recording_player_range_toggle(manager->player);
+    } else if (arrow && (key[len - 1] == 'A' || key[len - 1] == 'B')) {
+        recording_player_range_block(manager->player, key[len - 1] == 'A' ? -1 : 1);
+    } else if (!(len == 1 && (key[0] == 'q' || key[0] == 3 || key[0] == 'x' || key[0] == '?'))) {
         (void)recording_player_key(manager->player, key, len, m->now);
     }
 }
@@ -294,6 +301,7 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         return;
     }
     m->dirty = true;
+    manager->export_help = false;
     if (manager->dragging) recording_player_seek(manager->player, col);
     else if (!release && (b & 35) == 0) manager->dragging = recording_player_press(manager->player, row, col, m->now);
     if (release) manager->dragging = false;

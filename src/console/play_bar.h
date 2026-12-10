@@ -16,10 +16,9 @@ struct play_bar {
     uint64_t done_ns, total_ns;
     bool remaining;          /* the timecode counts down to the end */
     uint64_t run, run_count; /* run_count 0 or 1: no run label */
-    /* Choosing a part to export: (S)tart and (E)nd at the progress bar's
-     * ends, the one being moved highlighted, and the bar filled from_ns to
-     * to_ns (from the start, as done_ns is) in place of up to the playhead. */
-    bool range, end_moving;
+    /* Choosing the clip to export: the bar filled from_ns to to_ns (from
+     * the start, as done_ns is) in place of up to the playhead. */
+    bool range;
     uint64_t from_ns, to_ns;
 };
 
