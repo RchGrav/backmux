@@ -1377,6 +1377,14 @@ static void write_final_screen(struct broker *b) {
 
 /* ---- the one serve loop ------------------------------------------------- */
 
+/* A client that reaches a closed console reads the process's state from its record. */
+static void close_console(struct broker *b) {
+    if (b->sock_path && *b->sock_path) unlink(b->sock_path);
+    if (b->listener >= 0) close(b->listener);
+    if (b->fifo_writer >= 0) close(b->fifo_writer);
+    b->listener = b->fifo_writer = -1;
+}
+
 static void reap_target(struct broker *b, bool block) {
     if (b->target_done || b->target <= 0) return;
     int st = 0;
@@ -1717,29 +1725,28 @@ static void broker_serve(struct broker *b) {
         }
     }
 
-    /* No more output can come (the program exited, or closed its terminal
-     * and may run on). A request on its way in was read first, for at most
-     * BROKER_SNIFF_MS: it is answered with the exit code, not a closed
-     * console. Then no requests are taken, and the screen is saved at once. */
-    if (b->sock_path && *b->sock_path) unlink(b->sock_path);
-    if (b->listener >= 0) close(b->listener);
-    if (b->fifo_writer >= 0) close(b->fifo_writer);
-    b->listener = b->fifo_writer = -1;
+    /* No more output can come (the program exited, or closed its terminal and may
+     * run on). A request on its way in was read first, for at most BROKER_SNIFF_MS.
+     * The screen is saved at once. An exiting program is reaped on its exit event
+     * (at most 500 ms), and its exit is recorded before the console closes. */
     write_final_screen(b);
-
-    /* A program that closed its terminal and runs on has nothing more to
-     * show, and nothing typed can reach it: whoever is attached is let go
-     * now, not whenever it ends. (A program that is exiting is reaped within
-     * moments; its client leaves below, with the exit recorded.) */
-    for (int i = 0; i < 50 && !b->target_done && b->target > 0; i++) {
+    struct backmux_event_watch ew;
+    backmux_event_watch_init(&ew);
+    bool armed = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target); /* armed before the check */
+    reap_target(b, false);
+    for (int64_t until = now_ms() + 500; armed && !b->target_done && b->target > 0 && now_ms() < until;) {
+        if (backmux_event_watch_wait(&ew, (int)(until - now_ms())) & (BACKMUX_EVENT_PID | BACKMUX_EVENT_TIMEOUT | BACKMUX_EVENT_ERROR)) armed = false;
         reap_target(b, false);
-        if (b->target_done || b->target <= 0) break;
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 10 * 1000000L};
-        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-            continue;
-        }
     }
-    if (!b->target_done && b->target > 0 && cl.fd >= 0) drop_attach(b, &cl);
+    backmux_event_watch_close(&ew);
+    /* A program that closed its terminal and runs on (or exits with no exit event) can show nothing more: the console
+     * closes and lets go of the attach and every request but a wait for the exit (its client reads the last screen and record). */
+    if (!b->target_done && b->target > 0) {
+        close_console(b);
+        if (cl.fd >= 0) drop_attach(b, &cl);
+        for (int i = 0; i < BROKER_MAX_CONTROL; i++)
+            if (ctl[i].fd >= 0 && !(ctl[i].phase == CTL_WAITING && ctl[i].wait.want_exit)) drop_control(&ctl[i]);
+    }
 
     reap_target(b, true);
     write_final_screen(b);
@@ -1755,11 +1762,10 @@ static void broker_serve(struct broker *b) {
             int mark_rc = backmux_mark_run_finished(b->store, b->run_id, status, b->program_pid);
             if (mark_rc == 0 || mark_rc == 1) break;
             struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
-            while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-                continue;
-            }
+            while (nanosleep(&sl, &sl) != 0 && errno == EINTR) continue;
         }
     }
+    close_console(b); /* after the exit is recorded */
     /* Pending waiters learn the outcome: their condition may still hold on
      * the final screen, else they see the exit. */
     int64_t now = now_ms();
