@@ -26,8 +26,8 @@ use super::wakeup::WakeSender;
 use super::{insert_lines, UiContext};
 use crate::acp::harnesses::{find_harness, same_harness_or_id};
 use crate::acp::probe::{
-    discover_and_probe_sandboxed, probe_acp_command_with_sandbox, probe_timeout, CancelPipe,
-    DiscoveredHarness, DiscoveryReport, ProbeSandbox, SignInState,
+    default_sandbox_setup_cmd, discover_and_probe_sandboxed, probe_acp_command_with_sandbox,
+    probe_timeout, CancelPipe, DiscoveredHarness, DiscoveryReport, ProbeSandbox, SignInState,
 };
 use crate::acp::registry::{resolve_home_dir, validate_registry_env, AgentAvailability};
 use crate::acp::registry_detect::find_on_path;
@@ -49,15 +49,15 @@ pub struct PendingReprobe {
     pub handle: Option<JoinHandle<()>>,
 }
 
-fn build_probe_sandbox(home: &Path, spawner: Option<SandboxSpawnFn>) -> Option<ProbeSandbox> {
-    let spawner = spawner?;
+fn build_probe_sandbox(home: &Path, spawner: Option<SandboxSpawnFn>) -> ProbeSandbox {
     let (policy_name, sandbox_mode) = resolve_launch_policy_and_sandbox(None, false);
-    Some(ProbeSandbox {
+    ProbeSandbox {
         home: home.to_path_buf(),
         policy_name,
         sandbox_mode,
         spawner,
-    })
+        setup_cmd: default_sandbox_setup_cmd(),
+    }
 }
 
 /// Spawns parallel local harness discovery and ACP sign-in probing on a
@@ -69,7 +69,7 @@ pub(super) fn spawn_discovery(
     wake: Option<WakeSender>,
 ) -> io::Result<PendingDiscovery> {
     let home = resolve_home_dir().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let sandbox = build_probe_sandbox(&home, sandbox_spawn);
+    let sandbox = Some(build_probe_sandbox(&home, sandbox_spawn));
     let cancel = CancelPipe::new()?;
     let cancel_bg = Arc::clone(&cancel);
     let path_var = std::env::var("PATH").unwrap_or_default();
@@ -116,7 +116,7 @@ pub(super) fn spawn_reprobe(
     let (tx, rx) = mpsc::channel();
     let handle = thread::spawn(move || {
         let state =
-            probe_acp_command_with_sandbox(&argv, &env, &cwd, timeout, &cancel_bg, sandbox.as_ref());
+            probe_acp_command_with_sandbox(&argv, &env, &cwd, timeout, &cancel_bg, Some(&sandbox));
         if !cancel_bg.is_cancelled() {
             let _ = tx.send(state);
             if let Some(w) = wake {
@@ -455,6 +455,12 @@ pub(super) fn format_reprobe_failure(display_name: &str, state: &SignInState) ->
         }
         SignInState::NeedsAdapter => {
             format!("{name} needs its adapter downloaded before sign-in can be checked.")
+        }
+        SignInState::SandboxUnavailable { setup_cmd, .. } => {
+            format!(
+                "Sandbox unavailable for {name}; run {} or press Esc to skip.",
+                sanitize_agent_text(setup_cmd)
+            )
         }
         SignInState::SignedIn => format!("{name} is signed in."),
     }

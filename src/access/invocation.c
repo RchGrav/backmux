@@ -65,3 +65,21 @@ int backmux_init_personal_store(const struct backmux_invocation *inv, struct bac
     const char *home = inv && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
     return backmux_init_user_store_from_home(home, store);
 }
+
+int backmux_resolve_home(const struct backmux_invocation *inv, char *out, size_t cap) {
+    if (!out || cap == 0) return -1;
+    out[0] = '\0';
+    if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] == '/') {
+        return backmux_checked_snprintf(out, cap, "%s", inv->invoking_home) == 0 ? 0 : -1;
+    }
+    const char *env_home = getenv("HOME");
+    if (env_home != NULL) {
+        if (env_home[0] != '/') return -1; /* refuse empty or relative HOME */
+        return backmux_checked_snprintf(out, cap, "%s", env_home) == 0 ? 0 : -1;
+    }
+    struct backmux_passwd_entry pw;
+    if (backmux_lookup_passwd_by_uid(geteuid(), &pw) == 0 && pw.home[0] == '/') {
+        return backmux_checked_snprintf(out, cap, "%s", pw.home) == 0 ? 0 : -1;
+    }
+    return -1;
+}

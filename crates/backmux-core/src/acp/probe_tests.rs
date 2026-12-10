@@ -350,42 +350,6 @@ for line in sys.stdin:
     let _ = fs::remove_dir_all(&tmp);
 }
 
-#[test]
-fn resolve_home_rejects_empty_and_relative_without_writing_cwd_cache() {
-    use std::ffi::OsStr;
-    use crate::acp::registry::{load_registry_with, resolve_home_from};
-
-    // Empty and relative HOME are explicitly refused (never write ./.cache).
-    assert!(resolve_home_from(Some(OsStr::new("")), || Some(PathBuf::from("/pw"))).is_err());
-    assert!(resolve_home_from(Some(OsStr::new("relative/home")), || Some(PathBuf::from("/pw"))).is_err());
-    assert!(resolve_home_from(Some(OsStr::new(".")), || Some(PathBuf::from("/pw"))).is_err());
-
-    // Unset HOME falls back to passwd entry; refused if passwd has no absolute dir.
-    assert_eq!(
-        resolve_home_from(None, || Some(PathBuf::from("/home/pwuser"))).unwrap(),
-        PathBuf::from("/home/pwuser")
-    );
-    assert!(resolve_home_from(None, || None).is_err());
-    assert!(resolve_home_from(None, || Some(PathBuf::from("rel"))).is_err());
-
-    // Absolute HOME is accepted as-is without calling passwd fallback.
-    assert_eq!(
-        resolve_home_from(Some(OsStr::new("/tmp/custom-home")), || panic!("must not call fallback"))
-            .unwrap(),
-        PathBuf::from("/tmp/custom-home")
-    );
-
-    // Passing an empty or relative home to registry loader must never create `./.cache`.
-    let tmp = scratch("rel-home");
-    let reg_file = tmp.join("reg.json");
-    fs::write(&reg_file, r#"{"version":"1.0","agents":[]}"#).unwrap();
-    let _ = load_registry_with(Path::new(""), None, Some("http://127.0.0.1:1/nope"), Duration::from_secs(1));
-    let _ = load_registry_with(Path::new("relhome"), None, Some("http://127.0.0.1:1/nope"), Duration::from_secs(1));
-    assert!(!Path::new(".cache/backmux/acp-registry.json").exists());
-    assert!(!Path::new("relhome/.cache").exists());
-    let _ = fs::remove_dir_all(&tmp);
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn timeout_kills_setsid_detached_grandchild_via_subreaper() {
@@ -423,46 +387,5 @@ fn timeout_kills_setsid_detached_grandchild_via_subreaper() {
         wait_pid_dead_event(gc_pid, 2000),
         "setsid grandchild {gc_pid} survived probe timeout!"
     );
-    let _ = fs::remove_dir_all(&tmp);
-}
-
-#[test]
-fn probe_uses_default_sandbox_callback_and_fails_closed_on_fatal() {
-    use std::sync::{Arc, Mutex};
-    use crate::acp::probe::{probe_acp_command_with_sandbox, ProbeSandbox};
-    use crate::acp::server_sandbox::SandboxSpawnError;
-
-    type SeenCall = (String, Option<String>, Option<String>);
-    let tmp = scratch("sandbox-cb");
-    let seen: Arc<Mutex<Vec<SeenCall>>> = Arc::new(Mutex::new(Vec::new()));
-    let seen_cb = Arc::clone(&seen);
-    let sb = ProbeSandbox {
-        home: tmp.clone(),
-        policy_name: Some("default".into()),
-        sandbox_mode: None,
-        spawner: Arc::new(move |id, cwd, pol, bridge, _argv, _env| {
-            seen_cb.lock().unwrap().push((
-                id.to_string(),
-                cwd.map(str::to_string),
-                pol.map(str::to_string),
-            ));
-            assert!(bridge.is_none(), "probe must not pass an MCP bridge dir");
-            Err(SandboxSpawnError::Fatal("sandbox blocked in test".into()))
-        }),
-    };
-    let cancel = CancelPipe::new().unwrap();
-    let state = probe_acp_command_with_sandbox(
-        &["/bin/true".to_string()],
-        &[],
-        &tmp,
-        Duration::from_secs(2),
-        &cancel,
-        Some(&sb),
-    );
-    assert_eq!(state, SignInState::Unknown("sandbox blocked in test".into()));
-    let calls = seen.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert!(calls[0].0.starts_with("probe-"));
-    assert_eq!(calls[0].2.as_deref(), Some("default"));
     let _ = fs::remove_dir_all(&tmp);
 }

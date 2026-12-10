@@ -37,22 +37,9 @@ bool cli_bare_argv(int *argc, char ***argv, int *exit_rc) {
         return true;
     }
     struct backmux_invocation inv;
-    const char *home = NULL;
-    char pw_home[BACKMUX_PATH_MAX] = "";
-    if (backmux_detect_invocation(&inv, false) == 0 && inv.euid_root && inv.have_sudo_user && inv.invoking_home[0]) {
-        home = inv.invoking_home;
-    } else {
-        const char *env_home = getenv("HOME");
-        if (env_home && env_home[0] == '/') {
-            home = env_home;
-        } else if (!env_home || !*env_home) {
-            struct backmux_passwd_entry pw;
-            if (backmux_lookup_passwd_by_uid(getuid(), &pw) == 0 && pw.home[0] == '/' &&
-                backmux_checked_snprintf(pw_home, sizeof(pw_home), "%s", pw.home) == 0)
-                home = pw_home;
-        }
-        /* Reject relative HOME (matching Rust resolve_home_dir). */
-    }
+    const struct backmux_invocation *inv_ptr = backmux_detect_invocation(&inv, false) == 0 ? &inv : NULL;
+    char home_buf[BACKMUX_PATH_MAX] = "";
+    const char *home = backmux_resolve_home(inv_ptr, home_buf, sizeof(home_buf)) == 0 ? home_buf : NULL;
     char start_val[32] = "";
     int start_rc = (home && *home) ? backmux_settings_get(home, "start", start_val, sizeof(start_val)) : -1;
     if (start_rc == 0 && !strcmp(start_val, "interface") &&

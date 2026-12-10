@@ -7,6 +7,7 @@
  * public console.h surface. */
 #include "backmux/config.h"
 #include "backmux/console.h"
+#include "backmux/store.h"
 
 /* Framed attach clients send a version signature before their first frame.
  * Keep these bytes stable so clients can attach to brokers across upgrades. */

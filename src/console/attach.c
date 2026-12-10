@@ -757,7 +757,7 @@ int backmux_run_native_console(const char *sock_path) {
         char back[BACKMUX_PATH_MAX] = "";
         bool handed_back = false;
         static const unsigned char none[1];
-        int rc = backmux_mux_run(g_mux_store, g_chat_name, cur, 0, none, 0, back, sizeof(back), &handed_back);
+        int rc = backmux_mux_run(g_mux_store, g_chat_name, cur, backmux_shell_start_cmd(backmux_console_home()), none, 0, back, sizeof(back), &handed_back);
         backmux_console_term_release();
         if (rc == 3) g_gone = true; /* the console was not there to attach */
         return rc;

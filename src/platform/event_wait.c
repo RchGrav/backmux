@@ -246,6 +246,11 @@ unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms)
     return mask;
 }
 
+unsigned backmux_event_watch_drain(struct backmux_event_watch *w) {
+    if (!w || w->watch_fd < 0) return BACKMUX_EVENT_NONE;
+    return drain_watch_fd(w);
+}
+
 void backmux_event_watch_close(struct backmux_event_watch *w) {
     if (!w) return;
     if (w->watch_fd >= 0) close(w->watch_fd);

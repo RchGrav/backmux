@@ -358,6 +358,7 @@ pub fn spawn_probe(
             if child_pid == 0 {
                 libc::setpgid(0, 0);
                 libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
                 if libc::getppid() != sup_self {
                     libc::_exit(1);

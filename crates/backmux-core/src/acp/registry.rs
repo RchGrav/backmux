@@ -129,12 +129,18 @@ impl Platform {
     }
 }
 
-/// Resolves the user's absolute home directory: uses `HOME` when set (refusing
-/// empty or relative values), and falls back to the current effective UID's
-/// passwd entry (`getpwuid_r`) only when `HOME` is unset.
+/// Resolves the user's absolute home directory using one shared rule matching
+/// C `backmux_resolve_home`:
+/// 1. When running as root under `sudo` (`geteuid() == 0` with valid
+///    `SUDO_UID`/`SUDO_GID`/`SUDO_USER`), uses the invoking user's absolute home.
+/// 2. Otherwise uses `HOME` when set (refusing empty or relative values).
+/// 3. Falls back to `getpwuid_r(geteuid())` only when `HOME` is unset.
 pub fn resolve_home_dir() -> Result<PathBuf, String> {
+    if let Some(sudo_home) = sudo_invoking_home_dir() {
+        return Ok(sudo_home);
+    }
     let env_home = std::env::var_os("HOME");
-    resolve_home_from(env_home.as_deref(), passwd_home_dir)
+    resolve_home_from(env_home.as_deref(), || passwd_home_for_uid(unsafe { libc::geteuid() }))
 }
 
 /// Pure testable implementation of [`resolve_home_dir`].
@@ -158,8 +164,26 @@ pub fn resolve_home_from(
     }
 }
 
-fn passwd_home_dir() -> Option<PathBuf> {
-    let uid = unsafe { libc::geteuid() };
+fn sudo_invoking_home_dir() -> Option<PathBuf> {
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    let su = std::env::var("SUDO_UID").ok()?;
+    let sg = std::env::var("SUDO_GID").ok()?;
+    let sn = std::env::var("SUDO_USER").ok()?;
+    if sn.is_empty() || sg.parse::<libc::gid_t>().is_err() {
+        return None;
+    }
+    let uid = su.parse::<libc::uid_t>().ok()?;
+    let pw_home = passwd_home_for_uid(uid)?;
+    if pw_home.is_absolute() {
+        Some(pw_home)
+    } else {
+        None
+    }
+}
+
+fn passwd_home_for_uid(uid: libc::uid_t) -> Option<PathBuf> {
     let mut buf_len = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
         n if n > 0 => n as usize,
         _ => 16_384,
