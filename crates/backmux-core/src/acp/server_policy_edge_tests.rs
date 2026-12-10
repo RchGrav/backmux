@@ -313,8 +313,7 @@ fn sandbox_unavailable_falls_back_to_ask_and_logs_sandbox_fallback() {
         "explicit --sandbox must fail closed: {explicit_err}"
     );
 
-    // Implicit policy sandbox (sandbox: None) falls back cleanly to Ask and logs sandbox_fallback.
-    let (bound_tx, bound_rx) = mpsc::channel();
+    // Implicit policy sandbox (sandbox: None) also fails closed rather than falling back to Ask.
     let cfg = AcpServerConfig {
         id: "fb1".into(),
         store_dir: store.clone(),
@@ -326,33 +325,14 @@ fn sandbox_unavailable_falls_back_to_ask_and_logs_sandbox_fallback() {
         policy: BrokerPolicy::Named(default_policy()),
         sandbox: None,
         sandbox_policy_name: Some("default".into()),
-        sandbox_spawn: Some(Arc::new(move |_, _, _, _, _, _| {
-            let _ = bound_tx.send(());
+        sandbox_spawn: Some(Arc::new(|_, _, _, _, _, _| {
             Err(SandboxSpawnError::Unavailable("userns blocked".into()))
         })),
     };
-
-    let sock = store.join("console").join("fb1.acp.sock");
-    let srv = thread::spawn(move || run_acp_server(&cfg, None));
-    bound_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    let mut c = TestClient::connect(&sock);
-    let (_, jresp) = join(&mut c, 1, "fb-1");
-    let meta = &jresp["result"]["_meta"]["backmux"];
-    assert_eq!(meta["sandboxed"], false);
-    assert_eq!(meta["policyMode"], "ask", "fallback must be Ask, never default/allow-all");
-    assert!(meta["sandboxFallback"]
-        .as_str()
-        .unwrap_or("")
-        .contains("userns blocked"));
-
-    let seg1 = store.join("logs").join("fb1.acp.1");
-    let records = EventLog::read_from(&seg1, 0).unwrap();
-    assert!(records.iter().any(|r| r.msg["type"] == "sandbox_fallback"));
-
-    // Ask the mini_agent to exit cleanly so `srv` terminates cleanly.
-    c.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": {"sessionId": "fb-1", "prompt": []}}));
-    let _ = c.recv_until_id(2);
-    drop(c);
-    let _ = srv.join();
+    let implicit_err = run_acp_server(&cfg, None).unwrap_err();
+    assert!(
+        implicit_err.to_string().contains("userns blocked"),
+        "default-sandboxed policy must fail closed on userns refusal: {implicit_err}"
+    );
     let _ = fs::remove_dir_all(&store);
 }

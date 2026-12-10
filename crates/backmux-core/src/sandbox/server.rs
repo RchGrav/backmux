@@ -36,6 +36,7 @@ pub struct ProxyServerConfig {
     pub allow_hosts: Vec<String>,
     pub ports: Vec<PortForward>,
     pub allow_loopback: bool,
+    pub bind_tcp_proxy: bool,
     pub ready_fd: i32,
     pub life_fd: i32,
 }
@@ -43,6 +44,7 @@ pub struct ProxyServerConfig {
 struct BoundListeners {
     _lock: fs::File,
     proxy: UnixListener,
+    tcp_proxy: Option<(TcpListener, u16)>,
     ctl: UnixListener,
     ports: Vec<(TcpListener, PathBuf)>,
 }
@@ -184,6 +186,19 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         let ctl_sock = cfg.sandbox_dir.join("ctl.sock");
         let proxy_listener = bind_unix_0600(&proxy_sock)
             .map_err(|e| format!("cannot bind proxy socket: {e}"))?;
+        let tcp_proxy = if cfg.bind_tcp_proxy {
+            let tcp = TcpListener::bind("127.0.0.1:0")
+                .map_err(|e| format!("cannot bind loopback TCP proxy: {e}"))?;
+            tcp.set_nonblocking(true)
+                .map_err(|e| format!("cannot set TCP proxy nonblocking: {e}"))?;
+            let port = tcp
+                .local_addr()
+                .map_err(|e| format!("cannot read TCP proxy port: {e}"))?
+                .port();
+            Some((tcp, port))
+        } else {
+            None
+        };
         let ctl_listener = bind_unix_0600(&ctl_sock)
             .map_err(|e| format!("cannot bind control socket: {e}"))?;
 
@@ -204,6 +219,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         Ok(BoundListeners {
             _lock: lock_file,
             proxy: proxy_listener,
+            tcp_proxy,
             ctl: ctl_listener,
             ports: port_listeners,
         })
@@ -212,6 +228,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     let BoundListeners {
         _lock: lock_file,
         proxy: proxy_listener,
+        tcp_proxy,
         ctl: ctl_listener,
         ports: port_listeners,
     } = match setup_res {
@@ -236,9 +253,15 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         blocked_log: init_blocked_log(&cfg.sandbox_dir),
     });
 
-    notify_ready(cfg.ready_fd, b"R");
+    if let Some((_, port)) = &tcp_proxy {
+        let ready = format!("R{port}");
+        notify_ready(cfg.ready_fd, ready.as_bytes());
+    } else {
+        notify_ready(cfg.ready_fd, b"R");
+    }
 
-    let mut fds: Vec<libc::pollfd> = Vec::with_capacity(3 + port_listeners.len());
+    let proxy_sock_path = bridge_dir.join("proxy.sock");
+    let mut fds: Vec<libc::pollfd> = Vec::with_capacity(4 + port_listeners.len());
     fds.push(libc::pollfd {
         fd: proxy_listener.as_raw_fd(),
         events: libc::POLLIN,
@@ -248,6 +271,15 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         fd: ctl_listener.as_raw_fd(),
         events: libc::POLLIN,
         revents: 0,
+    });
+    let tcp_proxy_idx = tcp_proxy.as_ref().map(|(tcp, _)| {
+        let idx = fds.len();
+        fds.push(libc::pollfd {
+            fd: tcp.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        idx
     });
     let life_idx = if cfg.life_fd >= 0 {
         let idx = fds.len();
@@ -352,6 +384,34 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
             }
         }
 
+        if let (Some(ti), Some((tcp, _))) = (tcp_proxy_idx, &tcp_proxy) {
+            if fds[ti].revents & libc::POLLIN != 0 {
+                loop {
+                    match tcp.accept() {
+                        Ok((stream, _)) => {
+                            let Some(guard) = ConnGuard::try_acquire(&active_conns, MAX_ACTIVE_CONNS) else {
+                                drop(stream);
+                                continue;
+                            };
+                            let sp = proxy_sock_path.clone();
+                            let _ = thread::Builder::new()
+                                .name("bm-tcp-proxy".to_string())
+                                .spawn(move || {
+                                    let _guard = guard;
+                                    relay_port_forward(stream, sp);
+                                });
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            // No OS event reports a freed descriptor after EMFILE/ENFILE.
+                            thread::sleep(ACCEPT_ERR_BACKOFF);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         for (idx, (tcp, port_sock)) in port_listeners.iter().enumerate() {
             if fds[port_base + idx].revents & libc::POLLIN != 0 {
                 loop {
@@ -382,6 +442,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     }
 
     drop(port_listeners);
+    drop(tcp_proxy);
     drop(ctl_listener);
     drop(proxy_listener);
     drop(lock_file);

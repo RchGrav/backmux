@@ -118,10 +118,9 @@ current directory or starts one (Esc cancels startup and leaves it idle).
 /agent <harness> -- <command> runs <command> as the agent, and /agent <id>
 attaches to a running broker. Agents started with /agent or default-agent run
 sandboxed under the default policy unless --no-sandbox or a policy with
-sandbox off is given. Policy or sandbox configuration errors refuse the
-launch. If the kernel or environment refuses the sandbox (missing user
-namespaces, AppArmor, or root), the agent runs unsandboxed and permissions
-fall back to ask (or allow-all with --dangerously-skip-permissions). The
+sandbox off is given. Policy errors or sandbox refusals (missing user
+namespaces, AppArmor, or root) refuse the launch with the reason and setup
+command; pass --no-sandbox to run unsandboxed with ask permissions. The
 broker is a server record: it keeps running after the interface exits, and
 backmux end <id> stops it.
 

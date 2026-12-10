@@ -100,6 +100,7 @@ fn proxy_allows_blocks_sni_smuggling_body_framing_and_live_cuts_open_tunnel() {
             allow_hosts: vec!["127.0.0.1".to_string(), "localhost".to_string()],
             ports: vec![],
             allow_loopback: true,
+            bind_tcp_proxy: false,
             ready_fd: ready_pipe[1],
             life_fd: life_pipe[0],
         })
@@ -205,6 +206,7 @@ fn proxy_blocks_ssrf_non_80_http_non_443_connect_at_sign_and_caps_blocked_log() 
             allow_hosts: vec!["127.0.0.1".to_string(), "github.com".to_string()],
             ports: vec![],
             allow_loopback: false,
+            bind_tcp_proxy: false,
             ready_fd: ready_pipe[1],
             life_fd: life_pipe[0],
         })
@@ -307,6 +309,7 @@ fn proxy_relays_early_401_response_during_large_upload() {
             allow_hosts: vec!["127.0.0.1".to_string()],
             ports: vec![],
             allow_loopback: true,
+            bind_tcp_proxy: false,
             ready_fd: ready_pipe[1],
             life_fd: life_pipe[0],
         })
@@ -391,6 +394,7 @@ fn connect_revoked_before_client_hello_sends_zero_bytes_upstream() {
             allow_hosts: vec!["localhost".to_string()],
             ports: vec![],
             allow_loopback: true,
+            bind_tcp_proxy: false,
             ready_fd: ready_pipe[1],
             life_fd: life_pipe[0],
         })
@@ -432,6 +436,62 @@ fn connect_revoked_before_client_hello_sends_zero_bytes_upstream() {
     unsafe {
         libc::close(life_pipe[1]);
     }
+    server_thread.join().unwrap();
+    assert!(!dir.exists());
+}
+
+#[test]
+fn tcp_loopback_proxy_allows_and_blocks_hosts() {
+    let srv = TcpListener::bind("127.0.0.1:0").unwrap();
+    let srv_port = srv.local_addr().unwrap().port();
+    thread::spawn(move || {
+        if let Ok((mut s, _)) = srv.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+        }
+    });
+
+    let dir = temp_dir("bm-tcp-proxy");
+    let mut ready_pipe = [-1i32; 2];
+    let mut life_pipe = [-1i32; 2];
+    assert_eq!(unsafe { libc::pipe(ready_pipe.as_mut_ptr()) }, 0);
+    assert_eq!(unsafe { libc::pipe(life_pipe.as_mut_ptr()) }, 0);
+
+    let srv_dir = dir.clone();
+    let server_thread = thread::spawn(move || {
+        let _ = run_proxy_server(ProxyServerConfig {
+            sandbox_dir: srv_dir,
+            network_name: "default".to_string(),
+            allow_hosts: vec!["127.0.0.1".to_string()],
+            ports: vec![],
+            allow_loopback: true,
+            bind_tcp_proxy: true,
+            ready_fd: ready_pipe[1],
+            life_fd: life_pipe[0],
+        });
+    });
+
+    let mut ready_buf = [0u8; 32];
+    let n = unsafe { libc::read(ready_pipe[0], ready_buf.as_mut_ptr().cast(), ready_buf.len()) };
+    unsafe { libc::close(ready_pipe[0]); }
+    assert!(n > 1 && ready_buf[0] == b'R');
+    let port: u16 = std::str::from_utf8(&ready_buf[1..n as usize]).unwrap().trim().parse().unwrap();
+    assert!(port > 0);
+
+    let tcp_req = |req: &str| {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let ok = tcp_req(&format!("GET http://127.0.0.1:{srv_port}/ HTTP/1.1\r\nHost: 127.0.0.1:{srv_port}\r\nConnection: close\r\n\r\n"));
+    assert!(ok.contains("200 OK") && ok.ends_with("OK"), "got: {ok}");
+    let blk = tcp_req("GET http://blocked.example/ HTTP/1.1\r\nHost: blocked.example\r\nConnection: close\r\n\r\n");
+    assert!(blk.contains("403 Forbidden") && blk.contains("X-Backmux-Blocked: blocked.example"), "got: {blk}");
+
+    unsafe { libc::close(life_pipe[1]); }
     server_thread.join().unwrap();
     assert!(!dir.exists());
 }

@@ -104,8 +104,82 @@ static bool is_writable_sandbox_source(const struct backmux_sandbox_cfg *sb, con
     return false;
 }
 
+/* Returns true if any symlink encountered while resolving `path` lives inside
+ * an agent-writable directory (so a sandboxed agent could have planted it to
+ * expose arbitrary host directories read-only). */
+static bool has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path) {
+    if (!sb || !path || path[0] != '/') return false;
+    char work[PATH_MAX];
+    if (backmux_checked_snprintf(work, sizeof(work), "%s", path) != 0) return true;
+    for (int depth = 0; depth < 40; depth++) {
+        char cur[PATH_MAX] = "/";
+        size_t cur_len = 1;
+        const char *p = work;
+        bool restarted = false;
+        while (*p) {
+            while (*p == '/') p++;
+            if (!*p) break;
+            const char *seg = p;
+            while (*p && *p != '/') p++;
+            size_t seglen = (size_t)(p - seg);
+            if (seglen == 1 && seg[0] == '.') continue;
+            if (seglen == 2 && seg[0] == '.' && seg[1] == '.') {
+                if (cur_len > 1) {
+                    char *sl = strrchr(cur, '/');
+                    if (sl == cur) { cur[1] = '\0'; cur_len = 1; }
+                    else if (sl) { *sl = '\0'; cur_len = (size_t)(sl - cur); }
+                }
+                continue;
+            }
+            char parent[PATH_MAX];
+            memcpy(parent, cur, cur_len + 1);
+            if (cur_len > 1) {
+                if (cur_len + 1 + seglen >= sizeof(cur)) return true;
+                cur[cur_len++] = '/';
+            } else if (cur_len + seglen >= sizeof(cur)) {
+                return true;
+            }
+            memcpy(cur + cur_len, seg, seglen);
+            cur_len += seglen;
+            cur[cur_len] = '\0';
+
+            struct stat st;
+            if (lstat(cur, &st) != 0) return false;
+            if (S_ISLNK(st.st_mode)) {
+                if (is_writable_sandbox_source(sb, cur) || is_writable_sandbox_source(sb, parent)) {
+                    return true;
+                }
+                char parent_res[PATH_MAX];
+                if (realpath(parent, parent_res) && is_writable_sandbox_source(sb, parent_res)) {
+                    return true;
+                }
+                char target[PATH_MAX];
+                ssize_t n = readlink(cur, target, sizeof(target) - 1);
+                if (n <= 0) return true;
+                target[n] = '\0';
+                char next[PATH_MAX];
+                int rc;
+                if (target[0] == '/') {
+                    rc = backmux_checked_snprintf(next, sizeof(next), "%s%s", target, p);
+                } else if (strcmp(parent, "/") == 0) {
+                    rc = backmux_checked_snprintf(next, sizeof(next), "/%s%s", target, p);
+                } else {
+                    rc = backmux_checked_snprintf(next, sizeof(next), "%s/%s%s", parent, target, p);
+                }
+                if (rc != 0) return true;
+                memcpy(work, next, strlen(next) + 1);
+                restarted = true;
+                break;
+            }
+        }
+        if (!restarted) return false;
+    }
+    return true;
+}
+
 static void add_ro_mount(struct backmux_sandbox_cfg *sb, const char *target, bool want_dir) {
     if (!sb || !target || target[0] != '/' || sb->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) return;
+    if (has_writable_symlink_component(sb, target)) return;
     char resolved[PATH_MAX];
     if (!realpath(target, resolved)) return;
     struct stat st;
@@ -188,6 +262,7 @@ static void maybe_expose_sibling_lib(struct backmux_sandbox_cfg *sb, const char 
  * lives under `/run`, also prepends the resolved real directory to sandbox PATH. */
 static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bin_path, bool include_sibling_lib) {
     if (!sb || !bin_path || bin_path[0] != '/') return;
+    if (has_writable_symlink_component(sb, bin_path)) return;
     char dir[BACKMUX_PATH_MAX];
     if (parent_dir_of(bin_path, dir, sizeof(dir))) {
         char dir_res[PATH_MAX];

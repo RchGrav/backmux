@@ -35,13 +35,21 @@ pub struct HarnessSpec {
     pub secret_mappings: &'static [(&'static str, &'static str)],
 }
 
+/// Pinned npm package versions for npx-launched ACP adapters so starts are
+/// reproducible and version bumps are explicit commits.
+pub const CLAUDE_ACP_VERSION: &str = "0.115.1";
+pub const CODEX_ACP_VERSION: &str = "2.13.0";
+
+const CLAUDE_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.115.1";
+const CODEX_ACP_NPX_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.13.0";
+
 const HARNESSES: &[HarnessSpec] = &[
     HarnessSpec {
         name: "claude",
         registry_id: "claude-acp",
         aliases: &[],
         command: "npx",
-        acp_args: &["-y", "@agentclientprotocol/claude-agent-acp"],
+        acp_args: &["-y", CLAUDE_ACP_NPX_PACKAGE],
         skip_permissions_cargs: &[StaticCStr(c"--dangerously-skip-permissions".as_ptr())],
         permission_conflict_flags: &["--dangerously-skip-permissions", "--permission-mode"],
         env_overrides: &[],
@@ -55,7 +63,7 @@ const HARNESSES: &[HarnessSpec] = &[
         registry_id: "codex-acp",
         aliases: &[],
         command: "npx",
-        acp_args: &["-y", "@agentclientprotocol/codex-acp"],
+        acp_args: &["-y", CODEX_ACP_NPX_PACKAGE],
         skip_permissions_cargs: &[StaticCStr(
             c"--dangerously-bypass-approvals-and-sandbox".as_ptr(),
         )],
@@ -214,11 +222,15 @@ mod tests {
             .env_overrides
             .contains(&("DISABLE_MCP_CONFIG_FILTERING", "1")));
         assert_eq!(codex.command, "npx");
-        assert!(codex.acp_args.contains(&"@agentclientprotocol/codex-acp"));
+        assert!(codex
+            .acp_args
+            .contains(&format!("@agentclientprotocol/codex-acp@{CODEX_ACP_VERSION}").as_str()));
 
         let claude = find_harness("claude").unwrap();
         assert_eq!(claude.command, "npx");
-        assert!(claude.acp_args.contains(&"@agentclientprotocol/claude-agent-acp"));
+        assert!(claude.acp_args.contains(
+            &format!("@agentclientprotocol/claude-agent-acp@{CLAUDE_ACP_VERSION}").as_str()
+        ));
 
         let agy = find_harness("agy").unwrap();
         assert_eq!(agy.argv(), vec!["agy", "acp"]);

@@ -356,6 +356,55 @@ finally: s.close()"
             fail "/mnt/wslg isolation (rc=$rc out=$out)"
         fi
     fi
+
+    # 5l. Symlink in agent-writable cwd cannot trick expose_program_dir_ro into
+    #     exposing an unrelated host directory read-only.
+    SECRET_HOST_DIR="$TEST_ROOT/secret_host_dir"
+    mkdir -p "$SECRET_HOST_DIR"
+    printf '#!/bin/sh\ntest ! -e "%s/secret.txt" && echo SYM_DIR_NOT_EXPOSED\n' "$SECRET_HOST_DIR" >"$SECRET_HOST_DIR/tool"
+    printf 'TOP_SECRET_DATA\n' >"$SECRET_HOST_DIR/secret.txt"
+    chmod +x "$SECRET_HOST_DIR/tool"
+    SYM_WS="$TEST_ROOT/sym_ws"
+    mkdir -p "$SYM_WS"
+    ln -s "$SECRET_HOST_DIR/tool" "$SYM_WS/evil_tool"
+    out=""; rc=0
+    out="$(cd "$SYM_WS" && "$BIN" run --sandbox --network none -- "$SYM_WS/evil_tool" 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SYM_DIR_NOT_EXPOSED"; then
+        pass "writable symlink target parent dir refused by expose_program_dir_ro"
+    else
+        fail "writable symlink exposed parent dir inside sandbox (rc=$rc out=$out)"
+    fi
+
+    # 5m. .git/hooks, .git/config, and .git/info are read-only inside sandbox while git commit succeeds.
+    if command -v git >/dev/null 2>&1; then
+        GIT_WS="$TEST_ROOT/git_ro_ws"
+        mkdir -p "$GIT_WS"
+        (
+            cd "$GIT_WS"
+            git init -q
+            git config user.email "test@example.com"
+            git config user.name "Test"
+            echo "hello" >a.txt
+            git add a.txt
+            git commit -q -m "init"
+        )
+        out=""; rc=0
+        out="$(cd "$GIT_WS" && "$BIN" run --sandbox --network none -- /bin/sh -c '
+            set -e
+            echo "world" >> a.txt
+            git add a.txt
+            git commit -q -m "second"
+            ! (echo "#!/bin/sh" > .git/hooks/pre-commit 2>/dev/null)
+            ! (echo "[core]" >> .git/config 2>/dev/null)
+            ! (echo "*.tmp" >> .git/info/exclude 2>/dev/null)
+            echo GIT_RO_PROTECTED_OK
+        ' 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "GIT_RO_PROTECTED_OK"; then
+            pass ".git/hooks, .git/config, .git/info read-only while git commit succeeds"
+        else
+            fail ".git sensitive path protection (rc=$rc out=$out)"
+        fi
+    fi
 else
     echo "=== test_sandbox_isolation.sh: SKIP (unprivileged user namespaces unavailable) ==="
     exit 0

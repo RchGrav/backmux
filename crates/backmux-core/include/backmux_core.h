@@ -381,6 +381,7 @@ typedef struct {
     const bm_sandbox_port_t *ports;
     size_t port_count;
     int allow_loopback;
+    int bind_tcp_proxy;
     int ready_fd;
     int life_fd;
 } bm_sandbox_proxy_cfg_t;

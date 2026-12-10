@@ -855,12 +855,11 @@ The rest of this section is **(filled in)** unless marked.
    - macOS: `sandbox-exec` with a profile Backmux writes. Apple marks it
      deprecated.
 8. When a sandbox with the requested options cannot be made, terminal
-   launches and explicit `--sandbox` or misconfigured policy launches are
-   refused with the reason. For implicit default-sandboxed ACP brokers, a
-   kernel/environment sandbox refusal (missing user namespaces, AppArmor, or
-   running as root) falls back to running unsandboxed with permissions set to
-   `ask` and prints a clear notice. A program never runs unsandboxed, or less
-   sandboxed than asked, without saying so.
+   launches, explicit `--sandbox` launches, misconfigured policy launches, and
+   default-sandboxed ACP brokers are refused with the reason (including the
+   `sudo backmux sandbox setup` command when AppArmor blocks user namespaces).
+   Pass `--no-sandbox` explicitly to run an agent unsandboxed. A program never
+   runs unsandboxed, or less sandboxed than asked, without saying so.
 9. Because agents run with their own checks off, a harness does not build
    its own sandbox inside Backmux's (for example Claude Code's), so nested
    namespaces are not needed.

@@ -10,9 +10,9 @@
  * which creates the namespace without capabilities) the ID-map write after it. */
 static void set_userns_refused(char *err, size_t err_cap, const char *step) {
     backmux_sandbox_set_err(err, err_cap,
-                            "sandbox requires unprivileged user namespaces (%s: Permission denied). "
-                            "On Ubuntu 24.04+, kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged "
-                            "user namespaces; install the Backmux AppArmor profile to allow userns for backmux",
+                            "sandbox requires user namespaces (%s: Permission denied). "
+                            "With kernel.apparmor_restrict_unprivileged_userns=1, run "
+                            "'sudo backmux sandbox setup' to install /etc/apparmor.d/backmux",
                             step);
 }
 

@@ -17,9 +17,9 @@ use crate::acp::broker::mask_agent_line;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
-    backmux_mcp_bridge_config, backmux_mcp_server_config, ClientCapabilities, ClientInfo,
-    InitializeParams, JsonRpcId, JsonRpcRequest, McpServerConfig, SessionNewParams,
-    SessionResumeParams, ACP_MAX_PROTOCOL_VERSION,
+    backmux_mcp_bridge_config, backmux_mcp_server_config, InitializeParams, JsonRpcId,
+    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
+    ACP_MAX_PROTOCOL_VERSION,
 };
 use crate::acp::transport::resolve_backmux_bin;
 use crate::vault::mask::SecretMasker;
@@ -149,14 +149,11 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut next_id: i64 = 1;
 
-    let init_params = InitializeParams {
-        protocol_version: ACP_MAX_PROTOCOL_VERSION,
-        client_capabilities: ClientCapabilities::default(),
-        client_info: Some(ClientInfo {
-            name: "backmux-broker".to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-        }),
-    };
+    let init_params = InitializeParams::new(
+        ACP_MAX_PROTOCOL_VERSION,
+        "backmux-broker",
+        env!("CARGO_PKG_VERSION"),
+    );
     let init_result = send_rpc(
         agent_in,
         agent_out,

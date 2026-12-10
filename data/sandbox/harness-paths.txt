@@ -37,6 +37,7 @@
 #                            (0600, never written back to host).
 #   ephemeral ~/PATH         Do not project ~/PATH into its tmpfs_root (writes stay ephemeral).
 #   dir ~/PATH               Writable state directory inside read-only HOME (created 0700 if absent).
+#   ro_dir ~/PATH            Read-only directory inside HOME (created 0700 if absent), mounted RO even under a writable parent.
 #   file ~/PATH              Writable state file (created empty 0600 if absent; e.g. JSONL).
 #   existing_file ~/PATH     Writable state/credential file ONLY if it already exists on host
 #                            (never creates an empty placeholder file).
@@ -167,7 +168,8 @@ tmpfs_entry persistent_terminals
 tmpfs_entry crashes
 tmpfs_entry cache
 dir ~/.local/share/agy
-dir ~/.cache/agy
+ro_dir ~/.local/share/agy/bin
+ro_dir ~/.cache/agy
 
 [harness:antigravity]
 # Antigravity CLI alias.
@@ -197,7 +199,8 @@ tmpfs_entry persistent_terminals
 tmpfs_entry crashes
 tmpfs_entry cache
 dir ~/.local/share/agy
-dir ~/.cache/agy
+ro_dir ~/.local/share/agy/bin
+ro_dir ~/.cache/agy
 
 [harness:opencode]
 # opencode and opencode-acp.
@@ -205,8 +208,9 @@ dir ~/.cache/agy
 # source: crates/backmux-core/src/acp/harnesses.rs
 tmpfs_root ~/.config/opencode
 dir ~/.local/share/opencode
+ro_dir ~/.local/share/opencode/bin
 dir ~/.local/state/opencode
-dir ~/.cache/opencode
+ro_dir ~/.cache/opencode
 
 [harness:gemini]
 # Gemini CLI (Google) — not installed on this host.
@@ -218,7 +222,8 @@ existing_file ~/.gemini/google_accounts.json  # unverified
 [harness:goose]
 # goose (Block) — not installed on this host.
 dir ~/.local/share/goose  # unverified
-dir ~/.cache/goose  # unverified
+ro_dir ~/.local/share/goose/bin  # unverified
+ro_dir ~/.cache/goose  # unverified
 
 [harness:qwen]
 # Qwen Code CLI — not installed on this host.
@@ -249,7 +254,8 @@ dir ~/.pi/cache  # unverified
 [harness:crush]
 # crush coding agent — not installed on this host.
 dir ~/.local/share/crush  # unverified
-dir ~/.cache/crush  # unverified
+ro_dir ~/.local/share/crush/bin  # unverified
+ro_dir ~/.cache/crush  # unverified
 
 [harness:hermes]
 # hermes agent — not installed on this host.

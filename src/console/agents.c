@@ -116,17 +116,10 @@ bool backmux_agent_name(const char *word, char *out, size_t n) {
     return false;
 }
 
-/* Every directory of a script's path, from the file outwards: a package
- * names its directory, not its entry file (.../@github/copilot/index.js). */
+/* Match only the script's own basename, never parent directory names, so a
+ * path such as ~/src/pi/x.py is not mistaken for a harness. */
 static bool path_names_agent(const char *path, char *out, size_t n) {
-    if (backmux_agent_name(path, out, n)) return true;
-    char copy[BACKMUX_PATH_MAX];
-    snprintf(copy, sizeof(copy), "%s", path);
-    for (char *s = strrchr(copy, '/'); s; s = strrchr(copy, '/')) {
-        *s = '\0';
-        if (copy[0] && backmux_agent_name(copy, out, n)) return true;
-    }
-    return false;
+    return backmux_agent_name(path, out, n);
 }
 
 static bool is_interpreter(const char *w) {

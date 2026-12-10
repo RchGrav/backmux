@@ -6,6 +6,8 @@
 //! 24 hours, and falls back to the cached copy or built-in harnesses when offline.
 
 use std::collections::BTreeMap;
+
+use crate::acp::harnesses::{CLAUDE_ACP_VERSION, CODEX_ACP_VERSION};
 use std::fs::{self, DirBuilder};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -194,20 +196,26 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
             RegistryAgent {
                 id: "claude".into(),
                 name: "Claude Code".into(),
-                version: "latest".into(),
+                version: CLAUDE_ACP_VERSION.into(),
                 description: "Anthropic Claude ACP adapter".into(),
                 distribution: Distribution {
-                    npx: Some(pkg("@agentclientprotocol/claude-agent-acp", &[])),
+                    npx: Some(pkg(
+                        &format!("@agentclientprotocol/claude-agent-acp@{CLAUDE_ACP_VERSION}"),
+                        &[],
+                    )),
                     ..Distribution::default()
                 },
             },
             RegistryAgent {
                 id: "codex".into(),
                 name: "Codex".into(),
-                version: "latest".into(),
+                version: CODEX_ACP_VERSION.into(),
                 description: "OpenAI Codex ACP adapter".into(),
                 distribution: Distribution {
-                    npx: Some(pkg("@agentclientprotocol/codex-acp", &[])),
+                    npx: Some(pkg(
+                        &format!("@agentclientprotocol/codex-acp@{CODEX_ACP_VERSION}"),
+                        &[],
+                    )),
                     ..Distribution::default()
                 },
             },

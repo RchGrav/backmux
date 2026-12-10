@@ -143,16 +143,16 @@ pub(crate) fn want_local_sandbox(config: &AcpServerConfig) -> bool {
     matches!(&config.policy, BrokerPolicy::Named(spec) if spec.sandbox == Some(true))
 }
 
-/// Spawns the ACP harness child (sandboxed when enabled, falling back safely
-/// to unsandboxed + `BrokerPolicy::Ask` only on implicit sandbox kernel refusal).
+/// Spawns the ACP harness child (sandboxed when enabled; refuses on sandbox
+/// unavailability rather than falling back to unsandboxed execution).
 pub(crate) fn spawn_agent_process(
     config: &AcpServerConfig,
     argv: &[String],
     env_pairs: &[(String, String)],
     mcp_bridge_dir: Option<&str>,
 ) -> Result<SpawnedAgent, AcpError> {
-    let mut fallback_notice: Option<String> = None;
-    let mut effective_policy = config.policy.clone();
+    let fallback_notice: Option<String> = None;
+    let effective_policy = config.policy.clone();
 
     if want_local_sandbox(config) {
         if let Some(spawner) = &config.sandbox_spawn {
@@ -184,18 +184,9 @@ pub(crate) fn spawn_agent_process(
                 }
                 Err(SandboxSpawnError::Unavailable(reason)) => {
                     let clean_reason = reason.lines().next().unwrap_or("sandbox unavailable").trim();
-                    if config.sandbox == Some(true) {
-                        return Err(AcpError::Protocol(format!(
-                            "sandbox could not start ({clean_reason})"
-                        )));
-                    }
-                    let msg = format!(
-                        "Sandbox could not start ({clean_reason}); running unsandboxed with permissions set to ask."
-                    );
-                    eprintln!("backmux: {msg}");
-                    fallback_notice = Some(msg);
-                    // Never fall back to allow-all or a permissive policy.
-                    effective_policy = BrokerPolicy::Ask;
+                    return Err(AcpError::Protocol(format!(
+                        "sandbox could not start ({clean_reason})"
+                    )));
                 }
                 Err(SandboxSpawnError::Fatal(reason)) => {
                     return Err(AcpError::Io(reason));

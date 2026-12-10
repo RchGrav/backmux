@@ -95,6 +95,7 @@ fn expect_100_continue_and_chunked_live_cut_on_disconnect() {
             allow_hosts: vec!["127.0.0.1".to_string()],
             ports: vec![],
             allow_loopback: true,
+            bind_tcp_proxy: false,
             ready_fd: ready_pipe[1],
             life_fd: life_pipe[0],
         })
@@ -268,6 +269,7 @@ fn small_chunked_upload_to_slow_upstream_and_early_417_close() {
             allow_hosts: vec!["127.0.0.1".to_string()],
             ports: vec![],
             allow_loopback: true,
+            bind_tcp_proxy: false,
             ready_fd: ready_pipe[1],
             life_fd: life_pipe[0],
         })

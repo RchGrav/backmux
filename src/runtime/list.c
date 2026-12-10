@@ -162,9 +162,9 @@ static int collect_private_cb(const char *id, const char *path, struct backmux_r
     }
     if (backmux_record_needs_prior_boot_reconcile(r, w->boot_id)) w->need_reconcile = true;
     if (w->name_filter && (!r->has_name || strcmp(r->name, w->name_filter) != 0)) return 0;
+    if (!backmux_bridge_id_allowed(r->id)) return 0;
     enum run_state st = backmux_eval_state(r, w->boot_id);
-    /* Unknown stays: a process this shell cannot see (another PID namespace)
-     * may well be running, and a list of what runs must not hide it. */
+    /* Keep unknown: a process in another PID namespace may still be running. */
     if (w->running_only && st != STATE_RUNNING && st != STATE_UNKNOWN) return 0;
     struct list_row row;
     memset(&row, 0, sizeof(row));
@@ -249,10 +249,10 @@ static int collect_list_public(const struct backmux_store *store, const char *na
         struct backmux_public_index pi;
         if (backmux_load_public_index(path, &pi) != 0 || strcmp(pi.id, file_id) != 0) continue;
         if (name_filter && (!pi.has_name || strcmp(pi.name, name_filter) != 0)) continue;
+        if (!backmux_bridge_id_allowed(pi.id)) continue;
         bool running = public_call_running(&pi);
         if (running_only && !running) continue;
-        struct list_row row;
-        memset(&row, 0, sizeof(row));
+        struct list_row row = {0};
         char display_id[ID_DISPLAY_HEX_LEN + 1];
         backmux_run_id_display(pi.id, display_id);
         snprintf(row.id, sizeof(row.id), "%s", display_id);
