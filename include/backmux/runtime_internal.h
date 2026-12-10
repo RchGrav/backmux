@@ -197,6 +197,27 @@ bool backmux_restart_policy_enabled(const char *policy);
 bool backmux_restart_status_failed(int status);
 bool backmux_restart_should_run_again(const char *policy, int status, int failures);
 
+struct backmux_sandbox_cfg;
+struct bm_masker;
+struct backmux_restart_supervisor_cfg {
+    const struct backmux_store *store;
+    const char *id;
+    const char *log_path;
+    int handshake_fd;
+    const char *resolved_exec_path;
+    char **launch_argv;
+    const char *restart_policy;
+    int restart_delay_seconds;
+    bool split_output;
+    bool liveness_lock;
+    const struct backmux_sandbox_cfg *sandbox_cfg;
+    struct bm_masker *secret_masker;
+    int record_ready_fd;
+    int done_fd;
+    int live_fd;
+};
+_Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_supervisor_cfg *cfg);
+
 /* The launched program's environment (runtime/child_env.c). Prepare, before
  * fork, the identity a program will have; apply, in the child, the recipe's
  * envc/env overrides (on a clean base when clean_base), HOME when home is

@@ -15,11 +15,9 @@
  * reserve API), name generation, recipe capture, transactional record+index
  * write, redial reuse, restart supervision, docker-run exit parity. */
 
-static volatile sig_atomic_t g_restart_stop = 0;
-static int g_restart_stop_pipe[2] = {-1, -1};
 /* Decided once by the launcher, before it forks, and inherited: whether this
- * -d process's supervisor (waiter or restart supervisor) holds the lifetime log
- * lock - only under the fallback. The record says the same (liveness_lock). */
+ * -d process's helper or restart supervisor holds the lifetime log lock - only
+ * under the fallback. The record says the same (liveness_lock). */
 static bool g_liveness_lock = false;
 
 /* Plain -d under the fallback: no supervisor, so the program's own output
@@ -92,151 +90,6 @@ static void child_session_setup(int handshake_fd,
         if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0) child_fail_errno(handshake_fd);
         if (nullfd > STDERR_FILENO) close(nullfd);
     }
-}
-
-/* ---- restart policy ---- */
-
-static void handle_restart_signal(int signo) {
-    (void)signo;
-    g_restart_stop = 1;
-    if (g_restart_stop_pipe[1] >= 0) { char b = 1; ssize_t r = write(g_restart_stop_pipe[1], &b, 1); (void)r; }
-}
-
-static void sleep_restart_delay(int seconds) {
-    if (seconds <= 0) return;
-    struct timespec sl = {.tv_sec = seconds, .tv_nsec = 0};
-    while (!g_restart_stop && nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-        continue;
-    }
-}
-
-static void run_restart_supervisor(const struct backmux_store *store, const char *id, int handshake_fd,
-                                   bool interactive_stdin, int envc, char **env, bool clean_child_env,
-                                   const char *resolved_exec_path, char **launch_argv,
-                                   const char *restart_policy, int restart_delay_seconds,
-                                   bool pin_privileged_cwd, bool split_output,
-                                   const struct backmux_sandbox_cfg *sandbox_cfg,
-                                   struct bm_masker *secret_masker, int record_ready_fd, int done_fd, int live_fd) {
-    child_session_setup(handshake_fd, pin_privileged_cwd, envc, env, clean_child_env, !interactive_stdin);
-    char log_path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0) {
-        errno = ENAMETOOLONG;
-        child_fail_errno(handshake_fd);
-    }
-    redirect_output_to_log(log_path, handshake_fd, false);
-    if (backmux_cloexec_pipe(g_restart_stop_pipe) == 0) {
-        for (int i = 0; i < 2; i++) {
-            int fl = fcntl(g_restart_stop_pipe[i], F_GETFL);
-            if (fl >= 0) (void)fcntl(g_restart_stop_pipe[i], F_SETFL, fl | O_NONBLOCK);
-        }
-    }
-    struct sigaction sa = {0};
-    sa.sa_handler = handle_restart_signal;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
-    int failures = 0, status = 0, backoff = BACKMUX_RESTART_BACKOFF_FIRST_S;
-    bool have_status = false, use_capture = split_output || secret_masker != NULL;
-    signal(SIGPIPE, SIG_IGN);
-    while (!g_restart_stop) {
-        struct timespec run_start;
-        clock_gettime(CLOCK_MONOTONIC, &run_start);
-        /* The first worker completes the launch handshake. */
-        bool first = handshake_fd >= 0;
-        struct backmux_output_capture capture;
-        if (use_capture && backmux_output_capture_open(&capture, log_path) != 0) {
-            if (first) child_fail_errno(handshake_fd);
-            fprintf(stderr, "backmux: could not capture restarted process output: %s\n", strerror(errno));
-            break;
-        }
-        if (use_capture) {
-            backmux_output_capture_set_masker(&capture, secret_masker);
-            backmux_output_capture_set_live(&capture, live_fd >= 0 ? fcntl(live_fd, F_DUPFD_CLOEXEC, 0) : -1);
-            backmux_output_capture_set_stop_fd(&capture, g_restart_stop_pipe[0]);
-            backmux_output_capture_set_detach_on_exit(&capture, true);
-        }
-        int exec_pipe[2] = {-1, -1};
-        if (first && backmux_cloexec_pipe(exec_pipe) != 0) child_fail_errno(handshake_fd);
-        pid_t worker = fork();
-        if (worker < 0) {
-            if (first) child_fail_errno(handshake_fd);
-            fprintf(stderr, "backmux: restart supervisor failed to fork: %s\n", strerror(errno));
-            backmux_mark_finished_and_notify(store, id, 127 << 8, getpid(), record_ready_fd, done_fd);
-            _exit(127);
-        }
-        if (worker == 0) {
-            if (record_ready_fd >= 0) close(record_ready_fd);
-            if (done_fd >= 0) close(done_fd);
-            if (live_fd >= 0) close(live_fd);
-            for (int i = 0; i < 2; i++) if (g_restart_stop_pipe[i] >= 0) close(g_restart_stop_pipe[i]);
-            backmux_child_secrets_free_masker(secret_masker);
-            signal(SIGPIPE, SIG_DFL);
-            signal(SIGTERM, SIG_DFL);
-            signal(SIGINT, SIG_DFL);
-            signal(SIGHUP, SIG_DFL);
-            if (use_capture && backmux_output_capture_child(&capture) != 0) {
-                if (first) child_fail_errno(exec_pipe[1]);
-                _exit(125);
-            }
-            backmux_sandbox_exec_or_fail(sandbox_cfg, first ? exec_pipe[1] : -1, resolved_exec_path, launch_argv);
-        }
-        if (first) {
-            close(exec_pipe[1]);
-            int worker_errno = 0;
-            char worker_err[512] = {0};
-            int hs = backmux_read_exec_handshake_msg(exec_pipe[0], &worker_errno, worker_err, sizeof(worker_err));
-            close(exec_pipe[0]);
-            if (hs != 0) {
-                /* hs < 0: the worker's fate is unknown - do not leave it */
-                if (hs < 0) kill(worker, SIGKILL);
-                while (waitpid(worker, NULL, 0) < 0 && errno == EINTR) continue;
-                backmux_write_exec_handshake_msg(handshake_fd, hs > 0 && worker_errno ? worker_errno : EIO, worker_err);
-                _exit(127);
-            }
-            close(handshake_fd);
-            handshake_fd = -1;
-            /* Advertise liveness across PID namespaces when using FIFOs. */
-            if (g_liveness_lock) backmux_supervisor_lock_log(log_path);
-        }
-        if (use_capture) {
-            if (backmux_output_capture_wait(&capture, worker, &status, &g_restart_stop) != 0) status = 127 << 8;
-            backmux_output_capture_close(&capture);
-        } else while (waitpid(worker, &status, 0) < 0) {
-            if (errno == EINTR) {
-                if (g_restart_stop) kill(worker, SIGTERM);
-                continue;
-            }
-            status = 127 << 8;
-            break;
-        }
-        have_status = true;
-        if (g_restart_stop) break;
-        if (backmux_restart_status_failed(status)) failures++;
-        else failures = 0;
-        if (!backmux_restart_should_run_again(restart_policy, status, failures)) break;
-        if (WIFSIGNALED(status))
-            fprintf(stderr, "backmux: restarting %s after signal %d\n", resolved_exec_path, WTERMSIG(status));
-        else
-            fprintf(stderr, "backmux: restarting %s after exit status %d\n", resolved_exec_path,
-                    WIFEXITED(status) ? WEXITSTATUS(status) : status);
-        if (restart_delay_seconds != BACKMUX_RESTART_BACKOFF) {
-            sleep_restart_delay(restart_delay_seconds);
-        } else {
-            struct timespec run_end;
-            clock_gettime(CLOCK_MONOTONIC, &run_end);
-            if (run_end.tv_sec - run_start.tv_sec >= BACKMUX_RESTART_BACKOFF_RESET_S) backoff = BACKMUX_RESTART_BACKOFF_FIRST_S;
-            sleep_restart_delay(backoff);
-            backoff = backoff * 2 > BACKMUX_RESTART_BACKOFF_MAX_S ? BACKMUX_RESTART_BACKOFF_MAX_S : backoff * 2;
-        }
-    }
-    if (have_status) backmux_mark_finished_and_notify(store, id, status, getpid(), record_ready_fd, done_fd);
-    else {
-        if (record_ready_fd >= 0) close(record_ready_fd);
-        if (done_fd >= 0) close(done_fd);
-    }
-    if (live_fd >= 0) close(live_fd);
-    for (int i = 0; i < 2; i++) if (g_restart_stop_pipe[i] >= 0) close(g_restart_stop_pipe[i]);
-    backmux_child_secrets_free_masker(secret_masker);
-    _exit(0);
 }
 
 /* fork() for a helper that must outlive the caller's process group: the
@@ -718,12 +571,25 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
          * that kept it would hold every later redial for the process's life. */
         if (u.claim_fd >= 0) close(u.claim_fd);
         if (restart_enabled) {
-            run_restart_supervisor(store, id, io[HS_W], interactive_stdin,
-                                   envc, env, clean_child_env,
-                                   resolved_exec_path, launch_argv,
-                                   restart_policy, opts->restart_delay_seconds,
-                                   pin_privileged_cwd, opts->split_output, u.sandbox_cfg,
-                                   secret_masker, io[RR_R], io[DONE_W], io[LIVE_W]);
+            child_session_setup(io[HS_W], pin_privileged_cwd, envc, env, clean_child_env, !interactive_stdin);
+            struct backmux_restart_supervisor_cfg rcfg = {
+                .store = store,
+                .id = id,
+                .log_path = log_path,
+                .handshake_fd = io[HS_W],
+                .resolved_exec_path = resolved_exec_path,
+                .launch_argv = launch_argv,
+                .restart_policy = restart_policy,
+                .restart_delay_seconds = opts->restart_delay_seconds,
+                .split_output = opts->split_output,
+                .liveness_lock = g_liveness_lock,
+                .sandbox_cfg = u.sandbox_cfg,
+                .secret_masker = secret_masker,
+                .record_ready_fd = io[RR_R],
+                .done_fd = io[DONE_W],
+                .live_fd = io[LIVE_W],
+            };
+            backmux_run_restart_supervisor(&rcfg);
         }
         if (waiter) {
             /* Double-fork: this middle process becomes the waiter; the record
@@ -747,7 +613,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 if (io[TP_W] >= 0) { (void)backmux_write_all(io[TP_W], &target, sizeof(target)); close(io[TP_W]); }
                 close(io[HS_W]);
                 backmux_close_stdio_to_devnull();
-                signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
+                signal(SIGTERM, SIG_IGN);
+                signal(SIGINT, SIG_IGN);
+                signal(SIGHUP, SIG_IGN);
+                signal(SIGPIPE, SIG_IGN);
                 int status = 0;
                 struct waiter_exit_ctx wctx = {store, id, target, io[RR_R], io[DONE_W]};
                 if (capture_output) {

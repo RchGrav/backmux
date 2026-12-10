@@ -275,28 +275,29 @@ grep -q 'line=04500 .*\[secret:tok\]' "$stall_log" || fail "fg-stall raw .log mi
 # 9. Background child writing after main program exits gets no SIGPIPE and its output is masked.
 bg_go="$TMP/bg-go.fifo"
 bg_done="$TMP/bg-done.fifo"
+bg_hpid="$TMP/bg-helper.pid"
 mkfifo "$bg_go" "$bg_done"
 "$BM" run -d --name bg-child --secret T=tok -- sh -c "
+printf '%s\n' \"\$PPID\" > \"$bg_hpid\"
 (read x < \"$bg_go\"; printf 'bg=%s\n' \"\$T\"; exec >&- 2>&-; printf 'ok\n' > \"$bg_done\") &
 " >/dev/null
 "$BM" wait bg-child --exit --timeout 5000 >/dev/null || fail "bg-child main did not exit"
 printf 'go\n' > "$bg_go"
-bg_sig="$(cat "$bg_done")"
-[ "$bg_sig" = "ok" ] || fail "bg-child did not finish cleanly: $bg_sig"
-bg_log="$(log_path_of bg-child)"
-# Wait for masked output to land in .log (bg closed stdout before bg_done).
-python3 - "$bg_log" "$TOK" <<'PY' || fail "bg-child raw .log missing or leaked"
-import sys, time
-path, tok = sys.argv[1], sys.argv[2]
-deadline = time.time() + 5.0
-while time.time() < deadline:
-    data = open(path).read()
-    assert tok not in data, f"plain secret leaked in bg-child .log: {data!r}"
-    if "bg=[secret:tok]" in data:
-        sys.exit(0)
-    time.sleep(0.01)
-raise AssertionError(f"bg=[secret:tok] never appeared in {path}: {open(path).read()!r}")
+[ "$(cat "$bg_done")" = "ok" ] || fail "bg-child did not finish cleanly"
+python3 - "$(cat "$bg_hpid")" <<'PY'
+import os, select, sys
+pid = int(sys.argv[1])
+if hasattr(os, "pidfd_open"):
+    try:
+        fd = os.pidfd_open(pid, 0)
+        select.select([fd], [], [], 5.0)
+        os.close(fd)
+    except ProcessLookupError:
+        pass
 PY
+bg_log="$(log_path_of bg-child)"
+grep -q 'bg=\[secret:tok\]' "$bg_log" || fail "bg-child raw .log missing bg=[secret:tok]: $(cat "$bg_log")"
+if grep -q "$TOK" "$bg_log"; then fail "bg-child raw .log leaked plain secret!"; fi
 
 # 10. Multi-line secret over PTY (\r\n) is masked on write.
 ML_VAL="$(printf '%s\n%s\n%s' '-----BEGIN KEY-----' 'ML-SECRET-LINE-99' '-----END KEY-----')"
@@ -408,59 +409,33 @@ for i in range(6000):
     assert lines[i] == f"H{i:04d}=[secret:tok]", f"bad line {i}: {lines[i]!r}"
 PY
 
-# 15. J: SIGKILLing the output-capture helper lets viewer fall back to file-watch and reach END.
+# 15. J: SIGKILLing the output-capture helper lets viewer fall back to file-watch cleanly.
 j_fifo="$TMP/j-go.fifo"
 mkfifo "$j_fifo"
 python3 - "$BM" "$j_fifo" "$RECORDS" <<'PY' || fail "SIGKILL helper fallback failed"
-import json, os, select, signal, subprocess, sys, time
+import json, os, select, signal, subprocess, sys
 bm, fifo, records = sys.argv[1], sys.argv[2], sys.argv[3]
-script = f"""
-import sys
-sys.stdout.write("START\\n")
-sys.stdout.flush()
-with open({fifo!r}, "r") as f:
-    f.read(1)
-sys.stdout.write("END\\n")
-sys.stdout.flush()
-"""
+script = f'import sys; sys.stdout.write("START\\n"); sys.stdout.flush(); open({fifo!r}).read(1)'
 p = subprocess.Popen([bm, "run", "--name", "j-kill", "--secret", "T=tok", "--", "python3", "-c", script],
                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-r, _, _ = select.select([p.stdout], [], [], 5.0)
-assert r
+assert select.select([p.stdout], [], [], 5.0)[0]
 buf = os.read(p.stdout.fileno(), 4096)
 assert b"START\n" in buf, f"missing START: {buf!r}"
-# Find target PID from record, then its PPID (the output-capture helper) and SIGKILL the helper.
-rec = None
-for root, _, files in os.walk(records):
-    if "/public" in root: continue
-    for fn in files:
-        if fn.endswith(".json"):
-            path = os.path.join(root, fn)
-            if "j-kill" in open(path).read():
-                rec = json.load(open(path))
-assert rec is not None, "missing j-kill record"
-tpid = rec["pid"]
-ppid = int(open(f"/proc/{tpid}/stat").read().rsplit(")", 1)[1].split()[1])
+rec = next(json.load(open(os.path.join(r, fn))) for r, _, fns in os.walk(records)
+           if "/public" not in r for fn in fns if fn.endswith(".json") and "j-kill" in open(os.path.join(r, fn)).read())
+ppid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(rec["pid"])]).strip())
 os.kill(ppid, signal.SIGKILL)
 with open(fifo, "w") as f:
     f.write("1")
 rest, err = p.communicate(timeout=12)
-# After helper SIGKILL, target writes END (may get SIGPIPE since helper closed pipe,
-# but viewer MUST detect target exit via pidfd fallback and exit promptly without hanging!).
-assert p.returncode is not None
+assert buf + rest == b"START\n", f"unexpected viewer output after helper SIGKILL: {(buf + rest)!r}"
 PY
 
 # 16. M: --restart --secret with a background child holding stdout open still restarts promptly.
 m_flag="$TMP/m-flag"
 "$BM" -d --quiet --restart on-failure --restart-delay 0 --name m-restart-bg --secret T=tok -- sh -c "
-if [ ! -f \"$m_flag\" ]; then
-  touch \"$m_flag\"
-  (sleep 5) &
-  printf 'attempt1=%s\n' \"\$T\"
-  exit 1
-fi
-printf 'attempt2=%s\n' \"\$T\"
-exit 0
+if [ ! -f \"$m_flag\" ]; then touch \"$m_flag\"; (sleep 5) & printf 'attempt1=%s\n' \"\$T\"; exit 1; fi
+printf 'attempt2=%s\n' \"\$T\"; exit 0
 " >/dev/null
 "$BM" wait m-restart-bg --exit --timeout 3000 >/dev/null || fail "M: --restart --secret blocked on bg child!"
 m_log="$(log_path_of m-restart-bg)"
@@ -468,23 +443,32 @@ grep -q 'attempt1=\[secret:tok\]' "$m_log" || fail "M: missing attempt1: $(cat "
 grep -q 'attempt2=\[secret:tok\]' "$m_log" || fail "M: missing attempt2: $(cat "$m_log")"
 if grep -q "$TOK" "$m_log"; then fail "M: raw secret in log!"; fi
 
-# 17. N: --split-output preserves stream label for held prefix bytes (stdout prefix stays on stdout).
-python3 - "$BM" <<'PY' || fail "N: stream label for held prefix was wrong"
+# 17. N & Y: --split-output preserves stream labels for held prefix bytes (cross-stream and EOF).
+python3 - "$BM" <<'PY' || fail "N/Y: stream label for held prefix was wrong"
 import subprocess, sys
 bm = sys.argv[1]
-script = """
-import sys
-sys.stdout.write("Zq7-p")
-sys.stdout.flush()
-sys.stderr.write("err-msg\\n")
-sys.stderr.flush()
-"""
-p = subprocess.run([bm, "run", "--name", "n-split", "--secret", "T=tok", "--", "python3", "-c", script],
+p = subprocess.run([bm, "run", "--name", "n-split", "--secret", "T=tok", "--", "python3", "-c",
+                    'import sys; sys.stdout.write("Zq7-p"); sys.stdout.flush(); sys.stderr.write("err-msg\\n")'],
                    capture_output=True, text=True, timeout=5)
-assert p.returncode == 0, f"n-split exited {p.returncode}: {p.stderr}"
-assert p.stdout == "Zq7-p", f"stdout expected 'Zq7-p', got {p.stdout!r}"
-assert p.stderr == "err-msg\n", f"stderr expected 'err-msg\\n', got {p.stderr!r}"
+assert p.returncode == 0 and p.stdout == "Zq7-p" and p.stderr == "err-msg\n", (p.returncode, p.stdout, p.stderr)
+p2 = subprocess.run([bm, "run", "--name", "y-eof", "--secret", "T=tok", "--", "python3", "-c",
+                     'import sys; sys.stdout.write("Zq7-"); sys.stdout.flush(); sys.stderr.write("p")'],
+                    capture_output=True, text=True, timeout=5)
+assert p2.returncode == 0 and p2.stdout == "Zq7-" and p2.stderr == "p", (p2.returncode, p2.stdout, p2.stderr)
 PY
+
+# 18. Foreground run --restart --secret with bg child returns promptly and leaves nothing running.
+fg_m_flag="$TMP/fg-m-flag"
+fg_m_out="$("$BM" run --restart on-failure --name fg-restart-bg --secret T=tok -- sh -c "
+if [ ! -f \"$fg_m_flag\" ]; then touch \"$fg_m_flag\"; (sleep 30) & printf 'fg1=%s\n' \"\$T\"; exit 1; fi
+printf 'fg2=%s\n' \"\$T\"; exit 0
+")"
+case "$fg_m_out" in
+  *"fg1=[secret:tok]"*"fg2=[secret:tok]"*) ;;
+  *) fail "fg-restart-bg missing masked output: $fg_m_out" ;;
+esac
+case "$fg_m_out" in *"$TOK"*) fail "fg-restart-bg leaked plain secret!" ;; esac
+"$BM" end fg-restart-bg >/dev/null 2>&1 || true
 
 # Remove tok from vault and confirm replay-held's compressed .log was masked on write.
 "$BM" secret rm tok || fail "secret rm tok failed"
