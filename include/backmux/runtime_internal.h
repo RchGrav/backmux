@@ -203,9 +203,14 @@ bool backmux_restart_should_run_again(const char *policy, int status, int failur
  * set, TERM for a terminal, and that identity. */
 void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
 /* Reads each --secret from the vault that `backmux secret` manages: the user
- * store's, also when a root launch records its process in the system store. */
+ * store's, also when a root launch records its process in the system store.
+ * When `out_masker` is non-NULL and `secretc > 0`, builds a secret masker from
+ * the opened vault for write-time log/screen masking; free with
+ * `backmux_child_secrets_free_masker`. */
+struct bm_masker;
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  int secretc, char **secrets);
+                                  int secretc, char **secrets, struct bm_masker **out_masker);
+void backmux_child_secrets_free_masker(struct bm_masker *masker);
 void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
 struct backmux_secret_masker;

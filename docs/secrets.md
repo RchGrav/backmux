@@ -125,9 +125,13 @@ tokens, and gives them to the programs that use them.
 
 1. Backmux replaces every active vault secret value (8 bytes or longer) with
    `[secret:NAME]` in:
+   - persisted process logs (`<id>.log`), screen snapshots (`<id>.screen`,
+     `<id>.altscreen`), and console message history (`<id>.msgs`) on write for
+     processes launched with `--secret` (streaming across chunk boundaries),
    - `peek` text and JSON output (including soft-wrapped narrow-pane rows),
    - `logs` output (streaming across consecutive log records),
-   - ACP broker agent stdout and stderr,
+   - ACP broker agent stdout, stderr, event logs (`logs/<id>.acp.<N>`), and
+     `.msgs` history,
    - MCP broker tool output, `tools/list`, and upstream error messages.
    If a vault file exists on disk but cannot be opened or decrypted, Backmux
    emits a warning on stderr: a process launched with `--secret` fails closed

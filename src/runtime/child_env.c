@@ -137,9 +137,14 @@ void backmux_child_secrets_clear(void) {
     g_child_secret_count = 0;
 }
 
+void backmux_child_secrets_free_masker(struct bm_masker *masker) {
+    if (masker) bm_masker_free(masker);
+}
+
 int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  int secretc, char **secrets) {
+                                  int secretc, char **secrets, struct bm_masker **out_masker) {
     backmux_child_secrets_clear();
+    if (out_masker) *out_masker = NULL;
     if (secretc <= 0 || !secrets) return 0;
     if (secretc > CHILD_SECRETS_MAX) {
         fprintf(stderr, "backmux: error: too many --secret entries (max %d)\n", CHILD_SECRETS_MAX);
@@ -178,6 +183,17 @@ int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const st
         snprintf(g_child_secrets[g_child_secret_count].key, sizeof(g_child_secrets[0].key), "%s", key);
         g_child_secrets[g_child_secret_count].value = val;
         g_child_secret_count++;
+    }
+    if (out_masker) {
+        bm_masker_t *masker = bm_masker_new(v, err, sizeof(err));
+        if (!masker) {
+            fprintf(stderr, "backmux: error: failed to build secret masker: %s\n",
+                    err[0] ? err : "unknown error");
+            bm_vault_close(v);
+            backmux_child_secrets_clear();
+            return -1;
+        }
+        *out_masker = masker;
     }
     bm_vault_close(v);
     return 0;

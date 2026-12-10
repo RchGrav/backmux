@@ -217,4 +217,21 @@ void backmux_msg_header(const struct backmux_store *store, const char *run_id, c
 ssize_t backmux_console_hex_decode(char *s);
 const char *backmux_console_kv_get(const char *line, const char *key);
 
+/* Write-time secret masking for broker logs, snapshots, and .msgs (console/broker_mask.c). */
+struct bm_masker;
+struct bm_mask_stream;
+struct backmux_snapshot;
+void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
+                              struct bm_masker *masker, struct bm_mask_stream **stream,
+                              unsigned channel, const char *buf, size_t len);
+void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
+                              struct bm_mask_stream **stream, unsigned channel);
+void backmux_broker_log_flush_all(int logfd, int output_index, uint64_t *log_offset,
+                                  struct bm_mask_stream *streams[2], bool pty);
+int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker,
+                                      unsigned char **blob, size_t *len);
+char *backmux_broker_format_msg_line(struct bm_masker *masker, const char *id, bool from_call,
+                                     const char *label, const char *text, size_t len, size_t *out_len);
+void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2]);
+
 #endif /* BACKMUX_CONSOLE_INTERNAL_H */
