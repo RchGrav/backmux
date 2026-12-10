@@ -3,6 +3,7 @@
 #include "sandbox_internal.h"
 
 #ifdef __linux__
+#include <sched.h>
 #include <sys/mount.h>
 
 static volatile sig_atomic_t g_fwd_pid = 0;
@@ -48,8 +49,10 @@ static void detach_stdio(void) {
     }
 }
 
-int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
-                                   const char *exec_path, char *const *argv,
+int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
+                                   const char *home_dir, const char *root_dir,
+                                   int keep_fd, const char *exec_path,
+                                   char *const *argv,
                                    char *err, size_t err_cap) {
     pid_t init_pid = fork();
     if (init_pid < 0) {
@@ -57,17 +60,20 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         return -1;
     }
     if (init_pid > 0) {
-        /* Outer supervisor (outside new PID ns): close every inherited fd > 2
-         * (including keep_fd and any broker parent handshake pipes) and detach
-         * stdio so handshake EOF and output EOF follow the workload directly. */
-        backmux_sandbox_close_extra_fds(-1);
+        /* Outer supervisor (host mount ns, outside new PID ns): keep cfg->life_fd
+         * open so the host proxy stays alive for the sandbox's lifetime; close every
+         * other inherited fd > 2 and detach stdio so handshake/output EOF follow the
+         * workload, wait for init_pid, and clean up private HOME + root dirs on exit. */
+        backmux_sandbox_close_extra_fds(cfg->life_fd);
         detach_stdio();
         install_signal_forwarders(init_pid);
         int st = 0;
         while (waitpid(init_pid, &st, 0) < 0) {
             if (errno == EINTR) continue;
+            backmux_sandbox_home_cleanup(home_dir, root_dir);
             _exit(127);
         }
+        backmux_sandbox_home_cleanup(home_dir, root_dir);
         if (WIFEXITED(st)) _exit(WEXITSTATUS(st));
         if (WIFSIGNALED(st)) {
             int sig = WTERMSIG(st);
@@ -78,23 +84,48 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         _exit(1);
     }
 
-    /* Inside the new PID namespace as PID 1: mount fresh private /proc. */
+    /* Inside the new PID namespace as PID 1: enter mount (+ optional net) ns,
+     * build default-deny pivot_root filesystem, and mount fresh private /proc. */
+    char p_err[512] = {0};
+    int ns_flags = CLONE_NEWNS;
+    if (strcmp(cfg->network, "host") != 0) ns_flags |= CLONE_NEWNET;
+    if (unshare(ns_flags) != 0) {
+        snprintf(p_err, sizeof(p_err), "failed to enter sandbox mount/net namespace: %s", strerror(errno));
+        child_report_and_exit(keep_fd, errno, p_err);
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0) {
+        snprintf(p_err, sizeof(p_err), "failed to make mounts slave: %s", strerror(errno));
+        child_report_and_exit(keep_fd, errno, p_err);
+    }
+    if (backmux_sandbox_linux_root(cfg, home_dir, root_dir, exec_path, argv, true,
+                                   p_err, sizeof(p_err)) != 0) {
+        child_report_and_exit(keep_fd, errno ? errno : EPERM, p_err);
+    }
     if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
-        char p_err[256];
         snprintf(p_err, sizeof(p_err), "failed to mount private /proc: %s", strerror(errno));
         child_report_and_exit(keep_fd, errno, p_err);
     }
 
+    /* Close all inherited fds > 2 (including life_fd) except keep_fd before
+     * setting up the in-sandbox network bridge so only bridge fds remain open. */
+    backmux_sandbox_close_extra_fds(keep_fd);
+
+    struct backmux_sandbox_net_bridge net_bridge;
+    char n_err[256] = {0};
+    if (backmux_sandbox_net_setup(&net_bridge, cfg, n_err, sizeof(n_err)) != 0) {
+        child_report_and_exit(keep_fd, errno ? errno : EIO, n_err);
+    }
+
     pid_t work_pid = fork();
     if (work_pid < 0) {
-        char f_err[256];
-        snprintf(f_err, sizeof(f_err), "failed to fork sandbox workload: %s", strerror(errno));
-        child_report_and_exit(keep_fd, errno, f_err);
+        snprintf(p_err, sizeof(p_err), "failed to fork sandbox workload: %s", strerror(errno));
+        backmux_sandbox_net_close(&net_bridge);
+        child_report_and_exit(keep_fd, errno, p_err);
     }
 
     if (work_pid == 0) {
         /* PID 2: apply Landlock scoping (if --network host), close extra fds,
-         * apply strict allow-list env, install seccomp-BPF, and exec. */
+         * apply strict allow-list env (+ PATH filter + proxy env), seccomp-BPF, exec. */
         char w_err[512] = {0};
         if (strcmp(cfg->network, "host") == 0) {
             if (backmux_sandbox_linux_landlock_scope(w_err, sizeof(w_err)) != 0) {
@@ -103,6 +134,9 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         }
         backmux_sandbox_close_extra_fds(keep_fd);
         backmux_sandbox_filter_env_cfg(cfg);
+        if (net_bridge.active) {
+            backmux_sandbox_net_apply_env(net_bridge.proxy_port);
+        }
         if (backmux_sandbox_linux_seccomp(w_err, sizeof(w_err)) != 0) {
             child_report_and_exit(keep_fd, errno ? errno : EPERM, w_err);
         }
@@ -114,26 +148,30 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int ke
         child_report_and_exit(keep_fd, errno, NULL);
     }
 
-    /* PID 1 init: close every inherited fd > 2 (including keep_fd and broker
-     * handshake pipes), reap zombies, and forward termination signals to PID 2. */
-    backmux_sandbox_close_extra_fds(-1);
+    /* PID 1 init: close keep_fd, detach stdio, reap zombies, forward signals,
+     * and run the non-blocking proxy/port bridge loop if active. */
+    if (keep_fd > 2) close(keep_fd);
     detach_stdio();
     backmux_sandbox_filter_env_cfg(NULL);
     install_signal_forwarders(work_pid);
 
     int work_status = 0;
     bool have_work_status = false;
-    for (;;) {
-        int st = 0;
-        pid_t reaped = waitpid(-1, &st, 0);
-        if (reaped < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (reaped == work_pid) {
-            work_status = st;
-            have_work_status = true;
-            break;
+    if (net_bridge.active) {
+        backmux_sandbox_net_loop(&net_bridge, work_pid, &work_status, &have_work_status);
+    } else {
+        for (;;) {
+            int st = 0;
+            pid_t reaped = waitpid(-1, &st, 0);
+            if (reaped < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (reaped == work_pid) {
+                work_status = st;
+                have_work_status = true;
+                break;
+            }
         }
     }
     if (!have_work_status) _exit(127);

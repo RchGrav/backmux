@@ -4,9 +4,23 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/network.h"
 #include "backmux/sandbox.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
+
+static int expand_tilde_path(const char *home, char *path, size_t cap) {
+    if (path[0] != '~' || (path[1] != '/' && path[1] != '\0')) return 0;
+    if (!home || home[0] != '/') return -1;
+    char expanded[BACKMUX_PATH_MAX];
+    if (path[1] == '\0') {
+        if (backmux_checked_snprintf(expanded, sizeof(expanded), "%s", home) != 0) return -1;
+    } else {
+        if (backmux_checked_snprintf(expanded, sizeof(expanded), "%s/%s", home, path + 2) != 0) return -1;
+    }
+    if (backmux_checked_snprintf(path, cap, "%s", expanded) != 0) return -1;
+    return 0;
+}
 
 static void add_hidden_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     if (!cfg || !path || !path[0] || cfg->hidden_count >= BACKMUX_SANDBOX_MAX_HIDDEN) return;
@@ -53,9 +67,10 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
     }
     cfg->enabled = true;
     cfg->read_only = opts->sandbox_read_only;
+    cfg->life_fd = -1;
     cfg->keep_fd = -1;
 
-    const char *net = (opts->sandbox_network && opts->sandbox_network[0]) ? opts->sandbox_network : "none";
+    const char *net = (opts->sandbox_network && opts->sandbox_network[0]) ? opts->sandbox_network : "default";
     snprintf(cfg->network, sizeof(cfg->network), "%s", net);
 
     if (cwd && cwd[0] == '/') {
@@ -82,6 +97,12 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         struct backmux_sandbox_mount m;
         if (backmux_sandbox_parse_mount(opts->sandbox_mounts[i], &m, err, sizeof(err)) != 0) {
             fprintf(stderr, "backmux: error: %s\n", err);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (expand_tilde_path(cfg->home, m.host, sizeof(m.host)) != 0 ||
+            expand_tilde_path(cfg->home, m.target, sizeof(m.target)) != 0) {
+            fprintf(stderr, "backmux: error: cannot expand '~' in mount '%s'\n", opts->sandbox_mounts[i]);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
@@ -112,12 +133,37 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         snprintf(cfg->tmpfs[cfg->tmpfs_count++], sizeof(cfg->tmpfs[0]), "%s", opts->sandbox_tmpfs[i]);
     }
 
+    for (int i = 0; i < opts->sandbox_portc; i++) {
+        if (cfg->port_count >= BACKMUX_SANDBOX_MAX_PORTS) {
+            fprintf(stderr, "backmux: error: too many published ports (max %d)\n",
+                    BACKMUX_SANDBOX_MAX_PORTS);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        struct backmux_sandbox_port p;
+        if (backmux_sandbox_parse_port(opts->sandbox_ports[i], &p, err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err);
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        for (int j = 0; j < cfg->port_count; j++) {
+            if (cfg->ports[j].host_port == p.host_port && strcmp(cfg->ports[j].host_ip, p.host_ip) == 0) {
+                fprintf(stderr, "backmux: error: duplicate published host port %s:%u\n",
+                        p.host_ip, (unsigned)p.host_port);
+                free(cfg);
+                return BACKMUX_EXIT_USAGE;
+            }
+        }
+        cfg->ports[cfg->port_count++] = p;
+    }
+
     /* Explicit -e and --secret keys pass through the strict env allow-list. */
     for (int i = 0; i < opts->envc; i++) add_allow_env_from_spec(cfg, opts->env[i]);
     for (int i = 0; i < opts->secretc; i++) add_allow_env_from_spec(cfg, opts->secrets[i]);
 
-    /* Always hide the store, vault, and ~/.config/backmux. */
+    /* Always protect the store, vault, and ~/.config/backmux; stage per-launch sandbox HOME in store. */
     if (store && store->base[0]) {
+        (void)backmux_checked_snprintf(cfg->sandbox_dir, sizeof(cfg->sandbox_dir), "%s/sandbox", store->base);
         add_hidden_path(cfg, store->base);
         char vault_path[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(vault_path, sizeof(vault_path), "%s/vault", store->base) == 0) {
@@ -159,6 +205,15 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         fprintf(stderr, "backmux: error: %s\n", err);
         free(cfg);
         return BACKMUX_EXIT_USAGE;
+    }
+    if (strcmp(cfg->network, "none") != 0 && strcmp(cfg->network, "host") != 0) {
+        struct backmux_net_list check = {0};
+        if (backmux_network_load(cfg->home, cfg->network, &check, err, sizeof(err)) != 0) {
+            fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load sandbox network");
+            free(cfg);
+            return BACKMUX_EXIT_USAGE;
+        }
+        backmux_net_list_free(&check);
     }
     *out = cfg;
     return 0;
@@ -206,6 +261,10 @@ int backmux_recipe_copy_sandbox(struct backmux_recipe *dst,
         if (backmux_copy_argv(&dst->sandbox_tmpfs, opts->sandbox_tmpfsc, opts->sandbox_tmpfs) != 0) return -1;
         dst->sandbox_tmpfsc = opts->sandbox_tmpfsc;
     }
+    if (opts->sandbox_portc > 0 && opts->sandbox_ports) {
+        if (backmux_copy_argv(&dst->sandbox_ports, opts->sandbox_portc, opts->sandbox_ports) != 0) return -1;
+        dst->sandbox_portc = opts->sandbox_portc;
+    }
     return 0;
 }
 
@@ -215,8 +274,9 @@ void backmux_recipe_free_launch_lists(struct backmux_recipe *r) {
     backmux_free_argv_alloc(r->secrets, r->secretc);
     backmux_free_argv_alloc(r->sandbox_mounts, r->sandbox_mountc);
     backmux_free_argv_alloc(r->sandbox_tmpfs, r->sandbox_tmpfsc);
-    r->env = r->secrets = r->sandbox_mounts = r->sandbox_tmpfs = NULL;
-    r->envc = r->secretc = r->sandbox_mountc = r->sandbox_tmpfsc = 0;
+    backmux_free_argv_alloc(r->sandbox_ports, r->sandbox_portc);
+    r->env = r->secrets = r->sandbox_mounts = r->sandbox_tmpfs = r->sandbox_ports = NULL;
+    r->envc = r->secretc = r->sandbox_mountc = r->sandbox_tmpfsc = r->sandbox_portc = 0;
 }
 
 int backmux_report_start_failure(const char *name, int err_no, const char *detail) {

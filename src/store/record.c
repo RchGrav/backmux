@@ -64,6 +64,7 @@ const struct backmux_record_field backmux_record_fields[] = {
     F("sandbox", RF_BOOL, 0, recipe.sandbox),
     F("sandbox_read_only", RF_BOOL, 0, recipe.sandbox_read_only),
     SH("sandbox_network", RF_NONEMPTY, recipe.sandbox_network, recipe.has_sandbox_network),
+    SH("sandbox_dir", RF_NONEMPTY, sandbox_dir, has_sandbox_dir),
     FH("restart_delay_seconds", RF_INT, 0, recipe.restart_delay_seconds, recipe.has_restart_delay),
     FH("invoked_by_uid", RF_UID, 0, invoked_by_uid, has_invocation),
     FH("invoked_by_gid", RF_GID, 0, invoked_by_gid, has_invocation),
@@ -222,6 +223,10 @@ static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_r
     if (r->recipe.sandbox_tmpfsc > 0 && r->recipe.sandbox_tmpfs) {
         backmux_emit_kv(f, first, "sandbox_tmpfs");
         backmux_write_json_argv(f, r->recipe.sandbox_tmpfsc, r->recipe.sandbox_tmpfs);
+    }
+    if (r->recipe.sandbox_portc > 0 && r->recipe.sandbox_ports) {
+        backmux_emit_kv(f, first, "sandbox_ports");
+        backmux_write_json_argv(f, r->recipe.sandbox_portc, r->recipe.sandbox_ports);
     }
     if (r->recipe.mode_interactive || r->recipe.mode_tty || r->recipe.mode_detach || r->recipe.mode_wait ||
         r->recipe.allow_multi || r->recipe.mode_chat || r->recipe.mode_shell) {

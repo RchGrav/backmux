@@ -111,9 +111,15 @@ expect_fail_grep "reject invalid -v mode" \
 expect_fail_grep "reject relative --tmpfs" \
     "absolute path" \
     "$BIN" run --sandbox --tmpfs relpath true
-expect_fail_grep "reject --network default until proxy lands" \
-    "network proxy" \
-    "$BIN" run --sandbox --network default true
+expect_fail_grep "reject unknown --network name" \
+    "no network named" \
+    "$BIN" run --sandbox --network nonexistent_net true
+expect_fail_grep "reject invalid -p port mapping" \
+    "invalid port mapping" \
+    "$BIN" run --sandbox -p badport true
+expect_fail_grep "reject -p with --network host" \
+    "cannot be combined with --network host" \
+    "$BIN" run --sandbox --network host -p 8080:80 true
 
 # 4. Root refusal & fail-closed userns refusal leave no record behind.
 BEFORE_COUNT="$(count_records)"
@@ -198,8 +204,8 @@ if [ "$(uname -s)" = "Linux" ] && unshare -Umr true 2>/dev/null; then
         test -z "${BACKMUX_ID:-}"
         test -z "${BACKMUX_NAME:-}"
         test -z "${BACKMUX_EXTRA_LEAK:-}"
-        # Default HOME read-only, cwd & /tmp writable
-        ! sh -c "echo escape > \"$HOME/escape_test\"" 2>/dev/null
+        # Private disk-backed HOME writable for caches (never touches host HOME); cwd & /tmp writable
+        echo cache-ok > "$HOME/cache_probe.txt"
         echo ok-cwd > ./cwd_write.txt
         echo ok-tmp > /tmp/private_write.txt
         # Network none
@@ -218,9 +224,9 @@ except OSError:
         echo SANDBOX_CORE_ISOLATION_OK
     ' 2>&1)" || rc=$?
     if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_CORE_ISOLATION_OK" && \
-       [ -f "$TEST_ROOT/work/cwd_write.txt" ] && [ ! -e "$HOME/escape_test" ] && \
+       [ -f "$TEST_ROOT/work/cwd_write.txt" ] && [ ! -e "$HOME/cache_probe.txt" ] && \
        [ ! -e /dev/shm/sb_private_shm.txt ]; then
-        pass "--sandbox isolates store/config/vault, D-Bus, /dev/shm, env allow-list, HOME ro, net none"
+        pass "--sandbox isolates store/config/vault, D-Bus, /dev/shm, env allow-list, private HOME, net none"
     else
         fail "--sandbox core isolation (rc=$rc out=$out)"
     fi
@@ -283,7 +289,7 @@ EOF
         fi
     fi
 
-    # 5e. --sandbox --read-only via mount namespace (works without Landlock), writable -v and :ro -v.
+    # 5e. --sandbox --read-only keeps private HOME read-only while cwd, writable -v stay rw and :ro stays ro.
     out=""
     rc=0
     out="$("$BIN" run --sandbox --read-only --network none \
@@ -292,15 +298,16 @@ EOF
         set -e
         echo rw-ok > "'"$TEST_ROOT/rw_tgt/written.txt"'"
         echo cwd-ro-ok > ./cwd_ro_write.txt
+        ! sh -c "echo nope > \"$HOME/home_ro_write.txt\"" 2>/dev/null
         test "$(cat "'"$TEST_ROOT/ro_tgt/file.txt"'")" = "ro-data"
         ! sh -c "echo nope > '"$TEST_ROOT/ro_tgt/blocked.txt"'" 2>/dev/null
-        ! sh -c "echo nope > '"$TEST_ROOT/outside/blocked.txt"'" 2>/dev/null
+        ! test -e "'"$TEST_ROOT/outside"'"
         echo SANDBOX_RO_OK
     ' 2>&1)" || rc=$?
     if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_RO_OK" && \
-       [ -f "$TEST_ROOT/rw_host/written.txt" ] && [ ! -e "$TEST_ROOT/ro_host/blocked.txt" ] && \
-       [ ! -e "$TEST_ROOT/outside/blocked.txt" ]; then
-        pass "--sandbox --read-only enforces mount-namespace read-only and honors :ro bind mounts"
+       [ -f "$TEST_ROOT/rw_host/written.txt" ] && [ -f "$TEST_ROOT/work/cwd_ro_write.txt" ] && \
+       [ ! -e "$TEST_ROOT/ro_host/blocked.txt" ] && [ ! -e "$TEST_ROOT/outside/blocked.txt" ]; then
+        pass "--sandbox --read-only locks private HOME read-only while keeping cwd writable and honoring :ro"
     else
         fail "--sandbox --read-only (rc=$rc out=$out)"
     fi
@@ -414,9 +421,8 @@ EOF
         if [ "'"$HOST_RESOLV_IN_RUN"'" = "0" ]; then
             test -z "$(ls -A /run)"
         fi
-        # ~/.docker/run is hidden and read-only
-        test -z "$(ls -A "$HOME/.docker/run")"
-        ! touch "$HOME/.docker/run/sb_probe" 2>/dev/null
+        # ~/.docker/run is absent in default-deny sandbox HOME
+        ! test -e "$HOME/.docker/run"
         if command -v python3 >/dev/null 2>&1; then
             python3 -c "
 import errno, os, socket, sys
@@ -464,11 +470,11 @@ for p, req in [(\"/run/dbus/system_bus_socket\", '"$HOST_DBUS_SOCK"'), (os.path.
         out=""; rc=0
         out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
             set -e
-            test -z "$(ls -A /mnt/wslg)"
-            ! touch /mnt/wslg/sb_probe 2>/dev/null
+            ! test -e /mnt
+            ! test -e /mnt/wslg
             ! test -e "/mnt/wslg/run/user/$(id -u)"
             ! test -e "/mnt/wslg/distro'"$WSL_SOCK"'"
-            [ ! -d /mnt/wsl ] || ! touch /mnt/wsl/sb_probe 2>/dev/null
+            ! test -e /mnt/wsl
             if command -v python3 >/dev/null 2>&1; then
                 python3 -c "import errno, socket, sys; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try: s.connect(\"/mnt/wslg/distro'"$WSL_SOCK"'\"); sys.exit(1)
@@ -481,7 +487,7 @@ finally: s.close()"
         ' 2>&1)" || rc=$?
         [ -n "$WSL_SOCK_PID" ] && kill "$WSL_SOCK_PID" 2>/dev/null || true; WSL_SOCK_PID=""
         if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_WSLG_HIDE_OK"; then
-            pass "/mnt/wslg hidden (/mnt/wslg/distro socket & runtime dir unreachable, /etc/resolv.conf readable)"
+            pass "/mnt and /mnt/wslg absent (/mnt/wslg/distro socket unreachable, /etc/resolv.conf readable)"
         else
             fail "/mnt/wslg isolation (rc=$rc out=$out)"
         fi

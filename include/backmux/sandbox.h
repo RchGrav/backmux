@@ -15,6 +15,13 @@
 #define BACKMUX_SANDBOX_MAX_EPHEMERAL   24
 #define BACKMUX_SANDBOX_MAX_SEEDS       8
 #define BACKMUX_SANDBOX_MAX_ALLOW_ENV   64
+#define BACKMUX_SANDBOX_MAX_PORTS       16
+
+struct backmux_sandbox_port {
+    char host_ip[64];
+    uint16_t host_port;
+    uint16_t sandbox_port;
+};
 
 struct backmux_sandbox_seed {
     char src[BACKMUX_PATH_MAX];
@@ -43,6 +50,7 @@ struct backmux_sandbox_cfg {
     char network[64]; /* "", "none", "host", "default", or network name */
     char cwd[BACKMUX_PATH_MAX];
     char home[BACKMUX_PATH_MAX];
+    char sandbox_dir[BACKMUX_PATH_MAX]; /* <store>/sandbox for per-launch private HOME & root */
     char hidden_paths[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
     int hidden_count;
     char rw_paths[BACKMUX_SANDBOX_MAX_RW][BACKMUX_PATH_MAX];
@@ -57,11 +65,19 @@ struct backmux_sandbox_cfg {
     int allow_env_count;
     struct backmux_sandbox_set_env set_env[BACKMUX_SANDBOX_MAX_SET_ENV];
     int set_env_count;
+    struct backmux_sandbox_port ports[BACKMUX_SANDBOX_MAX_PORTS];
+    int port_count;
+    char proxy_bridge_dir[BACKMUX_PATH_MAX]; /* host <store>/sandbox/<sandbox_dir_name>/bridge */
+    char sandbox_dir_name[128]; /* per-launch basename stored in run record */
+    int life_fd; /* write end of host proxy lifetime pipe; -1 = none */
     int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
 };
 
 /* Compiled harness writable-paths table (gen/harness_paths.c). */
 extern const char *const backmux_harness_paths_lines[];
+
+/* Compiled read-only host toolchain table (gen/toolchain_paths.c). */
+extern const char *const backmux_toolchain_paths_lines[];
 
 /* Match launched program against data/sandbox/harness-paths.txt, safely create
  * absent 0700 harness directories under HOME (never following symlinks), and
@@ -79,6 +95,10 @@ int backmux_sandbox_validate_tmpfs(const char *path, char *err, size_t err_cap);
 
 /* Validate a --network value ("none", "host", "default", or network name). */
 int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap);
+
+/* Parse [HOSTIP:]HOSTPORT:PORT into *out (default host_ip = "127.0.0.1"). */
+int backmux_sandbox_parse_port(const char *spec, struct backmux_sandbox_port *out,
+                               char *err, size_t err_cap);
 
 /* Validate a complete sandbox configuration before fork. */
 int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,

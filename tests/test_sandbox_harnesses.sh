@@ -42,20 +42,23 @@ fail() { FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$1" >&2; }
 
 echo "=== test_sandbox_harnesses.sh ==="
 
-# 1. Non-harness command does not create or unlock ~/.claude.
+# 1. Non-harness command does not see or create host ~/.claude.
 out=""
 rc=0
 out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
-    ! mkdir "$HOME/.claude" 2>/dev/null && echo NON_HARNESS_RO_OK
+    ! test -e "$HOME/.claude" && mkdir "$HOME/.claude" && echo NON_HARNESS_PRIVATE_OK
 ' 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "NON_HARNESS_RO_OK" && [ ! -e "$HOME/.claude" ]; then
-    pass "non-harness command does not create or unlock ~/.claude"
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "NON_HARNESS_PRIVATE_OK" && [ ! -e "$HOME/.claude" ]; then
+    pass "non-harness command does not see or create host ~/.claude"
 else
     fail "non-harness ~/.claude isolation (rc=$rc out=$out)"
 fi
 
-# 2. Fake claude: seed_file, ephemeral backups, top-level symlink, ro configs, rw state.
-mkdir -p "$HOME/.claude/output-styles" "$HOME/.claude/backups"
+# 2. Fake claude: seed_file, ephemeral backups, top-level symlink, ro configs, rw state,
+#    and other harnesses (~/.codex/auth.json, ~/.gemini/oauth_creds.json) stay ENOENT.
+mkdir -p "$HOME/.claude/output-styles" "$HOME/.claude/backups" "$HOME/.codex" "$HOME/.gemini"
+printf '{"token":"codex-secret"}\n' > "$HOME/.codex/auth.json"
+printf '{"token":"gemini-secret"}\n' > "$HOME/.gemini/oauth_creds.json"
 printf '#!/bin/sh\necho ok\n' > "$HOME/.claude/statusline.sh"
 printf 'style\n' > "$HOME/.claude/output-styles/x.md"
 printf '{"model":"sonnet"}\n' > "$HOME/.claude/settings.json"
@@ -85,7 +88,10 @@ echo s1 > "$HOME/.claude/sessions/s1"
 echo '{"ts":1}' >> "$HOME/.claude/history.jsonl"
 # Ephemeral new top-level file never persists to host
 echo ephemeral > "$HOME/.claude/newfile"
-# Host configs and HOME remain read-only
+# Other harnesses' credentials are ENOENT under claude
+! test -e "$HOME/.codex/auth.json"
+! test -e "$HOME/.gemini/oauth_creds.json"
+# Host configs and HOME remain read-only under --read-only
 ! touch "$HOME/.bashrc" 2>/dev/null
 ! sh -c 'echo pwn >> "$HOME/.claude/statusline.sh"' 2>/dev/null
 ! sh -c 'echo pwn > "$HOME/.claude/output-styles/x.md"' 2>/dev/null
@@ -109,6 +115,7 @@ else
 fi
 
 # 3. Symlinked harness root ~/.codex refused.
+rm -rf "$HOME/.codex"
 ln -s "$TEST_ROOT/outside" "$HOME/.codex"
 printf '#!/bin/sh\necho CODEX_RAN\n' > "$TEST_ROOT/work/fakebin/codex"
 chmod 755 "$TEST_ROOT/work/fakebin/codex"

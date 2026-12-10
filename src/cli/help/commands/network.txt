@@ -2,6 +2,8 @@ usage: backmux network ls
        backmux network create <name> --allow <host>... [--from <network>]
        backmux network inspect <name>
        backmux network rm <name>
+       backmux network connect <network> <target>
+       backmux network disconnect <target>
 
 Manage sandbox networks
 
@@ -26,8 +28,25 @@ by ~/.config/backmux/policies/allow.d/*.txt).
     Remove ~/.config/backmux/networks/<name>.txt. Built-in networks cannot
     be removed.
 
+  connect <network> <target>
+    Switch a running sandboxed process to <network> live by reloading its
+    host-side proxy allow list. Refused for non-sandboxed or --network host
+    processes.
+
+  disconnect <target>
+    Switch a running sandboxed process to none (deny all) live.
+
 Host rules accept exact hostnames, IP literals, or wildcards of the form
 *.domain.tld (matching subdomains only, not domain.tld itself).
+
+Plain HTTP requests are restricted to port 80; HTTPS CONNECT tunnels enforce
+port 443 and verify that the TLS ClientHello SNI matches the allowed host
+without TLS interception. Domain fronting inside an encrypted TLS session
+remains possible without TLS interception. DNS64-only networks are not
+supported because 64:ff9b::/96 is blocked unconditionally. On disconnect,
+pending handshakes and request heads are rechecked before writing upstream,
+and open tunnels or in-flight uploads are cut on the next poll round
+(<= 250 ms; at most one buffered write up to ~16-64 KiB may still flush).
 
 Example: backmux network create ci --from default --allow api.example.com
 [agent]

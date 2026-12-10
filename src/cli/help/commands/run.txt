@@ -23,8 +23,12 @@ run prints the full Backmux ID and retains the program's exit status.
   --sandbox          Run the program in a sandbox (hides store/config/vault).
   -v, --volume HOST:PATH[:ro]
                      With --sandbox, bind-mount HOST at PATH (:ro read-only).
-  --read-only        With --sandbox, keep filesystem read-only except cwd,
-                     /tmp, writable -v targets, and --tmpfs paths.
+  --read-only        With --sandbox, keep filesystem and private HOME
+                     read-only except cwd, /tmp, writable -v, --tmpfs, and
+                     harness state.
   --tmpfs PATH       With --sandbox, mount a private writable tmpfs at PATH.
-  --network MODE     With --sandbox, set network isolation (none or host;
-                     default: none).
+  --network MODE     With --sandbox, set network policy: default (built-in
+                     allow list), none, host, or a named network.
+  -p, --publish [HOSTIP:]HOSTPORT:PORT
+                     With --sandbox, forward HOSTIP:HOSTPORT (default
+                     127.0.0.1) to PORT inside the sandbox.

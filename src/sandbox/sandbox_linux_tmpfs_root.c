@@ -37,6 +37,15 @@ static bool is_seed_dst_exact(const struct backmux_sandbox_cfg *cfg, const char 
     return false;
 }
 
+static bool is_under_hidden(const struct backmux_sandbox_cfg *cfg, const char *p) {
+    for (int i = 0; i < cfg->hidden_count; i++) {
+        if (cfg->hidden_paths[i][0] && backmux_sandbox_path_is_under(p, cfg->hidden_paths[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 enum proj_kind { PROJ_REG, PROJ_DIR, PROJ_SYMLINK };
 
 struct root_proj_entry {
@@ -47,7 +56,8 @@ struct root_proj_entry {
     char link_target[BACKMUX_PATH_MAX];
 };
 
-static int copy_seed_file(const struct backmux_sandbox_seed *seed, char *err, size_t err_cap) {
+static int copy_seed_file(const struct backmux_sandbox_seed *seed,
+                          const char *newroot, char *err, size_t err_cap) {
     int pfd = backmux_sandbox_open_nofollow(seed->src, false);
     if (pfd < 0) {
         if (errno == ENOENT) return 0; /* optional: user has no source file yet */
@@ -76,6 +86,12 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed, char *err, si
         backmux_sandbox_set_err(err, err_cap, "seed source '%s' exceeds 16 MiB limit", seed->src);
         return -1;
     }
+    char dst[BACKMUX_PATH_MAX];
+    if (backmux_sandbox_join_newroot(newroot, seed->dst, dst, sizeof(dst)) != 0) {
+        close(pfd);
+        backmux_sandbox_set_err(err, err_cap, "seed destination path too long: '%s'", seed->dst);
+        return -1;
+    }
     char proc_path[64];
     snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", pfd);
     int rfd = open(proc_path, O_RDONLY | O_CLOEXEC);
@@ -87,7 +103,7 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed, char *err, si
                                 seed->src, strerror(rerr));
         return -1;
     }
-    int wfd = open(seed->dst, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int wfd = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (wfd < 0) {
         int saved = errno;
         close(rfd);
@@ -134,7 +150,8 @@ static int copy_seed_file(const struct backmux_sandbox_seed *seed, char *err, si
     return 0;
 }
 
-static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const char *root,
+static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg,
+                                const char *newroot, const char *root,
                                 char *err, size_t err_cap) {
     int dir_fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir_fd < 0) {
@@ -208,6 +225,25 @@ static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const cha
                 break;
             }
             e->link_target[rlen] = '\0';
+            /* If symlink targets a host file/dir outside this tmpfs_root (e.g. dotfiles),
+             * bind-mount the resolved target read-only so it works under default-deny root. */
+            char resolved[PATH_MAX];
+            if (realpath(full, resolved) != NULL &&
+                !backmux_sandbox_path_is_under(resolved, root)) {
+                if (is_under_hidden(cfg, resolved)) continue;
+                int tfd = backmux_sandbox_open_nofollow(resolved, false);
+                if (tfd >= 0) {
+                    struct stat tst;
+                    if (fstat(tfd, &tst) == 0 && (S_ISREG(tst.st_mode) || S_ISDIR(tst.st_mode))) {
+                        e->fd = tfd;
+                        e->kind = S_ISDIR(tst.st_mode) ? PROJ_DIR : PROJ_REG;
+                        e->is_rw = false;
+                        n++;
+                        continue;
+                    }
+                    close(tfd);
+                }
+            }
             e->kind = PROJ_SYMLINK;
         } else {
             int efd = openat(dir_fd, de->d_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
@@ -226,7 +262,15 @@ static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const cha
     close(dir_fd);
     if (rc != 0) goto out;
 
-    if (mount("tmpfs", root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0700") != 0) {
+    char dst_root[BACKMUX_PATH_MAX];
+    if (backmux_sandbox_join_newroot(newroot, root, dst_root, sizeof(dst_root)) != 0 ||
+        backmux_sandbox_mkdir_p(dst_root, 0700) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to create harness root '%s': %s",
+                                root, strerror(errno));
+        rc = -1;
+        goto out;
+    }
+    if (mount("tmpfs", dst_root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0700") != 0) {
         backmux_sandbox_set_err(err, err_cap, "failed to mount tmpfs over harness root '%s': %s",
                                 root, strerror(errno));
         rc = -1;
@@ -235,7 +279,7 @@ static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const cha
 
     for (size_t i = 0; i < n; i++) {
         char dst[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(dst, sizeof(dst), "%s/%s", root, ents[i].name) != 0) continue;
+        if (backmux_checked_snprintf(dst, sizeof(dst), "%s/%s", dst_root, ents[i].name) != 0) continue;
         if (ents[i].kind == PROJ_SYMLINK) {
             if (symlink(ents[i].link_target, dst) != 0) {
                 backmux_sandbox_set_err(err, err_cap, "failed to recreate symlink '%s': %s", dst, strerror(errno));
@@ -244,37 +288,10 @@ static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const cha
             }
             continue;
         }
-        char src[64];
-        snprintf(src, sizeof(src), "/proc/self/fd/%d", ents[i].fd);
-        if (ents[i].kind == PROJ_DIR) {
-            if (mkdir(dst, 0700) != 0 && errno != EEXIST) {
-                backmux_sandbox_set_err(err, err_cap, "mkdir failed for harness entry '%s': %s", dst, strerror(errno));
-                rc = -1;
-                goto out;
-            }
-        } else {
-            int f = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (f < 0) {
-                backmux_sandbox_set_err(err, err_cap, "open failed for harness entry '%s': %s", dst, strerror(errno));
-                rc = -1;
-                goto out;
-            }
-            close(f);
-        }
-        unsigned long bflags = (ents[i].kind == PROJ_DIR) ? (MS_BIND | MS_REC) : MS_BIND;
-        if (mount(src, dst, NULL, bflags, NULL) != 0) {
-            backmux_sandbox_set_err(err, err_cap, "failed to project harness entry '%s': %s", dst, strerror(errno));
+        if (backmux_sandbox_bind_mount_fd(ents[i].fd, ents[i].kind == PROJ_DIR,
+                                          dst, !ents[i].is_rw, err, err_cap) != 0) {
             rc = -1;
             goto out;
-        }
-        if (!ents[i].is_rw) {
-            unsigned long rf = MS_BIND | MS_REMOUNT | MS_RDONLY | backmux_sandbox_preserve_mount_flags(dst);
-            if (mount(NULL, dst, NULL, rf, NULL) != 0) {
-                backmux_sandbox_set_err(err, err_cap, "failed to lock harness entry '%s' read-only: %s",
-                                        dst, strerror(errno));
-                rc = -1;
-                goto out;
-            }
         }
     }
 
@@ -282,7 +299,7 @@ static int mount_one_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const cha
     for (int i = 0; i < cfg->seed_count; i++) {
         if (backmux_sandbox_path_is_under(cfg->seed_files[i].dst, root) &&
             strcmp(cfg->seed_files[i].dst, root) != 0) {
-            if (copy_seed_file(&cfg->seed_files[i], err, err_cap) != 0) {
+            if (copy_seed_file(&cfg->seed_files[i], newroot, err, err_cap) != 0) {
                 rc = -1;
                 goto out;
             }
@@ -298,9 +315,10 @@ out:
 }
 
 int backmux_sandbox_linux_tmpfs_roots(const struct backmux_sandbox_cfg *cfg,
+                                      const char *newroot,
                                       char *err, size_t err_cap) {
     for (int i = 0; i < cfg->tmpfs_root_count; i++) {
-        if (mount_one_tmpfs_root(cfg, cfg->tmpfs_roots[i], err, err_cap) != 0) return -1;
+        if (mount_one_tmpfs_root(cfg, newroot, cfg->tmpfs_roots[i], err, err_cap) != 0) return -1;
     }
     return 0;
 }

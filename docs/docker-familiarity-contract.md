@@ -40,15 +40,16 @@ directory is `/`. Use `--workdir` to select another directory explicitly.
 | `--detach-keys KEYS` | Set the attachment's detach sequence. |
 | `--sandbox` | Run the program in a sandbox that hides the store, config, and vault, mounts a private `/tmp`, and drops `BACKMUX_*` environment variables. |
 | `-v`, `--volume HOST:PATH[:ro]` | With `--sandbox`, bind-mount `HOST` at `PATH`, read-only with `:ro`. |
-| `--read-only` | With `--sandbox`, keep the filesystem read-only except the working directory, `/tmp`, writable `-v` targets, and `--tmpfs` paths. |
+| `--read-only` | With `--sandbox`, keep the filesystem and private `HOME` read-only except the working directory, `/tmp`, writable `-v` targets, `--tmpfs` paths, and harness state. |
 | `--tmpfs PATH` | With `--sandbox`, mount a private writable `tmpfs` at `PATH`. |
-| `--network MODE` | With `--sandbox`, select network isolation: `none` (default) or `host`. |
+| `--network MODE` | With `--sandbox`, select network policy: `default` (built-in allow list), `none`, `host`, or a named network. HTTPS `CONNECT` enforces port 443 and TLS `ClientHello` SNI matching without TLS interception (domain fronting inside TLS remains possible). |
+| `-p`, `--publish [HOSTIP:]HOSTPORT:PORT` | With `--sandbox`, forward `HOSTIP:HOSTPORT` (default `127.0.0.1`) to `PORT` inside the sandbox. |
 
 Missing programs return 127. Programs that cannot execute due to access or
 format errors return 126. The `run` and `create` parsers report Docker-style
 option errors with status 125. Without `--sandbox`, isolation options (`-v`,
-`--read-only`, `--tmpfs`, `--network`) are refused with a hint to pass
-`--sandbox`. Port publishing (`-p`), `--privileged`, and capability flags
+`--read-only`, `--tmpfs`, `--network`, `-p`) are refused with a hint to pass
+`--sandbox`. `-P`/`--publish-all`, `--privileged`, and capability flags
 (`--cap-add`, `--cap-drop`) remain refused.
 
 `start -a` follows the execution's output. `start -i` also connects input
