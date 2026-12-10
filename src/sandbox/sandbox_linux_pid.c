@@ -1,0 +1,147 @@
+#include "backmux/config.h"
+#include "backmux/core.h"
+#include "sandbox_internal.h"
+
+#ifdef __linux__
+#include <sys/mount.h>
+
+static volatile sig_atomic_t g_fwd_pid = 0;
+
+static void forward_signal(int sig) {
+    pid_t p = (pid_t)g_fwd_pid;
+    if (p > 0) (void)kill(p, sig);
+}
+
+static void install_signal_forwarders(pid_t child) {
+    g_fwd_pid = (sig_atomic_t)child;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = forward_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    static const int sigs[] = {SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGWINCH};
+    for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+        (void)sigaction(sigs[i], &sa, NULL);
+    }
+}
+
+static _Noreturn void child_report_and_exit(int keep_fd, int err_no, const char *msg) {
+    if (keep_fd >= 0) {
+        backmux_write_exec_handshake_msg(keep_fd, err_no ? err_no : EPERM, msg);
+    } else if (msg && msg[0]) {
+        fprintf(stderr, "backmux: error: %s\n", msg);
+    }
+    _exit(127);
+}
+
+static void detach_stdio(void) {
+    int nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (nullfd >= 0) {
+        (void)dup2(nullfd, STDIN_FILENO);
+        (void)dup2(nullfd, STDOUT_FILENO);
+        (void)dup2(nullfd, STDERR_FILENO);
+        if (nullfd > STDERR_FILENO) close(nullfd);
+    } else {
+        close(STDIN_FILENO);
+        close(STDOUT_FILENO);
+        close(STDERR_FILENO);
+    }
+}
+
+int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
+                                   const char *exec_path, char *const *argv,
+                                   char *err, size_t err_cap) {
+    pid_t init_pid = fork();
+    if (init_pid < 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to fork sandbox PID 1 init: %s", strerror(errno));
+        return -1;
+    }
+    if (init_pid > 0) {
+        /* Outer supervisor (outside new PID ns): close every inherited fd > 2
+         * (including keep_fd and any broker parent handshake pipes) and detach
+         * stdio so handshake EOF and output EOF follow the workload directly. */
+        backmux_sandbox_close_extra_fds(-1);
+        detach_stdio();
+        install_signal_forwarders(init_pid);
+        int st = 0;
+        while (waitpid(init_pid, &st, 0) < 0) {
+            if (errno == EINTR) continue;
+            _exit(127);
+        }
+        if (WIFEXITED(st)) _exit(WEXITSTATUS(st));
+        if (WIFSIGNALED(st)) {
+            int sig = WTERMSIG(st);
+            signal(sig, SIG_DFL);
+            raise(sig);
+            _exit(128 + sig);
+        }
+        _exit(1);
+    }
+
+    /* Inside the new PID namespace as PID 1: mount fresh private /proc. */
+    if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
+        char p_err[256];
+        snprintf(p_err, sizeof(p_err), "failed to mount private /proc: %s", strerror(errno));
+        child_report_and_exit(keep_fd, errno, p_err);
+    }
+
+    pid_t work_pid = fork();
+    if (work_pid < 0) {
+        char f_err[256];
+        snprintf(f_err, sizeof(f_err), "failed to fork sandbox workload: %s", strerror(errno));
+        child_report_and_exit(keep_fd, errno, f_err);
+    }
+
+    if (work_pid == 0) {
+        /* PID 2: apply Landlock scoping (if --network host), close extra fds,
+         * apply strict allow-list env, install seccomp-BPF, and exec. */
+        char w_err[512] = {0};
+        if (strcmp(cfg->network, "host") == 0) {
+            if (backmux_sandbox_linux_landlock_scope(w_err, sizeof(w_err)) != 0) {
+                child_report_and_exit(keep_fd, errno ? errno : EPERM, w_err);
+            }
+        }
+        backmux_sandbox_close_extra_fds(keep_fd);
+        backmux_sandbox_filter_env_cfg(cfg);
+        if (backmux_sandbox_linux_seccomp(w_err, sizeof(w_err)) != 0) {
+            child_report_and_exit(keep_fd, errno ? errno : EPERM, w_err);
+        }
+        if (exec_path && *exec_path) {
+            execv(exec_path, argv);
+        } else {
+            execvp(argv[0], argv);
+        }
+        child_report_and_exit(keep_fd, errno, NULL);
+    }
+
+    /* PID 1 init: close every inherited fd > 2 (including keep_fd and broker
+     * handshake pipes), reap zombies, and forward termination signals to PID 2. */
+    backmux_sandbox_close_extra_fds(-1);
+    detach_stdio();
+    backmux_sandbox_filter_env_cfg(NULL);
+    install_signal_forwarders(work_pid);
+
+    int work_status = 0;
+    bool have_work_status = false;
+    for (;;) {
+        int st = 0;
+        pid_t reaped = waitpid(-1, &st, 0);
+        if (reaped < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (reaped == work_pid) {
+            work_status = st;
+            have_work_status = true;
+            break;
+        }
+    }
+    if (!have_work_status) _exit(127);
+    if (WIFEXITED(work_status)) _exit(WEXITSTATUS(work_status));
+    if (WIFSIGNALED(work_status)) _exit(128 + WTERMSIG(work_status));
+    _exit(1);
+}
+
+#else
+typedef int backmux_sandbox_linux_pid_unused_t;
+#endif /* __linux__ */

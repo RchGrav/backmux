@@ -57,6 +57,13 @@ struct backmux_start_options {
     int exec_argc;
     char **exec_argv;
     bool relay;
+    bool sandbox;
+    bool sandbox_read_only;
+    const char *sandbox_network;
+    int sandbox_mountc;
+    char **sandbox_mounts;
+    int sandbox_tmpfsc;
+    char **sandbox_tmpfs;
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);

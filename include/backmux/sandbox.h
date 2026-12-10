@@ -1,0 +1,102 @@
+#pragma once
+#ifndef BACKMUX_SANDBOX_H
+#define BACKMUX_SANDBOX_H
+
+/* sandbox: Backmux's own process sandbox (Linux namespaces + seccomp-BPF +
+ * Landlock ABI v6 scoping; macOS Seatbelt via sandbox-exec). Depends only on core. */
+
+#include "backmux/config.h"
+
+#define BACKMUX_SANDBOX_MAX_MOUNTS    32
+#define BACKMUX_SANDBOX_MAX_TMPFS     16
+#define BACKMUX_SANDBOX_MAX_HIDDEN    16
+#define BACKMUX_SANDBOX_MAX_RW          32
+#define BACKMUX_SANDBOX_MAX_TMPFS_ROOTS 4
+#define BACKMUX_SANDBOX_MAX_EPHEMERAL   24
+#define BACKMUX_SANDBOX_MAX_SEEDS       8
+#define BACKMUX_SANDBOX_MAX_ALLOW_ENV   64
+
+struct backmux_sandbox_seed {
+    char src[BACKMUX_PATH_MAX];
+    char dst[BACKMUX_PATH_MAX];
+};
+#define BACKMUX_SANDBOX_MAX_SET_ENV   8
+
+struct backmux_sandbox_set_env {
+    char key[64];
+    char val[BACKMUX_PATH_MAX];
+};
+
+struct backmux_sandbox_mount {
+    char host[BACKMUX_PATH_MAX];
+    char target[BACKMUX_PATH_MAX];
+    bool read_only;
+};
+
+struct backmux_sandbox_cfg {
+    bool enabled;
+    bool read_only;
+    struct backmux_sandbox_mount mounts[BACKMUX_SANDBOX_MAX_MOUNTS];
+    int mount_count;
+    char tmpfs[BACKMUX_SANDBOX_MAX_TMPFS][BACKMUX_PATH_MAX];
+    int tmpfs_count;
+    char network[64]; /* "", "none", "host", "default", or network name */
+    char cwd[BACKMUX_PATH_MAX];
+    char home[BACKMUX_PATH_MAX];
+    char hidden_paths[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
+    int hidden_count;
+    char rw_paths[BACKMUX_SANDBOX_MAX_RW][BACKMUX_PATH_MAX];
+    int rw_count;
+    char tmpfs_roots[BACKMUX_SANDBOX_MAX_TMPFS_ROOTS][BACKMUX_PATH_MAX];
+    int tmpfs_root_count;
+    char ephemeral_paths[BACKMUX_SANDBOX_MAX_EPHEMERAL][BACKMUX_PATH_MAX];
+    int ephemeral_count;
+    struct backmux_sandbox_seed seed_files[BACKMUX_SANDBOX_MAX_SEEDS];
+    int seed_count;
+    char allow_env[BACKMUX_SANDBOX_MAX_ALLOW_ENV][128];
+    int allow_env_count;
+    struct backmux_sandbox_set_env set_env[BACKMUX_SANDBOX_MAX_SET_ENV];
+    int set_env_count;
+    int keep_fd; /* optional fd > 2 preserved across fd close; -1 = none */
+};
+
+/* Compiled harness writable-paths table (gen/harness_paths.c). */
+extern const char *const backmux_harness_paths_lines[];
+
+/* Match launched program against data/sandbox/harness-paths.txt, safely create
+ * absent 0700 harness directories under HOME (never following symlinks), and
+ * populate cfg->rw_paths and cfg->set_env. */
+int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
+                                        int argc, char *const *argv,
+                                        char *err, size_t err_cap);
+
+/* Parse HOST:PATH[:ro|:rw] into *out. Returns 0 on success, -1 with err set. */
+int backmux_sandbox_parse_mount(const char *spec, struct backmux_sandbox_mount *out,
+                                char *err, size_t err_cap);
+
+/* Validate a --tmpfs PATH target. Returns 0 on success, -1 with err set. */
+int backmux_sandbox_validate_tmpfs(const char *path, char *err, size_t err_cap);
+
+/* Validate a --network value ("none", "host", "default", or network name). */
+int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap);
+
+/* Validate a complete sandbox configuration before fork. */
+int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap);
+
+/* Filter process environment to the strict sandbox allow-list plus cfg->allow_env. */
+void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg);
+void backmux_sandbox_filter_env(void);
+
+/* Apply the sandbox to the current (child) process in place (without PID ns fork).
+ * Fails closed: returns -1 with errno and err set on any refusal or error. */
+int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg,
+                          char *err, size_t err_cap);
+
+/* Apply the full sandbox (including PID namespace init on Linux, preserving keep_fd > 2
+ * if >= 0) and exec the program. Only returns on error (-1 with errno and err set). */
+int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
+                         const char *exec_path, char *const *argv,
+                         char *err, size_t err_cap);
+
+#endif /* BACKMUX_SANDBOX_H */

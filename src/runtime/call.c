@@ -166,6 +166,13 @@ static int restart_existing_run(const struct backmux_invocation *inv,
         .existing_record = &old,
         .inherited_home = old.dynamic_home ? home : NULL,
         .env_source = old.recipe.has_env_source ? old.recipe.env_source : NULL,
+        .sandbox = old.recipe.sandbox,
+        .sandbox_read_only = old.recipe.sandbox_read_only,
+        .sandbox_network = old.recipe.has_sandbox_network ? old.recipe.sandbox_network : NULL,
+        .sandbox_mountc = old.recipe.sandbox_mountc,
+        .sandbox_mounts = old.recipe.sandbox_mounts,
+        .sandbox_tmpfsc = old.recipe.sandbox_tmpfsc,
+        .sandbox_tmpfs = old.recipe.sandbox_tmpfs,
     };
     int rc = backmux_perform_start_options(inv, store, &opts);
     backmux_restore_free(&plan);

@@ -52,6 +52,7 @@ struct backmux_console_options {
     /* Typed into the program once it runs (NULL: nothing): how recall
      * rebuilds a shell's workload inside the shell. */
     const char *initial_input;
+    const struct backmux_sandbox_cfg *sandbox;
 };
 /* The detach sequence (--detach-keys, otherwise Ctrl-Space ]): copies up to
  * cap bytes and returns the full sequence length. */
