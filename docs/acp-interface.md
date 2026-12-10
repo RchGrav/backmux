@@ -84,7 +84,10 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    Each sandbox option and secret feature is judged by the leaks that it
    prevents and the work that it lets agents do. An option that makes an
    agent's work harder without preventing a leak does not belong in
-   Backmux.
+   Backmux. Each protection must also work as designed, and tests must
+   show it from inside the sandbox. The sandbox is what lets a person run
+   agents without permission prompts (section 9.5), so a protection that
+   fails silently puts that person's work at risk.
 
 ## 2. What exists today
 
