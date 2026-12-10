@@ -50,11 +50,12 @@ impl Plan {
         &self.entries
     }
 
-    /// The checklist rows for the live area, each cut to `width`.
+    /// The checklist rows for the live area, wrapped to `width`.
     pub fn lines(&self, width: usize) -> Vec<Line<'static>> {
         if self.entries.is_empty() {
             return Vec::new();
         }
+        let max_w = width.max(1);
         let mut rows = vec![Line::from(Span::styled("Plan", Style::default().add_modifier(Modifier::BOLD)))];
         for e in &self.entries {
             let style = match e.status.as_str() {
@@ -62,8 +63,17 @@ impl Plan {
                 "in_progress" => Style::default().add_modifier(Modifier::BOLD),
                 _ => Style::default(),
             };
-            let row: String = format!("  {} {}", plan_mark(&e.status), e.content).chars().take(width).collect();
-            rows.push(Line::from(Span::styled(row, style)));
+            let prefix = format!("  {} ", plan_mark(&e.status));
+            let body_w = max_w.saturating_sub(4).max(1);
+            let parts = super::tool_view::wrap(&e.content, body_w);
+            for (i, part) in parts.into_iter().enumerate() {
+                let text = if i == 0 {
+                    format!("{prefix}{part}")
+                } else {
+                    format!("    {part}")
+                };
+                rows.push(Line::from(Span::styled(text, style)));
+            }
         }
         rows
     }

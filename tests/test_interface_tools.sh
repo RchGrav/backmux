@@ -76,32 +76,40 @@ grep -q '☑ Read the README' <<<"$screen" || fail "plan entry 1 missing: $scree
 grep -q '◐ Remove the build folder' <<<"$screen" || fail "plan entry 2 missing: $screen"
 grep -q 'Run Remove the build folder' <<<"$screen" || fail "box title missing: $screen"
 grep -q 'rm -rf build' <<<"$screen" || fail "box command missing: $screen"
-grep -q '▸ 1. Allow once' <<<"$screen" || fail "option 1 missing: $screen"
-grep -q '2. Reject' <<<"$screen" || fail "option 2 missing: $screen"
-grep -q 'waiting for you · controller' <<<"$screen" || fail "status missing: $screen"
+grep -q 'Alt+1  Allow once' <<<"$screen" || fail "option 1 missing: $screen"
+grep -q 'Alt+2  Reject' <<<"$screen" || fail "option 2 missing: $screen"
+grep -q 'waiting for you (1) · controller' <<<"$screen" || fail "status missing: $screen"
 
 # 3. The watching pane waits for the controller and shows no box.
 expect ui-b "waiting for tester's interface · watching"
 "$BM" peek ui-b | grep -q 'Permission request' && fail "watching pane shows a box: $("$BM" peek ui-b)"
 
-# 4. Keys go to the box, not the input; 2 rejects; the turn ends.
-"$BM" send ui-a --text 'x' || fail "send x failed"
-"$BM" send ui-a --text '2' || fail "send 2 failed"
-expect ui-a 'Permission for Remove the build folder: Reject.'
+# 4. Input keeps focus: plain 'x', '2', and Esc do NOT answer; Alt+2 rejects; the turn ends.
+"$BM" send ui-a --text 'x2' || fail "send x2 failed"
+"$BM" send ui-a -k Escape || fail "send Esc failed"
+"$BM" wait ui-a --idle 250 --timeout 2000 >/dev/null || true
+[ ! -s "$ANSWERS" ] || fail "plain text or Esc answered the permission: $(cat "$ANSWERS")"
+screen="$("$BM" peek ui-a)"
+grep -q '^> x2' <<<"$screen" || fail "input did not keep focus while box was open: $screen"
+"$BM" send ui-a --text $'\0332' || fail "send Alt+2 failed"
 expect ui-a 'idle · controller'
 grep -q '"optionId": "reject-once"' "$ANSWERS" || fail "the agent got no reject: $(cat "$ANSWERS" 2>/dev/null)"
 screen="$("$BM" peek ui-a)"
 grep -q '✗ Run Remove the build folder' <<<"$screen" || fail "failed tool line missing: $screen"
+grep -q 'Permission for Remove the build folder' <<<"$screen" && fail "redundant permission line printed: $screen"
 grep -q '☑ Remove the build folder' <<<"$screen" || fail "printed plan missing: $screen"
-grep -q '^> x' <<<"$screen" && fail "a key reached the input while the box was open: $screen"
+grep -q '^> x2' <<<"$screen" || fail "input text lost after permission answered: $screen"
 grep -q 'Permission request' <<<"$screen" && fail "box still open: $screen"
 expect ui-b "tester's interface answered a permission request: reject-once."
 expect ui-b 'idle · watching'
 
-# 5. Ctrl-O opens the latest tool output.
+# 5. Ctrl-O opens the detailed transcript with both earlier and latest tool inputs/outputs.
 "$BM" send ui-a -k C-u || fail "send C-u failed"
 "$BM" send ui-a -k C-o || fail "send C-o failed"
-expect ui-a 'Output of Remove the build folder · Ctrl-O or Esc to close'
+expect ui-a 'Detailed transcript'
+expect ui-a 'Not run: permission refused.'
+"$BM" send ui-a -k Home || fail "send Home in detailed transcript failed"
+expect ui-a '# Fake project'
 "$BM" send ui-a -k Escape || fail "send Esc failed"
 
 echo "test_interface_tools: PASS"

@@ -18,6 +18,7 @@ use super::setup::{
     unset_setting, UiSettings, AGENT_FEATURES_KEY, CHAT_NAME_KEY, DEFAULT_AGENT_KEY, WIZARD_KEY,
 };
 use super::viewport::InlineTerminal;
+use super::wakeup::WakeSender;
 use super::wizard::{Outcome, StartWith, Wizard, WizardAgent, WizardKey};
 use super::{insert_lines, run_in_terminal, UiContext};
 use crate::acp::registry::{detect_registry_agents, load_registry_env_cancellable, Platform};
@@ -33,6 +34,7 @@ pub struct SetupState {
     /// `wizard skipped`, so the offer does not return.
     from_offer: bool,
     pending_registry: Option<(Receiver<Vec<WizardAgent>>, Arc<AtomicBool>)>,
+    wake: Option<WakeSender>,
 }
 
 impl SetupState {
@@ -42,6 +44,11 @@ impl SetupState {
             offer: settings.wizard.is_none(),
             ..Self::default()
         }
+    }
+
+    pub fn with_wake(mut self, wake: WakeSender) -> Self {
+        self.wake = Some(wake);
+        self
     }
 
     /// Opens the wizard immediately and loads the ACP registry on a background thread.
@@ -65,6 +72,7 @@ impl SetupState {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let (tx, rx) = mpsc::channel();
+        let wake = self.wake.clone();
         thread::spawn(move || {
             let reg = load_registry_env_cancellable(&home, &flag);
             if flag.load(Ordering::Relaxed) {
@@ -81,6 +89,9 @@ impl SetupState {
                     })
                     .collect();
             let _ = tx.send(reg_agents);
+            if let Some(w) = wake {
+                w.wake();
+            }
         });
         self.pending_registry = Some((rx, cancel));
     }
@@ -148,7 +159,7 @@ pub(super) fn handle_setup_key(
                     Ok(()) => "Setup skipped. /wizard runs it at any time.".to_string(),
                     Err(e) => format!("Setup skipped, but the choice was not saved: {e}"),
                 };
-                insert_lines(terminal, entries_to_lines(&[TranscriptEntry::Notice(msg)]))?;
+                insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(msg)]))?;
             }
             _ => {}
         }
@@ -189,7 +200,7 @@ fn leave(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
             Err(e) => format!("Setup closed; the first-run offer returns next time: {e}"),
         };
     }
-    insert_lines(terminal, entries_to_lines(&[TranscriptEntry::Notice(msg)]))
+    insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(msg)]))
 }
 
 /// Saves the answers with `backmux config set`, the chat name first because
@@ -235,7 +246,7 @@ fn save(ctx: &mut UiContext<'_>, terminal: &mut Term) -> io::Result<()> {
         a.chat_name,
         a.start.value()
     );
-    insert_lines(terminal, entries_to_lines(&[TranscriptEntry::Notice(summary)]))?;
+    insert_lines(terminal, ctx.history, entries_to_lines(&[TranscriptEntry::Notice(summary)]))?;
     if let Some(addr) = a.connect {
         run_in_terminal(ctx, terminal, format!("/connect {addr}"), "connect", &[addr])?;
     }
