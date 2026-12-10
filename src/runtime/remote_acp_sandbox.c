@@ -92,6 +92,16 @@ static void maybe_expose_ro_path(struct backmux_sandbox_cfg *sb, const char *pat
  * system directories and cwd, so `mcpServers` (`backmux mcp --bridge
  * /tmp/.backmux-mcp/mcp.sock`) runs while store/vault/config stay hidden. */
 static void maybe_expose_backmux_bin(struct backmux_sandbox_cfg *sb, const char *bin) {
+#ifdef __APPLE__
+    if (sb && bin && bin[0] == '/') {
+        for (int i = 0; i < sb->hidden_count; i++) {
+            if (sb->hidden_paths[i][0] && path_under(bin, sb->hidden_paths[i])) {
+                (void)backmux_checked_snprintf(sb->private_self_bin, sizeof(sb->private_self_bin), "%s", bin);
+                return;
+            }
+        }
+    }
+#endif
     maybe_expose_ro_path(sb, bin, false);
 }
 

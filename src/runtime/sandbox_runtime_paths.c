@@ -307,7 +307,14 @@ static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bi
     bool has_res = realpath(bin_path, resolved) != NULL;
     const char *eff = has_res ? resolved : bin_path;
 
-    if (is_under_home(sb, eff)) {
+    if (is_under_home(sb, eff) || is_under_home(sb, bin_path)) {
+        char orig_dir[BACKMUX_PATH_MAX];
+        if (include_sibling_lib && parent_dir_of(bin_path, orig_dir, sizeof(orig_dir)) &&
+            is_node_install_prefix(orig_dir)) {
+            add_ro_mount(sb, orig_dir, true);
+            maybe_expose_sibling_lib(sb, orig_dir);
+            return;
+        }
         char rdir[BACKMUX_PATH_MAX];
         if (parent_dir_of(eff, rdir, sizeof(rdir))) {
             if (include_sibling_lib && is_node_install_prefix(rdir)) {

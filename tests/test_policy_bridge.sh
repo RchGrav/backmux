@@ -300,15 +300,26 @@ import ctypes, os, select, sys
 sock = sys.argv[1]
 parent = os.path.dirname(sock)
 if not os.path.exists(sock):
-    libc = ctypes.CDLL(None)
-    fd = libc.inotify_init1(0o2004000) # IN_NONBLOCK | IN_CLOEXEC
-    libc.inotify_add_watch(fd, parent.encode(), 0x100 | 0x80) # IN_CREATE | IN_MOVED_TO
-    while not os.path.exists(sock):
-        r, _, _ = select.select([fd], [], [], 8.0)
-        if not r: break
-        try: os.read(fd, 4096)
-        except BlockingIOError: pass
-    os.close(fd)
+    if sys.platform == "darwin":
+        kq = select.kqueue()
+        dfd = os.open(parent, getattr(os, "O_EVTONLY", 0x8000))
+        ev = select.kevent(dfd, filter=select.KQ_FILTER_VNODE,
+                           flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                           fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_RENAME)
+        kq.control([ev], 0, 0)
+        while not os.path.exists(sock):
+            if not kq.control(None, 1, 8.0): break
+        os.close(dfd); kq.close()
+    else:
+        libc = ctypes.CDLL(None)
+        fd = libc.inotify_init1(0o2004000) # IN_NONBLOCK | IN_CLOEXEC
+        libc.inotify_add_watch(fd, parent.encode(), 0x100 | 0x80) # IN_CREATE | IN_MOVED_TO
+        while not os.path.exists(sock):
+            r, _, _ = select.select([fd], [], [], 8.0)
+            if not r: break
+            try: os.read(fd, 4096)
+            except BlockingIOError: pass
+        os.close(fd)
 assert os.path.exists(sock), f"broker socket never appeared: {sock}"
 PY
   sym_meta=$(broker_meta "$SYM_BID")
@@ -335,6 +346,24 @@ PY
   printf '%s' "$sib_out" | grep -q 'UV_OK' && printf '%s' "$sib_out" | grep -q 'SIBLING_HIDDEN_OK' \
     || fail "HOME tool sibling isolation failed: $sib_out"
   echo "  PASS: PATH tool under \$HOME exposes only itself, not sibling files"
+
+  # 3g2. npm-global layout under $HOME (`~/.npm-global/bin/codex` ->
+  #      `../lib/node_modules/@openai/codex/bin/codex.js` reading `vendor/helper.txt`)
+  #      exposes that prefix's `bin` and `lib` read-only.
+  mkdir -p "$HOME/.npm-global/bin" "$HOME/.npm-global/lib/node_modules/@openai/codex/bin" \
+           "$HOME/.npm-global/lib/node_modules/@openai/codex/vendor"
+  printf 'VENDOR_BIN_OK\n' >"$HOME/.npm-global/lib/node_modules/@openai/codex/vendor/helper.txt"
+  cat >"$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js" <<'EOF'
+#!/bin/sh
+real=$(readlink -f "$0" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")
+cat "$(dirname "$real")/../vendor/helper.txt"
+EOF
+  chmod +x "$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js"
+  ln -s "../lib/node_modules/@openai/codex/bin/codex.js" "$HOME/.npm-global/bin/codex"
+  npmg_out=$(cd "$WORK" && PATH="$HOME/.npm-global/bin:$PATH" \
+    "$BM" run --sandbox --network none -- codex)
+  printf '%s' "$npmg_out" | grep -q 'VENDOR_BIN_OK' || fail "npm-global codex vendor file missing: $npmg_out"
+  echo "  PASS: npm-global layout under \$HOME exposes bin and lib/node_modules"
 
   # 3f. Stale sandbox GC follows valid short-socket pointers (bmpx.* 0700 +
   #     matching dev/ino) and refuses non-bmpx, wrong-mode, and mismatched-ino targets.

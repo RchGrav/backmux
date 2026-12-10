@@ -5,7 +5,6 @@
 #ifdef __linux__
 #include <sched.h>
 #include <sys/mount.h>
-#include <sys/syscall.h>
 
 static bool path_is_root_owned_only(const char *path) {
     struct stat st;
@@ -207,37 +206,8 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     return rc;
 }
 
-struct probe_result {
-    int step;
-    int errnum;
-};
-
-static int run_probe_pid1_steps(int *errnum_out) {
-    if (mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0700,size=1m") != 0) {
-        *errnum_out = errno;
-        return 6;
-    }
-    if (chdir("/tmp") != 0 || mkdir("old", 0700) != 0 ||
-        syscall(SYS_pivot_root, ".", "old") != 0) {
-        *errnum_out = errno;
-        return 7;
-    }
-    (void)umount2("old", MNT_DETACH);
-    (void)rmdir("old");
-    if (mkdir("proc", 0555) != 0 ||
-        mount("proc", "proc", "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
-        *errnum_out = errno;
-        return 8;
-    }
-    char sec_err[128] = "";
-    if (backmux_sandbox_linux_seccomp(sec_err, sizeof(sec_err)) != 0) {
-        *errnum_out = errno ? errno : EPERM;
-        return 9;
-    }
-    return 0;
-}
-
-int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
+int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap) {
     if (backmux_sandbox_is_root()) {
         errno = EPERM;
         backmux_sandbox_set_err(err, err_cap, "running as root; sandboxing refuses root");
@@ -251,109 +221,56 @@ int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
         return -1;
     }
 #endif
-    int pfd[2];
-    if (pipe2(pfd, O_CLOEXEC) != 0) return 0;
+    if (!cfg) return 0;
+
+    /* Run the EXACT real sandbox start path (up to right before execve) in a
+     * child with a handshake pipe so the probe and real start can never drift. */
+    struct backmux_sandbox_cfg probe = *cfg;
+    probe.enabled = true;
+    snprintf(probe.network, sizeof(probe.network), "none");
+    probe.proxy_bridge_dir[0] = '\0';
+    probe.life_fd = -1;
+    probe.port_count = 0;
+    probe.proxy_port = 0;
+
+    int hs_p[2];
+    if (pipe2(hs_p, O_CLOEXEC) != 0) return 0;
     pid_t pid = fork();
     if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
+        close(hs_p[0]);
+        close(hs_p[1]);
         return 0;
     }
     if (pid == 0) {
-        close(pfd[0]);
-        struct probe_result res = {0, 0};
-        uid_t orig_uid = geteuid();
-        gid_t orig_gid = getegid();
-        if (unshare(CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWNET) != 0) {
-            res.step = 1;
-            res.errnum = errno;
-        } else {
-            char map_buf[64];
-            if (write_proc_file("/proc/self/setgroups", "deny", true) != 0) {
-                res.step = 2;
-                res.errnum = errno;
-            } else {
-                snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_uid, (unsigned)orig_uid);
-                if (write_proc_file("/proc/self/uid_map", map_buf, false) != 0) {
-                    res.step = 3;
-                    res.errnum = errno;
-                } else {
-                    snprintf(map_buf, sizeof(map_buf), "%u %u 1\n", (unsigned)orig_gid, (unsigned)orig_gid);
-                    if (write_proc_file("/proc/self/gid_map", map_buf, false) != 0) {
-                        res.step = 4;
-                        res.errnum = errno;
-                    } else if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
-                        res.step = 5;
-                        res.errnum = errno;
-                    } else {
-                        int cp[2];
-                        if (pipe2(cp, O_CLOEXEC) != 0) {
-                            res.step = 10;
-                            res.errnum = errno;
-                        } else {
-                            pid_t init_pid = fork();
-                            if (init_pid < 0) {
-                                res.step = 10;
-                                res.errnum = errno;
-                                close(cp[0]);
-                                close(cp[1]);
-                            } else if (init_pid == 0) {
-                                close(cp[0]);
-                                struct probe_result cres = {0, 0};
-                                cres.step = run_probe_pid1_steps(&cres.errnum);
-                                ssize_t cw = write(cp[1], &cres, sizeof(cres));
-                                (void)cw;
-                                close(cp[1]);
-                                _exit(cres.step == 0 ? 0 : 1);
-                            } else {
-                                close(cp[1]);
-                                ssize_t cn = read(cp[0], &res, sizeof(res));
-                                close(cp[0]);
-                                int cst = 0;
-                                while (waitpid(init_pid, &cst, 0) < 0 && errno == EINTR) continue;
-                                if (cn != (ssize_t)sizeof(res)) {
-                                    res.step = 10;
-                                    res.errnum = EIO;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        ssize_t w = write(pfd[1], &res, sizeof(res));
-        (void)w;
-        close(pfd[1]);
-        _exit(res.step == 0 ? 0 : 1);
+        close(hs_p[0]);
+        char sb_err[512] = {0};
+        (void)backmux_sandbox_exec(&probe, hs_p[1], NULL, NULL, sb_err, sizeof(sb_err));
+        backmux_write_exec_handshake_msg(hs_p[1], errno ? errno : EPERM, sb_err);
+        _exit(127);
     }
-    close(pfd[1]);
-    struct probe_result res = {0, 0};
-    ssize_t n = read(pfd[0], &res, sizeof(res));
-    close(pfd[0]);
+    close(hs_p[1]);
+    int child_errno = 0;
+    char child_msg[512] = {0};
+    int hs_rc = backmux_read_exec_handshake_msg(hs_p[0], &child_errno, child_msg, sizeof(child_msg));
+    close(hs_p[0]);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) continue;
-    if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && n == (ssize_t)sizeof(res) && res.step == 0) {
+    if (hs_rc == 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
         return 0;
     }
-    int e = (n == (ssize_t)sizeof(res) && res.errnum > 0) ? res.errnum : EPERM;
-    errno = e;
-    static const char *const step_names[] = {
-        "", "unshare failed", "writing /proc/self/setgroups failed",
-        "writing /proc/self/uid_map failed", "writing /proc/self/gid_map failed",
-        "private mount failed", "tmpfs mount failed", "pivot_root failed",
-        "/proc mount failed", "seccomp filter failed", "PID namespace fork failed"
-    };
-    const char *label = (res.step >= 1 && res.step <= 10) ? step_names[res.step] : "sandbox probe failed";
-    if ((e == EPERM || e == EACCES) && res.step >= 1 && res.step <= 4) {
-        set_userns_refused(err, err_cap, label);
+    errno = child_errno ? child_errno : EPERM;
+    if (child_msg[0]) {
+        backmux_sandbox_set_err(err, err_cap, "%s", child_msg);
     } else {
-        backmux_sandbox_set_err(err, err_cap, "sandbox setup probe (%s): %s", label, strerror(e));
+        backmux_sandbox_set_err(err, err_cap, "sandbox setup probe failed: %s", strerror(errno));
     }
     return -1;
 }
 
 #else
-int backmux_sandbox_probe_userns(char *err, size_t err_cap) {
+int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
+                                 char *err, size_t err_cap) {
+    (void)cfg;
     (void)err;
     (void)err_cap;
     return 0;
