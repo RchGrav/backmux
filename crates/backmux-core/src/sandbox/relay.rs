@@ -15,6 +15,61 @@ use crate::sandbox::http::ProxyContext;
 const BUF_SIZE: usize = 16 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL_SLICE_MS: i32 = 250;
+const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
+const LINGER_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// RFC 9112 §9.6 lingering close on the client socket: half-close the write
+/// side so the client observes EOF after an early response, then drain unread
+/// incoming upload bytes via `poll()` until client EOF, error, drain cap, or
+/// deadline so `close()` does not trigger `ECONNRESET` / TCP `RST` while the
+/// response is still unread.
+pub fn lingering_close_client(client: &mut UnixStream) {
+    let _ = client.shutdown(Shutdown::Write);
+    if client.set_nonblocking(true).is_err() {
+        return;
+    }
+    let fd = client.as_raw_fd();
+    let deadline = Instant::now() + LINGER_TIMEOUT;
+    let mut drained: usize = 0;
+    let mut sink = [0u8; BUF_SIZE];
+
+    while drained < LINGER_MAX_BYTES {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            break;
+        }
+        let timeout_ms = rem.as_millis().min(i32::MAX as u128) as i32;
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: pfd is a valid single-element libc::pollfd.
+        let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if rc < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if rc == 0 {
+            break;
+        }
+        if pfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            break;
+        }
+        if pfd.revents & (libc::POLLIN | libc::POLLHUP) != 0 {
+            match client.read(&mut sink) {
+                Ok(0) => break,
+                Ok(n) => drained = drained.saturating_add(n),
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+}
 
 /// Relays bytes between `client` (Unix) and `upstream` (TCP) until both sides
 /// reach EOF, `IDLE_TIMEOUT` elapses, or an allow-list reload revokes `host`.
@@ -183,6 +238,11 @@ pub fn relay_with_policy(
             u_shut_wr = true;
         }
         if u_eof && u2c_len == 0 && !c_shut_wr {
+            if !allow_client_reads {
+                let _ = upstream.shutdown(Shutdown::Both);
+                lingering_close_client(&mut client);
+                return;
+            }
             let _ = client.shutdown(Shutdown::Write);
             c_shut_wr = true;
         }
