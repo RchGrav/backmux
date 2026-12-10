@@ -202,6 +202,7 @@ test_remote_reconnect_after_lost_relay() {
 
 # A number for a sleep there that only this run of the suite uses: other
 # suites on this machine run the same commands, and pgrep sees them all.
+# Match "^sleep N$": the local launcher and relay carry the command too.
 sleep_mark() { echo "$1$$"; }
 
 # end and kill reach the process there, and the record shows the exit status
@@ -219,7 +220,7 @@ test_remote_end_and_kill() {
   folder=$(remote_folder hard)
   "$BACKMUX_TEST_BIN" kill hard >/dev/null || return 1
   wait_status hard 'Exited (137)' || return 1
-  ! pgrep -f "sleep $mark\$" >/dev/null || { echo "the process there runs on" >&2; return 1; }
+  ! pgrep -f "^sleep $mark\$" >/dev/null || { echo "the process there runs on" >&2; return 1; }
   for _ in $(seq 1 50); do [ -e "$folder" ] || break; sleep 0.1; done
   [ ! -e "$folder" ] || { echo "the folder on the machine was kept" >&2; return 1; }
   if "$BACKMUX_TEST_BIN" kill --print hard 2>/dev/null; then echo "kill --print printed a command" >&2; return 1; fi
@@ -241,20 +242,20 @@ test_remote_kill_while_unreachable() {
   wait_status far Up || return 1
   rm -f "$down"
   wait_status_long far 'Exited (137)' 250 || return 1
-  ! pgrep -f "sleep $far\$" >/dev/null || { echo "the process there runs on" >&2; return 1; }
+  ! pgrep -f "^sleep $far\$" >/dev/null || { echo "the process there runs on" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --host flaky --name gone -- sh -c "echo READY; exec sleep $gone" >/dev/null || return 1
   wait_screen gone READY || return 1
   touch "$down" && kill -9 "$(transport_of gone)"
   if "$BACKMUX_TEST_BIN" kill gone 2>/dev/null; then echo "kill reported success with the machine down" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" kill gone >/dev/null || return 1
   wait_status gone Lost || return 1
-  pgrep -f "sleep $gone\$" >/dev/null || { echo "the process there ended unasked" >&2; return 1; }
+  pgrep -f "^sleep $gone\$" >/dev/null || { echo "the process there ended unasked" >&2; return 1; }
   rm -f "$down"
   "$BACKMUX_TEST_BIN" start gone >/dev/null || return 1
   wait_screen gone 'reconnected to the process on flaky' || return 1
   "$BACKMUX_TEST_BIN" kill gone >/dev/null || return 1
   wait_status gone 'Exited (137)' || return 1
-  ! pgrep -f "sleep $gone\$" >/dev/null || { echo "the process there runs on after start and kill" >&2; return 1; }
+  ! pgrep -f "^sleep $gone\$" >/dev/null || { echo "the process there runs on after start and kill" >&2; return 1; }
 }
 
 # restart ends the process there and starts the command again; after the
