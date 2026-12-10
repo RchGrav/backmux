@@ -243,13 +243,14 @@ void mux_windows_panel_draw(struct mux *m) {
      * handle in place of the bottom-right corner, but while zoomed */
     draw_lines(m, &l, true);
     if (!m->zoom) comp_put(m->comp, r0 + (by + bh) * (QH + 1), c0 + (bx + bw) * (QW + 1), 0x25e2, &ST_MAP_VIEW);
-    /* the cursor: corners inside its quad */
+    /* the cursor: corners inside its quad, on blank cells only and in the
+     * colors under them, so a pane's name and color stay whole */
     if (m->pn.keys == PANEL_WINDOWS && !dragging) {
         int cy = r0 + m->pn.cy * (QH + 1) + 1, cx = c0 + m->pn.cx * (QW + 1) + 1;
-        comp_put(m->comp, cy, cx, 0x250c, &ST_MAP_CURSOR);
-        comp_put(m->comp, cy, cx + QW - 1, 0x2510, &ST_MAP_CURSOR);
-        comp_put(m->comp, cy + QH - 1, cx, 0x2514, &ST_MAP_CURSOR);
-        comp_put(m->comp, cy + QH - 1, cx + QW - 1, 0x2518, &ST_MAP_CURSOR);
+        comp_mark_blank(m->comp, cy, cx, 0x250c, BACKMUX_ATTR_BOLD);
+        comp_mark_blank(m->comp, cy, cx + QW - 1, 0x2510, BACKMUX_ATTR_BOLD);
+        comp_mark_blank(m->comp, cy + QH - 1, cx, 0x2514, BACKMUX_ATTR_BOLD);
+        comp_mark_blank(m->comp, cy + QH - 1, cx + QW - 1, 0x2518, BACKMUX_ATTR_BOLD);
     }
     /* each window that its H or V divides: its [|] or [-] on its top border */
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) {

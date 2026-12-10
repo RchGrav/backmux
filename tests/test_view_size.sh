@@ -261,8 +261,21 @@ test_windows_panel_keys() {
   "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
 }
 
+# The windows panel's cursor never covers a pane's name: its corners go on
+# blank cells only. A lone pane fills its window, so the program's name sits
+# where the cursor's top-right corner falls.
+test_windows_panel_cursor_keeps_names() {
+  "$BACKMUX_TEST_BIN" detach --name solo -- sh -c 'echo SOLO-UP; exec cat' >/dev/null || return 1
+  start_term term solo 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Windows panel' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┌ +(sh|cat) ' --timeout 5000 >/dev/null || { echo "no cursor, or its corners cover the program's name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end solo term >/dev/null 2>&1 || true
+}
+
 register_view_size_tests() {
   run_test "the windows panel's keys: the cursor, a label typed, cut and paste, Esc, Shift+arrows, Enter" test_windows_panel_keys
+  run_test "the windows panel's cursor marks its quad without covering a pane's name" test_windows_panel_cursor_keeps_names
   run_test "the view's size: the zoom bar's width and height, capped by the terminal" test_view_size_capped
   run_test "the zoom bar sets width and height, the size box shows them; Ctrl-Space z zooms the active pane; a change of size ends zoom" test_zoom_bar_and_z
   run_test "a view other than 2 by 2 is filled by its panes: a pane that has not grown claims free quads by its window's [|] or [-], shown where it matters; windows grow by turns; a layout keeps it" test_view_fill
