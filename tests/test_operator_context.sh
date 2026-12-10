@@ -57,39 +57,56 @@ expect() {
   "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
 }
 
-# Event-driven wait for FILE to contain at least COUNT lines (Linux inotify).
+# Wait for FILE to hold at least COUNT non-empty lines: inotify on Linux,
+# kqueue on macOS. The watch is armed before each check.
 wait_file_lines() {
   python3 - "$1" "$2" "${3:-8}" <<'PY' || fail "timed out waiting for $2 lines in $1"
 import ctypes, os, select, sys, time
 path, want, timeout = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 parent = os.path.dirname(os.path.abspath(path))
-libc = ctypes.CDLL("libc.so.6", use_errno=True)
-IN_CLOSE_WRITE, IN_MODIFY, IN_MOVED_TO, IN_CREATE = 0x8, 0x2, 0x80, 0x100
-ifd = libc.inotify_init1(0o0004000 | 0o2000000)
-if ifd >= 0:
-    libc.inotify_add_watch(ifd, parent.encode(), IN_CLOSE_WRITE | IN_MODIFY | IN_MOVED_TO | IN_CREATE)
 deadline = time.monotonic() + timeout
-try:
-    while True:
-        if os.path.exists(path):
-            with open(path) as f:
-                if sum(1 for l in f if l.strip()) >= want:
-                    sys.exit(0)
-        rem = deadline - time.monotonic()
-        if rem <= 0:
-            sys.exit(1)
-        if ifd >= 0:
-            r, _, _ = select.select([ifd], [], [], rem)
-            if r:
-                try:
-                    os.read(ifd, 4096)
-                except BlockingIOError:
-                    pass
-        else:
-            time.sleep(min(0.05, rem))
-finally:
-    if ifd >= 0:
-        os.close(ifd)
+
+def lines():
+    try:
+        with open(path) as f:
+            return sum(1 for l in f if l.strip())
+    except FileNotFoundError:
+        return 0
+
+if sys.platform == "darwin":
+    # The folder reports the file's creation; the file reports appends.
+    kq, fds = select.kqueue(), {}
+    def watch(p, fflags):
+        fd = os.open(p, getattr(os, "O_EVTONLY", 0x8000))
+        kq.control([select.kevent(fd, filter=select.KQ_FILTER_VNODE,
+                                  flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=fflags)], 0, 0)
+        fds[p] = fd
+    watch(parent, select.KQ_NOTE_WRITE)
+    def wait(rem):
+        if path not in fds and os.path.exists(path):
+            watch(path, select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND)
+            return True
+        return bool(kq.control(None, 1, rem))
+else:
+    libc = ctypes.CDLL(None, use_errno=True)
+    ifd = libc.inotify_init1(0o2004000)  # IN_NONBLOCK | IN_CLOEXEC
+    if ifd < 0:
+        sys.exit("inotify_init1 failed: " + os.strerror(ctypes.get_errno()))
+    # IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE
+    libc.inotify_add_watch(ifd, parent.encode(), 0x2 | 0x8 | 0x80 | 0x100)
+    def wait(rem):
+        r, _, _ = select.select([ifd], [], [], rem)
+        if r:
+            try:
+                os.read(ifd, 4096)
+            except BlockingIOError:
+                pass
+        return bool(r)
+
+while lines() < want:
+    rem = deadline - time.monotonic()
+    if rem <= 0 or not wait(rem):
+        sys.exit(1)
 PY
 }
 
@@ -120,8 +137,9 @@ if "$BM" inspect stray >/dev/null 2>&1; then
 fi
 
 # Start a Backmux terminal showing a shell pane.
-WORKDIR="$TMP/open-cwd"
-mkdir -p "$WORKDIR"
+# The resolved path: on macOS the program's pwd -P shows /private/var, not /var.
+mkdir -p "$TMP/open-cwd"
+WORKDIR="$(cd "$TMP/open-cwd" && pwd -P)"
 "$BM" -dt --size 120 30 --name term -- "$BM" shell --name myshell /bin/sh </dev/null >/dev/null ||
   fail "failed to start workspace terminal"
 expect term '┤ myshell ├'
@@ -130,7 +148,7 @@ if "$BM" peek term | grep -q 'Chat'; then
 fi
 
 # Short-lived program via `backmux open` completes cleanly without spurious error.
-QUICK_ID="$(env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open --name quick -- /bin/true 2>"$TMP/quick.err")" ||
+QUICK_ID="$(env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open --name quick -- true 2>"$TMP/quick.err")" ||
   fail "backmux open short-lived program failed: $(cat "$TMP/quick.err")"
 [ -n "$QUICK_ID" ] || fail "backmux open short-lived program printed no ID"
 if grep -qi 'error\|has ended' "$TMP/quick.err"; then
@@ -138,12 +156,12 @@ if grep -qi 'error\|has ended' "$TMP/quick.err"; then
 fi
 
 # Open a new command in a visible pane with BACKMUX_PANE and BACKMUX_ID unset.
-OPEN_ID="$(env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open --name opened --cwd "$WORKDIR" -- /bin/sh -c 'echo OPEN-OK; pwd; exec cat')" ||
+OPEN_ID="$(env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open --name opened --cwd "$WORKDIR" -- /bin/sh -c 'echo OPEN-OK; [ "$(pwd -P)" = "$1" ] && echo CWD-OK; exec cat' sh "$WORKDIR")" ||
   fail "backmux open failed"
 [ -n "$OPEN_ID" ] || fail "backmux open printed no ID"
 expect term '┤ opened ├'
 expect opened 'OPEN-OK'
-expect opened "$WORKDIR"
+expect opened 'CWD-OK'
 
 # `--cwd` is refused when attaching an already-running process record.
 if env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open --cwd "$WORKDIR" opened 2>"$TMP/open_cwd_run.err"; then
@@ -206,7 +224,7 @@ worker_bare="$(env -u BACKMUX_ROLE BACKMUX_TEST_HELP_READER=agent "$BM" help)" |
 grep -q 'backmux agent help' <<<"$worker_bare" || fail "worker bare help changed unexpectedly"
 
 # 4. ACP `--role` rejects unknown roles.
-if "$BM" acp --serve --role bogus -- /bin/true 2>"$TMP/bad_role.err"; then
+if "$BM" acp --serve --role bogus -- true 2>"$TMP/bad_role.err"; then
   fail "acp --serve accepted unknown role"
 fi
 grep -q "unknown role 'bogus'" "$TMP/bad_role.err" ||
