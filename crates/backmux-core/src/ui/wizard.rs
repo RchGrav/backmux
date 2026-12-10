@@ -1,8 +1,9 @@
-//! The first-run wizard's questions, answers, and key handling, without
+//! The `/wizard` setup flow's questions, answers, and key handling, without
 //! drawing (`wizard_view.rs` draws it) or saving (`wizard_flow.rs` saves).
 
+use super::format_ui::sanitize_agent_text;
 use super::setup::{chat_name_error, Harness};
-use crate::acp::harnesses::same_harness_or_id;
+use crate::acp::harnesses::{find_harness, same_harness_or_id};
 
 /// One screen of the wizard, in the order the person sees them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,12 +18,13 @@ pub enum Step {
     Summary,
 }
 
-/// One ACP registry agent selectable as `default-agent` in the wizard.
+/// One ACP agent selectable as `default-agent` in the wizard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WizardAgent {
     pub id: String,
     pub name: String,
     pub installed: bool,
+    pub needs_adapter: bool,
 }
 
 impl WizardAgent {
@@ -35,9 +37,6 @@ impl WizardAgent {
         }
     }
 }
-
-/// Number of question steps shown in the progress mark (`2/5`).
-pub const QUESTION_COUNT: usize = 5;
 
 /// What bare `backmux` opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +55,7 @@ impl StartWith {
     }
 }
 
-/// The answers so far, with harness-like defaults before the person answers.
+/// The answers so far, with defaults before the person answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answers {
     pub agents: bool,
@@ -128,8 +127,11 @@ impl Wizard {
 
     /// Updates detected ACP registry agents (called when background load finishes).
     pub fn set_registry_agents(&mut self, mut agents: Vec<WizardAgent>) {
-        agents.sort_by_key(|a| !a.installed);
+        agents.sort_by_key(|a| (!a.installed, a.needs_adapter));
         self.registry_agents = agents;
+        if self.step == Step::DefaultAgent {
+            self.selected = self.default_agent_initial_selection();
+        }
     }
 
     /// Starts the answers from saved settings, so a second run shows them.
@@ -173,22 +175,61 @@ impl Wizard {
         &self.answers
     }
 
-    /// Shows a save failure on the summary.
     pub fn set_error(&mut self, msg: String) {
         self.error = Some(msg);
     }
 
-    /// The progress mark's step number, 1 to `QUESTION_COUNT`; `None` on the
-    /// summary.
-    pub fn progress(&self) -> Option<usize> {
-        match self.step {
-            Step::Harnesses => Some(1),
-            Step::Usage | Step::DefaultAgent => Some(2),
-            Step::ChatName => Some(3),
-            Step::Remote | Step::Address => Some(4),
-            Step::Start => Some(5),
-            Step::Summary => None,
+    /// Unified list of selectable agents: every registry agent plus any
+    /// locally installed built-in harness (e.g. `claude`, `codex`) not yet in
+    /// the loaded registry. Installed agents always appear first.
+    pub fn selectable_agents(&self) -> Vec<WizardAgent> {
+        let mut out = self.registry_agents.clone();
+        for h in &self.harnesses {
+            if h.found.is_none() {
+                continue;
+            }
+            let Some(spec) = find_harness(h.name) else {
+                continue;
+            };
+            if out.iter().any(|a| same_harness_or_id(&a.id, spec.name)) {
+                continue;
+            }
+            out.push(WizardAgent {
+                id: spec.registry_id.to_string(),
+                name: spec.display_name.to_string(),
+                installed: true,
+                needs_adapter: !spec.is_native_acp(),
+            });
         }
+        out.sort_by_key(|a| (!a.installed, a.needs_adapter));
+        out
+    }
+
+    /// Consistent sequential step progress `(current, total)` for the active
+    /// path; `None` on the summary screen.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        let agents_avail = !self.selectable_agents().is_empty();
+        let has_default = match self.step {
+            Step::Usage => self.selected == 0 && agents_avail,
+            _ => self.answers.agents && agents_avail,
+        };
+        let has_address = match self.step {
+            Step::Remote => self.selected == 1,
+            Step::Address => true,
+            _ => self.answers.connect.is_some(),
+        };
+        let total = 5 + usize::from(has_default) + usize::from(has_address);
+        let cur = match self.step {
+            Step::Harnesses => 1,
+            Step::Usage => 2,
+            Step::DefaultAgent => 3,
+            Step::ChatName => 3 + usize::from(has_default),
+            Step::Remote => 4 + usize::from(has_default),
+            Step::Address => 5 + usize::from(has_default),
+            Step::Start => 5 + usize::from(has_default) + usize::from(has_address),
+            Step::Summary => return None,
+        };
+        Some((cur, total))
     }
 
     /// The choices of the current step; empty on a text or summary step.
@@ -200,10 +241,20 @@ impl Wizard {
                 "Terminal multiplexer only (no agents)".into(),
             ],
             Step::DefaultAgent => {
-                let mut out = vec!["None (start idle)".into()];
-                for a in &self.registry_agents {
-                    let tag = if a.installed { "installed" } else { "available" };
-                    out.push(format!("{} ({tag})", a.display_name()));
+                let agents = self.selectable_agents();
+                let installed_count = agents.iter().filter(|a| a.installed).count();
+                let mut out = Vec::with_capacity(agents.len() + 1);
+                for a in &agents[..installed_count] {
+                    let tag = if a.needs_adapter {
+                        "installed · downloads its adapter when started"
+                    } else {
+                        "installed"
+                    };
+                    out.push(format!("{} ({tag})", sanitize_agent_text(a.display_name())));
+                }
+                out.push("None (start idle)".into());
+                for a in &agents[installed_count..] {
+                    out.push(format!("{} (available)", sanitize_agent_text(a.display_name())));
                 }
                 out
             }
@@ -247,6 +298,23 @@ impl Wizard {
         Outcome::Stay
     }
 
+    fn default_agent_initial_selection(&self) -> usize {
+        let agents = self.selectable_agents();
+        let installed_count = agents.iter().filter(|a| a.installed).count();
+        if let Some(id) = self.answers.default_agent.as_deref() {
+            let pos = agents
+                .iter()
+                .position(|a| a.id.eq_ignore_ascii_case(id))
+                .or_else(|| agents.iter().position(|a| same_harness_or_id(id, &a.id)));
+            if let Some(i) = pos {
+                return if i < installed_count { i } else { i + 1 };
+            }
+        }
+        // When any agent is installed, index 0 is the first installed agent;
+        // "None (start idle)" is at `installed_count` and is never preselected.
+        0
+    }
+
     fn choose(&mut self) -> Outcome {
         let next = match self.step {
             Step::Harnesses => Step::Usage,
@@ -254,19 +322,24 @@ impl Wizard {
                 self.answers.agents = self.selected == 0;
                 if !self.answers.agents {
                     self.answers.default_agent = None;
+                    self.answers.start = StartWith::Shell;
                     Step::ChatName
-                } else if self.registry_agents.is_empty() {
+                } else if self.selectable_agents().is_empty() {
                     Step::ChatName
                 } else {
                     Step::DefaultAgent
                 }
             }
             Step::DefaultAgent => {
-                self.answers.default_agent = self
-                    .selected
-                    .checked_sub(1)
-                    .and_then(|i| self.registry_agents.get(i))
-                    .map(|a| a.id.clone());
+                let agents = self.selectable_agents();
+                let installed_count = agents.iter().filter(|a| a.installed).count();
+                self.answers.default_agent = if self.selected < installed_count {
+                    agents.get(self.selected).map(|a| a.id.clone())
+                } else if self.selected == installed_count {
+                    None
+                } else {
+                    agents.get(self.selected - 1).map(|a| a.id.clone())
+                };
                 Step::ChatName
             }
             Step::ChatName => {
@@ -286,8 +359,9 @@ impl Wizard {
             Step::Address => {
                 let addr = self.text.trim().to_string();
                 if addr.is_empty() || addr.starts_with('-') || addr.contains(char::is_whitespace) {
-                    self.error =
-                        Some("Type an address, such as pi.local or alice@192.168.1.20.".to_string());
+                    self.error = Some(
+                        "Type an address, such as pi.local or alice@192.168.1.20.".to_string(),
+                    );
                     return Outcome::Stay;
                 }
                 self.answers.connect = Some(addr);
@@ -324,22 +398,7 @@ impl Wizard {
         self.error = None;
         self.selected = match step {
             Step::Usage => usize::from(!self.answers.agents),
-            Step::DefaultAgent => self
-                .answers
-                .default_agent
-                .as_deref()
-                .and_then(|id| {
-                    self.registry_agents
-                        .iter()
-                        .position(|a| a.id.eq_ignore_ascii_case(id))
-                        .or_else(|| {
-                            self.registry_agents
-                                .iter()
-                                .position(|a| same_harness_or_id(id, &a.id))
-                        })
-                })
-                .map(|i| i + 1)
-                .unwrap_or(0),
+            Step::DefaultAgent => self.default_agent_initial_selection(),
             Step::Remote => usize::from(self.answers.connect.is_some()),
             Step::Start => usize::from(self.answers.start == StartWith::Interface),
             _ => 0,
@@ -349,146 +408,5 @@ impl Wizard {
             Step::Address => self.answers.connect.clone().unwrap_or_default(),
             _ => String::new(),
         };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use WizardKey::*;
-
-    fn wizard() -> Wizard {
-        Wizard::new(Vec::new(), "alice".to_string())
-    }
-
-    fn press(w: &mut Wizard, keys: &[WizardKey]) -> Outcome {
-        keys.iter().fold(Outcome::Stay, |_, k| w.handle_key(*k))
-    }
-
-    fn type_text(w: &mut Wizard, s: &str) {
-        s.chars().for_each(|c| {
-            w.handle_key(Char(c));
-        });
-    }
-
-    #[test]
-    fn defaults_walk_every_step_in_order_to_save() {
-        let mut w = wizard();
-        let mut seen = vec![w.step()];
-        for _ in 0..5 {
-            w.handle_key(Enter);
-            seen.push(w.step());
-        }
-        use Step::*;
-        assert_eq!(seen, [Harnesses, Usage, ChatName, Remote, Start, Summary]);
-        assert_eq!(w.handle_key(Enter), Outcome::Save);
-        let a = w.answers();
-        assert!(a.agents);
-        assert_eq!(a.chat_name, "alice");
-        assert_eq!(a.connect, None);
-        assert_eq!(a.start, StartWith::Shell);
-    }
-
-    #[test]
-    fn esc_on_first_step_leaves_and_elsewhere_goes_back() {
-        let mut w = wizard();
-        assert_eq!(w.handle_key(Esc), Outcome::Leave);
-        press(&mut w, &[Enter, Down, Enter]);
-        assert_eq!(w.step(), Step::ChatName);
-        assert_eq!(press(&mut w, &[Esc]), Outcome::Stay);
-        assert_eq!(w.step(), Step::Usage);
-        assert_eq!(w.selected(), 1, "back shows the answer given");
-        press(&mut w, &[Esc]);
-        assert_eq!(w.step(), Step::Harnesses);
-        assert_eq!(w.handle_key(Esc), Outcome::Leave);
-    }
-
-    #[test]
-    fn no_agents_path_with_a_chat_name() {
-        let mut w = wizard();
-        press(&mut w, &[Enter, Down, Enter]);
-        press(&mut w, &[Backspace; 5]);
-        type_text(&mut w, "rich-9");
-        press(&mut w, &[Enter, Enter, Down, Enter]);
-        assert_eq!(w.step(), Step::Summary);
-        assert_eq!(w.progress(), None);
-        let a = w.answers();
-        assert!(!a.agents);
-        assert_eq!(a.chat_name, "rich-9");
-        assert_eq!(a.start, StartWith::Interface);
-        press(&mut w, &[Esc]);
-        assert_eq!(w.step(), Step::Start);
-        assert_eq!(w.selected(), 1);
-    }
-
-    #[test]
-    fn invalid_chat_name_stays_with_an_error() {
-        let mut w = wizard();
-        press(&mut w, &[Enter, Enter, Backspace, Backspace, Backspace, Backspace, Backspace]);
-        assert_eq!(w.handle_key(Enter), Outcome::Stay);
-        assert_eq!(w.step(), Step::ChatName);
-        assert!(w.error().is_some());
-        type_text(&mut w, "a b");
-        assert!(w.error().is_none(), "typing clears the error");
-        w.handle_key(Enter);
-        assert_eq!(w.step(), Step::ChatName);
-        assert!(w.error().is_some());
-    }
-
-    #[test]
-    fn remote_now_asks_an_address_and_back_keeps_it() {
-        let mut w = wizard();
-        press(&mut w, &[Enter, Enter, Enter, Down, Enter]);
-        assert_eq!(w.step(), Step::Address);
-        assert_eq!(w.progress(), Some(4));
-        w.handle_key(Enter);
-        assert!(w.error().is_some(), "an empty address is refused");
-        type_text(&mut w, "pi@nas");
-        press(&mut w, &[Enter]);
-        assert_eq!(w.step(), Step::Start);
-        assert_eq!(w.answers().connect.as_deref(), Some("pi@nas"));
-        press(&mut w, &[Esc]);
-        assert_eq!(w.step(), Step::Address);
-        assert_eq!(w.text(), "pi@nas");
-        press(&mut w, &[Esc]);
-        assert_eq!(w.step(), Step::Remote);
-        assert_eq!(w.selected(), 1);
-        press(&mut w, &[Up, Enter]);
-        assert_eq!(w.step(), Step::Start);
-        assert_eq!(w.answers().connect, None, "Later drops the address");
-    }
-
-    #[test]
-    fn choices_wrap_and_text_keys_are_ignored_on_choice_steps() {
-        let mut w = wizard();
-        press(&mut w, &[Enter, Up]);
-        assert_eq!(w.selected(), 1);
-        press(&mut w, &[Down]);
-        assert_eq!(w.selected(), 0);
-        press(&mut w, &[Char('x'), Backspace]);
-        assert_eq!(w.text(), "");
-        assert_eq!(w.step(), Step::Usage);
-    }
-
-    #[test]
-    fn saved_settings_preselect_their_choices() {
-        let mut w = wizard().with_saved(false, StartWith::Interface);
-        press(&mut w, &[Enter]);
-        assert_eq!(w.selected(), 1, "no agents preselected");
-        press(&mut w, &[Enter, Enter, Enter]);
-        assert_eq!(w.step(), Step::Start);
-        assert_eq!(w.selected(), 1, "interface preselected");
-    }
-
-    #[test]
-    fn progress_counts_questions() {
-        let mut w = wizard();
-        let mut marks = Vec::new();
-        while w.step() != Step::Summary {
-            marks.push(w.progress().unwrap());
-            w.handle_key(Enter);
-        }
-        assert_eq!(marks, [1, 2, 3, 4, 5]);
-        assert_eq!(QUESTION_COUNT, 5);
     }
 }

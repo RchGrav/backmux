@@ -1,8 +1,6 @@
 //! Inline picker and slash-command handlers for `AgentPane`:
 //! `/model`, `/mode`, `/options`, and `/permissions`.
 
-use std::path::PathBuf;
-
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::Line;
 
@@ -16,12 +14,7 @@ use super::session_policy::status_policy;
 use super::status::StatusPolicy;
 use super::tool_view::agent_panel_lines;
 use crate::acp::policy::{list_policy_names, load_policy};
-
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-}
+use crate::acp::registry::resolve_home_dir;
 
 fn format_values(opt: &ConfigOptionSummary) -> String {
     opt.values
@@ -47,7 +40,14 @@ impl AgentPane {
         let Some(picker) = self.picker.as_mut() else {
             return Vec::new();
         };
-        let home = home_dir();
+        let home = match resolve_home_dir() {
+            Ok(h) => h,
+            Err(e) => {
+                self.picker = None;
+                self.pending_first_run_save = None;
+                return vec![TranscriptEntry::Notice(e)];
+            }
+        };
         let act = picker.handle_key(code, &home);
         if !matches!(act, PickerAction::Stay) {
             self.picker = None;
@@ -69,14 +69,27 @@ impl AgentPane {
 
     pub(crate) fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
         match act {
-            PickerAction::Stay | PickerAction::Close => Vec::new(),
-            PickerAction::Notice(msg) => vec![TranscriptEntry::Notice(msg)],
+            PickerAction::Stay => Vec::new(),
+            PickerAction::Close => {
+                self.pending_first_run_save = None;
+                Vec::new()
+            }
+            PickerAction::Notice(msg) => {
+                self.pending_first_run_save = None;
+                vec![TranscriptEntry::Notice(msg)]
+            }
             PickerAction::Prompt(prompt) => {
                 self.install_prompt = Some(*prompt);
                 Vec::new()
             }
             PickerAction::InstallBackground(prompt) => {
-                let home = home_dir();
+                let home = match resolve_home_dir() {
+                    Ok(h) => h,
+                    Err(e) => {
+                        self.pending_first_run_save = None;
+                        return vec![TranscriptEntry::Notice(e)];
+                    }
+                };
                 let agent_id = prompt.agent.id.clone();
                 self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
                 vec![TranscriptEntry::Notice(format!(
@@ -231,7 +244,10 @@ impl AgentPane {
             )];
         };
         let sandboxed = session.is_sandboxed();
-        let home = home_dir();
+        let home = match resolve_home_dir() {
+            Ok(h) => h,
+            Err(e) => return vec![TranscriptEntry::Notice(e)],
+        };
         if args.is_empty() {
             let current = self.current_policy_choice();
             let items: Vec<PolicyPickerItem> = list_policy_names(&home)

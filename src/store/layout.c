@@ -2,6 +2,7 @@
 #include "backmux/types.h"
 #include "backmux/store.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 
 /* Store layout: path resolution and table-driven creation. The permission
  * matrix is on-disk ABI — user stores 0700, system base+public 0755 root,
@@ -37,9 +38,9 @@ int backmux_init_user_store_from_home(const char *home, struct backmux_store *st
 }
 
 int backmux_ensure_user_store_for_current_user(struct backmux_store *store) {
-    const char *home = getenv("HOME");
-    if (!home || !*home) {
-        fprintf(stderr, "backmux: error: HOME is not set\n");
+    char home[BACKMUX_PATH_MAX] = "";
+    if (backmux_resolve_env_or_passwd_home(home, sizeof(home)) != 0) {
+        fprintf(stderr, "backmux: error: HOME is not a valid absolute path\n");
         errno = EINVAL;
         return -1;
     }

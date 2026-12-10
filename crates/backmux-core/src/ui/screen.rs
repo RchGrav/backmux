@@ -16,20 +16,19 @@ use super::config_picker::{render_config_picker, ConfigPicker};
 use super::diff_files::SessionDiffs;
 use super::diff_panel::DiffPanel;
 use super::diff_view::render_diff_panel;
+use super::format_ui::sanitize_agent_text;
 use super::input::InputState;
 use super::input_wrap::{max_input_rows, wrap_input, wrap_styled_lines};
 use super::menu::{render_command_menu, CommandMenu};
 use super::status::{render_status_line, StatusState};
 use super::wizard::Wizard;
-use super::wizard_view::{render_offer, render_wizard, wizard_height};
+use super::wizard_view::{render_wizard, wizard_height};
 
 /// Optional inline popup rendered above the working status line and input chrome.
 pub enum InlinePopup<'a> {
     None,
     CommandMenu(&'a CommandMenu),
     FileComplete(&'a FileComplete),
-    /// The one-line first-run offer.
-    Offer,
     Wizard(&'a Wizard),
     AgentPicker(&'a AgentPicker),
     InstallPrompt(&'a InstallPrompt),
@@ -47,7 +46,6 @@ impl InlinePopup<'_> {
             InlinePopup::None => 0,
             InlinePopup::CommandMenu(menu) => menu.desired_height(max_rows),
             InlinePopup::FileComplete(comp) => comp.desired_height(max_rows),
-            InlinePopup::Offer => max_rows.min(1),
             InlinePopup::Wizard(w) => wizard_height(w, max_rows),
             InlinePopup::AgentPicker(p) => p.desired_height(max_rows),
             InlinePopup::InstallPrompt(p) => p.desired_height(max_rows),
@@ -156,20 +154,20 @@ pub fn render_entries(
             TranscriptEntry::Notice(text) => {
                 *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
-                    text.clone(),
+                    sanitize_agent_text(text),
                     Style::default().fg(Color::Yellow),
                 )));
             }
             TranscriptEntry::Heading(text) => {
                 *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
-                    text.clone(),
+                    sanitize_agent_text(text),
                     Style::default().add_modifier(Modifier::BOLD),
                 )));
             }
             TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
                 *last_was_sep = false;
-                lines.push(Line::from(text.clone()));
+                lines.push(Line::from(sanitize_agent_text(text)));
             }
             TranscriptEntry::Styled(line) => {
                 *last_was_sep = false;
@@ -182,7 +180,7 @@ pub fn render_entries(
             TranscriptEntry::Dim(text) => {
                 *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
-                    text.clone(),
+                    sanitize_agent_text(text),
                     Style::default().fg(Color::DarkGray),
                 )));
             }
@@ -297,10 +295,6 @@ fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> O
         }
         InlinePopup::FileComplete(comp) => {
             render_file_complete(frame, area, comp);
-            None
-        }
-        InlinePopup::Offer => {
-            render_offer(frame, area);
             None
         }
         InlinePopup::Wizard(w) => render_wizard(frame, area, w),

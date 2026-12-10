@@ -69,5 +69,6 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         backmux_store_unlock(lock);
     }
     closedir(dir);
+    backmux_sweep_auth_wraps(store->base);
     return result;
 }

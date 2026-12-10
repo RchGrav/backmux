@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 #include "backmux/store.h"
 #include "remote_internal.h"
 #include "shim_relay.h"
@@ -445,10 +446,10 @@ static int run(struct relay *r) {
 }
 
 int backmux_remote_relay(const struct backmux_store *store, int argc, char **argv) {
-    const char *home = getenv("HOME"), *id = getenv("BACKMUX_ID");
+    char log_path[BACKMUX_PATH_MAX], home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf)), *id = getenv("BACKMUX_ID");
     struct backmux_remote machine;
     static struct relay r;
-    char log_path[BACKMUX_PATH_MAX];
     for (;;) {
         if (argc >= 1 && !strcmp(argv[0], "--fresh")) r.collect = true, argc--, argv++;
         else if (argc >= 2 && !strcmp(argv[0], "--env-names")) g_env_names = argv[1], argc -= 2, argv += 2;

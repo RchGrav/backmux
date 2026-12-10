@@ -22,7 +22,8 @@ sys.exit(col < 0)' "$2"
 # arrive until the terminal ends, and then the old names are gone.
 test_chat_name_rename() {
   local c i rc
-  # no chat name yet: the setting is the name the first one gets
+  # non-first start: backmux shell opens with floating chat up
+  "$BACKMUX_TEST_BIN" config set wizard skipped >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name firstme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name cterm -- "$BACKMUX_TEST_REAL_BIN" shell --name cshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 50); do [ "$(chat_name_on_bar cterm)" = firstme ] && break; sleep 0.1; done
@@ -85,6 +86,7 @@ test_chat_log_once() {
 # naming another terminal puts it away.
 test_chat_stays_up_without_active() {
   local act="$HOME/.local/state/backmux/chat/upme.active"
+  "$BACKMUX_TEST_BIN" config set wizard skipped >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name upme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name uw -- "$BACKMUX_TEST_REAL_BIN" shell --name ush /bin/sh </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait uw --match 'upme chat' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek uw >&2; return 1; }

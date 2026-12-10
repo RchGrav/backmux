@@ -207,6 +207,20 @@ bool backmux_export_crt_default(const char *home) {
     return !(backmux_settings_get(home, "export-crt", value, sizeof(value)) == 0 && !strcmp(value, "off"));
 }
 
+bool backmux_setup_is_pending(const char *home) {
+    if (!home || !*home) return false;
+    char val[128] = "";
+    if (backmux_settings_get(home, "wizard", val, sizeof(val)) == 0) return false;
+    if (backmux_settings_get(home, "default-agent", val, sizeof(val)) == 0 && val[0] && strcmp(val, "none") != 0)
+        return false;
+    if (backmux_settings_get(home, "agent-features", val, sizeof(val)) == 0 && !strcmp(val, "off")) return false;
+    return true;
+}
+
+unsigned char backmux_shell_start_cmd(const char *home) {
+    return backmux_setup_is_pending(home) ? 0 : 'c';
+}
+
 bool backmux_valid_agent_id(const char *s) {
     if (!s || !*s) return false;
     size_t len = 0;

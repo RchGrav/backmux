@@ -49,7 +49,8 @@ bool backmux_linked_sender(const struct backmux_store *store, char *out, size_t 
      * machine's name before a name its link gave. */
     char dir[BACKMUX_PATH_MAX], name[ALIAS_MAX_LEN + 1] = "";
     bool remote_name = false;
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     DIR *d = linked_path(store, "", "", dir, sizeof(dir)) == 0 ? opendir(dir) : NULL;
     for (struct dirent *e; d && (e = readdir(d));) {
         size_t len = strlen(e->d_name);

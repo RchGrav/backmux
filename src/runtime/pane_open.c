@@ -92,16 +92,16 @@ static int find_record(const struct backmux_invocation *inv, const struct backmu
 
 const char *backmux_lone_machine(const char *word) {
     static struct backmux_remote machine;
-    char path[BACKMUX_PATH_MAX];
-    const char *home = getenv("HOME");
+    char path[BACKMUX_PATH_MAX], home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     return home && backmux_valid_alias(word) && backmux_find_binary_path(word, path, sizeof(path)) != 0 &&
                    backmux_remote_find(home, word, &machine) == 0
                ? machine.name : NULL;
 }
 
 bool backmux_lone_layout(const char *word) {
-    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], found[BACKMUX_PATH_MAX];
-    const char *home = getenv("HOME");
+    char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], found[BACKMUX_PATH_MAX], home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     return home && backmux_valid_alias(word) && backmux_find_binary_path(word, found, sizeof(found)) != 0 &&
            backmux_layouts_dir(home, dir, sizeof(dir)) == 0 &&
            backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, word) == 0 && backmux_path_exists(path);

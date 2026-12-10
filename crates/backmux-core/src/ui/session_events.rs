@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::commands::TranscriptEntry;
 use super::session::{blank, notice, Effect, Pending, Session};
+use super::session_errors::format_agent_error_entries;
 use super::session_stream::{content_text, msg_queued_notice};
 use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
 
@@ -190,14 +191,8 @@ impl Session {
                 if (!self.controlling || replayed)
                     && event["error"].as_str().is_some_and(|e| !e.is_empty())
                 {
-                    let err_msg = super::format_ui::sanitize_agent_text(
-                        event["error"].as_str().unwrap_or_default(),
-                    );
-                    entries.push(TranscriptEntry::Notice(format_agent_error_notice(
-                        &self.target.harness,
-                        &err_msg,
-                        None,
-                    )));
+                    let err_msg = event["error"].as_str().unwrap_or_default();
+                    entries.extend(format_agent_error_entries(&self.target.harness, None, err_msg));
                 }
                 if self.stream.needs_trailing_blank() {
                     entries.push(blank());
@@ -279,6 +274,13 @@ impl Session {
                 }
             }
             "msg_queued" if !replayed => entries = msg_queued_notice(event),
+            "startup_error" => {
+                self.startup_error_shown = true;
+                let code = event["code"].as_i64();
+                let message = event["message"].as_str().unwrap_or("startup failed");
+                entries = self.stream.close();
+                entries.extend(format_agent_error_entries(&self.target.harness, code, message));
+            }
             _ => {}
         }
         if entries.is_empty() {
@@ -344,9 +346,9 @@ impl Session {
     }
 
     pub(super) fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
-        let code = err["code"].as_i64().unwrap_or(0);
+        let code = err.get("code").and_then(Value::as_i64);
         let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
-        if kind == Pending::Initialize && code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
+        if kind == Pending::Initialize && code == Some(ERR_UNSUPPORTED_PROTOCOL_VERSION) {
             if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
                 self.protocol = v;
                 return self.start();
@@ -363,67 +365,17 @@ impl Session {
         if kind == Pending::Prompt {
             out.extend(self.turn_ended("error"));
         }
-        if code == ERR_READ_ONLY_OBSERVER {
+        if code == Some(ERR_READ_ONLY_OBSERVER) {
             self.controlling = false;
             out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
         } else {
-            out.push(notice(format_agent_error_notice(
-                &self.target.harness,
-                &message,
-                Some(code),
-            )));
+            if matches!(kind, Pending::Initialize | Pending::Join) {
+                self.startup_error_shown = true;
+            }
+            let mut entries = format_agent_error_entries(&self.target.harness, code, &message);
+            entries.push(blank());
+            out.push(Effect::Print(entries));
         }
         out
-    }
-}
-
-fn auth_signin_hint(harness: &str) -> Option<&'static str> {
-    let lower = harness.to_ascii_lowercase();
-    if lower.contains("claude") {
-        Some("backmux secret set claude-token (or claude login)")
-    } else if lower.contains("codex") {
-        Some("backmux secret set openai-api-key (or codex login)")
-    } else if lower.contains("gemini") {
-        Some("backmux secret set gemini-api-key (or gemini)")
-    } else if lower.contains("agy") || lower.contains("antigravity") {
-        Some("backmux secret set gemini-api-key (or agy login)")
-    } else if lower.contains("opencode") {
-        Some("backmux secret set anthropic-api-key (or opencode auth login)")
-    } else {
-        None
-    }
-}
-
-fn format_agent_error_notice(harness: &str, message: &str, code: Option<i64>) -> String {
-    let lower = message.to_ascii_lowercase();
-    let is_auth = code == Some(-32000)
-        && (lower.contains("auth") || lower.contains("login") || lower.contains("sign in"))
-        || lower.contains("authentication required")
-        || lower.contains("not authenticated")
-        || lower.contains("unauthorized");
-    let base = match code {
-        Some(c) => format!("The agent returned an error: {message} ({c})."),
-        None => format!("The agent returned an error: {message}."),
-    };
-    if is_auth {
-        if let Some(hint) = auth_signin_hint(harness) {
-            return format!("{base} Sign in with: {hint}.");
-        }
-    }
-    base
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_agent_error_notice;
-
-    #[test]
-    fn auth_error_notice_includes_harness_signin_hint() {
-        let msg = format_agent_error_notice("claude", "Authentication required", Some(-32000));
-        assert!(msg.contains("Authentication required"));
-        assert!(msg.contains("-32000"));
-        assert!(msg.contains("backmux secret set claude-token"));
-        let plain = format_agent_error_notice("claude", "rate limit", Some(-32003));
-        assert!(!plain.contains("Sign in with:"));
     }
 }

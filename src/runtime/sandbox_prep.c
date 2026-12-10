@@ -4,10 +4,25 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/network.h"
 #include "backmux/sandbox.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
+#include <stdarg.h>
+
+static void prep_err(char *err_out, size_t err_cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    if (err_out && err_cap > 0) {
+        (void)vsnprintf(err_out, err_cap, fmt, ap);
+    } else {
+        fputs("backmux: error: ", stderr);
+        (void)vfprintf(stderr, fmt, ap);
+        fputc('\n', stderr);
+    }
+    va_end(ap);
+}
 
 static int expand_tilde_path(const char *home, char *path, size_t cap) {
     if (path[0] != '~' || (path[1] != '/' && path[1] != '\0')) return 0;
@@ -51,18 +66,20 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
                             const struct backmux_store *store,
                             const struct backmux_start_options *opts,
                             const char *cwd,
-                            struct backmux_sandbox_cfg **out) {
+                            struct backmux_sandbox_cfg **out,
+                            char *err_out,
+                            size_t err_cap) {
     *out = NULL;
     if (!opts || !opts->sandbox) return 0;
 
     if (opts->host && opts->host[0]) {
-        fprintf(stderr, "backmux: error: --sandbox cannot be combined with --host yet\n");
+        prep_err(err_out, err_cap, "--sandbox cannot be combined with --host yet");
         return BACKMUX_EXIT_USAGE;
     }
 
     struct backmux_sandbox_cfg *cfg = calloc(1, sizeof(*cfg));
     if (!cfg) {
-        fprintf(stderr, "backmux: error: out of memory preparing sandbox\n");
+        prep_err(err_out, err_cap, "out of memory preparing sandbox");
         return 1;
     }
     cfg->enabled = true;
@@ -79,37 +96,34 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         cfg->cwd[0] = '\0';
     }
 
-    const char *home = (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0])
-                           ? inv->invoking_home
-                           : getenv("HOME");
-    if (home && home[0] == '/') {
-        snprintf(cfg->home, sizeof(cfg->home), "%s", home);
+    char home_buf[BACKMUX_PATH_MAX] = "";
+    if (backmux_resolve_home(inv, home_buf, sizeof(home_buf)) == 0 && home_buf[0] == '/') {
+        snprintf(cfg->home, sizeof(cfg->home), "%s", home_buf);
     }
 
     char err[256] = {0};
     for (int i = 0; i < opts->sandbox_mountc; i++) {
         if (cfg->mount_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
-            fprintf(stderr, "backmux: error: too many sandbox volume mounts (max %d)\n",
-                    BACKMUX_SANDBOX_MAX_MOUNTS);
+            prep_err(err_out, err_cap, "too many sandbox volume mounts (max %d)", BACKMUX_SANDBOX_MAX_MOUNTS);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
         struct backmux_sandbox_mount m;
         if (backmux_sandbox_parse_mount(opts->sandbox_mounts[i], &m, err, sizeof(err)) != 0) {
-            fprintf(stderr, "backmux: error: %s\n", err);
+            prep_err(err_out, err_cap, "%s", err);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
         if (expand_tilde_path(cfg->home, m.host, sizeof(m.host)) != 0 ||
             expand_tilde_path(cfg->home, m.target, sizeof(m.target)) != 0) {
-            fprintf(stderr, "backmux: error: cannot expand '~' in mount '%s'\n", opts->sandbox_mounts[i]);
+            prep_err(err_out, err_cap, "cannot expand '~' in mount '%s'", opts->sandbox_mounts[i]);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
         if (m.host[0] != '/' && cfg->cwd[0]) {
             char abs_host[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(abs_host, sizeof(abs_host), "%s/%s", cfg->cwd, m.host) != 0) {
-                fprintf(stderr, "backmux: error: mount host path too long: %s\n", m.host);
+                prep_err(err_out, err_cap, "mount host path too long: %s", m.host);
                 free(cfg);
                 return BACKMUX_EXIT_USAGE;
             }
@@ -120,13 +134,12 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
 
     for (int i = 0; i < opts->sandbox_tmpfsc; i++) {
         if (cfg->tmpfs_count >= BACKMUX_SANDBOX_MAX_TMPFS) {
-            fprintf(stderr, "backmux: error: too many --tmpfs mounts (max %d)\n",
-                    BACKMUX_SANDBOX_MAX_TMPFS);
+            prep_err(err_out, err_cap, "too many --tmpfs mounts (max %d)", BACKMUX_SANDBOX_MAX_TMPFS);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
         if (backmux_sandbox_validate_tmpfs(opts->sandbox_tmpfs[i], err, sizeof(err)) != 0) {
-            fprintf(stderr, "backmux: error: %s\n", err);
+            prep_err(err_out, err_cap, "%s", err);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
@@ -135,21 +148,20 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
 
     for (int i = 0; i < opts->sandbox_portc; i++) {
         if (cfg->port_count >= BACKMUX_SANDBOX_MAX_PORTS) {
-            fprintf(stderr, "backmux: error: too many published ports (max %d)\n",
-                    BACKMUX_SANDBOX_MAX_PORTS);
+            prep_err(err_out, err_cap, "too many published ports (max %d)", BACKMUX_SANDBOX_MAX_PORTS);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
         struct backmux_sandbox_port p;
         if (backmux_sandbox_parse_port(opts->sandbox_ports[i], &p, err, sizeof(err)) != 0) {
-            fprintf(stderr, "backmux: error: %s\n", err);
+            prep_err(err_out, err_cap, "%s", err);
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }
         for (int j = 0; j < cfg->port_count; j++) {
             if (cfg->ports[j].host_port == p.host_port && strcmp(cfg->ports[j].host_ip, p.host_ip) == 0) {
-                fprintf(stderr, "backmux: error: duplicate published host port %s:%u\n",
-                        p.host_ip, (unsigned)p.host_port);
+                prep_err(err_out, err_cap, "duplicate published host port %s:%u",
+                         p.host_ip, (unsigned)p.host_port);
                 free(cfg);
                 return BACKMUX_EXIT_USAGE;
             }
@@ -196,7 +208,7 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
     }
 
     if (backmux_sandbox_apply_harness_paths(cfg, opts->argc, opts->argv, err, sizeof(err)) != 0) {
-        fprintf(stderr, "backmux: error: %s\n", err);
+        prep_err(err_out, err_cap, "%s", err);
         free(cfg);
         return BACKMUX_EXIT_USAGE;
     }
@@ -206,8 +218,8 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         for (int i = 0; i < opts->sandbox_exclude_count; i++) {
             if (!opts->sandbox_exclude_sections[i] || !opts->sandbox_exclude_sections[i][0]) continue;
             if (cfg->exclude_section_count >= BACKMUX_SANDBOX_MAX_EXCLUDE) {
-                fprintf(stderr, "backmux: error: too many excluded network sections (max %d)\n",
-                        BACKMUX_SANDBOX_MAX_EXCLUDE);
+                prep_err(err_out, err_cap, "too many excluded network sections (max %d)",
+                         BACKMUX_SANDBOX_MAX_EXCLUDE);
                 free(cfg);
                 return BACKMUX_EXIT_USAGE;
             }
@@ -217,7 +229,7 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
     }
 
     if (backmux_sandbox_validate_cfg(cfg, err, sizeof(err)) != 0) {
-        fprintf(stderr, "backmux: error: %s\n", err);
+        prep_err(err_out, err_cap, "%s", err);
         free(cfg);
         return BACKMUX_EXIT_USAGE;
     }
@@ -228,7 +240,7 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
         if (backmux_network_load_filtered(cfg->home, cfg->network,
                                           cfg->exclude_section_count > 0 ? excl_ptrs : NULL,
                                           (size_t)cfg->exclude_section_count, &check, err, sizeof(err)) != 0) {
-            fprintf(stderr, "backmux: error: %s\n", err[0] ? err : "failed to load sandbox network");
+            prep_err(err_out, err_cap, "%s", err[0] ? err : "failed to load sandbox network");
             free(cfg);
             return BACKMUX_EXIT_USAGE;
         }

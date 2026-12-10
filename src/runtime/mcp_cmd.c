@@ -76,9 +76,9 @@ static int cmd_mcp_ls(int argc) {
         fputs(mcp_usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
-    char path[BACKMUX_PATH_MAX];
+    char path[BACKMUX_PATH_MAX], home_buf[BACKMUX_PATH_MAX];
     const char *xdg = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     int prc = -1;
     if (xdg && *xdg) prc = backmux_checked_snprintf(path, sizeof(path), "%s/backmux/mcp.json", xdg);
     else if (home && *home) prc = backmux_checked_snprintf(path, sizeof(path), "%s/.config/backmux/mcp.json", home);
@@ -157,8 +157,8 @@ int backmux_cmd_mcp_action(int argc, char **argv) {
 
     char self[BACKMUX_PATH_MAX] = "backmux";
     (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
-    char vault_path[BACKMUX_PATH_MAX] = "";
-    const char *home = getenv("HOME");
+    char vault_path[BACKMUX_PATH_MAX] = "", home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     struct backmux_store store;
     if (home && *home && backmux_init_user_store_from_home(home, &store) == 0) {
         char vp[BACKMUX_PATH_MAX];

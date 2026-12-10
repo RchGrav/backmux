@@ -34,7 +34,7 @@
 #include "link_lists.h"
 
 static const char *home_dir(void) {
-    return backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    return backmux_console_home();
 }
 
 static int layouts_dir(char *out, size_t n) {

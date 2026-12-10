@@ -5,9 +5,11 @@ pub mod agent_writer;
 pub mod broker;
 pub mod client;
 pub mod deploy;
+pub mod discover;
 pub mod error;
 pub mod event_log;
 pub mod harnesses;
+pub mod home;
 pub mod install;
 pub mod msg_client;
 pub mod msgs_log;
@@ -15,6 +17,9 @@ pub mod operator;
 pub(crate) mod pid_wait;
 pub mod policy;
 mod policy_store;
+pub mod probe;
+mod probe_io;
+mod probe_proc;
 pub mod protocol;
 pub mod queue;
 pub(crate) mod queue_watch;
@@ -42,6 +47,10 @@ pub mod transport;
 mod archive_safe_tests;
 #[cfg(test)]
 mod policy_tests;
+#[cfg(test)]
+mod probe_sandbox_tests;
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod registry_security_tests;
 #[cfg(test)]

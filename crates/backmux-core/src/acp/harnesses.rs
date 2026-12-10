@@ -20,6 +20,7 @@ unsafe impl Sync for StaticCStr {}
 pub struct HarnessSpec {
     /// Exact case-sensitive terminal CLI binary basename (e.g. `claude`, `codex`).
     pub name: &'static str,
+    pub display_name: &'static str,
     pub registry_id: &'static str,
     pub aliases: &'static [&'static str],
     pub command: &'static str,
@@ -29,6 +30,10 @@ pub struct HarnessSpec {
     /// Harness permission/approval flags or aliases that, when already passed
     /// by the user, suppress automatic skip-permission flag injection.
     pub permission_conflict_flags: &'static [&'static str],
+    /// Standalone ACP adapter binary names accepted on `PATH` for adapter-wrapped harnesses.
+    pub adapter_bins: &'static [&'static str],
+    /// Interactive sign-in arguments passed to the harness CLI program (`name`).
+    pub login_args: &'static [&'static str],
     /// Static environment overrides applied on spawn (e.g. per-pane isolation).
     pub env_overrides: &'static [(&'static str, &'static str)],
     /// Default mappings from child environment variable to vault secret name.
@@ -60,12 +65,15 @@ define_pinned_npx!(
 const HARNESSES: &[HarnessSpec] = &[
     HarnessSpec {
         name: "claude",
+        display_name: "Claude Code",
         registry_id: "claude-acp",
         aliases: &[],
         command: "npx",
         acp_args: &["-y", CLAUDE_ACP_NPX_PACKAGE],
         skip_permissions_cargs: &[StaticCStr(c"--dangerously-skip-permissions".as_ptr())],
         permission_conflict_flags: &["--dangerously-skip-permissions", "--permission-mode"],
+        adapter_bins: &["claude-agent-acp", "claude-acp"],
+        login_args: &["auth", "login"],
         env_overrides: &[],
         secret_mappings: &[
             ("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"),
@@ -74,6 +82,7 @@ const HARNESSES: &[HarnessSpec] = &[
     },
     HarnessSpec {
         name: "codex",
+        display_name: "Codex",
         registry_id: "codex-acp",
         aliases: &[],
         command: "npx",
@@ -88,6 +97,8 @@ const HARNESSES: &[HarnessSpec] = &[
             "--ask-for-approval",
             "--full-auto",
         ],
+        adapter_bins: &["codex-acp"],
+        login_args: &["login"],
         // Disable shared exec server and MCP config filtering so each pane
         // runs isolated and retains Backmux's injected mcpServers.
         env_overrides: &[
@@ -97,42 +108,56 @@ const HARNESSES: &[HarnessSpec] = &[
         secret_mappings: &[("OPENAI_API_KEY", "openai-api-key")],
     },
     HarnessSpec {
-        name: "opencode",
-        registry_id: "opencode",
-        aliases: &[],
-        command: "opencode",
-        acp_args: &["acp"],
-        skip_permissions_cargs: &[StaticCStr(c"--auto".as_ptr())],
-        permission_conflict_flags: &["--auto"],
-        env_overrides: &[],
-        secret_mappings: &[
-            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-            ("OPENAI_API_KEY", "openai-api-key"),
-        ],
-    },
-    HarnessSpec {
         name: "agy",
+        display_name: "Google Antigravity",
         registry_id: "antigravity-acp",
         aliases: &["antigravity"],
         command: "agy",
         acp_args: &["acp"],
         skip_permissions_cargs: &[StaticCStr(c"--dangerously-skip-permissions".as_ptr())],
         permission_conflict_flags: &["--dangerously-skip-permissions"],
+        adapter_bins: &[],
+        login_args: &["login"],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
     },
     HarnessSpec {
         name: "gemini",
+        display_name: "Gemini CLI",
         registry_id: "gemini",
         aliases: &[],
         command: "gemini",
         acp_args: &["--acp"],
         skip_permissions_cargs: &[StaticCStr(c"--yolo".as_ptr())],
         permission_conflict_flags: &["--yolo", "-y", "--approval-mode"],
+        adapter_bins: &[],
+        login_args: &[],
         env_overrides: &[],
         secret_mappings: &[("GEMINI_API_KEY", "gemini-api-key")],
     },
+    HarnessSpec {
+        name: "opencode",
+        display_name: "OpenCode",
+        registry_id: "opencode",
+        aliases: &[],
+        command: "opencode",
+        acp_args: &["acp"],
+        skip_permissions_cargs: &[StaticCStr(c"--auto".as_ptr())],
+        permission_conflict_flags: &["--auto"],
+        adapter_bins: &[],
+        login_args: &["auth", "login"],
+        env_overrides: &[],
+        secret_mappings: &[
+            ("ANTHROPIC_API_KEY", "anthropic-api-key"),
+            ("OPENAI_API_KEY", "openai-api-key"),
+        ],
+    },
 ];
+
+/// Returns all built-in harnesses in preferred display order.
+pub fn all_harnesses() -> &'static [HarnessSpec] {
+    HARNESSES
+}
 
 /// Strict, case-sensitive lookup matching ONLY terminal CLI binary basenames
 /// (`claude`, `codex`, `opencode`, `agy`, `gemini`) — never ACP adapter IDs
@@ -204,6 +229,11 @@ impl HarnessSpec {
             .iter()
             .filter_map(|p| unsafe { std::ffi::CStr::from_ptr(p.0) }.to_str().ok())
             .collect()
+    }
+
+    /// True when the harness CLI natively speaks ACP without a separate `npx`/`uvx` adapter.
+    pub fn is_native_acp(&self) -> bool {
+        self.command != "npx" && self.command != "uvx"
     }
 
     /// Returns the full argv (`[command, acp_args...]`) for launching this harness.

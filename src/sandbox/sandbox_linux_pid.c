@@ -5,24 +5,59 @@
 #ifdef __linux__
 #include <sched.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 
 static volatile sig_atomic_t g_fwd_pid = 0;
+static volatile sig_atomic_t g_init_pid = 0;
+static volatile sig_atomic_t g_parent_died = 0;
+static volatile sig_atomic_t g_pending_sig = 0;
 
 static void forward_signal(int sig) {
     pid_t p = (pid_t)g_fwd_pid;
-    if (p > 0) (void)kill(p, sig);
+    if (p > 0) {
+        (void)kill(p, sig);
+    } else if (sig == SIGTERM || sig == SIGINT || sig == SIGHUP || sig == SIGQUIT) {
+        g_pending_sig = (sig_atomic_t)sig;
+    }
 }
 
-static void install_signal_forwarders(pid_t child) {
+static void on_parent_death(int sig) {
+    (void)sig;
+    g_parent_died = 1;
+    pid_t p = (pid_t)g_fwd_pid;
+    if (p > 0) {
+        (void)kill(p, SIGTERM);
+    }
+    if (g_init_pid > 0) alarm(1);
+}
+
+static void on_pdeath_alarm(int sig) {
+    (void)sig;
+    pid_t p = (pid_t)g_init_pid;
+    if (g_parent_died && p > 0) (void)kill(p, SIGKILL);
+}
+
+static void install_signal_forwarders(pid_t child, bool outer_sup) {
     g_fwd_pid = (sig_atomic_t)child;
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = forward_signal;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_RESTART;
+    /* Normal forwarded signals keep the caller's own grace period (no alarm). */
     static const int sigs[] = {SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGWINCH};
     for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
         (void)sigaction(sigs[i], &sa, NULL);
+    }
+    if (outer_sup) {
+        /* Dedicated parent-death signal (SIGUSR2 via PR_SET_PDEATHSIG) arms a
+         * 1 s SIGALRM -> SIGKILL escalation so a dead broker/interface cleans
+         * up private HOME/root folders without cutting normal SIGTERM grace. */
+        sa.sa_handler = on_parent_death;
+        (void)sigaction(SIGUSR2, &sa, NULL);
+        sa.sa_handler = on_pdeath_alarm;
+        (void)sigaction(SIGALRM, &sa, NULL);
     }
 }
 
@@ -49,30 +84,130 @@ static void detach_stdio(void) {
     }
 }
 
+static void close_extra_fds_except2(int keep1, int keep2) {
+    if (keep2 <= 2 || keep2 == keep1) {
+        backmux_sandbox_close_extra_fds(keep1);
+        return;
+    }
+    if (keep1 <= 2) {
+        backmux_sandbox_close_extra_fds(keep2);
+        return;
+    }
+    int lo = keep1 < keep2 ? keep1 : keep2;
+    int hi = keep1 < keep2 ? keep2 : keep1;
+#ifdef SYS_close_range
+    long r1 = (lo > 3) ? syscall(SYS_close_range, 3U, (unsigned int)(lo - 1), 0U) : 0;
+    long r2 = (hi > lo + 1) ? syscall(SYS_close_range, (unsigned int)(lo + 1), (unsigned int)(hi - 1), 0U) : 0;
+    long r3 = syscall(SYS_close_range, (unsigned int)(hi + 1), ~0U, 0U);
+    if (r1 == 0 && r2 == 0 && r3 == 0) return;
+#endif
+    DIR *d = opendir("/proc/self/fd");
+    if (d) {
+        int dfd = dirfd(d);
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            char *end = NULL;
+            long fd = strtol(ent->d_name, &end, 10);
+            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == lo || fd == hi) continue;
+            close((int)fd);
+        }
+        closedir(d);
+        return;
+    }
+    long max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+    for (int fd = 3; fd < (int)max_fd; fd++) {
+        if (fd != lo && fd != hi) close(fd);
+    }
+}
+
 int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
                                    const char *home_dir, const char *root_dir,
                                    int keep_fd, const char *exec_path,
                                    char *const *argv,
                                    char *err, size_t err_cap) {
+    /* Two-way sync pipe (a_p/g_p) closes the fork/PDEATHSIG race across PID
+     * namespaces (where PID 1's getppid() is always 0). r_p stays open until
+     * PID 1 has installed its signal forwarders so early SIGTERM/INT/HUP/QUIT
+     * is held by the outer supervisor instead of dropped by the kernel. */
+    int a_p[2] = {-1, -1}, g_p[2] = {-1, -1}, r_p[2] = {-1, -1};
+    if (pipe2(a_p, O_CLOEXEC) != 0 || pipe2(g_p, O_CLOEXEC) != 0 || pipe2(r_p, O_CLOEXEC) != 0) {
+        int saved = errno;
+        if (a_p[0] >= 0) close(a_p[0]);
+        if (a_p[1] >= 0) close(a_p[1]);
+        if (g_p[0] >= 0) close(g_p[0]);
+        if (g_p[1] >= 0) close(g_p[1]);
+        if (r_p[0] >= 0) close(r_p[0]);
+        if (r_p[1] >= 0) close(r_p[1]);
+        backmux_sandbox_set_err(err, err_cap, "failed to create sandbox sync pipes: %s", strerror(saved));
+        return -1;
+    }
+
+    /* Keep SIGUSR2/SIGTERM blocked across handler installation and fork so a
+     * parent-death SIGUSR2 or early SIGTERM cannot kill the supervisor before
+     * cleanup or be lost while g_fwd_pid == 0. */
+    sigset_t guard_set;
+    sigemptyset(&guard_set);
+    sigaddset(&guard_set, SIGUSR2);
+    sigaddset(&guard_set, SIGTERM);
+    (void)sigprocmask(SIG_BLOCK, &guard_set, NULL);
+    g_init_pid = 0;
+    g_parent_died = 0;
+    g_pending_sig = 0;
+    install_signal_forwarders(0, true);
     pid_t init_pid = fork();
     if (init_pid < 0) {
-        backmux_sandbox_set_err(err, err_cap, "failed to fork sandbox PID 1 init: %s", strerror(errno));
+        int saved = errno;
+        (void)sigprocmask(SIG_UNBLOCK, &guard_set, NULL);
+        close(a_p[0]);
+        close(a_p[1]);
+        close(g_p[0]);
+        close(g_p[1]);
+        close(r_p[0]);
+        close(r_p[1]);
+        backmux_sandbox_set_err(err, err_cap, "failed to fork sandbox PID 1 init: %s", strerror(saved));
         return -1;
     }
     if (init_pid > 0) {
+        g_init_pid = (sig_atomic_t)init_pid;
+        close(a_p[1]);
+        close(g_p[0]);
+        close(r_p[1]);
+        char sync_b = 0;
+        while (read(a_p[0], &sync_b, 1) < 0 && errno == EINTR) continue;
+        close(a_p[0]);
+        /* Ignore SIGPIPE on the sync ack so early init exit never skips cleanup. */
+        void (*old_pipe)(int) = signal(SIGPIPE, SIG_IGN);
+        char go = 'g';
+        while (write(g_p[1], &go, 1) < 0 && errno == EINTR) continue;
+        signal(SIGPIPE, old_pipe);
+        close(g_p[1]);
         /* Outer supervisor (host mount ns, outside new PID ns): keep cfg->life_fd
-         * open so the host proxy stays alive for the sandbox's lifetime; close every
-         * other inherited fd > 2 and detach stdio so handshake/output EOF follow the
-         * workload, wait for init_pid, and clean up private HOME + root dirs on exit. */
-        backmux_sandbox_close_extra_fds(cfg->life_fd);
+         * and r_p[0] open, close every other fd > 2, and detach stdio so
+         * handshake/output EOF follow the workload. Hold forwarded signals until
+         * PID 1 reports via r_p[0] that its signal forwarders are installed. */
+        close_extra_fds_except2(cfg->life_fd, r_p[0]);
         detach_stdio();
-        install_signal_forwarders(init_pid);
+        (void)sigprocmask(SIG_UNBLOCK, &guard_set, NULL);
+        char rdy = 0;
+        while (read(r_p[0], &rdy, 1) < 0 && errno == EINTR) continue;
+        close(r_p[0]);
+        g_fwd_pid = (sig_atomic_t)init_pid;
+        if (g_parent_died) {
+            (void)kill(init_pid, SIGTERM);
+            alarm(1);
+        } else if (g_pending_sig > 0) {
+            int sig = (int)g_pending_sig;
+            g_pending_sig = 0;
+            (void)kill(init_pid, sig);
+        }
         int st = 0;
         while (waitpid(init_pid, &st, 0) < 0) {
             if (errno == EINTR) continue;
             backmux_sandbox_home_cleanup(home_dir, root_dir);
             _exit(127);
         }
+        alarm(0);
         backmux_sandbox_home_cleanup(home_dir, root_dir);
         if (WIFEXITED(st)) _exit(WEXITSTATUS(st));
         if (WIFSIGNALED(st)) {
@@ -83,6 +218,36 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
         }
         _exit(1);
     }
+
+    /* Inside the new PID namespace as PID 1: die with SIGKILL if the outer
+     * supervisor ever exits, so the kernel ends every process in this PID ns. */
+    close(a_p[0]);
+    close(g_p[1]);
+    close(r_p[0]);
+    alarm(0);
+    g_fwd_pid = 0;
+    g_init_pid = 0;
+    g_parent_died = 0;
+    g_pending_sig = 0;
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGINT, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
+    signal(SIGQUIT, SIG_DFL);
+    signal(SIGWINCH, SIG_DFL);
+    signal(SIGUSR2, SIG_DFL);
+    signal(SIGALRM, SIG_DFL);
+    (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+    (void)sigprocmask(SIG_UNBLOCK, &guard_set, NULL);
+    char armed = 'a';
+    while (write(a_p[1], &armed, 1) < 0 && errno == EINTR) continue;
+    close(a_p[1]);
+    char go = 0;
+    ssize_t gn;
+    do {
+        gn = read(g_p[0], &go, 1);
+    } while (gn < 0 && errno == EINTR);
+    close(g_p[0]);
+    if (gn != 1) _exit(1);
 
     /* Inside the new PID namespace as PID 1: enter mount (+ optional net) ns,
      * build default-deny pivot_root filesystem with a fresh private /proc. */
@@ -102,9 +267,9 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
         child_report_and_exit(keep_fd, errno ? errno : EPERM, p_err);
     }
 
-    /* Close all inherited fds > 2 (including life_fd) except keep_fd before
-     * setting up the in-sandbox network bridge so only bridge fds remain open. */
-    backmux_sandbox_close_extra_fds(keep_fd);
+    /* Close all inherited fds > 2 (including life_fd) except keep_fd and r_p[1]
+     * before setting up the in-sandbox network bridge. */
+    close_extra_fds_except2(keep_fd, r_p[1]);
 
     struct backmux_sandbox_net_bridge net_bridge;
     char n_err[256] = {0};
@@ -155,7 +320,13 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     if (keep_fd > 2) close(keep_fd);
     detach_stdio();
     backmux_sandbox_filter_env_cfg(NULL);
-    install_signal_forwarders(work_pid);
+    install_signal_forwarders(work_pid, false);
+    /* Notify outer supervisor that PID 1 signal forwarders are live. */
+    void (*old_pipe)(int) = signal(SIGPIPE, SIG_IGN);
+    char rdy = 'r';
+    while (write(r_p[1], &rdy, 1) < 0 && errno == EINTR) continue;
+    signal(SIGPIPE, old_pipe);
+    close(r_p[1]);
 
     int work_status = 0;
     bool have_work_status = false;

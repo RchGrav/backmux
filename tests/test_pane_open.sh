@@ -93,7 +93,6 @@ start_shell_workspace() {
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   wait_mux_slots has ':myshell' 15 || { echo "the terminal did not start" >&2; return 1; }
   wait_screen term '┤ myshell ├' || return 1
-  put_chat_away term # chat covers the panes on the right
   "$BACKMUX_TEST_BIN" wait myshell --regex '[$#]' --timeout 8000 >/dev/null || { echo "myshell prompt never appeared" >&2; return 1; }
 }
 

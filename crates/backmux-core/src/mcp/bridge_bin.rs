@@ -30,7 +30,7 @@ fn find_git_worktree_top(cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
 
 fn collect_writable_roots(caller: &CallerSandboxPolicy) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::acp::registry::resolve_home_dir().ok();
     if let Some(cwd) = caller.cwd.as_deref() {
         roots.push(cwd.to_path_buf());
         if let Some(top) = find_git_worktree_top(cwd, home.as_deref()) {
@@ -134,8 +134,8 @@ pub(crate) fn resolve_safe_bridge_bin(
         PathBuf::from("/usr/local/bin/backmux"),
         PathBuf::from("/usr/bin/backmux"),
     ];
-    if let Some(home) = std::env::var_os("HOME") {
-        fallbacks.push(PathBuf::from(home).join(".local/bin/backmux"));
+    if let Ok(home) = crate::acp::registry::resolve_home_dir() {
+        fallbacks.push(home.join(".local/bin/backmux"));
     }
     if let Some(path_env) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_env) {
