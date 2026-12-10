@@ -24,6 +24,7 @@ use super::session::{Effect, Session, SessionTarget};
 use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
 use super::tool_view::{agent_panel_lines, fold};
+use crate::acp::harnesses::same_harness_or_id;
 use crate::acp::install::InstallOutcome;
 use crate::acp::registry::AgentAvailability;
 use crate::acp::sock::broker_socket_path;
@@ -132,7 +133,7 @@ impl AgentPane {
         )]
     }
 
-    fn complete_registry_command(&mut self, args: &[String], loaded: LoadedRegistry) -> Vec<TranscriptEntry> {
+    fn complete_registry_command(&mut self, args: &[String], mut loaded: LoadedRegistry) -> Vec<TranscriptEntry> {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let reg_ids: Vec<String> = loaded.entries.iter().map(|e| e.agent.id.clone()).collect();
         let running = if args.is_empty() {
@@ -155,36 +156,25 @@ impl AgentPane {
             }
             Ok(AgentPlan::Start { harness, command }) => {
                 if command.is_empty() {
-                    if let Some(entry) = loaded
-                        .entries
-                        .into_iter()
-                        .find(|e| e.agent.id.eq_ignore_ascii_case(&harness))
-                    {
+                    let pos = loaded.entries.iter().position(|e| e.agent.id.eq_ignore_ascii_case(&harness))
+                        .or_else(|| loaded.entries.iter().position(|e| same_harness_or_id(&e.agent.id, &harness)));
+                    if let Some(entry) = pos.map(|i| loaded.entries.swap_remove(i)) {
                         match entry.availability {
                             AgentAvailability::Available(method) => {
-                                let act = prepare_install_action(
-                                    &entry.agent,
-                                    &method,
-                                    &home,
-                                    loaded.allow_local_archive,
-                                );
+                                let act = prepare_install_action(&entry.agent, &method, &home, loaded.allow_local_archive);
                                 return self.finish_picker_action(act);
                             }
                             AgentAvailability::Unsupported(why) => {
                                 return vec![TranscriptEntry::Notice(format!(
-                                    "{harness} cannot be installed here: {why}."
+                                    "{} cannot be installed here: {why}.",
+                                    entry.agent.display_name()
                                 ))];
                             }
-                            AgentAvailability::Installed {
-                                registry_changed, ..
-                            } => {
-                                let mut out = if registry_changed {
-                                    vec![TranscriptEntry::Notice(
-                                        "registry changed; /agent to review".into(),
-                                    )]
-                                } else {
-                                    Vec::new()
-                                };
+                            AgentAvailability::Installed { registry_changed, .. } => {
+                                let mut out: Vec<TranscriptEntry> = registry_changed
+                                    .then(|| TranscriptEntry::Notice("registry changed; /agent to review".into()))
+                                    .into_iter()
+                                    .collect();
                                 out.extend(self.launch_broker(&harness, &command));
                                 return out;
                             }

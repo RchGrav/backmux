@@ -150,8 +150,11 @@ expect ui-reg 'Cleared default-agent'
 expect ui-reg 'Available to install'
 screen="$("$BM" peek ui-reg)"
 grep -q 'Installed' <<<"$screen" || fail "picker missing Installed group: $screen"
-grep -q 'slow-demo' <<<"$screen" || fail "picker missing slow-demo: $screen"
-grep -q 'reg-demo' <<<"$screen" || fail "picker missing reg-demo: $screen"
+grep -q 'Slow Demo' <<<"$screen" || fail "picker missing Slow Demo: $screen"
+grep -q 'Registry Demo' <<<"$screen" || fail "picker missing Registry Demo: $screen"
+if grep -q 'slow-demo (Slow Demo)\|reg-demo (Registry Demo)' <<<"$screen"; then
+  fail "picker duplicated raw id alongside display name: $screen"
+fi
 
 # Move to reg-demo (2nd item), press Enter -> confirmation prompt (no sha256).
 "$BM" send ui-reg -k Down -k Enter || fail "select reg-demo failed"
@@ -248,5 +251,60 @@ saved_def="$("$BM" config get default-agent)" || fail "wizard did not save defau
   || fail "unexpected wizard default-agent: $saved_def"
 "$BM" send ui-wiz '/exit' --enter || fail "exit ui-wiz failed"
 "$BM" wait ui-wiz --exit --timeout 5000 >/dev/null || fail "ui-wiz did not exit"
+
+# 6. Local `agy` on PATH wins over binary download for `antigravity-acp` and
+# displays "Google Antigravity" without duplicating the raw registry ID.
+for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
+  "$BM" end "$id" >/dev/null 2>&1 || true
+done
+cat >"$TMP/fakebin/agy" <<EOF
+#!/bin/sh
+[ "\$1" = "acp" ] || exit 2
+shift
+exec python3 "$FAKE" "\$@"
+EOF
+chmod +x "$TMP/fakebin/agy"
+REG_AGY="$TMP/registry-agy.json"
+cat >"$REG_AGY" <<EOF
+{
+  "version": "1.0.0-agy",
+  "agents": [
+    {
+      "id": "antigravity-acp",
+      "name": "Google Antigravity",
+      "version": "1.5.2",
+      "distribution": {
+        "binary": {
+          "$PLAT": {
+            "archive": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
+            "cmd": "./agy_acp_server.par",
+            "args": ["--uid="]
+          }
+        }
+      }
+    }
+  ]
+}
+EOF
+"$BM" config unset default-agent >/dev/null || fail "unset default-agent (agy) failed"
+(cd "$WORK" && "$BM" detach --name ui-agy --size 90 30 \
+  -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
+  -e "BACKMUX_ACP_REGISTRY_FILE=$REG_AGY" \
+  -- "$BM" interface >/dev/null) || fail "detach ui-agy failed"
+expect ui-agy 'idle · no agent'
+"$BM" send ui-agy '/agent' --enter || fail "send /agent (agy) failed"
+expect ui-agy 'Google Antigravity'
+screen="$("$BM" peek ui-agy)"
+grep -q 'Google Antigravity  installed' <<<"$screen" \
+  || fail "local agy was not detected as installed: $screen"
+if grep -q 'antigravity-acp' <<<"$screen"; then
+  fail "picker leaked raw antigravity-acp id: $screen"
+fi
+"$BM" send ui-agy -k Enter || fail "select Google Antigravity failed"
+expect ui-agy 'This pane controls it'
+"$BM" send ui-agy 'hello agy' --enter || fail "send prompt to agy failed"
+expect ui-agy 'Fake reply to hello agy.'
+"$BM" send ui-agy '/exit' --enter || fail "exit ui-agy failed"
+"$BM" wait ui-agy --exit --timeout 5000 >/dev/null || fail "ui-agy did not exit"
 
 echo "test_agent_registry: PASS"
