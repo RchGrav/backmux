@@ -179,6 +179,67 @@ static int ensure_home_file_0600(const char *home, const char *rel_path,
     return 0;
 }
 
+/* Returns 1 if regular file exists, 0 if absent (and not created), -1 on error/symlink. */
+static int check_existing_home_file(const char *home, const char *rel_path,
+                                    char *err, size_t err_cap) {
+    const char *slash = strrchr(rel_path, '/');
+    char parent[BACKMUX_PATH_MAX] = "";
+    const char *leaf = rel_path;
+    if (slash) {
+        size_t plen = (size_t)(slash - rel_path);
+        if (plen >= sizeof(parent)) {
+            errno = ENAMETOOLONG;
+            backmux_sandbox_set_err(err, err_cap, "harness path too long: '%s'", rel_path);
+            return -1;
+        }
+        memcpy(parent, rel_path, plen);
+        parent[plen] = '\0';
+        leaf = slash + 1;
+    }
+    if (!leaf[0] || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0) {
+        errno = EINVAL;
+        backmux_sandbox_set_err(err, err_cap, "invalid harness file path '%s'", rel_path);
+        return -1;
+    }
+    int pfd = open_home_dir_nofollow(home, parent, false, err, err_cap);
+    if (pfd < 0) {
+        if (errno == ENOENT) {
+            if (err && err_cap) err[0] = '\0';
+            return 0; /* parent absent -> optional file absent */
+        }
+        return -1;
+    }
+    struct stat st;
+    int rc = fstatat(pfd, leaf, &st, AT_SYMLINK_NOFOLLOW);
+    int saved = errno;
+    close(pfd);
+    if (rc != 0) {
+        if (saved == ENOENT) return 0;
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "failed to inspect harness file '%s/%s': %s",
+                                home, rel_path, strerror(saved));
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        errno = EPERM;
+        backmux_sandbox_set_err(err, err_cap, "sandbox harness file '%s/%s' refused (symlink or non-regular file)",
+                                home, rel_path);
+        return -1;
+    }
+    return 1;
+}
+
+static void add_tmpfs_root(struct backmux_sandbox_cfg *cfg, const char *path) {
+    if (!cfg || !path || !path[0] || cfg->tmpfs_root_count >= BACKMUX_SANDBOX_MAX_TMPFS_ROOTS) return;
+    for (int i = 0; i < cfg->tmpfs_root_count; i++) {
+        if (strcmp(cfg->tmpfs_roots[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(cfg->tmpfs_roots[cfg->tmpfs_root_count],
+                                 sizeof(cfg->tmpfs_roots[0]), "%s", path) == 0) {
+        cfg->tmpfs_root_count++;
+    }
+}
+
 static void add_rw_path(struct backmux_sandbox_cfg *cfg, const char *path) {
     if (!cfg || !path || !path[0] || cfg->rw_count >= BACKMUX_SANDBOX_MAX_RW) return;
     for (int i = 0; i < cfg->rw_count; i++) {
@@ -262,7 +323,14 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
         }
         if (!active) continue;
 
-        if (strncmp(p, "dir ~/", 6) == 0 && p[6]) {
+        if (strncmp(p, "tmpfs_root ~/", 13) == 0 && p[13]) {
+            const char *rel = p + 13;
+            if (ensure_home_dir_0700(cfg->home, rel, err, err_cap) != 0) return -1;
+            char full[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
+                add_tmpfs_root(cfg, full);
+            }
+        } else if (strncmp(p, "dir ~/", 6) == 0 && p[6]) {
             const char *rel = p + 6;
             if (ensure_home_dir_0700(cfg->home, rel, err, err_cap) != 0) return -1;
             char full[BACKMUX_PATH_MAX];
@@ -275,6 +343,16 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
             char full[BACKMUX_PATH_MAX];
             if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
                 add_rw_path(cfg, full);
+            }
+        } else if (strncmp(p, "existing_file ~/", 16) == 0 && p[16]) {
+            const char *rel = p + 16;
+            int ex = check_existing_home_file(cfg->home, rel, err, err_cap);
+            if (ex < 0) return -1;
+            if (ex == 1) {
+                char full[BACKMUX_PATH_MAX];
+                if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", cfg->home, rel) == 0) {
+                    add_rw_path(cfg, full);
+                }
             }
         } else if (strncmp(p, "env ", 4) == 0) {
             char *eq = strchr(p + 4, '=');

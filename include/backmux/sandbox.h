@@ -10,8 +10,9 @@
 #define BACKMUX_SANDBOX_MAX_MOUNTS    32
 #define BACKMUX_SANDBOX_MAX_TMPFS     16
 #define BACKMUX_SANDBOX_MAX_HIDDEN    16
-#define BACKMUX_SANDBOX_MAX_RW        32
-#define BACKMUX_SANDBOX_MAX_ALLOW_ENV 64
+#define BACKMUX_SANDBOX_MAX_RW          32
+#define BACKMUX_SANDBOX_MAX_TMPFS_ROOTS 4
+#define BACKMUX_SANDBOX_MAX_ALLOW_ENV   64
 #define BACKMUX_SANDBOX_MAX_SET_ENV   8
 
 struct backmux_sandbox_set_env {
@@ -39,6 +40,8 @@ struct backmux_sandbox_cfg {
     int hidden_count;
     char rw_paths[BACKMUX_SANDBOX_MAX_RW][BACKMUX_PATH_MAX];
     int rw_count;
+    char tmpfs_roots[BACKMUX_SANDBOX_MAX_TMPFS_ROOTS][BACKMUX_PATH_MAX];
+    int tmpfs_root_count;
     char allow_env[BACKMUX_SANDBOX_MAX_ALLOW_ENV][128];
     int allow_env_count;
     struct backmux_sandbox_set_env set_env[BACKMUX_SANDBOX_MAX_SET_ENV];

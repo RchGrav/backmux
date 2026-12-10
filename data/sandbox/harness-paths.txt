@@ -1,21 +1,27 @@
 # Backmux sandbox: per-harness writable state allow-list.
 # Every harness root folder (~/.claude, ~/.codex, ~/.gemini, ...) stays READ-ONLY
-# (inherited from read-only HOME), so host-executed configs, hooks, statusLine
-# scripts, output-styles, commands, plugins, and skills can never be modified.
+# on the host (inherited from read-only HOME), so host-executed configs, hooks,
+# statusLine scripts, output-styles, commands, plugins, and skills can never be
+# modified or persisted to the host.
 #
 # Format:
 #   [harness:NAME]           Matches executable basename NAME, NAME-*, or NAME_*.
+#   tmpfs_root ~/PATH        Mount a private tmpfs over ~/PATH, projecting all existing
+#                            host entries read-only except listed state entries (rw).
+#                            Allows ephemeral atomic renames (e.g. .claude.json) without
+#                            ever persisting new top-level files to the host folder.
 #   dir ~/PATH               Writable state directory inside read-only HOME (created 0700 if absent).
-#   file ~/PATH              Writable state file inside read-only HOME (created 0600 if absent;
-#                            "{}\n" for .json, empty otherwise).
+#   file ~/PATH              Writable state file (created empty 0600 if absent; e.g. JSONL).
+#   existing_file ~/PATH     Writable state/credential file ONLY if it already exists on host
+#                            (never creates an empty placeholder file).
 #   env KEY=VALUE            Default env var set inside sandbox when not overridden by -e (~ expands to HOME).
 
 [harness:claude]
 # Claude Code and claude-agent-acp (Anthropic).
-# source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR redirects atomic .claude.json writes)
-# source: https://code.claude.com/docs/en/data-usage (projects, todos, shell-snapshots, statsig, session-env, plans, ide, file-history, debug, history.jsonl, .credentials.json)
+# Verified live in scratch HOME: claude --version, claude auth status (fake .credentials.json), claude mcp list.
+# source: https://code.claude.com/docs/en/settings (CLAUDE_CONFIG_DIR)
 # source: crates/backmux-core/src/acp/harnesses.rs
-dir ~/.claude/sandbox-state
+tmpfs_root ~/.claude
 dir ~/.claude/projects
 dir ~/.claude/todos
 dir ~/.claude/shell-snapshots
@@ -26,31 +32,22 @@ dir ~/.claude/ide
 dir ~/.claude/file-history
 dir ~/.claude/debug
 file ~/.claude/history.jsonl
-file ~/.claude/.credentials.json
-env CLAUDE_CONFIG_DIR=~/.claude/sandbox-state
+existing_file ~/.claude/.credentials.json
+env CLAUDE_CONFIG_DIR=~/.claude
 
 [harness:codex]
 # Codex CLI and codex-acp (OpenAI).
-# source: https://github.com/openai/codex (CODEX_HOME defaults to ~/.codex: sessions, log, history.jsonl, auth.json)
+# Verified live in scratch HOME: codex --version, codex login status.
 # source: crates/backmux-core/src/acp/harnesses.rs
 dir ~/.codex/sessions
 dir ~/.codex/log
 file ~/.codex/history.jsonl
-file ~/.codex/auth.json
-
-[harness:gemini]
-# Gemini CLI (Google).
-# source: https://github.com/google-gemini/gemini-cli (~/.gemini/tmp, ~/.gemini/history, oauth_creds.json, google_accounts.json)
-# source: crates/backmux-core/src/acp/harnesses.rs
-dir ~/.gemini/tmp
-dir ~/.gemini/history
-file ~/.gemini/oauth_creds.json
-file ~/.gemini/google_accounts.json
+existing_file ~/.codex/auth.json
 
 [harness:agy]
 # Antigravity agy and agy-acp-server (Google).
-# source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs/brain/state, ~/.local/share/agy, ~/.cache/agy)
-# source: crates/backmux-core/src/acp/harnesses.rs
+# Verified live in scratch HOME: agy --version.
+# source: data/sandbox/default-allow.txt (~/.gemini/antigravity-cli logs), crates/backmux-core/src/acp/harnesses.rs
 dir ~/.gemini/antigravity-cli/brain
 dir ~/.gemini/antigravity-cli/logs
 dir ~/.local/share/agy
@@ -58,7 +55,7 @@ dir ~/.cache/agy
 
 [harness:antigravity]
 # Antigravity CLI alias.
-# source: src/console/agents.c
+# Verified live via agy in scratch HOME; alias from src/console/agents.c.
 dir ~/.gemini/antigravity-cli/brain
 dir ~/.gemini/antigravity-cli/logs
 dir ~/.local/share/agy
@@ -66,71 +63,67 @@ dir ~/.cache/agy
 
 [harness:opencode]
 # opencode and opencode-acp.
-# source: https://opencode.ai/docs/config/ (XDG data/cache hold sessions and auth; ~/.config/opencode stays read-only)
+# Verified live in scratch HOME: opencode --version requires ~/.config/opencode to exist and writes share/state/cache.
 # source: crates/backmux-core/src/acp/harnesses.rs
+tmpfs_root ~/.config/opencode
 dir ~/.local/share/opencode
+dir ~/.local/state/opencode
 dir ~/.cache/opencode
 
+[harness:gemini]
+# Gemini CLI (Google) — not installed on this host.
+dir ~/.gemini/tmp  # unverified
+dir ~/.gemini/history  # unverified
+existing_file ~/.gemini/oauth_creds.json  # unverified
+existing_file ~/.gemini/google_accounts.json  # unverified
+
 [harness:goose]
-# goose (Block).
-# source: https://github.com/block/goose (XDG data/cache hold sessions and logs; ~/.config/goose stays read-only)
-# source: data/sandbox/default-allow.txt
-dir ~/.local/share/goose
-dir ~/.cache/goose
+# goose (Block) — not installed on this host.
+dir ~/.local/share/goose  # unverified
+dir ~/.cache/goose  # unverified
 
 [harness:qwen]
-# Qwen Code CLI.
-# source: https://github.com/QwenLM/qwen-code (~/.qwen/tmp, ~/.qwen/history, oauth_creds.json)
-dir ~/.qwen/tmp
-dir ~/.qwen/history
-file ~/.qwen/oauth_creds.json
+# Qwen Code CLI — not installed on this host.
+dir ~/.qwen/tmp  # unverified
+dir ~/.qwen/history  # unverified
+existing_file ~/.qwen/oauth_creds.json  # unverified
 
 [harness:copilot]
-# GitHub Copilot CLI.
-# source: https://docs.github.com/en/copilot (~/.copilot/logs, ~/.copilot/session-state)
-# source: src/console/agents.c
-dir ~/.copilot/logs
-dir ~/.copilot/session-state
+# GitHub Copilot CLI — not installed on this host.
+dir ~/.copilot/logs  # unverified
+dir ~/.copilot/session-state  # unverified
 
 [harness:cursor]
-# Cursor Agent CLI (cursor-agent).
-# source: data/sandbox/default-allow.txt (~/.cursor/chats, ~/.cursor/logs; ~/.cursor config/rules/hooks stay read-only)
-dir ~/.cursor/chats
-dir ~/.cursor/logs
+# Cursor Agent CLI — not installed on this host.
+dir ~/.cursor/chats  # unverified
+dir ~/.cursor/logs  # unverified
 
 [harness:aider]
-# aider.
-# source: https://github.com/Aider-AI/aider (~/.aider/caches, ~/.aider/history)
-# source: src/console/agents.c
-dir ~/.aider/caches
-dir ~/.aider/history
+# aider — not installed on this host.
+dir ~/.aider/caches  # unverified
+dir ~/.aider/history  # unverified
 
 [harness:pi]
-# pi coding agent.
-# source: src/console/agents.c (~/.pi/sessions, ~/.pi/cache)
-dir ~/.pi/sessions
-dir ~/.pi/cache
+# pi coding agent — not installed on this host.
+dir ~/.pi/sessions  # unverified
+dir ~/.pi/cache  # unverified
 
 [harness:crush]
-# crush coding agent.
-# source: src/console/agents.c (XDG data/cache; ~/.config/crush stays read-only)
-dir ~/.local/share/crush
-dir ~/.cache/crush
+# crush coding agent — not installed on this host.
+dir ~/.local/share/crush  # unverified
+dir ~/.cache/crush  # unverified
 
 [harness:hermes]
-# hermes agent.
-# source: src/console/agents.c (~/.hermes/sessions, ~/.hermes/logs)
-dir ~/.hermes/sessions
-dir ~/.hermes/logs
+# hermes agent — not installed on this host.
+dir ~/.hermes/sessions  # unverified
+dir ~/.hermes/logs  # unverified
 
 [harness:kiro]
-# Kiro CLI (ACP registry).
-# source: data/sandbox/default-allow.txt ([registry:acp]; ~/.kiro/cache, ~/.kiro/logs)
-dir ~/.kiro/cache
-dir ~/.kiro/logs
+# Kiro CLI — not installed on this host.
+dir ~/.kiro/cache  # unverified
+dir ~/.kiro/logs  # unverified
 
 [harness:devin]
-# Devin CLI (ACP registry).
-# source: data/sandbox/default-allow.txt ([registry:acp]; ~/.devin/sessions, ~/.devin/logs)
-dir ~/.devin/sessions
-dir ~/.devin/logs
+# Devin CLI — not installed on this host.
+dir ~/.devin/sessions  # unverified
+dir ~/.devin/logs  # unverified
