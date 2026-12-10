@@ -346,12 +346,22 @@ new_env() {
 }
 
 cleanup_env() {
-  local store ids id sys_store
+  local store ids id sys_store lock pid cmd
   store="$HOME/.local/state/backmux"
   if [ -d "$store" ]; then
     ids=$(find "$store" -maxdepth 1 -type f -name '*.json' -exec basename {} .json \; 2>/dev/null || true)
     for id in $ids; do
       "$BACKMUX_TEST_BIN" kill "$id" >/dev/null 2>&1 || true
+    done
+  fi
+  if [ -n "$ACTOR_HOME" ] && [ -d "$ACTOR_HOME/.local/state/backmux/links" ]; then
+    for lock in "$ACTOR_HOME/.local/state/backmux/links"/*.lock; do
+      [ -f "$lock" ] || continue
+      pid=$(tr -dc '0-9' <"$lock" 2>/dev/null || true)
+      if [ -n "$pid" ] && [ "$pid" -gt 1 ]; then
+        cmd=$(ps -p "$pid" -o args= 2>/dev/null || true)
+        case "$cmd" in *backmux*) kill -TERM "$pid" 2>/dev/null || true ;; esac
+      fi
     done
   fi
   sys_store="$BACKMUX_TEST_SYSTEM_STATE_DIR/runs"

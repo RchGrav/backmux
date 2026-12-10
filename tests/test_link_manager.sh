@@ -230,9 +230,21 @@ link_recordings_steps() {
   link_wait_file "$list" "p $nid tty 0 nearrec " || return 1
   out=$(link_files_ask link_there "$host" "$nid" 's thst') || return 1
   [[ "$out" =~ ^o\ [0-9]+\ [0-9]+$ ]] || { echo "back over the link: $out" >&2; return 1; }
-  # remote rm removes the machine's copies
+  # remote rm stops the link and removes the machine's copies
+  local link_pid=""
+  [ -f "$(link_store_here)/there.lock" ] && link_pid=$(tr -dc '0-9' <"$(link_store_here)/there.lock")
   "$BACKMUX_TEST_BIN" remote rm there >/dev/null || return 1
   [ ! -e "$(link_store_here)/cache/there" ] || { echo "remote rm kept the machine's copies" >&2; return 1; }
+  [ ! -e "$(link_store_here)/there.list" ] && [ ! -e "$(link_store_here)/there.status" ] ||
+    { echo "remote rm kept the link's list or status" >&2; ls -la "$(link_store_here)" >&2; return 1; }
+  if [ -n "$link_pid" ]; then
+    for _ in $(seq 1 20); do
+      case "$(ps -p "$link_pid" -o args= 2>/dev/null || true)" in *'remote _link'*) sleep 0.1 ;; *) break ;; esac
+    done
+    case "$(ps -p "$link_pid" -o args= 2>/dev/null || true)" in
+      *'remote _link'*) echo "remote rm left the link running (pid $link_pid)" >&2; return 1 ;;
+    esac
+  fi
 }
 
 test_link_recordings() {
