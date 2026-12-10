@@ -181,3 +181,14 @@ fn finish_emits_short_partial_prefix_plain_and_masks_four_or_more_bytes() {
         );
     }
 }
+
+#[test]
+fn finish_masks_overlapping_partial_prefix_starting_before_cursor() {
+    let masker = Arc::new(
+        SecretMasker::from_pairs([("A", "abcd1234"), ("B", "1234efghijkl")]).unwrap(),
+    );
+    let mut s = MaskStream::new(Arc::clone(&masker));
+    let mut out = s.push(b"abcd1234efgh");
+    out.extend_from_slice(&s.finish());
+    assert_eq!(out, b"[secret:A][secret:B]");
+}
