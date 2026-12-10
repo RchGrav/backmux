@@ -1,6 +1,10 @@
-//! Key handling for the interface: the permission box first, then the diff
-//! panel, then popups, then the agent's keys (Esc, Shift-Tab, Ctrl-G,
-//! Ctrl-O, Ctrl-T), then editing the input.
+//! Key and paste handling for the interface: modal overlays first (diff panel,
+//! setup wizard, install prompt, agent picker), then non-blocking popups
+//! (`@` file completion, `/` command menu), then `Alt+1`..`Alt+9` permission
+//! choices, then agent shortcuts, then wrapped multi-line input editing.
+//!
+//! Permission requests never trap or block input focus: typing, `Enter`, and
+//! `Esc` stay with the input box, and only `Alt+1`..`Alt+9` answers a request.
 
 use std::io;
 
@@ -11,6 +15,21 @@ use super::screen::entries_to_lines;
 use super::viewport::InlineTerminal;
 use super::wizard_flow::handle_setup_key;
 use super::{insert_lines, print_session, submit_input, sync_popups, UiContext};
+
+/// Processes a bracketed paste event (`Event::Paste`).
+pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
+    if ctx.diff.is_open()
+        || ctx.agent.is_transcript_open()
+        || ctx.setup.offer
+        || ctx.setup.wizard.is_some()
+        || ctx.agent.install_prompt().is_some()
+        || ctx.agent.picker().is_some()
+    {
+        return;
+    }
+    ctx.input.insert_str(text);
+    sync_popups(ctx);
+}
 
 /// Processes a single key event. Returns `Ok(true)` when the interface should exit.
 pub(super) fn handle_key_event(
@@ -27,22 +46,6 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
-    // An open permission box takes every key; the input keeps its text.
-    if ctx.agent.permission_open() {
-        let entries = match key.code {
-            KeyCode::Up => ctx.agent.permission_key(PermKey::Up),
-            KeyCode::Down => ctx.agent.permission_key(PermKey::Down),
-            KeyCode::Enter => ctx.agent.permission_key(PermKey::Enter),
-            KeyCode::Esc => ctx.agent.permission_key(PermKey::Esc),
-            KeyCode::Char(c @ '1'..='9') if !ctrl && !alt => {
-                ctx.agent.permission_key(PermKey::Number(c as usize - '0' as usize))
-            }
-            _ => Vec::new(),
-        };
-        print_session(terminal, &entries)?;
-        return Ok(false);
-    }
-
     // The diff panel takes every key while it is open.
     if ctx.diff.is_open() {
         match ctx.agent.diffs() {
@@ -52,7 +55,14 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
-    // The first-run offer and the wizard take the keys while they are open.
+    // The Ctrl-O detailed transcript view takes navigation and close keys while open.
+    if ctx.agent.is_transcript_open() {
+        let max_rows = usize::from(ctx.term_height.saturating_sub(4)).max(1);
+        ctx.agent.transcript_key(key, ctx.term_width, max_rows);
+        return Ok(false);
+    }
+
+    // The first-run offer and the wizard take keys while they are open.
     if handle_setup_key(key, ctx, terminal)?.is_some() {
         return Ok(false);
     }
@@ -60,18 +70,19 @@ pub(super) fn handle_key_event(
     // The unverified-install confirmation prompt takes every key while open.
     if ctx.agent.install_prompt().is_some() {
         let entries = ctx.agent.install_prompt_key(key.code);
-        insert_lines(terminal, entries_to_lines(&entries))?;
+        insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
         return Ok(false);
     }
 
     // The /agent registry selector takes every key while open.
     if ctx.agent.picker().is_some() {
         let entries = ctx.agent.picker_key(key.code);
-        insert_lines(terminal, entries_to_lines(&entries))?;
+        insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
         return Ok(false);
     }
 
-    // Intercept popup navigation/acceptance/dismissal before normal input keys.
+    // Intercept non-blocking popup navigation/acceptance/dismissal before input
+    // or agent keys so Esc/Enter closing a menu never leaks into anything else.
     if ctx.complete.is_open() {
         match key.code {
             KeyCode::Up => {
@@ -98,7 +109,7 @@ pub(super) fn handle_key_event(
                     return Ok(false);
                 }
             }
-            KeyCode::Esc if !alt => {
+            KeyCode::Esc => {
                 ctx.complete.dismiss(ctx.input.cursor().0);
                 ctx.input.reset_esc();
                 return Ok(false);
@@ -135,7 +146,7 @@ pub(super) fn handle_key_event(
                     return submit_input(ctx, terminal);
                 }
             }
-            KeyCode::Esc if !alt => {
+            KeyCode::Esc => {
                 ctx.menu.dismiss();
                 ctx.input.reset_esc();
                 return Ok(false);
@@ -144,11 +155,24 @@ pub(super) fn handle_key_event(
         }
     }
 
+    // Alt+1 through Alt+9 answer an open permission request without blocking
+    // the input box. Plain digits, Enter, and Esc never answer a permission.
+    if alt && !ctrl && ctx.agent.permission_open() {
+        if let KeyCode::Char(c @ '1'..='9') = key.code {
+            let entries = ctx
+                .agent
+                .permission_key(PermKey::Number(c as usize - '0' as usize));
+            print_session(terminal, ctx.history, &entries)?;
+            return Ok(false);
+        }
+    }
+
     if let Some(entries) = agent_key(key, ctx) {
-        print_session(terminal, &entries)?;
+        print_session(terminal, ctx.history, &entries)?;
         return Ok(false);
     }
 
+    let inner_width = usize::from(ctx.term_width).saturating_sub(2).max(1);
     match key.code {
         KeyCode::Char('d') if ctrl => {
             if ctx.input.is_empty() {
@@ -221,11 +245,11 @@ pub(super) fn handle_key_event(
             sync_popups(ctx);
         }
         KeyCode::Up => {
-            ctx.input.move_up();
+            ctx.input.move_up_wrapped(inner_width);
             sync_popups(ctx);
         }
         KeyCode::Down => {
-            ctx.input.move_down();
+            ctx.input.move_down_wrapped(inner_width);
             sync_popups(ctx);
         }
         KeyCode::Char(c) if !ctrl && !alt => {
@@ -239,18 +263,25 @@ pub(super) fn handle_key_event(
 
 /// The agent's keys. `None` when the key is not one of them here, so it
 /// keeps its input-editing meaning.
-fn agent_key(key: KeyEvent, ctx: &mut UiContext<'_>) -> Option<Vec<super::commands::TranscriptEntry>> {
+fn agent_key(
+    key: KeyEvent,
+    ctx: &mut UiContext<'_>,
+) -> Option<Vec<super::commands::TranscriptEntry>> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     match key.code {
-        KeyCode::Esc if !alt => {
+        KeyCode::Esc => {
             if ctx.agent.close_panel() {
                 return Some(Vec::new());
+            }
+            // Esc never answers or cancels an open permission request.
+            if alt || ctx.agent.permission_open() {
+                return None;
             }
             ctx.agent.cancel()
         }
         KeyCode::Char('g') if ctrl => Some(super::toggle_diff(ctx)),
-        KeyCode::Char('o') if ctrl && ctx.agent.is_attached() => Some(ctx.agent.toggle_reasoning()),
+        KeyCode::Char('o') if ctrl && ctx.agent.is_attached() => Some(ctx.agent.toggle_transcript()),
         KeyCode::Char('t') if ctrl && ctx.agent.is_attached() => Some(ctx.agent.take_control()),
         KeyCode::BackTab if ctx.agent.is_attached() => Some(ctx.agent.cycle_mode()),
         _ => None,

@@ -10,6 +10,7 @@ use std::thread;
 use super::agent_cmd::resolve_default_start;
 use super::agent_picker::InstallPrompt;
 use super::session::SessionTarget;
+use super::wakeup::WakeSender;
 use crate::acp::install::{install_agent_cancellable, InstallOutcome};
 use crate::acp::registry::{
     detect_registry_agents, load_registry_env_cancellable, AgentEntry, Platform,
@@ -55,6 +56,7 @@ impl PendingTask {
         cwd: PathBuf,
         agent_id: String,
         client_name: String,
+        wake: Option<WakeSender>,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
@@ -68,11 +70,19 @@ impl PendingTask {
                 client_name,
                 &flag,
             ));
+            if let Some(w) = wake {
+                w.wake();
+            }
         });
         Self::Start { rx, cancel }
     }
 
-    pub fn spawn_registry(home: PathBuf, args: Vec<String>, default_agent: Option<String>) -> Self {
+    pub fn spawn_registry(
+        home: PathBuf,
+        args: Vec<String>,
+        default_agent: Option<String>,
+        wake: Option<WakeSender>,
+    ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let (tx, rx) = mpsc::channel();
@@ -89,11 +99,14 @@ impl PendingTask {
                 allow_local_archive,
                 default_agent,
             });
+            if let Some(w) = wake {
+                w.wake();
+            }
         });
         Self::RegistryCommand { args, rx, cancel }
     }
 
-    pub fn spawn_install(home: PathBuf, prompt: InstallPrompt) -> Self {
+    pub fn spawn_install(home: PathBuf, prompt: InstallPrompt, wake: Option<WakeSender>) -> Self {
         let agent_id = prompt.agent.id.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
@@ -108,6 +121,9 @@ impl PendingTask {
                 &flag,
             );
             let _ = tx.send(res);
+            if let Some(w) = wake {
+                w.wake();
+            }
         });
         Self::Install {
             agent_id,

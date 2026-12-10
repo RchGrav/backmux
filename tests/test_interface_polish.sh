@@ -159,7 +159,7 @@ run_size_suite() {
   "$BM" send "$name" -k Escape || fail "send Esc to wizard ($tag) failed"
   "$BM" wait "$name" --idle 300 --timeout 5000 >/dev/null || true
   assert_clean_bottom "$name" "$rows" '^idle · controller' "$tag after wizard Esc" \
-    'Set up Backmux' 'Agent harnesses' 'Enter continue'
+    'Set up Backmux · ' 'Agent harnesses' 'Enter continue'
 
   # 4. Multi-line input grow then shrink (`Ctrl-J` x2 then `Esc Esc`).
   "$BM" send "$name" --text 'lineA' -k C-j --text 'lineB' -k C-j --text 'lineC' \

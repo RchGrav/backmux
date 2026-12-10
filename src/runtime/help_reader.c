@@ -49,16 +49,24 @@ static bool agent_ancestor(void) {
         pid_t ppid = 0;
         char comm[64], cmd[4096], who[AGENT_NAME_MAX];
         if (backmux_proc_parent_and_name(pid, &ppid, comm, sizeof(comm)) != 0) return false;
-        if (!strcmp(comm, "backmux")) return false; /* the broker: outside this process */
-        if (names_harness(comm)) return true;
         size_t len = 0;
+        char *argv[64];
+        int argc = 0;
         if (backmux_proc_cmdline(pid, cmd, sizeof(cmd), &len) == 0 && len > 0) {
-            char *argv[64];
-            int argc = 0;
             for (size_t i = 0; i < len && argc < 63; i += strlen(cmd + i) + 1) argv[argc++] = cmd + i;
             argv[argc] = NULL;
-            if (backmux_agent_of_argv(argv, argc, who, sizeof(who)) || names_harness(argv[0])) return true;
         }
+        if (!strcmp(comm, "backmux")) {
+            /* Walk past `backmux mcp`, which spawns `backmux help` for its
+             * parent harness; stop at any other backmux process (a broker). */
+            if (argc >= 2 && !strcmp(argv[1], "mcp")) {
+                pid = ppid;
+                continue;
+            }
+            return false;
+        }
+        if (names_harness(comm)) return true;
+        if (argc > 0 && (backmux_agent_of_argv(argv, argc, who, sizeof(who)) || names_harness(argv[0]))) return true;
         pid = ppid;
     }
     return false;
