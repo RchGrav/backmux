@@ -10,6 +10,8 @@ pub const ACP_MAX_PROTOCOL_VERSION: u32 = 2;
 /// Backmux ACP broker error codes.
 pub const ERR_READ_ONLY_OBSERVER: i64 = -31001;
 pub const ERR_SESSION_ALREADY_ACTIVE: i64 = -31002;
+pub const ERR_MSG_QUEUE_FULL: i64 = -32002;
+pub const ERR_MSG_RATE_LIMIT: i64 = -32003;
 pub const ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

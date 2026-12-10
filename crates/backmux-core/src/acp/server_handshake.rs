@@ -31,6 +31,7 @@ pub(crate) struct HandshakeResult {
     pub session_id: String,
     pub session_result: Value,
     pub next_agent_req_id: i64,
+    pub has_backmux_mcp: bool,
 }
 
 fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
@@ -170,6 +171,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         .unwrap_or(false);
 
     let mcp_servers = build_mcp_servers(configured_bin, host, broker_id);
+    let has_backmux_mcp = !mcp_servers.is_empty();
 
     // Attempt restart recovery if a previous sessionId was recorded.
     if let Some(old_sid) = prev_session {
@@ -205,6 +207,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                         session_id: old_sid,
                         session_result: res,
                         next_agent_req_id: next_id,
+                        has_backmux_mcp,
                     });
                 }
                 Err(AcpError::Rpc { .. }) => {
@@ -246,6 +249,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             session_id: new_sid,
             session_result,
             next_agent_req_id: next_id,
+            has_backmux_mcp,
         });
     }
 
@@ -279,5 +283,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         session_id,
         session_result,
         next_agent_req_id: next_id,
+        has_backmux_mcp,
     })
 }

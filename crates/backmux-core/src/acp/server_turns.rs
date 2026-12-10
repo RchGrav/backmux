@@ -41,15 +41,25 @@ impl BrokerState {
         client_id.map_or(Value::Null, |id| json!(self.client_name(id)))
     }
 
-    /// A `session/prompt` from `sender` was logged as `rec` and forwarded to
-    /// the agent with request ID `agent_id`.
-    pub(crate) fn prompt_forwarded(&mut self, sender: ClientId, rec: &EventRecord, agent_id: Option<i64>) {
+    /// A `session/prompt` from `sender` (`None` when broker-originated via
+    /// `_backmux/msg` or the durable queue) was logged as `rec` and forwarded
+    /// to the agent with request ID `agent_id`.
+    pub(crate) fn prompt_forwarded(
+        &mut self,
+        sender: Option<ClientId>,
+        rec: &EventRecord,
+        agent_id: Option<i64>,
+    ) {
         let lines: Vec<String> = prompt_chunk_notifications(rec, &self.session_id, false)
             .iter()
             .filter_map(|n| serde_json::to_string(n).ok())
             .collect();
-        let others: Vec<ClientId> =
-            self.clients.iter().filter(|(&id, c)| c.joined && id != sender).map(|(&id, _)| id).collect();
+        let others: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(&id, c)| c.joined && Some(id) != sender)
+            .map(|(&id, _)| id)
+            .collect();
         'clients: for cid in others {
             for line in &lines {
                 let Some(pushed) = self.clients.get(&cid).map(|c| c.writer.try_push(line.clone())) else {
@@ -72,10 +82,11 @@ impl BrokerState {
     }
 
     /// The agent answered request `agent_id`. When it was the last running
-    /// prompt, records `turn_ended` with the stop reason or the error.
-    pub(crate) fn prompt_answered(&mut self, agent_id: i64, msg: &Value) {
+    /// prompt, records `turn_ended` with the stop reason or the error and
+    /// returns `true`.
+    pub(crate) fn prompt_answered(&mut self, agent_id: i64, msg: &Value) -> bool {
         if !self.running_prompts.remove(&agent_id) || !self.running_prompts.is_empty() {
-            return;
+            return false;
         }
         let stop = msg.get("result").and_then(|r| r.get("stopReason")).cloned().unwrap_or(Value::Null);
         let mut event = json!({"type": "turn_ended", "stopReason": stop});
@@ -83,6 +94,7 @@ impl BrokerState {
             event["error"] = err.get("message").cloned().unwrap_or_else(|| json!("error"));
         }
         self.end_turn(event);
+        true
     }
 
     /// The agent exited during a turn: the turn ends with no stop reason.

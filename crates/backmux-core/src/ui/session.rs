@@ -19,7 +19,7 @@ use super::commands::TranscriptEntry;
 use super::registry::HarnessCommand;
 use super::session_config::ConfigOptions;
 use super::permission::PermKey;
-use super::session_stream::{content_text, Live, Stream};
+use super::session_stream::{content_text, msg_queued_notice, Live, Stream};
 use super::status::{AgentStatus, SessionState};
 use super::turn::Turn;
 use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
@@ -409,8 +409,9 @@ impl Session {
 
     fn on_update(&mut self, params: &Value) -> Vec<Effect> {
         let update = &params["update"];
+        let from_msg = params["_meta"]["backmux"]["msg"].is_object();
         let entries = match update["sessionUpdate"].as_str().unwrap_or("") {
-            "user_message_chunk" if self.prompts_running > 0 => Vec::new(),
+            "user_message_chunk" if self.prompts_running > 0 && !from_msg => Vec::new(),
             "user_message_chunk" => self.stream.user_chunk(&content_text(update)),
             "agent_message_chunk" => self.stream.agent_chunk(&content_text(update)),
             "agent_thought_chunk" => {
@@ -450,7 +451,7 @@ impl Session {
         let mut entries = Vec::new();
         match event["type"].as_str().unwrap_or("") {
             "replay_complete" => entries = self.stream.close(),
-            "turn_started" => self.agent_turn = true,
+            "turn_started" => { self.agent_turn = true; entries = self.stream.close(); }
             "turn_ended" => {
                 self.agent_turn = false;
                 entries = [self.stream.close(), self.turn.end()].concat();
@@ -484,6 +485,7 @@ impl Session {
             "session_replaced" => entries.push(TranscriptEntry::Notice(
                 "The broker could not resume the agent's earlier session and started a new one.".to_string(),
             )),
+            "msg_queued" if !replayed => entries = msg_queued_notice(event),
             _ => {}
         }
         if entries.is_empty() {

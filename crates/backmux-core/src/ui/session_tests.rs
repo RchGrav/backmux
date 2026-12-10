@@ -282,3 +282,37 @@ fn a_watching_pane_shows_whom_the_agent_waits_for() {
         "event": {"type": "permission_answered", "answeredBy": 4, "outcome": {"outcome": "selected", "optionId": "ok"}}}}));
     assert_eq!(s.state(), SessionState::Idle { controlling: false });
 }
+
+#[test]
+fn broker_msg_chunks_and_msg_queued_render_in_controller_and_observer() {
+    let mut s = joined_v1();
+    s.prompt("controller turn");
+    // Broker-originated user_message_chunk renders even while prompts_running > 0.
+    let msg_chunk = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "s1",
+            "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "[msg from lead] check build"}},
+            "_meta": {"backmux": {"msg": {"id": "a1b2c3", "from": "lead"}}}
+        }
+    });
+    assert!(printed(&feed(&mut s, msg_chunk)).is_empty());
+    let flushed = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s1", "replayed": false, "event": {"type": "turn_started"}}
+    })));
+    assert_eq!(flushed[0], TranscriptEntry::UserMessage("[msg from lead] check build".into()));
+
+    let queued = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s1", "replayed": false, "event": {"type": "msg_queued", "id": "d4e5f6", "from": "worker", "position": 2}}
+    })));
+    assert_eq!(queued[0], TranscriptEntry::Notice("Message from worker queued (position 2).".into()));
+
+    let replayed_q = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s1", "replayed": true, "event": {"type": "msg_queued", "id": "d4e5f6", "from": "worker", "position": 2}}
+    })));
+    assert!(replayed_q.is_empty());
+}

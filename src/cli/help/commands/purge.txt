@@ -4,8 +4,9 @@ Remove ended records
 
 Remove the records of ended processes that are not saved, and the logs
 and recordings that are not kept. purge never removes a saved process
-record; backmux delete does. A new process's log and recordings start
-not kept: keep them in the Logs and Recordings columns of the Record
+record, and keeps ended ACP brokers that still hold queued messages;
+backmux delete or backmux rm removes them. A new process's log and recordings
+start not kept: keep them in the Logs and Recordings columns of the Record
 Manager, or with backmux manager protect <target> log|recording. Logs and
 recordings from before this rule stay kept.
 

@@ -7,8 +7,10 @@
 
 use serde_json::{json, Value};
 
-use crate::acp::protocol::JsonRpcId;
-use crate::acp::server_state::ClientId;
+use crate::acp::client::AcpError;
+use crate::acp::event_log::EventDir;
+use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
+use crate::acp::server_state::{BrokerState, ClientId};
 
 pub(crate) struct PendingA2cRequest {
     pub agent_id: JsonRpcId,
@@ -79,6 +81,11 @@ impl PendingA2cQueue {
         Some(self.items.remove(idx))
     }
 
+    /// Re-inserts a pending request at the front when writing its answer failed.
+    pub fn push_front(&mut self, req: PendingA2cRequest) {
+        self.items.insert(0, req);
+    }
+
     /// Removes and returns all pending `session/request_permission` requests
     /// (used when `session/cancel` cancels an active turn).
     pub fn drain_permissions(&mut self) -> Vec<PendingA2cRequest> {
@@ -93,5 +100,74 @@ impl PendingA2cQueue {
         }
         self.items = kept;
         drained
+    }
+}
+
+impl BrokerState {
+    pub(crate) fn handle_client_response(
+        &mut self,
+        client_id: ClientId,
+        mut val: Value,
+    ) -> Result<(), AcpError> {
+        let Ok(resp_id) = serde_json::from_value::<JsonRpcId>(val["id"].clone()) else {
+            return Ok(());
+        };
+        if !self.is_controller(client_id) {
+            let resp = JsonRpcResponse::err(resp_id, ERR_READ_ONLY_OBSERVER, "read-only observer");
+            self.send_json_to(client_id, &resp);
+            return Ok(());
+        }
+
+        if let Some(req) = self.pending_a2c.take_matching(client_id, &resp_id) {
+            val["id"] = serde_json::to_value(&req.agent_id).unwrap_or(Value::Null);
+            if let Err(e) = self.write_agent_json(&val) {
+                if matches!(e, AcpError::Closed) {
+                    self.mark_writer_dead();
+                }
+                let err_msg = e.to_string();
+                let method = req.method.clone();
+                let tool_call = req.params.get("toolCall").cloned().unwrap_or(Value::Null);
+                // Restore the pending request so a transient write failure never drops it.
+                self.pending_a2c.push_front(req);
+                eprintln!("backmux: warning: failed to forward client response to agent: {err_msg}");
+                if method == "session/request_permission" {
+                    self.record_and_broadcast_broker_event(json!({
+                        "type": "permission_answer_failed",
+                        "sessionId": self.session_id,
+                        "toolCall": tool_call,
+                        "error": err_msg
+                    }));
+                }
+                return Ok(());
+            }
+            if let Err(e) = self.event_log.append(EventDir::C2a, val.clone()) {
+                eprintln!("backmux: warning: failed to append client response to log: {e}");
+            }
+
+            if req.method == "session/request_permission" {
+                let outcome = val
+                    .get("result")
+                    .and_then(|r| r.get("outcome").cloned().or_else(|| Some(r.clone())))
+                    .or_else(|| val.get("error").cloned())
+                    .unwrap_or(Value::Null);
+                self.record_and_broadcast_broker_event(json!({
+                    "type": "permission_answered",
+                    "sessionId": self.session_id,
+                    "toolCall": req.params.get("toolCall").cloned().unwrap_or(Value::Null),
+                    "outcome": outcome,
+                    "answeredBy": client_id,
+                    "answeredByName": self.client_name(client_id)
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn deliver_pending_a2c(&mut self, controller_id: ClientId) {
+        for req in self.pending_a2c.prepare_for_controller(controller_id, &mut self.next_broker_req_id) {
+            if !self.send_json_to(controller_id, &req) {
+                break;
+            }
+        }
     }
 }
