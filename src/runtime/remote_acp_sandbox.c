@@ -372,11 +372,15 @@ int remote_acp_sandbox_spawn(void *vctx,
 }
 
 /* Remove the store-backed MCP bridge directory `<store>/console/<id>.mcp`
- * (and `mcp.sock` inside it) for broker `id`. Safe against symlinks and other
- * users' files: inspects lstat(), uid, and removes only `mcp.sock` + rmdir(). */
+ * (and `mcp.sock` inside it) plus `<id>.acp.sock` and `<id>.acp.lock` for
+ * broker `id`. Safe against symlinks and other users' files. */
 void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id) {
     if (!store || !store->console_dir[0] || !id || !id[0]) return;
     char dir_path[BACKMUX_PATH_MAX], sock_path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(sock_path, sizeof(sock_path), "%s/%s.acp.sock", store->console_dir, id) == 0)
+        (void)unlink(sock_path);
+    if (backmux_checked_snprintf(sock_path, sizeof(sock_path), "%s/%s.acp.lock", store->console_dir, id) == 0)
+        (void)unlink(sock_path);
     if (backmux_checked_snprintf(dir_path, sizeof(dir_path), "%s/%s.mcp", store->console_dir, id) != 0) return;
     struct stat st;
     if (lstat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return;

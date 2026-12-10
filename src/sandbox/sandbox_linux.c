@@ -224,7 +224,9 @@ int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
     if (!cfg) return 0;
 
     /* Run the EXACT real sandbox start path (up to right before execve) in a
-     * child with a handshake pipe so the probe and real start can never drift. */
+     * child with a handshake pipe so the probe and real start can never drift.
+     * Intentionally skips: agent binary exposure (no program is exec'd),
+     * Landlock (network is forced to "none"), and the host proxy bridge. */
     struct backmux_sandbox_cfg probe = *cfg;
     probe.enabled = true;
     snprintf(probe.network, sizeof(probe.network), "none");

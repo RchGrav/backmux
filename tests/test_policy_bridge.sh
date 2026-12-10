@@ -330,8 +330,12 @@ PY
     printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | \
     HOME=/nonexistent-ro-home XDG_STATE_HOME=/nonexistent-ro-state "$BM" mcp --bridge "$BRIDGE_SOCK")
   printf '%s' "$mcp_out" | grep -q 'backmux_call' || fail "mcp --bridge failed with unwritable HOME/store: $mcp_out"
+  "$BM" end "$SYM_BID" >/dev/null
+  "$BM" rm "$SYM_BID" >/dev/null
+  [ ! -e "$STORE/console/${SYM_BID}.acp.sock" ] && [ ! -e "$STORE/console/${SYM_BID}.acp.lock" ] \
+    || fail "backmux rm left ${SYM_BID}.acp.sock or .acp.lock behind"
   end_all
-  echo "  PASS: symlinked npx ACP broker starts cleanly and mcp --bridge skips store init"
+  echo "  PASS: symlinked npx ACP broker starts cleanly, mcp --bridge skips store init, and rm cleans .acp.sock/.acp.lock"
 
   # 3g. PATH-resolved tool under $HOME/.local/bin exposes ONLY the resolved file
   #     itself, NOT sibling files in $HOME/.local/bin.
@@ -349,21 +353,24 @@ PY
 
   # 3g2. npm-global layout under $HOME (`~/.npm-global/bin/codex` ->
   #      `../lib/node_modules/@openai/codex/bin/codex.js` reading `vendor/helper.txt`)
-  #      exposes that prefix's `bin` and `lib` read-only.
+  #      exposes ONLY `bin` and `lib/node_modules`, NOT sibling files in `lib/`.
   mkdir -p "$HOME/.npm-global/bin" "$HOME/.npm-global/lib/node_modules/@openai/codex/bin" \
            "$HOME/.npm-global/lib/node_modules/@openai/codex/vendor"
   printf 'VENDOR_BIN_OK\n' >"$HOME/.npm-global/lib/node_modules/@openai/codex/vendor/helper.txt"
-  cat >"$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js" <<'EOF'
+  printf 'PYTHON_SECRET\n' >"$HOME/.npm-global/lib/python-secret.txt"
+  cat >"$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js" <<EOF
 #!/bin/sh
-real=$(readlink -f "$0" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")
-cat "$(dirname "$real")/../vendor/helper.txt"
+real=\$(readlink -f "\$0" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "\$0")
+cat "\$(dirname "\$real")/../vendor/helper.txt"
+test ! -e "$HOME/.npm-global/lib/python-secret.txt" && echo LIB_SIBLING_HIDDEN_OK
 EOF
   chmod +x "$HOME/.npm-global/lib/node_modules/@openai/codex/bin/codex.js"
   ln -s "../lib/node_modules/@openai/codex/bin/codex.js" "$HOME/.npm-global/bin/codex"
   npmg_out=$(cd "$WORK" && PATH="$HOME/.npm-global/bin:$PATH" \
     "$BM" run --sandbox --network none -- codex)
-  printf '%s' "$npmg_out" | grep -q 'VENDOR_BIN_OK' || fail "npm-global codex vendor file missing: $npmg_out"
-  echo "  PASS: npm-global layout under \$HOME exposes bin and lib/node_modules"
+  printf '%s' "$npmg_out" | grep -q 'VENDOR_BIN_OK' && printf '%s' "$npmg_out" | grep -q 'LIB_SIBLING_HIDDEN_OK' \
+    || fail "npm-global codex isolation failed: $npmg_out"
+  echo "  PASS: npm-global layout under \$HOME exposes bin and lib/node_modules only (not sibling lib/ files)"
 
   # 3f. Stale sandbox GC follows valid short-socket pointers (bmpx.* 0700 +
   #     matching dev/ino) and refuses non-bmpx, wrong-mode, and mismatched-ino targets.
