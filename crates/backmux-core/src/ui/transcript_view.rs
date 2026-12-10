@@ -6,18 +6,31 @@
 //! scrollable full-height view above the footer and returns cleanly on
 //! `Ctrl-O` or `Esc`.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::io;
+use std::time::Duration;
+
+use crossterm::cursor::{Hide, Show};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
+use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::Terminal;
 use serde_json::Value;
 
+use super::agent_pane::AgentPane;
+use super::commands::TranscriptEntry;
+use super::format_ui::{parse_backmux_msg, sanitize_agent_text};
 use super::tool_view::{tool_line, wrap};
 use super::tools::{ToolCall, ToolLine};
+use super::wakeup::Wakeup;
 
 /// One chronological item in the session's detailed transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailItem {
-    UserPrompt(String),
+    UserPrompt { text: String, from_msg: bool },
     Reasoning(String),
     AgentMessage(String),
     ToolCall {
@@ -39,6 +52,11 @@ impl DetailedTranscript {
         self.items.is_empty()
     }
 
+    /// Clears all recorded transcript items when starting a fresh session.
+    pub fn clear(&mut self) {
+        self.items.clear();
+    }
+
     pub fn items(&self) -> &[DetailItem] {
         &self.items
     }
@@ -47,19 +65,26 @@ impl DetailedTranscript {
     pub fn push_user_prompt(&mut self, text: &str) {
         let trimmed = text.trim_end();
         if !trimmed.is_empty() {
-            self.items.push(DetailItem::UserPrompt(trimmed.to_string()));
+            self.items.push(DetailItem::UserPrompt {
+                text: trimmed.to_string(),
+                from_msg: false,
+            });
         }
     }
 
-    /// Appends a replayed or peer `user_message_chunk`, coalescing consecutive chunks.
-    pub fn append_user_chunk(&mut self, text: &str) {
+    /// Appends a replayed, peer, or `backmux msg` `user_message_chunk`, coalescing consecutive chunks.
+    pub fn append_user_chunk(&mut self, text: &str, from_msg: bool) {
         if text.is_empty() {
             return;
         }
-        if let Some(DetailItem::UserPrompt(prev)) = self.items.last_mut() {
+        if let Some(DetailItem::UserPrompt { text: prev, from_msg: prev_flag }) = self.items.last_mut() {
             prev.push_str(text);
+            *prev_flag |= from_msg;
         } else {
-            self.items.push(DetailItem::UserPrompt(text.to_string()));
+            self.items.push(DetailItem::UserPrompt {
+                text: text.to_string(),
+                from_msg,
+            });
         }
     }
 
@@ -89,12 +114,16 @@ impl DetailedTranscript {
 
     /// Inserts or updates a tool call with its latest line, full input, and full output.
     pub fn upsert_tool(&mut self, call: &ToolCall) {
-        let line = call.line();
-        let input = format_tool_input(&call.raw_input);
-        let output = call.output_text();
+        self.upsert_tool_with_line(call, call.line());
+    }
+
+    /// Inserts or updates a tool call using a pre-formatted `ToolLine`.
+    pub fn upsert_tool_with_line(&mut self, call: &ToolCall, line: ToolLine) {
+        let input = sanitize_agent_text(&format_tool_input(&call.raw_input));
+        let output = sanitize_agent_text(&call.output_text());
         for item in self.items.iter_mut().rev() {
             match item {
-                DetailItem::UserPrompt(_) => break,
+                DetailItem::UserPrompt { .. } => break,
                 DetailItem::ToolCall {
                     id,
                     line: cur_line,
@@ -134,22 +163,30 @@ impl DetailedTranscript {
                 out.push(Line::from(""));
             }
             match item {
-                DetailItem::UserPrompt(text) => {
-                    let body_w = cols.saturating_sub(2).max(1);
-                    for (i, part) in wrap(text.trim_end(), body_w).into_iter().enumerate() {
-                        let prefix = if i == 0 { "> " } else { "  " };
-                        out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
+                DetailItem::UserPrompt { text, from_msg } => {
+                    let clean = sanitize_agent_text(text.trim_end());
+                    if let Some((sender, body)) = (*from_msg).then(|| parse_backmux_msg(&clean)).flatten() {
+                        out.push(Line::from(Span::styled(format!("Message from {sender}"), dim)));
+                        for part in wrap(body, cols) {
+                            out.push(Line::from(part));
+                        }
+                    } else {
+                        let body_w = cols.saturating_sub(2).max(1);
+                        for (i, part) in wrap(&clean, body_w).into_iter().enumerate() {
+                            let prefix = if i == 0 { "> " } else { "  " };
+                            out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
+                        }
                     }
                 }
                 DetailItem::Reasoning(text) => {
                     out.push(Line::from(Span::styled("Reasoning", label_style)));
                     let body_w = cols.saturating_sub(2).max(1);
-                    for part in wrap(text.trim_end(), body_w) {
+                    for part in wrap(&sanitize_agent_text(text.trim_end()), body_w) {
                         out.push(Line::from(Span::styled(format!("  {part}"), dim)));
                     }
                 }
                 DetailItem::AgentMessage(text) => {
-                    for part in wrap(text.trim_end(), cols) {
+                    for part in wrap(&sanitize_agent_text(text.trim_end()), cols) {
                         out.push(Line::from(part));
                     }
                 }
@@ -288,6 +325,91 @@ impl TranscriptView {
         rows.extend(body.into_iter().skip(top).take(body_budget));
         rows
     }
+}
+
+struct AltScreenGuard;
+
+impl AltScreenGuard {
+    fn enter() -> io::Result<Self> {
+        execute!(io::stdout(), EnterAlternateScreen, Hide)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for AltScreenGuard {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+    }
+}
+
+/// Runs the `Ctrl-O` detailed transcript on the alternate screen so opening
+/// and closing it never writes duplicate frames or lines to primary scrollback.
+/// Returns any agent transcript entries that arrived while the overlay was open.
+pub(super) fn run_overlay(
+    agent: &mut AgentPane,
+    wakeup: &Wakeup,
+) -> io::Result<Vec<TranscriptEntry>> {
+    let _guard = AltScreenGuard::enter()?;
+    let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    term.clear()?;
+    let mut deferred = Vec::new();
+    let mut dirty = true;
+    while agent.is_transcript_open() {
+        if let Some(printed) = agent.pump() {
+            deferred.extend(printed);
+            dirty = true;
+        }
+        if dirty {
+            term.draw(|frame| {
+                let area = frame.area();
+                let perm_lines = agent.permission_overlay_lines(area.width);
+                let working_line = agent.working_line(area.width);
+                let footer_h = perm_lines.len() + usize::from(working_line.is_some());
+                let body_h = usize::from(area.height).saturating_sub(footer_h);
+                let mut rows = agent.transcript_overlay_lines(area.width, body_h);
+                while rows.len() < body_h {
+                    rows.push(Line::from(""));
+                }
+                rows.extend(perm_lines);
+                if let Some(w) = working_line {
+                    rows.push(w);
+                }
+                frame.render_widget(Paragraph::new(rows), area);
+            })?;
+            dirty = false;
+        }
+        let timeout_ms = agent.next_clock_tick_ms().unwrap_or(-1);
+        let ready = wakeup.wait(timeout_ms)?;
+        if ready.timed_out || ready.wakeup || ready.interrupted {
+            dirty = true;
+        }
+        if ready.stdin || ready.interrupted {
+            while event::poll(Duration::ZERO)? {
+                dirty = true;
+                match event::read()? {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if key.modifiers.contains(KeyModifiers::ALT)
+                            && matches!(key.code, KeyCode::Char('1'..='9'))
+                            && !agent.permission_overlay_lines(80).is_empty()
+                        {
+                            if let KeyCode::Char(c) = key.code {
+                                let idx = c as usize - '0' as usize;
+                                deferred.extend(agent.permission_key(super::permission::PermKey::Number(idx)));
+                            }
+                        } else {
+                            let sz = term.size()?;
+                            agent.transcript_key(key, sz.width, usize::from(sz.height));
+                        }
+                    }
+                    Event::Resize(_, _) => {
+                        term.clear()?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(deferred)
 }
 
 #[cfg(test)]

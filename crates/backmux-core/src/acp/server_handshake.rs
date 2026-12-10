@@ -32,6 +32,7 @@ pub(crate) struct HandshakeResult {
     pub session_result: Value,
     pub next_agent_req_id: i64,
     pub has_backmux_mcp: bool,
+    pub mcp_servers: Vec<McpServerConfig>,
 }
 
 fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
@@ -208,6 +209,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                         session_result: res,
                         next_agent_req_id: next_id,
                         has_backmux_mcp,
+                        mcp_servers,
                     });
                 }
                 Err(AcpError::Rpc { .. }) => {
@@ -221,7 +223,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         event_log.start_next_segment()?;
         let new_params = SessionNewParams {
             cwd: cwd.to_string(),
-            mcp_servers,
+            mcp_servers: mcp_servers.clone(),
         };
         let session_result = send_rpc(
             agent_in,
@@ -250,13 +252,14 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             session_result,
             next_agent_req_id: next_id,
             has_backmux_mcp,
+            mcp_servers,
         });
     }
 
     // Fresh start: create a new session and persist its sessionId.
     let new_params = SessionNewParams {
         cwd: cwd.to_string(),
-        mcp_servers,
+        mcp_servers: mcp_servers.clone(),
     };
     let session_result = send_rpc(
         agent_in,
@@ -284,5 +287,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         session_result,
         next_agent_req_id: next_id,
         has_backmux_mcp,
+        mcp_servers,
     })
 }

@@ -12,11 +12,15 @@ pub mod diff_files;
 pub mod diff_panel;
 pub mod diff_view;
 pub mod exec;
+pub mod format_ui;
 pub mod handoff;
 pub mod input;
 pub mod input_wrap;
 mod keys;
+pub mod markdown;
+mod markdown_table;
 pub mod menu;
+mod menu_render;
 pub mod permission;
 pub mod plan_view;
 pub mod registry;
@@ -29,6 +33,7 @@ pub mod session_stream;
 mod session_tests;
 pub mod setup;
 pub mod status;
+pub mod tool_render;
 pub mod tool_view;
 pub mod tools;
 pub mod transcript_view;
@@ -60,8 +65,8 @@ use self::diff_panel::DiffPanel;
 use self::input::InputState;
 use self::menu::CommandMenu;
 use self::screen::{
-    desired_viewport_height, entries_to_lines, render_inline_chrome, session_lines, welcome_lines,
-    ChromeView, InlinePopup, WelcomeInfo,
+    desired_viewport_height, render_entries, render_inline_chrome, welcome_lines, ChromeView,
+    InlinePopup, WelcomeInfo,
 };
 use self::setup::UiSettings;
 use self::status::StatusState;
@@ -129,6 +134,7 @@ struct UiContext<'a> {
     agent: &'a mut AgentPane,
     diff: &'a mut DiffPanel,
     history: &'a mut Vec<Line<'static>>,
+    last_was_sep: &'a mut bool,
     term_width: u16,
     term_height: u16,
 }
@@ -150,6 +156,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut complete = FileComplete::new();
     let mut diff = DiffPanel::default();
     let mut history: Vec<Line<'static>> = Vec::new();
+    let mut last_was_sep = true;
 
     let settings = std::env::var_os("HOME")
         .map(|h| UiSettings::load(Path::new(&h)))
@@ -179,7 +186,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     if !settings.agents_off && !setup.offer {
         if let Some(default_id) = settings.default_agent.as_deref() {
             let entries = agent.auto_start_default(default_id);
-            insert_lines(&mut terminal, &mut history, entries_to_lines(&entries))?;
+            print_entries(&mut terminal, &mut history, &mut last_was_sep, &entries)?;
         }
     }
 
@@ -188,11 +195,20 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut dirty = true;
     let mut resized = false;
     'main: loop {
+        if agent.is_transcript_open() {
+            let deferred = transcript_view::run_overlay(&mut agent, &wakeup)?;
+            if !deferred.is_empty() {
+                print_session(&mut terminal, &mut history, &mut last_was_sep, &deferred)?;
+            }
+            dirty = true;
+            continue;
+        }
         if setup.pump() {
             dirty = true;
         }
+        agent.set_width(last_w);
         if let Some(printed) = agent.pump() {
-            print_session(&mut terminal, &mut history, &printed)?;
+            print_session(&mut terminal, &mut history, &mut last_was_sep, &printed)?;
             dirty = true;
         }
         let (cur_w, cur_h) = terminal::size()?;
@@ -246,6 +262,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                             agent: &mut agent,
                             diff: &mut diff,
                             history: &mut history,
+                            last_was_sep: &mut last_was_sep,
                             term_width: last_w,
                             term_height: last_h,
                         };
@@ -264,6 +281,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                             agent: &mut agent,
                             diff: &mut diff,
                             history: &mut history,
+                            last_was_sep: &mut last_was_sep,
                             term_width: last_w,
                             term_height: last_h,
                         };
@@ -328,13 +346,24 @@ fn sync_popups(ctx: &mut UiContext<'_>) {
         .sync_from_input(row, ctx.input.current_line(), col, ctx.cwd);
 }
 
-/// Prints the agent session's entries as they are, with no blank line added.
+/// Prints transcript entries with a trailing inter-block separator.
+fn print_entries(
+    terminal: &mut InlineTerminal,
+    history: &mut Vec<Line<'static>>,
+    last_was_sep: &mut bool,
+    entries: &[TranscriptEntry],
+) -> io::Result<()> {
+    insert_lines(terminal, history, render_entries(entries, true, last_was_sep))
+}
+
+/// Prints session entries, deduplicating only explicit inter-block separators.
 fn print_session(
     terminal: &mut InlineTerminal,
     history: &mut Vec<Line<'static>>,
+    last_was_sep: &mut bool,
     entries: &[TranscriptEntry],
 ) -> io::Result<()> {
-    insert_lines(terminal, history, session_lines(entries))
+    insert_lines(terminal, history, render_entries(entries, false, last_was_sep))
 }
 
 fn insert_lines(
@@ -350,6 +379,14 @@ fn insert_lines(
 }
 
 fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::Result<bool> {
+    submit_input_with(ctx, terminal, false)
+}
+
+fn submit_input_with(
+    ctx: &mut UiContext<'_>,
+    terminal: &mut InlineTerminal,
+    force_backmux: bool,
+) -> io::Result<bool> {
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
@@ -359,7 +396,7 @@ fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::R
             .then(|| agents_off_reply(&submitted))
             .flatten()
         {
-            insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
+            print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             return Ok(false);
         }
         let attached = ctx
@@ -367,38 +404,51 @@ fn submit_input(ctx: &mut UiContext<'_>, terminal: &mut InlineTerminal) -> io::R
             .is_attached()
             .then_some(ctx.status.agent.as_ref())
             .flatten();
-        match handle_submission(&submitted, ctx.cwd, attached) {
+        match handle_submission(
+            &submitted,
+            ctx.cwd,
+            attached,
+            ctx.menu.harness_commands(),
+            force_backmux,
+            ctx.term_width,
+        ) {
             CommandAction::Exit => return Ok(true),
             CommandAction::Append(entries) => {
-                insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
             CommandAction::RunInTerminal { input, cmd, args } => {
                 run_in_terminal(ctx, terminal, input, &cmd, &args)?;
             }
             CommandAction::Wizard(input) => {
-                insert_lines(
+                print_entries(
                     terminal,
                     ctx.history,
-                    entries_to_lines(&[TranscriptEntry::UserMessage(input)]),
+                    ctx.last_was_sep,
+                    &[TranscriptEntry::UserMessage(input)],
                 )?;
                 ctx.setup.open_wizard(false);
             }
             CommandAction::Agent { input, args } => {
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 entries.extend(ctx.agent.command(&args));
-                insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
             CommandAction::Prompt(text) => {
                 let entries = ctx.agent.prompt(&text);
-                print_session(terminal, ctx.history, &entries)?;
+                print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
             CommandAction::Diff(input) => {
                 let entries = toggle_diff(ctx);
                 if !entries.is_empty() {
                     let mut all = vec![TranscriptEntry::UserMessage(input)];
                     all.extend(entries);
-                    insert_lines(terminal, ctx.history, entries_to_lines(&all))?;
+                    print_entries(terminal, ctx.history, ctx.last_was_sep, &all)?;
                 }
+            }
+            CommandAction::Clear(input) => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.clear_session());
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
         }
     }
@@ -432,14 +482,15 @@ fn run_in_terminal(
     cmd: &str,
     args: &[String],
 ) -> io::Result<()> {
-    insert_lines(
+    print_entries(
         terminal,
         ctx.history,
-        entries_to_lines(&[TranscriptEntry::UserMessage(input)]),
+        ctx.last_was_sep,
+        &[TranscriptEntry::UserMessage(input)],
     )?;
     let height = terminal.get_frame().area().height;
     let entries = handoff::run_on_terminal(terminal.inner_mut(), cmd, args, ctx.cwd)?;
     let (term_w, term_h) = terminal::size()?;
     terminal.replace_stdout(height, term_w, term_h)?;
-    insert_lines(terminal, ctx.history, entries_to_lines(&entries))
+    print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)
 }

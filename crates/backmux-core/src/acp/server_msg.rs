@@ -177,11 +177,14 @@ impl BrokerState {
         }
 
         let queue_empty = waiting_count == 0;
-        let idle = self.running_prompts.is_empty();
+        let not_replacing = self.pending_new_session.is_none();
+        let idle = self.running_prompts.is_empty() && not_replacing;
         let no_write = self.pending_msg_writes.is_empty();
         let live = !self.agent_exited && !self.writer_dead && !self.writer_backpressured;
-        let can_direct = live && queue_empty && ((idle && no_write) || self.protocol_version >= 2);
+        let can_direct =
+            live && not_replacing && queue_empty && ((idle && no_write) || self.protocol_version >= 2);
         let can_steer = live
+            && not_replacing
             && queue_empty
             && !idle
             && self.protocol_version < 2
@@ -444,6 +447,7 @@ impl BrokerState {
             if self.agent_exited
                 || self.writer_dead
                 || self.writer_backpressured
+                || self.pending_new_session.is_some()
                 || !self.running_prompts.is_empty()
                 || !self.pending_msg_writes.is_empty()
             {

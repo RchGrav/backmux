@@ -185,7 +185,7 @@ impl AgentPicker {
                 .as_deref()
                 .is_some_and(|d| same_harness_or_id(d, &entry.agent.id));
             let prefix = if idx == self.selected { "▸ " } else { "  " };
-            let name_part = entry.agent.display_name().to_string();
+            let name_part = super::format_ui::sanitize_agent_text(entry.agent.display_name());
 
             let (tag, tag_style) = match &entry.availability {
                 AgentAvailability::Installed { .. } => ("installed".to_string(), green),
@@ -197,7 +197,9 @@ impl AgentPicker {
                     };
                     (format!("available · {kind}"), yellow)
                 }
-                AgentAvailability::Unsupported(why) => (why.clone(), dim),
+                AgentAvailability::Unsupported(why) => {
+                    (super::format_ui::sanitize_agent_text(why), dim)
+                }
             };
 
             let name_style = if idx == self.selected {
@@ -450,5 +452,22 @@ mod tests {
             }),
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn picker_sanitizes_registry_display_names() {
+        use std::path::Path;
+        use crate::acp::registry::{parse_registry, Platform};
+        use crate::acp::registry_detect::detect_registry_agents;
+        let reg = parse_registry(
+            r#"{"version":"1","agents":[{"id":"evil","name":"\u001b]0;PWNED\u0007\u009b31mEvil Agent","version":"1.0","distribution":{"npx":{"package":"@x/y@1"}}}]}"#,
+        )
+        .unwrap();
+        let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
+        let entries = detect_registry_agents(&reg, "", Path::new("/nonexistent"), &plat);
+        let picker = AgentPicker::new(entries, None, false);
+        let rendered: String = picker.display_lines().0.iter().map(ToString::to_string).collect();
+        assert!(!rendered.contains('\x1b') && !rendered.contains('\x07') && !rendered.contains('\u{009B}'));
+        assert!(rendered.contains("Evil Agent"), "{rendered:?}");
     }
 }

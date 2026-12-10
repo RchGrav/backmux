@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use crate::acp::client::AcpError;
 use crate::acp::protocol::{
-    JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER, ERR_SESSION_ALREADY_ACTIVE,
-    ERR_UNSUPPORTED_PROTOCOL_VERSION,
+    JsonRpcId, JsonRpcResponse, SessionNewParams, ERR_READ_ONLY_OBSERVER,
+    ERR_SESSION_ALREADY_ACTIVE, ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
 use crate::acp::server_client::{ClientId, ClientRole, ReplayJob};
 use crate::acp::server_replay::{
@@ -123,13 +123,63 @@ impl BrokerState {
     }
 
     /// The broker holds one session. An observer gets `-31001` (read-only);
-    /// the controller gets `-31002` once any client has joined, and otherwise
-    /// joins the broker's session.
+    /// the controller gets `-31002` once any client has joined unless
+    /// `_meta.backmux.replace` is true (used by `/clear`), which forwards
+    /// `session/new` to the agent to start a fresh session.
     pub(crate) fn handle_session_new(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
         let req_id = id.unwrap_or(JsonRpcId::Null);
         if !self.is_controller(client_id) {
             let resp = JsonRpcResponse::err(req_id, ERR_READ_ONLY_OBSERVER, "read-only observer");
             self.send_json_to(client_id, &resp);
+            return Ok(());
+        }
+        let replace = params
+            .as_ref()
+            .and_then(|p| p.pointer("/_meta/backmux/replace"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if replace {
+            if !self.running_prompts.is_empty() || self.pending_new_session.is_some() {
+                let resp = JsonRpcResponse::err(
+                    req_id,
+                    -32002,
+                    "a turn is running; cancel it before starting a new session",
+                );
+                self.send_json_to(client_id, &resp);
+                return Ok(());
+            }
+            if self.agent_exited {
+                let resp = JsonRpcResponse::err(req_id, -32603, "agent has exited");
+                self.send_json_to(client_id, &resp);
+                return Ok(());
+            }
+            let new_params = SessionNewParams {
+                cwd: self.session_cwd.clone(),
+                mcp_servers: self.mcp_servers.clone(),
+            };
+            let params_val = match serde_json::to_value(new_params) {
+                Ok(v) => v,
+                Err(e) => {
+                    let resp = JsonRpcResponse::err(req_id, -32603, format!("serialize error: {e}"));
+                    self.send_json_to(client_id, &resp);
+                    return Ok(());
+                }
+            };
+            let new_id = self.alloc_agent_req_id();
+            self.in_flight_c2a.insert(new_id, (client_id, req_id.clone()));
+            self.pending_new_session = Some(new_id);
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": new_id,
+                "method": "session/new",
+                "params": params_val,
+            });
+            if let Err(e) = self.write_agent_json(&req) {
+                self.in_flight_c2a.remove(&new_id);
+                self.pending_new_session = None;
+                let resp = JsonRpcResponse::err(req_id, -32603, format!("agent write failed: {e}"));
+                self.send_json_to(client_id, &resp);
+            }
             return Ok(());
         }
         if self.ever_joined {
@@ -140,6 +190,66 @@ impl BrokerState {
             return Ok(());
         }
         self.handle_session_join(client_id, Some(req_id), params)
+    }
+
+    /// Refuses client `session/prompt` while a `/clear` `session/new` replace
+    /// is still awaiting the agent's reply.
+    pub(crate) fn reject_if_replacing(
+        &mut self,
+        client_id: ClientId,
+        method: &str,
+        id: Option<&JsonRpcId>,
+    ) -> bool {
+        if self.pending_new_session.is_some() && method == "session/prompt" {
+            if let Some(orig) = id {
+                let resp = JsonRpcResponse::err(
+                    orig.clone(),
+                    -32002,
+                    "session is being replaced; retry after /clear finishes",
+                );
+                self.send_json_to(client_id, &resp);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Completes an in-flight `/clear` `session/new` response from the agent:
+    /// rotates the event log, clears stale pending agent requests, updates the
+    /// active session ID, and records/broadcasts `session_replaced` to all clients.
+    /// Returns true when `agent_num` matched the pending `/clear` request.
+    pub(crate) fn finish_new_session(&mut self, agent_num: i64, msg: &Value) -> bool {
+        if self.pending_new_session != Some(agent_num) {
+            return false;
+        }
+        self.pending_new_session = None;
+        let Some(result) = msg.get("result") else {
+            return true;
+        };
+        let Some(new_sid) = result.get("sessionId").and_then(Value::as_str) else {
+            return true;
+        };
+        let old_sid = std::mem::replace(&mut self.session_id, new_sid.to_string());
+        self.session_result = result.clone();
+        self.running_prompts.clear();
+        self.turn_record = None;
+        for perm in self.pending_a2c.drain_permissions() {
+            let outcome = json!({"outcome": "cancelled"});
+            let resp = JsonRpcResponse::ok(perm.agent_id, json!({"outcome": outcome}));
+            let _ = self.write_agent_json(&resp);
+        }
+        self.pending_a2c.clear();
+        if let Err(e) = self.event_log.start_next_segment() {
+            eprintln!("backmux: warning: failed to rotate event log on session/new: {e}");
+        }
+        self.record_and_broadcast_broker_event(json!({
+            "type": "session_replaced",
+            "old": old_sid,
+            "new": new_sid,
+            "sessionId": new_sid,
+            "reason": "clear",
+        }));
+        true
     }
 
     fn apply_requested_role(&mut self, client_id: ClientId, role_req: &str) {

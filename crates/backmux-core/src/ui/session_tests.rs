@@ -53,7 +53,11 @@ fn options() -> Value {
 }
 
 fn update(kind: &str, text: &str) -> Value {
-    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+    update_for("s1", kind, text)
+}
+
+fn update_for(session_id: &str, kind: &str, text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id,
         "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}})
 }
 
@@ -83,7 +87,7 @@ fn joined_v1() -> Session {
                    "availableCommands": [{"name": "review", "description": "Review changes", "input": {"hint": "path"}}]}}}));
     let done = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event",
         "params": {"sessionId": "s1", "event": {"type": "replay_complete", "last_seq": 9}}})));
-    assert_eq!(done[0], TranscriptEntry::Agent("earlier reply".into()));
+    assert!(matches!(&done[0], TranscriptEntry::Styled(l) if l.to_string() == "earlier reply"));
     feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"sessionId": "s1",
         "configOptions": options(), "_meta": {"backmux": {"role": "controller"}}}}));
     s
@@ -95,7 +99,7 @@ fn joins_replays_and_reports_status_and_commands() {
     assert_eq!(s.state(), SessionState::Idle { controlling: true });
     assert_eq!(s.agent_status().format_right(), "fake · opus · thinking: high");
     let cmds = s.take_commands().expect("commands");
-    assert_eq!(cmds[0].qualified_slash_name(), "/fake:review");
+    assert_eq!(cmds[0].slash_name(), "/review");
     assert_eq!(cmds[0].usage, "path");
     assert!(s.take_commands().is_none());
     feed(&mut s, json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
@@ -117,7 +121,8 @@ fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
 
     let queued = s.prompt("next");
     assert!(sends(&queued).is_empty());
-    assert!(printed(&queued).iter().any(|e| matches!(e, TranscriptEntry::Notice(t) if t.contains("queued"))));
+    assert!(printed(&queued).is_empty(), "queued prompt stays dim in live area until sent");
+    assert_eq!(s.queued().front().map(String::as_str), Some("next"));
 
     assert!(printed(&feed(&mut s, update("agent_thought_chunk", "Checking the files"))).is_empty());
     let text = printed(&feed(&mut s, update("agent_message_chunk", "Hello ")));
@@ -126,13 +131,16 @@ fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
     feed(&mut s, update("agent_message_chunk", "world."));
     assert_eq!(s.last_thought(), "Checking the files");
 
-    let cancel = sends(&s.cancel());
+    let cancel_eff = s.cancel();
+    let cancel = sends(&cancel_eff);
     assert_eq!(cancel[0]["method"], "session/cancel");
     assert!(cancel[0].get("id").is_none());
+    let cancel_lines = printed(&cancel_eff);
+    assert!(cancel_lines.iter().any(|e| matches!(e, TranscriptEntry::Styled(l) if l.to_string() == "Hello world.")));
+    assert!(cancel_lines.contains(&TranscriptEntry::Notice("Interrupted.".into())));
+    assert_eq!(s.state(), SessionState::Stopping { controlling: true });
 
     let end = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "end_turn"}}));
-    let lines = printed(&end);
-    assert_eq!(lines[0], TranscriptEntry::Agent("Hello world.".into()));
     let next = sends(&end);
     assert_eq!(next[0]["params"]["prompt"][0]["text"], "next");
     assert_eq!(s.state(), SessionState::Running { controlling: true });
@@ -187,9 +195,9 @@ fn a_v2_observer_joins_with_resume_and_prompts_during_a_turn() {
     feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s2",
         "_meta": {"backmux": {"role": "observer"}}}}));
     assert_eq!(s.state(), SessionState::Idle { controlling: false });
-    let user = printed(&feed(&mut s, update("user_message_chunk", "from the editor")));
+    let user = printed(&feed(&mut s, update_for("s2", "user_message_chunk", "from the editor")));
     assert!(user.is_empty());
-    let shown = printed(&feed(&mut s, update("agent_message_chunk", "ok\n")));
+    let shown = printed(&feed(&mut s, update_for("s2", "agent_message_chunk", "ok\n")));
     assert_eq!(shown[0], TranscriptEntry::UserMessage("from the editor".into()));
 
     // Another client's turn shows as running; a named controller is named.
@@ -242,18 +250,18 @@ fn a_turn_shows_tool_calls_the_plan_and_answers_a_permission_request() {
     let call = tool_update("tool_call", json!({"toolCallId": "t1", "title": "README.md", "kind": "read", "status": "pending"}));
     assert!(printed(&feed(&mut s, call)).is_empty());
     assert_eq!(s.turn().tools().running().len(), 1);
-    let done = printed(&feed(&mut s, tool_update("tool_call_update", json!({"toolCallId": "t1", "status": "completed",
-        "content": [{"type": "content", "content": {"type": "text", "text": "one\ntwo"}}]}))));
-    assert!(matches!(&done[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::Completed && l.verb == "Read"));
-    assert_eq!(done[1], TranscriptEntry::Dim("  ⎿ 2 lines · one".into()));
-    assert_eq!(done[2], TranscriptEntry::Dim("  … (1 more line; press Ctrl-O to expand)".into()));
+    assert!(printed(&feed(&mut s, tool_update("tool_call_update", json!({"toolCallId": "t1", "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": "one\ntwo"}}]})))).is_empty());
     let rendered = s.detailed_transcript().render_lines(80).iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
     assert!(rendered.contains("README.md") && rendered.contains("two"));
     let plan = json!({"entries": [{"content": "a", "status": "completed"}, {"content": "b", "status": "pending"}]});
     assert!(printed(&feed(&mut s, tool_update("plan", plan))).is_empty());
     assert_eq!(s.turn().plan().entries().len(), 2);
 
-    feed(&mut s, ask_permission(40));
+    let done = printed(&feed(&mut s, ask_permission(40)));
+    assert!(matches!(&done[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::Completed && l.verb == "Read"));
+    assert_eq!(done[1], TranscriptEntry::Dim("  one".into()));
+    assert_eq!(done[2], TranscriptEntry::Dim("  two".into()));
     assert_eq!(s.state(), SessionState::WaitingForUser { controlling: true, count: 1 });
     assert!(s.permission_key(PermKey::Number(5)).is_empty());
     let answer = sends(&s.permission_key(PermKey::Number(2)));
@@ -305,7 +313,8 @@ fn broker_msg_chunks_and_msg_queued_render_in_controller_and_observer() {
         "jsonrpc": "2.0", "method": "_backmux/event",
         "params": {"sessionId": "s1", "replayed": false, "event": {"type": "turn_started"}}
     })));
-    assert_eq!(flushed[0], TranscriptEntry::UserMessage("[msg from lead] check build".into()));
+    assert_eq!(flushed[0], TranscriptEntry::Dim("Message from lead".into()));
+    assert_eq!(flushed[1], TranscriptEntry::Plain("check build".into()));
 
     let queued = printed(&feed(&mut s, json!({
         "jsonrpc": "2.0", "method": "_backmux/event",
@@ -318,4 +327,166 @@ fn broker_msg_chunks_and_msg_queued_render_in_controller_and_observer() {
         "params": {"sessionId": "s1", "replayed": true, "event": {"type": "msg_queued", "id": "d4e5f6", "from": "worker", "position": 2}}
     })));
     assert!(replayed_q.is_empty());
+}
+
+#[test]
+fn stale_session_id_updates_are_ignored() {
+    let mut s = joined_v1();
+    let stale = feed(&mut s, update_for("old-session", "agent_message_chunk", "stale\n"));
+    assert!(printed(&stale).is_empty());
+    let current = feed(&mut s, update_for("s1", "agent_message_chunk", "fresh\n"));
+    assert!(!printed(&current).is_empty());
+}
+
+#[test]
+fn clear_is_refused_while_turn_is_running_and_repeated_cancel_is_idempotent() {
+    let mut s = joined_v1();
+    s.prompt("work");
+    let refused = s.clear_session();
+    assert!(sends(&refused).is_empty());
+    assert!(printed(&refused).iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("Esc"))));
+
+    let first_cancel = s.cancel();
+    assert_eq!(sends(&first_cancel).len(), 1);
+    assert!(printed(&first_cancel).contains(&TranscriptEntry::Notice("Interrupted.".into())));
+
+    // Second Esc while already cancelling must be a no-op.
+    let second_cancel = s.cancel();
+    assert!(sends(&second_cancel).is_empty());
+    assert!(printed(&second_cancel).is_empty());
+}
+
+#[test]
+fn session_replaced_event_updates_watcher_session_id() {
+    let mut s = Session::new(target(false));
+    s.start();
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
+        "_meta": {"backmux": {"role": "observer", "sessionId": "s1", "clientId": 5}}}}));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
+        "_meta": {"backmux": {"role": "observer"}}}}));
+    let out = feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s2", "event": {"type": "session_replaced", "old": "s1", "new": "s2", "sessionId": "s2", "reason": "clear"}}
+    }));
+    assert!(printed(&out).iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("new session"))));
+    // Updates for old s1 are now ignored; updates for s2 are accepted.
+    assert!(printed(&feed(&mut s, update_for("s1", "agent_message_chunk", "old\n"))).is_empty());
+    assert!(!printed(&feed(&mut s, update_for("s2", "agent_message_chunk", "new\n"))).is_empty());
+}
+
+#[test]
+fn plain_user_text_starting_with_msg_from_is_not_reformatted() {
+    let mut s = joined_v1();
+    let plain = json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {
+            "sessionId": "s1",
+            "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "[msg from root] literal text"}}
+        }
+    });
+    assert!(printed(&feed(&mut s, plain)).is_empty());
+    let flushed = printed(&feed(&mut s, update_for("s1", "agent_message_chunk", "ok\n")));
+    assert_eq!(flushed[0], TranscriptEntry::UserMessage("[msg from root] literal text".into()));
+}
+
+#[test]
+fn pending_clear_queues_prompt_refuses_duplicate_clear_and_accepts_new_commands() {
+    let mut s = joined_v1();
+    let clear1 = s.clear_session();
+    let req_id = sends(&clear1)[0]["id"].as_u64().unwrap();
+    // Second /clear while first is pending gets a clear notice, not an agent error.
+    let clear2 = s.clear_session();
+    assert!(sends(&clear2).is_empty());
+    assert!(printed(&clear2).iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("Already starting"))));
+    // Prompt submitted while /clear is pending is queued, not sent to old session.
+    let queued = s.prompt("hello new session");
+    assert!(sends(&queued).is_empty());
+    // available_commands_update for the pending new session is accepted before session/new reply.
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s2", "update": {"sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "review", "description": "Review code"}]}}
+    }));
+    assert_eq!(s.take_commands().unwrap()[0].name, "review");
+    // Once session/new replies with s2, queued prompt dispatches to s2!
+    let done = feed(&mut s, json!({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "s2"}}));
+    let sent = sends(&done);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["method"], "session/prompt");
+    assert_eq!(sent[0]["params"]["sessionId"], "s2");
+    assert_eq!(sent[0]["params"]["prompt"][0]["text"], "hello new session");
+}
+
+#[test]
+fn agent_error_messages_strip_escape_sequences() {
+    let mut s = joined_v1();
+    let sent = sends(&s.prompt("boom"));
+    let rid = sent[0]["id"].as_u64().unwrap();
+    let out = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "id": rid,
+        "error": {"code": -32000, "message": "\x1b]0;PWNED\x07\u{009B}31mfailed"}
+    })));
+    let notice_text = out.iter().find_map(|e| match e {
+        TranscriptEntry::Notice(t) => Some(t.as_str()),
+        _ => None,
+    }).unwrap();
+    assert!(!notice_text.contains('\x1b') && !notice_text.contains('\x07') && !notice_text.contains('\u{009B}'));
+    assert!(notice_text.contains("failed"));
+}
+
+#[test]
+fn failed_clear_flushes_held_prompts_to_old_session() {
+    let mut s = joined_v1();
+    let clear = s.clear_session();
+    let req_id = sends(&clear)[0]["id"].as_u64().unwrap();
+    assert!(sends(&s.prompt("held one")).is_empty());
+    let err_out = feed(&mut s, json!({
+        "jsonrpc": "2.0", "id": req_id,
+        "error": {"code": -32000, "message": "\x1b[31mdisk full"}
+    }));
+    let notices: Vec<String> = printed(&err_out).into_iter().filter_map(|e| match e {
+        TranscriptEntry::Notice(m) => Some(m),
+        _ => None,
+    }).collect();
+    assert!(notices.iter().any(|n| n.contains("Could not start a new session: disk full. The current session continues.")), "{notices:?}");
+    let sent = sends(&err_out);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["sessionId"], "s1");
+    assert_eq!(sent[0]["params"]["prompt"][0]["text"], "held one");
+}
+
+#[test]
+fn watcher_buffers_commands_for_new_session_and_sanitizes_stop_reason_and_option_id() {
+    let mut s = Session::new(target(false));
+    s.start();
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
+        "_meta": {"backmux": {"role": "observer", "sessionId": "s1", "clientId": 5}}}}));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
+        "_meta": {"backmux": {"role": "observer"}}}}));
+    // Commands for s2 arrive BEFORE session_replaced on watcher (is_clearing() is false).
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s2", "update": {"sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+    }));
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s2", "event": {"type": "session_replaced", "old": "s1", "new": "s2", "sessionId": "s2", "reason": "clear"}}
+    }));
+    assert_eq!(s.take_commands().unwrap()[0].name, "compact");
+
+    // Sanitized watcher permission_answered optionId and controller stopReason.
+    let ans = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "_backmux/event",
+        "params": {"sessionId": "s2", "event": {"type": "permission_answered", "answeredBy": 4,
+            "answeredByName": "\x1b[31malice", "outcome": {"optionId": "\u{009B}32mallow"}}}
+    })));
+    assert!(ans.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "alice answered a permission request: allow.")));
+
+    let mut ctrl = joined_v1();
+    let rid = sends(&ctrl.prompt("go"))[0]["id"].as_u64().unwrap();
+    let end = printed(&feed(&mut ctrl, json!({
+        "jsonrpc": "2.0", "id": rid, "result": {"stopReason": "\x1b]0;X\x07weird"}
+    })));
+    assert!(end.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "The turn ended: weird.")));
 }

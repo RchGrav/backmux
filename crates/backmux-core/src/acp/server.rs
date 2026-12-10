@@ -330,6 +330,8 @@ where
         opts.store_dir,
         opts.broker_id,
         hs.has_backmux_mcp,
+        opts.cwd.clone(),
+        hs.mcp_servers,
         pre.msg_sent_at,
         pre.warned_malformed,
         pre.delivered_keys,
