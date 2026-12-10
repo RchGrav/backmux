@@ -35,7 +35,8 @@ want="$(getent passwd 0 | cut -d: -f6)"
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
 
 # 3. Root's interface finds root's broker in the system store and controls it.
-"$BM" acp --serve --name rootagent -- python3 "$ROOT/tests/fake_acp_agent.py" >/dev/null || fail "acp --serve failed"
+# The sandbox refuses root, so root's agent runs unsandboxed only when asked.
+"$BM" acp --serve --no-sandbox --name rootagent -- python3 "$ROOT/tests/fake_acp_agent.py" >/dev/null || fail "acp --serve failed"
 "$BM" detach --name ui --size 90 24 -e "HOME=$HOME" -- "$BM" interface >/dev/null || fail "detach interface failed"
 "$BM" wait ui --match 'no agent' --timeout 8000 >/dev/null || fail "interface did not start: $("$BM" peek ui)"
 "$BM" send ui '/agent rootagent' --enter >/dev/null
