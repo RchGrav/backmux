@@ -11,7 +11,7 @@
 #include "recording_player.h"
 #include "backmux/recording.h"
 
-/* RANGE: the part of the run to export, on the player's bar (a recording
+/* RANGE: the clip to export, chosen on the player's bar (a recording
  * only); then the file type, then the filename. */
 enum export_step { EXPORT_CLOSED, EXPORT_RANGE, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_SAVING, EXPORT_DONE };
 enum export_kind { EXPORT_HTML, EXPORT_VIDEO, EXPORT_ARCHIVE, EXPORT_LOG };
@@ -82,6 +82,7 @@ struct mux_manager {
     char input[BACKMUX_PATH_MAX];
     uint64_t export_run, run_count;
     bool export_player;               /* the player was opened for the export: it closes with it */
+    bool export_help;                 /* the Clip Selection window: shown as the clip step opens, and on ? */
     bool export_part;                 /* a part of the run, export_from to export_to (from its start) */
     uint64_t export_from, export_to;
     size_t cursor; /* where typing goes in input */
