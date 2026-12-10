@@ -18,7 +18,7 @@ specs = Path("src/cli/specs.c").read_text()
 
 import os
 ENV = os.environ.copy()
-for key in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT"):
+for key in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT", "BACKMUX_ROLE"):
     ENV.pop(key, None)
 ENV["BACKMUX_TEST_HELP_READER"] = "person"
 

@@ -12,7 +12,7 @@ throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 
 | Surface | Source | Rendering |
 | --- | --- | --- |
-| `backmux help`, `-h`, `--help` | [overview.txt](../src/cli/help/overview.txt) for a person; [tasks/index.txt](../src/cli/help/tasks/index.txt) for an agent | `backmux_usage` in [runtime/commands.c](../src/runtime/commands.c) adds the version banner to the person's page. |
+| `backmux help`, `-h`, `--help` | [overview.txt](../src/cli/help/overview.txt) for a person; [operator.txt](../src/cli/help/operator.txt) for an operator agent (`BACKMUX_ROLE=operator`); [tasks/index.txt](../src/cli/help/tasks/index.txt) for a worker agent | `backmux_usage` in [runtime/commands.c](../src/runtime/commands.c) adds the version banner to the person's page; `backmux help operator` opens the operator page directly. |
 | `help all`: the index | [index.txt](../src/cli/help/index.txt) | `backmux_show_help_for` in [cli/specs.c](../src/cli/specs.c) lists commands and topics for every reader. |
 | Agent tasks | [tasks/](../src/cli/help/tasks/) | `help agents` (the index) and `help assist`, `look`, `drive`, `reply`, `replies`, `test`, `serve`, `job`, `delegate`, `check`, `cleanup`. |
 | Task guides and command aliases | [guides/](../src/cli/help/guides/) | `help install`, `tui`, `share`, `messaging`, `service`, `panes`, and `aliases`. |
@@ -78,8 +78,11 @@ reader, reading only (help never makes an inbox, a record, or a directory):
 
 - **Inside or outside backmux:** `BACKMUX_ID` or `BACKMUX_NAME` set, the
   rule `msg` uses to choose its sender.
-- **Agent or person:** a known harness among help's parent processes, up to
-  the backmux broker: the list chat uses (`console/agents.c`) plus the
+- **Agent, operator, or person:** `BACKMUX_ROLE=operator` selects the
+  operator agent view ([operator.txt](../src/cli/help/operator.txt) on bare
+  `backmux help`, and full command and pane help on every topic rather than
+  worker stubs). Otherwise, a known harness among help's parent processes, up
+  to the backmux broker: the list chat uses (`console/agents.c`) plus the
   config's `agents`, matched by process name, argv, or a directory of the
   executable's path (Claude Code's binary is named for its version).
 - **Facts a page can name:** the process's name and who started it, who last

@@ -18,7 +18,7 @@
 #define NO_SOCKETS_NOTE "backmux: sockets are unavailable; this agent runs without sharing or replay\n"
 
 int remote_acp_run_broker(const struct backmux_store *store, const char *host, const char *cwd,
-                          const char *agent, const char *session_id, bool use_vault, int argc, char **argv) {
+                          const char *agent, const char *session_id, const char *role, bool use_vault, int argc, char **argv) {
     if (backmux_console_fallback_selected()) fputs(NO_SOCKETS_NOTE, stderr);
     char self[BACKMUX_PATH_MAX] = "";
     const char *bin = NULL;
@@ -37,6 +37,7 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
         .host = host,
         .cwd = cwd,
         .harness = agent,
+        .role = role,
         .vault_path = vault_path[0] ? vault_path : NULL,
         .command = argc > 0 ? (const char *const *)argv : NULL,
         .command_argc = argc > 0 ? (size_t)argc : 0,
@@ -52,7 +53,7 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
 }
 
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
-    const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL, *policy = NULL;
+    const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL, *policy = NULL, *role = NULL;
     bool use_vault = false;
     int sandbox_mode = -1;
     int at = 0;
@@ -81,15 +82,33 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             }
             continue;
         }
+        if (!strncmp(argv[at], "--role=", 7)) {
+            role = argv[at] + 7;
+            if (strcmp(role, "operator") != 0) {
+                fprintf(stderr, "backmux: error: unknown role '%s' (supported: operator)\n", role);
+                return BACKMUX_EXIT_USAGE;
+            }
+            continue;
+        }
+        if (!strcmp(argv[at], "--role") && at + 1 >= argc) {
+            fprintf(stderr, "backmux: error: --role requires a value (supported: operator)\n");
+            return BACKMUX_EXIT_USAGE;
+        }
         if ((!strcmp(argv[at], "--id") || !strcmp(argv[at], "--host") ||
              !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
-             !strcmp(argv[at], "--policy")) &&
+             !strcmp(argv[at], "--policy") || !strcmp(argv[at], "--role")) &&
             at + 1 < argc) {
             const char *flag = argv[at++];
             if (!strcmp(flag, "--id")) id = argv[at];
             else if (!strcmp(flag, "--host")) host = argv[at];
             else if (!strcmp(flag, "--cwd")) cwd = argv[at];
-            else if (!strcmp(flag, "--policy")) {
+            else if (!strcmp(flag, "--role")) {
+                role = argv[at];
+                if (strcmp(role, "operator") != 0) {
+                    fprintf(stderr, "backmux: error: unknown role '%s' (supported: operator)\n", role);
+                    return BACKMUX_EXIT_USAGE;
+                }
+            } else if (!strcmp(flag, "--policy")) {
                 policy = argv[at];
                 if (!policy[0]) {
                     fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
@@ -118,7 +137,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             return 1;
         }
         /* no socket: the agent runs on this process's standard streams */
-        return remote_acp_run_broker(store, host, cwd, agent, id, use_vault, argc - at, argv + at);
+        return remote_acp_run_broker(store, host, cwd, agent, id, role, use_vault, argc - at, argv + at);
     }
     (void)signal(SIGPIPE, SIG_IGN); /* a client that goes away is a failed write, not the broker's end */
     char self[BACKMUX_PATH_MAX] = "backmux";
@@ -150,6 +169,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         .host = host,
         .cwd = cwd,
         .harness = agent,
+        .role = role,
         .vault_path = vault_path[0] ? vault_path : NULL,
         .policy = policy,
         .sandbox_mode = sandbox_mode,
@@ -177,7 +197,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
  * [--name NAME] -- backmux acp _serve ...`, so list, logs and end treat it as
  * any server. backmux server prints the record's ID. */
 int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
-                               const char *cwd, const char *agent, const char *policy,
+                               const char *cwd, const char *agent, const char *policy, const char *role,
                                int sandbox_mode, bool use_vault, int argc, char **argv) {
     if (backmux_console_fallback_selected()) {
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
@@ -266,6 +286,7 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
     if (host) args[n++] = "--host", args[n++] = host;
     if (cwd) args[n++] = "--cwd", args[n++] = cwd;
     if (policy) args[n++] = "--policy", args[n++] = policy;
+    if (role) args[n++] = "--role", args[n++] = role;
     if (sandbox_mode == 1) args[n++] = "--sandbox";
     else if (sandbox_mode == 0) args[n++] = "--no-sandbox";
     if (use_vault) args[n++] = "--vault";

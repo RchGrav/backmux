@@ -263,7 +263,9 @@ impl BrokerState {
 
     fn dispatch_sending_entry(&mut self, entry: QueuedMsg, use_steering: bool) -> DispatchOutcome {
         let (agent_id, req_val) = self.build_agent_msg_request(&entry, use_steering);
-        let real_len = serde_json::to_string(&req_val).map(|s| s.len() + 1).unwrap_or(usize::MAX);
+        let method = if use_steering { "_session/steering" } else { "session/prompt" };
+        let (send_val, injected) = self.prepare_agent_forward(method, &req_val);
+        let real_len = serde_json::to_string(&send_val).map(|s| s.len() + 1).unwrap_or(usize::MAX);
         if real_len > MAX_AGENT_WRITE_BYTES {
             let reason = "not delivered: too large for this agent's session";
             let key = entry.effective_idempotency_key().to_string();
@@ -301,8 +303,13 @@ impl BrokerState {
             return DispatchOutcome::TooLarge(reason.to_string());
         }
 
-        let write_id = match self.send_agent_raw(&req_val) {
-            Ok(wid) => wid,
+        let write_id = match self.send_agent_raw(&send_val) {
+            Ok(wid) => {
+                if injected {
+                    self.operator_primer_pending = false;
+                }
+                wid
+            }
             Err(e) => {
                 if matches!(e, AcpError::Closed) {
                     self.mark_writer_dead();

@@ -1,11 +1,12 @@
 usage: backmux acp --attach <id>
        backmux acp --serve [--name <name>] [--agent <harness>]
                    [--policy <name>] [--sandbox|--no-sandbox]
-                   [--host <name>] [--cwd <dir>] [--vault]
+                   [--host <name>] [--cwd <dir>] [--role <role>] [--vault]
                    [--] [<command> [<args>...]]
        backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
-       backmux acp [--agent <harness>] [--session <id>] [--vault]
-                   [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]
+       backmux acp [--agent <harness>] [--session <id>] [--role <role>]
+                   [--vault] [--host <name>] [--cwd <dir>]
+                   [--] [<command> [<args>...]]
 
 Run or attach to an ACP agent
 
@@ -25,6 +26,8 @@ and output to an agent harness or to a running ACP broker.
   --no-sandbox       run local agent unsandboxed with ask mode (with --serve);
                      policy allow rules ask instead unless allow-all is chosen
   --session <id>     inject backmux mcp --session <id> into ACP sessions
+  --role <role>      set BACKMUX_ROLE (only "operator" is supported: full help
+                     and turn-1 operator context primer on new sessions)
   --vault            load vault secrets and mask secret values in output
 
 With --host alone, backmux acp forwards JSON-RPC lines to <command> on the

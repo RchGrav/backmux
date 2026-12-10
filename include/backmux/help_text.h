@@ -34,8 +34,9 @@ struct backmux_help_var {
     const char *key, *value; /* value NULL or "": none */
 };
 struct backmux_help_view {
-    bool full;          /* every block, no line about the reader */
-    bool agent, inside; /* who reads it, when not full */
+    bool full;                 /* every block, no line about the reader */
+    bool agent, inside;        /* who reads it, when not full */
+    bool operator_role;        /* BACKMUX_ROLE=operator: full command/pane help */
     const struct backmux_help_var *vars;
     size_t nvars;
 };

@@ -21,6 +21,7 @@ src/app.py again and creates notes.md. The session's net change is +3 -2 for
 src/app.py and +3 -0 for notes.md.
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -37,6 +38,7 @@ SESSION = "fake-session-1"
 SLOW_SECONDS = 3
 PERMISSION_ID = 900
 ANSWERS = sys.argv[sys.argv.index("--answers") + 1] if "--answers" in sys.argv else None
+PROMPT_LOG = sys.argv[sys.argv.index("--log") + 1] if "--log" in sys.argv else None
 waiting = {}  # the "tools" prompt waiting for its permission answer: {"id": ...}
 slow_cancel = threading.Event()
 SEND_LOCK = threading.Lock()
@@ -190,7 +192,15 @@ for line in sys.stdin:
         if "id" in waiting:
             finish_tools({"outcome": "cancelled"})
     elif method == "session/prompt":
-        asked = " ".join(b.get("text", "") for b in params.get("prompt", []))
+        blocks = params.get("prompt", [])
+        if PROMPT_LOG:
+            with open(PROMPT_LOG, "a") as f:
+                f.write(json.dumps({"env_role": os.environ.get("BACKMUX_ROLE"), "prompt": blocks}) + "\n")
+        user_blocks = [
+            b for b in blocks
+            if not b.get("text", "").startswith("[Backmux operator context]\n")
+        ]
+        asked = " ".join(b.get("text", "") for b in user_blocks)
         if asked == "tools":
             start_tools(rid)
             continue

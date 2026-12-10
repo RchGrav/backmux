@@ -371,6 +371,22 @@ pub struct RequestPermissionParams {
 /// Builds the ACP `mcpServers` entry that binds an agent session to Backmux's
 /// MCP server with explicit `--session <backmux_id>` identity.
 pub fn backmux_mcp_server_config(backmux_bin: &str, backmux_session_id: &str) -> McpServerConfig {
+    backmux_mcp_server_config_with_role(backmux_bin, backmux_session_id, None)
+}
+
+/// Builds the ACP `mcpServers` entry with an optional `BACKMUX_ROLE` env var.
+pub fn backmux_mcp_server_config_with_role(
+    backmux_bin: &str,
+    backmux_session_id: &str,
+    role: Option<&str>,
+) -> McpServerConfig {
+    let mut env = Vec::new();
+    if let Some(r) = role.filter(|s| !s.is_empty()) {
+        env.push(EnvVar {
+            name: "BACKMUX_ROLE".to_string(),
+            value: r.to_string(),
+        });
+    }
     McpServerConfig {
         transport_type: default_stdio_type(),
         name: "backmux".to_string(),
@@ -380,7 +396,7 @@ pub fn backmux_mcp_server_config(backmux_bin: &str, backmux_session_id: &str) ->
             "--session".to_string(),
             backmux_session_id.to_string(),
         ],
-        env: Vec::new(),
+        env,
     }
 }
 
