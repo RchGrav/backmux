@@ -80,7 +80,7 @@ flowchart TD
 
 Notes on the diagram:
 
-- **Boot check:** applies only when the record has a boot ID and the current boot ID can be read.
+- **Boot check:** applies only when the record has a boot ID and the current boot ID can be read. On a new boot, `list`, `ps`, `inspect`, `info`, `purge`, and the Record Manager stamp local unstamped records from an earlier boot with `state: "lost"` and no exit code, update any existing public index entry to `state_hint: "lost"` and `running: false`, and unlink the dead console socket inside the store's console directory (`src/store/reconcile.c`). Records for remote machines (`host` set) and stores that the caller does not own or cannot write are left untouched.
 - **Marked failed:** means `state: failed` or a `launch_error` in the record. Backmux does not write either; the evaluator still honors them.
 - **Leader present:** the leader's stat is readable and it is not a zombie, or `kill(pid, 0)` succeeds or fails with `EPERM`.
 - **Process identity:** compare the recorded starttime, or the executable device and inode when no starttime was recorded and the executable can be inspected.

@@ -37,7 +37,7 @@ static int validate_signal_target(const char *id,
 
     char boot[128];
     const char *boot_id = backmux_boot_id_or_null(boot);
-    if (r->has_boot && boot_id && strcmp(r->boot_id, boot_id) != 0)
+    if ((r->has_state && !strcmp(r->state, "lost")) || (r->has_boot && boot_id && strcmp(r->boot_id, boot_id) != 0))
         return refuse_signal(id, "is lost: its process is gone, so there is nothing to signal");
 
     bool have_identity_token = r->proc_starttime_ticks != 0 || (r->exe_dev != 0 && r->exe_ino != 0);

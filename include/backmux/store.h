@@ -20,6 +20,13 @@ int backmux_write_public_index_atomic(const struct backmux_store *store, const s
  * caller retries; 1 when it was purged (final). */
 #define BACKMUX_STATUS_LOST (-1)
 int backmux_mark_run_finished(const struct backmux_store *store, const char *id, int status, pid_t pid);
+/* Prior-boot reconciliation for local unstamped records (src/store/reconcile.c).
+ * Stamps state="lost" without fabricating an exit code, updates the public
+ * index if present, and unlinks the dead console socket inside console_dir.
+ * Never touches remote records (recipe.has_host) or read-only/unowned stores. */
+bool backmux_record_needs_prior_boot_reconcile(const struct backmux_run_record *r, const char *current_boot);
+int backmux_reconcile_prior_boot_record(const struct backmux_store *store, const char *id, const char *current_boot);
+void backmux_reconcile_prior_boot(const struct backmux_store *store);
 /* Store-wide advisory lock (see atomic.c); -1 means proceed unlocked. */
 int backmux_store_lock(const char *record_dir);
 void backmux_store_unlock(int fd);
@@ -87,7 +94,7 @@ struct backmux_session_item {
     char machine[ALIAS_MAX_LEN + 1]; /* a linked machine's process: that machine's name; "" here */
     int64_t created_ns;
     uint64_t log_bytes, recording_bytes;
-    bool has_record, saved, protected, log, recording, log_protected, recording_protected;
+    bool has_record, saved, protected, lost, log, recording, log_protected, recording_protected;
 };
 int backmux_session_list(const struct backmux_store *store, struct backmux_session_item **out, size_t *count);
 int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *bytes);
