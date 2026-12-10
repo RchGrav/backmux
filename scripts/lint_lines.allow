@@ -2,8 +2,8 @@
 # They may shrink, never grow; a file leaves this list once it is split.
 7234 tests/test_backmux.sh
 1868 src/console/chat.c
-1915 src/console/broker.c
-1050 src/runtime/start.c
+1912 src/console/broker.c
+993 src/runtime/start.c
 1288 src/runtime/screen_cmds.c
 834 src/runtime/list.c
 746 src/runtime/signal.c

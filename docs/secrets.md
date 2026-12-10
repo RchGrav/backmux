@@ -137,7 +137,7 @@ tokens, and gives them to the programs that use them.
    screen snapshots, preserving cell attributes, colors, wide characters,
    and combining marks) in:
    - persisted process logs (`<id>.log`, streaming across chunk boundaries
-     and merged across stdout and stderr),
+     per pipe),
    - persisted screen snapshots (`<id>.screen`, `<id>.altscreen`),
    - console message history (`<id>.msgs`).
    Backmux also masks active vault secrets on read or in transit in:
@@ -154,20 +154,30 @@ tokens, and gives them to the programs that use them.
    What each view shows:
    - Foreground `run` (without `-i` or `-t`), `logs`, `logs -f`,
      `backmux --tail`, and `peek` show masked output; held prefix bytes appear
-     once the next bytes arrive or the stream ends.
+     once the next bytes arrive. A stream ending with the first 4 or more
+     characters of a secret shows its `[secret:NAME]` label (for example,
+     output ending in `"https"` against a URL secret becomes the label), while
+     1–3 trailing prefix bytes appear as written.
    - A `-t` attach and a workspace pane show the live terminal screen unmasked.
    - A pipe-mode client (`run -i` / `-di` without `-t`) first replays the
      masked `.log` (plus any currently held prefix) for output printed before
      it connected, then receives live raw (unmasked) output.
    Detached `-d --secret` launches keep a background helper process to record
-   the exit status and mask saved output on write.
+   the exit status and mask saved output on write. With `--restart` and active
+   output capture pipes (for example `--restart --secret`), the Backmux process
+   that restarts the program keeps reading output from background children of
+   earlier runs (up to 32 open pipes); once that process ends or the 32-pipe
+   limit closes an old pipe, background children still holding those pipes open
+   receive `SIGPIPE` on their next write (or `EPIPE` if `SIGPIPE` is ignored).
    If a vault file exists on disk but cannot be opened or decrypted, Backmux
    emits a warning on stderr: a process launched with `--secret` fails closed
    (refusing to print unmasked `peek` or `logs` output), while a process
    launched without `--secret` warns on stderr and prints output unmasked.
 2. Masking limits: matching is exact-byte only. Secrets shorter than 8 bytes
-   are not masked (to avoid garbling normal output). Base64-encoded,
-   URL-encoded, or ANSI-escape-split copies of a secret are not covered.
+   are not masked (to avoid garbling normal output). A value split across two
+   different pipes (stdout and stderr, or two runs) is not masked.
+   Base64-encoded, URL-encoded, or ANSI-escape-split copies of a secret are
+   not covered.
 3. Not yet masked in this phase: `logs --view` interactive viewer, recordings
    and exports (`.thst`/`.th5`), chat and inbox transcripts, and rendered
    `peek --image` PNG files. These surfaces operate on archived or binary
