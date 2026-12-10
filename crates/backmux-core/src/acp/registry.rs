@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use crate::acp::harnesses::{
     CLAUDE_ACP_NPX_PACKAGE, CLAUDE_ACP_VERSION, CODEX_ACP_NPX_PACKAGE, CODEX_ACP_VERSION,
 };
+pub use crate::acp::home::{resolve_home_dir, resolve_home_from};
 use std::fs::{self, DirBuilder};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -20,9 +21,9 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 pub use crate::acp::registry_detect::{
-    detect_agent, detect_registry_agents, env_vec, find_on_path, is_exact_semver, is_executable,
-    is_pinned_package, package_argv, resolve_installed_agent, AgentAvailability, AgentEntry,
-    ApprovedBinary, ApprovedMarker, InstallMethod, InstallSource, ResolvedAgentLaunch,
+    detect_agent, detect_registry_agents, env_vec, find_harness_cli, find_on_path, is_exact_semver,
+    is_executable, is_pinned_package, package_argv, resolve_installed_agent, AgentAvailability,
+    AgentEntry, ApprovedBinary, ApprovedMarker, InstallMethod, InstallSource, ResolvedAgentLaunch,
 };
 pub use crate::acp::registry_net::{
     fetch_url_text, is_forbidden_env_key, parse_https_host, validate_archive_url,
@@ -266,6 +267,12 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
 }
 
 fn write_cache_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!(
+            "refusing to write registry cache to non-absolute path: {}",
+            path.display()
+        ));
+    }
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
@@ -332,12 +339,14 @@ pub fn load_registry_cancellable(
         return builtin_fallback_registry();
     }
 
-    let cpath = cache_path(home);
-    if cache_is_fresh(&cpath, ttl) {
-        if let Ok(text) = fs::read_to_string(&cpath) {
-            if let Ok(mut reg) = parse_registry(&text) {
-                apply_pinned_adapter_versions(&mut reg);
-                return reg;
+    let cpath = home.is_absolute().then(|| cache_path(home));
+    if let Some(ref cp) = cpath {
+        if cache_is_fresh(cp, ttl) {
+            if let Ok(text) = fs::read_to_string(cp) {
+                if let Ok(mut reg) = parse_registry(&text) {
+                    apply_pinned_adapter_versions(&mut reg);
+                    return reg;
+                }
             }
         }
     }
@@ -348,17 +357,21 @@ pub fn load_registry_cancellable(
     if let Ok((text, is_https)) = fetch_url_text(url, cancel) {
         if let Ok(mut reg) = parse_registry(&text) {
             if is_https {
-                let _ = write_cache_atomic(&cpath, &text);
+                if let Some(ref cp) = cpath {
+                    let _ = write_cache_atomic(cp, &text);
+                }
             }
             apply_pinned_adapter_versions(&mut reg);
             return reg;
         }
     }
 
-    if let Ok(text) = fs::read_to_string(&cpath) {
-        if let Ok(mut reg) = parse_registry(&text) {
-            apply_pinned_adapter_versions(&mut reg);
-            return reg;
+    if let Some(ref cp) = cpath {
+        if let Ok(text) = fs::read_to_string(cp) {
+            if let Ok(mut reg) = parse_registry(&text) {
+                apply_pinned_adapter_versions(&mut reg);
+                return reg;
+            }
         }
     }
     builtin_fallback_registry()
@@ -379,6 +392,40 @@ pub fn load_registry_with(
 pub fn load_registry(home: &Path) -> AcpRegistry {
     let cancel = AtomicBool::new(false);
     load_registry_env_cancellable(home, &cancel)
+}
+
+/// Loads the ACP registry from disk ONLY (never makes a network request):
+/// uses `file_override` if provided and readable, else any existing cache file
+/// at `~/.cache/backmux/acp-registry.json` regardless of age, else the built-in
+/// fallback registry.
+pub fn load_registry_cached_only_with(home: &Path, file_override: Option<&Path>) -> AcpRegistry {
+    if let Some(file) = file_override {
+        if let Ok(text) = fs::read_to_string(file) {
+            if let Ok(mut reg) = parse_registry(&text) {
+                reg.source_is_local_file = true;
+                return reg;
+            }
+        }
+        return builtin_fallback_registry();
+    }
+    if home.is_absolute() {
+        let cpath = cache_path(home);
+        if let Ok(text) = fs::read_to_string(&cpath) {
+            if let Ok(reg) = parse_registry(&text) {
+                return reg;
+            }
+        }
+    }
+    builtin_fallback_registry()
+}
+
+/// Loads the ACP registry from disk ONLY using `BACKMUX_ACP_REGISTRY_FILE` or
+/// the existing local cache (zero network requests).
+pub fn load_registry_cached_only(home: &Path) -> AcpRegistry {
+    let file = std::env::var_os(ENV_REGISTRY_FILE)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    load_registry_cached_only_with(home, file.as_deref())
 }
 
 /// Loads the ACP registry using environment overrides, honoring `cancel`.

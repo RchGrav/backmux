@@ -272,7 +272,7 @@ void backmux_secret_masker_close(struct backmux_secret_masker *m);
 struct backmux_sandbox_cfg;
 int backmux_sandbox_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
                             const struct backmux_start_options *opts, const char *cwd,
-                            struct backmux_sandbox_cfg **out);
+                            struct backmux_sandbox_cfg **out, char *err_out, size_t err_cap);
 
 /* Policy loading, sandbox merging, and terminal harness skip-permission flag
  * injection (runtime/policy_apply.c). */
@@ -282,7 +282,8 @@ struct backmux_policy_plan {
 };
 int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv, const struct backmux_store *store,
                                    const struct backmux_start_options *opts, const char *cwd,
-                                   bool *allow_skip_perms_out, struct backmux_sandbox_cfg **sandbox_out);
+                                   bool *allow_skip_perms_out, struct backmux_sandbox_cfg **sandbox_out,
+                                   char *err_out, size_t err_cap);
 int backmux_policy_apply(const struct backmux_invocation *inv, const struct backmux_store *store,
                          const struct backmux_start_options *opts, const char *cwd,
                          struct backmux_policy_plan *plan, struct backmux_sandbox_cfg **sandbox_out);
@@ -299,7 +300,7 @@ int backmux_report_start_failure(const char *name, int err_no, const char *detai
 
 /* Host-side sandbox proxy lifecycle and live network switching (runtime/sandbox_proxy.c). */
 int backmux_sandbox_proxy_start(const struct backmux_store *store, const char *id,
-                                struct backmux_sandbox_cfg *cfg);
+                                struct backmux_sandbox_cfg *cfg, char *err_out, size_t err_cap);
 int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
                                         const struct backmux_store *user_store,
                                         const struct backmux_store *system_store,
@@ -333,6 +334,7 @@ void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int ar
 bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path);
 void backmux_sandbox_remove_dir_tree(const char *dir);
 void backmux_sandbox_gc_stale_dirs(const char *store_base);
-int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap);
+int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap,
+                                         char *err_out, size_t err_cap);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

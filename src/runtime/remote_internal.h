@@ -258,10 +258,6 @@ enum shim_oauth_decision remote_auth_approve_poll(struct remote_auth_approval *c
 void remote_auth_approve_cancel(struct remote_auth_approval *ctx);
 
 /* Durable ACP broker serve, sandbox launch, and record launch (remote_acp_serve.c, remote_acp_sandbox.c). */
-struct remote_acp_sandbox_ctx {
-    const struct backmux_store *store;
-    const char *backmux_bin;
-};
 int remote_acp_sandbox_spawn(void *vctx, const char *id, const char *cwd, const char *policy_name,
                              const char *mcp_bridge_dir,
                              const char *const *argv, size_t argc,

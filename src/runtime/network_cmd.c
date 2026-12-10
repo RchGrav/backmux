@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/network.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -23,8 +24,8 @@ static const char network_usage[] =
     "       backmux network disconnect <target>\n";
 
 static const char *network_home(const struct backmux_invocation *inv) {
-    if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0]) return inv->invoking_home;
-    return getenv("HOME");
+    static char buf[BACKMUX_PATH_MAX];
+    return backmux_inv_home(inv, buf, sizeof(buf));
 }
 
 static int refuse_sudo_write(const struct backmux_invocation *inv, const char *verb) {

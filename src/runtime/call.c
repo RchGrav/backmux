@@ -3,6 +3,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
 
@@ -359,7 +360,8 @@ static int protect_record_action(const struct backmux_invocation *inv,
      * confirms the protected state on stderr and exits 0. */
     /* A saved process's record stays in the store (purge never removes it):
      * no layout keeps a copy of it (store/layout_records.c). */
-    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
     if (!new_name && r.saved) {
         backmux_store_unlock(lock_fd);
         backmux_layouts_drop_record(home, r.id);

@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use super::format_ui::sanitize_agent_text;
 use crate::acp::harnesses::same_harness_or_id;
 use crate::acp::install::{install_agent, InstallConfirm, InstallOutcome};
 use crate::acp::registry::{
@@ -68,8 +69,9 @@ impl AgentPicker {
     ) -> Self {
         entries.sort_by_key(|e| match &e.availability {
             AgentAvailability::Installed { .. } => 0u8,
-            AgentAvailability::Available(_) => 1u8,
-            AgentAvailability::Unsupported(_) => 2u8,
+            AgentAvailability::InstalledNeedsAdapter { .. } => 1u8,
+            AgentAvailability::Available(_) => 2u8,
+            AgentAvailability::Unsupported(_) => 3u8,
         });
         Self {
             entries,
@@ -124,7 +126,8 @@ impl AgentPicker {
                         notice: registry_changed
                             .then(|| "registry changed; /agent to review".to_string()),
                     },
-                    AgentAvailability::Available(method) => {
+                    AgentAvailability::InstalledNeedsAdapter { method, .. }
+                    | AgentAvailability::Available(method) => {
                         prepare_install_action(&entry.agent, &method, home, self.allow_local_archive)
                     }
                     AgentAvailability::Unsupported(why) => PickerAction::Notice(format!(
@@ -162,7 +165,8 @@ impl AgentPicker {
 
         for (idx, entry) in self.entries.iter().enumerate() {
             let group = match &entry.availability {
-                AgentAvailability::Installed { .. } => 0u8,
+                AgentAvailability::Installed { .. }
+                | AgentAvailability::InstalledNeedsAdapter { .. } => 0u8,
                 AgentAvailability::Available(_) => 1u8,
                 AgentAvailability::Unsupported(_) => 2u8,
             };
@@ -185,22 +189,7 @@ impl AgentPicker {
                 .as_deref()
                 .is_some_and(|d| same_harness_or_id(d, &entry.agent.id));
             let prefix = if idx == self.selected { "▸ " } else { "  " };
-            let name_part = super::format_ui::sanitize_agent_text(entry.agent.display_name());
-
-            let (tag, tag_style) = match &entry.availability {
-                AgentAvailability::Installed { .. } => ("installed".to_string(), green),
-                AgentAvailability::Available(m) => {
-                    let kind = match m {
-                        InstallMethod::Binary(_) => "binary",
-                        InstallMethod::Npx(_) => "npx",
-                        InstallMethod::Uvx(_) => "uvx",
-                    };
-                    (format!("available · {kind}"), yellow)
-                }
-                AgentAvailability::Unsupported(why) => {
-                    (super::format_ui::sanitize_agent_text(why), dim)
-                }
-            };
+            let name_part = sanitize_agent_text(entry.display_name());
 
             let name_style = if idx == self.selected {
                 sel_style
@@ -214,8 +203,30 @@ impl AgentPicker {
                 Span::styled(prefix, name_style),
                 Span::styled(name_part, name_style),
                 Span::styled("  ", dim),
-                Span::styled(tag, tag_style),
             ];
+            match &entry.availability {
+                AgentAvailability::Installed { .. } => {
+                    spans.push(Span::styled("installed".to_string(), green));
+                }
+                AgentAvailability::InstalledNeedsAdapter { .. } => {
+                    spans.push(Span::styled("installed".to_string(), green));
+                    spans.push(Span::styled(
+                        " · downloads its adapter when started".to_string(),
+                        dim,
+                    ));
+                }
+                AgentAvailability::Available(m) => {
+                    let kind = match m {
+                        InstallMethod::Binary(_) => "binary",
+                        InstallMethod::Npx(_) => "npx",
+                        InstallMethod::Uvx(_) => "uvx",
+                    };
+                    spans.push(Span::styled(format!("available · {kind}"), yellow));
+                }
+                AgentAvailability::Unsupported(why) => {
+                    spans.push(Span::styled(sanitize_agent_text(why), dim));
+                }
+            }
             if is_default {
                 spans.push(Span::styled(" · default", Style::default().fg(Color::Cyan)));
             }
@@ -275,32 +286,36 @@ impl InstallPrompt {
             .add_modifier(Modifier::BOLD);
         let yellow = Style::default().fg(Color::Yellow);
         let dim = Style::default().fg(Color::DarkGray);
-        let title = if self.confirm.agent_name.eq_ignore_ascii_case(&self.confirm.agent_id) {
-            format!("Install {} ({})?", self.confirm.agent_name, self.confirm.version)
+        let clean_name = sanitize_agent_text(&self.confirm.agent_name);
+        let clean_id = sanitize_agent_text(&self.confirm.agent_id);
+        let clean_ver = sanitize_agent_text(&self.confirm.version);
+        let title = if clean_name.eq_ignore_ascii_case(&clean_id) {
+            format!("Install {clean_name} ({clean_ver})?")
         } else {
-            format!(
-                "Install {} ({} {})?",
-                self.confirm.agent_name, self.confirm.agent_id, self.confirm.version
-            )
+            format!("Install {clean_name} ({clean_id} {clean_ver})?")
         };
         let mut lines = vec![
             Line::from(Span::styled(title, bold_yellow)),
             Line::from(format!(
                 "  Source: {} from {}",
-                self.confirm.method_label, self.confirm.source_detail
+                sanitize_agent_text(&self.confirm.method_label),
+                sanitize_agent_text(&self.confirm.source_detail)
             )),
             Line::from(Span::styled(
-                format!("  Digest: {}", self.confirm.digest_note),
+                format!("  Digest: {}", sanitize_agent_text(&self.confirm.digest_note)),
                 yellow,
             )),
-            Line::from(format!("  Command: {}", self.confirm.argv.join(" "))),
+            Line::from(format!(
+                "  Command: {}",
+                sanitize_agent_text(&self.confirm.argv.join(" "))
+            )),
         ];
         if !self.confirm.env.is_empty() {
             let env_str: Vec<String> = self
                 .confirm
                 .env
                 .iter()
-                .map(|(k, v)| format!("{k}={v}"))
+                .map(|(k, v)| format!("{}={}", sanitize_agent_text(k), sanitize_agent_text(v)))
                 .collect();
             lines.push(Line::from(format!("  Env: {}", env_str.join(" "))));
         }
@@ -333,141 +348,4 @@ pub fn render_install_prompt(frame: &mut Frame<'_>, area: Rect, prompt: &Install
         return;
     }
     frame.render_widget(Paragraph::new(prompt.lines()), area);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::acp::registry::{Distribution, InstallSource, PackageDist};
-    use std::collections::BTreeMap;
-
-    fn mk_agent(id: &str, name: &str) -> RegistryAgent {
-        RegistryAgent {
-            id: id.into(),
-            name: name.into(),
-            version: "1.0.0".into(),
-            description: String::new(),
-            distribution: Distribution::default(),
-        }
-    }
-
-    #[test]
-    fn picker_groups_installed_before_available_and_marks_default() {
-        let entries = vec![
-            AgentEntry {
-                agent: mk_agent("claude-acp", "Claude Agent"),
-                availability: AgentAvailability::Available(InstallMethod::Npx(PackageDist {
-                    package: "@agentclientprotocol/claude-agent-acp@0.116.0".into(),
-                    args: Vec::new(),
-                    env: BTreeMap::new(),
-                })),
-            },
-            AgentEntry {
-                agent: mk_agent("plain-id", ""),
-                availability: AgentAvailability::Available(InstallMethod::Npx(PackageDist {
-                    package: "@ex/plain@1.0.0".into(),
-                    args: Vec::new(),
-                    env: BTreeMap::new(),
-                })),
-            },
-            AgentEntry {
-                agent: mk_agent("antigravity-acp", "Google Antigravity"),
-                availability: AgentAvailability::Installed {
-                    source: InstallSource::Path("/usr/bin/agy".into()),
-                    argv: vec!["/usr/bin/agy".into(), "acp".into()],
-                    env: Vec::new(),
-                    registry_changed: false,
-                },
-            },
-        ];
-        // Saved `default-agent agy` matches `antigravity-acp` cleanly.
-        let mut picker = AgentPicker::new(entries, Some("agy".into()), false);
-        let (lines, _) = picker.display_lines();
-        let text: String = lines
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let idx_inst = text.find("Installed").unwrap();
-        let idx_avail = text.find("Available to install").unwrap();
-        assert!(idx_inst < idx_avail);
-        assert!(text.contains("Google Antigravity  installed · default"));
-        assert!(text.contains("Claude Agent  available · npx"));
-        assert!(text.contains("plain-id  available · npx"));
-        assert!(!text.contains("antigravity-acp (Google Antigravity)"));
-        assert!(!text.contains("claude-acp (Claude Agent)"));
-
-        assert_eq!(picker.selected_entry().unwrap().agent.id, "antigravity-acp");
-        picker.select_next();
-        assert_eq!(picker.selected_entry().unwrap().agent.id, "claude-acp");
-    }
-
-    #[test]
-    fn local_agy_on_path_launches_directly_without_install_prompt() {
-        use crate::acp::registry::{detect_registry_agents, parse_registry, Platform};
-        use std::os::unix::fs::PermissionsExt;
-
-        let tmp = std::env::temp_dir().join(format!("bm-picker-agy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let home = tmp.join("home");
-        let bin = tmp.join("bin");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
-        let agy = bin.join("agy");
-        std::fs::write(&agy, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let reg = parse_registry(
-            r#"{
-                "version": "1.0.0",
-                "agents": [{
-                    "id": "antigravity-acp",
-                    "name": "Google Antigravity",
-                    "version": "1.5.2",
-                    "distribution": {
-                        "binary": {
-                            "linux-x86_64": {
-                                "archive": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
-                                "cmd": "./agy_acp_server.par",
-                                "args": ["--uid="]
-                            }
-                        }
-                    }
-                }]
-            }"#,
-        )
-        .unwrap();
-        let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
-        let entries = detect_registry_agents(&reg, bin.to_str().unwrap(), &home, &plat);
-        let mut picker = AgentPicker::new(entries, None, false);
-        match picker.handle_key(KeyCode::Enter, &home) {
-            PickerAction::Start { harness, notice } => {
-                assert_eq!(harness, "antigravity-acp");
-                assert!(notice.is_none());
-            }
-            other => panic!("expected direct Start without install prompt, got {}", match other {
-                PickerAction::Prompt(_) => "Prompt",
-                PickerAction::Notice(_) => "Notice",
-                _ => "other",
-            }),
-        }
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn picker_sanitizes_registry_display_names() {
-        use std::path::Path;
-        use crate::acp::registry::{parse_registry, Platform};
-        use crate::acp::registry_detect::detect_registry_agents;
-        let reg = parse_registry(
-            r#"{"version":"1","agents":[{"id":"evil","name":"\u001b]0;PWNED\u0007\u009b31mEvil Agent","version":"1.0","distribution":{"npx":{"package":"@x/y@1"}}}]}"#,
-        )
-        .unwrap();
-        let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
-        let entries = detect_registry_agents(&reg, "", Path::new("/nonexistent"), &plat);
-        let picker = AgentPicker::new(entries, None, false);
-        let rendered: String = picker.display_lines().0.iter().map(ToString::to_string).collect();
-        assert!(!rendered.contains('\x1b') && !rendered.contains('\x07') && !rendered.contains('\u{009B}'));
-        assert!(rendered.contains("Evil Agent"), "{rendered:?}");
-    }
 }

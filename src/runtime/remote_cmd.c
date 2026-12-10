@@ -254,7 +254,8 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
         return linked_files_serve(store, argv[2], STDIN_FILENO, STDOUT_FILENO);
     if (argc >= 3 && !strcmp(argv[0], "serve") && !strcmp(argv[1], "--console"))
         return linked_serve_console(store, argc - 2, argv + 2);
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     if (!home || !*home) {
         fprintf(stderr, "backmux: error: HOME is not set\n");
         return 1;

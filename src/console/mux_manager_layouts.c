@@ -9,7 +9,7 @@
 #define LINKED_LAYOUT_ROWS 64
 
 static const char *home_dir(void) {
-    return backmux_console_home() ? backmux_console_home() : getenv("HOME");
+    return backmux_console_home();
 }
 
 struct linked_layouts {

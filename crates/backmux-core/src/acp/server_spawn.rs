@@ -25,7 +25,9 @@ use crate::acp::sock::{
     bind_unix_socket, broker_event_log_path, broker_socket_path, connect_unix_socket, lock_broker,
 };
 use crate::acp::transport::resolve_backmux_bin;
-use crate::mcp::bridge::{CallerSandboxPolicy, McpBridgeHandle, SANDBOX_MCP_BRIDGE_SOCK};
+use crate::mcp::bridge::{CallerSandboxPolicy, McpBridgeHandle};
+#[cfg(not(target_os = "macos"))]
+use crate::mcp::bridge::SANDBOX_MCP_BRIDGE_SOCK;
 use crate::mcp::registry::McpRegistry;
 use crate::vault::mask::{MaskStream, SecretMasker};
 use crate::vault::Vault;
@@ -208,9 +210,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
     let proc_hs = Arc::clone(&proc_slot);
     let exit_hs = Arc::clone(&exit_slot);
 
-    let home_dir = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home_dir = crate::acp::registry::resolve_home_dir().unwrap_or_default();
 
     #[cfg(unix)]
     let (sig_ready_tx, sig_guard) = {
@@ -340,9 +340,7 @@ where
     R: BufRead + Send + 'static,
     W: AgentStdinWrite,
 {
-    let home_dir = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home_dir = crate::acp::registry::resolve_home_dir().unwrap_or_default();
     spawn_broker_on_streams_inner(
         agent_in,
         agent_out,

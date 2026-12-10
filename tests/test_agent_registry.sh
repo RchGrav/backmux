@@ -223,7 +223,7 @@ done
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface >/dev/null) || fail "detach ui-esc failed"
-expect ui-esc 'Starting default agent slow-demo'
+expect ui-esc 'Starting slow-demo'
 "$BM" send ui-esc -k Escape || fail "send Esc during startup failed"
 expect ui-esc 'Agent startup cancelled'
 expect ui-esc 'idle · no agent'
@@ -239,13 +239,13 @@ expect ui-esc 'idle · no agent'
   -- "$BM" interface >/dev/null) || fail "detach ui-wiz failed"
 expect ui-wiz 'idle · no agent'
 "$BM" send ui-wiz '/wizard' --enter || fail "send /wizard failed"
-expect ui-wiz 'Set up Backmux · 1/5'
+expect ui-wiz 'Set up Backmux · Step 1 of 6'
 "$BM" send ui-wiz -k Enter || fail "step 1 enter failed"
 expect ui-wiz 'How will you use Backmux'
 "$BM" send ui-wiz -k Enter || fail "step 2 (with agents) enter failed"
 expect ui-wiz 'Default agent:'
-# Select first installed agent (Down from "None (start idle)").
-"$BM" send ui-wiz -k Down -k Enter || fail "select default agent in wizard failed"
+# First installed agent is already preselected (never None when agents are installed).
+"$BM" send ui-wiz -k Enter || fail "select default agent in wizard failed"
 expect ui-wiz 'Your chat name'
 "$BM" send ui-wiz -k Enter || fail "chat name enter failed"
 expect ui-wiz 'Remote machines'

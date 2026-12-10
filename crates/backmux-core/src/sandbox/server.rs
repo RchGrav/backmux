@@ -18,7 +18,8 @@ use crate::sandbox::http::{handle_client, init_blocked_log, send_error, ProxyCon
 use crate::sandbox::policy_watch::PolicyStore;
 use crate::sandbox::relay::relay_port_with_idle_timeout;
 use crate::sandbox::unix_sock::{
-    bind_unix_0600, cleanup_short_sock_target, connect_unix_nofollow,
+    bind_unix_0600, cleanup_short_sock_target, close_and_cleanup_unix_listener,
+    connect_unix_nofollow,
 };
 
 const MAX_ACTIVE_CONNS: usize = 64;
@@ -447,8 +448,9 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
 
     drop(port_listeners);
     drop(tcp_proxy);
-    drop(ctl_listener);
-    drop(proxy_listener);
+    close_and_cleanup_unix_listener(ctl_listener);
+    close_and_cleanup_unix_listener(proxy_listener);
+    cleanup_sandbox_dir(&cfg.sandbox_dir);
     drop(lock_file);
     if cfg.life_fd >= 0 {
         // SAFETY: owned fd.
@@ -456,7 +458,6 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
             let _ = libc::close(cfg.life_fd);
         }
     }
-    cleanup_sandbox_dir(&cfg.sandbox_dir);
     Ok(())
 }
 

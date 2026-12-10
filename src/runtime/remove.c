@@ -12,13 +12,15 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
 
 /* A removed process leaves every layout; the layouts it left are noted on
  * stderr, as delete and rm note what they do there. */
 static void leave_layouts(const struct backmux_invocation *inv, const char *id, const char *label) {
-    const char *home = inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] ? inv->invoking_home : getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
     char names[512];
     int n = backmux_layouts_forget(home, id, names, sizeof(names));
     if (n) backmux_sig_note(inv, "%s left layout%s %s.\n", label, n > 1 ? "s" : "", names);

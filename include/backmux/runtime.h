@@ -306,4 +306,25 @@ void backmux_usage(void);
 /* backmux _run ID.TOKEN, the helper backmux exec types into a shell (src/runtime/shell_run.c). */
 int backmux_shell_run(const char *arg);
 
+/* Sandboxed ACP child launcher context (src/runtime/remote_acp_sandbox.c),
+ * passed as `void *vctx` to bm_acp_sandbox_spawn_fn. */
+struct backmux_acp_sandbox_ctx {
+    const struct backmux_store *store;
+    const char *backmux_bin;
+    bool new_pgrp; /* true for probes on macOS; false for brokers so kill(-pgid) reaches agent */
+};
+struct bm_acp_sandbox_child;
+int backmux_acp_sandbox_spawn(void *vctx,
+                              const char *id,
+                              const char *cwd,
+                              const char *policy_name,
+                              const char *mcp_bridge_dir,
+                              const char *const *argv,
+                              size_t argc,
+                              const char *const *env_pairs,
+                              size_t env_count,
+                              struct bm_acp_sandbox_child *out,
+                              char *err,
+                              size_t err_cap);
+
 #endif /* BACKMUX_RUNTIME_H */

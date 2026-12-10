@@ -38,7 +38,8 @@ bool linked_held_by(const struct backmux_store *store, const char *id, char *by,
 
 int linked_open_there(const struct backmux_store *store, const char *by, const char *what, const char *from, const char *name) {
     struct backmux_remote m;
-    const char *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     char *words[] = {"remote", "_open", (char *)what, (char *)from, (char *)(name ? name : ""), NULL};
     if (!home || backmux_remote_find(home, by, &m) != 0) { /* the holder links this machine */
         int rc = linked_words_back(store, by, words, 5, NULL, false);

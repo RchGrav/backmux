@@ -2,9 +2,10 @@
 //!
 //! Installs binary archives (`.tar.gz`, `.tgz`, `.zip`) into
 //! `~/.cache/backmux/agents/<id>/<version>/` via a staged temporary directory
-//! and atomic rename. Always prompts once on first install showing host,
-//! digest status, argv, and env; always refuses a mismatched SHA-256 digest;
-//! writes a pinned `.approved` record for both binary and package installs.
+//! and atomic rename. Always refuses a mismatched SHA-256 digest and writes a
+//! pinned `.approved` record for both binary and package installs. Binary
+//! entries without a SHA-256 digest and `npx`/`uvx` packages require explicit
+//! confirmation showing host, digest status, argv, and env before install.
 
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, ErrorKind, Read, Write};
@@ -38,6 +39,8 @@ pub struct InstallConfirm {
     pub method_label: String,
     pub source_detail: String,
     pub digest_note: String,
+    /// True when the registry provides a SHA-256 digest verified on download.
+    pub has_sha256: bool,
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
 }
@@ -298,6 +301,7 @@ fn install_binary(
             method_label: "binary archive".to_string(),
             source_detail: host,
             digest_note,
+            has_sha256: expected_sha.is_some(),
             argv: planned_argv,
             env: planned_env,
         }));
@@ -415,6 +419,7 @@ fn install_package(
             method_label: format!("{runner} package"),
             source_detail: format!("{runner} {} ({reg_host})", pkg.package),
             digest_note: "no digest in the registry".to_string(),
+            has_sha256: false,
             argv,
             env,
         }));

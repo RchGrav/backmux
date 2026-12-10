@@ -184,7 +184,7 @@ int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
 
 /* --- Durable headless ACP broker server --- */
 
-typedef struct {
+typedef struct bm_acp_sandbox_child {
     int pid;
     int stdin_fd;
     int stdout_fd;
@@ -356,10 +356,13 @@ int bm_mcp_registry_remove(const char *registry_path,
 /* --- Interactive interface --- */
 
 typedef struct {
-    const char *version; /* Backmux build version string (optional) */
-    const char *cwd;     /* Working directory displayed on startup (optional) */
-    const char *store_dir; /* The user's store, where ACP broker sockets are (optional) */
-    int skip_permissions;  /* Nonzero for --dangerously-skip-permissions */
+    const char *version;      /* Backmux build version string (optional) */
+    const char *cwd;          /* Working directory displayed on startup (optional) */
+    const char *store_dir;    /* The user's store, where ACP broker sockets are (optional) */
+    int skip_permissions;     /* Nonzero for --dangerously-skip-permissions */
+    const char *prefix_label; /* Configured pane prefix label, e.g. "Ctrl-Space" (optional) */
+    bm_acp_sandbox_spawn_fn sandbox_spawn; /* Optional C sandbox child launcher for ACP probes */
+    void *sandbox_ctx;                     /* Opaque context passed to sandbox_spawn */
 } bm_interface_cfg_t;
 
 /* Runs the Backmux primary-screen interactive interface until exit. */

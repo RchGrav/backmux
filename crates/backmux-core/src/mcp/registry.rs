@@ -62,22 +62,18 @@ pub struct McpRegistry {
 }
 
 impl McpRegistry {
-    /// Returns `~/.config/backmux/mcp.json` (honoring `XDG_CONFIG_HOME`).
+    /// Returns `~/.config/backmux/mcp.json` (honoring an absolute `XDG_CONFIG_HOME`).
     pub fn default_path() -> PathBuf {
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-            if !xdg.trim().is_empty() {
-                return PathBuf::from(xdg).join("backmux").join("mcp.json");
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(xdg);
+            if p.is_absolute() {
+                return p.join("backmux").join("mcp.json");
             }
         }
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.trim().is_empty() {
-                return PathBuf::from(home)
-                    .join(".config")
-                    .join("backmux")
-                    .join("mcp.json");
-            }
+        match crate::acp::registry::resolve_home_dir() {
+            Ok(home) => home.join(".config").join("backmux").join("mcp.json"),
+            Err(_) => PathBuf::new(),
         }
-        PathBuf::from(".config/backmux/mcp.json")
     }
 
     /// Loads the registry from `path`, returning an empty registry if the file

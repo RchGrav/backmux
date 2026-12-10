@@ -2,6 +2,7 @@
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/core.h"
+#include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
 #include "remote_internal.h"
@@ -197,7 +198,8 @@ static int control_path(char *out, size_t n) {
 }
 
 int backmux_cmd_connect_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {
-    const char *address = NULL, *user = NULL, *home = getenv("HOME");
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *address = NULL, *user = NULL, *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
     bool key = false;
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];

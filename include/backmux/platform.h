@@ -112,6 +112,12 @@ int backmux_get_self_exe_fd(struct stat *startup_st);
 int backmux_get_self_exe_errno(void);
 bool backmux_self_exe_unchanged(void);
 int backmux_lookup_passwd_by_uid(uid_t uid, struct backmux_passwd_entry *out);
+/* Resolves the current effective user's absolute home directory: uses absolute
+ * non-empty HOME when set (refusing empty or relative HOME), else falls back
+ * to getpwuid(geteuid()) when HOME is unset. Returns 0 on success, -1 on error. */
+int backmux_resolve_env_or_passwd_home(char *out, size_t cap);
+/* Convenience wrapper returning out on success or NULL on error. */
+const char *backmux_home_dir(char *out, size_t cap);
 /* The shells a launch record's Shell setting offers, up to max: /etc/shells,
  * one per program name, then pwsh when it is on PATH; their count. resolve:
  * on (the login shell, $SHELL), a name among them, or a path or a program
@@ -147,6 +153,8 @@ struct backmux_event_watch {
     int nextra_fds;
     bool watching_path; /* at least one file or directory watch is active */
     bool watching_pid;  /* process exit watch is currently armed */
+    char subdir_name[32]; /* optional exact subdir name filter (Linux IN_ISDIR / macOS stat) */
+    char subdir_path[BACKMUX_PATH_MAX]; /* full `<dir>/<subdir_name>` path for macOS filter */
 };
 
 void backmux_event_watch_init(struct backmux_event_watch *w);
@@ -159,12 +167,21 @@ void backmux_event_watch_remove_fd(struct backmux_event_watch *w, int slot);
 bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const char *path);
 /* Watch a directory for atomic rename, close-write, or unlink. Returns true if armed. */
 bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_path);
+/* Watch a directory for creation/rename/close-write/unlink (includes IN_CREATE). */
+bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const char *dir_path);
+/* Watch a parent directory ONLY for creation/rename of a specific subdirectory
+ * (`target_subdir`, e.g. ".config" or "backmux"): on Linux, non-directory and
+ * unrelated-name inotify events are discarded without waking callers. */
+bool backmux_event_watch_add_dir_subdirs(struct backmux_event_watch *w, const char *dir_path,
+                                         const char *target_subdir);
 /* Watch a local process pid for exit. Automatically disarmed when it fires. */
 bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid);
 /* Block until any armed event fires or timeout_ms expires (< 0 = no timeout).
  * Automatically drains inotify/kqueue queues and closes a fired pidfd so
  * repeated calls never spin. Returns a bitmask of enum backmux_event_mask. */
 unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms);
+/* Drain pending inotify/kqueue events when polling watch_fd in an external loop. */
+unsigned backmux_event_watch_drain(struct backmux_event_watch *w);
 void backmux_event_watch_close(struct backmux_event_watch *w);
 
 #endif /* BACKMUX_PLATFORM_H */

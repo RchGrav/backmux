@@ -56,7 +56,7 @@ static void next(struct mux *m, int f, char *value) {
 
 /* value with ~ or ~/ at its start as the home folder. */
 static void expanded(const char *value, char *out, size_t n) {
-    const char *home = getenv("HOME");
+    const char *home = backmux_console_home();
     if (home && value[0] == '~' && (value[1] == '/' || !value[1])) snprintf(out, n, "%s%s", home, value + 1);
     else snprintf(out, n, "%s", value);
 }

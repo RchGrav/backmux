@@ -17,7 +17,9 @@ link_chat_said() {
 
 link_chat_steps() {
   local i
+  link_there config set wizard skipped >/dev/null 2>&1 || return 1
   link_there config set chat-name groupme >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" config set wizard skipped >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name hereme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name pcws -- "$BACKMUX_TEST_REAL_BIN" shell --name pcsh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pcws --match 'hereme' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
