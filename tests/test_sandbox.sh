@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sandbox isolation, fail-closed userns refusal, CLI gating, and recipe persistence tests.
+# Sandbox isolation, escape regressions, fail-closed checks, and recipe persistence tests.
 set -euo pipefail
 
 BIN="${BACKMUX_TEST_BIN:-./backmux-test}"
@@ -10,7 +10,11 @@ fi
 BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 
 TEST_ROOT="$(mktemp -d)"
+HOST_TMP_SENTINEL=""
+HOST_SHM_SENTINEL=""
 cleanup() {
+    [ -n "$HOST_TMP_SENTINEL" ] && rm -f "$HOST_TMP_SENTINEL" || true
+    [ -n "$HOST_SHM_SENTINEL" ] && rm -f "$HOST_SHM_SENTINEL" || true
     chmod -R u+w "$TEST_ROOT" 2>/dev/null || true
     rm -rf "$TEST_ROOT"
 }
@@ -46,6 +50,10 @@ expect_fail_grep() {
     fi
 }
 
+count_records() {
+    find "$HOME/.local/state/backmux" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' '
+}
+
 echo "=== test_sandbox.sh ==="
 
 # 1. Without --sandbox, isolation flags are refused with --sandbox hint.
@@ -71,7 +79,7 @@ expect_fail_grep "native --read-only without --sandbox refused with hint" \
     "--sandbox" \
     "$BIN" --read-only -d true
 
-# 2. --privileged is ALWAYS refused, even with --sandbox.
+# 2. --privileged is ALWAYS refused, even with --sandbox; --host + --sandbox refused.
 expect_fail_grep "--privileged refused without --sandbox" \
     "--privileged is not supported" \
     "$BIN" run --privileged true
@@ -81,6 +89,9 @@ expect_fail_grep "--privileged refused even with --sandbox" \
 expect_fail_grep "native --privileged refused with --sandbox" \
     "--privileged is not supported" \
     "$BIN" --sandbox --privileged -d true
+expect_fail_grep "--host combined with --sandbox refused" \
+    "cannot be combined with --host" \
+    "$BIN" --sandbox --host myremote -d true
 
 # 3. Spec validation rejects invalid mounts, tmpfs, and proxy-only networks.
 expect_fail_grep "reject relative -v target" \
@@ -99,13 +110,19 @@ expect_fail_grep "reject --network default until proxy lands" \
     "network proxy" \
     "$BIN" run --sandbox --network default true
 
-count_records() {
-    find "$HOME/.local/state/backmux" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' '
-}
+# 4. Root refusal & fail-closed userns refusal leave no record behind.
+BEFORE_COUNT="$(count_records)"
+out=""
+rc=0
+out="$(BACKMUX_TEST_FAKE_ROOT=1 "$BIN" run --sandbox --network none true 2>&1)" || rc=$?
+AFTER_ROOT="$(count_records)"
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -qi "cannot be used as root" && [ "$BEFORE_COUNT" = "$AFTER_ROOT" ]; then
+    pass "--sandbox refused as root and leaves no record"
+else
+    fail "--sandbox root refusal (rc=$rc before=$BEFORE_COUNT after=$AFTER_ROOT out=$out)"
+fi
 
-# 4. Fail-closed userns refusal (BACKMUX_TEST_NO_USERNS=1) leaves no record behind.
 if [ "$(uname -s)" = "Linux" ]; then
-    BEFORE_COUNT="$(count_records)"
     out=""
     rc=0
     out="$(BACKMUX_TEST_NO_USERNS=1 "$BIN" run --sandbox --network none true 2>&1)" || rc=$?
@@ -117,7 +134,6 @@ if [ "$(uname -s)" = "Linux" ]; then
         fail "BACKMUX_TEST_NO_USERNS=1 (rc=$rc before=$BEFORE_COUNT after=$AFTER_COUNT out=$out)"
     fi
 
-    # Also verify fail-closed on brokered PTY path (detach --sandbox).
     out=""
     rc=0
     out="$(BACKMUX_TEST_NO_USERNS=1 "$BIN" detach --sandbox --network none true 2>&1)" || rc=$?
@@ -130,28 +146,58 @@ if [ "$(uname -s)" = "Linux" ]; then
     fi
 fi
 
-# 5. Live Linux namespace + Landlock + seccomp isolation tests.
+# 5. Live Linux namespace + PID ns + mount + seccomp + Landlock isolation tests.
 if [ "$(uname -s)" = "Linux" ] && unshare -Umr true 2>/dev/null; then
     cd "$TEST_ROOT/work"
+    HOST_PID="$$"
 
-    # 5a. --sandbox --network none: hides store/config/vault, blocks network, strips BACKMUX_*, allows cwd & /tmp.
+    # 5a. --sandbox --network none: store/config/vault hidden, strict env allow-list, D-Bus & /dev/shm hidden, net blocked, cwd & /tmp writable, HOME ro by default.
     HOST_TMP_SENTINEL="/tmp/backmux_sb_host_sentinel_$$"
     printf 'host-tmp\n' > "$HOST_TMP_SENTINEL"
-    trap 'rm -f "$HOST_TMP_SENTINEL"; cleanup' EXIT
+    if [ -d /dev/shm ] && [ -w /dev/shm ]; then
+        HOST_SHM_SENTINEL="/dev/shm/backmux_sb_shm_sentinel_$$"
+        printf 'host-shm\n' > "$HOST_SHM_SENTINEL"
+    fi
 
     out=""
     rc=0
-    out="$(BACKMUX_EXTRA_LEAK=should_vanish "$BIN" run --sandbox --network none -- /bin/sh -c '
+    out="$(DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" \
+        SSH_AUTH_SOCK="/tmp/fake-ssh.sock" \
+        DISPLAY=":0" \
+        WSL_INTEROP="/run/WSL/1_interop" \
+        XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+        BACKMUX_EXTRA_LEAK="should_vanish" \
+        "$BIN" run --sandbox --network none -e MY_ALLOWED=hello_sb -- /bin/sh -c '
         set -e
+        # Hidden store/config/vault
         ! cat "$HOME/.local/state/backmux/sentinel.txt" 2>/dev/null
         ! cat "$HOME/.config/backmux/sentinel.txt" 2>/dev/null
         ! cat "$HOME/.local/state/backmux/vault/sentinel.txt" 2>/dev/null
+        # Private /tmp and /dev/shm
         ! test -e "'"$HOST_TMP_SENTINEL"'"
+        if [ -n "'"$HOST_SHM_SENTINEL"'" ]; then
+            ! test -e "'"$HOST_SHM_SENTINEL"'"
+            echo shm-ok > /dev/shm/sb_private_shm.txt
+        fi
+        # D-Bus runtime dir hidden
+        ! test -e "/run/user/$(id -u)/bus"
+        # Strict env allow-list
+        test -n "${PATH:-}"
+        test -n "${HOME:-}"
+        test "${MY_ALLOWED:-}" = "hello_sb"
+        test -z "${DBUS_SESSION_BUS_ADDRESS:-}"
+        test -z "${SSH_AUTH_SOCK:-}"
+        test -z "${DISPLAY:-}"
+        test -z "${WSL_INTEROP:-}"
+        test -z "${XDG_RUNTIME_DIR:-}"
         test -z "${BACKMUX_ID:-}"
         test -z "${BACKMUX_NAME:-}"
         test -z "${BACKMUX_EXTRA_LEAK:-}"
+        # Default HOME read-only, cwd & /tmp writable
+        ! sh -c "echo escape > \"$HOME/escape_test\"" 2>/dev/null
         echo ok-cwd > ./cwd_write.txt
         echo ok-tmp > /tmp/private_write.txt
+        # Network none
         if command -v python3 >/dev/null 2>&1; then
             python3 -c "
 import socket, sys
@@ -164,16 +210,75 @@ except OSError:
     sys.exit(0)
 "
         fi
-        echo SANDBOX_NET_NONE_OK
+        echo SANDBOX_CORE_ISOLATION_OK
     ' 2>&1)" || rc=$?
-    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_NET_NONE_OK" && \
-       [ -f "$TEST_ROOT/work/cwd_write.txt" ]; then
-        pass "--sandbox --network none hides store/config/vault, strips BACKMUX_*, blocks net, allows cwd & /tmp"
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_CORE_ISOLATION_OK" && \
+       [ -f "$TEST_ROOT/work/cwd_write.txt" ] && [ ! -e "$HOME/escape_test" ] && \
+       [ ! -e /dev/shm/sb_private_shm.txt ]; then
+        pass "--sandbox isolates store/config/vault, D-Bus, /dev/shm, env allow-list, HOME ro, net none"
     else
-        fail "--sandbox --network none (rc=$rc out=$out)"
+        fail "--sandbox core isolation (rc=$rc out=$out)"
     fi
 
-    # 5b. --sandbox --read-only with writable -v and read-only -v:ro.
+    # 5b. PID namespace isolation: workload PID is 2, host PID not visible in /proc, kill -0 host fails.
+    out=""
+    rc=0
+    out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
+        set -e
+        test "$$" -eq 2
+        ! test -d "/proc/'"$HOST_PID"'"
+        ! kill -0 "'"$HOST_PID"'" 2>/dev/null
+        echo SANDBOX_PIDNS_OK
+    ' 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_PIDNS_OK"; then
+        pass "PID namespace isolates workload as PID 2 with private /proc and blocks host kill"
+    else
+        fail "PID namespace isolation (rc=$rc out=$out)"
+    fi
+
+    # 5c. WSL interop blocked when running under WSL.
+    if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ -x /mnt/c/Windows/System32/cmd.exe ]; then
+        out=""
+        rc=0
+        out="$("$BIN" run --sandbox --network none -- /bin/sh -c '
+            ! /mnt/c/Windows/System32/cmd.exe /c echo WSL_ESCAPED 2>/dev/null &&
+            ! ls /mnt/c/Windows 2>/dev/null &&
+            echo WSL_INTEROP_BLOCKED_OK
+        ' 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WSL_INTEROP_BLOCKED_OK" && \
+           ! printf '%s\n' "$out" | grep -q "WSL_ESCAPED"; then
+            pass "WSL interop (/mnt/c/Windows/System32/cmd.exe) blocked inside sandbox"
+        else
+            fail "WSL interop block (rc=$rc out=$out)"
+        fi
+    fi
+
+    # 5d. x32 syscall bypass blocked on x86_64.
+    if [ "$(uname -m)" = "x86_64" ] && command -v cc >/dev/null 2>&1; then
+        cat > "$TEST_ROOT/x32_probe.c" <<'EOF'
+#define _GNU_SOURCE
+#include <sched.h>
+#include <stdio.h>
+#include <unistd.h>
+int main(void) {
+    long r = syscall(0x40000000L | 272L, CLONE_NEWUSER);
+    if (r == 0) { puts("X32_ESCAPED"); return 0; }
+    puts("X32_DENIED");
+    return 1;
+}
+EOF
+        cc -O2 "$TEST_ROOT/x32_probe.c" -o "$TEST_ROOT/x32_probe"
+        out=""
+        rc=0
+        out="$("$BIN" run --sandbox --network none -- "$TEST_ROOT/x32_probe" 2>&1)" || rc=$?
+        if [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -q "X32_ESCAPED"; then
+            pass "x32 syscall bypass (0x40000000 | SYS_unshare) killed by seccomp"
+        else
+            fail "x32 syscall bypass (rc=$rc out=$out)"
+        fi
+    fi
+
+    # 5e. --sandbox --read-only via mount namespace (works without Landlock), writable -v and :ro -v.
     out=""
     rc=0
     out="$("$BIN" run --sandbox --read-only --network none \
@@ -190,12 +295,18 @@ except OSError:
     if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SANDBOX_RO_OK" && \
        [ -f "$TEST_ROOT/rw_host/written.txt" ] && [ ! -e "$TEST_ROOT/ro_host/blocked.txt" ] && \
        [ ! -e "$TEST_ROOT/outside/blocked.txt" ]; then
-        pass "--sandbox --read-only enforces read-only outside cwd/-v and honors :ro bind mounts"
+        pass "--sandbox --read-only enforces mount-namespace read-only and honors :ro bind mounts"
     else
         fail "--sandbox --read-only (rc=$rc out=$out)"
     fi
 
-    # 5c. --sandbox --tmpfs /var/tmp.
+    # 5f. Symlink mount source rejected (O_NOFOLLOW).
+    ln -s "$TEST_ROOT/rw_host" "$TEST_ROOT/sym_host"
+    expect_fail_grep "symlink -v host source rejected" \
+        "rejected|Too many levels|symlink" \
+        "$BIN" run --sandbox --network none -v "$TEST_ROOT/sym_host:$TEST_ROOT/rw_tgt" true
+
+    # 5g. --sandbox --tmpfs /var/tmp.
     out=""
     rc=0
     out="$("$BIN" run --sandbox --read-only --network none --tmpfs /var/tmp -- /bin/sh -c '
@@ -211,7 +322,19 @@ except OSError:
         fail "--sandbox --tmpfs /var/tmp (rc=$rc out=$out)"
     fi
 
-    # 5d. Recipe persistence: create -> start -> recall preserves sandbox settings.
+    # 5h. --network host + --sandbox enforces Landlock ABI >= 6 scoping or fails closed.
+    out=""
+    rc=0
+    out="$("$BIN" run --sandbox --network host -- /bin/sh -c 'echo NET_HOST_OK' 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "NET_HOST_OK"; then
+        pass "--sandbox --network host runs with Landlock ABI >= 6 scoping"
+    elif [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q "Landlock ABI >= 6"; then
+        pass "--sandbox --network host fails closed when Landlock ABI < 6"
+    else
+        fail "--sandbox --network host scoping (rc=$rc out=$out)"
+    fi
+
+    # 5i. Recipe persistence: create -> start -> recall preserves sandbox settings; malformed JSON refused.
     cid="$("$BIN" create --name sb_persist --sandbox --read-only --network none -- /bin/sh -c '
         ! cat "$HOME/.local/state/backmux/sentinel.txt" 2>/dev/null &&
         ! sh -c "echo x > '"$TEST_ROOT/outside/persist_blocked.txt"'" 2>/dev/null &&
@@ -239,6 +362,17 @@ except OSError:
         pass "recall preserves sandbox settings on relaunch"
     else
         fail "recall persisted sandbox (out=$recall_out)"
+    fi
+
+    # Corrupt sandbox_read_only to a non-boolean and verify record load refuses it.
+    sed 's/"sandbox_read_only": true/"sandbox_read_only": "yes"/' "$rec_file" > "$rec_file.tmp" && mv "$rec_file.tmp" "$rec_file"
+    out=""
+    rc=0
+    out="$("$BIN" start -a "$cid" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        pass "malformed non-boolean sandbox_read_only in record JSON is refused"
+    else
+        fail "malformed sandbox_read_only JSON unexpectedly succeeded (out=$out)"
     fi
 else
     echo "  SKIP: live namespace isolation tests (unprivileged user namespaces unavailable in this environment)"

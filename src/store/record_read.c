@@ -32,9 +32,14 @@ static int read_fields(const char *j, struct backmux_run_record *r) {
                  !((fs->flags & RF_ABS) && p[0] != '/') &&
                  !((fs->flags & RF_NONEMPTY) && !p[0]);
             break;
-        case RF_BOOL:
-            ok = backmux_json_get_bool(j, fs->key, (bool *)p) == 0;
+        case RF_BOOL: {
+            const char *present = NULL;
+            if (backmux_json_find_key(j, fs->key, &present) == 0) {
+                if (backmux_json_get_bool(j, fs->key, (bool *)p) != 0) return -1;
+                ok = true;
+            }
             break;
+        }
         case RF_U64:
             ok = backmux_json_get_u64(j, fs->key, (uint64_t *)p) == 0;
             break;
