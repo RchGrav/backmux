@@ -107,6 +107,8 @@ in the window.
 | Move the window | Drag the title bar |
 | Resize the window | Drag the lower-right corner |
 | Return focus to a pane | Click outside the chat window in that pane |
+| Move the window off a pane | Click in a pane that the window covers |
+| Bring the window back | Click the window |
 
 Esc hides chat. Why: chat must work from the keyboard alone, and Esc is the
 key every window closes with. The prefix command remains available while
@@ -190,7 +192,16 @@ chat or compositor help. Typing while chat has focus edits the draft;
 typing while a pane has focus goes to that pane's program.
 
 Pointer input is routed according to the pane and floating window under it.
-Dragging the chat window changes only its geometry. Resizing the terminal
+Dragging the chat window changes only its geometry.
+
+A click in a pane that the chat window covers moves the window off that
+pane; the window stays open. With one pane on screen, the window moves to
+its starting place, the top right corner. With more than one, it takes 70%
+of the width and height of the largest other pane, at that pane's top
+right corner. A click on the window moves it back to the place and size
+that the person gave it. Both moves slide over about 450 ms. Dragging or
+resizing the window while it is moved makes that its place. Closing the
+window, or a change in the terminal's size, returns it to its own place. Resizing the terminal
 or changing a pane's layout resizes the corresponding PTY and screen;
 the terminal driver sends SIGWINCH to the foreground process group.
 
