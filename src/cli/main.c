@@ -257,10 +257,7 @@ int backmux_cli_main(int argc, char **argv) {
          * handle: the invoking user's under sudo, else root's own home. The
          * paths are resolved without creating anything; an absent store simply
          * lists empty. */
-        const char *home = inv.have_sudo_user && inv.invoking_home[0] ? inv.invoking_home : getenv("HOME");
-        if (home && *home) {
-            (void)backmux_init_user_store_from_home(home, &user_store);
-        }
+        (void)backmux_init_personal_store(&inv, &user_store);
     }
 
     if (!owned) {

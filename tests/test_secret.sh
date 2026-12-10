@@ -15,6 +15,10 @@ trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP"
 export XDG_STATE_HOME="$TMP/.local/state"
 export XDG_CONFIG_HOME="$TMP/.config"
+# As root, launches record their processes in the system store, kept here in
+# TMP; its public/ entries hold no recipe, so the checks below skip them.
+export BACKMUX_TEST_SYSTEM_STATE_DIR="$TMP/system"
+if [ "$(id -u)" -eq 0 ]; then RECORDS="$BACKMUX_TEST_SYSTEM_STATE_DIR"; else RECORDS="$XDG_STATE_HOME/backmux"; fi
 
 fail() {
   echo "test_secret: FAIL: $*" >&2
@@ -79,7 +83,7 @@ fi
 printf 'super-secret-launch-val-999' | "$BM" secret set demo || fail "secret set demo failed"
 launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c 'printf "%s" "$MY_API_KEY"')"
 [ "$launch_out" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $launch_out"
-rec_file="$(find "$XDG_STATE_HOME/backmux" -name '*.json' 2>/dev/null | head -n 1)"
+rec_file="$(grep -rl 'secret-launch-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$rec_file" ] || fail "missing process record json"
 grep -q 'MY_API_KEY=demo' "$rec_file" || fail "record missing secret reference MY_API_KEY=demo"
 if grep -q 'super-secret-launch-val-999' "$rec_file"; then
@@ -113,7 +117,7 @@ rm -f "$recall_file"
 "$BM" recall secret-recall-test >/dev/null || fail "recall secret-recall-test failed"
 "$BM" wait secret-recall-test --exit --timeout 5000 >/dev/null || true
 [ "$(cat "$recall_file")" = "super-secret-launch-val-999" ] || fail "recalled run did not receive secret"
-recall_rec="$(grep -rl 'secret-recall-test' "$XDG_STATE_HOME/backmux" 2>/dev/null | grep '\.json$' | head -n 1)"
+recall_rec="$(grep -rl 'secret-recall-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$recall_rec" ] || fail "missing recalled process record"
 grep -q 'MY_API_KEY=demo' "$recall_rec" || fail "recalled record lost MY_API_KEY=demo"
 if grep -q 'super-secret-launch-val-999' "$recall_rec"; then
@@ -136,7 +140,7 @@ esac
 # 14. backmux create --secret ... + backmux start retains secret reference and injects decrypted value.
 create_file="$TMP/created.out"
 "$BM" create --name secret-create-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$create_file\"" >/dev/null || fail "create --secret failed"
-create_rec="$(grep -rl 'secret-create-test' "$XDG_STATE_HOME/backmux" 2>/dev/null | grep '\.json$' | head -n 1)"
+create_rec="$(grep -rl 'secret-create-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$create_rec" ] || fail "missing created process record"
 grep -q 'MY_API_KEY=demo' "$create_rec" || fail "created record missing MY_API_KEY=demo"
 "$BM" start secret-create-test >/dev/null || fail "start secret-create-test failed"

@@ -681,7 +681,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
 
     child_home = opts->inherited_home;
     backmux_child_identity_prepare(id, run_name, console_mode);
-    if (backmux_child_secrets_prepare(store->base, opts->secretc, opts->secrets) != 0) { launch_undo(&u); return 1; }
+    if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets) != 0) { launch_undo(&u); return 1; }
     bool fallback = !brokered && backmux_console_fallback_selected();
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
