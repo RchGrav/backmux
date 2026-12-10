@@ -16,8 +16,8 @@ Backmux ID and retains the program's exit status.
                      Set an environment override.
   --env-file FILE    Read environment overrides from FILE.
   --secret ENV=NAME  Inject vault secret NAME as ENV (value never stored).
-                     With -d, runs with a waiter (recording an exit code) so
-                     saved output is masked on write.
+                     With -d, keeps a background helper process to record the
+                     exit status and mask saved output on write.
   --name NAME        Set the process name.
   --rm               Remove the process record after exit.
   --host NAME        Start a terminal process on a remote machine (-dt or

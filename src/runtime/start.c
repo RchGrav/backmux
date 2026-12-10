@@ -16,6 +16,7 @@
  * write, redial reuse, restart supervision, docker-run exit parity. */
 
 static volatile sig_atomic_t g_restart_stop = 0;
+static int g_restart_stop_pipe[2] = {-1, -1};
 /* Decided once by the launcher, before it forks, and inherited: whether this
  * -d process's supervisor (waiter or restart supervisor) holds the lifetime log
  * lock - only under the fallback. The record says the same (liveness_lock). */
@@ -98,6 +99,7 @@ static void child_session_setup(int handshake_fd,
 static void handle_restart_signal(int signo) {
     (void)signo;
     g_restart_stop = 1;
+    if (g_restart_stop_pipe[1] >= 0) { char b = 1; ssize_t r = write(g_restart_stop_pipe[1], &b, 1); (void)r; }
 }
 
 static void sleep_restart_delay(int seconds) {
@@ -122,19 +124,19 @@ static void run_restart_supervisor(const struct backmux_store *store, const char
         child_fail_errno(handshake_fd);
     }
     redirect_output_to_log(log_path, handshake_fd, false);
+    if (backmux_cloexec_pipe(g_restart_stop_pipe) == 0) {
+        for (int i = 0; i < 2; i++) {
+            int fl = fcntl(g_restart_stop_pipe[i], F_GETFL);
+            if (fl >= 0) (void)fcntl(g_restart_stop_pipe[i], F_SETFL, fl | O_NONBLOCK);
+        }
+    }
     struct sigaction sa = {0};
     sa.sa_handler = handle_restart_signal;
     sigemptyset(&sa.sa_mask);
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
-
-    int failures = 0;
-    int status = 0;
-    bool have_status = false;
-    int backoff = BACKMUX_RESTART_BACKOFF_FIRST_S;
+    sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
+    int failures = 0, status = 0, backoff = BACKMUX_RESTART_BACKOFF_FIRST_S;
+    bool have_status = false, use_capture = split_output || secret_masker != NULL;
     signal(SIGPIPE, SIG_IGN);
-    bool use_capture = split_output || secret_masker != NULL;
     while (!g_restart_stop) {
         struct timespec run_start;
         clock_gettime(CLOCK_MONOTONIC, &run_start);
@@ -148,7 +150,9 @@ static void run_restart_supervisor(const struct backmux_store *store, const char
         }
         if (use_capture) {
             backmux_output_capture_set_masker(&capture, secret_masker);
-            backmux_output_capture_set_live(&capture, live_fd);
+            backmux_output_capture_set_live(&capture, live_fd >= 0 ? fcntl(live_fd, F_DUPFD_CLOEXEC, 0) : -1);
+            backmux_output_capture_set_stop_fd(&capture, g_restart_stop_pipe[0]);
+            backmux_output_capture_set_detach_on_exit(&capture, true);
         }
         int exec_pipe[2] = {-1, -1};
         if (first && backmux_cloexec_pipe(exec_pipe) != 0) child_fail_errno(handshake_fd);
@@ -163,6 +167,7 @@ static void run_restart_supervisor(const struct backmux_store *store, const char
             if (record_ready_fd >= 0) close(record_ready_fd);
             if (done_fd >= 0) close(done_fd);
             if (live_fd >= 0) close(live_fd);
+            for (int i = 0; i < 2; i++) if (g_restart_stop_pipe[i] >= 0) close(g_restart_stop_pipe[i]);
             backmux_child_secrets_free_masker(secret_masker);
             signal(SIGPIPE, SIG_DFL);
             signal(SIGTERM, SIG_DFL);
@@ -229,6 +234,7 @@ static void run_restart_supervisor(const struct backmux_store *store, const char
         if (done_fd >= 0) close(done_fd);
     }
     if (live_fd >= 0) close(live_fd);
+    for (int i = 0; i < 2; i++) if (g_restart_stop_pipe[i] >= 0) close(g_restart_stop_pipe[i]);
     backmux_child_secrets_free_masker(secret_masker);
     _exit(0);
 }
@@ -289,12 +295,11 @@ struct waiter_exit_ctx {
     const struct backmux_store *store;
     const char *id;
     pid_t target;
-    int rr_fd, done_fd, *live_fd;
+    int rr_fd, done_fd;
 };
 
 static void waiter_on_child_exit(void *vctx, int status) {
     struct waiter_exit_ctx *c = vctx;
-    if (c->live_fd && *c->live_fd >= 0) { close(*c->live_fd); *c->live_fd = -1; }
     backmux_mark_finished_and_notify(c->store, c->id, status, c->target, c->rr_fd, c->done_fd);
     c->rr_fd = c->done_fd = -1;
 }
@@ -732,6 +737,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             if (capture_output) {
                 backmux_output_capture_set_masker(&capture, secret_masker);
                 backmux_output_capture_set_live(&capture, io[LIVE_W]);
+                io[LIVE_W] = -1;
             }
             pid_t target = fork();
             if (target < 0) child_fail_errno(io[HS_W]);
@@ -743,7 +749,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 backmux_close_stdio_to_devnull();
                 signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
                 int status = 0;
-                struct waiter_exit_ctx wctx = {store, id, target, io[RR_R], io[DONE_W], &io[LIVE_W]};
+                struct waiter_exit_ctx wctx = {store, id, target, io[RR_R], io[DONE_W]};
                 if (capture_output) {
                     backmux_output_capture_set_on_exit(&capture, waiter_on_child_exit, &wctx);
                     if (backmux_output_capture_wait(&capture, target, &status, NULL) != 0) status = 127 << 8;

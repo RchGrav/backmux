@@ -80,10 +80,12 @@ if "$BM" secret rm zebra-key >/dev/null 2>&1; then
 fi
 
 # 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference,
-# foreground live stdout shows raw output, and write-time masking keeps the raw secret out of <id>.log.
+# and foreground run output + raw <id>.log on disk are masked on write.
 printf 'super-secret-launch-val-999' | "$BM" secret set demo || fail "secret set demo failed"
-launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c 'printf "%s" "$MY_API_KEY"')"
-[ "$launch_out" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $launch_out"
+launch_file="$TMP/launch-secret.out"
+launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$launch_file\"; printf '%s' \"\$MY_API_KEY\"")"
+[ "$(cat "$launch_file")" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $(cat "$launch_file")"
+[ "$launch_out" = "[secret:demo]" ] || fail "expected masked run output '[secret:demo]', got: $launch_out"
 rec_file="$(grep -rl 'secret-launch-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$rec_file" ] || fail "missing process record json"
 grep -q 'MY_API_KEY=demo' "$rec_file" || fail "record missing secret reference MY_API_KEY=demo"
@@ -184,18 +186,38 @@ PY
 f3_val='f3-top-secret-value-987654321'
 printf '%s' "$f3_val" | "$BM" secret set f3key || fail "secret set f3key failed"
 
-"$BM" run --name f3-run-test --secret F3=f3key -- python3 -c '
-import os, sys, time
+f3_run_fifo="$TMP/f3-run.fifo"
+mkfifo "$f3_run_fifo"
+python3 - "$BM" "$f3_run_fifo" <<'PY' || fail "f3-run-test failed"
+import os, select, subprocess, sys, time
+bm, fifo = sys.argv[1], sys.argv[2]
+script = f"""
+import os, sys
 s = os.environ["F3"]
-sys.stdout.write("single=" + s + "\n")
-sys.stdout.flush()
+sys.stdout.write("single=" + s + "\\n")
 half = len(s) // 2
 sys.stdout.write("split=" + s[:half])
 sys.stdout.flush()
-time.sleep(0.05)
-sys.stdout.write(s[half:] + "\n")
+with open({fifo!r}, "r") as f:
+    f.read(1)
+sys.stdout.write(s[half:] + "\\n")
 sys.stdout.flush()
-' >/dev/null || fail "f3-run-test failed"
+"""
+p = subprocess.Popen([bm, "run", "--name", "f3-run-test", "--secret", "F3=f3key", "--", "python3", "-c", script],
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+buf = b""
+deadline = time.time() + 5.0
+while b"split=" not in buf:
+    r, _, _ = select.select([p.stdout], [], [], max(0.0, deadline - time.time()))
+    assert r, f"timed out waiting for split= marker: {buf!r}"
+    chunk = os.read(p.stdout.fileno(), 4096)
+    assert chunk, f"unexpected EOF: {buf!r}"
+    buf += chunk
+with open(fifo, "w") as f:
+    f.write("1")
+rest, err = p.communicate(timeout=5)
+assert p.returncode == 0, f"f3-run-test exited {p.returncode}: {err.decode()}"
+PY
 
 f3_rec="$(grep -rl 'f3-run-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$f3_rec" ] || fail "missing f3-run-test record"
@@ -224,18 +246,22 @@ if grep -q "$f3_val" "$f3_det_log"; then
 fi
 
 # PTY detach: both compressed <id>.log and HSNAP3 <id>.screen must be masked on disk.
-"$BM" detach --name f3-pty-test --secret F3=f3key -- python3 -c '
-import os, sys, time
-s = os.environ["F3"]
-sys.stdout.write("pty=" + s + "\n")
-sys.stdout.flush()
+f3_pty_fifo="$TMP/f3-pty.fifo"
+mkfifo "$f3_pty_fifo"
+"$BM" detach --name f3-pty-test --secret F3=f3key -- python3 -c "
+import os, sys
+s = os.environ['F3']
+sys.stdout.write('pty=' + s + '\n')
 half = len(s) // 2
-sys.stdout.write("ptysplit=" + s[:half])
+sys.stdout.write('ptysplit=' + s[:half])
 sys.stdout.flush()
-time.sleep(0.05)
-sys.stdout.write(s[half:] + "\n")
+with open('$f3_pty_fifo', 'r') as f:
+    f.read(1)
+sys.stdout.write(s[half:] + '\n')
 sys.stdout.flush()
-' >/dev/null
+" >/dev/null
+"$BM" wait f3-pty-test --match 'ptysplit=' --timeout 5000 >/dev/null || fail "wait f3-pty-test failed"
+printf '1' > "$f3_pty_fifo"
 "$BM" wait f3-pty-test --exit --timeout 5000 >/dev/null || true
 f3_pty_rec="$(grep -rl 'f3-pty-test' "$RECORDS" 2>/dev/null | grep '\.json$' | grep -v '/public/' | head -n 1)"
 [ -f "$f3_pty_rec" ] || fail "missing f3-pty-test record"
