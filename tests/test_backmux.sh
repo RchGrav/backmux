@@ -2320,7 +2320,7 @@ test_operator_monitor_stream_and_seen() {
 # Parsing an inbox timeout must reject overflow, and a representable long
 # wait must not wrap its deadline and time out before a delayed reply.
 test_operator_inbox_timeout_bounds() {
-  local verb value rc name timeout_ms max_timeout reply_pid monitor_pid i
+  local verb value rc name timeout_ms max_timeout reply_pid monitor_pid line mfd
   local args=()
   "$BACKMUX_TEST_BIN" -dt --name receiver -- sh -c 'echo ready; while IFS= read -r line; do :; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait receiver --match ready --timeout 5000 || return 1
@@ -2353,21 +2353,25 @@ test_operator_inbox_timeout_bounds() {
       wait "$reply_pid" || return 1
       grep -q "$verb delayed $timeout_ms" "$TEST_ROOT/reply.out" || { cat "$TEST_ROOT/reply.out" >&2; return 1; }
     done
-    BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" monitor "$name" --timeout "$timeout_ms" >"$TEST_ROOT/long-monitor.out" 2>"$TEST_ROOT/long-monitor.err" &
+    # The monitor writes to a FIFO, and the test blocks on its first line (15 s limit) instead of polling a file.
+    rm -f "$TEST_ROOT/monitor.fifo"; mkfifo "$TEST_ROOT/monitor.fifo" || return 1
+    BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" monitor "$name" --timeout "$timeout_ms" >"$TEST_ROOT/monitor.fifo" 2>"$TEST_ROOT/long-monitor.err" &
     monitor_pid=$!
+    exec {mfd}<"$TEST_ROOT/monitor.fifo"
     sleep 0.3
     BACKMUX_ID=receiver BACKMUX_NAME=receiver "$BACKMUX_TEST_BIN" msg "$name" "monitor delayed $timeout_ms" >/dev/null || return 1
-    for i in $(seq 1 40); do
-      grep -q "monitor delayed $timeout_ms" "$TEST_ROOT/long-monitor.out" && break
-      sleep 0.025
-    done
-    if ! grep -q "monitor delayed $timeout_ms" "$TEST_ROOT/long-monitor.out" || ! kill -0 "$monitor_pid" 2>/dev/null; then
-      cat "$TEST_ROOT/long-monitor.out" "$TEST_ROOT/long-monitor.err" >&2
+    line=; IFS= read -r -t 15 line <&"$mfd" || true
+    if [[ "$line" != *"monitor delayed $timeout_ms"* ]] || ! kill -0 "$monitor_pid" 2>/dev/null; then
+      printf '%s\n' "$line" >&2; cat "$TEST_ROOT/long-monitor.err" >&2
       kill "$monitor_pid" 2>/dev/null || true
+      exec {mfd}<&-
       return 1
     fi
     kill "$monitor_pid" || return 1
     wait "$monitor_pid" 2>/dev/null || true
+    exec {mfd}<&-
+    # The monitor marks a message read after printing it, so the kill can leave it unread: read it here, so the next --wait starts empty.
+    BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" inbox >/dev/null 2>&1 || true
   done
   "$BACKMUX_TEST_BIN" end receiver >/dev/null 2>&1 || return 1
 }
