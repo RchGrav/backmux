@@ -385,6 +385,11 @@ impl AgentPane {
         self.with_session(Session::cycle_mode)
     }
 
+    pub fn clear_session(&mut self) -> Vec<TranscriptEntry> {
+        self.transcript_view.close();
+        self.with_session(Session::clear_session)
+    }
+
     /// Esc: cancels pending background startup/registry/install or interrupts a running turn.
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {
@@ -421,9 +426,10 @@ impl AgentPane {
     pub fn close_panel(&mut self) -> bool { self.transcript_view.close() }
 
     /// Milliseconds until the next whole-second display clock tick while a turn
-    /// is actively running; `None` when idle (zero timer wakeups).
+    /// or permission prompt is active; `None` when idle (zero timer wakeups).
     pub fn next_clock_tick_ms(&self) -> Option<i32> {
-        let elapsed = self.attached.as_ref()?.0.turn_elapsed()?;
+        let session = &self.attached.as_ref()?.0;
+        let elapsed = session.turn().permission_elapsed().or_else(|| session.turn_elapsed())?;
         Some(1000u128.saturating_sub(elapsed.as_millis() % 1000).clamp(1, 1000) as i32)
     }
 
@@ -471,15 +477,18 @@ impl AgentPane {
         }
     }
 
-    /// The rows above the working status line / input: Ctrl-O detailed
-    /// transcript when open, else running tool calls, plan, streaming text,
-    /// and any open permission box.
-    pub fn panel_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
+    /// Full-screen lines for the `Ctrl-O` alternate-screen overlay.
+    pub fn transcript_overlay_lines(&self, width: u16, max_rows: usize) -> Vec<Line<'static>> {
         match &self.attached {
-            Some((session, _)) if self.transcript_view.is_open() => {
-                self.transcript_view
-                    .panel_lines(session.detailed_transcript(), width, max_rows)
-            }
+            Some((session, _)) => self.transcript_view.panel_lines(session.detailed_transcript(), width, max_rows),
+            None => Vec::new(),
+        }
+    }
+
+    /// The rows above the working status line / input: running tool calls,
+    /// plan, streaming text, queued prompts, and any open permission box.
+    pub fn panel_lines(&self, width: u16, _max_rows: usize) -> Vec<Line<'static>> {
+        match &self.attached {
             Some((session, _)) => agent_panel_lines(session, width),
             None => Vec::new(),
         }

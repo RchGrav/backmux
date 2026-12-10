@@ -59,7 +59,7 @@ has() {
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
 
 # 1. /diff before any change prints the message.
-"$BM" detach --name ui-wide --size 120 30 -- "$BM" interface >/dev/null || fail "detach ui-wide failed"
+"$BM" detach --name ui-wide --size 120 36 -- "$BM" interface >/dev/null || fail "detach ui-wide failed"
 expect ui-wide 'idle · no agent'
 "$BM" send ui-wide '/diff' --enter || fail "send /diff failed"
 expect ui-wide 'No changes in this session yet.'

@@ -138,11 +138,11 @@ run_size_suite() {
 
   # 1. Open and close `/` command menu (`/` then `Esc`).
   "$BM" send "$name" --text '/' || fail "send / ($tag) failed"
-  expect "$name" 'Backmux commands'
+  expect "$name" 'fake commands'
   "$BM" send "$name" -k Escape || fail "send Esc to / menu ($tag) failed"
   "$BM" wait "$name" --idle 300 --timeout 5000 >/dev/null || true
   assert_clean_bottom "$name" "$rows" '^idle · controller' "$tag after / menu Esc" \
-    'Backmux commands' 'Tab complete'
+    'fake commands' 'Tab complete'
   "$BM" send "$name" -k C-u || fail "send C-u ($tag) failed"
   "$BM" wait "$name" --idle 250 --timeout 5000 >/dev/null || true
 

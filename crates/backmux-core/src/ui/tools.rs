@@ -6,11 +6,14 @@
 //! feed the live working status line and permission request metadata.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
 use super::diff::diff_text;
+use super::format_ui::{format_display_path, format_title_paths};
+use super::tool_render::{finished_tool_entries, grouped_tool_entry, has_diff_content};
 
 /// A tool call's ACP status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +22,7 @@ pub enum ToolStatus {
     InProgress,
     Completed,
     Failed,
+    Cancelled,
 }
 
 impl ToolStatus {
@@ -28,13 +32,14 @@ impl ToolStatus {
             "in_progress" => Some(Self::InProgress),
             "completed" => Some(Self::Completed),
             "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
             _ => None,
         }
     }
 
-    /// True for completed and failed.
+    /// True for completed, failed, and cancelled.
     pub fn ended(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed)
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
 }
 
@@ -121,13 +126,34 @@ impl ToolCall {
     }
 
     pub fn line(&self) -> ToolLine {
+        self.line_for(None, None)
+    }
+
+    /// R2: Formats the tool line with cwd/`~`-relative paths and omits
+    /// `location` when `title` already contains it.
+    pub fn line_for(&self, cwd: Option<&Path>, home: Option<&Path>) -> ToolLine {
         let verb = kind_verb(&self.kind);
-        let repeats = self.title.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case(verb));
+        let title = match cwd {
+            Some(base) => format_title_paths(&self.title, base, home),
+            None => self.title.clone(),
+        };
+        let repeats = title
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case(verb));
+        let location = self
+            .locations
+            .first()
+            .map(|loc| match cwd {
+                Some(base) => format_display_path(loc, base, home),
+                None => loc.clone(),
+            })
+            .filter(|loc| !title.contains(loc.as_str()));
         ToolLine {
             status: self.status,
             verb: if repeats { String::new() } else { verb.to_string() },
-            title: self.title.clone(),
-            location: self.locations.first().cloned(),
+            title,
+            location,
         }
     }
 
@@ -184,44 +210,9 @@ impl ToolCall {
         self.content.iter().map(content_body).collect::<Vec<_>>().join("\n")
     }
 
-    /// The output folded: full single line when 1 line, or first line plus a
-    /// visible hidden-line count and Ctrl-O expand hint when multiple lines.
-    pub fn fold_lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let text: Vec<&str> = self
-            .content
-            .iter()
-            .filter(|c| c["type"] == "content")
-            .filter_map(|c| c["content"]["text"].as_str())
-            .flat_map(str::lines)
-            .collect();
-        if let Some(first) = text.iter().find(|l| !l.trim().is_empty()) {
-            let first = first.trim();
-            match text.len() {
-                1 => out.push(format!("  ⎿ {first}")),
-                n => {
-                    let more = n - 1;
-                    let noun = if more == 1 { "line" } else { "lines" };
-                    out.push(format!("  ⎿ {n} lines · {first}"));
-                    out.push(format!("  … ({more} more {noun}; press Ctrl-O to expand)"));
-                }
-            }
-        }
-        for c in &self.content {
-            match c["type"].as_str() {
-                Some("diff") | Some("terminal") => out.push(format!("  ⎿ {}", content_body(c))),
-                Some("content") if c["content"]["text"].is_null() => out.push(format!("  ⎿ {}", content_body(c))),
-                _ => {}
-            }
-        }
-        out
-    }
-
-    /// The tool line and its folded output, as transcript entries.
-    fn entries(&self) -> Vec<TranscriptEntry> {
-        let mut out = vec![TranscriptEntry::Tool(self.line())];
-        out.extend(self.fold_lines().into_iter().map(TranscriptEntry::Dim));
-        out
+    /// The tool line and its inline diff or collapsed output, as transcript entries.
+    pub fn entries(&self, cwd: Option<&Path>, home: Option<&Path>) -> Vec<TranscriptEntry> {
+        finished_tool_entries(self, cwd, home)
     }
 }
 
@@ -252,17 +243,32 @@ pub fn diff_summary(c: &Value) -> String {
     format!("+{} −{} {}", d.added, d.removed, c["path"].as_str().unwrap_or_default())
 }
 
-/// The session's tool calls: those still running, in order of their start,
-/// and the last printed state for each ID.
+/// The session's tool calls: those still running (live in-place above input),
+/// any pending completed group of the same kind, and the last printed state.
 #[derive(Debug, Default)]
 pub struct Tools {
     running: Vec<ToolCall>,
     printed: HashMap<String, ToolCall>,
-    /// The latest tool call that had output: its title and its output.
+    pending_group: Vec<ToolCall>,
     last_output: Option<(String, String)>,
+    cwd: Option<PathBuf>,
+    home: Option<PathBuf>,
 }
 
 impl Tools {
+    pub fn set_paths(&mut self, cwd: PathBuf, home: Option<PathBuf>) {
+        self.cwd = Some(cwd);
+        self.home = home;
+    }
+
+    pub fn cwd(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
     /// A `tool_call`: keeps non-ended calls in `running` (live area above the
     /// input, updating in place) and commits to the transcript once on finish.
     pub fn call(&mut self, update: &Value) -> Vec<TranscriptEntry> {
@@ -271,13 +277,14 @@ impl Tools {
         self.printed.remove(&call.id);
         self.note_output(&call);
         if call.status.ended() {
-            return self.print(call);
+            return self.finish_call(call);
         }
+        let out = self.flush_group();
         self.running.push(call);
-        Vec::new()
+        out
     }
 
-    /// A `tool_call_update`: changes the tool call; prints it when it ends.
+    /// A `tool_call_update`: changes the tool call; groups/prints it when it ends.
     pub fn update(&mut self, update: &Value) -> Vec<TranscriptEntry> {
         let id = update["toolCallId"].as_str().unwrap_or_default();
         if let Some(pos) = self.running.iter().position(|c| c.id == id) {
@@ -286,7 +293,7 @@ impl Tools {
             self.note_output(&call);
             if call.status.ended() {
                 self.running.remove(pos);
-                return self.print(call);
+                return self.finish_call(call);
             }
             return Vec::new();
         }
@@ -299,16 +306,49 @@ impl Tools {
             return Vec::new();
         }
         if call.status.ended() || before.0 {
-            return self.print(call);
+            return self.finish_call(call);
         }
         self.running.push(call);
         Vec::new()
     }
 
-    /// Prints any still-running tool calls at turn end (e.g. cancelled turn).
-    pub fn flush(&mut self) -> Vec<TranscriptEntry> {
+    /// Flushes any pending consecutive completed tool-call group.
+    pub fn flush_group(&mut self) -> Vec<TranscriptEntry> {
+        let group = std::mem::take(&mut self.pending_group);
+        match group.len() {
+            0 => Vec::new(),
+            1 => self.print(group.into_iter().next().unwrap()),
+            n => {
+                let kind = group[0].kind.clone();
+                for c in group {
+                    self.printed.insert(c.id.clone(), c);
+                }
+                vec![grouped_tool_entry(&kind, n)]
+            }
+        }
+    }
+
+    /// Marks every currently running tool call as cancelled and commits it
+    /// once (used immediately when Esc interrupts a running turn).
+    pub fn cancel_running(&mut self) -> Vec<TranscriptEntry> {
+        let mut out = self.flush_group();
         let calls = std::mem::take(&mut self.running);
-        calls.into_iter().flat_map(|c| self.print(c)).collect()
+        for mut c in calls {
+            c.status = ToolStatus::Cancelled;
+            out.push(TranscriptEntry::Tool(c.line_for(self.cwd(), self.home())));
+            self.printed.insert(c.id.clone(), c);
+        }
+        out
+    }
+
+    /// Prints any still-running tool calls and pending group at turn end.
+    pub fn flush(&mut self) -> Vec<TranscriptEntry> {
+        let mut out = self.flush_group();
+        let calls = std::mem::take(&mut self.running);
+        for c in calls {
+            out.extend(self.print(c));
+        }
+        out
     }
 
     /// The tool calls not printed yet.
@@ -318,7 +358,11 @@ impl Tools {
 
     /// The known state of tool call `id`, if any.
     pub fn get(&self, id: &str) -> Option<&ToolCall> {
-        self.running.iter().find(|c| c.id == id).or_else(|| self.printed.get(id))
+        self.running
+            .iter()
+            .find(|c| c.id == id)
+            .or_else(|| self.pending_group.iter().find(|c| c.id == id))
+            .or_else(|| self.printed.get(id))
     }
 
     /// The latest tool output: the tool's title and the whole text.
@@ -326,15 +370,33 @@ impl Tools {
         self.last_output.as_ref()
     }
 
-    /// Makes `call`'s output the latest when it has any.
     fn note_output(&mut self, call: &ToolCall) {
         if !call.content.is_empty() {
             self.last_output = Some((call.title.clone(), call.output_text()));
         }
     }
 
+    fn finish_call(&mut self, call: ToolCall) -> Vec<TranscriptEntry> {
+        if call.status != ToolStatus::Completed || has_diff_content(&call) {
+            let mut out = self.flush_group();
+            out.extend(self.print(call));
+            return out;
+        }
+        let same_kind = self
+            .pending_group
+            .first()
+            .is_none_or(|first| first.kind == call.kind);
+        let out = if same_kind {
+            Vec::new()
+        } else {
+            self.flush_group()
+        };
+        self.pending_group.push(call);
+        out
+    }
+
     fn print(&mut self, call: ToolCall) -> Vec<TranscriptEntry> {
-        let out = call.entries();
+        let out = call.entries(self.cwd(), self.home());
         self.printed.insert(call.id.clone(), call);
         out
     }
@@ -360,17 +422,41 @@ mod tests {
         assert!(t.update(&json!({"toolCallId": "t1", "status": "in_progress"})).is_empty());
         assert_eq!(t.running()[0].status, ToolStatus::InProgress);
         assert_eq!(t.running()[0].working_label(), "Reading README.md");
-        let out = t.update(&json!({"toolCallId": "t1", "status": "completed", "content": text_content("one\ntwo\nthree")}));
+        let out = t.update(&json!({"toolCallId": "t1", "status": "completed", "content": text_content("one\ntwo\nthree\nfour\nfive")}));
+        assert!(out.is_empty());
+        let flushed = t.flush_group();
         assert!(t.running().is_empty());
-        assert_eq!(out[0], TranscriptEntry::Tool(ToolLine {
+        assert_eq!(flushed[0], TranscriptEntry::Tool(ToolLine {
             status: ToolStatus::Completed,
             verb: "Read".into(),
             title: "README.md".into(),
             location: Some("README.md:3".into()),
         }));
-        assert_eq!(out[1], TranscriptEntry::Dim("  ⎿ 3 lines · one".into()));
-        assert_eq!(out[2], TranscriptEntry::Dim("  … (2 more lines; press Ctrl-O to expand)".into()));
-        assert_eq!(t.last_output(), Some(&("README.md".to_string(), "one\ntwo\nthree".to_string())));
+        assert_eq!(flushed[1], TranscriptEntry::Dim("  one".into()));
+        assert_eq!(flushed[3], TranscriptEntry::Dim("  three".into()));
+        assert_eq!(flushed[4], TranscriptEntry::Dim("  … +2 lines (Ctrl-O)".into()));
+        assert_eq!(t.last_output(), Some(&("README.md".to_string(), "one\ntwo\nthree\nfour\nfive".to_string())));
+    }
+
+    #[test]
+    fn consecutive_completed_reads_group_and_duplicate_locations_are_omitted() {
+        let mut t = Tools::default();
+        t.set_paths(PathBuf::from("/home/rich/proj"), Some(PathBuf::from("/home/rich")));
+        let call = ToolCall::from_update(&json!({
+            "toolCallId": "d1", "title": "Read /home/rich/proj/src/a.rs", "kind": "read", "status": "completed",
+            "locations": [{"path": "/home/rich/proj/src/a.rs"}]
+        }));
+        let line = call.line_for(t.cwd(), t.home());
+        assert_eq!(line.title, "Read src/a.rs");
+        assert_eq!(line.location, None);
+        for i in 1..=30 {
+            assert!(t.call(&json!({"toolCallId": format!("r{i}"), "title": format!("Read f{i}.c"), "kind": "read", "status": "completed"})).is_empty());
+        }
+        let flushed = t.flush_group();
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(flushed[0], TranscriptEntry::Tool(ToolLine {
+            status: ToolStatus::Completed, verb: String::new(), title: "Read 30 files".into(), location: None,
+        }));
     }
 
     #[test]
@@ -384,13 +470,15 @@ mod tests {
     }
 
     #[test]
-    fn diff_and_terminal_content_fold_to_summaries() {
+    fn diff_and_terminal_content_render_inline() {
         let call = ToolCall::from_update(&json!({"toolCallId": "e", "title": "a.rs", "kind": "edit", "status": "completed",
             "content": [
                 {"type": "diff", "path": "a.rs", "oldText": "a\nb\nc\n", "newText": "a\nB\nB2\nc\n"},
                 {"type": "terminal", "terminalId": "term-1"}
             ]}));
-        assert_eq!(call.fold_lines(), ["  ⎿ +2 −1 a.rs", "  ⎿ terminal term-1"]);
+        let entries = call.entries(None, None);
+        assert_eq!(entries[1], TranscriptEntry::Dim("  ⎿ +2 −1 a.rs".into()));
+        assert_eq!(entries.last(), Some(&TranscriptEntry::Dim("  ⎿ terminal term-1".into())));
     }
 
     #[test]

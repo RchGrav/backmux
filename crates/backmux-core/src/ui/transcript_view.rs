@@ -6,13 +6,26 @@
 //! scrollable full-height view above the footer and returns cleanly on
 //! `Ctrl-O` or `Esc`.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::io;
+use std::time::Duration;
+
+use crossterm::cursor::{Hide, Show};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
+use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::Terminal;
 use serde_json::Value;
 
+use super::agent_pane::AgentPane;
+use super::commands::TranscriptEntry;
+use super::format_ui::parse_backmux_msg;
 use super::tool_view::{tool_line, wrap};
 use super::tools::{ToolCall, ToolLine};
+use super::wakeup::Wakeup;
 
 /// One chronological item in the session's detailed transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +50,10 @@ pub struct DetailedTranscript {
 impl DetailedTranscript {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.items.clear();
     }
 
     pub fn items(&self) -> &[DetailItem] {
@@ -89,7 +106,11 @@ impl DetailedTranscript {
 
     /// Inserts or updates a tool call with its latest line, full input, and full output.
     pub fn upsert_tool(&mut self, call: &ToolCall) {
-        let line = call.line();
+        self.upsert_tool_with_line(call, call.line());
+    }
+
+    /// Inserts or updates a tool call using a pre-formatted `ToolLine` (R2 paths).
+    pub fn upsert_tool_with_line(&mut self, call: &ToolCall, line: ToolLine) {
         let input = format_tool_input(&call.raw_input);
         let output = call.output_text();
         for item in self.items.iter_mut().rev() {
@@ -135,10 +156,17 @@ impl DetailedTranscript {
             }
             match item {
                 DetailItem::UserPrompt(text) => {
-                    let body_w = cols.saturating_sub(2).max(1);
-                    for (i, part) in wrap(text.trim_end(), body_w).into_iter().enumerate() {
-                        let prefix = if i == 0 { "> " } else { "  " };
-                        out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
+                    if let Some((sender, body)) = parse_backmux_msg(text.trim_end()) {
+                        out.push(Line::from(Span::styled(format!("Message from {sender}"), dim)));
+                        for part in wrap(body, cols) {
+                            out.push(Line::from(part));
+                        }
+                    } else {
+                        let body_w = cols.saturating_sub(2).max(1);
+                        for (i, part) in wrap(text.trim_end(), body_w).into_iter().enumerate() {
+                            let prefix = if i == 0 { "> " } else { "  " };
+                            out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
+                        }
                     }
                 }
                 DetailItem::Reasoning(text) => {
@@ -288,6 +316,69 @@ impl TranscriptView {
         rows.extend(body.into_iter().skip(top).take(body_budget));
         rows
     }
+}
+
+struct AltScreenGuard;
+
+impl AltScreenGuard {
+    fn enter() -> io::Result<Self> {
+        execute!(io::stdout(), EnterAlternateScreen, Hide)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for AltScreenGuard {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+    }
+}
+
+/// Runs the `Ctrl-O` detailed transcript on the alternate screen so opening
+/// and closing it never writes duplicate frames or lines to primary scrollback.
+/// Returns any agent transcript entries that arrived while the overlay was open.
+pub(super) fn run_overlay(
+    agent: &mut AgentPane,
+    wakeup: &Wakeup,
+) -> io::Result<Vec<TranscriptEntry>> {
+    let _guard = AltScreenGuard::enter()?;
+    let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    term.clear()?;
+    let mut deferred = Vec::new();
+    let mut dirty = true;
+    while agent.is_transcript_open() {
+        if let Some(printed) = agent.pump() {
+            deferred.extend(printed);
+            dirty = true;
+        }
+        if dirty {
+            term.draw(|frame| {
+                let area = frame.area();
+                let rows = agent.transcript_overlay_lines(area.width, usize::from(area.height));
+                frame.render_widget(Paragraph::new(rows), area);
+            })?;
+            dirty = false;
+        }
+        let ready = wakeup.wait(-1)?;
+        if ready.wakeup || ready.interrupted {
+            dirty = true;
+        }
+        if ready.stdin || ready.interrupted {
+            while event::poll(Duration::ZERO)? {
+                dirty = true;
+                match event::read()? {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        let sz = term.size()?;
+                        agent.transcript_key(key, sz.width, usize::from(sz.height));
+                    }
+                    Event::Resize(_, _) => {
+                        term.clear()?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(deferred)
 }
 
 #[cfg(test)]

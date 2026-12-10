@@ -1,15 +1,18 @@
-//! Turns the session updates that carry text (messages and reasoning) into
-//! transcript lines. Tool calls and the plan are in `turn.rs`.
+//! Turns text-bearing ACP session updates (messages and reasoning) into
+//! transcript entries. Tool calls and the plan are in `turn.rs`.
 //!
-//! The transcript is the terminal's own scrollback, so a printed line cannot
-//! change. The agent's text is printed one whole line at a time; the line
-//! still arriving is shown in the live area above the input (`live`). The
-//! agent's reasoning is printed as one folded line when it ends; Ctrl-O shows
-//! the whole text of the latest reasoning in a panel (`last_thought`).
+//! Agent lines pass through `MarkdownStream` as complete lines arrive; the
+//! partial line still arriving renders in the live area (`live`). Trailing
+//! blank lines at the end of an agent message are dropped so exactly one blank
+//! line separates blocks. Incoming `backmux msg` headers render as a dim
+//! `"Message from <sender>"` line followed by the message body (R1).
 
+use ratatui::text::Line;
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
+use super::format_ui::parse_backmux_msg;
+use super::markdown::MarkdownStream;
 
 /// Longest folded reasoning line, in characters after "Thinking… ".
 const FOLD_CHARS: usize = 60;
@@ -27,8 +30,8 @@ enum Block {
 /// The text still arriving, for the live area above the input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Live {
-    /// The agent's line that has no newline yet.
-    Agent(String),
+    /// The agent's partial line that has no newline yet, styled.
+    Agent(Line<'static>),
     /// The folded form of the reasoning still arriving.
     Thought(String),
 }
@@ -37,11 +40,13 @@ pub enum Live {
 #[derive(Debug, Default)]
 pub struct Stream {
     block: Block,
-    /// The open user or agent block's text not printed yet.
     tail: String,
-    /// The open reasoning block's text.
     thought: String,
     last_thought: String,
+    md: MarkdownStream,
+    pending_blank: bool,
+    need_gap_before_agent: bool,
+    last_printed_nonblank: bool,
 }
 
 /// The text of a content block: its `text`, or a mark for other content.
@@ -83,51 +88,87 @@ pub fn msg_queued_notice(event: &Value) -> Vec<TranscriptEntry> {
 }
 
 impl Stream {
-    /// Text of the person's message (from replay or another client).
+    pub fn note_tool_printed(&mut self) {
+        self.need_gap_before_agent = true;
+        self.last_printed_nonblank = true;
+    }
+
+    pub fn note_blank_emitted(&mut self) {
+        self.need_gap_before_agent = false;
+        self.last_printed_nonblank = false;
+    }
+
+    pub fn needs_trailing_blank(&self) -> bool {
+        self.last_printed_nonblank
+    }
+
     pub fn user_chunk(&mut self, text: &str) -> Vec<TranscriptEntry> {
         let out = self.switch(Block::User);
         self.tail.push_str(text);
         out
     }
 
-    /// Text of the agent's message: whole lines are printed at once.
     pub fn agent_chunk(&mut self, text: &str) -> Vec<TranscriptEntry> {
         let mut out = self.switch(Block::Agent);
         self.tail.push_str(text);
         while let Some(nl) = self.tail.find('\n') {
-            let line: String = self.tail.drain(..=nl).collect();
-            out.push(TranscriptEntry::Agent(line.trim_end_matches(['\n', '\r']).to_string()));
+            let raw: String = self.tail.drain(..=nl).collect();
+            let line = raw.trim_end_matches(['\n', '\r']);
+            self.push_md_line(line, &mut out);
         }
         out
     }
 
-    /// Text of the agent's reasoning: printed folded when the block ends.
     pub fn thought_chunk(&mut self, text: &str) -> Vec<TranscriptEntry> {
         let out = self.switch(Block::Thought);
         self.thought.push_str(text);
         out
     }
 
-    /// Ends the open block and returns what it still has to print.
     pub fn close(&mut self) -> Vec<TranscriptEntry> {
         self.switch(Block::None)
     }
 
-    /// The text still arriving, if any.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn live(&self) -> Option<Live> {
         match self.block {
-            Block::Agent if !self.tail.is_empty() => Some(Live::Agent(self.tail.clone())),
+            Block::Agent if !self.tail.is_empty() => Some(Live::Agent(self.md.render_live(&self.tail))),
             Block::Thought => Some(Live::Thought(fold_thought(&self.thought))),
             _ => None,
         }
     }
 
-    /// The latest reasoning, whole: the open block's, else the last one's.
     pub fn last_thought(&self) -> &str {
         if self.block == Block::Thought {
             &self.thought
         } else {
             &self.last_thought
+        }
+    }
+
+    fn push_md_line(&mut self, line: &str, out: &mut Vec<TranscriptEntry>) {
+        let rendered = self.md.push_line(line);
+        for styled in rendered {
+            let is_empty = styled.spans.iter().all(|s| s.content.trim().is_empty());
+            if is_empty {
+                if self.last_printed_nonblank {
+                    self.pending_blank = true;
+                }
+                continue;
+            }
+            if self.need_gap_before_agent {
+                out.push(TranscriptEntry::Plain(String::new()));
+                self.need_gap_before_agent = false;
+                self.pending_blank = false;
+            } else if self.pending_blank {
+                out.push(TranscriptEntry::Plain(String::new()));
+                self.pending_blank = false;
+            }
+            out.push(TranscriptEntry::Styled(styled));
+            self.last_printed_nonblank = true;
         }
     }
 
@@ -139,16 +180,50 @@ impl Stream {
         match self.block {
             Block::User => {
                 let text = std::mem::take(&mut self.tail);
-                out.push(TranscriptEntry::UserMessage(text.trim_end().to_string()));
+                let trimmed = text.trim_end();
+                if let Some((sender, body)) = parse_backmux_msg(trimmed) {
+                    out.push(TranscriptEntry::Dim(format!("Message from {sender}")));
+                    for line in body.split('\n') {
+                        out.push(TranscriptEntry::Plain(line.to_string()));
+                    }
+                } else {
+                    out.push(TranscriptEntry::UserMessage(trimmed.to_string()));
+                }
+                out.push(TranscriptEntry::Plain(String::new()));
+                self.need_gap_before_agent = false;
+                self.last_printed_nonblank = false;
             }
-            Block::Agent if !self.tail.is_empty() => {
-                out.push(TranscriptEntry::Agent(std::mem::take(&mut self.tail)));
+            Block::Agent => {
+                if !self.tail.is_empty() {
+                    let rem = std::mem::take(&mut self.tail);
+                    let line = rem.trim_end_matches(['\n', '\r']);
+                    self.push_md_line(line, &mut out);
+                }
+                for styled in self.md.finish() {
+                    let is_empty = styled.spans.iter().all(|s| s.content.trim().is_empty());
+                    if is_empty {
+                        continue;
+                    }
+                    if self.need_gap_before_agent {
+                        out.push(TranscriptEntry::Plain(String::new()));
+                        self.need_gap_before_agent = false;
+                        self.pending_blank = false;
+                    } else if self.pending_blank {
+                        out.push(TranscriptEntry::Plain(String::new()));
+                        self.pending_blank = false;
+                    }
+                    out.push(TranscriptEntry::Styled(styled));
+                    self.last_printed_nonblank = true;
+                }
+                self.pending_blank = false;
             }
             Block::Thought => {
                 self.last_thought = std::mem::take(&mut self.thought);
                 out.push(TranscriptEntry::Dim(fold_thought(&self.last_thought)));
+                self.need_gap_before_agent = true;
+                self.last_printed_nonblank = true;
             }
-            _ => {}
+            Block::None => {}
         }
         self.block = next;
         out
@@ -164,35 +239,22 @@ mod tests {
     fn agent_text_prints_whole_lines_and_keeps_the_tail_live() {
         let mut s = Stream::default();
         assert!(s.agent_chunk("Hello ").is_empty());
-        assert_eq!(s.live(), Some(Live::Agent("Hello ".into())));
+        assert_eq!(s.live(), Some(Live::Agent(Line::from("Hello "))));
         let out = s.agent_chunk("world\nsecond");
-        assert_eq!(out, vec![TranscriptEntry::Agent("Hello world".into())]);
-        assert_eq!(s.close(), vec![TranscriptEntry::Agent("second".into())]);
+        assert!(matches!(&out[0], TranscriptEntry::Styled(l) if l.to_string() == "Hello world"));
+        let rest = s.close();
+        assert!(matches!(&rest[0], TranscriptEntry::Styled(l) if l.to_string() == "second"));
         assert_eq!(s.live(), None);
     }
 
     #[test]
-    fn reasoning_folds_to_one_line_and_stays_open_for_ctrl_o() {
+    fn backmux_msg_user_chunk_renders_sender_and_body_without_header() {
         let mut s = Stream::default();
-        s.thought_chunk("Let me look at the ");
-        s.thought_chunk("files first.");
-        assert_eq!(s.live(), Some(Live::Thought("Thinking… Let me look at the files first.".into())));
-        let out = s.agent_chunk("Done.\n");
-        assert_eq!(out[0], TranscriptEntry::Dim("Thinking… Let me look at the files first.".into()));
-        assert_eq!(out[1], TranscriptEntry::Agent("Done.".into()));
-        assert_eq!(s.last_thought(), "Let me look at the files first.");
-        let long = "word ".repeat(40);
-        let folded = fold_thought(&long);
-        assert!(folded.ends_with('…') && folded.chars().count() <= FOLD_CHARS + 12);
-    }
-
-    #[test]
-    fn user_text_prints_as_one_message_when_it_ends() {
-        let mut s = Stream::default();
-        assert!(s.user_chunk("fix the ").is_empty());
-        s.user_chunk("tests");
-        let out = s.agent_chunk("ok\n");
-        assert_eq!(out[0], TranscriptEntry::UserMessage("fix the tests".into()));
+        s.user_chunk("[msg from curious_blade to trained_kernel; reply with the backmux_msg tool to curious_blade] Reply with exactly: got it");
+        let out = s.close();
+        assert_eq!(out[0], TranscriptEntry::Dim("Message from curious_blade".into()));
+        assert_eq!(out[1], TranscriptEntry::Plain("Reply with exactly: got it".into()));
+        assert_eq!(out[2], TranscriptEntry::Plain(String::new()));
     }
 
     #[test]

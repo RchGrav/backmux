@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use super::input_wrap::{char_display_width, display_width};
 use super::session::Session;
 use super::session_stream::Live;
+use super::tool_render::live_command_tail;
 use super::tools::{ToolLine, ToolStatus};
 use super::turn::Turn;
 
@@ -17,6 +18,7 @@ pub fn status_mark(status: ToolStatus) -> (&'static str, Color) {
         ToolStatus::InProgress => ("◐", Color::Yellow),
         ToolStatus::Completed => ("✓", Color::Green),
         ToolStatus::Failed => ("✗", Color::Red),
+        ToolStatus::Cancelled => ("⊘", Color::Yellow),
     }
 }
 
@@ -41,14 +43,16 @@ pub fn tool_line(t: &ToolLine) -> Line<'static> {
 }
 
 /// The live area's rows for the turn: running tool calls (updating in place
-/// until finished) followed by the active plan checklist.
+/// with live 5-line command tail for running `execute` calls) followed by the
+/// active plan checklist.
 pub fn turn_lines(turn: &Turn, width: usize) -> Vec<Line<'static>> {
-    let mut rows: Vec<Line<'static>> = turn
-        .tools()
-        .running()
-        .iter()
-        .map(|call| tool_line(&call.line()))
-        .collect();
+    let cwd = turn.tools().cwd();
+    let home = turn.tools().home();
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for call in turn.tools().running() {
+        rows.push(tool_line(&call.line_for(cwd, home)));
+        rows.extend(live_command_tail(call));
+    }
     rows.extend(turn.plan().lines(width));
     rows
 }
@@ -80,14 +84,22 @@ pub fn current_activity(session: &Session) -> String {
 /// while a turn is actively running. Returns `None` when idle.
 pub fn working_status_line(session: &Session, width: u16) -> Option<Line<'static>> {
     let elapsed = session.turn_elapsed()?;
-    let secs_text = format_elapsed(elapsed.as_secs());
     let perm_open = session.turn().permission_box().is_some();
-    let activity = if perm_open {
+    let shown_elapsed = if perm_open {
+        session.turn().permission_elapsed().unwrap_or(elapsed)
+    } else {
+        elapsed
+    };
+    let secs_text = format_elapsed(shown_elapsed.as_secs());
+    let stopping = session.is_cancelling();
+    let activity = if stopping {
+        "Stopping".to_string()
+    } else if perm_open {
         "Waiting for permission".to_string()
     } else {
         current_activity(session)
     };
-    let show_esc = session.controlling() && !perm_open;
+    let show_esc = session.controlling() && !perm_open && !stopping;
     let suffix = if show_esc {
         format!(" · {secs_text} · Esc to interrupt")
     } else {
@@ -156,7 +168,7 @@ pub fn agent_panel_lines(
     let cols = usize::from(width.max(10));
     let mut rows = turn_lines(session.turn(), cols);
     match session.live() {
-        Some(Live::Agent(text)) => rows.extend(wrap(&text, cols).into_iter().map(Line::from)),
+        Some(Live::Agent(line)) => rows.push(line),
         Some(Live::Thought(folded)) => {
             rows.extend(
                 wrap(&folded, cols)
@@ -168,6 +180,11 @@ pub fn agent_panel_lines(
     }
     if let Some(b) = session.turn().permission_box() {
         rows.extend(b.lines(width));
+    }
+    for queued in session.queued() {
+        let first_line = queued.lines().next().unwrap_or(queued.as_str()).trim();
+        let text = format!("> {first_line} (queued)");
+        rows.push(Line::from(Span::styled(truncate_to_width(&text, cols), dim)));
     }
     rows
 }

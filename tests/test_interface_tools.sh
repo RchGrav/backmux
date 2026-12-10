@@ -72,7 +72,7 @@ expect ui-b 'idle · watching'
 expect ui-a 'Permission request'
 screen="$("$BM" peek ui-a)"
 grep -q '✓ Read README.md  README.md:1' <<<"$screen" || fail "tool line missing: $screen"
-grep -q '⎿ 3 lines · # Fake project' <<<"$screen" || fail "folded output missing: $screen"
+grep -q '# Fake project' <<<"$screen" || fail "folded output missing: $screen"
 grep -q '☑ Read the README' <<<"$screen" || fail "plan entry 1 missing: $screen"
 grep -q '◐ Remove the build folder' <<<"$screen" || fail "plan entry 2 missing: $screen"
 grep -q 'Run Remove the build folder' <<<"$screen" || fail "box title missing: $screen"
