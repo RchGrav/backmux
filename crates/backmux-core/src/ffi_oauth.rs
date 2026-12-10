@@ -297,9 +297,8 @@ mod tests {
             assert_eq!(port, 0);
         }
 
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        let free_port = probe.local_addr().unwrap().port();
-        drop(probe);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let free_port = listener.local_addr().unwrap().port();
 
         let good = CString::new(format!(
             "https://auth.example.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{free_port}%2Fcb"
@@ -326,13 +325,15 @@ mod tests {
             );
             assert_eq!(port, free_port);
 
-            let relay = bm_oauth_relay_start(
-                good.as_ptr(),
-                &cb,
-                5,
-                err.as_mut_ptr(),
-                err.len(),
-            );
+            let sink: Arc<dyn TunnelSink> = Arc::new(CAbiTunnelSink { cb });
+            let session = RelaySession::start_with_listener(
+                good.to_str().unwrap(),
+                listener,
+                sink,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+            let relay = Box::into_raw(Box::new(bm_oauth_relay_t { inner: session }));
             assert!(!relay.is_null());
             assert_eq!(bm_oauth_relay_port(relay), free_port);
             assert_eq!(bm_oauth_relay_is_expired(relay), 0);

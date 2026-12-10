@@ -145,10 +145,20 @@ fn prompt_block_text(block: &Value) -> String {
 /// logged `session/prompt` request `rec` to other clients.
 pub(crate) fn prompt_chunk_notifications(rec: &EventRecord, session_id: &str, replayed: bool) -> Vec<Value> {
     let blocks = rec.msg.get("params").and_then(|p| p.get("prompt")).and_then(Value::as_array);
+    let msg_meta = rec
+        .msg
+        .get("params")
+        .and_then(|p| p.get("_meta"))
+        .and_then(|m| m.get("backmux"))
+        .and_then(|b| b.get("msg"));
     blocks
         .into_iter()
         .flatten()
         .map(|block| {
+            let mut bm = json!({"seq": rec.seq, "ts_ms": rec.ts_ms, "replayed": replayed});
+            if let Some(m) = msg_meta {
+                bm["msg"] = m.clone();
+            }
             json!({
                 "jsonrpc": "2.0",
                 "method": "session/update",
@@ -158,7 +168,7 @@ pub(crate) fn prompt_chunk_notifications(rec: &EventRecord, session_id: &str, re
                         "sessionUpdate": "user_message_chunk",
                         "content": {"type": "text", "text": prompt_block_text(block)}
                     },
-                    "_meta": {"backmux": {"seq": rec.seq, "ts_ms": rec.ts_ms, "replayed": replayed}}
+                    "_meta": {"backmux": bm}
                 }
             })
         })
@@ -197,7 +207,12 @@ pub(crate) fn replay_notifications_for(rec: &EventRecord, session_id: &str) -> V
         }
         EventDir::Broker if is_turn_event(&rec.msg) => Vec::new(),
         EventDir::Broker => vec![broker_event_notification(rec, session_id, true)],
-        EventDir::C2a if rec.msg.get("method").and_then(Value::as_str) == Some("session/prompt") => {
+        EventDir::C2a
+            if matches!(
+                rec.msg.get("method").and_then(Value::as_str),
+                Some("session/prompt" | "_session/steering")
+            ) =>
+        {
             prompt_chunk_notifications(rec, session_id, true)
         }
         EventDir::C2a => Vec::new(),

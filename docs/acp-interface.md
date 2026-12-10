@@ -231,49 +231,90 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 ## 5. Messages to an ACP agent
 
 1. `backmux msg` stays the one command that people and agents use to send a
-   message. **(agreed)**
-2. When the target is an ACP broker, the broker delivers the message as a
-   `session/prompt`, with the sender in `_meta`. It is never typed into a
-   terminal as text. When the target is a terminal process, delivery is as
-   it is today. **(agreed)**
-3. When a prompt is already running **(filled in; checked against the v2
-   migration guide)**:
-   - A v2 agent accepts a new `session/prompt` during active work: it
-     must not reject it for that reason, and it inserts it at once or holds
-     it in order. The broker sends the message as a prompt.
+   message. ACP agents with Backmux's MCP server injected can also call the
+   `backmux_msg` tool, which binds sender identity from `--session` and
+   invokes `backmux msg --as <id>`. **(built)**
+2. When the target record is an ACP broker (`acp_broker` or `acp _serve`),
+   `backmux msg` routes over `<store>/console/<id>.acp.sock` via
+   `_backmux/msg` (never stealing controller role or emitting
+   `controller_changed`). The broker delivers the message as a
+   `session/prompt` with `_meta.backmux.msg` metadata and never types it into
+   a terminal (`--no-enter` is refused). When the target is a terminal
+   process, delivery is unchanged. **(built)**
+3. When a prompt is already running, the broker is starting up, or the broker
+   is not running:
+   - A v2 agent accepts a new `session/prompt` during active work when the
+     durable queue is empty: the broker forwards the message immediately with
+     a random 128-bit `"idempotencyKey"`.
    - A v1 agent's prompt request lasts the whole turn, and many v1 agents
-     reject a second one. The broker queues the message as the next
-     prompt. `_session/steering`, which `client.rs` sends today, is an
-     extension that some agents advertise in `_meta`; it is not part of
-     ACP, and the broker uses it only when advertised.
-   - `msg` reports whether the message was sent or queued. It never drops
-     the message.
-4. Handoffs between agents can carry structured data: a JSON payload in
-   `_meta`, checked against a schema that the workflow names (section 9).
-   **(agreed)**
+     reject a second one. When `_session/steering` is advertised in
+     `agentCapabilities._meta` and the queue is empty, the broker forwards
+     `_session/steering`; otherwise the broker persists the message in a
+     durable on-disk queue (`<store>/<id>.acp.queue`, mode `0600`, under
+     `flock`, `fsync`ed on temp file and parent directory) and drains entries
+     in the order sent after `initialize` or each `turn_ended`.
+   - The broker binds `<store>/console/<id>.acp.sock` before running the agent
+     `initialize` handshake so `_backmux/ping` and `_backmux/msg` answer
+     immediately during startup (queueing messages and draining them as soon
+     as `initialize` completes).
+   - When the broker is not running (socket missing, connection refused,
+     connection reset, or RPC timeout), `backmux msg` appends directly to the
+     durable queue using the same CLI-generated 128-bit idempotency key and
+     reports the position on stderr. Deduplication matches strictly on the
+     128-bit `idempotencyKey` (both against `.acp.queue` and against
+     already-delivered keys recorded in `.msgs`), never on the 6-hex display
+     ID; a colliding 6-hex ID with a different key is reassigned a fresh ID
+     and returned to the caller so distinct messages are never dropped.
+   - Queued entries are marked `sending` (`fsync`ed) before writing to agent
+     stdin and removed only when the agent answers that entry's matching
+     `session/prompt` request `id` (`result` or `error`; error answers are
+     recorded as `refused by agent: <error>` in `.msgs` and not resent). If a
+     queued entry's real serialized prompt exceeds 4 MiB for the active
+     session ID, it is removed from `.acp.queue` (freeing the 4 MiB queue cap)
+     and recorded in `.msgs` as `not delivered: too large for this agent's
+     session` (masked, deduplicated by key, and logged as `msg_failed`) so the
+     queue holds only deliverable entries and moves on without spinning.
+     Pending/sending entries survive agent exits, broker restarts, and
+     `backmux purge` (`backmux rm` removes them with the record). Non-UTF-8 or
+     malformed lines are preserved verbatim as raw bytes with a single warning
+     on stderr (without quoting their contents).
+   - Each ACP broker enforces the 20-messages-per-minute rate limit (`-32003`,
+     monotonic clock online and checked on offline queue too) and validates
+     sender names against ID, alias, or `name@machine` rules (`-32602`). The
+     queue holds up to 64 messages (and 4 MiB total), and serialized prompts
+     exceeding 4 MiB are refused at acceptance time; when full, both the
+     broker (`-32002`) and offline `backmux msg` refuse with a non-zero exit
+     and leave existing queued messages untouched. `backmux msg <target>
+     --received` lists `.msgs` history entries and pending queue entries with
+     secret values masked. **(built)**
+4. Handoffs between agents can carry structured data: an optional JSON object
+   `payload` in `_meta.backmux.msg` is accepted and forwarded by `_backmux/msg`
+   **(built)**; schema checking against a workflow schema belongs to
+   section 9 **(agreed, not yet built)**.
 5. Messages between machines go over the link between linked machines.
-   There is no second protocol between machines. **(agreed)**
+   There is no second protocol between machines. **(built)**
 6. The broker shows each prompt to the other clients. When the controller
    sends `session/prompt`, the broker logs it and sends it to every other
    joined client as `session/update` notifications with `sessionUpdate`
-   `user_message_chunk`, one per content block. A text block keeps its
+   `user_message_chunk`, one per content block. When a prompt comes from
+   `_backmux/msg` or the durable queue, every joined client (both controller
+   and observers) receives `user_message_chunk`. A text block keeps its
    text. Another block becomes a placeholder such as `[image]` or
-   `[resource: <uri>]`. The sender does not receive its own prompt back. A
-   client that joins later receives the prompt in the replay, before the
-   agent's reply. Secret values are masked, as in the rest of the log.
-   **(filled in, 2026-12-09)**
+   `[resource: <uri>]`. A client that joins later receives the prompt in the
+   replay, before the agent's reply. Secret values are masked in the event
+   log, `user_message_chunk`, and `.msgs`. **(built)**
 7. The broker reports turn state as `_backmux/event` notifications. A turn
    is the time while at least one forwarded prompt has no response from
    the agent. The broker sends `{"type": "turn_started"}` when it forwards
-   the first prompt. It sends `{"type": "turn_ended", "stopReason": ...}`
-   when the last response arrives. After an error response, `stopReason` is
-   null and `error` holds the message; when the agent exits during a turn,
-   `error` is `"agent exited"`. The log keeps both events, but the replay
-   leaves them out. Instead, a client that joins during a turn receives
-   `turn_started` at the end of the replay, before the `replay_complete`
-   marker. The interface shows "running" on the left of its status line
-   during a turn, in the controlling pane and in watching panes.
-   **(filled in, 2026-12-09)**
+   the first prompt, `{"type": "turn_ended", "stopReason": ...}` when the
+   last response arrives, and `{"type": "msg_queued", "id": ..., "from": ...,
+   "position": ...}` when a message is queued. After an error response,
+   `stopReason` is null and `error` holds the message; when the agent exits
+   during a turn, `error` is `"agent exited"`. The log keeps turn events,
+   and a client that joins during a turn receives `turn_started` at the end
+   of the replay, before `replay_complete`. The interface shows "running" on
+   the left of its status line during a turn, in both controlling and
+   watching panes, and prints a notice on `msg_queued`. **(built)**
 8. A client can name itself in `initialize` with
    `_meta.backmux.client.name`. The broker removes control characters and
    keeps at most 64 characters. The interface sends "<chat name>'s
@@ -284,8 +325,7 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
    `client_overflow` and `client_closed` (`clientName`),
    `permission_requested` (`controllerName`) and `permission_answered`
    (`answeredByName`) carry the names, so the interface says "Control
-   moved to rich's interface" rather than a client number. **(filled in,
-   2026-12-09)**
+   moved to rich's interface" rather than a client number. **(built)**
 9. The broker sends an agent's `session/request_permission` to the
    controller only. It also sends every joined client a `_backmux/event`
    of type `permission_requested` (`toolCall`, `controller`,
@@ -293,7 +333,7 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
    `outcome`, `answeredBy`, `answeredByName`) when the controller answers
    or `session/cancel` answers it cancelled. The log keeps both, and the
    replay sends both, so a watching pane counts the open requests and
-   shows "waiting for <controller name>". **(filled in, 2026-12-09)**
+   shows "waiting for <controller name>". **(built)**
 
 ## 6. The Backmux interface
 

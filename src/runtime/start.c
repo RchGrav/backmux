@@ -984,6 +984,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     }
     int recipe_argc = prior ? prior->argc : argc;
     char **recipe_argv = prior ? prior->argv : launch_argv;
+    if (backmux_argv_is_acp_broker(recipe_argc, recipe_argv)) {
+        r.acp_broker = true;
+        r.has_acp_broker = true;
+    }
     int write_rc = backmux_write_record_atomic(store->record_dir, &r, recipe_argc, recipe_argv,
                                             record_path, sizeof(record_path));
     backmux_store_unlock(record_lock);

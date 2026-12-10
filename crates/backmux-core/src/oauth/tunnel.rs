@@ -111,7 +111,6 @@ impl TunnelListener {
         sink: Arc<dyn TunnelSink>,
         timeout: Duration,
     ) -> Result<Self, OAuthError> {
-        let mut listeners = Vec::new();
         let primary_addr = if redirect_host == "[::1]" {
             format!("[::1]:{port}")
         } else {
@@ -120,6 +119,27 @@ impl TunnelListener {
         let primary = TcpListener::bind(&primary_addr).map_err(|e| {
             OAuthError::BindFailed(format!("failed to bind {primary_addr}: {e}"))
         })?;
+        Self::start_listeners(primary, redirect_host.eq_ignore_ascii_case("localhost"), sink, timeout)
+    }
+
+    /// Starts a `TunnelListener` from an already-bound `TcpListener` (used in
+    /// tests to avoid bind-drop-rebind port races under parallel test load).
+    #[cfg(test)]
+    pub(crate) fn from_listener(
+        primary: TcpListener,
+        sink: Arc<dyn TunnelSink>,
+        timeout: Duration,
+    ) -> Result<Self, OAuthError> {
+        Self::start_listeners(primary, false, sink, timeout)
+    }
+
+    fn start_listeners(
+        primary: TcpListener,
+        also_bind_v6: bool,
+        sink: Arc<dyn TunnelSink>,
+        timeout: Duration,
+    ) -> Result<Self, OAuthError> {
+        let mut listeners = Vec::new();
         let actual_port = primary
             .local_addr()
             .map_err(|e| {
@@ -131,7 +151,7 @@ impl TunnelListener {
         })?;
         listeners.push(primary);
 
-        if redirect_host.eq_ignore_ascii_case("localhost") {
+        if also_bind_v6 {
             if let Ok(v6) = TcpListener::bind(format!("[::1]:{actual_port}")) {
                 if v6.set_nonblocking(true).is_ok() {
                     listeners.push(v6);

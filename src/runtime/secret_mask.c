@@ -52,6 +52,15 @@ struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_st
     return m;
 }
 
+int backmux_secret_mask_buf(struct backmux_secret_masker *m, const void *buf, size_t len,
+                            uint8_t **out, size_t *out_len) {
+    *out = NULL;
+    *out_len = 0;
+    if (!m || !m->masker || len == 0) return 0;
+    char err[128] = {0};
+    return bm_masker_apply(m->masker, buf, len, out, out_len, err, sizeof(err)) == BM_OK ? 1 : -1;
+}
+
 int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len) {
     if (len == 0) return 0;
     if (!m || !m->masker) return backmux_write_all(fd, buf, len);

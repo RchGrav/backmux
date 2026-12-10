@@ -6,6 +6,7 @@
 //! secret values in outputs.
 
 pub mod discovery;
+pub mod msg_tool;
 pub mod registry;
 pub mod upstream;
 
@@ -19,6 +20,7 @@ use crate::mcp::discovery::{
     discovery_tools, exposed_tools, handle_call, handle_delegate, handle_describe,
     handle_exposed_call, render_catalog, text_result,
 };
+use crate::mcp::msg_tool::handle_msg;
 use crate::mcp::registry::{McpError, McpRegistry};
 use crate::mcp::upstream::UpstreamPool;
 use crate::vault::mask::SecretMasker;
@@ -266,6 +268,12 @@ impl McpServer {
                     &self.masker,
                 )
             }
+            "backmux_msg" => handle_msg(
+                &arguments,
+                &self.config.backmux_bin,
+                &self.config.session_id,
+                &self.masker,
+            ),
             "backmux_delegate" => {
                 let agent = arguments
                     .get("agent")
@@ -399,9 +407,10 @@ done
                 .collect();
             assert_eq!(responses.len(), 5);
 
-            // 1. tools/list returns the 4 compact discovery tools.
+            // 1. tools/list returns the 5 compact discovery tools including backmux_msg.
             let tools = responses[1]["result"]["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 4);
+            assert_eq!(tools.len(), 5);
+            assert!(tools.iter().any(|t| t["name"] == "backmux_msg"));
 
             // 2. backmux_catalog includes session identity and registered server with tags.
             let catalog_text = responses[2]["result"]["content"][0]["text"].as_str().unwrap();

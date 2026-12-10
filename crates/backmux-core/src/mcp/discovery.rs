@@ -1,9 +1,10 @@
 //! Context-efficient MCP tool discovery and scoped passthrough routing.
 //!
-//! Default discovery mode exposes 4 compact tools (`backmux_catalog`,
-//! `backmux_describe`, `backmux_call`, `backmux_delegate`) modeled on
-//! `src/cli/help/tasks/index.txt`. Scoped passthrough mode (`--expose s1,s2`)
-//! exposes native `tools/list` schemas for only those registered servers.
+//! Default discovery mode exposes 5 compact tools (`backmux_catalog`,
+//! `backmux_describe`, `backmux_call`, `backmux_msg`, `backmux_delegate`)
+//! modeled on `src/cli/help/tasks/index.txt`. Scoped passthrough mode
+//! (`--expose s1,s2`) exposes native `tools/list` schemas for only those
+//! registered servers.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::mcp::msg_tool::backmux_msg_tool_def;
 use crate::mcp::registry::McpError;
 use crate::mcp::upstream::{UpstreamPool, DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
 use crate::vault::mask::SecretMasker;
@@ -34,7 +36,7 @@ Process Management
   check     Read recent output         backmux logs <name> --tail 30
   cleanup   Stop a process             backmux stop <name>";
 
-/// Returns the 4 compact discovery tool definitions for `tools/list`.
+/// Returns the 5 compact discovery tool definitions for `tools/list`.
 pub fn discovery_tools() -> Vec<Value> {
     vec![
         json!({
@@ -71,6 +73,7 @@ pub fn discovery_tools() -> Vec<Value> {
                 "required": ["target"]
             }
         }),
+        backmux_msg_tool_def(),
         json!({
             "name": "backmux_delegate",
             "description": "Send a task to another agent or launch a subagent harness and assign work.",

@@ -4,21 +4,26 @@ usage: backmux msg <target> <text>... [--stdin] [--no-enter] [--as <pane>]
 
 Message a process or person
 
-Send a message to a managed process or an inbox. Terminal and pipe-input
-processes receive it as program input, behind a header naming the sender,
-the receiver and how to reply, followed by Enter by default:
+Send a message to a managed process, an ACP broker, or an inbox. Terminal and
+pipe-input processes receive it as program input, behind a header naming the
+sender, the receiver, and how to reply, followed by Enter by default:
 
   [msg from <sender> to <receiver>;
    reply: backmux msg --as <receiver> <sender> "..."] <text>
 
 The header is one line; it is shown on two here.
 
+ACP brokers (backmux acp --serve) receive messages as ACP session/prompt
+requests with structured sender metadata instead of typed terminal text. When
+Backmux's MCP server is attached to the session, the header directs replies
+through the backmux_msg MCP tool.
+
 To type text into a program as it is, use backmux send. Messages to an
 outside sender or a person's chat name are stored in that inbox.
 
 SEND OPTIONS
   --stdin          append text read from stdin
-  --no-enter       omit Enter after program input
+  --no-enter       omit Enter after program input (refused for ACP brokers)
   --as <pane>      send from <pane>, one of the panes this command runs for
   --               treat remaining arguments as text, including leading dashes
   --wait-reply     from outside a managed process, send and wait for the first
@@ -28,9 +33,11 @@ SEND OPTIONS
 
 RECEIVED-MESSAGE HISTORY
   --received [<id>]
-                   list a process's delivered messages, or read one by delivery
-                   ID. Supply the target, or omit it inside the recipient
-                   process. Use inbox to read an outside sender's messages.
+                   list a process's delivered messages, or read one by its
+                   delivery ID. Supply the target, or omit it inside the
+                   recipient process. For an ACP broker, pending queued
+                   messages are also listed and marked queued. Use inbox to
+                   read an outside sender's messages.
 
 OTHER MACHINES
 <target> may be <name>@<machine>, a process on a remote machine or on a
@@ -55,16 +62,33 @@ name on stderr. Replies use the command in the header.
 sequences are stripped; multiline text uses bracketed paste when enabled,
 otherwise line breaks become spaces. Outside inboxes retain message text.
 
-Sending to a process prints a delivery ID on stdout; sending to an outside
-inbox prints no ID. --wait-reply then prints the first new inbox message.
-It does not correlate replies with a request or restrict them to one sender.
-Delivery does not establish task completion; application input queueing
-depends on the receiving program.
+Sending to a process or ACP broker prints a six-character delivery ID on
+stdout; sending to an outside inbox prints no ID. --wait-reply then prints
+the first new inbox message. It does not correlate replies with a request or
+restrict them to one sender. Delivery does not establish task completion;
+application input queueing depends on the receiving program.
 
-server processes (-d, -dw) have no input console and reject messages
-(exit 10). Each receiving process accepts at most 20 messages per minute;
-outside inboxes do not use this limit. Sender headers provide reply
-addresses, not authenticated identity.
+ACP BROKER DELIVERY AND QUEUEING
+An idle ACP broker, or a busy ACP v2 broker, forwards a message immediately
+as a session/prompt when its queue is empty, and prints nothing on stderr.
+If the queue already holds messages, or if the broker is starting up, busy
+with an ACP v1 agent (without advertised steering), or not running, msg
+writes the message to a durable queue in the store and prints its queue
+position on stderr. Queued messages stay on disk until the agent answers its
+matching session/prompt request; they survive agent exits, broker restarts,
+and backmux purge (backmux rm removes them with the record), and are
+delivered in the order sent as soon as the broker is ready or finishes a
+turn. After a crash or restart while sending, the message is resent: ACP v2
+agents deduplicate by idempotency key, while ACP v1 agents may receive it
+twice. Each ACP broker holds at most 64 queued messages (4 MiB total); when
+the queue is full or a serialized prompt exceeds 4 MiB, msg exits non-zero
+without dropping queued messages. --no-enter is refused on ACP brokers
+(exit 1).
+
+Other server processes (-d, -dw) have no input console and reject messages
+(exit 10). Each terminal, pipe-input process, or ACP broker accepts at most
+20 messages per minute; outside inboxes do not use this limit. Sender headers
+provide reply addresses, not authenticated identity.
 
 --wait-reply accepts whole milliseconds and exits 7 on timeout or 8 if the
 inbox expires. See backmux help messaging, inbox, monitor, and set.
