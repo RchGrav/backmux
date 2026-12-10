@@ -29,6 +29,7 @@ pub trait TunnelSink: Send + Sync {
     fn on_open(&self, conn_id: u32, port: u16);
     fn on_data(&self, conn_id: u32, data: &[u8]);
     fn on_close(&self, conn_id: u32);
+    fn on_complete(&self) {}
 }
 
 struct ConnHandle {
@@ -53,6 +54,12 @@ impl TunnelState {
         self.shutdown.load(Ordering::Acquire)
             || self.completed.load(Ordering::Acquire)
             || Instant::now() >= self.deadline
+    }
+
+    fn mark_completed(&self) {
+        if !self.completed.swap(true, Ordering::AcqRel) {
+            self.sink.on_complete();
+        }
     }
 
     fn alloc_conn_id(&self) -> u32 {
@@ -189,6 +196,19 @@ impl TunnelListener {
         self.state.completed.load(Ordering::Acquire) || Instant::now() >= self.state.deadline
     }
 
+    pub fn remaining_ms(&self) -> u64 {
+        if self.state.completed.load(Ordering::Acquire) {
+            return 0;
+        }
+        let now = Instant::now();
+        if now >= self.state.deadline {
+            return 0;
+        }
+        let rem = self.state.deadline.saturating_duration_since(now);
+        let ms = rem.as_nanos().div_ceil(1_000_000);
+        ms.clamp(1, i32::MAX as u128) as u64
+    }
+
     /// Enqueues remote response bytes (`SHIM_TCP_DATA`) onto the connection's
     /// bounded non-blocking writer channel so a stalled local client never
     /// blocks the caller's poll loop.
@@ -232,7 +252,7 @@ impl TunnelListener {
             if handle.rx_bytes.load(Ordering::Acquire) > 0
                 && handle.tx_bytes.load(Ordering::Acquire) > 0
             {
-                self.state.completed.store(true, Ordering::Release);
+                self.state.mark_completed();
             }
         }
     }
@@ -431,7 +451,7 @@ fn write_loop(
     }
     let _ = stream.shutdown(Shutdown::Both);
     if rx_bytes.load(Ordering::Acquire) > 0 && tx_bytes.load(Ordering::Acquire) > 0 {
-        state.completed.store(true, Ordering::Release);
+        state.mark_completed();
     }
 }
 
@@ -463,6 +483,6 @@ fn read_loop(
         state.sink.on_close(conn_id);
     }
     if rx_bytes.load(Ordering::Acquire) > 0 && tx_bytes.load(Ordering::Acquire) > 0 {
-        state.completed.store(true, Ordering::Release);
+        state.mark_completed();
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::allowlist::AllowList;
 use crate::sandbox::http::init_blocked_log;
+use crate::sandbox::policy_watch::PolicyStore;
 use crate::sandbox::relay::relay_with_policy;
 use crate::sandbox::server::{reload_proxy, run_proxy_server, ProxyServerConfig};
 use crate::sandbox::unix_sock::connect_unix_nofollow;
@@ -8,8 +9,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::thread;
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -171,9 +171,13 @@ fn closed_client_relay_uses_near_zero_cpu() {
     // Close client side immediately so proxy_client sees POLLHUP!
     drop(client_end);
 
+    let policy = Arc::new(PolicyStore::new(AllowList::new(
+        "t",
+        &["127.0.0.1".to_string()],
+    )));
+    let snap = policy.snapshot();
     let ctx = ProxyContext {
-        allowlist: Arc::new(RwLock::new(AllowList::new("t", &["127.0.0.1".to_string()]))),
-        generation: Arc::new(AtomicU64::new(1)),
+        policy,
         allow_loopback: true,
         blocked_log: init_blocked_log(&std::env::temp_dir()),
     };
@@ -182,7 +186,7 @@ fn closed_client_relay_uses_near_zero_cpu() {
         let mut ts0: libc::timespec = unsafe { std::mem::zeroed() };
         let mut ts1: libc::timespec = unsafe { std::mem::zeroed() };
         unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts0) };
-        relay_with_policy(proxy_client, upstream, &ctx, "127.0.0.1", 1, true);
+        relay_with_policy(proxy_client, upstream, &ctx, "127.0.0.1", snap, true);
         unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts1) };
         let ns0 = (ts0.tv_sec as i64) * 1_000_000_000 + ts0.tv_nsec as i64;
         let ns1 = (ts1.tv_sec as i64) * 1_000_000_000 + ts1.tv_nsec as i64;

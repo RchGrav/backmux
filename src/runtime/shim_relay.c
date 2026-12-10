@@ -49,12 +49,6 @@ static void on_signal(int sig) {
     errno = saved;
 }
 
-static int64_t mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 struct relay {
     char **transport;
     const char *id, *machine;
@@ -166,7 +160,7 @@ static void disconnect(struct relay *r) {
     r->up = false;
     shim_apply_reconnect(&r->a);
     r->acked = r->a.applied;
-    r->retry_at = mono_ms() + r->backoff_ms;
+    r->retry_at = backmux_monotonic_ms() + r->backoff_ms;
     r->backoff_ms = r->backoff_ms * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : r->backoff_ms * 2;
 }
 
@@ -203,8 +197,8 @@ static void connect_once(struct relay *r) {
             window(r);
             send_input(r, r->held_at, r->held, r->held_len);
             if (r->ending) send_signal(r, r->killed ? SIGKILL : r->ending);
-            if (r->ending && !r->killed) r->end_by = mono_ms() + KILL_AFTER_MS; /* from when it can arrive */
-            r->rx_ms = r->ping_ms = r->ack_ms = mono_ms();
+            if (r->ending && !r->killed) r->end_by = backmux_monotonic_ms() + KILL_AFTER_MS; /* from when it can arrive */
+            r->rx_ms = r->ping_ms = r->ack_ms = backmux_monotonic_ms();
             r->tries = 0;
             r->backoff_ms = 1000;
             r->told = false;
@@ -229,17 +223,21 @@ static void last_ack(struct relay *r) {
     unsigned char at[8];
     remote_put_u64(at, r->a.applied);
     shim_apply_drop_place(&r->a);
-    if (r->up && remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0) {
-        int64_t until = mono_ms() + 3000;
-        while (remote_link_queued(&r->link) && mono_ms() < until && remote_link_flush(&r->link) == 0) {
-            struct pollfd p = {.fd = r->t.in, .events = POLLOUT};
-            (void)poll(&p, 1, 100);
-        }
-        struct pollfd p = {.fd = r->t.out, .events = POLLIN};
-        while (mono_ms() < until && poll(&p, 1, 100) >= 0) {
-            char buf[4096];
-            if (read(r->t.out, buf, sizeof(buf)) == 0) break;
-        }
+    if (!r->up || remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) != 0) return;
+    int64_t until = backmux_monotonic_ms() + 3000, left;
+    while (remote_link_queued(&r->link) && remote_link_flush(&r->link) == 0 && remote_link_queued(&r->link) &&
+           (left = until - backmux_monotonic_ms()) > 0) {
+        struct pollfd p = {.fd = r->t.in, .events = POLLOUT};
+        int ready = poll(&p, 1, (int)left);
+        if (ready == 0 || (ready < 0 && errno != EINTR)) break;
+    }
+    for (struct pollfd p = {.fd = r->t.out, .events = POLLIN}; (left = until - backmux_monotonic_ms()) > 0;) {
+        int ready = poll(&p, 1, (int)left);
+        if (ready == 0 || (ready < 0 && errno != EINTR)) break;
+        if (ready < 0) continue;
+        char buf[4096];
+        ssize_t n = read(r->t.out, buf, sizeof(buf));
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) break;
     }
 }
 
@@ -274,12 +272,12 @@ static void collected(struct relay *r) {
     r->collect = r->attached = false;
     r->ending = r->kills = 0, r->killed = false;
     disconnect(r);
-    r->retry_at = mono_ms(), r->backoff_ms = 1000;
+    r->retry_at = backmux_monotonic_ms(), r->backoff_ms = 1000;
 }
 
 static void end_there(struct relay *r, int sig) {
-    if (!r->ending) r->ending = sig, r->end_by = mono_ms() + KILL_AFTER_MS;
-    if (!r->up) r->retry_at = mono_ms(); /* try the machine now */
+    if (!r->ending) r->ending = sig, r->end_by = backmux_monotonic_ms() + KILL_AFTER_MS;
+    if (!r->up) r->retry_at = backmux_monotonic_ms(); /* try the machine now */
     send_signal(r, sig);
 }
 
@@ -310,7 +308,7 @@ static void state(struct relay *r, const unsigned char *p) {
 }
 
 static void frame(struct relay *r, const struct remote_frame *f) {
-    r->rx_ms = mono_ms();
+    r->rx_ms = backmux_monotonic_ms();
     if (f->type == SHIM_STATE && f->len >= 17) {
         state(r, f->payload);
     } else if (f->type == SHIM_LOG && f->len >= 8) {
@@ -372,7 +370,7 @@ static void signals(struct relay *r) {
 /* Acknowledges what is applied, at most every ACK_MS or ACK_BYTES, and
  * asks for an answer when the connection has been quiet. */
 static void timers(struct relay *r) {
-    int64_t now = mono_ms();
+    int64_t now = backmux_monotonic_ms();
     if (r->a.applied > r->acked && (r->a.applied - r->acked >= ACK_BYTES || now - r->ack_ms >= ACK_MS)) {
         unsigned char at[8];
         remote_put_u64(at, r->a.applied);
@@ -395,7 +393,7 @@ static int run(struct relay *r) {
     for (;;) {
         if (r->a.exited && !r->collect) return finish(r);
         if (r->a.exited) collected(r);
-        int64_t now = mono_ms();
+        int64_t now = backmux_monotonic_ms();
         if (r->ending && !r->killed && r->up && now >= r->end_by) send_signal(r, SIGKILL), r->killed = true;
         if (r->ending && !r->up && !r->told) {
             say("%s cannot be reached now; the signal goes there when it can be", r->machine);
@@ -412,9 +410,15 @@ static int run(struct relay *r) {
             connect_once(r);
             continue;
         }
-        int64_t wait = r->up ? ACK_MS : r->retry_at - now;
-        if (r->ending && !r->killed && r->up && r->end_by - now < wait) wait = r->end_by - now;
-        int timeout = wait > 0 ? (int)wait : 0;
+        int64_t wait = r->up ? r->ping_ms + PING_MS - now : r->retry_at - now;
+        if (r->up) {
+            int64_t sil = r->rx_ms + SILENT_MS - now, oa = shim_oauth_next_ms(&r->oauth);
+            if (sil < wait) wait = sil;
+            if (r->a.applied > r->acked && r->ack_ms + ACK_MS - now < wait) wait = r->ack_ms + ACK_MS - now;
+            if (r->ending && !r->killed && r->end_by - now < wait) wait = r->end_by - now;
+            if (oa >= 0 && oa < wait) wait = oa;
+        }
+        int timeout = wait <= 0 ? 0 : (wait > INT_MAX ? INT_MAX : (int)wait);
         struct pollfd p[5] = {{.fd = r->hung_up ? -1 : STDIN_FILENO, .events = POLLIN}, {.fd = g_sig[0], .events = POLLIN},
                               {.fd = r->up ? r->t.out : -1, .events = POLLIN},
                               {.fd = r->up && remote_link_queued(&r->link) ? r->t.in : -1, .events = POLLOUT},
@@ -433,7 +437,7 @@ static int run(struct relay *r) {
         timers(r);
         if (remote_link_flush(&r->link) != 0 || r->link.closed) {
             disconnect(r);
-            if (r->again) r->again = false, r->retry_at = mono_ms(), r->backoff_ms = 1000;
+            if (r->again) r->again = false, r->retry_at = backmux_monotonic_ms(), r->backoff_ms = 1000;
         } else if (remote_link_queued(&r->link) < SHIM_OAUTH_QUEUE_MAX) {
             shim_oauth_drain(&r->oauth, &r->link);
         }
@@ -489,7 +493,7 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     shim_oauth_init(&r.oauth);
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0 || read(fd, &r.session, sizeof(r.session)) != (ssize_t)sizeof(r.session))
-        r.session = (uint64_t)getpid() << 32 ^ (uint64_t)mono_ms() ^ (uint64_t)time(NULL) << 20;
+        r.session = (uint64_t)getpid() << 32 ^ (uint64_t)backmux_monotonic_ms() ^ (uint64_t)time(NULL) << 20;
     if (fd >= 0) close(fd);
     return run(&r);
 }

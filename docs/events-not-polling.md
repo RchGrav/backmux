@@ -80,7 +80,27 @@ merged 2026-12-10): `src/platform/event_wait.c` is the shared helper, and
 `client.c` and `start.c` no longer wait on timers. `backmux run -- true`
 went from about 930 ms to about 24 ms.
 
-### Table 2: timeouts with an event already present, and fixed slices
+Step 2 is done (branch `events-step2`): `src/sandbox/sandbox_linux_net.c`
+waits with no timeout; the host Rust sandbox proxy (`policy_watch.rs`,
+`relay.rs`, `body.rs`, `http.rs`, `server.rs`) wakes active connections on
+a per-generation wake pipe when the allow list changes and waits the exact
+remaining idle timeout; `src/runtime/shim_relay.c` waits until the next
+ping, silence, acknowledgment, kill, or sign-in deadline and wakes on
+sign-in completion via the `shim_oauth` wake pipe; `src/shim/holder.c`
+uses a `SIGCHLD` self-pipe with no idle base timeout (falling back to
+250 ms only if pipe creation fails) and exact drain time; and fixed poll
+slices in `src/runtime/linked_held.c`, `src/runtime/shim_relay.c`,
+`src/runtime/remote_agent.c`, `src/runtime/remote_signin.c`, `src/term/tty.c`
+(mislisted below as `src/viewer/tty.c`), and `src/runtime/remote_connect.c`
+now wait for the exact remaining deadline or an event. Dedicated wakeup
+and idle tests in `tests/test_events_step2.sh`, `tests/shim_oauth_test.c`,
+and `crates/backmux-core` cover the sandbox net bridge, sandbox proxy,
+`holder.c`, and `shim_relay.c`; the remaining fixed-slice edits in
+`linked_held.c`, `remote_agent.c`, `remote_signin.c`, `remote_connect.c`,
+and `src/term/tty.c` are covered by code review and existing functional
+suites rather than dedicated timing tests.
+
+### Table 2: timeouts with an event already present, and fixed slices (done)
 
 | Place | Now | Change |
 | --- | --- | --- |
