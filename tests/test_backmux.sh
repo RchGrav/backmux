@@ -7207,6 +7207,7 @@ run_test "a closed terminal is reported at once, in both console modes" test_con
 run_test "send --wait is let go when the program closes its terminal" test_send_wait_lets_go_when_the_terminal_closes
 run_test "a restarted process keeps its console while the previous run's broker finishes, in both console modes" test_restart_keeps_its_console
 run_test "end waits for the program's exit on events, not a timer" test_end_waits_on_events
+run_test "wait --exit waits for the exit on events, not a timer, and removes an --rm process" test_wait_exit_waits_on_events
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
 run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame

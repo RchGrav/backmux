@@ -1,4 +1,4 @@
-# tests/test_signal_wait.sh - backmux end waits for the program's exit on an
+# tests/test_signal_wait.sh - backmux end and wait --exit wait for the program's exit on an
 # event (the record folder, the program's pid), not on a timer. Sourced by
 # test_backmux.sh, which registers these with run_test; it uses the helpers of
 # test_backmux.sh. Why a file of its own: the 500-line rule (AGENTS.md).
@@ -22,4 +22,31 @@ print(f"rc={rc} took={took:.2f}s switches={switches}")
 sys.exit(0 if rc == 0 and 1.0 <= took < 5 and switches <= 15 else 1)
 PY
   [ "$("$BACKMUX_TEST_BIN" wait slowend --exit --timeout 2000)" = 0 ] || { echo "slowend did not exit with 0" >&2; return 1; }
+}
+
+# backmux wait --exit for a terminal process and for an --rm process (removed
+# once its exit is stamped): it prints the exit code once the program exits,
+# 2.5 s after it starts, and while it waits it wakes only for events. A 100 ms
+# timer made it switch at least 25 times.
+test_wait_exit_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux getrusage"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  python3 - "$BACKMUX_TEST_BIN" >"$TEST_ROOT/wait-exit.out" <<'PY' || { cat "$TEST_ROOT/wait-exit.out" >&2; return 1; }
+import resource, subprocess, sys, time
+bm, bad = sys.argv[1], 0
+for name, mode, want in (("slowexit", "-dt", "3"), ("slowrm", "-d", "4")):
+    extra = ["--rm"] if name == "slowrm" else []
+    subprocess.run([bm, mode, *extra, "--name", name, "--", "sh", "-c", f"sleep 2.5; exit {want}"],
+                   stdout=subprocess.DEVNULL, check=True)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
+    start = time.monotonic()
+    p = subprocess.run([bm, "wait", name, "--exit", "--timeout", "8000"], capture_output=True, text=True)
+    took = time.monotonic() - start
+    switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
+    print(f"{name}: printed={p.stdout.strip()!r} rc={p.returncode} took={took:.2f}s switches={switches} {p.stderr.strip()}")
+    if p.stdout.strip() != want or p.returncode != 0 or not 1.5 <= took < 7 or switches > 12:
+        bad = 1
+sys.exit(bad)
+PY
+  if out_has slowrm "$BACKMUX_TEST_BIN" ps -a; then echo "the --rm process was not removed" >&2; return 1; fi
 }

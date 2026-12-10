@@ -132,8 +132,7 @@ static bool call_ended_now(const struct backmux_store *store, const char *id, pi
         return backmux_auto_removed_exit(store, id, &code);
     }
     enum run_state st = backmux_eval_state(&cur, backmux_boot_id_or_null(boot));
-    uint64_t here = backmux_current_pid_ns();
-    if (cur.pid > 0 && (cur.pid_ns == 0 || here == 0 || cur.pid_ns == here)) *pid = cur.pid;
+    *pid = backmux_record_watch_pid(&cur);
     backmux_free_run_record(&cur);
     return st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE;
 }
@@ -143,25 +142,18 @@ static bool call_ended_now(const struct backmux_store *store, const char *id, pi
  * the program's pid exits. */
 static bool call_ended_within(const struct backmux_store *store, const char *id, int ms) {
     int64_t until = backmux_monotonic_ms() + (ms > 0 ? ms : 0);
-    struct backmux_event_watch watch;
-    backmux_event_watch_init(&watch);
-    bool armed = false, ended = false;
+    struct backmux_record_watch rw;
+    backmux_record_watch_init(&rw, store->record_dir);
+    bool ended = false;
     for (;;) {
         pid_t pid;
         if ((ended = call_ended_now(store, id, &pid))) break;
         int64_t left = until - backmux_monotonic_ms();
         if (left <= 0) break;
-        if (!armed) {
-            (void)backmux_event_watch_add_dir(&watch, store->record_dir);
-            if (pid > 0) (void)backmux_event_watch_add_pid(&watch, pid);
-            armed = true;
-            continue; /* read again: a change before the watch was set is not missed */
-        }
-        /* A record folder the system cannot watch: look again every 100 ms. */
-        int wait_ms = watch.watching_path ? (int)left : left < 100 ? (int)left : 100;
-        (void)backmux_event_watch_wait(&watch, wait_ms);
+        if (backmux_record_watch_arm(&rw, pid)) continue; /* read again with the watch set */
+        backmux_record_watch_wait(&rw, left);
     }
-    backmux_event_watch_close(&watch);
+    backmux_record_watch_close(&rw);
     return ended;
 }
 
