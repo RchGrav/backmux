@@ -81,8 +81,10 @@ agent may reach. Choose a role:
   system                  Your whole machine as your user, no sandbox
   <policy>                A policy file in ~/.config/backmux/policies/ (a file
                           named like a role above replaces that role)
-No role asks permission for each action. Esc starts no agent; the next prompt
-opens the screen again. --dangerously-skip-permissions skips the screen.
+No role asks permission for each action. The chosen role and folders also
+apply to agents that /agent starts later without --policy. Esc starts no
+agent; the next prompt opens the screen again. --dangerously-skip-permissions
+skips the screen.
 
 Access screen keys:
   Up / Down, k / j        Move selection

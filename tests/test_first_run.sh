@@ -405,6 +405,7 @@ EOF
   expect "$h5" "fr5-$tag" 'Summary'
   send_case "$h5" "fr5-$tag" -k Enter
   expect "$h5" "fr5-$tag" 'Setup saved: agent features on, default agent claude-acp'
+  pick_access "$h5" "fr5-$tag"
   expect "$h5" "fr5-$tag" 'Starting Claude Code'
   [ "$(cfg_get "$h5" default-agent)" = "claude-acp" ] || fail "fr5-$tag wizard default-agent != claude-acp"
   [ "$(cfg_get "$h5" start)" = "interface" ] || fail "fr5-$tag wizard start != interface"
