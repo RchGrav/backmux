@@ -97,7 +97,7 @@ static bool refresh(struct mux_scroll *s) {
      * lays out a screen, the larger part of a wheel step's cost. */
     if (at && at == s->end_at && s->cols == s->end_cols && s->rows == s->end_rows) return true;
     s->drawn = false;
-    if (th_reader_line_range(s->r, &s->first, &s->last) != TH_OK) return false;
+    if (th_reader_line_range(s->r, &s->first, &s->last) != TH_OK || s->first == 0 || s->last < s->first) return false;
     th_state *end = NULL;
     if (th_state_create(&end, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) return false;
     if (th_layout_viewport(s->r, 0, 0, (uint32_t)s->cols, (uint32_t)s->rows, TH_NO_TIME, end) != TH_OK) {
