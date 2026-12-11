@@ -137,7 +137,7 @@ open_crtrec_in_manager() {
 "$BM" manager export plainsh html "$TEST_ROOT/plainsh.html" || fail "plainsh html export failed"
 grep -q '"widths":\[\[0,92\]\]' "$TEST_ROOT/plainsh.html" || fail "plainsh HTML missing stored width 92"
 
-# 6. Record Manager TUI: mouse capture stays off on list, turns on for Save export;
+# 6. Record Manager TUI: mouse capture stays off on list, turns on for Save Export;
 #    button-1 click toggles [x] CRT view, wheel-up over it does NOT toggle;
 #    archive and log omit CRT view.
 "$BM" config unset export-crt >/dev/null || fail "config unset export-crt failed"
@@ -153,8 +153,8 @@ fi
 "$BM" send tui -k Enter || fail "Enter on clip failed"
 "$BM" wait tui --match 'Choose a file type' --timeout 5000 >/dev/null || fail "Choose a file type did not open"
 "$BM" send tui -k Enter || fail "Enter on HTML failed"
-"$BM" wait tui --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui >&2; fail "Save export did not start with [x] CRT view"; }
-"$BM" peek tui | grep -q 'Up/Down Field  Space Change  Enter Save  Esc Back' || { "$BM" peek tui >&2; fail "Save export hint did not match edit form"; }
+"$BM" wait tui --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui >&2; fail "Save Export did not start with [x] CRT view"; }
+"$BM" peek tui | grep -q 'Up/Down Field  Space Change  Enter Save  Esc Back' || { "$BM" peek tui >&2; fail "Save Export hint did not match edit form"; }
 
 if [ "$HAVE_PYTHON3" -eq 1 ]; then
   read -r cx cy < <(text_at tui '[x] CRT view') || fail "could not locate [x] CRT view"
