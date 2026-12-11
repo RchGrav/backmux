@@ -5,7 +5,13 @@
 # https://github.com/RchGrav/libth.
 [workspace]
 members = ["crates/libth", "crates/backmux-core"]
+exclude = ["third_party/crossterm"]
 resolver = "2"
+
+# crossterm 0.28.1 with a fix for input lost beside a resize; see
+# third_party/crossterm/BACKMUX.md. Remove when a release has the fix.
+[patch.crates-io]
+crossterm = { path = "third_party/crossterm" }
 
 [profile.release]
 panic = "abort" # a static library linked into a C program must not unwind into it
