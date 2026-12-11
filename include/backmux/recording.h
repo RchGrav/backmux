@@ -52,7 +52,29 @@ int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_n
                             unsigned rows, struct backmux_snapshot *out, th_cursor *cursor);
 bool backmux_recording_snapshot(const th_state *state, struct backmux_snapshot *out);
 int backmux_recording_copy(const struct backmux_recording *recording, FILE *out);
-int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end, bool crt,
-                                  uint16_t cols, FILE *out, FILE *progress);
+/* Visible HTML player control bits (matches TH_HTML_CTRL_* in th_rec.h). */
+#define BACKMUX_HTML_CTRL_PLAYBACK  (1u << 0)
+#define BACKMUX_HTML_CTRL_SCRUB     (1u << 1)
+#define BACKMUX_HTML_CTRL_SPEED     (1u << 2)
+#define BACKMUX_HTML_CTRL_JOG       (1u << 3)
+#define BACKMUX_HTML_CTRL_FONT_SIZE (1u << 4)
+#define BACKMUX_HTML_CTRL_TIME      (1u << 5)
+#define BACKMUX_HTML_CTRL_CRT       (1u << 6)
+#define BACKMUX_HTML_CTRL_ALL       0x7fu
+
+struct backmux_html_export_opts {
+    double initial_speed;   /* default 1.0, range [-1000, 1000] */
+    uint16_t initial_font;  /* 0 = Fit, else 8..128 */
+    uint16_t cols;          /* fallback terminal width in columns, or 0 */
+    uint32_t controls;      /* bitmask of BACKMUX_HTML_CTRL_* */
+    bool crt;               /* open with CRT view enabled */
+    bool autoplay;          /* start playback automatically */
+    bool loop;              /* loop playback when reaching start/end */
+    bool agent_harness;     /* data-bmx-agent-harness="yes"|"no" */
+    bool mouse_reporting;   /* data-bmx-mouse-reporting="on"|"off" */
+};
+
+int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end,
+                                  const struct backmux_html_export_opts *opts, FILE *out, FILE *progress);
 int backmux_recording_export_video(struct backmux_recording *recording, uint64_t start, uint64_t end, bool crt,
                                    const char *path, FILE *progress);

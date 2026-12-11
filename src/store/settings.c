@@ -207,6 +207,57 @@ bool backmux_export_crt_default(const char *home) {
     return !(backmux_settings_get(home, "export-crt", value, sizeof(value)) == 0 && !strcmp(value, "off"));
 }
 
+void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out) {
+    memset(out, 0, sizeof(*out));
+    out->speed = 1.0;
+    out->font_size = 32;
+    out->controls = 0x7fu;
+    out->crt = backmux_export_crt_default(home);
+    if (!home || !*home) return;
+    char val[BACKMUX_PATH_MAX];
+    if (backmux_settings_get(home, "export-dest", val, sizeof(val)) == 0 && val[0])
+        snprintf(out->dest, sizeof(out->dest), "%s", val);
+    if (backmux_settings_get(home, "export-speed", val, sizeof(val)) == 0) {
+        char *end = NULL;
+        double s = strtod(val, &end);
+        if (end && end != val && !*end && s >= -1000.0 && s <= 1000.0) out->speed = s;
+    }
+    if (backmux_settings_get(home, "export-font-size", val, sizeof(val)) == 0) {
+        if (!strcmp(val, "fit") || !strcmp(val, "Fit")) {
+            out->font_size = 0;
+        } else {
+            char *end = NULL;
+            unsigned long f = strtoul(val, &end, 10);
+            if (end && end != val && !*end && f >= 8 && f <= 128) out->font_size = (uint16_t)f;
+        }
+    }
+    if (backmux_settings_get(home, "export-autoplay", val, sizeof(val)) == 0)
+        out->autoplay = !strcmp(val, "on");
+    if (backmux_settings_get(home, "export-loop", val, sizeof(val)) == 0)
+        out->loop = !strcmp(val, "on");
+    if (backmux_settings_get(home, "export-controls", val, sizeof(val)) == 0) {
+        char *end = NULL;
+        unsigned long mask = strtoul(val, &end, 0);
+        if (end && end != val && !*end) out->controls = (uint32_t)(mask & 0x7fu);
+    }
+}
+
+void backmux_export_prefs_save(const char *home, const struct backmux_export_prefs *prefs, bool save_html_opts) {
+    if (!home || !*home || !prefs) return;
+    if (prefs->dest[0]) (void)backmux_settings_put(home, "export-dest", prefs->dest);
+    if (!save_html_opts) return;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.3f", prefs->speed);
+    (void)backmux_settings_put(home, "export-speed", buf);
+    if (prefs->font_size == 0) snprintf(buf, sizeof(buf), "fit");
+    else snprintf(buf, sizeof(buf), "%u", (unsigned)prefs->font_size);
+    (void)backmux_settings_put(home, "export-font-size", buf);
+    (void)backmux_settings_put(home, "export-autoplay", prefs->autoplay ? "on" : "off");
+    (void)backmux_settings_put(home, "export-loop", prefs->loop ? "on" : "off");
+    snprintf(buf, sizeof(buf), "%u", (unsigned)(prefs->controls & 0x7fu));
+    (void)backmux_settings_put(home, "export-controls", buf);
+}
+
 bool backmux_setup_is_pending(const char *home) {
     if (!home || !*home) return false;
     char val[128] = "";
