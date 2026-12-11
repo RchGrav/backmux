@@ -1,8 +1,8 @@
 # Files over 500 lines when the rule began (2026-11-27): lines then, path.
 # They may shrink, never grow; a file leaves this list once it is split.
-7234 tests/test_backmux.sh
+7230 tests/test_backmux.sh
 1868 src/console/chat.c
-1907 src/console/broker.c
+1893 src/console/broker.c
 990 src/runtime/start.c
 1288 src/runtime/screen_cmds.c
 834 src/runtime/list.c

@@ -1,6 +1,6 @@
 # tests/test_signal_wait.sh - backmux end and wait --exit wait for the program's exit on an
 # event (the record folder, the program's pid), not on a timer. Sourced by
-# test_backmux.sh, which registers these with run_test; it uses the helpers of
+# test_backmux.sh, which calls register_signal_wait_tests; it uses the helpers of
 # test_backmux.sh. Why a file of its own: the 500-line rule (AGENTS.md).
 
 # A program that takes 1.5 s to exit after the end signal: backmux end returns
@@ -216,4 +216,14 @@ print(f"wakeups in 1.5 s per Backmux process of rmwatch: {woke}")
 sys.exit(0 if woke and max(woke.values()) <= 1 else 1)
 PY
   "$BACKMUX_TEST_BIN" wait rmwatch --exit --timeout 8000 >/dev/null || return 1
+}
+
+register_signal_wait_tests() {
+  run_test "end waits for the program's exit on events, not a timer" test_end_waits_on_events
+  run_test "wait --exit waits for the exit on events, not a timer, and removes an --rm process" test_wait_exit_waits_on_events
+  run_test "end on several waits on events, not a timer, for processes that ignore SIGTERM" test_end_several_waits_on_events
+  run_test "the watcher of a detached --rm process waits on events, not a timer" test_rm_watcher_waits_on_events
+  run_test "end on several returns once each target's process group is gone, not at the time limit" test_end_several_waits_for_groups
+  run_test "the watcher of a detached --rm process removes it once its whole process group has ended" test_rm_watcher_waits_for_the_group
+  run_test "inbox --wait waits on events: no timer wakes with nothing unread, and a reply ends it at once" test_inbox_wait_on_events
 }
