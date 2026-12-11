@@ -415,3 +415,15 @@ test_scrollback_holds_and_playback_buttons() {
   "$BACKMUX_TEST_BIN" wait holdterm --regex '▶ 2\.00×' --timeout 5000 >/dev/null || { echo "Play and Forward did not play forward" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end holdterm hold >/dev/null 2>&1 || true
 }
+
+# Enter typed before attach takes the terminal arrives as LF (the line
+# discipline's ICRNL); the prefix then LF opens a new pane, as Enter does.
+test_prefix_lf_opens_pane() {
+  "$BACKMUX_TEST_BIN" detach --size 34 14 --name lf-pane -- /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 70 16 --name lf-ws -- "$BACKMUX_TEST_REAL_BIN" attach lf-pane >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lf-ws --match '$' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send lf-ws -k C-Space --text $'\n' || return 1
+  "$BACKMUX_TEST_BIN" wait lf-ws --match '┤ lf-pane ├' --timeout 10000 >/dev/null ||
+    { echo "the prefix then LF opened no pane" >&2; "$BACKMUX_TEST_BIN" peek lf-ws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end lf-ws lf-pane >/dev/null 2>&1 || true
+}
