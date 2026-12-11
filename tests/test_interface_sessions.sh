@@ -32,8 +32,6 @@ if len(sys.argv) < 2 or sys.argv[1] != "acp":
 sys.argv = [sys.argv[0]] + sys.argv[2:]
 EOF
 cat "$FAKE" >>"$TMP/bin/agy"
-# Extend fake_acp_agent behavior for add-dir write test via a tiny hook wrapper
-# isn't needed if we run a small helper; instead add a second wrapper for add-dir probe.
 chmod +x "$TMP/bin/agy"
 
 export HOME="$TMP"
@@ -75,9 +73,10 @@ file_mode() {
 "$BM" config set chat-name tester >/dev/null
 "$BM" config set default-agent antigravity-acp >/dev/null
 
-# 1. --add-dir validation rejects nonexistent paths, /, $HOME, and the store.
-for bad in "$TMP/does-not-exist" "/" "$HOME" "$XDG_STATE_HOME/backmux"; do
-  mkdir -p "$XDG_STATE_HOME/backmux"
+# 1. --add-dir validation rejects nonexistent paths, /, $HOME, parent of $HOME,
+#    store ancestors (~/.local, ~/.local/state), and the store itself.
+mkdir -p "$XDG_STATE_HOME/backmux"
+for bad in "$TMP/does-not-exist" "/" "$(dirname "$HOME")" "$HOME" "$HOME/.local" "$XDG_STATE_HOME" "$XDG_STATE_HOME/backmux"; do
   if "$BM" interface --add-dir "$bad" -p "hi" 2>"$TMP/adddir.err"; then
     fail "--add-dir accepted forbidden/missing path: $bad"
   fi
@@ -128,7 +127,8 @@ PY
 )
 [ "$(count_services)" -eq 0 ] || fail "-p leaked a running broker: $("$BM" list)"
 
-# 3. Verify --add-dir is actually writable inside the sandbox on Linux and macOS.
+# 3. Verify --add-dir is writable inside the sandbox AND the store canary stays hidden.
+printf 'TOP_SECRET_STORE_CANARY\n' >"$XDG_STATE_HOME/backmux/canary.txt"
 mkdir -p "$TMP/bin_adddir"
 cat >"$TMP/bin_adddir/agy" <<'EOF'
 #!/usr/bin/env python3
@@ -143,18 +143,24 @@ for line in sys.stdin:
     elif m == "session/new":
         print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"sessionId":"s1"}}), flush=True)
     elif m == "session/prompt":
-        p = msg["params"]["prompt"][-1]["text"].split("WRITE:", 1)[-1].strip()
-        with open(os.path.join(p, "ok.txt"), "w") as f:
+        spec = msg["params"]["prompt"][-1]["text"].split("WRITE:", 1)[-1].strip()
+        extra_dir, canary = spec.split("|", 1)
+        with open(os.path.join(extra_dir, "ok.txt"), "w") as f:
             f.write("sandbox-add-dir-ok\n")
-        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"WROTE_OK"}}}}), flush=True)
+        try:
+            open(canary).read()
+            txt = "CANARY_LEAKED"
+        except OSError:
+            txt = "WROTE_OK_CANARY_HIDDEN"
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":txt}}}}), flush=True)
         print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"stopReason":"end_turn"}}), flush=True)
 EOF
 chmod +x "$TMP/bin_adddir/agy"
 (
   cd "$WORK"
-  out_ad="$(PATH="$TMP/bin_adddir:$PATH" "$BM" interface -p --add-dir "$EXTRA" "WRITE:$EXTRA" </dev/null 2>"$TMP/ad_p.err")" \
+  out_ad="$(PATH="$TMP/bin_adddir:$PATH" "$BM" interface -p --add-dir "$EXTRA" "WRITE:$EXTRA|$XDG_STATE_HOME/backmux/canary.txt" </dev/null 2>"$TMP/ad_p.err")" \
     || fail "interface -p --add-dir failed: $(cat "$TMP/ad_p.err")"
-  grep -q 'WROTE_OK' <<<"$out_ad" || fail "unexpected --add-dir reply: $out_ad"
+  grep -q 'WROTE_OK_CANARY_HIDDEN' <<<"$out_ad" || fail "unexpected --add-dir/sandbox reply: $out_ad"
 )
 grep -q 'sandbox-add-dir-ok' "$EXTRA/ok.txt" || fail "--add-dir file was not written inside sandbox"
 
@@ -188,11 +194,13 @@ run_matrix() {
   grep -qi 'running session' "$TMP/p_run_${tag}.err" ||
     fail "($tag) unexpected -p -c running error: $(cat "$TMP/p_run_${tag}.err")"
 
-  # 5. /rename updates session name (sanitizing control chars); no-arg /rename shows current name.
+  # 5. /rename sanitizes bidi/control chars; re-selecting own session stays controller.
   "$BM" send "${tag}-a" '/rename' --enter
   expect "${tag}-a" "Current session name: ${tag}-alpha"
-  "$BM" send "${tag}-a" "/rename ${tag}-renamed" --enter
+  "$BM" send "${tag}-a" $'/rename '"${tag}"$'-ren\xe2\x80\xaeamed' --enter
   expect "${tag}-a" "Renamed session to ${tag}-renamed."
+  "$BM" send "${tag}-a" "/resume ${tag}-renamed" --enter
+  expect "${tag}-a" 'Already attached to this session.'
   "$BM" send "${tag}-a" "first prompt on alpha" --enter
   expect "${tag}-a" "Fake reply to first prompt on alpha."
 
@@ -247,13 +255,22 @@ run_matrix() {
   "$BM" wait "${tag}-d" --exit --timeout 5000 >/dev/null || fail "($tag) double Ctrl-D did not exit"
   [ "$(count_services)" -ge 1 ] || fail "($tag) watcher exit killed broker it did not start"
 
-  # 10. End running brokers, then test strict folder scoping, /continue, picker (j/k, Space, Esc, filter, Enter).
+  # 10. End running brokers, then test strict folder scoping, ambiguous name
+  #     refusal, /continue, and picker (j/k movement, Space, Esc, filter, Enter).
   local bid
   for bid in $("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print $1 }'); do
     "$BM" end "$bid" >/dev/null
-    "$BM" wait "$bid" --exit --timeout 5000 >/dev/null || true
   done
   [ "$(count_services)" -eq 0 ] || fail "($tag) could not stop brokers before ended-resume test"
+
+  # Ambiguous session names in the same folder must be refused.
+  (cd "$wdir" && "$BM" interface -p -n "${tag}-dup" "dup one" </dev/null >/dev/null) || fail "($tag) dup 1 failed"
+  (cd "$wdir" && "$BM" interface -p -n "${tag}-dup" "dup two" </dev/null >/dev/null) || fail "($tag) dup 2 failed"
+  if (cd "$wdir" && "$BM" interface -p -r "${tag}-dup" "ambig" </dev/null 2>"$TMP/ambig_${tag}.err"); then
+    fail "($tag) -r silently picked one of two ambiguous sessions"
+  fi
+  grep -qi 'ambiguous' "$TMP/ambig_${tag}.err" ||
+    fail "($tag) unexpected ambiguity error: $(cat "$TMP/ambig_${tag}.err")"
 
   # Other folder must NOT see wdir's sessions.
   if (cd "$OTHER" && "$BM" interface -p -r "${tag}-renamed" "no leak" </dev/null 2>"$TMP/other_${tag}.err"); then
@@ -265,8 +282,15 @@ run_matrix() {
   (cd "$wdir" && "$BM" detach --name "${tag}-r" --size "$cols" "$rows" -- "$BM" interface -r >/dev/null)
   expect "${tag}-r" 'Resume session'
   expect "${tag}-r" "${tag}-renamed"
+  before_jk="$("$BM" peek "${tag}-r" | grep -n '▸' | head -1)"
   "$BM" send "${tag}-r" --text 'j'
+  "$BM" wait "${tag}-r" --idle 150 --timeout 2000 >/dev/null
+  after_j="$("$BM" peek "${tag}-r" | grep -n '▸' | head -1)"
+  [ "$before_jk" != "$after_j" ] || fail "($tag) 'j' did not move picker selection: $before_jk"
   "$BM" send "${tag}-r" --text 'k'
+  "$BM" wait "${tag}-r" --idle 150 --timeout 2000 >/dev/null
+  after_k="$("$BM" peek "${tag}-r" | grep -n '▸' | head -1)"
+  [ "$before_jk" = "$after_k" ] || fail "($tag) 'k' did not move picker selection back: $after_k vs $before_jk"
   "$BM" send "${tag}-r" --text ' '
   expect "${tag}-r" 'Preview'
   "$BM" send "${tag}-r" -k Escape

@@ -19,9 +19,26 @@ pub enum SoleShutdown {
     ShutDown,
     /// Another registered client is attached; broker stays running.
     KeptForOthers(usize),
-    /// Could not verify client count (timeout, unsupported RPC, or I/O error);
-    /// fail-safe: broker was left running.
+    /// Could not verify client count or confirm exit; fail-safe: broker left running.
     Failed(String),
+}
+
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Strips ANSI escapes, control chars (including `\n`/`\r`), and Unicode bidi
+/// override/isolate controls so session names are safe in UI, files, and OSC 0.
+pub fn sanitize_session_name(raw: &str) -> String {
+    sanitize_agent_text(raw)
+        .chars()
+        .filter(|&c| !c.is_control() && !is_bidi_control(c) && c != '\x1b' && c != '\x07' && c != '\u{9c}')
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Exact Rust equivalent of C `backmux_valid_alias` (`src/core/validate.c`).
@@ -36,9 +53,8 @@ pub fn is_valid_record_alias(name: &str) -> bool {
     {
         return false;
     }
-    // Reject full 12-hex Backmux IDs (first char 'a'..'f', 12 lowercase hex digits).
+    // Reject all 12-char lowercase hex strings (matching `backmux_valid_id`).
     if bytes.len() == 12
-        && (b'a'..=b'f').contains(&bytes[0])
         && bytes
             .iter()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
@@ -52,20 +68,44 @@ fn name_file_path(store: &Path, broker_id: &str) -> PathBuf {
     store.join("logs").join(format!("{broker_id}.acp.name"))
 }
 
+fn ensure_safe_logs_dir(store: &Path) -> io::Result<PathBuf> {
+    let logs = store.join("logs");
+    match fs::symlink_metadata(&logs) {
+        Ok(md) => {
+            if md.file_type().is_symlink() || !md.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory logs path",
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(&logs)?;
+            let md = fs::symlink_metadata(&logs)?;
+            if md.file_type().is_symlink() || !md.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory logs path",
+                ));
+            }
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(logs)
+}
+
 /// Sanitizes and persists an explicit session name for `broker_id` using
-/// `O_NOFOLLOW` and `fchmod(..., 0o600)`.
+/// symlink checks on `<store>/logs`, `O_NOFOLLOW`, and `fchmod(..., 0o600)`.
 pub fn save_session_name(store: &Path, broker_id: &str, name: &str) -> io::Result<String> {
-    let clean = sanitize_agent_text(name).trim().to_string();
+    let clean = sanitize_session_name(name);
     if clean.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "session name cannot be empty",
         ));
     }
+    let _ = ensure_safe_logs_dir(store)?;
     let path = name_file_path(store, broker_id);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let mut opts = OpenOptions::new();
     opts.create(true).write(true).truncate(true);
     #[cfg(unix)]
@@ -90,7 +130,7 @@ pub fn save_session_name(store: &Path, broker_id: &str, name: &str) -> io::Resul
 /// Reads and sanitizes an explicit session name for `broker_id`, if set.
 pub fn load_session_name(store: &Path, broker_id: &str) -> Option<String> {
     let text = fs::read_to_string(name_file_path(store, broker_id)).ok()?;
-    let clean = sanitize_agent_text(&text).trim().to_string();
+    let clean = sanitize_session_name(&text);
     (!clean.is_empty()).then_some(clean)
 }
 
@@ -102,7 +142,7 @@ pub fn rename_session(
     new_name: &str,
     cwd: &Path,
 ) -> Result<(String, Option<String>), String> {
-    let clean = sanitize_agent_text(new_name).trim().to_string();
+    let clean = sanitize_session_name(new_name);
     if clean.is_empty() {
         return Err("Session name cannot be empty.".to_string());
     }
@@ -131,7 +171,17 @@ pub fn request_shutdown_if_sole(
     };
     let mut stream = match connect_unix_socket(&sock) {
         Ok(s) => s,
-        Err(_) => return SoleShutdown::ShutDown,
+        Err(e) => {
+            if !sock.exists()
+                || matches!(
+                    super::agent_conn_rec::read_broker_record_state(&sock),
+                    super::agent_conn_rec::BrokerRecState::Exited(_)
+                )
+            {
+                return SoleShutdown::ShutDown;
+            }
+            return SoleShutdown::Failed(format!("cannot reach broker socket: {e}"));
+        }
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -170,8 +220,19 @@ pub fn request_shutdown_if_sole(
     if shutdown {
         drop(reader);
         // Wait for broker exit via pidfd/kqueue (zero polling) so the record
-        // is already marked exited when the caller returns.
-        let _ = backmux_output(&["wait", broker_id, "--exit", "--timeout", "5000"], cwd);
+        // is already marked exited when the caller returns. Note: `backmux
+        // server` without `-w` returns exit 1 with "has ended" once stopped.
+        if let Err(e) = backmux_output(&["wait", broker_id, "--exit", "--timeout", "5000"], cwd) {
+            let exited = !sock.exists()
+                || e.contains("has ended")
+                || matches!(
+                    super::agent_conn_rec::read_broker_record_state(&sock),
+                    super::agent_conn_rec::BrokerRecState::Exited(_)
+                );
+            if !exited {
+                return SoleShutdown::Failed(format!("broker did not finish exiting: {e}"));
+            }
+        }
         SoleShutdown::ShutDown
     } else {
         let others = val
@@ -182,15 +243,9 @@ pub fn request_shutdown_if_sole(
     }
 }
 
-/// Strips control characters and OSC/CSI escape bytes from a terminal title.
+/// Strips control characters, bidi controls, and OSC/CSI escapes from a terminal title.
 pub fn sanitize_terminal_title(title: &str) -> String {
-    sanitize_agent_text(title)
-        .chars()
-        .filter(|c| !c.is_control() && *c != '\x1b' && *c != '\x07' && *c != '\u{9c}')
-        .take(120)
-        .collect::<String>()
-        .trim()
-        .to_string()
+    sanitize_session_name(title).chars().take(120).collect()
 }
 
 /// Writes an OSC 0 terminal title safely.
@@ -216,12 +271,14 @@ mod tests {
         assert!(!is_valid_record_alias("v1.2"));
         assert!(!is_valid_record_alias("fix auth"));
         assert!(!is_valid_record_alias("a1b2c3d4e5f6"));
-        assert!(is_valid_record_alias("123456789012"));
+        assert!(!is_valid_record_alias("123456789012"));
+        assert!(is_valid_record_alias("12345678901g"));
     }
 
     #[test]
-    fn terminal_title_strips_csi_and_osc_escapes() {
-        let dirty = "hello\x1b]0;pwned\x07\x1b[31m world\n";
+    fn terminal_title_and_name_strip_csi_osc_and_bidi() {
+        let dirty = "hello\x1b]0;pwned\x07\x1b[31m\u{202E} world\r\n";
         assert_eq!(sanitize_terminal_title(dirty), "hello world");
+        assert_eq!(sanitize_session_name(dirty), "hello world");
     }
 }

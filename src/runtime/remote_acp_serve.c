@@ -57,16 +57,17 @@ int backmux_validate_add_dir(const struct backmux_store *store,
     if (backmux_resolve_env_or_passwd_home(home_buf, sizeof(home_buf)) == 0 && home_buf[0] == '/') {
         char home_res[PATH_MAX];
         const char *h = realpath(home_buf, home_res) ? home_res : home_buf;
-        if (strcmp(res, h) == 0 || strcmp(res, home_buf) == 0) {
-            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses the home directory");
+        if (add_dir_path_under(h, res) || add_dir_path_under(home_buf, res)) {
+            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses the home directory or any ancestor of it");
             return -1;
         }
     }
     if (store && store->base[0]) {
         char store_res[PATH_MAX];
         const char *s = realpath(store->base, store_res) ? store_res : store->base;
-        if (add_dir_path_under(res, s) || add_dir_path_under(res, store->base)) {
-            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses the Backmux store directory");
+        if (add_dir_path_under(res, s) || add_dir_path_under(res, store->base) ||
+            add_dir_path_under(s, res) || add_dir_path_under(store->base, res)) {
+            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses the Backmux store or any ancestor of it");
             return -1;
         }
     }

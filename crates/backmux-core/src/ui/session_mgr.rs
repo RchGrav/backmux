@@ -12,7 +12,8 @@ use super::agent_cmd::backmux_output;
 use super::format_ui::sanitize_agent_text;
 pub use super::session_name::{
     is_valid_record_alias, load_session_name, rename_session, request_shutdown_if_sole,
-    sanitize_terminal_title, save_session_name, write_terminal_title, SoleShutdown,
+    sanitize_session_name, sanitize_terminal_title, save_session_name, write_terminal_title,
+    SoleShutdown,
 };
 use crate::acp::event_log::{latest_segment, segment_path, EventDir, EventLog};
 use crate::acp::sock::{broker_socket_path, connect_unix_socket};
@@ -44,7 +45,7 @@ impl FolderSession {
         } else {
             self.broker_id.as_str()
         };
-        sanitize_agent_text(raw)
+        sanitize_session_name(raw)
     }
 
     /// True when `query` matches this session's title, names, harness, or ID.

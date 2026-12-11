@@ -323,7 +323,7 @@ pub fn start_broker(
     };
     let out = match backmux_output(&build_args(true), cwd) {
         Ok(o) => o,
-        Err(e) if valid_alias.is_some() && e.to_ascii_lowercase().contains("name") => {
+        Err(_) if valid_alias.is_some_and(|a| backmux_output(&["inspect", a], cwd).is_ok()) => {
             backmux_output(&build_args(false), cwd)?
         }
         Err(e) => return Err(e),

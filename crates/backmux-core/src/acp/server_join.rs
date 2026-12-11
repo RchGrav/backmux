@@ -38,6 +38,15 @@ impl BrokerState {
         if let Some(role_req) = extract_backmux_role(params.as_ref()) {
             self.apply_requested_role(client_id, role_req);
         }
+        if self.owner_client_id.is_none()
+            && params
+                .as_ref()
+                .and_then(|p| p.pointer("/_meta/backmux/owner"))
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            self.owner_client_id = Some(client_id);
+        }
         let mut result = self.cached_init_result.clone();
         let meta = json!({
             "role": self.client_role(client_id).as_str(),
@@ -83,6 +92,15 @@ impl BrokerState {
         }
         if let Some(role_req) = extract_backmux_role(params.as_ref()) {
             self.apply_requested_role(client_id, role_req);
+        }
+        if self.owner_client_id.is_none()
+            && params
+                .as_ref()
+                .and_then(|p| p.pointer("/_meta/backmux/owner"))
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            self.owner_client_id = Some(client_id);
         }
         let upto_seq = self.event_log.last_seq();
         let job = ReplayJob {
@@ -298,6 +316,43 @@ impl BrokerState {
             "previous": prev, "previousName": prev_name
         }));
         prev
+    }
+
+    pub(crate) fn try_handle_unregistered_backmux_rpc(
+        &mut self,
+        client_id: ClientId,
+        method: &str,
+        id: Option<&JsonRpcId>,
+        params: Option<&Value>,
+    ) -> bool {
+        match method {
+            "_backmux/ping" => {
+                if let Some(req_id) = id.cloned() {
+                    self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, json!({})));
+                }
+                true
+            }
+            "_backmux/clients" => {
+                self.handle_clients_rpc(client_id, id.cloned());
+                true
+            }
+            "_backmux/shutdown_if_sole" => {
+                self.handle_shutdown_if_sole_rpc(client_id, id.cloned(), params);
+                true
+            }
+            m if m.starts_with("_backmux/")
+                && !matches!(m, "_backmux/take_control" | "_backmux/set_policy") =>
+            {
+                if let Some(req_id) = id.cloned() {
+                    self.send_json_to(
+                        client_id,
+                        &JsonRpcResponse::err(req_id, -32601, "method not found"),
+                    );
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn handle_clients_rpc(&mut self, client_id: ClientId, id: Option<JsonRpcId>) {

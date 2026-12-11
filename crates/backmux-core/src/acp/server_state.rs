@@ -77,6 +77,7 @@ pub struct BrokerState {
     pub(crate) role: Option<String>,
     pub(crate) cwd: String,
     pub(crate) operator_primer_pending: bool,
+    pub(crate) owner_client_id: Option<ClientId>,
     pub(crate) shutdown_requested: bool,
 }
 
@@ -143,6 +144,7 @@ impl BrokerState {
             role: None,
             cwd: String::new(),
             operator_primer_pending: false,
+            owner_client_id: None,
             shutdown_requested: false,
         }
     }
@@ -183,6 +185,12 @@ impl BrokerState {
             handle.writer.abort();
         }
         self.pending_a2c.clear_client(client_id);
+        if self.owner_client_id == Some(client_id) {
+            self.owner_client_id = None;
+            if self.clients.values().filter(|c| c.registered).count() == 0 {
+                self.shutdown_requested = true;
+            }
+        }
         if self.controller_id == Some(client_id) {
             self.controller_id = None;
             self.maybe_revert_allow_all(client_id);
@@ -242,22 +250,11 @@ impl BrokerState {
             return Ok(());
         };
         let id = val.get("id").and_then(|v| serde_json::from_value::<JsonRpcId>(v.clone()).ok());
-        if method == "_backmux/ping" {
-            if let Some(req_id) = id {
-                self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, json!({})));
-            }
-            return Ok(());
-        }
-        if method == "_backmux/clients" {
-            self.handle_clients_rpc(client_id, id);
-            return Ok(());
-        }
-        if method == "_backmux/shutdown_if_sole" {
-            self.handle_shutdown_if_sole_rpc(client_id, id, val.get("params"));
-            return Ok(());
-        }
         if method == "_backmux/msg" {
             return self.handle_msg_rpc(client_id, id, val.get("params"));
+        }
+        if self.try_handle_unregistered_backmux_rpc(client_id, &method, id.as_ref(), val.get("params")) {
+            return Ok(());
         }
         self.register_client(client_id);
         let params = val.get("params").cloned();
@@ -455,6 +452,12 @@ impl BrokerState {
         };
         let name = handle.name.unwrap_or_else(|| format!("editor {client_id}"));
         self.record_and_broadcast_broker_event(json!({"type": kind, "clientId": client_id, "clientName": name}));
+        if self.owner_client_id == Some(client_id) {
+            self.owner_client_id = None;
+            if self.clients.values().filter(|c| c.registered).count() == 0 {
+                self.shutdown_requested = true;
+            }
+        }
         if self.controller_id == Some(client_id) {
             self.controller_id = None;
             self.maybe_revert_allow_all(client_id);

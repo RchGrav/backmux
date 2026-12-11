@@ -394,13 +394,16 @@ where
             run_res = Err(e);
             break;
         }
+        if state.shutdown_requested {
+            break;
+        }
     }
-    if run_res.is_ok() {
+    if run_res.is_ok() && !state.shutdown_requested {
         state.try_start_next_drain();
     }
 
     let mut agent_exited = false;
-    if run_res.is_ok() {
+    if run_res.is_ok() && !state.shutdown_requested {
         for event in rx {
             match event {
                 BrokerEvent::AgentLine(line) => {
@@ -438,6 +441,9 @@ where
                 }
                 BrokerEvent::ClientDisconnected(client_id) => {
                     state.handle_client_disconnected(client_id);
+                    if state.shutdown_requested {
+                        break;
+                    }
                 }
                 BrokerEvent::HandshakeReady | BrokerEvent::HandshakeFailed(_) => {}
             }
