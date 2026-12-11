@@ -37,8 +37,6 @@ impl AgentPane {
             }
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        self.start_gen = self.start_gen.wrapping_add(1);
-        self.pending_start_gen = self.start_gen;
         self.pending = Some(PendingTask::spawn_start(
             store,
             home,
@@ -201,6 +199,15 @@ impl AgentPane {
     /// of someone else's broker), or restarts an ended broker via `backmux start`
     /// so the broker reloads its event log via `session/resume` or `session/load`.
     pub fn resume_folder_session(&mut self, session: FolderSession) -> Vec<TranscriptEntry> {
+        if self
+            .attached
+            .as_ref()
+            .is_some_and(|(s, _)| s.broker_id() == session.broker_id)
+        {
+            return vec![TranscriptEntry::Notice(
+                "Already attached to this session.".into(),
+            )];
+        }
         let Some(store) = self.store.clone() else {
             return vec![TranscriptEntry::Notice(
                 "The Backmux store cannot be found, so no session can be resumed.".into(),
@@ -213,7 +220,6 @@ impl AgentPane {
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
         let mut out = Vec::new();
         if let Some(task) = self.pending.take() {
-            self.start_gen = self.start_gen.wrapping_add(1);
             let _ = task.cancel_and_notice();
         }
         if self.owned_broker.as_deref() != Some(session.broker_id.as_str()) {
@@ -351,22 +357,27 @@ impl AgentPane {
     /// another client is attached or if the shutdown RPC cannot be confirmed.
     pub(crate) fn release_owned_broker(&mut self) -> Option<String> {
         let broker_id = self.owned_broker.take()?;
+        let self_is_attached = self
+            .attached
+            .as_ref()
+            .is_some_and(|(s, _)| s.broker_id() == broker_id);
         let self_cid = self
             .attached
             .as_ref()
             .filter(|(s, _)| s.broker_id() == broker_id)
             .and_then(|(s, _)| s.client_id());
+        // If we are still connecting (no clientId yet), close our own socket
+        // first so the broker does not count this pane as another client.
+        if self_is_attached && self_cid.is_none() {
+            self.attached = None;
+        }
         let Some(store) = self.store.as_deref() else {
             return Some(format!(
                 "Broker {broker_id} kept running (store unavailable)."
             ));
         };
         let res = request_shutdown_if_sole(store, &broker_id, self_cid, &self.cwd);
-        if self
-            .attached
-            .as_ref()
-            .is_some_and(|(s, _)| s.broker_id() == broker_id)
-        {
+        if self_is_attached {
             self.attached = None;
         }
         match res {
@@ -385,7 +396,6 @@ impl AgentPane {
     /// started unless another client is attached.
     pub fn cleanup_on_exit(&mut self) -> Option<String> {
         if let Some(task) = self.pending.take() {
-            self.start_gen = self.start_gen.wrapping_add(1);
             let _ = task.cancel_and_notice();
         }
         let notice = self.release_owned_broker();

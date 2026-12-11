@@ -31,8 +31,13 @@ unset BACKMUX_ID BACKMUX_NAME
 
 cleanup() {
   local id
+  for id in $("$BM" list 2>/dev/null | awk 'NR > 1 && $3 != "Service" { print $1 }'); do
+    "$BM" end "$id" >/dev/null 2>&1 || true
+    "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
+  done
   for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
     "$BM" end "$id" >/dev/null 2>&1 || true
+    "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
   done
   "$BM" purge all >/dev/null 2>&1 || true
   rm -rf "$TMP"

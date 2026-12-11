@@ -234,7 +234,7 @@ impl Session {
     /// and the client's name.
     fn role_meta(&self) -> Value {
         let role = self.target.want_control.then_some("controller");
-        json!({"backmux": {"role": role, "client": {"name": self.target.client_name}}})
+        json!({"backmux": {"role": role, "owner": self.target.want_control, "client": {"name": self.target.client_name}}})
     }
 
     /// The first message: `initialize`.

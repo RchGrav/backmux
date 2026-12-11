@@ -28,8 +28,9 @@ Options:
   --permission-mode <mode>
                           Set the initial ACP session mode
   --add-dir <dir>         Expose an extra directory read-write at its resolved
-                          path in the sandbox (repeatable; refuses /, home,
-                          and store; ignored with -c or -r)
+                          path in the sandbox (repeatable; refuses /, home or
+                          its ancestors, and the store or its ancestors/
+                          subpaths; ignored with -c or -r)
   -p, --print[=<query>]   Run non-interactively, print the answer, and exit
                           (0 on normal completion; nonzero on error, refused
                           permission, unknown model/mode, or running session)

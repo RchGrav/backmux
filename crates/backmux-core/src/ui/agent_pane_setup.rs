@@ -333,6 +333,9 @@ impl AgentPane {
     }
 
     pub(super) fn attach_broker_record(&mut self, rec: BrokerRecord) -> Vec<TranscriptEntry> {
+        if self.attached.as_ref().is_some_and(|(s, _)| s.broker_id() == rec.id) {
+            return vec![TranscriptEntry::Notice("Already attached to this session.".into())];
+        }
         let Some(store) = self.store.clone() else {
             self.pending_first_run_save = None;
             return vec![TranscriptEntry::Notice(

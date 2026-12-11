@@ -46,11 +46,16 @@ impl BrokerGuard {
         }
         let res = request_shutdown_if_sole(&self.store, &self.broker_id, self_client_id, &self.cwd);
         drop(conn);
-        if let SoleShutdown::Failed(why) = res {
-            eprintln!(
+        match res {
+            SoleShutdown::ShutDown => {}
+            SoleShutdown::KeptForOthers(_) => eprintln!(
+                "backmux: broker {} kept running for another attached client",
+                self.broker_id
+            ),
+            SoleShutdown::Failed(why) => eprintln!(
                 "backmux: warning: broker {} kept running ({why})",
                 self.broker_id
-            );
+            ),
         }
     }
 }
@@ -246,7 +251,7 @@ fn drive_print_session(
                             "protocolVersion": 1,
                             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
                             "clientInfo": {"name": "backmux-interface", "version": env!("CARGO_PKG_VERSION")},
-                            "_meta": {"backmux": {"role": "controller", "client": {"name": cname}}},
+                            "_meta": {"backmux": {"role": "controller", "owner": true, "client": {"name": cname}}},
                         }
                     });
                     conn.send(req.to_string());
@@ -351,7 +356,7 @@ fn drive_print_session(
                                     "sessionId": session_id,
                                     "cwd": cfg.cwd,
                                     "mcpServers": [],
-                                    "_meta": {"backmux": {"role": "controller", "client": {"name": cname}}},
+                                    "_meta": {"backmux": {"role": "controller", "owner": true, "client": {"name": cname}}},
                                 }
                             });
                             conn.send(req.to_string());
@@ -413,7 +418,7 @@ fn drive_print_session(
                                         .into(),
                                 ));
                             }
-                            if matches!(stop_reason.as_str(), "cancelled" | "refused" | "error") {
+                            if matches!(stop_reason.as_str(), "cancelled" | "refusal" | "refused" | "error") {
                                 return Err(UiError::Message(format!(
                                     "prompt did not complete normally (stop_reason: {stop_reason})"
                                 )));
