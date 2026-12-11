@@ -74,11 +74,13 @@ THE RECORD MANAGER (Ctrl-Space r)
   chosen: a press or drag on the bar moves the nearer end. Space
   switches the end the keys move: Left and Right finely, Up and Down a
   block. ? shows the keys. Enter confirms the clip, then the file type.
-  On Save export, edit Filename and Destination, or choose [ Browse… ] to
-  open Select Folder (Tab completes paths, Enter opens a folder, New
-  Folder creates one). For HTML, set initial speed, font size (8..128 or
-  Fit), CRT view, Autoplay, Loop playback, and Visible Player Controls.
-  Saving remembers the destination and preferences. Esc goes back a step.
+  On Save Export, edit Filename and Destination, or choose [ Browse… ] to
+  open Select Folder (Tab completes paths, Enter opens a folder, Left or
+  Backspace goes to parent, PgUp/PgDn scrolls, New Folder creates one).
+  For HTML, set initial speed, font size (8..128 or Fit), CRT view,
+  Autoplay, Loop playback, and Visible Player Controls. Saving remembers
+  the destination and preferences. Esc goes back a step, and on the clip
+  cancels.
   n               Save the zone in view as a new layout (Ctrl-Space S)
   On a linked machine's row (backmux remote link; State shows the machine):
   Enter           Attach it in the active pane's place; the pane there

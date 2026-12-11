@@ -113,10 +113,12 @@ void folder_browser_draw(struct folder_browser *fb, struct mux *m, struct comp_w
 
     int btn_y = hidden_y + 2;
     if (btn_y < y + h - 1) {
-        const char *new_lbl = inner >= 38 ? "[ New Folder ]" : "[ New ]";
+        const char *new_lbl = inner >= 38 ? "[ New Folder ]" : inner >= 29 ? "[ New ]" : "[New]";
+        const char *sel_lbl = inner >= 29 ? "[ Select ]" : "[Select]";
+        const char *can_lbl = inner >= 29 ? "[ Cancel ]" : "[Cancel]";
         int new_w = mux_text_cols(new_lbl);
-        int sel_w = mux_text_cols("[ Select ]");
-        int can_w = mux_text_cols("[ Cancel ]");
+        int sel_w = mux_text_cols(sel_lbl);
+        int can_w = mux_text_cols(can_lbl);
         int gap = (inner - new_w - sel_w - can_w) / 2;
         if (gap < 1) gap = 1;
         int new_x = x + 2;
@@ -124,9 +126,8 @@ void folder_browser_draw(struct folder_browser *fb, struct mux *m, struct comp_w
         int can_x = x + 2 + inner - can_w;
         if (can_x < sel_x + sel_w + 1) can_x = sel_x + sel_w + 1;
         put_button(m, btn_y, new_x, new_lbl, fb->focus == FB_FOCUS_NEW, &fb->rect_new);
-        put_button(m, btn_y, sel_x, "[ Select ]", fb->focus == FB_FOCUS_SELECT, &fb->rect_select);
-        if (can_x + can_w <= x + w - 1)
-            put_button(m, btn_y, can_x, "[ Cancel ]", fb->focus == FB_FOCUS_CANCEL, &fb->rect_cancel);
+        put_button(m, btn_y, sel_x, sel_lbl, fb->focus == FB_FOCUS_SELECT, &fb->rect_select);
+        put_button(m, btn_y, can_x, can_lbl, fb->focus == FB_FOCUS_CANCEL, &fb->rect_cancel);
     }
 
     if (fb->status[0] && hidden_y + 1 < btn_y)

@@ -318,6 +318,15 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
             backmux_sig_note(inv, "backmux: %s\n", s->unset_note);
             return 1;
         }
+        if (!strcmp(s->name, "export-controls")) {
+            char *end = NULL;
+            errno = 0;
+            unsigned long mask = isdigit((unsigned char)value[0]) ? strtoul(value, &end, 10) : 128;
+            if (errno || !end || *end || mask > 127) {
+                fprintf(stderr, "backmux: error: saved export-controls '%s' is invalid (expected 0..127)\n", value);
+                return 3;
+            }
+        }
         printf("%s\n", value);
         return 0;
     }

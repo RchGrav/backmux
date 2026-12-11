@@ -74,11 +74,15 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     int h = compact ? (m->arows > 10 ? 10 : m->arows - 1) : full_h;
     if (w < 22 || h < 8) return;
     int y = (m->arows - h) / 2, x = (m->tcols - w) / 2, inner = w - 4;
-    const char *hint = !has_crt ? (w >= 27 ? "Enter Save  Esc Back" : "Enter  Esc")
-                       : w >= 56 ? "Up/Down Field  Space Change  Enter Save  Esc Back"
+    bool on_box = dlg->focus == EXF_CRT || dlg->focus == EXF_AUTOPLAY || dlg->focus == EXF_LOOP ||
+                  (dlg->focus >= EXF_CTRL_PLAYBACK && dlg->focus <= EXF_CTRL_CRT);
+    const char *hint = !has_crt ? (w >= 46 ? "Up/Down Field  Enter Save/Browse  Esc Back"
+                                           : w >= 27 ? "Enter Save  Esc Back" : "Enter  Esc")
+                       : w >= 56 ? (on_box ? "Up/Down Field  Space Toggle  Enter Save  Esc Back"
+                                           : "Up/Down Field  Space Change  Enter Save  Esc Back")
                        : w >= 33 ? "Up/Down  Space  Enter  Esc"
                        : "Space Enter Esc";
-    mux_draw_frame(m, y, x, h, w, "Save export", hint);
+    mux_draw_frame(m, y, x, h, w, "Save Export", hint);
     mux_put(m, y + 1, x + 2, inner, export_choices[kind].label, &ST_HEAD);
 
     const char *fname = g->input[0] ? g->input : export_choices[kind].filename;

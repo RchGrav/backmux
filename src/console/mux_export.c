@@ -1,11 +1,14 @@
 #include "mux.h"
 #include "mux_export.h"
 #include "mux_self.h"
+#include "backmux/store.h"
 
 struct mux_export_job {
     pid_t pid;
     FILE *errors, *progress;
     unsigned percent;
+    bool has_prefs, save_html_opts;
+    struct backmux_export_prefs prefs;
 };
 
 void mux_export_forget(struct mux *m) {
@@ -30,6 +33,13 @@ const char *mux_export_start(struct mux *m, char *const args[]) {
     return "Could not start export.";
 }
 
+void mux_export_set_prefs(struct mux *m, const struct backmux_export_prefs *prefs, bool save_html_opts) {
+    if (!m->export_job || !prefs) return;
+    m->export_job->prefs = *prefs;
+    m->export_job->save_html_opts = save_html_opts;
+    m->export_job->has_prefs = true;
+}
+
 unsigned mux_export_percent(const struct mux *m) {
     return m->export_job ? m->export_job->percent : 0;
 }
@@ -44,6 +54,8 @@ void mux_export_tick(struct mux *m) {
         char error[160];
         bool ok = waited == job->pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
         mux_read_self_line(job->errors, error, sizeof(error));
+        if (ok && job->has_prefs)
+            backmux_export_prefs_save(backmux_console_home(), &job->prefs, job->save_html_opts);
         mux_export_forget(m);
         mux_manager_export_result(m, ok, error);
         return;

@@ -134,13 +134,6 @@ static bool parse_font(const char *text, uint16_t *out) {
     return true;
 }
 
-void mux_export_dialog_commit_prefs(struct mux *m) {
-    struct mux_manager *g = m->manager;
-    if (!g || !g->export_dlg.pending_prefs_valid) return;
-    backmux_export_prefs_save(backmux_console_home(), &g->export_dlg.pending_prefs, g->export_dlg.pending_save_html);
-    g->export_dlg.pending_prefs_valid = false;
-}
-
 static void trigger_save(struct mux *m, const struct backmux_session_item *item) {
     struct mux_manager *g = m->manager;
     struct export_dialog *dlg = &g->export_dlg;
@@ -182,8 +175,8 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
             return;
         }
     }
-    /* Stage preferences to be written atomically only if the export succeeds. */
-    dlg->pending_prefs = (struct backmux_export_prefs){
+    /* Stage preferences on the running export job once started. */
+    struct backmux_export_prefs prefs = {
         .speed = speed,
         .font_size = font,
         .controls = dlg->controls,
@@ -191,11 +184,9 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
         .autoplay = dlg->autoplay,
         .loop = dlg->loop,
     };
-    if (resolved_dest[0]) snprintf(dlg->pending_prefs.dest, sizeof(dlg->pending_prefs.dest), "%s", resolved_dest);
+    if (resolved_dest[0]) snprintf(prefs.dest, sizeof(prefs.dest), "%s", resolved_dest);
     else if (dlg->dest[0] && resolve_dest(dlg->dest, resolved_dest, sizeof(resolved_dest)))
-        snprintf(dlg->pending_prefs.dest, sizeof(dlg->pending_prefs.dest), "%s", resolved_dest);
-    dlg->pending_save_html = (kind == EXPORT_HTML);
-    dlg->pending_prefs_valid = true;
+        snprintf(prefs.dest, sizeof(prefs.dest), "%s", resolved_dest);
 
     char run[32], from[32], to[32], id[ID_STR_LEN];
     char speed_arg[32], font_arg[16], ctrl_arg[16];
@@ -236,6 +227,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     if (error) {
         snprintf(g->status, sizeof(g->status), "%s", error);
     } else {
+        mux_export_set_prefs(m, &prefs, kind == EXPORT_HTML);
         snprintf(g->input, sizeof(g->input), "%s", full_path);
         g->export_step = EXPORT_SAVING;
     }

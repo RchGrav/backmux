@@ -4,7 +4,11 @@
 #include <stdbool.h>
 
 struct mux;
+struct backmux_export_prefs;
 const char *mux_export_start(struct mux *m, char *const args[]);
+/* Attaches preferences to the running export job so they are saved atomically
+ * on success even if the Record Manager is closed or another row is opened. */
+void mux_export_set_prefs(struct mux *m, const struct backmux_export_prefs *prefs, bool save_html_opts);
 unsigned mux_export_percent(const struct mux *m);
 void mux_export_tick(struct mux *m);
 void mux_export_forget(struct mux *m);

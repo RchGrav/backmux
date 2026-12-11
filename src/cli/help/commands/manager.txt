@@ -21,11 +21,11 @@ reports inventory and flags.
   runs <target>                         List numbered runs
   play <target> [<run>]                  Open recording playback
   export <target> archive|log <path>      Copy a recording or raw log
-  export <target> html <path> [--crt|--no-crt] [--speed N]
+  export <target> html <path> [--crt|--no-crt] [--speed <n>]
                               [--font-size fit|8..128]
                               [--autoplay|--no-autoplay]
                               [--loop|--no-loop]
-                              [--controls all|none|0..127|LIST]
+                              [--controls all|none|0..127|<list>]
                               [<run> [<from-seconds> <to-seconds>]]
                                         Export standalone HTML
   export <target> video <path> [--crt|--no-crt]
@@ -61,7 +61,7 @@ With multi off, a launch starts the process again under its own Backmux ID.
 A comma on any session opens the latest run paused. In backmux manager,
 Enter always opens the latest run. Use [ or ] to switch runs. Press x to
 export. Choose a file type with Up or Down, then press Enter. On Save
-export, edit Filename and Destination (or open Select Folder with
+Export, edit Filename and Destination (or open Select Folder with
 [ Browse… ]). Select Folder supports pasted paths, Tab path completion,
 hidden folder toggling, and New Folder creation. For HTML, set initial
 playback speed (0 or 0.001..1000), initial font size (Fit or 8..128),
@@ -82,11 +82,11 @@ HTML includes the compressed recording and a standalone player. On the CLI,
 HTML defaults to font size 14, speed 1, autoplay off, loop off, all controls
 visible, and CRT from export-crt (default on). Pass --speed, --font-size,
 --autoplay/--no-autoplay, --loop/--no-loop, or --controls to override. Valid
---controls names are playback, scrub, speed, jog, font-size, time, and crt.
-Video needs FFmpeg with the libx264 encoder. Pass --crt or --no-crt to
-override export-crt for one export; using both is refused. Specify a run
-number to export an earlier run and elapsed seconds to export a clip. An
-archive export includes all runs.
+--controls names and bit values are playback (1), scrub (2), speed (4),
+jog (8), font-size (16), time (32), and crt (64). Video needs FFmpeg with
+the libx264 encoder. Pass --crt or --no-crt to override export-crt for one
+export; using both is refused. Specify a run number to export an earlier run
+and elapsed seconds to export a clip. An archive export includes all runs.
 For CLI progress, append --progress after the export arguments. Backmux
 prints percentage values on separate lines. 100 means the file was saved.
 
