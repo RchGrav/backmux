@@ -172,6 +172,18 @@ static int64_t mono_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* Waits up to ms for pid to exit: woken by exit_fd, or looking every 50 ms
+ * when there is none (Linux before 5.3 has no pidfd). */
+static bool wait_exit(pid_t pid, int *status, int exit_fd, int64_t ms) {
+    for (int64_t until = mono_ms() + ms;;) {
+        if (waitpid(pid, status, WNOHANG) == pid) return true;
+        int64_t left = until - mono_ms();
+        if (left <= 0) return false;
+        struct pollfd p = {exit_fd, POLLIN, 0};
+        (void)poll(&p, 1, exit_fd < 0 && left > 50 ? 50 : (int)left);
+    }
+}
+
 /* Runs `self argv...` and collects its output. Returns the exit code
  * (128 + the signal for a signal), or -1 when it could not start. Output
  * read after the command exits is what was written by then: a process it
@@ -209,12 +221,19 @@ static int run(const char *self, char **argv, const char *in, size_t in_len, int
     size_t sent = 0;
     bool exited = false;
     int64_t until = mono_ms() + timeout_ms;
+    /* The poll wakes on output, room for input, the child's exit (pidfd /
+     * EVFILT_PROC) or the deadline. */
+    struct backmux_event_watch ew;
+    backmux_event_watch_init(&ew);
+    int exit_fd = backmux_event_watch_add_pid(&ew, pid) ? (ew.pid_fd >= 0 ? ew.pid_fd : ew.watch_fd) : -1;
     while (!exited) {
-        struct pollfd pf[3] = {{po[0], POLLIN, 0}, {pe[0], POLLIN, 0}, {in ? pi[1] : -1, POLLOUT, 0}};
+        struct pollfd pf[4] = {{po[0], POLLIN, 0}, {pe[0], POLLIN, 0}, {in ? pi[1] : -1, POLLOUT, 0}, {exit_fd, POLLIN, 0}};
         if (!out_open) pf[0].fd = -1;
         if (!err_open) pf[1].fd = -1;
         if (in && sent == in_len) pf[2].fd = -1;
-        (void)poll(pf, 3, 50);
+        int64_t left = until - mono_ms();
+        /* With no exit_fd (no pidfd: Linux before 5.3), look every 50 ms. */
+        (void)poll(pf, 4, left <= 0 ? 0 : exit_fd < 0 && left > 50 ? 50 : (int)left);
         if (out_open) take(po[0], out, &out_open);
         if (err_open) take(pe[0], err, &err_open);
         if (in && pi[1] >= 0 && sent < in_len && (pf[2].revents & (POLLOUT | POLLERR | POLLHUP))) {
@@ -227,15 +246,11 @@ static int run(const char *self, char **argv, const char *in, size_t in_len, int
         if (!exited && mono_ms() >= until) {
             *timed_out = true;
             kill(pid, SIGTERM);
-            for (int i = 0; i < 20 && !exited; i++) {
-                struct timespec ts = {0, 50 * 1000000L};
-                nanosleep(&ts, NULL);
-                exited = waitpid(pid, &status, WNOHANG) == pid;
-            }
-            if (!exited) kill(pid, SIGKILL), waitpid(pid, &status, 0);
+            if (!wait_exit(pid, &status, exit_fd, 1000)) kill(pid, SIGKILL), waitpid(pid, &status, 0);
             exited = true;
         }
     }
+    backmux_event_watch_close(&ew);
     if (out_open) take(po[0], out, &out_open);
     if (err_open) take(pe[0], err, &err_open);
     close(po[0]), close(pe[0]);
@@ -347,6 +362,7 @@ int backmux_cli_mcp(const char *version, int argc, char **argv) {
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL); /* an inherited ignore would reap each command before waitpid reads its status */
     char *line = NULL;
     size_t cap = 0;
     for (ssize_t len; (len = getline(&line, &cap, stdin)) >= 0;) {

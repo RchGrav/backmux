@@ -73,6 +73,7 @@ struct backmux_record_watch {
     const char *record_dir;
     pid_t pid;
     bool armed;
+    bool pid_unwatched; /* a running pid the system cannot watch (no pidfd) */
 };
 void backmux_record_watch_init(struct backmux_record_watch *rw, const char *record_dir);
 /* The pid to watch: the record's program when it runs in this PID namespace, else 0. */
@@ -81,7 +82,8 @@ pid_t backmux_record_watch_pid(const struct backmux_run_record *r);
  * caller reads the record again before waiting, so a change between its read
  * and the watch is not missed. */
 bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid);
-/* Waits up to left_ms (< 0: no limit) for a change. */
+/* Waits up to left_ms (< 0: no limit) for a change, or at most 100 ms
+ * where the system gives no event for the folder or the pid. */
 void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms);
 void backmux_record_watch_close(struct backmux_record_watch *rw);
 int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms);
@@ -108,6 +110,9 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
                                  const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd);
 void backmux_rollback_spawned_group(pid_t pid, pid_t pgid);
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms);
+/* Returns once the program and every other process of its group have exited
+ * (wait_record.c). */
+void backmux_wait_program_gone(const struct backmux_run_record *r);
 const char *backmux_state_str(enum run_state s);
 int backmux_prune_one_run(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale, bool *removed);
 /* As above; allow_unknown also removes a process this shell cannot judge (one

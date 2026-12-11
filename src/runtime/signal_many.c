@@ -29,17 +29,23 @@ static bool still_running(const struct backmux_resolved_target *t) {
     return running;
 }
 
-/* Waits until none of the marked targets is running, or ms have passed.
- * Returns how many still are. */
+/* Waits until none of the marked targets is running, or ms have passed: on
+ * each in turn, until every process of its group has exited, as for one
+ * target (signal.c); each exit is an event. Returns how many still run. */
 static int wait_gone(const struct backmux_resolved_target *targets, int n, const bool *waiting, int ms) {
     int64_t until = backmux_monotonic_ms() + ms;
-    for (;;) {
-        int left = 0;
-        for (int i = 0; i < n; i++) left += waiting[i] && still_running(&targets[i]);
-        if (left == 0 || backmux_monotonic_ms() >= until) return left;
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 50 * 1000000L};
-        nanosleep(&sl, NULL);
+    for (int i = 0; i < n; i++) {
+        struct backmux_run_record r;
+        char path[BACKMUX_PATH_MAX];
+        int64_t left = until - backmux_monotonic_ms();
+        if (!waiting[i] || left <= 0) continue;
+        if (backmux_load_record_by_id(targets[i].store.record_dir, targets[i].id, &r, path, sizeof(path)) != 0) continue;
+        (void)backmux_wait_target_group_gone(&r, (int)left);
+        backmux_free_run_record(&r);
     }
+    int left = 0;
+    for (int i = 0; i < n; i++) left += waiting[i] && still_running(&targets[i]);
+    return left;
 }
 
 /* Ends targets[0..n) together. rcs and done get each target's result, as

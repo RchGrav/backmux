@@ -152,8 +152,35 @@ test_acp() {
   acp_steps
 }
 
+# A tool call waits on its command's output and exit, not a timer: a call
+# that runs 2 seconds wakes the server a few times, not every 50 ms.
+test_mcp_call_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux getrusage"
+  "$BACKMUX_TEST_BIN" detach --name mcpev -- sh -c 'echo MCPEV-UP; exec cat' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait mcpev --match MCPEV-UP --timeout 5000 >/dev/null || return 1
+  python3 - "$BACKMUX_TEST_BIN" <<'PY' || { "$BACKMUX_TEST_BIN" kill mcpev >/dev/null 2>&1; return 1; }
+import json, resource, subprocess, sys, time
+calls = [
+    {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                  "clientInfo": {"name": "test", "version": "1"}}},
+    {"method": "notifications/initialized"},
+    {"id": 2, "method": "tools/call", "params": {"name": "wait", "arguments": {"argv": ["mcpev", "--match", "NEVER-THERE", "--timeout", "2000"]}}},
+]
+text = ''.join(json.dumps(dict(jsonrpc="2.0", **c)) + '\n' for c in calls)
+before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
+start = time.monotonic()
+done = subprocess.run([sys.argv[1], 'mcp'], input=text.encode(), capture_output=True, timeout=30)
+took = time.monotonic() - start
+switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
+print(f"mcp: took={took:.2f}s switches={switches}")
+sys.exit(0 if 1.5 <= took < 10 and switches <= 20 else 1)
+PY
+  "$BACKMUX_TEST_BIN" kill mcpev >/dev/null 2>&1 || true
+}
+
 register_mcp_tests() {
   run_test "backmux acp: the harness runs on the remote machine; initialize offers none of the editor's files or terminals, --cwd names the folder there, the rest passes as it came, and the exit status comes back" test_acp
   run_test "backmux mcp: the commands that need no terminal are tools; a call passes stdin, returns the output and exit code, and stops at timeout_ms" test_mcp_tools
   run_test "backmux mcp: help walks past backmux mcp to detect a harness ancestor and still stops at a broker" test_mcp_help_reader
+  run_test "backmux mcp: a tool call waits on its command's output and exit, not a timer" test_mcp_call_waits_on_events
 }

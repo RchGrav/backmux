@@ -95,3 +95,125 @@ assert took < 3, f"the reply took {took:.2f} s to end the wait"
 PY
   "$BACKMUX_TEST_BIN" end inev >/dev/null 2>&1 || true
 }
+
+# end on several gives processes that ignore SIGTERM their 5 seconds without
+# waking on a timer: it sleeps until one of them ends or the time is up.
+test_end_several_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux getrusage"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  local i
+  for i in 1 2; do
+    "$BACKMUX_TEST_BIN" -dw --name "evstub$i" -- /bin/sh -c 'trap "" TERM HUP; while :; do sleep 30; done' >/dev/null || return 1
+  done
+  python3 - "$BACKMUX_TEST_BIN" <<'PY' || return 1
+import resource, subprocess, sys, time
+before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
+start = time.monotonic()
+p = subprocess.run([sys.argv[1], "end", "evstub1", "evstub2"], capture_output=True, text=True)
+took = time.monotonic() - start
+switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
+print(f"end: rc={p.returncode} took={took:.2f}s switches={switches} {p.stderr.strip()}")
+sys.exit(0 if p.returncode == 0 and 4 <= took < 10 and switches <= 40 else 1)
+PY
+  "$BACKMUX_TEST_BIN" delete evstub1 evstub2 >/dev/null 2>&1 || true
+}
+
+# end on several, where each program dies at the signal and another process
+# of its group exits 1 s later: end returns once both groups are gone, not
+# at the 5 s limit.
+test_end_several_waits_for_groups() {
+  local i
+  for i in 1 2; do
+    "$BACKMUX_TEST_BIN" -d --name "evgrp$i" -- /bin/sh -c '(trap "sleep 1; exit 0" TERM; sleep 30 & wait) & exec sleep 30' >/dev/null || return 1
+  done
+  sleep 0.3 # each group's subshell has set its trap
+  python3 - "$BACKMUX_TEST_BIN" <<'PY' || return 1
+import subprocess, sys, time
+start = time.monotonic()
+p = subprocess.run([sys.argv[1], "end", "evgrp1", "evgrp2"], capture_output=True, text=True)
+took = time.monotonic() - start
+print(f"end: rc={p.returncode} took={took:.2f}s {p.stderr.strip()}")
+sys.exit(0 if p.returncode == 0 and 0.8 <= took < 3.5 else 1)
+PY
+  "$BACKMUX_TEST_BIN" delete evgrp1 evgrp2 >/dev/null 2>&1 || true
+}
+
+# An --rm process whose program exits while another process of its group
+# runs on to 2 s: the watcher keeps the record, sleeps while only that
+# process runs (Linux: counted), and removes the record once it has ended.
+# That process writes to /dev/null, not the log, so its exit closes nothing
+# in the record folder; and nothing else may remove the record here
+# (backmux wait --exit would). Two cases: the program exits after the
+# watcher starts (0.3 s), and before (at once; Linux then reports the pid
+# as invalid, not gone, while its group lives).
+rm_group_case() {
+  local out id json
+  out=$("$BACKMUX_TEST_BIN" -d --rm --name rmgrp -- /bin/sh -c "sleep 2 >/dev/null 2>&1 & $1 exit 0" 2>&1) ||
+    { printf '%s\n' "$out" >&2; return 1; }
+  id=$(printf '%s\n' "$out" | extract_id)
+  json=$(record_path "$id" "$HOME/.local/state/backmux") || { printf '%s\n' "$out" >&2; return 1; }
+  sleep 0.8
+  [ -f "$json" ] || { echo "--rm removed the record while its group still ran" >&2; return 1; }
+  if [ -d /proc/self ] && command -v python3 >/dev/null 2>&1; then
+    python3 - <<'PY' || return 1
+import os, sys, time
+def switches():
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if b"rmgrp" not in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0"):
+                continue
+            for line in open(f"/proc/{pid}/status"):
+                if line.startswith("voluntary_ctxt_switches:"):
+                    found[pid] = int(line.split()[1])
+        except OSError:
+            pass
+    return found
+a = switches()
+time.sleep(0.8)
+b = switches()
+woke = {p: b[p] - a[p] for p in a if p in b}
+print(f"watcher wakeups in 0.8 s with only the leftover process running: {woke}")
+sys.exit(0 if woke and max(woke.values()) <= 1 else 1)
+PY
+  else
+    sleep 0.8
+  fi
+  sleep 0.6 # the group's sleep 2 has ended
+  path_absent_soon "$json" || { echo "--rm did not remove $json after its group ended" >&2; return 1; }
+}
+
+test_rm_watcher_waits_for_the_group() {
+  rm_group_case 'sleep 0.3;' || { echo "(program exits after the watcher starts)" >&2; return 1; }
+  rm_group_case '' || { echo "(program exits before the watcher starts)" >&2; return 1; }
+}
+
+# The watcher that removes a detached --rm process when it ends sleeps until
+# then: no Backmux process of it wakes on a timer while it runs.
+test_rm_watcher_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are read from Linux /proc"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  "$BACKMUX_TEST_BIN" -d --rm --name rmwatch -- sleep 4 >/dev/null || return 1
+  python3 - <<'PY' || return 1
+import os, sys, time
+def switches():
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if b"rmwatch" not in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0"):
+                continue
+            for line in open(f"/proc/{pid}/status"):
+                if line.startswith("voluntary_ctxt_switches:"):
+                    found[pid] = int(line.split()[1])
+        except OSError:
+            pass
+    return found
+a = switches()
+time.sleep(1.5)
+b = switches()
+woke = {p: b[p] - a[p] for p in a if p in b}
+print(f"wakeups in 1.5 s per Backmux process of rmwatch: {woke}")
+sys.exit(0 if woke and max(woke.values()) <= 1 else 1)
+PY
+  "$BACKMUX_TEST_BIN" wait rmwatch --exit --timeout 8000 >/dev/null || return 1
+}

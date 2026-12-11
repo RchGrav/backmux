@@ -20,6 +20,11 @@ int backmux_write_public_index_atomic(const struct backmux_store *store, const s
  * caller retries; 1 when it was purged (final). */
 #define BACKMUX_STATUS_LOST (-1)
 int backmux_mark_run_finished(const struct backmux_store *store, const char *id, int status, pid_t pid);
+/* backmux_mark_run_finished, waiting up to timeout_ms for a record not yet
+ * written (a program can exit before its launcher writes the record): each
+ * change to the record folder starts a new try. Returns the last result. */
+int backmux_mark_run_finished_wait(const struct backmux_store *store, const char *id, int status, pid_t pid,
+                                   int timeout_ms);
 /* Prior-boot reconciliation for local unstamped records (src/store/reconcile.c).
  * Stamps state="lost" without fabricating an exit code, updates the public
  * index if present, and unlinks the dead console socket inside console_dir.
