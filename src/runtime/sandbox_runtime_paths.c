@@ -423,6 +423,7 @@ static void expose_shebang_interpreter_ro(struct backmux_sandbox_cfg *sb, const 
     }
 }
 
+#ifndef __APPLE__
 static void set_sandbox_cache_env(struct backmux_sandbox_cfg *sb, const char *key,
                                   const char *tmp_dir, const char *home_sub) {
     char cache_dir[BACKMUX_PATH_MAX];
@@ -447,6 +448,7 @@ static void set_sandbox_cache_env(struct backmux_sandbox_cfg *sb, const char *ke
         sb->set_env_count++;
     }
 }
+#endif
 
 /* Give each sandboxed process its own writable npm, uv, and go caches inside the
  * sandbox's private HOME (or its private /tmp under --read-only). On macOS,

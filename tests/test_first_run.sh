@@ -97,11 +97,9 @@ send_case() {
     "$BM" send "$name" "$@" || fail "send $name $* failed"
 }
 
-cfg_get() {
-  HOME="$1" XDG_STATE_HOME="$1/.local/state" XDG_CONFIG_HOME="$1/.config" "$BM" config get "$2"
-}
-
+cfg_get() { HOME="$1" XDG_STATE_HOME="$1/.local/state" XDG_CONFIG_HOME="$1/.config" "$BM" config get "$2"; }
 pick_access() { expect "$1" "$2" 'Agent access'; send_case "$1" "$2" -k Enter; }
+pick_default_access() { expect "$1" "$2" 'run by default?'; send_case "$1" "$2" -k Enter; }
 
 end_case() {
   local bm_home="$1" name="$2"
@@ -232,10 +230,10 @@ EOF
     -- "$BM" interface >/dev/null) || fail "detach fr1-$tag failed"
   expect "$h1" "fr1-$tag" 'Start with Claude Code? (installed, signed in)'
   send_case "$h1" "fr1-$tag" -k Enter
+  pick_default_access "$h1" "fr1-$tag"
   expect "$h1" "fr1-$tag" 'What should bare backmux open?'
   expect "$h1" "fr1-$tag" '▸ The shell (panes)'
   send_case "$h1" "fr1-$tag" -k Enter
-  pick_access "$h1" "fr1-$tag"
   expect "$h1" "fr1-$tag" '/wizard changes these settings'
   expect "$h1" "fr1-$tag" '· ready'
   [ "$(cfg_get "$h1" default-agent)" = "claude-acp" ] || fail "fr1-$tag default-agent mismatch"
@@ -259,9 +257,9 @@ EOF
     -- "$BM" interface >/dev/null) || fail "detach fr2-$tag failed"
   expect "$h2" "fr2-$tag" 'Sign in to Google Antigravity (agy acp login)'
   send_case "$h2" "fr2-$tag" -k Enter
+  pick_default_access "$h2" "fr2-$tag"
   expect "$h2" "fr2-$tag" 'What should bare backmux open?'
   send_case "$h2" "fr2-$tag" -k Down -k Enter
-  pick_access "$h2" "fr2-$tag"
   expect "$h2" "fr2-$tag" '· ready'
   expect "$h2" "fr2-$tag" 'Saved defaults'
   [ -f "$marker" ] || fail "fr2-$tag login command did not run"
@@ -291,8 +289,8 @@ EOF
   if grep -q 'Extra Agent' <<<"$s3"; then
     fail "fr3-$tag leaked registry wall into none-installed screen: $s3"
   fi
-  # Move down 5 times to select No agents (index 5) and press Enter.
-  send_case "$h3" "fr3-$tag" -k Down -k Down -k Down -k Down -k Down -k Enter
+  # Move down 6 times (5 popular + Other agents) to select No agents (index 6) and press Enter.
+  send_case "$h3" "fr3-$tag" -k Down -k Down -k Down -k Down -k Down -k Down -k Enter
   expect "$h3" "fr3-$tag" 'idle · no agents'
   [ "$(cfg_get "$h3" agent-features)" = "off" ] || fail "fr3-$tag agent-features != off"
   [ "$(cfg_get "$h3" start)" = "shell" ] || fail "fr3-$tag start != shell"
@@ -431,9 +429,9 @@ EOF
   expect "$h6" "fr6-$tag" 'Start with Claude Code?'
   expect "$h6" "fr6-$tag" 'downloads its adapter when started'
   send_case "$h6" "fr6-$tag" -k Enter
+  pick_default_access "$h6" "fr6-$tag"
   expect "$h6" "fr6-$tag" 'What should bare backmux open?'
   send_case "$h6" "fr6-$tag" -k Enter
-  pick_access "$h6" "fr6-$tag"
   expect "$h6" "fr6-$tag" '· ready'
   expect "$h6" "fr6-$tag" 'Saved defaults'
   [ -f "$h6/.cache/backmux/agents/claude-acp/0.116.0/.approved" ] \
