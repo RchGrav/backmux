@@ -39,13 +39,12 @@ struct BrokerGuard {
 }
 
 impl BrokerGuard {
-    fn finish(self, conn: Option<Connection>, self_client_id: Option<u64>) {
+    fn finish(self, conn: Option<Connection>) {
         if !self.started_by_us {
             drop(conn);
             return;
         }
-        let res = request_shutdown_if_sole(&self.store, &self.broker_id, self_client_id, &self.cwd);
-        drop(conn);
+        let res = request_shutdown_if_sole(&self.store, &self.broker_id, conn, &self.cwd);
         match res {
             SoleShutdown::ShutDown => {}
             SoleShutdown::KeptForOthers(_) => eprintln!(
@@ -103,7 +102,6 @@ pub fn run_print_mode(cfg: InterfaceConfig) -> Result<(), UiError> {
     let wakeup = Wakeup::without_input()?;
     let conn = Connection::open_with_wake(sock, CONNECT_WAIT, Some(wakeup.sender()));
 
-    let mut self_client_id: Option<u64> = None;
     let res = drive_print_session(
         &conn,
         &wakeup,
@@ -111,9 +109,8 @@ pub fn run_print_mode(cfg: InterfaceConfig) -> Result<(), UiError> {
         &cname,
         &query,
         &broker_id,
-        &mut self_client_id,
     );
-    guard.finish(Some(conn), self_client_id);
+    guard.finish(Some(conn));
     let outcome = res?;
 
     let mut out = io::stdout();
@@ -180,7 +177,7 @@ fn resolve_print_broker(
         UiError::Message("no default agent is set; run 'backmux config set default-agent <id>' first".into())
     })?;
     let cancel = AtomicBool::new(false);
-    let (target, started, _) = resolve_default_start(
+    let (target, started, _, alias_note) = resolve_default_start(
         store,
         home,
         cwd,
@@ -192,6 +189,9 @@ fn resolve_print_broker(
         &cancel,
     )
     .map_err(UiError::Message)?;
+    if let Some(note) = alias_note {
+        eprintln!("backmux: {note}");
+    }
     Ok((target.broker_id, started))
 }
 
@@ -217,7 +217,6 @@ fn drive_print_session(
     cname: &str,
     query: &str,
     broker_id: &str,
-    self_client_id: &mut Option<u64>,
 ) -> Result<PrintOutcome, UiError> {
     let mut next_id: u64 = 1;
     let mut alloc = || {
@@ -337,9 +336,6 @@ fn drive_print_session(
                     match stage {
                         Stage::Init => {
                             let protocol = result["protocolVersion"].as_u64().unwrap_or(1);
-                            *self_client_id = result
-                                .pointer("/_meta/backmux/clientId")
-                                .and_then(Value::as_u64);
                             session_id = result
                                 .pointer("/_meta/backmux/sessionId")
                                 .and_then(Value::as_str)

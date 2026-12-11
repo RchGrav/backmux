@@ -25,6 +25,29 @@ static bool add_dir_path_under(const char *path, const char *root) {
     return path[rlen] == '\0' || path[rlen] == '/';
 }
 
+static bool resolve_nearest_ancestor(const char *path, char *out, size_t cap) {
+    char cur[BACKMUX_PATH_MAX];
+    if (!path || path[0] != '/' || backmux_checked_snprintf(cur, sizeof(cur), "%s", path) != 0) return false;
+    char tail[BACKMUX_PATH_MAX] = "";
+    for (;;) {
+        char res[PATH_MAX];
+        if (realpath(cur, res) != NULL) {
+            if (!tail[0]) return backmux_checked_snprintf(out, cap, "%s", res) == 0;
+            return backmux_checked_snprintf(out, cap, "%s/%s", res, tail) == 0;
+        }
+        char *sl = strrchr(cur, '/');
+        if (!sl || sl == cur) return false;
+        char next_tail[BACKMUX_PATH_MAX];
+        if (tail[0]) {
+            if (backmux_checked_snprintf(next_tail, sizeof(next_tail), "%s/%s", sl + 1, tail) != 0) return false;
+        } else {
+            if (backmux_checked_snprintf(next_tail, sizeof(next_tail), "%s", sl + 1) != 0) return false;
+        }
+        snprintf(tail, sizeof(tail), "%s", next_tail);
+        *sl = '\0';
+    }
+}
+
 int backmux_validate_add_dir(const struct backmux_store *store,
                              const char *dir,
                              char *resolved_out,
@@ -62,12 +85,14 @@ int backmux_validate_add_dir(const struct backmux_store *store,
             return -1;
         }
     }
-    if (store && store->base[0]) {
-        char store_res[PATH_MAX];
-        const char *s = realpath(store->base, store_res) ? store_res : store->base;
-        if (add_dir_path_under(res, s) || add_dir_path_under(res, store->base) ||
-            add_dir_path_under(s, res) || add_dir_path_under(store->base, res)) {
-            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses the Backmux store or any ancestor of it");
+    char hidden[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
+    int nhidden = backmux_sandbox_collect_hidden_paths(store, home_buf, hidden, BACKMUX_SANDBOX_MAX_HIDDEN);
+    for (int i = 0; i < nhidden; i++) {
+        char hres[BACKMUX_PATH_MAX];
+        const char *hp = resolve_nearest_ancestor(hidden[i], hres, sizeof(hres)) ? hres : hidden[i];
+        if (add_dir_path_under(res, hp) || add_dir_path_under(res, hidden[i]) ||
+            add_dir_path_under(hp, res) || add_dir_path_under(hidden[i], res)) {
+            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses protected Backmux path '%s' or its ancestors", hidden[i]);
             return -1;
         }
     }

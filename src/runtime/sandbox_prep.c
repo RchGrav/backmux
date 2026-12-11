@@ -37,15 +37,56 @@ static int expand_tilde_path(const char *home, char *path, size_t cap) {
     return 0;
 }
 
+static void append_unique_hidden(char out[][BACKMUX_PATH_MAX], int *count, int cap, const char *path) {
+    if (!out || !count || !path || !path[0] || *count >= cap) return;
+    for (int i = 0; i < *count; i++) {
+        if (strcmp(out[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(out[*count], BACKMUX_PATH_MAX, "%s", path) == 0) {
+        (*count)++;
+    }
+}
+
+int backmux_sandbox_collect_hidden_paths(const struct backmux_store *store, const char *home,
+                                         char out[][BACKMUX_PATH_MAX], int cap) {
+    int count = 0;
+    if (store && store->base[0]) {
+        append_unique_hidden(out, &count, cap, store->base);
+        char vault_path[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(vault_path, sizeof(vault_path), "%s/vault", store->base) == 0) {
+            append_unique_hidden(out, &count, cap, vault_path);
+        }
+    }
+    if (home && home[0] == '/') {
+        char cfg_dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config/%s", home, BACKMUX_DIR_NAME) == 0) {
+            append_unique_hidden(out, &count, cap, cfg_dir);
+        }
+        char state_dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(state_dir, sizeof(state_dir), "%s/.local/state/%s", home, BACKMUX_DIR_NAME) == 0) {
+            append_unique_hidden(out, &count, cap, state_dir);
+        }
+    }
+    const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
+    if (xdg_cfg && xdg_cfg[0] == '/') {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_cfg, BACKMUX_DIR_NAME) == 0) {
+            append_unique_hidden(out, &count, cap, dir);
+        }
+    }
+    const char *xdg_state = getenv("XDG_STATE_HOME");
+    if (xdg_state && xdg_state[0] == '/') {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_state, BACKMUX_DIR_NAME) == 0) {
+            append_unique_hidden(out, &count, cap, dir);
+        }
+    }
+    return count;
+}
+
 static void add_hidden_path(struct backmux_sandbox_cfg *cfg, const char *path) {
-    if (!cfg || !path || !path[0] || cfg->hidden_count >= BACKMUX_SANDBOX_MAX_HIDDEN) return;
-    for (int i = 0; i < cfg->hidden_count; i++) {
-        if (strcmp(cfg->hidden_paths[i], path) == 0) return;
-    }
-    if (backmux_checked_snprintf(cfg->hidden_paths[cfg->hidden_count],
-                                 sizeof(cfg->hidden_paths[0]), "%s", path) == 0) {
-        cfg->hidden_count++;
-    }
+    if (!cfg) return;
+    append_unique_hidden(cfg->hidden_paths, &cfg->hidden_count, BACKMUX_SANDBOX_MAX_HIDDEN, path);
 }
 
 static void add_allow_env_from_spec(struct backmux_sandbox_cfg *cfg, const char *spec) {
@@ -176,36 +217,10 @@ int backmux_sandbox_prepare(const struct backmux_invocation *inv,
     /* Always protect the store, vault, and ~/.config/backmux; stage per-launch sandbox HOME in store. */
     if (store && store->base[0]) {
         (void)backmux_checked_snprintf(cfg->sandbox_dir, sizeof(cfg->sandbox_dir), "%s/sandbox", store->base);
-        add_hidden_path(cfg, store->base);
-        char vault_path[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(vault_path, sizeof(vault_path), "%s/vault", store->base) == 0) {
-            add_hidden_path(cfg, vault_path);
-        }
     }
-    if (cfg->home[0]) {
-        char cfg_dir[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config/%s", cfg->home, BACKMUX_DIR_NAME) == 0) {
-            add_hidden_path(cfg, cfg_dir);
-        }
-        char state_dir[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(state_dir, sizeof(state_dir), "%s/.local/state/%s", cfg->home, BACKMUX_DIR_NAME) == 0) {
-            add_hidden_path(cfg, state_dir);
-        }
-    }
-    const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
-    if (xdg_cfg && xdg_cfg[0] == '/') {
-        char dir[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_cfg, BACKMUX_DIR_NAME) == 0) {
-            add_hidden_path(cfg, dir);
-        }
-    }
-    const char *xdg_state = getenv("XDG_STATE_HOME");
-    if (xdg_state && xdg_state[0] == '/') {
-        char dir[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_state, BACKMUX_DIR_NAME) == 0) {
-            add_hidden_path(cfg, dir);
-        }
-    }
+    char hidden[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
+    int nhidden = backmux_sandbox_collect_hidden_paths(store, cfg->home, hidden, BACKMUX_SANDBOX_MAX_HIDDEN);
+    for (int i = 0; i < nhidden; i++) add_hidden_path(cfg, hidden[i]);
 
     if (backmux_sandbox_apply_harness_paths(cfg, opts->argc, opts->argv, err, sizeof(err)) != 0) {
         prep_err(err_out, err_cap, "%s", err);

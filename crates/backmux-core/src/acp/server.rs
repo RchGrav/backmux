@@ -8,7 +8,8 @@
 //! `<store>/logs/<id>.acp.<N>`, and serves 1 controller + N read-only observers.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,8 +35,8 @@ pub use crate::acp::server_spawn::{
     spawn_broker_on_streams_with_policy, AcpServerConfig, BrokerHandle,
 };
 use crate::acp::server_policy::BrokerPolicyOpts;
+use crate::acp::server_signal::StopPipe;
 use crate::acp::server_state::{BrokerState, ClientId};
-use crate::acp::sock::connect_unix_socket;
 use crate::vault::mask::SecretMasker;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 
@@ -72,69 +73,88 @@ impl Drop for SocketCleanup {
 
 fn spawn_accept_loop(
     listener: UnixListener,
+    stop_r: libc::c_int,
     tx: Sender<BrokerEvent>,
     stopping: Arc<AtomicBool>,
     max_client_queue_bytes: usize,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let _ = listener.set_nonblocking(true);
+        let lfd = listener.as_raw_fd();
         let mut next_client_id: ClientId = 1;
-        for stream_res in listener.incoming() {
+        let mut pfds = [
+            libc::pollfd { fd: lfd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: stop_r, events: libc::POLLIN, revents: 0 },
+        ];
+        'outer: loop {
             if stopping.load(Ordering::SeqCst) {
                 break;
             }
-            let Ok(stream) = stream_res else {
-                continue;
-            };
-            if stopping.load(Ordering::SeqCst) {
+            pfds[0].revents = 0;
+            pfds[1].revents = 0;
+            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
+            if rc < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
                 break;
             }
-            let Ok(write_stream) = stream.try_clone() else {
-                continue;
-            };
-            let Ok(writer) = ClientWriter::spawn(write_stream, max_client_queue_bytes) else {
-                continue;
-            };
-            let client_queue = writer.queue.clone();
-            let client_id = next_client_id;
-            next_client_id += 1;
-
-            if tx
-                .send(BrokerEvent::ClientConnected { client_id, writer })
-                .is_err()
-            {
+            if pfds[1].revents != 0 || stopping.load(Ordering::SeqCst) {
                 break;
             }
+            if (pfds[0].revents & libc::POLLIN) == 0 {
+                continue;
+            }
+            loop {
+                if stopping.load(Ordering::SeqCst) {
+                    break 'outer;
+                }
+                let stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break 'outer,
+                };
+                let _ = stream.set_nonblocking(false);
+                let Ok(write_stream) = stream.try_clone() else { continue };
+                let Ok(writer) = ClientWriter::spawn(write_stream, max_client_queue_bytes) else { continue };
+                let client_queue = writer.queue.clone();
+                let client_id = next_client_id;
+                next_client_id += 1;
 
-            let reader_tx = tx.clone();
-            thread::spawn(move || {
-                let mut reader = BufReader::new(stream);
-                loop {
-                    match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES) {
-                        Ok(BoundedLine::Eof) | Err(_) => break,
-                        Ok(BoundedLine::Oversized | BoundedLine::InvalidUtf8) => {
-                            let bad = json!({
-                                "jsonrpc": "2.0",
-                                "id": null,
-                                "error": {
-                                    "code": -32700,
-                                    "message": "parse error: oversized or invalid UTF-8 JSON-RPC line"
+                if tx.send(BrokerEvent::ClientConnected { client_id, writer }).is_err() {
+                    break 'outer;
+                }
+
+                let reader_tx = tx.clone();
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(stream);
+                    loop {
+                        match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES) {
+                            Ok(BoundedLine::Eof) | Err(_) => break,
+                            Ok(BoundedLine::Oversized | BoundedLine::InvalidUtf8) => {
+                                let bad = json!({
+                                    "jsonrpc": "2.0",
+                                    "id": null,
+                                    "error": {
+                                        "code": -32700,
+                                        "message": "parse error: oversized or invalid UTF-8 JSON-RPC line"
+                                    }
+                                });
+                                let _ = client_queue.try_push(bad.to_string());
+                            }
+                            Ok(BoundedLine::Line(line)) => {
+                                if reader_tx.send(BrokerEvent::ClientLine { client_id, line }).is_err() {
+                                    break;
                                 }
-                            });
-                            let _ = client_queue.try_push(bad.to_string());
-                        }
-                        Ok(BoundedLine::Line(line)) => {
-                            if reader_tx
-                                .send(BrokerEvent::ClientLine { client_id, line })
-                                .is_err()
-                            {
-                                break;
                             }
                         }
                     }
-                }
-                let _ = reader_tx.send(BrokerEvent::ClientDisconnected(client_id));
-            });
+                    let _ = reader_tx.send(BrokerEvent::ClientDisconnected(client_id));
+                });
+            }
         }
+        unsafe { libc::close(stop_r); }
     })
 }
 
@@ -177,18 +197,15 @@ where
     R: BufRead + Send + 'static,
     W: AgentStdinWrite,
 {
-    let _cleanup = SocketCleanup(socket_path.clone());
+    let _cleanup = SocketCleanup(socket_path);
     let (tx, rx) = mpsc::channel::<BrokerEvent>();
     let stopping = Arc::new(AtomicBool::new(false));
+    let (stop_r, mut stop_pipe) = StopPipe::new()
+        .map_err(|e| AcpError::Io(format!("failed to create broker stop pipe: {e}")))?;
 
     // Start accepting clients BEFORE running the agent initialize handshake so
     // `_backmux/ping` and `_backmux/msg` never stall or time out on slow startup.
-    let accept_thread = spawn_accept_loop(
-        listener,
-        tx.clone(),
-        Arc::clone(&stopping),
-        opts.max_client_queue_bytes,
-    );
+    let accept_thread = spawn_accept_loop(listener, stop_r, tx.clone(), Arc::clone(&stopping), opts.max_client_queue_bytes);
     if opts.notify_ready_before_handshake {
         if let Some(ready_tx) = opts.ready_tx.take() {
             let _ = ready_tx.send(tx.clone());
@@ -256,15 +273,17 @@ where
             }
             BrokerEvent::ClientDisconnected(cid) => {
                 pre.remove_client(cid);
+                if pre.shutdown_requested {
+                    init_res = None;
+                    break;
+                }
             }
             BrokerEvent::ClientLine { client_id, line } => {
-                handle_pre_init_client_line(
-                    &opts.store_dir,
-                    &opts.broker_id,
-                    &mut pre,
-                    client_id,
-                    line,
-                );
+                handle_pre_init_client_line(&opts.store_dir, &opts.broker_id, &mut pre, client_id, line);
+                if pre.shutdown_requested {
+                    init_res = None;
+                    break;
+                }
             }
             BrokerEvent::AgentLine(_)
             | BrokerEvent::AgentWriteDone { .. }
@@ -300,7 +319,7 @@ where
             stopping.store(true, Ordering::SeqCst);
             pre.fail_startup(&e);
             flush_and_join_all(pre.clients.into_values().collect(), CLIENT_WRITE_TIMEOUT);
-            let _ = connect_unix_socket(&socket_path);
+            stop_pipe.signal();
             let _ = accept_thread.join();
             let _ = handshake_thread.join();
             return Err(e);
@@ -308,7 +327,7 @@ where
         None => {
             stopping.store(true, Ordering::SeqCst);
             flush_and_join_all(pre.clients.into_values().collect(), CLIENT_WRITE_TIMEOUT);
-            let _ = connect_unix_socket(&socket_path);
+            stop_pipe.signal();
             let _ = accept_thread.join();
             return Ok(());
         }
@@ -381,6 +400,8 @@ where
         },
     );
     state.configure_operator(opts.role, opts.operator_location, hs.is_new_session);
+    state.owner_client_id = pre.owner_client_id;
+    state.owner_claimed = pre.owner_claimed;
     for (cid, writer) in pre.clients {
         state.handle_client_connected(cid, writer);
     }
@@ -455,7 +476,7 @@ where
         state.flush_and_join_clients();
     }
     drop(state);
-    let _ = connect_unix_socket(&socket_path);
+    stop_pipe.signal();
     let _ = accept_thread.join();
     if let Some(wt) = queue_watcher {
         wt.stop_and_join();

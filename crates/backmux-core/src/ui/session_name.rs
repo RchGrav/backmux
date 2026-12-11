@@ -4,11 +4,14 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::agent_cmd::backmux_output;
+use super::agent_conn::{ConnEvent, Connection};
+use super::agent_conn_rec::{read_broker_record_state, BrokerRecState};
 use super::format_ui::sanitize_agent_text;
 use crate::acp::sock::{broker_socket_path, connect_unix_socket};
 
@@ -30,15 +33,34 @@ fn is_bidi_control(c: char) -> bool {
     )
 }
 
-/// Strips ANSI escapes, control chars (including `\n`/`\r`), and Unicode bidi
-/// override/isolate controls so session names are safe in UI, files, and OSC 0.
+/// Strips ANSI escapes, control chars, and Unicode bidi override/isolate
+/// controls so session names are safe in UI, files, and OSC 0. Newlines and
+/// carriage returns become spaces (collapsed) so `"foo\nbar"` becomes `"foo bar"`.
 pub fn sanitize_session_name(raw: &str) -> String {
-    sanitize_agent_text(raw)
-        .chars()
-        .filter(|&c| !c.is_control() && !is_bidi_control(c) && c != '\x1b' && c != '\x07' && c != '\u{9c}')
-        .collect::<String>()
-        .trim()
-        .to_string()
+    let mut out = String::new();
+    let mut prev_space = false;
+    for c in sanitize_agent_text(raw).chars() {
+        if c == '\n' || c == '\r' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if c.is_control() || is_bidi_control(c) || c == '\x1b' || c == '\x07' || c == '\u{9c}' {
+            continue;
+        }
+        if c == ' ' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(c);
+            prev_space = false;
+        }
+    }
+    out.trim().to_string()
 }
 
 /// Exact Rust equivalent of C `backmux_valid_alias` (`src/core/validate.c`).
@@ -157,30 +179,121 @@ pub fn rename_session(
     Ok((clean, note))
 }
 
-/// Atomically asks the broker to shut down only if no registered client other
-/// than `self_client_id` is connected. Fail-safe: never kills on RPC error.
+fn broker_already_exited(sock: &Path) -> bool {
+    !sock.exists() || matches!(read_broker_record_state(sock), BrokerRecState::Exited(_))
+}
+
+fn wait_broker_exit(sock: &Path, broker_id: &str, cwd: &Path) -> SoleShutdown {
+    // Wait for broker exit via pidfd/kqueue (zero polling) so the record is
+    // already marked exited when the caller returns. Note: `backmux server`
+    // without `-w` returns exit 1 with "has ended" once stopped.
+    if let Err(e) = backmux_output(&["wait", broker_id, "--exit", "--timeout", "5000"], cwd) {
+        let exited = e.contains("has ended") || broker_already_exited(sock);
+        if !exited {
+            return SoleShutdown::Failed(format!("broker did not finish exiting: {e}"));
+        }
+    }
+    SoleShutdown::ShutDown
+}
+
+fn parse_shutdown_reply(val: &Value) -> Result<Result<(), usize>, String> {
+    if let Some(err) = val.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("broker rejected shutdown check");
+        return Err(msg.to_string());
+    }
+    let Some(shutdown) = val.pointer("/result/shutdown").and_then(Value::as_bool) else {
+        return Err("broker reply missing shutdown field".into());
+    };
+    if shutdown {
+        Ok(Ok(()))
+    } else {
+        let others = val
+            .pointer("/result/otherClients")
+            .and_then(Value::as_u64)
+            .unwrap_or(1) as usize;
+        Ok(Err(others))
+    }
+}
+
+/// Atomically asks the broker to shut down only if no other registered client
+/// is connected. Uses `conn` (this interface's own authenticated connection)
+/// when available so no `selfClientId` parameter is needed. Fail-safe: never
+/// kills on RPC error, and avoids false notices if the broker already exited.
 pub fn request_shutdown_if_sole(
     store: &Path,
     broker_id: &str,
-    self_client_id: Option<u64>,
+    conn: Option<Connection>,
     cwd: &Path,
 ) -> SoleShutdown {
     let sock = match broker_socket_path(store, broker_id) {
         Ok(p) => p,
-        Err(e) => return SoleShutdown::Failed(e.to_string()),
+        Err(e) => {
+            drop(conn);
+            return SoleShutdown::Failed(e.to_string());
+        }
     };
+    if let Some(c) = conn {
+        let req_id = "bm_sole_shutdown";
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "_backmux/shutdown_if_sole",
+        });
+        c.send(req.to_string());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let outcome = loop {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                break Err("broker did not reply to shutdown check".to_string());
+            }
+            match c.recv_timeout(rem) {
+                Ok(ConnEvent::Connected) => continue,
+                Ok(ConnEvent::Line(line)) => {
+                    let Ok(val) = serde_json::from_str::<Value>(line.trim()) else {
+                        continue;
+                    };
+                    if val.get("id").and_then(Value::as_str) == Some(req_id) {
+                        break parse_shutdown_reply(&val);
+                    }
+                }
+                Ok(ConnEvent::Closed(_)) | Err(RecvTimeoutError::Disconnected) => {
+                    drop(c);
+                    return if broker_already_exited(&sock) {
+                        SoleShutdown::ShutDown
+                    } else {
+                        wait_broker_exit(&sock, broker_id, cwd)
+                    };
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    break Err("broker did not reply to shutdown check".to_string());
+                }
+            }
+        };
+        drop(c);
+        return match outcome {
+            Ok(Ok(())) => wait_broker_exit(&sock, broker_id, cwd),
+            Ok(Err(others)) => SoleShutdown::KeptForOthers(others),
+            Err(why) => {
+                if broker_already_exited(&sock) {
+                    SoleShutdown::ShutDown
+                } else {
+                    SoleShutdown::Failed(why)
+                }
+            }
+        };
+    }
+
     let mut stream = match connect_unix_socket(&sock) {
         Ok(s) => s,
         Err(e) => {
-            if !sock.exists()
-                || matches!(
-                    super::agent_conn_rec::read_broker_record_state(&sock),
-                    super::agent_conn_rec::BrokerRecState::Exited(_)
-                )
-            {
-                return SoleShutdown::ShutDown;
-            }
-            return SoleShutdown::Failed(format!("cannot reach broker socket: {e}"));
+            return if broker_already_exited(&sock) {
+                SoleShutdown::ShutDown
+            } else {
+                SoleShutdown::Failed(format!("cannot reach broker socket: {e}"))
+            };
         }
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -189,7 +302,6 @@ pub fn request_shutdown_if_sole(
         "jsonrpc": "2.0",
         "id": 1,
         "method": "_backmux/shutdown_if_sole",
-        "params": {"selfClientId": self_client_id},
     });
     if stream
         .write_all(req.to_string().as_bytes())
@@ -197,49 +309,31 @@ pub fn request_shutdown_if_sole(
         .and_then(|_| stream.flush())
         .is_err()
     {
-        return SoleShutdown::Failed("could not send shutdown check to broker".into());
+        drop(stream);
+        return if broker_already_exited(&sock) {
+            SoleShutdown::ShutDown
+        } else {
+            SoleShutdown::Failed("could not send shutdown check to broker".into())
+        };
     }
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
-        return SoleShutdown::Failed("broker did not reply to shutdown check".into());
+        drop(reader);
+        return if broker_already_exited(&sock) {
+            SoleShutdown::ShutDown
+        } else {
+            SoleShutdown::Failed("broker did not reply to shutdown check".into())
+        };
     }
     let Ok(val) = serde_json::from_str::<Value>(line.trim()) else {
         return SoleShutdown::Failed("invalid shutdown reply from broker".into());
     };
-    if let Some(err) = val.get("error") {
-        let msg = err
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("broker rejected shutdown check");
-        return SoleShutdown::Failed(msg.to_string());
-    }
-    let Some(shutdown) = val.pointer("/result/shutdown").and_then(Value::as_bool) else {
-        return SoleShutdown::Failed("broker reply missing shutdown field".into());
-    };
-    if shutdown {
-        drop(reader);
-        // Wait for broker exit via pidfd/kqueue (zero polling) so the record
-        // is already marked exited when the caller returns. Note: `backmux
-        // server` without `-w` returns exit 1 with "has ended" once stopped.
-        if let Err(e) = backmux_output(&["wait", broker_id, "--exit", "--timeout", "5000"], cwd) {
-            let exited = !sock.exists()
-                || e.contains("has ended")
-                || matches!(
-                    super::agent_conn_rec::read_broker_record_state(&sock),
-                    super::agent_conn_rec::BrokerRecState::Exited(_)
-                );
-            if !exited {
-                return SoleShutdown::Failed(format!("broker did not finish exiting: {e}"));
-            }
-        }
-        SoleShutdown::ShutDown
-    } else {
-        let others = val
-            .pointer("/result/otherClients")
-            .and_then(Value::as_u64)
-            .unwrap_or(1) as usize;
-        SoleShutdown::KeptForOthers(others)
+    drop(reader);
+    match parse_shutdown_reply(&val) {
+        Ok(Ok(())) => wait_broker_exit(&sock, broker_id, cwd),
+        Ok(Err(others)) => SoleShutdown::KeptForOthers(others),
+        Err(why) => SoleShutdown::Failed(why),
     }
 }
 
@@ -280,5 +374,6 @@ mod tests {
         let dirty = "hello\x1b]0;pwned\x07\x1b[31m\u{202E} world\r\n";
         assert_eq!(sanitize_terminal_title(dirty), "hello world");
         assert_eq!(sanitize_session_name(dirty), "hello world");
+        assert_eq!(sanitize_session_name("foo\nbar\r\nbaz"), "foo bar baz");
     }
 }

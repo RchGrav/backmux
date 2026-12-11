@@ -38,7 +38,7 @@ impl BrokerState {
         if let Some(role_req) = extract_backmux_role(params.as_ref()) {
             self.apply_requested_role(client_id, role_req);
         }
-        if self.owner_client_id.is_none()
+        if !self.owner_claimed
             && params
                 .as_ref()
                 .and_then(|p| p.pointer("/_meta/backmux/owner"))
@@ -46,6 +46,7 @@ impl BrokerState {
                 == Some(true)
         {
             self.owner_client_id = Some(client_id);
+            self.owner_claimed = true;
         }
         let mut result = self.cached_init_result.clone();
         let meta = json!({
@@ -93,7 +94,7 @@ impl BrokerState {
         if let Some(role_req) = extract_backmux_role(params.as_ref()) {
             self.apply_requested_role(client_id, role_req);
         }
-        if self.owner_client_id.is_none()
+        if !self.owner_claimed
             && params
                 .as_ref()
                 .and_then(|p| p.pointer("/_meta/backmux/owner"))
@@ -101,6 +102,7 @@ impl BrokerState {
                 == Some(true)
         {
             self.owner_client_id = Some(client_id);
+            self.owner_claimed = true;
         }
         let upto_seq = self.event_log.last_seq();
         let job = ReplayJob {
@@ -323,7 +325,6 @@ impl BrokerState {
         client_id: ClientId,
         method: &str,
         id: Option<&JsonRpcId>,
-        params: Option<&Value>,
     ) -> bool {
         match method {
             "_backmux/ping" => {
@@ -337,7 +338,7 @@ impl BrokerState {
                 true
             }
             "_backmux/shutdown_if_sole" => {
-                self.handle_shutdown_if_sole_rpc(client_id, id.cloned(), params);
+                self.handle_shutdown_if_sole_rpc(client_id, id.cloned());
                 true
             }
             m if m.starts_with("_backmux/")
@@ -370,15 +371,11 @@ impl BrokerState {
         &mut self,
         client_id: ClientId,
         id: Option<JsonRpcId>,
-        params: Option<&Value>,
     ) {
-        let self_cid = params
-            .and_then(|p| p.get("selfClientId"))
-            .and_then(Value::as_u64);
         let others = self
             .clients
             .iter()
-            .filter(|(&cid, c)| cid != client_id && Some(cid) != self_cid && c.registered)
+            .filter(|(&cid, c)| cid != client_id && c.registered)
             .count();
         let shutdown = others == 0;
         if shutdown {

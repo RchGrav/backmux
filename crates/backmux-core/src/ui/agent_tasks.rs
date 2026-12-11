@@ -24,7 +24,7 @@ use crate::acp::registry::{
     detect_registry_agents, load_registry_env_cancellable, AgentAvailability, AgentEntry, Platform,
 };
 
-pub type PendingStartResult = Result<(SessionTarget, bool, bool), String>;
+pub type PendingStartResult = Result<(SessionTarget, bool, bool, Option<String>), String>;
 
 pub struct LoadedRegistry {
     pub entries: Vec<AgentEntry>,
@@ -37,6 +37,7 @@ pub enum PendingTask {
         agent_id: String,
         rx: Receiver<PendingStartResult>,
         cancel: Arc<AtomicBool>,
+        handle: Option<thread::JoinHandle<()>>,
     },
     RegistryCommand {
         args: Vec<String>,
@@ -75,7 +76,7 @@ impl PendingTask {
         let flag = Arc::clone(&cancel);
         let (tx, rx) = mpsc::channel();
         let bg_id = agent_id.clone();
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             let _ = tx.send(resolve_default_start(
                 &store,
                 &home,
@@ -95,6 +96,7 @@ impl PendingTask {
             agent_id,
             rx,
             cancel,
+            handle: Some(handle),
         }
     }
 
@@ -180,18 +182,36 @@ impl PendingTask {
         }
     }
 
+    /// Cancels the task and, for an in-flight broker start, waits for the
+    /// thread to finish so any broker it just spawned is ended before exit.
+    pub fn cancel_and_join_on_exit(self) {
+        match self {
+            Self::Start { cancel, handle, .. } => {
+                cancel.store(true, Ordering::Relaxed);
+                if let Some(h) = handle {
+                    let _ = h.join();
+                }
+            }
+            other => {
+                let _ = other.cancel_and_notice();
+            }
+        }
+    }
+
     pub fn poll(self) -> TaskFinished {
         match self {
             Self::Start {
                 agent_id,
                 rx,
                 cancel,
+                handle,
             } => match rx.try_recv() {
                 Ok(res) => TaskFinished::Start(res),
                 Err(TryRecvError::Empty) => TaskFinished::Pending(Self::Start {
                     agent_id,
                     rx,
                     cancel,
+                    handle,
                 }),
                 Err(TryRecvError::Disconnected) => {
                     TaskFinished::Disconnected("Agent startup ended.")
@@ -326,7 +346,7 @@ pub(super) fn resolve_default_start(
     session_name: Option<&str>,
     add_dirs: &[String],
     cancel: &AtomicBool,
-) -> Result<(SessionTarget, bool, bool), String> {
+) -> PendingStartResult {
     if cancel.load(Ordering::Relaxed) {
         return Err("Agent startup cancelled.".to_string());
     }
@@ -357,7 +377,7 @@ pub(super) fn resolve_default_start(
         return Err("Agent startup cancelled.".to_string());
     }
     let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(None, false);
-    let started = start_broker(
+    let (started, alias_note) = start_broker(
         agent_id,
         &[],
         cwd,
@@ -368,6 +388,7 @@ pub(super) fn resolve_default_start(
     )?;
     if cancel.load(Ordering::Relaxed) {
         let _ = backmux_output(&["end", &started], cwd);
+        let _ = backmux_output(&["wait", &started, "--exit", "--timeout", "5000"], cwd);
         return Err("Agent startup cancelled.".to_string());
     }
     if let Some(name) = session_name.filter(|s| !s.trim().is_empty()) {
@@ -385,5 +406,6 @@ pub(super) fn resolve_default_start(
         },
         true,
         changed,
+        alias_note,
     ))
 }

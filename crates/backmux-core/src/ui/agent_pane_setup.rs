@@ -283,7 +283,7 @@ impl AgentPane {
             out.push(TranscriptEntry::Notice(note));
         }
         let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(explicit_policy, no_sandbox);
-        let id = match start_broker(
+        let (id, alias_note) = match start_broker(
             harness,
             command,
             &self.cwd,
@@ -292,13 +292,16 @@ impl AgentPane {
             self.session_name.as_deref(),
             &self.add_dirs,
         ) {
-            Ok(id) => id,
+            Ok(pair) => pair,
             Err(msg) => {
                 self.pending_first_run_save = None;
                 out.push(TranscriptEntry::Notice(msg));
                 return out;
             }
         };
+        if let Some(note) = alias_note {
+            out.push(TranscriptEntry::Notice(note));
+        }
         if let Some(name) = self.session_name.as_deref().filter(|s| !s.trim().is_empty()) {
             let _ = save_session_name(&store, &id, name);
         }
@@ -430,7 +433,7 @@ mod tests {
         pane.pending = Some(PendingTask::Start {
             agent_id: "agy".into(),
             rx,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)), handle: None,
         });
         pane.pending_first_run_save = Some(PendingFirstRunSave {
             default_agent: Some("antigravity-acp".into()),
@@ -462,7 +465,7 @@ mod tests {
         pane.pending = Some(PendingTask::Start {
             agent_id: "agy".into(),
             rx,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)), handle: None,
         });
         let _ = pane.prompt_with_default("agy", "old prompt");
         assert!(!pane.deferred_prompts.is_empty());

@@ -281,7 +281,9 @@ pub(crate) fn resolve_launch_policy_and_sandbox(
     (Some(explicit_policy.unwrap_or("default").to_string()), None)
 }
 
-/// Starts a broker with `backmux acp --serve --role operator` and returns its record ID.
+/// Starts a broker with `backmux acp --serve --role operator` and returns its
+/// record ID plus an optional notice when an in-use alias fell back to session
+/// display name only.
 pub fn start_broker(
     harness: &str,
     command: &[String],
@@ -290,7 +292,7 @@ pub fn start_broker(
     sandbox_mode: Option<bool>,
     session_name: Option<&str>,
     add_dirs: &[String],
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let valid_alias = session_name.filter(|s| super::session_name::is_valid_record_alias(s));
     let build_args = |use_alias: bool| {
         let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
@@ -321,18 +323,26 @@ pub fn start_broker(
         }
         args
     };
+    let mut alias_note = None;
     let out = match backmux_output(&build_args(true), cwd) {
         Ok(o) => o,
         Err(_) if valid_alias.is_some_and(|a| backmux_output(&["inspect", a], cwd).is_ok()) => {
+            if let Some(a) = valid_alias {
+                alias_note = Some(format!(
+                    "Record alias '{a}' is already in use; kept '{a}' as the session name only."
+                ));
+            }
             backmux_output(&build_args(false), cwd)?
         }
         Err(e) => return Err(e),
     };
-    out.lines()
+    let id = out
+        .lines()
         .next()
         .map(|l| l.trim().to_string())
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| "backmux acp --serve printed no ID".to_string())
+        .ok_or_else(|| "backmux acp --serve printed no ID".to_string())?;
+    Ok((id, alias_note))
 }
 
 /// Reads the record of `target` with `backmux inspect`; fails when it is

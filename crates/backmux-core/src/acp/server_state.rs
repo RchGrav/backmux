@@ -78,6 +78,7 @@ pub struct BrokerState {
     pub(crate) cwd: String,
     pub(crate) operator_primer_pending: bool,
     pub(crate) owner_client_id: Option<ClientId>,
+    pub(crate) owner_claimed: bool,
     pub(crate) shutdown_requested: bool,
 }
 
@@ -145,6 +146,7 @@ impl BrokerState {
             cwd: String::new(),
             operator_primer_pending: false,
             owner_client_id: None,
+            owner_claimed: false,
             shutdown_requested: false,
         }
     }
@@ -253,7 +255,7 @@ impl BrokerState {
         if method == "_backmux/msg" {
             return self.handle_msg_rpc(client_id, id, val.get("params"));
         }
-        if self.try_handle_unregistered_backmux_rpc(client_id, &method, id.as_ref(), val.get("params")) {
+        if self.try_handle_unregistered_backmux_rpc(client_id, &method, id.as_ref()) {
             return Ok(());
         }
         self.register_client(client_id);
@@ -454,7 +456,10 @@ impl BrokerState {
         self.record_and_broadcast_broker_event(json!({"type": kind, "clientId": client_id, "clientName": name}));
         if self.owner_client_id == Some(client_id) {
             self.owner_client_id = None;
-            if self.clients.values().filter(|c| c.registered).count() == 0 {
+            // Only auto-shutdown on a closed socket, not slow-consumer queue overflow.
+            if matches!(why, PushError::Closed)
+                && self.clients.values().filter(|c| c.registered).count() == 0
+            {
                 self.shutdown_requested = true;
             }
         }

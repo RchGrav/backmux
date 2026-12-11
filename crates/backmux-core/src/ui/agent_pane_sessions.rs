@@ -357,29 +357,22 @@ impl AgentPane {
     /// another client is attached or if the shutdown RPC cannot be confirmed.
     pub(crate) fn release_owned_broker(&mut self) -> Option<String> {
         let broker_id = self.owned_broker.take()?;
-        let self_is_attached = self
+        let conn = if self
             .attached
             .as_ref()
-            .is_some_and(|(s, _)| s.broker_id() == broker_id);
-        let self_cid = self
-            .attached
-            .as_ref()
-            .filter(|(s, _)| s.broker_id() == broker_id)
-            .and_then(|(s, _)| s.client_id());
-        // If we are still connecting (no clientId yet), close our own socket
-        // first so the broker does not count this pane as another client.
-        if self_is_attached && self_cid.is_none() {
-            self.attached = None;
-        }
+            .is_some_and(|(s, _)| s.broker_id() == broker_id)
+        {
+            self.attached.take().map(|(_, c)| c)
+        } else {
+            None
+        };
         let Some(store) = self.store.as_deref() else {
+            drop(conn);
             return Some(format!(
                 "Broker {broker_id} kept running (store unavailable)."
             ));
         };
-        let res = request_shutdown_if_sole(store, &broker_id, self_cid, &self.cwd);
-        if self_is_attached {
-            self.attached = None;
-        }
+        let res = request_shutdown_if_sole(store, &broker_id, conn, &self.cwd);
         match res {
             SoleShutdown::ShutDown => None,
             SoleShutdown::KeptForOthers(_) => Some(format!(
@@ -396,7 +389,7 @@ impl AgentPane {
     /// started unless another client is attached.
     pub fn cleanup_on_exit(&mut self) -> Option<String> {
         if let Some(task) = self.pending.take() {
-            let _ = task.cancel_and_notice();
+            task.cancel_and_join_on_exit();
         }
         let notice = self.release_owned_broker();
         self.attached = None;

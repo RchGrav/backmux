@@ -148,12 +148,15 @@ impl AgentPane {
                     }
                     return Some(out);
                 }
-                TaskFinished::Start(Ok((target, started, registry_changed))) => {
+                TaskFinished::Start(Ok((target, started, registry_changed, alias_note))) => {
                     let mut entries = Vec::new();
                     if registry_changed {
                         entries.push(TranscriptEntry::Notice(
                             "registry changed; /agent to review".into(),
                         ));
+                    }
+                    if let Some(note) = alias_note {
+                        entries.push(TranscriptEntry::Notice(note));
                     }
                     if let Some(note) = self.release_owned_broker() {
                         entries.push(TranscriptEntry::Notice(note));
