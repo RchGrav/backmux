@@ -48,21 +48,18 @@ bool mux_fx_capture_rect(struct mux *m, bool scoped, int r0, int c0, int rows, i
     return ok;
 }
 
-static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct comp_want *want) {
+/* frame is the frame as composed before any effect of this pass drew:
+ * panes do not overlap, so one copy serves every pane's effect. */
+static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct comp_want *want,
+                       const struct backmux_snapshot *frame) {
     struct mux_fx *f = m->fx;
     if (!s->fx) return;
     if (s->stop_at_ms > 0 && m->now >= s->stop_at_ms) {
         s->stop_at_ms = 0;
         fx_stop(s->fx, mux_fx_virt_now(f, s, m->now));
     }
-    struct backmux_snapshot full_live, sub_live = {0}, out;
-    if (comp_take_frame(m->comp, &full_live) != 0) {
-        bool was_detach = !scoped && s->role == MUX_FX_DETACH;
-        mux_fx_slot_clear(s);
-        if (!scoped) f->close_hold = false;
-        if (was_detach) f->detach_ready = true;
-        return;
-    }
+    struct backmux_snapshot sub_live = {0}, out;
+    const struct backmux_snapshot full_live = *frame;
     int r0 = 0, c0 = 0, rows = full_live.rows, cols = full_live.cols;
     if (scoped) {
         if (s->fixed_rect) {
@@ -71,14 +68,12 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             struct pane *p = find_pane_by_id(m, s->pane_id);
             if (!p) {
                 mux_fx_slot_clear(s);
-                free(full_live.cells);
                 return;
             }
             r0 = p->row, c0 = p->col, rows = p->rows, cols = p->cols;
         }
         if (!crop_snap(&full_live, r0, c0, rows, cols, &sub_live)) {
             mux_fx_slot_clear(s);
-            free(full_live.cells);
             return;
         }
     }
@@ -100,7 +95,6 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         if (!scoped) f->close_hold = false;
         if (was_detach) f->detach_ready = true;
         free(sub_live.cells);
-        free(full_live.cells);
         return;
     }
     enum fx_phase after = fx_phase(s->fx);
@@ -114,7 +108,6 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         if (was_detach) f->detach_ready = true;
         free(out.cells);
         free(sub_live.cells);
-        free(full_live.cells);
         if (was_storm && finished_id[0]) mux_fx_on_storm_done(m, finished_id);
         return;
     }
@@ -137,16 +130,37 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     }
     free(out.cells);
     free(sub_live.cells);
-    free(full_live.cells);
+}
+
+/* The frame so far, or false (and every slot given cleared) when it cannot
+ * be copied, so mux_fx_due_in never asks for frames that cannot be drawn. */
+static bool take_or_clear(struct mux *m, struct mux_fx_slot *slots, int n, bool scoped,
+                          struct backmux_snapshot *frame) {
+    if (comp_take_frame(m->comp, frame) == 0) return true;
+    for (int i = 0; i < n; i++) {
+        bool was_detach = !scoped && slots[i].role == MUX_FX_DETACH;
+        mux_fx_slot_clear(&slots[i]);
+        if (was_detach) m->fx->detach_ready = true;
+    }
+    if (!scoped) m->fx->close_hold = false;
+    return false;
 }
 
 void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
     if (!m || !m->fx || mux_sliding(m)) return;
+    bool any = false;
+    for (int i = 0; i < MUX_FX_SLOTS && !any; i++) any = m->fx->panes[i].fx != NULL;
+    struct backmux_snapshot frame;
+    if (!any || !take_or_clear(m, m->fx->panes, MUX_FX_SLOTS, true, &frame)) return;
     for (int i = 0; i < MUX_FX_SLOTS; i++)
-        if (m->fx->panes[i].fx) apply_slot(m, &m->fx->panes[i], true, want);
+        if (m->fx->panes[i].fx) apply_slot(m, &m->fx->panes[i], true, want, &frame);
+    free(frame.cells);
 }
 
 void mux_fx_apply_screen(struct mux *m, struct comp_want *want) {
-    if (!m || !m->fx) return;
-    if (m->fx->screen.fx) apply_slot(m, &m->fx->screen, false, want);
+    if (!m || !m->fx || !m->fx->screen.fx) return;
+    struct backmux_snapshot frame;
+    if (!take_or_clear(m, &m->fx->screen, 1, false, &frame)) return;
+    apply_slot(m, &m->fx->screen, false, want, &frame);
+    free(frame.cells);
 }
