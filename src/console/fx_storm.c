@@ -235,7 +235,8 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
             fx_dot_line(&s->dots, g->x0, g->y0, g->x1, g->y1, c, lv);
         }
     }
-    fx_dots_paint(f, &s->dots, out, 0.35f, 0.8f);
+    /* Why no glow: a lit cell behind each drop reads as a box, not as rain. */
+    fx_dots_paint(f, &s->dots, out, 0.0f, 0.8f);
 }
 
 static bool storm_busy(const struct fx *f) {
