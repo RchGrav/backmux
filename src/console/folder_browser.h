@@ -60,6 +60,11 @@ struct folder_browser {
     struct folder_rect rect_new_cancel;
 };
 
+/* Expands leading ~ / ~/ and resolves a relative path against base_dir
+ * (or process cwd when base_dir is NULL/empty). Returns false on overflow
+ * or control characters. */
+bool folder_browser_resolve_path(const char *path, const char *base_dir, char *out, size_t n);
+
 /* Opens the folder browser at initial_dir (NULL or invalid falls back to cwd,
  * then HOME, then "/"). */
 void folder_browser_open(struct folder_browser *fb, const char *initial_dir);
@@ -82,6 +87,12 @@ bool folder_browser_complete(struct folder_browser *fb);
  * On success closes the New Folder dialog, refreshes, and enters the new dir.
  * On failure sets fb->new_error and retains fb->new_name for correction. */
 bool folder_browser_create_dir(struct folder_browser *fb);
+
+/* Navigates into the currently highlighted directory entry (or parent ".."). */
+void folder_browser_enter_selected(struct folder_browser *fb);
+
+/* Navigates to the parent of fb->dir. */
+void folder_browser_go_parent(struct folder_browser *fb);
 
 /* Handles one terminal key sequence. */
 enum folder_browser_action folder_browser_key(struct folder_browser *fb, const unsigned char *key, size_t len);

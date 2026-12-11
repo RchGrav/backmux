@@ -344,8 +344,8 @@ crt-frame-test: tests/crt_frame_test.c src/viewer/crt_frame.c src/viewer/crt_fra
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o crt-frame-test tests/crt_frame_test.c src/viewer/crt_frame.c -lm
 	@./crt-frame-test
 
-folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h include/backmux/config.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/mux_field.c
+folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/core/util.c src/core/json.c include/backmux/config.h
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/mux_field.c src/core/util.c src/core/json.c
 	@./folder-browser-test
 
 network-test: tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN) include/backmux/network.h

@@ -222,6 +222,10 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         mux_export_dialog_mouse(m, b, col, row, release);
         return;
     }
+    if (manager->editing) {
+        mux_manager_form_mouse(m, b, col, row, release);
+        return;
+    }
     if (manager->export_step && manager->export_step != EXPORT_RANGE) return;
     bool busy = manager->player || manager->editing || manager->naming || manager->renaming;
     if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */

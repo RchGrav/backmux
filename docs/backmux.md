@@ -160,13 +160,19 @@ bar, and Down forward one block. The start and end do not cross. `[` and
 `]` change runs and choose all of the new run. Enter confirms the clip and
 goes on; Esc cancels the export. HTML and MP4 export the clip; an archive
 holds every run, and an output log the whole log. Choose a file type with
-Up or Down, then press Enter. The filename starts as the suggestion and
-takes the text-field keys; Enter saves. For HTML and MP4, the save screen
-also shows a `[x] CRT view` checkbox for the CRT (cathode-ray tube) view.
-It starts from the `export-crt` setting, which defaults to `on`. Click it,
-or press Up, Down, or Tab to select it and Space to toggle it for that
-export. Esc goes back a step. Use an
-absolute path to save outside the displayed folder.
+Up or Down, then press Enter. On Save export, edit Filename and Destination
+or open the reusable Folder Browser (`Select Folder`) with `[ Browse… ]`.
+`Select Folder` supports pasted paths, `Tab` directory path completion,
+hidden folder toggling, and `New Folder` creation. For HTML exports, Save
+export also configures initial playback speed (`0`, or `0.001` to `1000`
+forward or reverse), initial font size (`Fit` or `8` to `128`), CRT view,
+Autoplay, Loop playback, and seven independently toggleable Visible Player
+Controls (`Playback controls`, `Scrubbing bar`, `Playback speed`, `Jog
+control`, `Font size`, `Time display`, `CRT control`). A successful save
+updates the saved destination and export preferences (`export-dest`,
+`export-crt`, `export-speed`, `export-font-size`, `export-autoplay`,
+`export-loop`, `export-controls`). Esc goes back a step. Use an absolute
+path in Filename to save outside Destination.
 HTML and MP4 show a progress bar. Press Esc to hide the dialog while the
 export continues.
 See `backmux help manager` for CLI operations and export formats.

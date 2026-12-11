@@ -99,7 +99,7 @@ static const char *hint(struct mux *m, int f, char *buf, size_t n) {
     case FORM_SHELL:
         return m->manager->form_value[FORM_MACHINE][0] ? NULL : "The program runs in this shell, and its prompt stays. Space changes it.";
     case FORM_ARGS: return "Typed as a shell reads them: \"two words\" is one argument.";
-    case FORM_WORKING: return "Empty: the active pane's current folder at each launch.";
+    case FORM_WORKING: return "Empty: the active pane's current folder at each launch. Press Ctrl-O or click Browse to pick a folder.";
     case FORM_SOURCE: return "A file the terminal's shell sources when it starts.";
     case FORM_MULTI: return "On: each launch starts a new process. Space changes it.";
     default: return NULL;

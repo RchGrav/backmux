@@ -4,6 +4,7 @@
  * Select Folder / New Folder browser. */
 #include "folder_browser.h"
 #include "backmux/recording.h"
+#include "backmux/store.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,6 +48,9 @@ struct export_dialog {
     uint32_t controls;
     struct folder_browser browser;
     struct folder_rect rects[EXF_COUNT];
+    bool pending_prefs_valid;
+    bool pending_save_html;
+    struct backmux_export_prefs pending_prefs;
 };
 
 /* Loads saved destination and HTML export preferences into dlg. */
@@ -54,6 +58,9 @@ void mux_export_dialog_init(struct export_dialog *dlg, const char *home);
 
 /* Prepares the Save Export dialog for the currently selected export_kind. */
 void mux_export_dialog_enter_save(struct mux *m);
+
+/* Commits pending export preferences after a successful export. */
+void mux_export_dialog_commit_prefs(struct mux *m);
 
 /* Handles keyboard input on EXPORT_FILENAME (including when browser is open). */
 void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *item,

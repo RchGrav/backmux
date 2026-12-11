@@ -3,15 +3,29 @@
  * Rendering lives in folder_browser_draw.c. */
 #include "folder_browser.h"
 #include "mux_field.h"
+#include "backmux/core.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
+static bool has_ctrl(const char *s) {
+    if (!s) return false;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p < 0x20 || *p == 0x7f) return true;
+        if (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f) return true;
+    }
+    return false;
+}
+
+static void free_list(char **entries, size_t count) {
+    for (size_t i = 0; i < count; i++) free(entries[i]);
+    free(entries);
+}
+
 static void free_entries(struct folder_browser *fb) {
-    for (size_t i = 0; i < fb->count; i++) free(fb->entries[i]);
-    free(fb->entries);
+    free_list(fb->entries, fb->count);
     fb->entries = NULL;
     fb->count = 0;
     fb->selected = 0;
@@ -29,9 +43,9 @@ static int cmp_entry(const void *a, const void *b) {
     return strcmp(sa, sb);
 }
 
-static void join_path(char *out, size_t n, const char *base, const char *child) {
-    if (!strcmp(base, "/")) snprintf(out, n, "/%s", child);
-    else snprintf(out, n, "%s/%s", base, child);
+static bool join_path(char *out, size_t n, const char *base, const char *child) {
+    if (!strcmp(base, "/")) return backmux_checked_snprintf(out, n, "/%s", child) == 0;
+    return backmux_checked_snprintf(out, n, "%s/%s", base, child) == 0;
 }
 
 static void parent_dir(const char *dir, char *out, size_t n) {
@@ -48,21 +62,37 @@ static void parent_dir(const char *dir, char *out, size_t n) {
     else snprintf(out, n, "%.*s", (int)(slash - dir), dir);
 }
 
-static bool read_entries(struct folder_browser *fb) {
-    free_entries(fb);
-    DIR *d = opendir(fb->dir);
+bool folder_browser_resolve_path(const char *path, const char *base_dir, char *out, size_t n) {
+    if (!path || !path[0] || !out || !n || has_ctrl(path)) return false;
+    if (path[0] == '~' && (path[1] == '\0' || path[1] == '/')) {
+        const char *home = getenv("HOME");
+        if (home && home[0]) return backmux_checked_snprintf(out, n, "%s%s", home, path + 1) == 0;
+        return backmux_checked_snprintf(out, n, "%s", path) == 0;
+    }
+    if (path[0] == '/') return backmux_checked_snprintf(out, n, "%s", path) == 0;
+    char cwd[BACKMUX_PATH_MAX];
+    const char *base = (base_dir && base_dir[0]) ? base_dir : (getcwd(cwd, sizeof(cwd)) ? cwd : "/");
+    return join_path(out, n, base, path);
+}
+
+/* Note: opendir/stat run synchronously on the UI thread; directories are
+ * read on navigation and toggle only, never polled on a timer. */
+static bool read_entries_for(const char *dir, bool show_hidden, char ***out_list, size_t *out_count,
+                             char *err, size_t err_n) {
+    DIR *d = opendir(dir);
     if (!d) {
-        snprintf(fb->status, sizeof(fb->status), "Cannot open folder: %s", strerror(errno));
+        snprintf(err, err_n, "Cannot open folder: %s", strerror(errno));
         return false;
     }
     size_t cap = 32;
     char **list = calloc(cap, sizeof(*list));
     if (!list) {
         closedir(d);
+        snprintf(err, err_n, "Out of memory.");
         return false;
     }
     size_t count = 0;
-    bool has_parent = strcmp(fb->dir, "/") != 0;
+    bool has_parent = strcmp(dir, "/") != 0;
     if (has_parent) {
         list[count] = strdup("..");
         if (list[count]) count++;
@@ -71,10 +101,9 @@ static bool read_entries(struct folder_browser *fb) {
     while ((de = readdir(d)) != NULL) {
         const char *name = de->d_name;
         if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-        if (!fb->show_hidden && name[0] == '.') continue;
+        if (!show_hidden && name[0] == '.') continue;
         char full[BACKMUX_PATH_MAX];
-        join_path(full, sizeof(full), fb->dir, name);
-        if (!is_dir_path(full)) continue;
+        if (!join_path(full, sizeof(full), dir, name) || !is_dir_path(full)) continue;
         if (count == cap) {
             size_t next_cap = cap * 2;
             char **grown = realloc(list, next_cap * sizeof(*grown));
@@ -88,10 +117,19 @@ static bool read_entries(struct folder_browser *fb) {
     closedir(d);
     size_t sort_start = has_parent && count > 0 ? 1 : 0;
     if (count > sort_start + 1) qsort(list + sort_start, count - sort_start, sizeof(*list), cmp_entry);
+    *out_list = list;
+    *out_count = count;
+    return true;
+}
+
+static bool read_entries(struct folder_browser *fb) {
+    char **list = NULL;
+    size_t count = 0;
+    if (!read_entries_for(fb->dir, fb->show_hidden, &list, &count, fb->status, sizeof(fb->status)))
+        return false;
+    free_entries(fb);
     fb->entries = list;
     fb->count = count;
-    fb->selected = 0;
-    fb->scroll = 0;
     return true;
 }
 
@@ -108,25 +146,33 @@ static void normalize_dir(const char *path, char *out, size_t n) {
 
 bool folder_browser_navigate(struct folder_browser *fb, const char *path) {
     if (!fb || !path || !path[0]) return false;
+    if (has_ctrl(path)) {
+        snprintf(fb->status, sizeof(fb->status), "Folder path cannot contain control characters.");
+        return false;
+    }
     char candidate[BACKMUX_PATH_MAX];
-    if (path[0] == '~' && (path[1] == '\0' || path[1] == '/')) {
-        const char *home = getenv("HOME");
-        if (home && home[0]) snprintf(candidate, sizeof(candidate), "%s%s", home, path + 1);
-        else snprintf(candidate, sizeof(candidate), "%s", path);
-    } else if (path[0] == '/') {
-        snprintf(candidate, sizeof(candidate), "%s", path);
-    } else {
-        join_path(candidate, sizeof(candidate), fb->dir[0] ? fb->dir : "/", path);
+    if (!folder_browser_resolve_path(path, fb->dir[0] ? fb->dir : NULL, candidate, sizeof(candidate))) {
+        snprintf(fb->status, sizeof(fb->status), "Folder path is too long.");
+        return false;
     }
     if (!is_dir_path(candidate)) {
         snprintf(fb->status, sizeof(fb->status), "Folder not found: %.120s", candidate);
         return false;
     }
-    normalize_dir(candidate, fb->dir, sizeof(fb->dir));
+    char next_dir[BACKMUX_PATH_MAX];
+    normalize_dir(candidate, next_dir, sizeof(next_dir));
+    char **list = NULL;
+    size_t count = 0;
+    if (!read_entries_for(next_dir, fb->show_hidden, &list, &count, fb->status, sizeof(fb->status)))
+        return false; /* keep previous readable fb->dir and entries intact */
+    free_entries(fb);
+    snprintf(fb->dir, sizeof(fb->dir), "%s", next_dir);
     snprintf(fb->location, sizeof(fb->location), "%s", fb->dir);
     fb->loc_cursor = strlen(fb->location);
+    fb->entries = list;
+    fb->count = count;
     fb->status[0] = '\0';
-    return read_entries(fb);
+    return true;
 }
 
 void folder_browser_open(struct folder_browser *fb, const char *initial_dir) {
@@ -156,15 +202,10 @@ void folder_browser_toggle_hidden(struct folder_browser *fb) {
 }
 
 bool folder_browser_complete(struct folder_browser *fb) {
-    if (!fb) return false;
+    if (!fb || !fb->location[0]) return false;
     char raw[BACKMUX_PATH_MAX];
-    if (fb->location[0] == '~' && (fb->location[1] == '\0' || fb->location[1] == '/')) {
-        const char *home = getenv("HOME");
-        if (home && home[0]) snprintf(raw, sizeof(raw), "%s%s", home, fb->location + 1);
-        else snprintf(raw, sizeof(raw), "%s", fb->location);
-    } else {
-        snprintf(raw, sizeof(raw), "%s", fb->location);
-    }
+    if (!folder_browser_resolve_path(fb->location, fb->dir[0] ? fb->dir : "/", raw, sizeof(raw)))
+        return false;
     char dir[BACKMUX_PATH_MAX], prefix[BACKMUX_PATH_MAX];
     const char *slash = strrchr(raw, '/');
     if (!slash) {
@@ -189,8 +230,7 @@ bool folder_browser_complete(struct folder_browser *fb) {
         if (name[0] == '.' && prefix[0] != '.' && !fb->show_hidden) continue;
         if (strncmp(name, prefix, plen) != 0) continue;
         char full[BACKMUX_PATH_MAX];
-        join_path(full, sizeof(full), dir, name);
-        if (!is_dir_path(full)) continue;
+        if (!join_path(full, sizeof(full), dir, name) || !is_dir_path(full)) continue;
         if (matches == 0) {
             snprintf(common, sizeof(common), "%s", name);
         } else {
@@ -203,13 +243,19 @@ bool folder_browser_complete(struct folder_browser *fb) {
     closedir(d);
     if (matches == 0) return false;
     char next[BACKMUX_PATH_MAX];
-    join_path(next, sizeof(next), dir, common);
+    if (!join_path(next, sizeof(next), dir, common)) return false;
     if (matches == 1 && strcmp(next, "/") != 0 && strlen(next) + 1 < sizeof(next)) {
         size_t nl = strlen(next);
         next[nl] = '/';
         next[nl + 1] = '\0';
     }
-    if (!strcmp(next, fb->location)) return false;
+    if (!strcmp(next, fb->location)) {
+        if (matches > 1) {
+            snprintf(fb->status, sizeof(fb->status), "%zu matching folders.", matches);
+            return true; /* keep focus on Location while ambiguous */
+        }
+        return false;
+    }
     snprintf(fb->location, sizeof(fb->location), "%s", next);
     fb->loc_cursor = strlen(fb->location);
     fb->status[0] = '\0';
@@ -223,12 +269,19 @@ bool folder_browser_create_dir(struct folder_browser *fb) {
         snprintf(fb->new_error, sizeof(fb->new_error), "Enter a folder name.");
         return false;
     }
+    if (has_ctrl(name)) {
+        snprintf(fb->new_error, sizeof(fb->new_error), "Folder name cannot contain control characters.");
+        return false;
+    }
     if (!strcmp(name, ".") || !strcmp(name, "..") || strchr(name, '/')) {
         snprintf(fb->new_error, sizeof(fb->new_error), "Folder name cannot contain '/' or be '.' or '..'.");
         return false;
     }
     char full[BACKMUX_PATH_MAX];
-    join_path(full, sizeof(full), fb->dir, name);
+    if (!join_path(full, sizeof(full), fb->dir, name)) {
+        snprintf(fb->new_error, sizeof(fb->new_error), "Folder path is too long.");
+        return false;
+    }
     if (mkdir(full, 0755) != 0) {
         snprintf(fb->new_error, sizeof(fb->new_error), "%s", strerror(errno));
         return false;
@@ -241,230 +294,23 @@ bool folder_browser_create_dir(struct folder_browser *fb) {
     return folder_browser_navigate(fb, full);
 }
 
-static void open_new_dialog(struct folder_browser *fb) {
-    fb->new_open = true;
-    fb->new_name[0] = '\0';
-    fb->new_cursor = 0;
-    fb->new_focus = FB_NEW_INPUT;
-    fb->new_error[0] = '\0';
-}
-
-static void enter_selected(struct folder_browser *fb) {
-    if (!fb->count || fb->selected >= fb->count) return;
+void folder_browser_enter_selected(struct folder_browser *fb) {
+    if (!fb || !fb->count || fb->selected >= fb->count) return;
     const char *entry = fb->entries[fb->selected];
     char next[BACKMUX_PATH_MAX];
     if (!strcmp(entry, "..")) parent_dir(fb->dir, next, sizeof(next));
-    else join_path(next, sizeof(next), fb->dir, entry);
+    else if (!join_path(next, sizeof(next), fb->dir, entry)) {
+        snprintf(fb->status, sizeof(fb->status), "Folder path is too long.");
+        return;
+    }
     (void)folder_browser_navigate(fb, next);
 }
 
-static void ensure_visible(struct folder_browser *fb) {
-    size_t rows = fb->rect_list.h > 0 ? (size_t)fb->rect_list.h : 8;
-    if (fb->selected < fb->scroll) fb->scroll = fb->selected;
-    else if (fb->selected >= fb->scroll + rows) fb->scroll = fb->selected - rows + 1;
-}
-
-static void new_dialog_key(struct folder_browser *fb, const unsigned char *key, size_t len) {
-    bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
-    bool esc = len == 1 && key[0] == 27;
-    bool tab = len == 1 && key[0] == '\t';
-    bool shift_tab = len == 3 && !memcmp(key, "\033[Z", 3);
-    int mod = 0;
-    char arrow = mux_arrow_of(key, len, &mod, false);
-    if (esc) {
-        fb->new_open = false;
-        fb->new_error[0] = '\0';
-        return;
-    }
-    if (tab || arrow == 'B' || (fb->new_focus != FB_NEW_INPUT && arrow == 'C')) {
-        fb->new_focus = (enum folder_new_focus)((fb->new_focus + 1) % FB_NEW_COUNT);
-        return;
-    }
-    if (shift_tab || arrow == 'A' || (fb->new_focus != FB_NEW_INPUT && arrow == 'D')) {
-        fb->new_focus = (enum folder_new_focus)((fb->new_focus + FB_NEW_COUNT - 1) % FB_NEW_COUNT);
-        return;
-    }
-    if (enter || (fb->new_focus != FB_NEW_INPUT && len == 1 && key[0] == ' ')) {
-        if (fb->new_focus == FB_NEW_CANCEL) {
-            fb->new_open = false;
-            fb->new_error[0] = '\0';
-        } else {
-            (void)folder_browser_create_dir(fb);
-        }
-        return;
-    }
-    if (fb->new_focus == FB_NEW_INPUT) {
-        fb->new_error[0] = '\0';
-        (void)mux_field_key(fb->new_name, sizeof(fb->new_name) - 1, &fb->new_cursor, key, len, NULL);
-    }
-}
-
-enum folder_browser_action folder_browser_key(struct folder_browser *fb, const unsigned char *key, size_t len) {
-    if (!fb || !fb->open || !len) return FB_OPEN;
-    if (fb->new_open) {
-        new_dialog_key(fb, key, len);
-        return FB_OPEN;
-    }
-    bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
-    bool esc = len == 1 && key[0] == 27;
-    bool tab = len == 1 && key[0] == '\t';
-    bool shift_tab = len == 3 && !memcmp(key, "\033[Z", 3);
-    int mod = 0;
-    char arrow = mux_arrow_of(key, len, &mod, false);
-    if (esc) return FB_CANCELLED;
-    if (fb->focus == FB_FOCUS_LOCATION) {
-        if (tab) {
-            if (!folder_browser_complete(fb)) fb->focus = FB_FOCUS_LIST;
-            return FB_OPEN;
-        }
-        if (shift_tab) {
-            fb->focus = FB_FOCUS_CANCEL;
-            return FB_OPEN;
-        }
-        if (arrow == 'B') {
-            fb->focus = FB_FOCUS_LIST;
-            return FB_OPEN;
-        }
-        if (enter) {
-            if (folder_browser_navigate(fb, fb->location)) fb->focus = FB_FOCUS_LIST;
-            return FB_OPEN;
-        }
-        fb->status[0] = '\0';
-        (void)mux_field_key(fb->location, sizeof(fb->location) - 1, &fb->loc_cursor, key, len, NULL);
-        return FB_OPEN;
-    }
-    if (tab) {
-        fb->focus = (enum folder_browser_focus)((fb->focus + 1) % FB_FOCUS_COUNT);
-        return FB_OPEN;
-    }
-    if (shift_tab) {
-        fb->focus = (enum folder_browser_focus)((fb->focus + FB_FOCUS_COUNT - 1) % FB_FOCUS_COUNT);
-        return FB_OPEN;
-    }
-    if (fb->focus == FB_FOCUS_LIST) {
-        if (arrow == 'A') {
-            if (fb->selected > 0) {
-                fb->selected--;
-                ensure_visible(fb);
-            } else {
-                fb->focus = FB_FOCUS_LOCATION;
-            }
-            return FB_OPEN;
-        }
-        if (arrow == 'B') {
-            if (fb->selected + 1 < fb->count) {
-                fb->selected++;
-                ensure_visible(fb);
-            } else {
-                fb->focus = FB_FOCUS_HIDDEN;
-            }
-            return FB_OPEN;
-        }
-        if (len == 4 && !memcmp(key, "\033[5~", 4)) { /* PgUp */
-            size_t step = fb->rect_list.h > 1 ? (size_t)fb->rect_list.h - 1 : 6;
-            fb->selected = fb->selected > step ? fb->selected - step : 0;
-            ensure_visible(fb);
-            return FB_OPEN;
-        }
-        if (len == 4 && !memcmp(key, "\033[6~", 4)) { /* PgDn */
-            size_t step = fb->rect_list.h > 1 ? (size_t)fb->rect_list.h - 1 : 6;
-            if (fb->count) fb->selected = fb->selected + step < fb->count ? fb->selected + step : fb->count - 1;
-            ensure_visible(fb);
-            return FB_OPEN;
-        }
-        if (enter || arrow == 'C') {
-            enter_selected(fb);
-            return FB_OPEN;
-        }
-        if (arrow == 'D' || (len == 1 && (key[0] == 127 || key[0] == 8))) {
-            char up[BACKMUX_PATH_MAX];
-            parent_dir(fb->dir, up, sizeof(up));
-            (void)folder_browser_navigate(fb, up);
-            return FB_OPEN;
-        }
-        return FB_OPEN;
-    }
-    if (arrow == 'A') {
-        fb->focus = fb->focus == FB_FOCUS_HIDDEN ? FB_FOCUS_LIST : FB_FOCUS_HIDDEN;
-        return FB_OPEN;
-    }
-    if (arrow == 'B') {
-        if (fb->focus == FB_FOCUS_HIDDEN) fb->focus = FB_FOCUS_SELECT;
-        return FB_OPEN;
-    }
-    if (fb->focus >= FB_FOCUS_NEW && arrow == 'C') {
-        if (fb->focus < FB_FOCUS_CANCEL) fb->focus = (enum folder_browser_focus)(fb->focus + 1);
-        return FB_OPEN;
-    }
-    if (fb->focus >= FB_FOCUS_NEW && arrow == 'D') {
-        if (fb->focus > FB_FOCUS_NEW) fb->focus = (enum folder_browser_focus)(fb->focus - 1);
-        return FB_OPEN;
-    }
-    if (enter || (len == 1 && key[0] == ' ')) {
-        if (fb->focus == FB_FOCUS_HIDDEN) folder_browser_toggle_hidden(fb);
-        else if (fb->focus == FB_FOCUS_NEW) open_new_dialog(fb);
-        else if (fb->focus == FB_FOCUS_SELECT) {
-            if (strcmp(fb->location, fb->dir) != 0 && !folder_browser_navigate(fb, fb->location)) return FB_OPEN;
-            return FB_SELECTED;
-        } else if (fb->focus == FB_FOCUS_CANCEL) return FB_CANCELLED;
-    }
-    return FB_OPEN;
-}
-
-static bool hit(const struct folder_rect *r, int col, int row) {
-    return r->w > 0 && r->h > 0 && row >= r->y && row < r->y + r->h && col >= r->x && col < r->x + r->w;
-}
-
-enum folder_browser_action folder_browser_mouse(struct folder_browser *fb, int b, int col, int row, bool release) {
-    if (!fb || !fb->open || release) return FB_OPEN;
-    if (fb->new_open) {
-        if ((b & ~28) != 0) return FB_OPEN;
-        if (hit(&fb->rect_new_input, col, row)) fb->new_focus = FB_NEW_INPUT;
-        else if (hit(&fb->rect_new_create, col, row)) {
-            fb->new_focus = FB_NEW_CREATE;
-            (void)folder_browser_create_dir(fb);
-        } else if (hit(&fb->rect_new_cancel, col, row)) {
-            fb->new_open = false;
-            fb->new_error[0] = '\0';
-        }
-        return FB_OPEN;
-    }
-    if ((b & 64) != 0) { /* scroll wheel */
-        if (hit(&fb->rect_list, col, row) && fb->count) {
-            if (b & 1) {
-                if (fb->selected + 1 < fb->count) fb->selected++;
-            } else if (fb->selected > 0) {
-                fb->selected--;
-            }
-            ensure_visible(fb);
-        }
-        return FB_OPEN;
-    }
-    if ((b & ~28) != 0) return FB_OPEN;
-    if (hit(&fb->rect_loc, col, row)) {
-        fb->focus = FB_FOCUS_LOCATION;
-    } else if (hit(&fb->rect_list, col, row)) {
-        size_t idx = fb->scroll + (size_t)(row - fb->rect_list.y);
-        fb->focus = FB_FOCUS_LIST;
-        if (idx < fb->count) {
-            if (fb->selected == idx) enter_selected(fb);
-            else fb->selected = idx;
-        }
-    } else if (hit(&fb->rect_hidden, col, row)) {
-        fb->focus = FB_FOCUS_HIDDEN;
-        folder_browser_toggle_hidden(fb);
-    } else if (hit(&fb->rect_new, col, row)) {
-        fb->focus = FB_FOCUS_NEW;
-        open_new_dialog(fb);
-    } else if (hit(&fb->rect_select, col, row)) {
-        fb->focus = FB_FOCUS_SELECT;
-        if (strcmp(fb->location, fb->dir) != 0 && !folder_browser_navigate(fb, fb->location)) return FB_OPEN;
-        return FB_SELECTED;
-    } else if (hit(&fb->rect_cancel, col, row)) {
-        fb->focus = FB_FOCUS_CANCEL;
-        return FB_CANCELLED;
-    }
-    return FB_OPEN;
+void folder_browser_go_parent(struct folder_browser *fb) {
+    if (!fb) return;
+    char up[BACKMUX_PATH_MAX];
+    parent_dir(fb->dir, up, sizeof(up));
+    (void)folder_browser_navigate(fb, up);
 }
 
 const char *folder_browser_path(const struct folder_browser *fb) {
