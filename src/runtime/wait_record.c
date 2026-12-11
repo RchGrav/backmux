@@ -12,6 +12,7 @@ void backmux_record_watch_init(struct backmux_record_watch *rw, const char *reco
     rw->record_dir = record_dir;
     rw->pid = 0;
     rw->armed = false;
+    rw->pid_unwatched = false;
 }
 
 pid_t backmux_record_watch_pid(const struct backmux_run_record *r) {
@@ -25,7 +26,8 @@ bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid) {
     backmux_event_watch_close(&rw->w);
     backmux_event_watch_init(&rw->w);
     (void)backmux_event_watch_add_dir(&rw->w, rw->record_dir);
-    if (pid > 0) (void)backmux_event_watch_add_pid(&rw->w, pid);
+    /* ESRCH: the process is already gone, which the caller's next read shows. */
+    rw->pid_unwatched = pid > 0 && !backmux_event_watch_add_pid(&rw->w, pid) && errno != ESRCH;
     rw->pid = pid;
     rw->armed = true;
     return true;
@@ -33,8 +35,9 @@ bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid) {
 
 void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms) {
     int ms = left_ms < 0 || left_ms > INT_MAX ? -1 : (int)left_ms;
-    /* A record folder the system cannot watch: look again every 100 ms. */
-    if (!rw->w.watching_path && (ms < 0 || ms > 100)) ms = 100;
+    /* A record folder the system cannot watch, or a pid it cannot (Linux
+     * before 5.3 has no pidfd): look again every 100 ms. */
+    if ((!rw->w.watching_path || rw->pid_unwatched) && (ms < 0 || ms > 100)) ms = 100;
     (void)backmux_event_watch_wait(&rw->w, ms);
 }
 

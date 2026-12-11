@@ -95,3 +95,55 @@ assert took < 3, f"the reply took {took:.2f} s to end the wait"
 PY
   "$BACKMUX_TEST_BIN" end inev >/dev/null 2>&1 || true
 }
+
+# end on several gives processes that ignore SIGTERM their 5 seconds without
+# waking on a timer: it sleeps until one of them ends or the time is up.
+test_end_several_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux getrusage"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  local i
+  for i in 1 2; do
+    "$BACKMUX_TEST_BIN" -dw --name "evstub$i" -- /bin/sh -c 'trap "" TERM HUP; while :; do sleep 30; done' >/dev/null || return 1
+  done
+  python3 - "$BACKMUX_TEST_BIN" <<'PY' || return 1
+import resource, subprocess, sys, time
+before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
+start = time.monotonic()
+p = subprocess.run([sys.argv[1], "end", "evstub1", "evstub2"], capture_output=True, text=True)
+took = time.monotonic() - start
+switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
+print(f"end: rc={p.returncode} took={took:.2f}s switches={switches} {p.stderr.strip()}")
+sys.exit(0 if p.returncode == 0 and 4 <= took < 10 and switches <= 40 else 1)
+PY
+  "$BACKMUX_TEST_BIN" delete evstub1 evstub2 >/dev/null 2>&1 || true
+}
+
+# The watcher that removes a detached --rm process when it ends sleeps until
+# then: no Backmux process of it wakes on a timer while it runs.
+test_rm_watcher_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are read from Linux /proc"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  "$BACKMUX_TEST_BIN" -d --rm --name rmwatch -- sleep 4 >/dev/null || return 1
+  python3 - <<'PY' || return 1
+import os, sys, time
+def switches():
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if b"rmwatch" not in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0"):
+                continue
+            for line in open(f"/proc/{pid}/status"):
+                if line.startswith("voluntary_ctxt_switches:"):
+                    found[pid] = int(line.split()[1])
+        except OSError:
+            pass
+    return found
+a = switches()
+time.sleep(1.5)
+b = switches()
+woke = {p: b[p] - a[p] for p in a if p in b}
+print(f"wakeups in 1.5 s per Backmux process of rmwatch: {woke}")
+sys.exit(0 if woke and max(woke.values()) <= 1 else 1)
+PY
+  "$BACKMUX_TEST_BIN" wait rmwatch --exit --timeout 8000 >/dev/null || return 1
+}

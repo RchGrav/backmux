@@ -1747,16 +1747,11 @@ static void broker_serve(struct broker *b) {
     close(b->output_index);
     b->output_index = -1;
     if (b->target_done && b->store && b->run_id && *b->run_id) {
-        /* The exit stamp must not be lost to the launch race: retry until the
-         * parent's record exists. rc 1 means the record was purged while the
-         * process was exiting — that removal is final, do not resurrect it. */
-        for (int i = 0; i < 50; i++) {
-            int status = b->relay && WIFSIGNALED(b->target_status) ? BACKMUX_STATUS_LOST : b->target_status;
-            int mark_rc = backmux_mark_run_finished(b->store, b->run_id, status, b->program_pid);
-            if (mark_rc == 0 || mark_rc == 1) break;
-            struct timespec sl = {.tv_sec = 0, .tv_nsec = 100 * 1000000L};
-            while (nanosleep(&sl, &sl) != 0 && errno == EINTR) continue;
-        }
+        /* The exit stamp must not be lost to the launch race: it waits up to
+         * 5 s for the parent's record. A record purged while the process was
+         * exiting stays gone. */
+        int status = b->relay && WIFSIGNALED(b->target_status) ? BACKMUX_STATUS_LOST : b->target_status;
+        (void)backmux_mark_run_finished_wait(b->store, b->run_id, status, b->program_pid, 5000);
     }
     close_console(b); /* after the exit is recorded */
     /* Pending waiters learn the outcome: their condition may still hold on
