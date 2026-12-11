@@ -10,7 +10,21 @@ pub enum CommandGroup {
 
 /// True for the interface's own built-in commands (listed before Backmux CLI commands).
 pub fn is_interface_command(name: &str) -> bool {
-    matches!(name, "help" | "agent" | "diff" | "clear" | "wizard" | "exit" | "quit")
+    matches!(
+        name,
+        "help"
+            | "agent"
+            | "resume"
+            | "continue"
+            | "rename"
+            | "diff"
+            | "clear"
+            | "new"
+            | "reset"
+            | "wizard"
+            | "exit"
+            | "quit"
+    )
 }
 
 /// Static definition of a Backmux built-in or CLI-backed slash command.
@@ -110,12 +124,16 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Interface built-ins
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
     cmd("agent", "Start an agent, or attach to a running one", "[--policy <name>] [--no-sandbox] [harness|id]", false),
+    cmd("resume", "Resume an earlier session in this folder", "[name|id]", false),
+    cmd("continue", "Resume an earlier session (alias for /resume)", "[name|id]", false),
     cmd("model", "Show or switch the session model", "[name|value]", false),
     cmd("mode", "Show or switch the session mode", "[name|value]", false),
     cmd("options", "Browse or change session config options", "[option [value]]", false),
     cmd("permissions", "Switch permission mode or policy for the attached agent", "[ask|allow-all|<policy>]", false),
     cmd("diff", "Show the files the agent changed in this session", "", false),
     cmd("clear", "Start a new session with the attached agent", "", false),
+    cmd("new", "Start a new session (alias for /clear)", "", false),
+    cmd("reset", "Start a new session (alias for /clear)", "", false),
     cmd("wizard", "Set up Backmux: agents, chat name, remote", "", false),
     cmd("exit", "Leave the interface", "", false),
     cmd("quit", "Leave the interface (alias for /exit)", "", false),
@@ -158,7 +176,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Retention and settings
     tty("recall", "Restart an ended process", "<target>", true),
     cmd("save", "Save a process for reuse", "<target>", true),
-    cmd("rename", "Rename a process", "<target> <name>", true),
+    cmd("rename", "Rename the current session (or a process via .rename)", "[name]", false),
     cmd("set", "Change a process setting", "<target> <setting>[=<value>]", true),
     cmd("unset", "Clear a process setting", "<target> <setting>", true),
     cmd("config", "Change your defaults", "get|set|unset <setting> [value]", false),

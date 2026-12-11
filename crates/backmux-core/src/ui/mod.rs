@@ -4,6 +4,7 @@ pub mod agent_cmd;
 pub mod agent_conn;
 mod agent_conn_rec;
 pub mod agent_pane;
+mod agent_pane_sessions;
 mod agent_pane_setup;
 pub mod agent_picker;
 #[cfg(test)]
@@ -35,12 +36,16 @@ pub mod menu;
 mod menu_render;
 pub mod permission;
 pub mod plan_view;
+pub mod print_mode;
 pub mod registry;
+pub mod resume_picker;
 pub mod screen;
 pub mod session;
 pub mod session_config;
 mod session_errors;
 mod session_events;
+pub mod session_mgr;
+pub mod session_name;
 mod session_policy;
 pub mod session_stream;
 #[cfg(test)]
@@ -76,11 +81,13 @@ use crossterm::tty::IsTty;
 use ratatui::text::Line;
 
 use self::agent_pane::AgentPane;
+use self::agent_pane_sessions::AgentExitGuard;
 use self::commands::TranscriptEntry;
 use self::complete::FileComplete;
 use self::diff_panel::DiffPanel;
 use self::dispatch::{run_in_terminal, submit_input, submit_input_with, toggle_diff};
 use self::input::InputState;
+use self::keys::ExitConfirm;
 use self::menu::CommandMenu;
 use self::screen::{
     desired_viewport_height, render_entries, render_inline_chrome, welcome_lines, ChromeView,
@@ -93,6 +100,14 @@ use self::wakeup::Wakeup;
 use self::wizard_flow::SetupState;
 use crate::acp::registry::resolve_home_dir;
 use crate::acp::server_sandbox::SandboxSpawnFn;
+
+/// Output format for non-interactive `-p`/`--print` mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputFormat {
+    #[default]
+    Text,
+    Json,
+}
 
 /// Configuration passed from the CLI to `run`.
 #[derive(Clone)]
@@ -107,6 +122,16 @@ pub struct InterfaceConfig {
     pub prefix_label: String,
     /// Optional C sandbox launcher callback used by first-run ACP probes.
     pub sandbox_spawn: Option<SandboxSpawnFn>,
+    pub continue_recent: bool,
+    pub resume_picker: bool,
+    pub resume_target: Option<String>,
+    pub session_name: Option<String>,
+    pub initial_query: Option<String>,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub add_dirs: Vec<String>,
+    pub print_mode: bool,
+    pub output_format: OutputFormat,
 }
 
 impl fmt::Debug for InterfaceConfig {
@@ -116,7 +141,6 @@ impl fmt::Debug for InterfaceConfig {
             .field("cwd", &self.cwd)
             .field("store_dir", &self.store_dir)
             .field("skip_permissions", &self.skip_permissions)
-            .field("prefix_label", &self.prefix_label)
             .field("sandbox_spawn", &self.sandbox_spawn.is_some())
             .finish()
     }
@@ -127,6 +151,7 @@ impl fmt::Debug for InterfaceConfig {
 pub enum UiError {
     NotATty,
     Io(io::Error),
+    Message(String),
 }
 
 impl fmt::Display for UiError {
@@ -134,6 +159,7 @@ impl fmt::Display for UiError {
         match self {
             UiError::NotATty => write!(f, "backmux interface requires a terminal"),
             UiError::Io(e) => write!(f, "terminal I/O error: {e}"),
+            UiError::Message(m) => write!(f, "{m}"),
         }
     }
 }
@@ -173,6 +199,7 @@ struct UiContext<'a> {
     setup: &'a mut SetupState,
     agent: &'a mut AgentPane,
     diff: &'a mut DiffPanel,
+    exit_confirm: &'a mut ExitConfirm,
     history: &'a mut Vec<Line<'static>>,
     last_was_sep: &'a mut bool,
     term_width: u16,
@@ -180,21 +207,12 @@ struct UiContext<'a> {
 }
 
 macro_rules! ui_ctx {
-    ($cwd:expr, $sd:expr, $in:expr, $st:expr, $mn:expr, $cp:expr, $su:expr, $ag:expr, $df:expr, $hi:expr, $ls:expr, $w:expr, $h:expr) => {
+    ($cwd:expr, $sd:expr, $in:expr, $st:expr, $mn:expr, $cp:expr, $su:expr, $ag:expr, $df:expr, $ec:expr, $hi:expr, $ls:expr, $w:expr, $h:expr) => {
         UiContext {
-            cwd: &$cwd,
-            store_dir: $sd,
-            input: &mut $in,
-            status: &mut $st,
-            menu: &mut $mn,
-            complete: &mut $cp,
-            setup: &mut $su,
-            agent: &mut $ag,
-            diff: &mut $df,
-            history: &mut $hi,
-            last_was_sep: &mut $ls,
-            term_width: $w,
-            term_height: $h,
+            cwd: &$cwd, store_dir: $sd, input: &mut $in, status: &mut $st, menu: &mut $mn,
+            complete: &mut $cp, setup: &mut $su, agent: &mut $ag, diff: &mut $df,
+            exit_confirm: &mut $ec, history: &mut $hi, last_was_sep: &mut $ls,
+            term_width: $w, term_height: $h,
         }
     };
 }
@@ -209,6 +227,9 @@ impl Drop for AuthWrapCleanupGuard {
 /// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
 /// on an empty input.
 pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
+    if cfg.print_mode {
+        return print_mode::run_print_mode(cfg);
+    }
     agent_cmd::capture_startup_self_bin();
     if !io::stdin().is_tty() || !io::stdout().is_tty() {
         return Err(UiError::NotATty);
@@ -229,6 +250,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut menu = CommandMenu::new();
     let mut complete = FileComplete::new();
     let mut diff = DiffPanel::default();
+    let mut exit_confirm = ExitConfirm::default();
     let mut history: Vec<Line<'static>> = Vec::new();
     let mut last_was_sep = true;
 
@@ -258,19 +280,37 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let initial_height = desired_viewport_height(&init_chrome, last_w);
     let mut terminal = InlineTerminal::new_stdout(initial_height, last_w, last_h)?;
 
-    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
-        .with_wake(wakeup.sender());
-    let welcome = WelcomeInfo {
-        version: cfg.version,
-        cwd: cfg.cwd,
-    };
+    let mut agent = AgentExitGuard(
+        AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
+            .with_wake(wakeup.sender()),
+    );
+    let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
+    agent.configure_launch(
+        cfg.session_name,
+        cfg.model,
+        cfg.permission_mode,
+        cfg.add_dirs,
+        cfg.initial_query,
+        resuming,
+    );
+    let welcome = WelcomeInfo { version: cfg.version, cwd: cfg.cwd };
     insert_lines(&mut terminal, &mut history, welcome_lines(&welcome))?;
-    if !settings.agents_off && !setup.is_first_run_active() {
-        if let Some(default_id) = settings.default_agent.as_deref() {
-            let entries = agent.auto_start_default(default_id);
-            print_entries(&mut terminal, &mut history, &mut last_was_sep, &entries)?;
-        }
-    }
+    let startup_entries = if cfg.continue_recent {
+        agent.continue_recent()
+    } else if let Some(target) = cfg.resume_target.as_deref() {
+        agent.resume_by_target(target)
+    } else if cfg.resume_picker {
+        agent.open_resume_picker()
+    } else if !settings.agents_off && !setup.is_first_run_active() {
+        settings
+            .default_agent
+            .as_deref()
+            .map(|id| agent.auto_start_default(id))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    print_entries(&mut terminal, &mut history, &mut last_was_sep, &startup_entries)?;
 
     // Draw only after a change: a pane that redraws without an event is never
     // idle to `backmux wait --idle`.
@@ -290,19 +330,8 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 setup.ask_start_with_previous(ready, prev);
             }
             let mut ctx = ui_ctx!(
-                cwd_path,
-                cfg.store_dir.as_deref(),
-                input,
-                status,
-                menu,
-                complete,
-                setup,
-                agent,
-                diff,
-                history,
-                last_was_sep,
-                last_w,
-                last_h
+                cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
+                setup, agent, diff, exit_confirm, history, last_was_sep, last_w, last_h
             );
             setup_save::apply_completed_save(&mut ctx, &mut terminal)?;
             dirty = true;
@@ -327,6 +356,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         }
         if dirty {
             agent.sync(&mut status, &mut menu);
+            status.exit_hint = exit_confirm.hint().map(str::to_string);
             let working = agent.working_line(cur_w);
             let popup = active_popup(&menu, &complete, &setup, &agent, &diff, cur_w, cur_h);
             let chrome = ChromeView {
@@ -347,9 +377,11 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             dirty = false;
         }
 
-        // Display clock for the active turn's elapsed seconds (time is the event,
-        // not a wait). Zero timer wakeups (-1) whenever idle.
-        let timeout_ms = agent.next_clock_tick_ms().unwrap_or(-1);
+        let timeout_ms = match (agent.next_clock_tick_ms(), exit_confirm.next_expire_ms()) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => -1,
+        };
         let ready = wakeup.wait(timeout_ms)?;
         if ready.timed_out || ready.wakeup || ready.interrupted {
             dirty = true;
@@ -359,13 +391,13 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, history, last_was_sep, last_w, last_h);
+                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, exit_confirm, history, last_was_sep, last_w, last_h);
                         if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                             break 'main;
                         }
                     }
                     Event::Paste(text) => {
-                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, history, last_was_sep, last_w, last_h);
+                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, exit_confirm, history, last_was_sep, last_w, last_h);
                         keys::handle_paste_event(&text, &mut ctx);
                     }
                     Event::Resize(w, h) if w != last_w || h != last_h => {
@@ -379,8 +411,12 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         }
     }
 
+    let exit_notice = agent.0.cleanup_on_exit();
     let mut out = io::stdout();
     writeln!(out)?;
+    if let Some(msg) = exit_notice {
+        writeln!(out, "{msg}")?;
+    }
     out.flush()?;
     Ok(())
 }
@@ -405,6 +441,8 @@ fn active_popup<'a>(
         InlinePopup::AgentPicker(picker)
     } else if let Some(picker) = agent.config_picker() {
         InlinePopup::ConfigPicker(picker)
+    } else if let Some(picker) = agent.resume_picker() {
+        InlinePopup::Lines(picker.render_lines(width))
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
     } else if complete.is_open() {

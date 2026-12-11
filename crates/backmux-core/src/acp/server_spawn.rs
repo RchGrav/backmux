@@ -22,7 +22,7 @@ use crate::acp::server_sandbox::{
     reject_pending_clients, spawn_agent_process, want_local_sandbox, SandboxSpawnFn,
 };
 use crate::acp::sock::{
-    bind_unix_socket, broker_event_log_path, broker_socket_path, connect_unix_socket, lock_broker,
+    bind_unix_socket, broker_event_log_path, broker_socket_path, lock_broker,
 };
 use crate::acp::transport::resolve_backmux_bin;
 use crate::mcp::bridge::{CallerSandboxPolicy, McpBridgeHandle};
@@ -308,7 +308,6 @@ pub struct BrokerHandle {
 impl BrokerHandle {
     pub fn shutdown_and_join(self) -> Result<(), AcpError> {
         let _ = self.shutdown_tx.send(BrokerEvent::Shutdown);
-        let _ = connect_unix_socket(&self.socket_path);
         self.join_handle
             .join()
             .map_err(|_| AcpError::Protocol("ACP broker thread panicked".to_string()))?

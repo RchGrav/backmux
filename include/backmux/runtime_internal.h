@@ -336,5 +336,7 @@ void backmux_sandbox_remove_dir_tree(const char *dir);
 void backmux_sandbox_gc_stale_dirs(const char *store_base);
 int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap,
                                          char *err_out, size_t err_cap);
+int backmux_sandbox_collect_hidden_paths(const struct backmux_store *store, const char *home,
+                                         char out[][BACKMUX_PATH_MAX], int cap);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

@@ -363,6 +363,17 @@ typedef struct {
     const char *prefix_label; /* Configured pane prefix label, e.g. "Ctrl-Space" (optional) */
     bm_acp_sandbox_spawn_fn sandbox_spawn; /* Optional C sandbox child launcher for ACP probes */
     void *sandbox_ctx;                     /* Opaque context passed to sandbox_spawn */
+    int continue_recent;      /* Nonzero for -c / --continue */
+    int resume_picker;        /* Nonzero for -r / --resume without target */
+    const char *resume_target;/* Target name or ID for -r / --resume <target> (optional) */
+    const char *session_name; /* Session name for -n / --name <name> (optional) */
+    const char *initial_query;/* Initial prompt query (optional) */
+    const char *model;        /* Initial model for --model <model> (optional) */
+    const char *permission_mode; /* Initial permission mode for --permission-mode (optional) */
+    const char *const *add_dirs; /* Additional accessible directories for --add-dir */
+    size_t add_dir_count;
+    int print_mode;           /* Nonzero for -p / --print */
+    const char *output_format;/* "text" or "json" for --output-format (optional) */
 } bm_interface_cfg_t;
 
 /* Runs the Backmux primary-screen interactive interface until exit. */

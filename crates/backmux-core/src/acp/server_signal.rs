@@ -28,7 +28,7 @@ extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
 }
 
 #[cfg(unix)]
-fn nonblock_cloexec_pipe() -> io::Result<(libc::c_int, libc::c_int)> {
+pub(crate) fn nonblock_cloexec_pipe() -> io::Result<(libc::c_int, libc::c_int)> {
     let mut fds = [-1 as libc::c_int; 2];
     #[cfg(target_os = "linux")]
     {
@@ -166,5 +166,36 @@ impl Drop for ShutdownSignalGuard {
             libc::close(self.sig_r);
             libc::close(self.sig_w);
         }
+    }
+}
+
+/// Event-driven stop pipe used to wake a `poll()`-based accept loop even if
+/// the listening socket file has been unlinked.
+#[cfg(unix)]
+pub(crate) struct StopPipe {
+    w: Option<libc::c_int>,
+}
+
+#[cfg(unix)]
+impl StopPipe {
+    pub(crate) fn new() -> io::Result<(libc::c_int, Self)> {
+        let (r, w) = nonblock_cloexec_pipe()?;
+        Ok((r, Self { w: Some(w) }))
+    }
+
+    pub(crate) fn signal(&mut self) {
+        if let Some(w) = self.w.take() {
+            // Closing the write end wakes poll() with POLLHUP without SIGPIPE.
+            unsafe {
+                libc::close(w);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StopPipe {
+    fn drop(&mut self) {
+        self.signal();
     }
 }
