@@ -53,7 +53,8 @@ run_one() {
   set +e
   # On failure, name the last step that ran (a `|| return 1` says nothing).
   ( set -Eeuo pipefail; set -T
-    trap '[[ $BASH_COMMAND == return* ]] || bm_step="$BASH_COMMAND (${BASH_SOURCE[0]##*/}:$LINENO)"' DEBUG
+    # bash 3.2 also runs the DEBUG trap for the EXIT handler's own commands.
+    trap '[[ $BASH_COMMAND == return* || $BASH_COMMAND == bm_rc=* || $BASH_COMMAND == "trap - DEBUG" ]] || bm_step="$BASH_COMMAND (${BASH_SOURCE[0]##*/}:$LINENO)"' DEBUG
     trap 'bm_rc=$?; trap - DEBUG; case $bm_rc in 0|77|78) ;; *) printf "failed at: %s\n" "${bm_step:-?}" >&2 ;; esac' EXIT
     "$fn" ) &
   pid=$!
