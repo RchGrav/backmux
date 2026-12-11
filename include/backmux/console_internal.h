@@ -249,4 +249,10 @@ int backmux_broker_child_clear_masker(void *ctx);
 void backmux_broker_unset_secret_env(const struct backmux_console_options *options);
 void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2]);
 
+/* A delivered message's sender (console/broker_sender.c): its name now, and a
+ * descriptor that wakes the console when a record is written. */
+int backmux_broker_resolve_sender(const char *record_dir, const char *claim, char *label, size_t n,
+                                  char id[ID_STR_LEN]);
+int backmux_broker_sender_watch_fd(struct backmux_event_watch *w, const char *record_dir);
+
 #endif /* BACKMUX_CONSOLE_INTERNAL_H */

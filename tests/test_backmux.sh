@@ -6856,6 +6856,8 @@ test_send_mouse_off_is_reported() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_console_close.sh"
 # shellcheck source=tests/test_signal_wait.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_signal_wait.sh"
+# shellcheck source=tests/test_broker_events.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_broker_events.sh"
 # shellcheck source=tests/test_help.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_help.sh"
 # shellcheck source=tests/test_terminal.sh
@@ -7212,13 +7214,7 @@ run_test "the FIFO console keeps full capability" test_fifo_console_full_capabil
 run_test "a closed terminal is reported at once, in both console modes" test_console_closed_terminal_is_reported
 run_test "send --wait is let go when the program closes its terminal" test_send_wait_lets_go_when_the_terminal_closes
 run_test "a restarted process keeps its console while the previous run's broker finishes, in both console modes" test_restart_keeps_its_console
-run_test "end waits for the program's exit on events, not a timer" test_end_waits_on_events
-run_test "wait --exit waits for the exit on events, not a timer, and removes an --rm process" test_wait_exit_waits_on_events
-run_test "end on several waits on events, not a timer, for processes that ignore SIGTERM" test_end_several_waits_on_events
-run_test "the watcher of a detached --rm process waits on events, not a timer" test_rm_watcher_waits_on_events
-run_test "end on several returns once each target's process group is gone, not at the time limit" test_end_several_waits_for_groups
-run_test "the watcher of a detached --rm process removes it once its whole process group has ended" test_rm_watcher_waits_for_the_group
-run_test "inbox --wait waits on events: no timer wakes with nothing unread, and a reply ends it at once" test_inbox_wait_on_events
+register_signal_wait_tests; register_broker_event_tests
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
 run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame
