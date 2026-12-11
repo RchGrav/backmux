@@ -71,6 +71,27 @@ Keys:
   Ctrl-D                  Delete forward, or press twice on empty input to
                           exit (within 800 ms)
 
+Access screen: before the interface starts its default agent (at start,
+after first-run setup, or on the first prompt with no agent), it asks what the
+agent may reach. Choose a role:
+  default                 This folder and the added folders, the sites on the
+                          default allow list, in a sandbox
+  open-network            This folder and the added folders, any site, in a
+                          sandbox
+  system                  Your whole machine as your user, no sandbox
+  <policy>                A policy file in ~/.config/backmux/policies/ (a file
+                          named like a role above replaces that role)
+No role asks permission for each action. Esc starts no agent; the next prompt
+opens the screen again. --dangerously-skip-permissions skips the screen.
+
+Access screen keys:
+  Up / Down, k / j        Move selection
+  Enter                   Start the agent with the selected role
+  ?                       Show what each role can and cannot do
+  f                       Add a folder (type its path, then Enter)
+  x, Backspace            Remove the last added folder
+  Esc                     Start no agent
+
 Resume picker keys (while /resume or -r is open):
   Up / Down               Move selection
   k / j                   Move selection when the filter is empty

@@ -105,6 +105,7 @@ pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
         || ctx.agent.picker().is_some()
         || ctx.agent.config_picker().is_some()
         || ctx.agent.resume_picker().is_some()
+        || ctx.agent.access_picker().is_some()
     {
         return;
     }
@@ -167,6 +168,15 @@ pub(super) fn handle_key_event(
     if ctx.agent.config_picker().is_some() {
         ctx.exit_confirm.clear();
         let entries = ctx.agent.config_picker_key(key.code);
+        print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        return Ok(false);
+    }
+
+    // The access screen takes every key while open; Ctrl-C and Ctrl-D close it.
+    if ctx.agent.access_picker().is_some() {
+        ctx.exit_confirm.clear();
+        let stop = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
+        let entries = ctx.agent.access_key(if stop { KeyCode::Esc } else { key.code });
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
