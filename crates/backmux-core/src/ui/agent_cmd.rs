@@ -291,36 +291,43 @@ pub fn start_broker(
     session_name: Option<&str>,
     add_dirs: &[String],
 ) -> Result<String, String> {
-    let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
-    if let Some(name) = session_name.filter(|s| {
-        !s.is_empty()
-            && s.len() <= 64
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-    }) {
-        args.push("--name");
-        args.push(name);
-    }
-    if let Some(pol) = policy.filter(|s| !s.is_empty()) {
-        args.push("--policy");
-        args.push(pol);
-    }
-    match sandbox_mode {
-        Some(true) => args.push("--sandbox"),
-        Some(false) => args.push("--no-sandbox"),
-        None => {}
-    }
-    for dir in add_dirs {
-        if !dir.is_empty() {
-            args.push("--add-dir");
-            args.push(dir.as_str());
+    let valid_alias = session_name.filter(|s| super::session_name::is_valid_record_alias(s));
+    let build_args = |use_alias: bool| {
+        let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
+        if use_alias {
+            if let Some(name) = valid_alias {
+                args.push("--name");
+                args.push(name);
+            }
         }
-    }
-    if !command.is_empty() {
-        args.push("--");
-        args.extend(command.iter().map(String::as_str));
-    }
-    let out = backmux_output(&args, cwd)?;
+        if let Some(pol) = policy.filter(|s| !s.is_empty()) {
+            args.push("--policy");
+            args.push(pol);
+        }
+        match sandbox_mode {
+            Some(true) => args.push("--sandbox"),
+            Some(false) => args.push("--no-sandbox"),
+            None => {}
+        }
+        for dir in add_dirs {
+            if !dir.is_empty() {
+                args.push("--add-dir");
+                args.push(dir.as_str());
+            }
+        }
+        if !command.is_empty() {
+            args.push("--");
+            args.extend(command.iter().map(String::as_str));
+        }
+        args
+    };
+    let out = match backmux_output(&build_args(true), cwd) {
+        Ok(o) => o,
+        Err(e) if valid_alias.is_some() && e.to_ascii_lowercase().contains("name") => {
+            backmux_output(&build_args(false), cwd)?
+        }
+        Err(e) => return Err(e),
+    };
     out.lines()
         .next()
         .map(|l| l.trim().to_string())

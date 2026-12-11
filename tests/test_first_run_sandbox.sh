@@ -329,7 +329,7 @@ expect "$h3" sb-hint 'HINT_SH>'
 expect "$h3" sb-hint 'Ctrl-Space /: agents and setup'
 send_case "$h3" sb-hint -k C-Space -k '/'
 expect "$h3" sb-hint 'No agent harnesses found'
-send_case "$h3" sb-hint -k C-d
+send_case "$h3" sb-hint -k C-d -k C-d
 expect "$h3" sb-hint 'Ctrl-Space /: agents and setup'
 # Unrelated file writes in $HOME must not disturb the hint; setting
 # `default-agent` creates ~/.config/backmux/config from scratch and clears it.

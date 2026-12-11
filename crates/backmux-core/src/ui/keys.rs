@@ -52,6 +52,8 @@ impl ExitConfirm {
         None
     }
 
+    /// Bounded wait timeout until an active exit-confirmation hint expires
+    /// (`None` when no hint is armed, so idle panes have zero timer wakeups).
     pub(super) fn next_expire_ms(&self) -> Option<i32> {
         let now = Instant::now();
         let mut best: Option<Duration> = None;

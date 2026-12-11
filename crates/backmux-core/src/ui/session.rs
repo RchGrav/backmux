@@ -122,6 +122,10 @@ impl Session {
         &self.target.broker_id
     }
 
+    pub fn client_id(&self) -> Option<u64> {
+        self.client_id
+    }
+
     pub fn saw_clean_exit(&self) -> bool {
         self.clean_exit
     }

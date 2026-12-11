@@ -255,13 +255,14 @@ int remote_acp_sandbox_spawn(void *vctx,
     opts.envc = (int)env_count;
     char *add_specs[BACKMUX_SANDBOX_MAX_MOUNTS];
     int add_specc = 0;
+#ifndef __APPLE__
     for (int i = 0; i < ctx->add_dir_count && add_specc < BACKMUX_SANDBOX_MAX_MOUNTS; i++) {
         char res[PATH_MAX];
-        if (!ctx->add_dirs || !ctx->add_dirs[i] || !realpath(ctx->add_dirs[i], res)) {
+        if (!ctx->add_dirs || !ctx->add_dirs[i] ||
+            backmux_validate_add_dir(ctx->store, ctx->add_dirs[i], res, sizeof(res), err, err_cap) != 0) {
             for (int j = 0; j < add_specc; j++) free(add_specs[j]);
             free(argv_copy);
             free(env_copy);
-            set_err(err, err_cap, "invalid --add-dir path for ACP sandbox");
             return -1;
         }
         size_t len = strlen(res);
@@ -280,6 +281,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         opts.sandbox_mounts = add_specs;
         opts.sandbox_mountc = add_specc;
     }
+#endif
 
     struct backmux_sandbox_cfg *sb = NULL;
     char prep_err[512] = {0};
@@ -292,6 +294,30 @@ int remote_acp_sandbox_spawn(void *vctx,
         set_err(err, err_cap, prep_err[0] ? prep_err : "sandbox configuration failed");
         return -1;
     }
+#ifdef __APPLE__
+    for (int i = 0; i < ctx->add_dir_count; i++) {
+        char res[PATH_MAX];
+        if (!ctx->add_dirs || !ctx->add_dirs[i] ||
+            backmux_validate_add_dir(ctx->store, ctx->add_dirs[i], res, sizeof(res), err, err_cap) != 0) {
+            free(argv_copy);
+            free(sb);
+            return -1;
+        }
+        if (sb->rw_count >= BACKMUX_SANDBOX_MAX_RW) {
+            free(argv_copy);
+            free(sb);
+            set_err(err, err_cap, "too many --add-dir entries for macOS sandbox");
+            return -1;
+        }
+        if (backmux_checked_snprintf(sb->rw_paths[sb->rw_count], sizeof(sb->rw_paths[0]), "%s", res) == 0) {
+            sb->rw_count++;
+        }
+        if (strcmp(ctx->add_dirs[i], res) != 0 && sb->rw_count < BACKMUX_SANDBOX_MAX_RW &&
+            backmux_checked_snprintf(sb->rw_paths[sb->rw_count], sizeof(sb->rw_paths[0]), "%s", ctx->add_dirs[i]) == 0) {
+            sb->rw_count++;
+        }
+    }
+#endif
     if (!validate_user_mounts(sb, err, err_cap)) {
         free(argv_copy);
         free(sb);

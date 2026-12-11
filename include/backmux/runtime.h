@@ -328,5 +328,11 @@ int backmux_acp_sandbox_spawn(void *vctx,
                               struct bm_acp_sandbox_child *out,
                               char *err,
                               size_t err_cap);
+int backmux_validate_add_dir(const struct backmux_store *store,
+                             const char *dir,
+                             char *resolved_out,
+                             size_t out_cap,
+                             char *err,
+                             size_t err_cap);
 
 #endif /* BACKMUX_RUNTIME_H */

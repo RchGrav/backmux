@@ -2,9 +2,11 @@
 //! picker and direct resume, `/rename`, terminal title updates, initial
 //! `--model`/`--permission-mode` application, and `/exit` broker ownership cleanup.
 
+use std::io::{self, Write};
+use std::ops::{Deref, DerefMut};
+
 use crossterm::event::KeyEvent;
 
-use super::agent_cmd::backmux_output;
 use super::agent_pane::{client_name, AgentPane};
 use super::agent_tasks::PendingTask;
 use super::commands::TranscriptEntry;
@@ -12,8 +14,8 @@ use super::config_picker::PolicyChoice;
 use super::resume_picker::{ResumePicker, ResumePickerOutcome};
 use super::session::{Effect, SessionTarget};
 use super::session_mgr::{
-    find_session_target, list_folder_sessions, query_broker_client_count, rename_session,
-    restart_ended_broker, write_terminal_title, FolderSession,
+    find_session_target, list_folder_sessions, rename_session, request_shutdown_if_sole,
+    restart_ended_broker, write_terminal_title, FolderSession, SoleShutdown,
 };
 use super::setup::UiSettings;
 use crate::acp::harnesses::find_harness;
@@ -35,6 +37,8 @@ impl AgentPane {
             }
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        self.start_gen = self.start_gen.wrapping_add(1);
+        self.pending_start_gen = self.start_gen;
         self.pending = Some(PendingTask::spawn_start(
             store,
             home,
@@ -91,7 +95,8 @@ impl AgentPane {
     }
 
     /// Applies CLI launch options (`-n`, `--model`, `--permission-mode`,
-    /// `--add-dir`, and optional initial query).
+    /// `--add-dir`, and optional initial query). When `resuming` is true
+    /// (`-c`/`-r`), `-n` is ignored so an existing session's title is not overwritten.
     pub fn configure_launch(
         &mut self,
         session_name: Option<String>,
@@ -99,8 +104,13 @@ impl AgentPane {
         permission_mode: Option<String>,
         add_dirs: Vec<String>,
         initial_query: Option<String>,
+        resuming: bool,
     ) {
-        self.session_name = session_name.filter(|s| !s.trim().is_empty());
+        self.session_name = if resuming {
+            None
+        } else {
+            session_name.filter(|s| !s.trim().is_empty())
+        };
         self.launch_model = model.filter(|s| !s.trim().is_empty());
         self.launch_permission_mode = permission_mode.filter(|s| !s.trim().is_empty());
         self.add_dirs = add_dirs;
@@ -201,13 +211,24 @@ impl AgentPane {
             Err(e) => return vec![TranscriptEntry::Notice(e)],
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let mut out = Vec::new();
+        if let Some(task) = self.pending.take() {
+            self.start_gen = self.start_gen.wrapping_add(1);
+            let _ = task.cancel_and_notice();
+        }
+        if self.owned_broker.as_deref() != Some(session.broker_id.as_str()) {
+            if let Some(note) = self.release_owned_broker() {
+                out.push(TranscriptEntry::Notice(note));
+            }
+        }
         let mut started_by_us = false;
         if !session.running {
             if let Err(e) = restart_ended_broker(&session.broker_id, &self.cwd) {
-                return vec![TranscriptEntry::Notice(format!(
+                out.push(TranscriptEntry::Notice(format!(
                     "Cannot restart session {}: {e}",
                     session.display_title()
-                ))];
+                )));
+                return out;
             }
             started_by_us = true;
         }
@@ -227,7 +248,8 @@ impl AgentPane {
             client_name: cname,
             desired_policy: self.skip_permissions.then_some(PolicyChoice::AllowAll),
         };
-        self.connect_target(&store, target)
+        out.extend(self.connect_target(&store, target));
+        out
     }
 
     /// `/rename [name]`: renames the current session, or prints the current name.
@@ -254,13 +276,14 @@ impl AgentPane {
         };
         let new_name = args.join(" ");
         match rename_session(store, &broker_id, &new_name, &self.cwd) {
-            Ok(()) => {
-                let clean = new_name.trim().to_string();
+            Ok((clean, note)) => {
                 write_terminal_title(&clean);
                 self.session_name = Some(clean.clone());
-                vec![TranscriptEntry::Notice(format!(
-                    "Renamed session to {clean}."
-                ))]
+                let msg = match note {
+                    Some(w) => format!("Renamed session to {clean} ({w})."),
+                    None => format!("Renamed session to {clean}."),
+                };
+                vec![TranscriptEntry::Notice(msg)]
             }
             Err(e) => vec![TranscriptEntry::Notice(format!("Cannot rename session: {e}"))],
         }
@@ -323,37 +346,76 @@ impl AgentPane {
         effects
     }
 
-    /// Called when the interface exits (`/exit`, `/quit`, double `Ctrl-C`, or
-    /// double `Ctrl-D`): ends the broker that THIS interface started unless
-    /// another client is currently attached to it. Returns an optional one-line
-    /// notice to print before exiting.
-    pub fn cleanup_on_exit(&mut self) -> Option<String> {
-        if let Some(task) = self.pending.take() {
-            let _ = task.cancel_and_notice();
-        }
-        let attached_id = self
+    /// Atomically shuts down `self.owned_broker` if no other registered client
+    /// is attached. Fail-safe: keeps the broker running and returns a notice if
+    /// another client is attached or if the shutdown RPC cannot be confirmed.
+    pub(crate) fn release_owned_broker(&mut self) -> Option<String> {
+        let broker_id = self.owned_broker.take()?;
+        let self_cid = self
             .attached
             .as_ref()
-            .map(|(s, _)| s.broker_id().to_string());
-        let owned = self.owned_broker.take();
-        let should_manage = attached_id.is_some() && attached_id == owned;
-        if !should_manage {
-            self.attached = None;
-            return None;
-        }
-        let broker_id = attached_id.unwrap();
-        let other_clients = self
-            .store
-            .as_deref()
-            .and_then(|st| query_broker_client_count(st, &broker_id))
-            .is_some_and(|n| n > 1);
-        self.attached = None;
-        if other_clients {
+            .filter(|(s, _)| s.broker_id() == broker_id)
+            .and_then(|(s, _)| s.client_id());
+        let Some(store) = self.store.as_deref() else {
             return Some(format!(
-                "Broker {broker_id} kept running for another attached client."
+                "Broker {broker_id} kept running (store unavailable)."
             ));
+        };
+        let res = request_shutdown_if_sole(store, &broker_id, self_cid, &self.cwd);
+        if self
+            .attached
+            .as_ref()
+            .is_some_and(|(s, _)| s.broker_id() == broker_id)
+        {
+            self.attached = None;
         }
-        let _ = backmux_output(&["end", &broker_id], &self.cwd);
-        None
+        match res {
+            SoleShutdown::ShutDown => None,
+            SoleShutdown::KeptForOthers(_) => Some(format!(
+                "Broker {broker_id} kept running for another attached client."
+            )),
+            SoleShutdown::Failed(why) => Some(format!(
+                "Broker {broker_id} kept running ({why})."
+            )),
+        }
+    }
+
+    /// Called when the interface exits (`/exit`, `/quit`, double `Ctrl-C`,
+    /// double `Ctrl-D`, or error unwind): ends any broker this interface
+    /// started unless another client is attached.
+    pub fn cleanup_on_exit(&mut self) -> Option<String> {
+        if let Some(task) = self.pending.take() {
+            self.start_gen = self.start_gen.wrapping_add(1);
+            let _ = task.cancel_and_notice();
+        }
+        let notice = self.release_owned_broker();
+        self.attached = None;
+        notice
+    }
+}
+
+/// RAII guard ensuring `AgentPane::cleanup_on_exit` runs even on early I/O error.
+pub(crate) struct AgentExitGuard(pub(crate) AgentPane);
+
+impl Deref for AgentExitGuard {
+    type Target = AgentPane;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for AgentExitGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for AgentExitGuard {
+    fn drop(&mut self) {
+        if let Some(msg) = self.0.cleanup_on_exit() {
+            let mut out = io::stdout();
+            let _ = writeln!(out, "{msg}");
+            let _ = out.flush();
+        }
     }
 }

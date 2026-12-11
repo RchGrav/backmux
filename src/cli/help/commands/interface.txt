@@ -21,13 +21,20 @@ given.
 Options:
   -c, --continue          Continue the most recent session in this folder
   -r, --resume [<target>] Resume a session by name or ID, or open the picker
-  -n, --name <name>       Name the session (shown in /resume and window title)
+  -n, --name <name>       Name a new session (shown in /resume and window
+                          title; sets record alias when valid and unused;
+                          ignored with -c or -r)
   --model <model>         Set the initial session model via ACP config options
-  --permission-mode <m>   Set the initial ACP session mode
-  --add-dir <dir>         Expose an extra directory inside the sandbox
-                          (repeatable; path must exist and be a directory)
-  -p, --print             Run non-interactively, print the answer, and exit
+  --permission-mode <mode>
+                          Set the initial ACP session mode
+  --add-dir <dir>         Expose an extra directory read-write at its resolved
+                          path in the sandbox (repeatable; refuses /, home,
+                          and store; ignored with -c or -r)
+  -p, --print[=<query>]   Run non-interactively, print the answer, and exit
+                          (0 on normal completion; nonzero on error, refused
+                          permission, unknown model/mode, or running session)
   --output-format <fmt>   Output format for -p/--print: text (default) or json
+                          (fields: session_id, broker_id, result, stop_reason)
   --dangerously-skip-permissions
                           Use allow-all permission mode for agents this
                           interface starts or controls (status line shows
@@ -58,13 +65,16 @@ Keys:
   Ctrl-O                  Open or close the detailed transcript view
   Ctrl-G                  Open or close the diff panel
   Ctrl-T                  Take control of the agent (when watching)
-  Ctrl-C                  Interrupt turn, clear input, or press twice to exit
+  Ctrl-C                  Interrupt turn, clear input, or press twice within
+                          2 s on empty input to exit
   Ctrl-D                  Delete forward, or press twice on empty input to
                           exit (within 800 ms)
 
 Resume picker keys (while /resume or -r is open):
-  Up / Down, k / j        Move selection (when filter is empty)
-  Space                   Preview the selected session's recent turns
+  Up / Down               Move selection
+  k / j                   Move selection when the filter is empty
+  Space / Tab             Preview recent turns (Space when filter is empty;
+                          Tab at any time)
   Type text               Filter sessions by name, prompt, agent, or ID
   Enter                   Resume the selected session
   Esc                     Close the picker without changing the session
@@ -240,7 +250,8 @@ launch. On an unsandboxed agent, a named policy's allow rules ask instead
 (deny rules still deny); only explicit allow-all or
 --dangerously-skip-permissions allows every tool call, and allow-all reverts
 to the agent's launch policy when that controller detaches or releases
-control.
+control. In -p/--print mode, permission requests are refused with a message
+on stderr and nonzero exit unless --dangerously-skip-permissions is set.
 
 Session options: /model, /mode, and /options open an inline picker or apply a
 value directly (by raw value or display name). Shift-Tab cycles mode. The

@@ -278,6 +278,10 @@ impl AgentPane {
             }
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let mut out = Vec::new();
+        if let Some(note) = self.release_owned_broker() {
+            out.push(TranscriptEntry::Notice(note));
+        }
         let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(explicit_policy, no_sandbox);
         let id = match start_broker(
             harness,
@@ -291,7 +295,8 @@ impl AgentPane {
             Ok(id) => id,
             Err(msg) => {
                 self.pending_first_run_save = None;
-                return vec![TranscriptEntry::Notice(msg)];
+                out.push(TranscriptEntry::Notice(msg));
+                return out;
             }
         };
         if let Some(name) = self.session_name.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -312,7 +317,8 @@ impl AgentPane {
             client_name: cname,
             desired_policy,
         };
-        self.connect_target(&store, target)
+        out.extend(self.connect_target(&store, target));
+        out
     }
 
     pub(super) fn attach_broker(&mut self, target_name: &str) -> Vec<TranscriptEntry> {
@@ -341,6 +347,12 @@ impl AgentPane {
             }
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let mut out = Vec::new();
+        if self.owned_broker.as_deref() != Some(rec.id.as_str()) {
+            if let Some(note) = self.release_owned_broker() {
+                out.push(TranscriptEntry::Notice(note));
+            }
+        }
         self.owned_broker = None;
         self.session_name = load_session_name(&store, &rec.id);
         if let Some(name) = self.session_name.as_deref() {
@@ -355,7 +367,8 @@ impl AgentPane {
             client_name: cname,
             desired_policy: self.skip_permissions.then_some(PolicyChoice::AllowAll),
         };
-        self.connect_target(&store, target)
+        out.extend(self.connect_target(&store, target));
+        out
     }
 
     pub(super) fn connect_target(

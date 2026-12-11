@@ -77,6 +77,7 @@ pub struct BrokerState {
     pub(crate) role: Option<String>,
     pub(crate) cwd: String,
     pub(crate) operator_primer_pending: bool,
+    pub(crate) shutdown_requested: bool,
 }
 
 impl BrokerState {
@@ -142,6 +143,7 @@ impl BrokerState {
             role: None,
             cwd: String::new(),
             operator_primer_pending: false,
+            shutdown_requested: false,
         }
     }
 
@@ -247,14 +249,11 @@ impl BrokerState {
             return Ok(());
         }
         if method == "_backmux/clients" {
-            if let Some(req_id) = id {
-                let clients = self.clients.values().filter(|c| c.registered).count();
-                let joined = self.clients.values().filter(|c| c.joined).count();
-                self.send_json_to(
-                    client_id,
-                    &JsonRpcResponse::ok(req_id, json!({"clients": clients, "joined": joined})),
-                );
-            }
+            self.handle_clients_rpc(client_id, id);
+            return Ok(());
+        }
+        if method == "_backmux/shutdown_if_sole" {
+            self.handle_shutdown_if_sole_rpc(client_id, id, val.get("params"));
             return Ok(());
         }
         if method == "_backmux/msg" {

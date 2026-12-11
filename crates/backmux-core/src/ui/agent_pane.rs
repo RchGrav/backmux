@@ -51,6 +51,9 @@ pub struct AgentPane {
     pub(crate) resume_picker: Option<ResumePicker>,
     /// Broker ID started or restarted by THIS interface (eligible for `/exit` cleanup).
     pub(crate) owned_broker: Option<String>,
+    /// Monotonic generation for `PendingTask::Start` to discard stale results.
+    pub(crate) start_gen: u64,
+    pub(crate) pending_start_gen: u64,
     /// Explicit session name set via `-n`/`--name` or `/rename`.
     pub(crate) session_name: Option<String>,
     pub(crate) launch_model: Option<String>,
@@ -79,6 +82,8 @@ impl AgentPane {
             config_picker: None,
             resume_picker: None,
             owned_broker: None,
+            start_gen: 0,
+            pending_start_gen: 0,
             session_name: None,
             launch_model: None,
             launch_permission_mode: None,
@@ -149,11 +154,27 @@ impl AgentPane {
                     return Some(out);
                 }
                 TaskFinished::Start(Ok((target, started, registry_changed))) => {
+                    if self.pending_start_gen != self.start_gen {
+                        if started {
+                            if let Some(store) = self.store.as_deref() {
+                                let _ = super::session_mgr::request_shutdown_if_sole(
+                                    store,
+                                    &target.broker_id,
+                                    None,
+                                    &self.cwd,
+                                );
+                            }
+                        }
+                        return None;
+                    }
                     let mut entries = Vec::new();
                     if registry_changed {
                         entries.push(TranscriptEntry::Notice(
                             "registry changed; /agent to review".into(),
                         ));
+                    }
+                    if let Some(note) = self.release_owned_broker() {
+                        entries.push(TranscriptEntry::Notice(note));
                     }
                     self.owned_broker = started.then(|| target.broker_id.clone());
                     if let Some(store) = self.store.clone() {
@@ -345,6 +366,7 @@ impl AgentPane {
     /// Esc: cancels pending background startup/registry/install or interrupts a running turn.
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {
+            self.start_gen = self.start_gen.wrapping_add(1);
             self.pending_first_run_save = None;
             let mut out = vec![TranscriptEntry::Notice(task.cancel_and_notice().into())];
             if let Some(note) = self.clear_deferred_prompts(
@@ -359,9 +381,14 @@ impl AgentPane {
             .as_ref()
             .is_some_and(|(s, _)| s.state() == SessionState::Connecting)
         {
+            self.start_gen = self.start_gen.wrapping_add(1);
+            let mut out = Vec::new();
+            if let Some(note) = self.release_owned_broker() {
+                out.push(TranscriptEntry::Notice(note));
+            }
             self.attached = None;
             self.transcript_view.close();
-            let mut out = vec![TranscriptEntry::Notice("Agent startup cancelled.".into())];
+            out.push(TranscriptEntry::Notice("Agent startup cancelled.".into()));
             if let Some(note) = self.clear_deferred_prompts(
                 "Queued prompt cancelled and restored to the input.",
             ) {

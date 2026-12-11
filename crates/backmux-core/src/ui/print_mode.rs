@@ -13,14 +13,15 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::agent_cmd::{backmux_output, capture_startup_self_bin};
+use super::agent_cmd::capture_startup_self_bin;
 use super::agent_conn::{ConnEvent, Connection};
 use super::agent_pane::client_name;
 use super::agent_tasks::resolve_default_start;
 use super::config_picker::PolicyChoice;
 use super::session_config::ConfigOptions;
 use super::session_mgr::{
-    find_session_target, list_folder_sessions, query_broker_client_count, restart_ended_broker,
+    find_session_target, list_folder_sessions, request_shutdown_if_sole, restart_ended_broker,
+    SoleShutdown,
 };
 use super::setup::UiSettings;
 use super::wakeup::Wakeup;
@@ -38,16 +39,18 @@ struct BrokerGuard {
 }
 
 impl BrokerGuard {
-    fn finish(self, conn: Option<Connection>) {
+    fn finish(self, conn: Option<Connection>, self_client_id: Option<u64>) {
         if !self.started_by_us {
             drop(conn);
             return;
         }
-        let other_clients = query_broker_client_count(&self.store, &self.broker_id)
-            .is_some_and(|n| n > 1);
+        let res = request_shutdown_if_sole(&self.store, &self.broker_id, self_client_id, &self.cwd);
         drop(conn);
-        if !other_clients {
-            let _ = backmux_output(&["end", &self.broker_id], &self.cwd);
+        if let SoleShutdown::Failed(why) = res {
+            eprintln!(
+                "backmux: warning: broker {} kept running ({why})",
+                self.broker_id
+            );
         }
     }
 }
@@ -92,11 +95,20 @@ pub fn run_print_mode(cfg: InterfaceConfig) -> Result<(), UiError> {
     };
 
     let sock = broker_socket_path(&store, &broker_id).map_err(|e| UiError::Message(e.to_string()))?;
-    let wakeup = Wakeup::new()?;
+    let wakeup = Wakeup::without_input()?;
     let conn = Connection::open_with_wake(sock, CONNECT_WAIT, Some(wakeup.sender()));
 
-    let res = drive_print_session(&conn, &wakeup, &cfg, &cname, &query, &broker_id);
-    guard.finish(Some(conn));
+    let mut self_client_id: Option<u64> = None;
+    let res = drive_print_session(
+        &conn,
+        &wakeup,
+        &cfg,
+        &cname,
+        &query,
+        &broker_id,
+        &mut self_client_id,
+    );
+    guard.finish(Some(conn), self_client_id);
     let outcome = res?;
 
     let mut out = io::stdout();
@@ -136,21 +148,25 @@ fn resolve_print_broker(
             .into_iter()
             .next()
             .ok_or_else(|| UiError::Message("no earlier session found in this folder to continue".into()))?;
-        let mut started = false;
-        if !latest.running {
-            restart_ended_broker(&latest.broker_id, cwd).map_err(UiError::Message)?;
-            started = true;
+        if latest.running {
+            return Err(UiError::Message(
+                "cannot run --print against a running session; stop or detach it first, or start a new session"
+                    .into(),
+            ));
         }
-        return Ok((latest.broker_id, started));
+        restart_ended_broker(&latest.broker_id, cwd).map_err(UiError::Message)?;
+        return Ok((latest.broker_id, true));
     }
     if let Some(target) = cfg.resume_target.as_deref() {
         let found = find_session_target(store, cwd, target).map_err(UiError::Message)?;
-        let mut started = false;
-        if !found.running {
-            restart_ended_broker(&found.broker_id, cwd).map_err(UiError::Message)?;
-            started = true;
+        if found.running {
+            return Err(UiError::Message(
+                "cannot run --print against a running session; stop or detach it first, or start a new session"
+                    .into(),
+            ));
         }
-        return Ok((found.broker_id, started));
+        restart_ended_broker(&found.broker_id, cwd).map_err(UiError::Message)?;
+        return Ok((found.broker_id, true));
     }
     if settings.agents_off {
         return Err(UiError::Message("agent features are off".into()));
@@ -196,6 +212,7 @@ fn drive_print_session(
     cname: &str,
     query: &str,
     broker_id: &str,
+    self_client_id: &mut Option<u64>,
 ) -> Result<PrintOutcome, UiError> {
     let mut next_id: u64 = 1;
     let mut alloc = || {
@@ -209,6 +226,7 @@ fn drive_print_session(
     let mut opt_queue: Vec<(String, Value)> = Vec::new();
     let mut text = String::new();
     let mut replaying = true;
+    let mut permission_refused = false;
 
     loop {
         let events = conn.poll();
@@ -278,7 +296,14 @@ fn drive_print_session(
                                 };
                                 let outcome = match opt_id {
                                     Some(id) => json!({"outcome": "selected", "optionId": id}),
-                                    None => json!({"outcome": "cancelled"}),
+                                    None => {
+                                        permission_refused = true;
+                                        let desc = describe_permission(&msg["params"]);
+                                        eprintln!(
+                                            "backmux: permission request refused in --print mode ({desc}); pass --dangerously-skip-permissions to allow"
+                                        );
+                                        json!({"outcome": "cancelled"})
+                                    }
                                 };
                                 let resp = json!({
                                     "jsonrpc": "2.0",
@@ -307,6 +332,9 @@ fn drive_print_session(
                     match stage {
                         Stage::Init => {
                             let protocol = result["protocolVersion"].as_u64().unwrap_or(1);
+                            *self_client_id = result
+                                .pointer("/_meta/backmux/clientId")
+                                .and_then(Value::as_u64);
                             session_id = result
                                 .pointer("/_meta/backmux/sessionId")
                                 .and_then(Value::as_str)
@@ -340,18 +368,10 @@ fn drive_print_session(
                                 ));
                             }
                             if let Some(model) = cfg.model.as_deref() {
-                                if let Some(call) = build_option_call(&config, "model", model, &session_id) {
-                                    opt_queue.push(call);
-                                } else {
-                                    eprintln!("backmux: warning: this agent does not offer model selection");
-                                }
+                                opt_queue.push(resolve_option_call(&config, "model", "model", model, &session_id)?);
                             }
                             if let Some(mode) = cfg.permission_mode.as_deref() {
-                                if let Some(call) = build_option_call(&config, "mode", mode, &session_id) {
-                                    opt_queue.push(call);
-                                } else {
-                                    eprintln!("backmux: warning: this agent does not offer mode selection");
-                                }
+                                opt_queue.push(resolve_option_call(&config, "mode", "permission mode", mode, &session_id)?);
                             }
                             if let Some((m, p)) = opt_queue.first().cloned() {
                                 opt_queue.remove(0);
@@ -387,6 +407,17 @@ fn drive_print_session(
                                 .and_then(Value::as_str)
                                 .unwrap_or("end_turn")
                                 .to_string();
+                            if permission_refused {
+                                return Err(UiError::Message(
+                                    "turn aborted: permission request was refused in --print mode"
+                                        .into(),
+                                ));
+                            }
+                            if matches!(stop_reason.as_str(), "cancelled" | "refused" | "error") {
+                                return Err(UiError::Message(format!(
+                                    "prompt did not complete normally (stop_reason: {stop_reason})"
+                                )));
+                            }
                             return Ok(PrintOutcome {
                                 session_id,
                                 broker_id: broker_id.to_string(),
@@ -413,23 +444,43 @@ fn prompt_req(id: u64, session_id: &str, query: &str) -> Value {
     })
 }
 
-fn build_option_call(
+fn resolve_option_call(
     config: &ConfigOptions,
     category: &str,
+    label: &str,
     want: &str,
     session_id: &str,
-) -> Option<(String, Value)> {
-    let (opt, val) = config.match_value(category, want)?;
+) -> Result<(String, Value), UiError> {
+    if config.find(category).is_none() {
+        return Err(UiError::Message(format!(
+            "this agent does not offer {label} selection"
+        )));
+    }
+    let Some((opt, val)) = config.match_value(category, want) else {
+        return Err(UiError::Message(format!("unknown {label} '{want}'")));
+    };
     if opt.is_legacy_mode {
-        Some((
+        Ok((
             "session/set_mode".to_string(),
             json!({"sessionId": session_id, "modeId": val.value}),
         ))
     } else {
-        Some((
+        Ok((
             "session/set_config_option".to_string(),
             json!({"sessionId": session_id, "configId": opt.id, "value": val.value}),
         ))
+    }
+}
+
+fn describe_permission(params: &Value) -> String {
+    let tc = &params["toolCall"];
+    let title = tc.get("title").and_then(Value::as_str).unwrap_or("");
+    let kind = tc.get("kind").and_then(Value::as_str).unwrap_or("");
+    match (kind.is_empty(), title.is_empty()) {
+        (false, false) => format!("{kind}: {title}"),
+        (true, false) => title.to_string(),
+        (false, true) => kind.to_string(),
+        (true, true) => "tool call".to_string(),
     }
 }
 
