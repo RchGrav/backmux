@@ -131,6 +131,7 @@ static void change_row(struct mux *m, int dir, bool activate) {
     case FX_ROW_ENABLED:
         f->fx_enabled = !f->fx_enabled;
         if (!f->fx_enabled) mux_fx_stop_all(m);
+        else mux_fx_ask_colors(m);
         mux_fx_save_key("fx", f->fx_enabled ? "on" : "off");
         break;
     case FX_ROW_ATTACH:

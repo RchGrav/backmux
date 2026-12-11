@@ -183,6 +183,11 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
         return n >= 32 ? n : 0;
     }
     if (s[1] == 'O') return n >= 3 ? 3 : 0;
+    if (s[1] == ']') { /* an OSC: the terminal answering a question, to BEL or ST */
+        for (size_t i = 2; i < n; i++)
+            if (s[i] == 0x07 || (s[i] == '\\' && s[i - 1] == 0x1b)) return i + 1;
+        return n >= 64 ? n : 0;
+    }
     if (s[1] == 0x1b && n >= 3 && (s[2] == '[' || s[2] == 'O')) { /* Esc-prefixed arrow: Alt on some terminals */
         size_t k = esc_len(s + 1, n - 1, at_end);
         return k ? k + 1 : 0;
@@ -273,6 +278,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             }
             const unsigned char *s = all + i;
             i += k;
+            if (k > 2 && s[1] == ']') { /* the terminal's answer: never a key */
+                (void)mux_fx_on_osc(m, s, k);
+                continue;
+            }
             /* a pointer report: always ours to route, and never the key the
              * prefix waits for */
             if (k > 3 && s[1] == '[' && s[2] == '<') {

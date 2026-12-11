@@ -63,6 +63,7 @@ struct fx {
     float t;        /* seconds stepped since the start */
     uint32_t rng;
     struct fx_rgb theme_fg, theme_bg; /* what the terminal's default colors are taken to be */
+    bool theme_known;                 /* fx_set_theme gave them: they are the terminal's, not a guess */
     void *st;                         /* the effect's state, ops->state_size bytes */
     /* What the host asks of the effects the weather drives (fx.h): kept
      * across fx_start, so the host may set them before or after. */
