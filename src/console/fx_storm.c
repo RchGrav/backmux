@@ -49,6 +49,7 @@ struct storm {
     float hit_x, hit_y;        /* where it struck, in cells */
     float stopped_at;          /* when fx_stop was called; 0 while it runs */
     float wind;
+    struct fx_ramp sky;        /* the overcast: filled again only when the darkness changes */
 };
 
 static float stroke(const struct storm *s, float t) {
@@ -185,13 +186,20 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     (void)in, (void)under;
     struct storm *s = f->st;
     float dark = darkness(f, s), flash = stroke(s, f->t), since = f->t - s->bolt_at;
+    /* how much struck text still glows; 0 before the first bolt and when the glow has gone */
+    float ember = s->nbolt && since > 0.1f ? 1.0f - fx_clamp01((since - 0.1f) / SCORCH_S) : 0.0f;
+    /* Why: between bolts there is no flash and no glow, so how near a cell is
+     * to the bolt changes nothing, and a storm is between bolts most of its time. */
+    bool bolt = flash != 0.0f || ember > 0.0f;
+    fx_tint_ramp(&s->sky, SKY, 0.35f * dark, 0.55f * dark); /* the overcast: the same tint for every cell */
     for (int r = 0; r < f->rows; r++)
         for (int c = 0; c < f->cols; c++) {
             struct backmux_cell *d = fx_at(out, r, c);
-            fx_tint(f, d, SKY, 0.35f * dark, 0.55f * dark); /* the overcast */
+            fx_ramp_cell(f, &s->sky, d);
+            if (!bolt) continue;
             float near = s->nbolt ? fx_clamp01(1.0f - hypotf((float)c - s->hit_x, ((float)r - s->hit_y) * FX_ASPECT) / 30.0f) : 0.0f;
             fx_light(f, d, FLASH, flash * (0.5f + 0.4f * near), flash * (0.14f + 0.16f * near));
-            float glow = s->nbolt && since > 0.1f ? (1.0f - fx_clamp01((since - 0.1f) / SCORCH_S)) * near * near : 0.0f;
+            float glow = ember * near * near;
             if (glow > 0.0f && fx_has_text(d)) fx_tint(f, d, EMBER, 0.9f * glow, 0.0f); /* struck text glows */
         }
     fx_dots_clear(&s->dots);

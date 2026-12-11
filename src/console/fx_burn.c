@@ -40,6 +40,7 @@ struct burn {
     struct fx_dots dots;
     struct spark spark[SPARKS];
     bool done;
+    bool cold; /* done, and the last flame and spark have gone out */
 };
 
 static int burn_begin(struct fx *f, const struct backmux_snapshot *in) {
@@ -92,17 +93,17 @@ static void flames_step(struct fx *f, struct burn *s) {
             if (age < 0.0f || age > GLOW_S * 0.6f || fx_randf(f) < 0.55f) continue; /* tongues, not a sheet */
             float hot = 1.0f - age / (GLOW_S * 0.6f);
             float *p = &s->heat[(size_t)(r * 2 + 1) * w + c];
-            *p = fmaxf(*p, hot * fx_randr(f, 0.7f, 1.0f));
+            *p = fx_max(*p, hot * fx_randr(f, 0.7f, 1.0f));
         }
     float wind = (fx_noise3(0x3171u, f->t * 0.7f, 0.0f, 0.0f) - 0.5f) * 1.6f;
     for (int y = 0; y < h - 1; y++) /* each pixel takes the heat below it, less some, pushed by the wind */
         for (int x = 0; x < w; x++) {
-            int from = x + (int)lroundf(fx_randr(f, -1.0f, 1.0f) + wind * fx_randf(f));
+            int from = x + fx_round(fx_randr(f, -1.0f, 1.0f) + wind * fx_randf(f));
             if (from < 0) from = 0;
             if (from >= w) from = w - 1;
             float below = s->heat[(size_t)(y + 1) * w + from];
             float *p = &s->heat[(size_t)y * w + x];
-            *p = fmaxf(*p * 0.3f, below - fx_randf(f) * COOLING);
+            *p = fx_max(*p * 0.3f, below - fx_randf(f) * COOLING);
         }
     for (int x = 0; x < w; x++) s->heat[(size_t)(h - 1) * w + x] *= 0.5f;
 }
@@ -141,6 +142,8 @@ static void burn_step(struct fx *f, const struct backmux_snapshot *in) {
     s->done = f->t > BURN_S + GLOW_S + ASH_S;
     flames_step(f, s);
     sparks_step(f, s);
+    /* Why here: only a step changes the flames, and fx_due_in, which asks, may be called many times between steps. */
+    s->cold = s->done && flames_out(f, s);
     if (s->done && f->phase == FX_RUNNING) fx_set_phase(f, FX_COVERED);
 }
 
@@ -180,10 +183,13 @@ static void burn_paint(struct fx *f, const struct backmux_snapshot *in, const st
                        struct backmux_snapshot *out) {
     (void)in;
     struct burn *s = f->st;
+    const struct backmux_cell *below = fx_under_cells(under, out), blank = fx_blank();
     for (int r = 0; r < f->rows; r++)
         for (int c = 0; c < f->cols; c++) {
-            struct backmux_cell u = fx_under_cell(under, out, r, c);
-            burn_cell(f, fx_at(out, r, c), &u, f->t - s->at[(size_t)r * f->cols + c], fx_hash3(0xb12u, c, r, 0));
+            size_t i = (size_t)r * f->cols + c;
+            float age = f->t - s->at[i];
+            if (age < -SCORCH_S) continue; /* the fire is not near this cell yet */
+            burn_cell(f, &out->cells[i], below ? &below[i] : &blank, age, fx_hash3(0xb12u, c, r, 0));
         }
     fx_pixels_clear(&s->px);
     for (int y = 0; y < f->rows * 2; y++)
@@ -202,7 +208,7 @@ static void burn_paint(struct fx *f, const struct backmux_snapshot *in, const st
 
 static bool burn_busy(const struct fx *f) {
     const struct burn *s = f->st;
-    return !s->done || !flames_out(f, s);
+    return !s->done || !s->cold;
 }
 
 const struct fx_ops fx_burn_ops = {

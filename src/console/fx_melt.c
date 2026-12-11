@@ -55,6 +55,7 @@ static void melt_paint(struct fx *f, const struct backmux_snapshot *in, const st
         fx_fill_under(out, under);
         return;
     }
+    const struct backmux_cell *below = fx_under_cells(under, out);
     for (int c = 0; c < f->cols; c++) {
         float u = fx_clamp01((f->t - s->start[c]) / FALL_S);
         int drop = (int)floorf(fx_ease_in_cubic(u) * (float)(f->rows + 1));
@@ -65,11 +66,16 @@ static void melt_paint(struct fx *f, const struct backmux_snapshot *in, const st
                 *d = *fx_get(in, from, c);
                 if (drop > 0 && from < 2) fx_tint(f, d, (struct fx_rgb){0, 0, 0}, 0.0f, 0.25f * (float)(2 - from)); /* the falling edge's shade */
             } else {
-                *d = fx_under_cell(under, out, r, c);
+                *d = below ? below[(size_t)r * f->cols + c] : fx_blank();
                 if (r == drop - 1) fx_tint(f, d, (struct fx_rgb){0, 0, 0}, 0.3f, 0.35f); /* the shadow it drops on under */
             }
         }
     }
+}
+
+/* Why: once the frame has gone, only under shows, and the effect changes nothing in it. */
+static bool melt_busy(const struct fx *f) {
+    return f->phase != FX_COVERED;
 }
 
 const struct fx_ops fx_melt_ops = {
@@ -79,5 +85,6 @@ const struct fx_ops fx_melt_ops = {
     .begin = melt_begin,
     .step = melt_step,
     .paint = melt_paint,
+    .busy = melt_busy,
     .release = melt_release,
 };

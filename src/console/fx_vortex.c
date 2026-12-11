@@ -25,6 +25,7 @@
  * round. Sizes grow with the screen; times do not. */
 #include "fx_internal.h"
 #include <math.h>
+#include <stdlib.h>
 
 #define T_OPEN 1.6f    /* the hole has opened to its first size */
 #define T_SWALLOW 3.4f /* the hole has grown over the whole screen */
@@ -46,7 +47,37 @@ struct vortex {
     struct mote disk[DISK_N];
     float cx, cy, rmax;
     float covered_at, burst_at; /* seconds since the start */
+    /* Each cell's distance and angle from the center, rows * cols of each.
+     * Why kept: they change only with the frame's size, and the two calls
+     * into libm that give them cost more than the rest of a cell's bending. */
+    float *far, *angle;
+    int rows, cols; /* the size they were measured at */
+    struct fx_ramp dusk; /* the frame's background turning to space: filled again only when it changes */
 };
+
+/* The center and the cells' places around it, for a frame of rows x cols. */
+static int measure(struct vortex *s, int rows, int cols) {
+    size_t n = (size_t)rows * cols;
+    free(s->far);
+    free(s->angle);
+    s->far = malloc(n * sizeof(float)), s->angle = malloc(n * sizeof(float));
+    s->rows = s->cols = 0;
+    if (!s->far || !s->angle) {
+        free(s->far);
+        free(s->angle);
+        s->far = s->angle = NULL;
+        return -1;
+    }
+    s->cx = (float)cols / 2.0f, s->cy = (float)rows / 2.0f;
+    s->rmax = hypotf(s->cx, s->cy * FX_ASPECT);
+    for (int row = 0; row < rows; row++)
+        for (int col = 0; col < cols; col++) {
+            float x = (float)col + 0.5f - s->cx, y = ((float)row + 0.5f - s->cy) * FX_ASPECT;
+            s->far[(size_t)row * cols + col] = hypotf(x, y), s->angle[(size_t)row * cols + col] = atan2f(y, x);
+        }
+    s->rows = rows, s->cols = cols;
+    return 0;
+}
 
 /* The hole opens to a first size, holds while the frame streams into it,
  * then grows over the whole screen; after that it collapses. */
@@ -62,8 +93,10 @@ static int vortex_begin(struct fx *f, const struct backmux_snapshot *in) {
     (void)in;
     struct vortex *s = f->st;
     if (fx_dots_init(&s->dots, f->rows, f->cols) != 0) return -1;
-    s->cx = (float)f->cols / 2.0f, s->cy = (float)f->rows / 2.0f;
-    s->rmax = hypotf(s->cx, s->cy * FX_ASPECT);
+    if (measure(s, f->rows, f->cols) != 0) { /* the core calls release only after a begin that succeeded */
+        fx_dots_free(&s->dots);
+        return -1;
+    }
     for (int i = 0; i < DISK_N; i++) {
         float u = fx_randf(f);
         s->disk[i] = (struct mote){.radius = 1.4f + 2.2f * u * u, .phase = fx_randr(f, 0.0f, 2.0f * FX_PI),
@@ -74,7 +107,10 @@ static int vortex_begin(struct fx *f, const struct backmux_snapshot *in) {
 }
 
 static void vortex_release(struct fx *f) {
-    fx_dots_free(&((struct vortex *)f->st)->dots);
+    struct vortex *s = f->st;
+    fx_dots_free(&s->dots);
+    free(s->far);
+    free(s->angle);
 }
 
 static void vortex_end(struct fx *f) {
@@ -87,12 +123,10 @@ static void vortex_step(struct fx *f, const struct backmux_snapshot *in) {
     struct vortex *s = f->st;
     if (in->rows != s->dots.rows || in->cols != s->dots.cols) { /* the screen changed size: measure again */
         fx_dots_free(&s->dots);
-        if (fx_dots_init(&s->dots, in->rows, in->cols) != 0) {
+        if (fx_dots_init(&s->dots, in->rows, in->cols) != 0 || measure(s, in->rows, in->cols) != 0) {
             fx_set_phase(f, FX_OFF);
             return;
         }
-        s->cx = (float)in->cols / 2.0f, s->cy = (float)in->rows / 2.0f;
-        s->rmax = hypotf(s->cx, s->cy * FX_ASPECT);
     }
     float spin = f->phase == FX_RUNNING ? 1.0f + 3.0f * fx_smoothstep(T_SWALLOW - 0.5f, T_SWALLOW + T_COLLAPSE, f->t) : 1.0f;
     for (int i = 0; i < DISK_N; i++) s->disk[i].phase += s->disk[i].speed * spin * FX_STEP_S * 2.2f;
@@ -104,9 +138,16 @@ static void vortex_step(struct fx *f, const struct backmux_snapshot *in) {
 
 /* Deep space at a place outside the frame: mostly dark, a star in about
  * one place of 40, each twinkling at its own pace. */
-static struct backmux_cell space(const struct fx *f, int col, int row, float fade) {
+static struct backmux_cell dark(const struct fx *f, float fade) {
     struct backmux_cell c = fx_blank();
     fx_set_bg(&c, fx_lerp(f->theme_bg, VOID, fade));
+    return c;
+}
+
+/* empty is dark(f, fade): the cell of every place with no star. Why it is
+ * passed: one frame has one fade, so its empty places are all the same cell. */
+static struct backmux_cell space(const struct fx *f, const struct backmux_cell *empty, int col, int row, float fade) {
+    struct backmux_cell c = *empty;
     uint32_t h = fx_hash3(STAR_SEED, col, row, 0);
     if ((h & 0xff) >= 7 || fade <= 0.0f) return c;
     static const uint32_t glyph[] = {0x00b7, '.', 0x2027, '*', '+', 0x00b7};
@@ -116,17 +157,26 @@ static struct backmux_cell space(const struct fx *f, int col, int row, float fad
     return c;
 }
 
-/* Where the light at (x, y) from the center came from, as a cell of the
- * frame (sc, sr), for a hole of radius rs, at time t. */
-static void source(const struct vortex *s, float x, float y, float rs, float t, int *sc, int *sr) {
-    float r = hypotf(x, y), a = atan2f(y, x);
+/* What bends the light in one frame: the same for every cell of it. */
+struct bend {
+    float lens2, ref, pull, spin;
+};
+
+static struct bend bend_at(float rs, float t) {
+    float lens = rs * 1.4f;
+    return (struct bend){lens * lens, fmaxf(4.0f, rs * 2.0f), fx_ease_in_cubic(t / T_SWALLOW), 0.9f * t * t};
+}
+
+/* Where the light at distance r and angle a from the center came from, as
+ * a cell of the frame (sc, sr). */
+static inline void source(const struct vortex *s, const struct bend *b, float r, float a, int *sc, int *sr) {
     /* The fall is strongest near the hole: what is close streams in first. */
-    float lens = rs * 1.4f, ref = fmaxf(4.0f, rs * 2.0f), near = powf(ref / (r + ref), 1.5f);
-    float fall = 1.0f + (0.25f + 1.6f * near) * fx_ease_in_cubic(t / T_SWALLOW) * 2.0f;
-    float twist = 0.9f * t * t * near;
-    float rr = (r + lens * lens / fmaxf(r, 0.01f)) * fall;
-    *sc = (int)floorf(s->cx + rr * cosf(a + twist));
-    *sr = (int)floorf(s->cy + rr * sinf(a + twist) / FX_ASPECT);
+    float near = powf(b->ref / (r + b->ref), 1.5f);
+    float fall = 1.0f + (0.25f + 1.6f * near) * b->pull * 2.0f;
+    float twist = b->spin * near;
+    float rr = (r + b->lens2 / fx_max(r, 0.01f)) * fall;
+    *sc = fx_floor(s->cx + rr * cosf(a + twist));
+    *sr = fx_floor(s->cy + rr * sinf(a + twist) / FX_ASPECT);
 }
 
 /* The disk, the arc of its far side over the hole, and the ring. The disk
@@ -161,10 +211,22 @@ static void draw_disk(const struct fx *f, struct vortex *s, float rs, float brig
 static void paint_swallow(struct fx *f, struct vortex *s, const struct backmux_snapshot *in,
                           struct backmux_snapshot *out) {
     float rs = hole_radius(f, s), t = fminf(f->t, T_SWALLOW);
+    const struct bend b = bend_at(rs, t);
+    /* what does not change from cell to cell: the stars' fade, and how far the frame has thinned and darkened */
+    float stars = fx_smoothstep(0.0f, 1.0f, f->t), thin = fx_smoothstep(0.2f, 1.2f, f->t);
+    float dusk = fx_smoothstep(0.2f, 1.6f, f->t); /* the frame's background turns to space */
+    const struct backmux_cell empty = dark(f, stars);
+    fx_tint_ramp(&s->dusk, VOID, 0.0f, dusk);
+    /* Why the test: a frame that changed size is painted once before a step measures it again. */
+    bool measured = s->rows == f->rows && s->cols == f->cols;
     for (int row = 0; row < f->rows; row++)
         for (int col = 0; col < f->cols; col++) {
-            float x = (float)col + 0.5f - s->cx, y = ((float)row + 0.5f - s->cy) * FX_ASPECT;
-            float r = hypotf(x, y);
+            float r, a;
+            if (measured) r = s->far[(size_t)row * f->cols + col], a = s->angle[(size_t)row * f->cols + col];
+            else {
+                float x = (float)col + 0.5f - s->cx, y = ((float)row + 0.5f - s->cy) * FX_ASPECT;
+                r = hypotf(x, y), a = atan2f(y, x);
+            }
             struct backmux_cell *d = fx_at(out, row, col);
             if (r < rs) { /* the shadow: no light comes back */
                 *d = fx_blank();
@@ -172,18 +234,18 @@ static void paint_swallow(struct fx *f, struct vortex *s, const struct backmux_s
                 continue;
             }
             int sc, sr;
-            source(s, x, y, rs, t, &sc, &sr);
+            source(s, &b, r, a, &sc, &sr);
             const struct backmux_cell *src = f->t < T_SWALLOW ? fx_get(in, sr, sc) : NULL; /* after: only space */
             if (src && src->width == 0 && sc > 0) src = fx_get(in, sr, sc - 1);
-            *d = src ? *src : space(f, sc, sr, fx_smoothstep(0.0f, 1.0f, f->t));
+            *d = src ? *src : space(f, &empty, sc, sr, stars);
             if (src && d->width == 2) *d = fx_blank(); /* a wide character cannot be bent in half */
             if (src) { /* the frame's edges thin out into space, so its outline does not show */
                 int edge = sc < sr ? sc : sr;
                 if (f->cols - 1 - sc < edge) edge = f->cols - 1 - sc;
                 if (f->rows - 1 - sr < edge) edge = f->rows - 1 - sr;
-                float fade = (1.0f - fx_smoothstep(0.0f, 4.0f, (float)edge)) * fx_smoothstep(0.2f, 1.2f, f->t);
-                float dusk = fx_smoothstep(0.2f, 1.6f, f->t); /* the frame's background turns to space */
-                fx_tint(f, d, VOID, fade, fmaxf(fade, dusk));
+                float fade = (1.0f - fx_smoothstep(0.0f, 4.0f, (float)edge)) * thin;
+                if (fade == 0.0f) fx_ramp_cell(f, &s->dusk, d); /* away from the frame's edges: only the dusk */
+                else fx_tint(f, d, VOID, fade, fx_max(fade, dusk));
             }
             float z = fx_smoothstep(rs * 3.0f, rs * 1.02f, r); /* redshift toward the edge */
             fx_tint(f, d, REDSHIFT, 0.85f * z, 0.3f * z * z);
@@ -201,8 +263,9 @@ static void paint_swallow(struct fx *f, struct vortex *s, const struct backmux_s
 }
 
 static void paint_covered(const struct fx *f, const struct vortex *s, struct backmux_snapshot *out) {
+    const struct backmux_cell empty = dark(f, 1.0f);
     for (int row = 0; row < f->rows; row++)
-        for (int col = 0; col < f->cols; col++) *fx_at(out, row, col) = space(f, col, row, 1.0f);
+        for (int col = 0; col < f->cols; col++) *fx_at(out, row, col) = space(f, &empty, col, row, 1.0f);
     float glint = 1.0f - fx_clamp01((f->t - s->covered_at) / 0.5f); /* what is left of the flash */
     if (glint > 0.0f) fx_glyph(out, (int)s->cy, (int)s->cx, 0x00b7, fx_lerp(VOID, RING, glint), NULL);
 }
@@ -212,8 +275,9 @@ static void paint_burst(struct fx *f, struct vortex *s, const struct backmux_sna
                         struct backmux_snapshot *out) {
     float u = (f->t - s->burst_at) / T_BURST;
     float settle = fx_smoothstep(0.25f, 0.95f, u);
+    const struct backmux_cell empty = dark(f, 1.0f - settle);
     for (int row = 0; row < f->rows; row++)
-        for (int col = 0; col < f->cols; col++) *fx_at(out, row, col) = space(f, col, row, 1.0f - settle);
+        for (int col = 0; col < f->cols; col++) *fx_at(out, row, col) = space(f, &empty, col, row, 1.0f - settle);
     for (int row = 0; row < f->rows; row++)
         for (int col = 0; col < f->cols; col++) {
             const struct backmux_cell *c = fx_get(in, row, col);
@@ -226,7 +290,7 @@ static void paint_burst(struct fx *f, struct vortex *s, const struct backmux_sna
             float e = fx_ease_out_expo(k), turn = (1.0f - e) * 2.2f;
             float hx = (float)col + 0.5f - s->cx, hy = ((float)row + 0.5f - s->cy) * FX_ASPECT;
             float x = (hx * cosf(turn) - hy * sinf(turn)) * e, y = (hx * sinf(turn) + hy * cosf(turn)) * e;
-            int pc = (int)floorf(s->cx + x), pr = (int)floorf(s->cy + y / FX_ASPECT);
+            int pc = fx_floor(s->cx + x), pr = fx_floor(s->cy + y / FX_ASPECT);
             if (!fx_at(out, pr, pc)) continue;
             fx_place(out, pr, pc, c);
             float cool = fx_smoothstep(0.2f, 1.0f, k);
