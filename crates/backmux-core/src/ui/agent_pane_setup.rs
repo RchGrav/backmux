@@ -10,7 +10,7 @@ use super::agent_cmd::{
 };
 use super::agent_conn::Connection;
 use super::agent_pane::{client_name, AgentPane};
-use super::agent_picker::{prepare_install_action, AgentPicker, PickerAction};
+use super::agent_picker::AgentPicker;
 use super::agent_tasks::{
     resolve_registry_command, LoadedRegistry, PendingTask, RegistryResolution,
 };
@@ -20,7 +20,7 @@ use super::setup_save::save_first_run_defaults;
 use super::session::{Session, SessionTarget};
 use super::session_mgr::{load_session_name, save_session_name, write_terminal_title};
 use super::setup::UiSettings;
-use crate::acp::registry::{resolve_home_dir, InstallMethod, RegistryAgent};
+use crate::acp::registry::resolve_home_dir;
 use crate::acp::sock::broker_socket_path;
 
 /// How long the interface tries to reach a broker's socket.
@@ -76,7 +76,7 @@ impl AgentPane {
         self.command_inner(args)
     }
 
-    fn command_inner(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
+    pub(super) fn command_inner(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
         let mut prefix = Vec::new();
         if let Some(note) = self.clear_deferred_prompts(
             "Queued prompt cleared because you ran /agent; text restored to the input.",
@@ -213,48 +213,18 @@ impl AgentPane {
         save: PendingFirstRunSave,
     ) -> Vec<TranscriptEntry> {
         self.pending_first_run_save = Some(save);
-        self.auto_start_default(agent_id)
+        self.start_or_ask_access(agent_id)
     }
 
-    /// Runs `/agent <agent_id>` from first-run setup (fetching the registry on
-    /// demand after explicit user selection); saves defaults only after start.
+    /// Asks for the agent's access, then runs `/agent <agent_id>` (fetching the
+    /// registry on demand); saves first-run defaults only after start.
     pub fn start_from_first_run_registry(
         &mut self,
         agent_id: &str,
         save: PendingFirstRunSave,
     ) -> Vec<TranscriptEntry> {
         self.pending_first_run_save = Some(save);
-        self.command_inner(&[agent_id.to_string()])
-    }
-
-    /// Fetches or confirms installation of an adapter on first use, then
-    /// launches it. Verified SHA-256 binary downloads start immediately after
-    /// selection; entries without a SHA-256 digest open the confirmation box.
-    pub fn install_adapter_on_first_use(
-        &mut self,
-        agent: &RegistryAgent,
-        method: &InstallMethod,
-        allow_local: bool,
-        save: Option<PendingFirstRunSave>,
-    ) -> Vec<TranscriptEntry> {
-        self.pending_first_run_save = save;
-        let home = match resolve_home_dir() {
-            Ok(h) => h,
-            Err(e) => {
-                self.pending_first_run_save = None;
-                return vec![TranscriptEntry::Notice(e)];
-            }
-        };
-        match prepare_install_action(agent, method, &home, allow_local) {
-            PickerAction::Prompt(prompt) if prompt.confirm.has_sha256 => {
-                let name = agent.display_name().to_string();
-                self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
-                vec![TranscriptEntry::Notice(format!(
-                    "Fetching ACP adapter for {name}… (Esc to cancel)"
-                ))]
-            }
-            act => self.finish_picker_action(act),
-        }
+        self.ask_access_then_agent_command(agent_id)
     }
 
     pub(crate) fn launch_broker(
@@ -282,7 +252,8 @@ impl AgentPane {
         if let Some(note) = self.release_owned_broker() {
             out.push(TranscriptEntry::Notice(note));
         }
-        let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(explicit_policy, no_sandbox);
+        let chosen = explicit_policy.map(str::to_string).or_else(|| self.launch_policy.clone());
+        let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(chosen.as_deref(), no_sandbox);
         let (id, alias_note) = match start_broker(
             harness,
             command,

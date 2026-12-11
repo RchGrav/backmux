@@ -206,6 +206,8 @@ expect ui-reg 'Fake reply to hello installed agent.'
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface >/dev/null) || fail "detach ui-auto-attach failed"
+expect ui-auto-attach 'Agent access'
+"$BM" send ui-auto-attach -k Enter || fail "choose access (ui-auto-attach) failed"
 expect ui-auto-attach 'idle · controller'
 "$BM" send ui-auto-attach '/exit' --enter || fail "exit ui-auto-attach failed"
 "$BM" wait ui-auto-attach --exit --timeout 5000 >/dev/null || fail "ui-auto-attach did not exit"
@@ -231,6 +233,8 @@ done
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface >/dev/null) || fail "detach ui-auto-start failed"
+expect ui-auto-start 'Agent access'
+"$BM" send ui-auto-start -k Enter || fail "choose access (ui-auto-start) failed"
 expect ui-auto-start 'idle · controller'
 "$BM" send ui-auto-start '/exit' --enter || fail "exit ui-auto-start failed"
 "$BM" wait ui-auto-start --exit --timeout 5000 >/dev/null || fail "ui-auto-start did not exit"
@@ -245,6 +249,8 @@ done
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface >/dev/null) || fail "detach ui-esc failed"
+expect ui-esc 'Agent access'
+"$BM" send ui-esc -k Enter || fail "choose access (ui-esc) failed"
 expect ui-esc 'Starting slow-demo'
 "$BM" send ui-esc -k Escape || fail "send Esc during startup failed"
 expect ui-esc 'Agent startup cancelled'
@@ -277,6 +283,10 @@ expect ui-wiz 'What should bare backmux open'
 expect ui-wiz 'Summary'
 "$BM" send ui-wiz -k Enter || fail "summary save failed"
 expect ui-wiz 'Setup saved'
+# Saving the wizard starts the default agent, so the access screen opens; Esc starts none.
+expect ui-wiz 'Agent access'
+"$BM" send ui-wiz -k Escape || fail "close access screen (ui-wiz) failed"
+expect ui-wiz 'No agent started'
 saved_def="$("$BM" config get default-agent)" || fail "wizard did not save default-agent"
 [ "$saved_def" = "slow-demo" ] || [ "$saved_def" = "reg-demo" ] \
   || fail "unexpected wizard default-agent: $saved_def"

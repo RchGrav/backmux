@@ -43,14 +43,25 @@ fn all_options_drills_in_and_esc_returns() {
     assert_eq!(p.handle_key(KeyCode::Esc), PickerChoice::Close);
 }
 
+fn policy_item(name: &str, any: bool, all: bool, sandbox_off: bool) -> PolicyPickerItem {
+    PolicyPickerItem {
+        name: name.into(),
+        allows_any: any,
+        allows_all: all,
+        sandbox_off,
+        builtin: false,
+    }
+}
+
 #[test]
 fn permissions_picker_is_honest_when_unsandboxed() {
     let mut p = ConfigPicker::permissions(
         &PolicyChoice::Ask,
         false,
         vec![
-            PolicyPickerItem { name: "default".into(), allows_any: true, allows_all: true },
-            PolicyPickerItem { name: "strict".into(), allows_any: true, allows_all: false },
+            policy_item("default", true, true, false),
+            policy_item("strict", true, false, false),
+            policy_item("system", true, true, true),
         ],
     );
     let rendered: Vec<String> = p.lines(10, 120).iter().map(ToString::to_string).collect();
@@ -62,6 +73,10 @@ fn permissions_picker_is_honest_when_unsandboxed() {
     assert!(joined.contains("this agent is not sandboxed"), "{joined}");
     assert!(joined.contains("Not sandboxed: all allow rules ask instead"), "{joined}");
     assert!(joined.contains("Not sandboxed: allow rules ask instead"), "{joined}");
+    assert!(
+        joined.contains("Not sandboxed, as this policy sets: every tool call allowed"),
+        "a sandbox-off policy keeps allow: {joined}"
+    );
     assert_eq!(p.handle_key(KeyCode::Down), PickerChoice::Stay);
     assert_eq!(p.handle_key(KeyCode::Enter), PickerChoice::SetPolicy(PolicyChoice::AllowAll));
     assert_eq!(p.handle_key(KeyCode::Down), PickerChoice::Stay);

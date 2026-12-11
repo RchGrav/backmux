@@ -70,6 +70,7 @@ impl PendingTask {
         desired_policy: Option<PolicyChoice>,
         session_name: Option<String>,
         add_dirs: Vec<String>,
+        launch_policy: Option<String>,
         wake: Option<WakeSender>,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
@@ -86,6 +87,7 @@ impl PendingTask {
                 desired_policy,
                 session_name.as_deref(),
                 &add_dirs,
+                launch_policy.as_deref(),
                 &flag,
             ));
             if let Some(w) = wake {
@@ -345,6 +347,7 @@ pub(super) fn resolve_default_start(
     desired_policy: Option<PolicyChoice>,
     session_name: Option<&str>,
     add_dirs: &[String],
+    launch_policy: Option<&str>,
     cancel: &AtomicBool,
 ) -> PendingStartResult {
     if cancel.load(Ordering::Relaxed) {
@@ -376,7 +379,7 @@ pub(super) fn resolve_default_start(
     if cancel.load(Ordering::Relaxed) {
         return Err("Agent startup cancelled.".to_string());
     }
-    let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(None, false);
+    let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(launch_policy, false);
     let (started, alias_note) = start_broker(
         agent_id,
         &[],

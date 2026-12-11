@@ -177,6 +177,8 @@ run_matrix() {
   # 4. Fresh session on launch: two opens in same folder get 2 distinct brokers;
   #    -n sets record alias, .acp.name (mode 0600), and OSC 0 title.
   (cd "$wdir" && "$BM" detach --name "${tag}-a" --size "$cols" "$rows" -- "$BM" interface -n "${tag}-alpha" >/dev/null)
+  expect "${tag}-a" 'Agent access'
+  "$BM" send "${tag}-a" -k Enter >/dev/null
   expect "${tag}-a" 'idle · controller'
   "$BM" list | grep -q "${tag}-alpha" || fail "($tag) -n did not set record alias"
   alpha_id="$("$BM" list | awk -v n="${tag}-alpha" '$NF == n { print $1; exit }')"
@@ -187,6 +189,8 @@ run_matrix() {
     fail "($tag) OSC 0 title missing for -n"
 
   (cd "$wdir" && "$BM" detach --name "${tag}-b" --size "$cols" "$rows" -- "$BM" interface "initial query ${tag}" >/dev/null)
+  expect "${tag}-b" 'Agent access'
+  "$BM" send "${tag}-b" -k Enter >/dev/null
   expect "${tag}-b" 'idle · controller'
   expect "${tag}-b" "Fake reply to initial query ${tag}."
   [ "$(count_services)" -ge 2 ] || fail "($tag) second launch did not start a fresh broker: $("$BM" list)"

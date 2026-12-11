@@ -6,6 +6,8 @@ mod agent_conn_rec;
 pub mod agent_pane;
 mod agent_pane_sessions;
 mod agent_pane_setup;
+pub mod access_picker;
+mod agent_access;
 pub mod agent_picker;
 #[cfg(test)]
 mod agent_picker_tests;
@@ -73,11 +75,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crossterm::cursor::Show;
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
-use crossterm::execute;
 use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
-use crossterm::tty::IsTty;
+use crossterm::{cursor::Show, execute, tty::IsTty};
 use ratatui::text::Line;
 
 use self::agent_pane::AgentPane;
@@ -305,7 +305,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         settings
             .default_agent
             .as_deref()
-            .map(|id| agent.auto_start_default(id))
+            .map(|id| agent.start_or_ask_access(id))
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -441,8 +441,8 @@ fn active_popup<'a>(
         InlinePopup::AgentPicker(picker)
     } else if let Some(picker) = agent.config_picker() {
         InlinePopup::ConfigPicker(picker)
-    } else if let Some(picker) = agent.resume_picker() {
-        InlinePopup::Lines(picker.render_lines(width))
+    } else if let Some(lines) = agent.picker_lines(width) {
+        InlinePopup::Lines(lines)
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
     } else if complete.is_open() {
