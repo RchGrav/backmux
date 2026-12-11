@@ -7,6 +7,7 @@
  * mux_manager_tabs.c. */
 #include "mux.h"
 #include "mux_export.h"
+#include "mux_export_dialog.h"
 #include "mux_field.h"
 #include "recording_player.h"
 #include "backmux/recording.h"
@@ -84,11 +85,8 @@ struct mux_manager {
     bool export_player;               /* the player was opened for the export: it closes with it */
     bool export_help;                 /* the Clip Selection window: shown as the clip step opens, and on ? */
     bool export_part;                 /* a part of the run, export_from to export_to (from its start) */
-    bool export_crt;                  /* CRT view on for this HTML or MP4 export */
-    bool export_crt_focus;            /* Save export: keyboard focus on [x] CRT view instead of Filename */
     uint64_t export_from, export_to;
-    int export_crt_y, export_crt_x, export_crt_w;       /* [x] CRT view hit rect (0: not shown) */
-    int export_input_y, export_input_x, export_input_w; /* Filename field hit rect (0: not shown) */
+    struct export_dialog export_dlg;  /* Save Export fields, HTML options, and reusable Folder Browser */
     size_t cursor; /* where typing goes in input */
     char status[160];
     struct pick detail; /* the selected row's process record; detail.id is "" when it has none */

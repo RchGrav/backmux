@@ -152,6 +152,18 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
 int backmux_settings_put(const char *home, const char *name, const char *value);
 /* Whether HTML and MP4 exports use the CRT view (true unless export-crt is "off"). */
 bool backmux_export_crt_default(const char *home);
+/* Last used export destination and HTML playback/control preferences. */
+struct backmux_export_prefs {
+    char dest[BACKMUX_PATH_MAX];
+    double speed;
+    uint16_t font_size; /* 0 = Fit, else 8..128 */
+    uint32_t controls;
+    bool crt;
+    bool autoplay;
+    bool loop;
+};
+void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out);
+void backmux_export_prefs_save(const char *home, const struct backmux_export_prefs *prefs, bool save_html_opts);
 /* True when first-run setup has not been answered yet: home is known, wizard
  * is unset, default-agent is unset (or "none"), and agent-features is not off. */
 bool backmux_setup_is_pending(const char *home);

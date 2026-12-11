@@ -22,6 +22,9 @@ reports inventory and flags.
   play <target> [<run>]                  Open recording playback
   export <target> archive|log <path>      Copy a recording or raw log
   export <target> html|video <path> [--crt|--no-crt]
+                                    [--speed N] [--font-size fit|8..128]
+                                    [--autoplay] [--loop]
+                                    [--controls all|none|LIST]
                                     [<run> [<from-seconds> <to-seconds>]]
                                         Export standalone HTML or MP4
 

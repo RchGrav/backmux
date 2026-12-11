@@ -75,20 +75,134 @@ static bool export_range(struct backmux_recording *recording, int n, char **args
     return true;
 }
 
-static uint16_t record_cols(const struct backmux_store *store, const char *id) {
+static bool scan_mouse_reporting_bytes(const unsigned char *buf, size_t len) {
+    /* Scan for DECSET CSI ? <params> h enabling mouse tracking (1000/1002/1003/1006). */
+    for (size_t i = 0; i + 4 < len; i++) {
+        if (buf[i] != 0x1b || buf[i + 1] != '[' || buf[i + 2] != '?') continue;
+        size_t j = i + 3;
+        unsigned val = 0;
+        bool has_num = false, match = false;
+        while (j < len) {
+            unsigned char c = buf[j++];
+            if (c >= '0' && c <= '9') {
+                val = val * 10u + (unsigned)(c - '0');
+                has_num = true;
+            } else if (c == ';' || c == 'h') {
+                if (has_num && (val == 1000 || val == 1002 || val == 1003 || val == 1006)) match = true;
+                val = 0;
+                has_num = false;
+                if (c == 'h') {
+                    if (match) return true;
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+    return false;
+}
+
+static bool log_signals_mouse_reporting(const struct backmux_store *store, const char *id) {
+    FILE *tmp = tmpfile();
+    if (!tmp) return false;
+    bool found = false;
+    if (copy_log(store, id, tmp) == 0) {
+        rewind(tmp);
+        unsigned char buf[65536 + 32];
+        size_t carry = 0;
+        for (;;) {
+            size_t got = fread(buf + carry, 1, 65536, tmp);
+            size_t total = carry + got;
+            if (total == 0) break;
+            if (scan_mouse_reporting_bytes(buf, total)) {
+                found = true;
+                break;
+            }
+            carry = total >= 32 ? 32 : total;
+            memmove(buf, buf + total - carry, carry);
+            if (got == 0) break;
+        }
+    }
+    fclose(tmp);
+    return found;
+}
+
+static void record_export_meta(const struct backmux_store *store, const char *id,
+                               uint16_t *cols_out, bool *agent_out, bool *mouse_out) {
+    *cols_out = 0;
+    *agent_out = false;
+    *mouse_out = false;
     struct backmux_run_record rec;
     char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(store->record_dir, id, &rec, path, sizeof(path)) != 0) return 0;
-    unsigned cols = 0;
-    if (rec.has_term && rec.term.cols > 0) cols = rec.term.cols;
-    else if (rec.recipe.has_size && rec.recipe.size_cols > 0) cols = (unsigned)rec.recipe.size_cols;
-    else if (rec.recipe.mode_tty) cols = BACKMUX_TERM_DEFAULT_COLS;
-    backmux_free_run_record(&rec);
-    return cols <= UINT16_MAX ? (uint16_t)cols : UINT16_MAX;
+    if (backmux_load_record_by_id(store->record_dir, id, &rec, path, sizeof(path)) == 0) {
+        unsigned cols = 0;
+        if (rec.has_term && rec.term.cols > 0) cols = rec.term.cols;
+        else if (rec.recipe.has_size && rec.recipe.size_cols > 0) cols = (unsigned)rec.recipe.size_cols;
+        else if (rec.recipe.mode_tty) cols = BACKMUX_TERM_DEFAULT_COLS;
+        *cols_out = cols <= UINT16_MAX ? (uint16_t)cols : UINT16_MAX;
+
+        *agent_out = backmux_record_is_acp_broker(&rec) ||
+                     backmux_agent_of_record(&rec, NULL, 0) ||
+                     (rec.has_term && backmux_agent_of_argv(rec.term.argv, rec.term.argc, NULL, 0)) ||
+                     (rec.has_term && backmux_agent_of_argv(rec.term.workload_argv, rec.term.workload_argc, NULL, 0));
+
+        if (rec.console_sock[0] && !rec.has_exit_code) {
+            unsigned char *reply = NULL;
+            size_t rlen = 0;
+            if (backmux_console_request(rec.console_sock, "peek\n", 5, &reply, &rlen) == 0 && reply) {
+                unsigned char *nl = memchr(reply, '\n', rlen);
+                if (nl && (size_t)(nl - reply) >= 2 && !memcmp(reply, "ok", 2)) {
+                    struct backmux_snapshot snap;
+                    size_t off = (size_t)(nl - reply) + 1;
+                    if (backmux_snapshot_parse(reply + off, rlen - off, &snap) == 0) {
+                        if (snap.modes.mouse != BACKMUX_MOUSE_NONE) *mouse_out = true;
+                        backmux_snapshot_free(&snap);
+                    }
+                }
+                free(reply);
+            }
+        }
+        backmux_free_run_record(&rec);
+    }
+    if (!*mouse_out) *mouse_out = log_signals_mouse_reporting(store, id);
+}
+
+static bool parse_html_controls(const char *arg, uint32_t *out) {
+    if (!arg || !*arg) return false;
+    if (!strcmp(arg, "all")) { *out = BACKMUX_HTML_CTRL_ALL; return true; }
+    if (!strcmp(arg, "none")) { *out = 0; return true; }
+    if (isdigit((unsigned char)arg[0])) {
+        char *end = NULL;
+        errno = 0;
+        unsigned long v = strtoul(arg, &end, 0);
+        if (errno || !end || *end || v > BACKMUX_HTML_CTRL_ALL) return false;
+        *out = (uint32_t)v;
+        return true;
+    }
+    uint32_t mask = 0;
+    const char *p = arg;
+    while (*p) {
+        const char *comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len == 8 && !memcmp(p, "playback", 8)) mask |= BACKMUX_HTML_CTRL_PLAYBACK;
+        else if (len == 5 && !memcmp(p, "scrub", 5)) mask |= BACKMUX_HTML_CTRL_SCRUB;
+        else if (len == 5 && !memcmp(p, "speed", 5)) mask |= BACKMUX_HTML_CTRL_SPEED;
+        else if (len == 3 && !memcmp(p, "jog", 3)) mask |= BACKMUX_HTML_CTRL_JOG;
+        else if ((len == 9 && !memcmp(p, "font-size", 9)) || (len == 4 && !memcmp(p, "font", 4)))
+            mask |= BACKMUX_HTML_CTRL_FONT_SIZE;
+        else if (len == 4 && !memcmp(p, "time", 4)) mask |= BACKMUX_HTML_CTRL_TIME;
+        else if (len == 3 && !memcmp(p, "crt", 3)) mask |= BACKMUX_HTML_CTRL_CRT;
+        else return false;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    *out = mask;
+    return true;
 }
 
 static int export_file(const struct backmux_store *store, const char *id, const char *format, const char *path,
-                       bool crt, int range_args, char **range, FILE *progress) {
+                       const struct backmux_html_export_opts *html_opts, int range_args, char **range, FILE *progress) {
     struct stat existing;
     if (lstat(path, &existing) == 0) { errno = EEXIST; return -1; }
     if (errno != ENOENT) return -1;
@@ -111,13 +225,15 @@ static int export_file(const struct backmux_store *store, const char *id, const 
             } else if (!export_range(&recording, range_args, range, &first, &last)) {
                 errno = EINVAL;
             } else if (!strcmp(format, "html")) {
-                rc = backmux_recording_export_html(&recording, first, last, crt, record_cols(store, id), out, progress);
+                struct backmux_html_export_opts resolved = *html_opts;
+                record_export_meta(store, id, &resolved.cols, &resolved.agent_harness, &resolved.mouse_reporting);
+                rc = backmux_recording_export_html(&recording, first, last, &resolved, out, progress);
             } else {
                 char absolute[BACKMUX_PATH_MAX];
                 int closed = fclose(out);
                 out = NULL;
                 if (!closed && realpath(temporary, absolute))
-                    rc = backmux_recording_export_video(&recording, first, last, crt, absolute, progress);
+                    rc = backmux_recording_export_video(&recording, first, last, html_opts->crt, absolute, progress);
             }
             backmux_recording_close(&recording);
         }
@@ -162,14 +278,52 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
     if (argc == 2 && !strcmp(argv[0], "runs")) {
         if (list_runs(store, item->id, json) == 0) return 0;
     } else if (argc >= 4 && !strcmp(argv[0], "export")) {
-        bool report = false, saw_crt = false, saw_no_crt = false;
+        bool report = false, saw_crt = false, saw_no_crt = false, saw_html_opt = false;
+        struct backmux_html_export_opts html_opts = {
+            .initial_speed = 1.0,
+            .initial_font = 32,
+            .controls = BACKMUX_HTML_CTRL_ALL,
+        };
         char *pos[8];
         int pos_argc = 0;
         for (int i = 2; i < argc; i++) {
             if (!strcmp(argv[i], "--progress")) report = true;
             else if (!strcmp(argv[i], "--crt")) saw_crt = true;
             else if (!strcmp(argv[i], "--no-crt")) saw_no_crt = true;
-            else if (pos_argc < (int)(sizeof(pos) / sizeof(pos[0]))) pos[pos_argc++] = argv[i];
+            else if (!strcmp(argv[i], "--autoplay")) { html_opts.autoplay = true; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--no-autoplay")) { html_opts.autoplay = false; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--loop")) { html_opts.loop = true; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--no-loop")) { html_opts.loop = false; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--speed") && i + 1 < argc) {
+                char *end = NULL;
+                double v = strtod(argv[++i], &end);
+                if (!end || end == argv[i] || *end || !isfinite(v) || v < -1000.0 || v > 1000.0) {
+                    fputs("backmux: error: --speed must be between -1000 and 1000\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                html_opts.initial_speed = v;
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--font-size") && i + 1 < argc) {
+                const char *v = argv[++i];
+                if (!strcmp(v, "fit") || !strcmp(v, "Fit")) {
+                    html_opts.initial_font = 0;
+                } else {
+                    char *end = NULL;
+                    unsigned long f = strtoul(v, &end, 10);
+                    if (!end || end == v || *end || f < 8 || f > 128) {
+                        fputs("backmux: error: --font-size must be fit or 8..128\n", stderr);
+                        return BACKMUX_EXIT_USAGE;
+                    }
+                    html_opts.initial_font = (uint16_t)f;
+                }
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--controls") && i + 1 < argc) {
+                if (!parse_html_controls(argv[++i], &html_opts.controls)) {
+                    fputs("backmux: error: invalid --controls value\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                saw_html_opt = true;
+            } else if (pos_argc < (int)(sizeof(pos) / sizeof(pos[0]))) pos[pos_argc++] = argv[i];
             else return BACKMUX_EXIT_USAGE;
         }
         if (saw_crt && saw_no_crt) {
@@ -185,15 +339,20 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             fputs("backmux: error: --crt and --no-crt apply only to html and video exports\n", stderr);
             return BACKMUX_EXIT_USAGE;
         }
+        if (saw_html_opt && strcmp(format, "html") != 0) {
+            fputs("backmux: error: HTML playback/control options apply only to html exports\n", stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
         if ((native && pos_argc != 2) || (!native && !rendered) || pos_argc == 4 || pos_argc > 5) return BACKMUX_EXIT_USAGE;
-        bool crt = crt_flag >= 0 ? crt_flag != 0 : backmux_export_crt_default(home);
+        html_opts.crt = crt_flag >= 0 ? crt_flag != 0 : backmux_export_crt_default(home);
         char ffmpeg[BACKMUX_PATH_MAX];
         if (!strcmp(format, "video") && backmux_find_binary_path("ffmpeg", ffmpeg, sizeof(ffmpeg)) != 0) {
             fputs("Install FFmpeg with libx264 to export MP4.\n", stderr);
             return 1;
         }
+        if (home && home[0]) backmux_agents_set_home(home);
         if (report) { puts("000"); fflush(stdout); }
-        if (export_file(store, item->id, format, path, crt, pos_argc - 2, pos + 2, report ? stdout : NULL) == 0) {
+        if (export_file(store, item->id, format, path, &html_opts, pos_argc - 2, pos + 2, report ? stdout : NULL) == 0) {
             if (report) puts("100");
             return 0;
         }

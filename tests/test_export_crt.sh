@@ -205,20 +205,21 @@ open_crtrec_in_manager tui2 100 24
 "$BM" send tui2 -k Enter && "$BM" wait tui2 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "tui2 format failed"
 
 # Check MP4 inherits export-crt off; c does not toggle it, Space does.
-# Send Up + a visible marker after c and wait on it so c is guaranteed processed.
+# MP4 fields: Filename -> Destination -> [ Browse… ] -> [ ] CRT view.
 "$BM" send tui2 -k Down -k Enter || fail "select MP4 failed"
 "$BM" wait tui2 --match '[ ] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui2 >&2; fail "MP4 did not inherit export-crt off"; }
-"$BM" send tui2 -k Down c -k Up --text "CMARK" || fail "Down + c + marker on MP4 failed"
+"$BM" send tui2 -k Down -k Down -k Down c -k Up -k Up -k Up --text "CMARK" || fail "Down + c + marker on MP4 failed"
 "$BM" wait tui2 --match 'CMARK' --timeout 5000 >/dev/null || fail "c marker did not render"
 "$BM" peek tui2 | grep -q '\[ \] CRT view' || { "$BM" peek tui2 >&2; fail "c key unexpectedly toggled MP4 CRT view"; }
-"$BM" send tui2 -k Down ' ' || fail "Down + Space on MP4 failed"
+"$BM" send tui2 -k Down -k Down -k Down ' ' || fail "Down + Space on MP4 failed"
 "$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui2 >&2; fail "Space did not tick MP4 CRT view"; }
 "$BM" send tui2 -k Escape && "$BM" wait tui2 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "back from MP4 failed"
 
-# Switch to HTML, set filename, Tab to checkbox, Space toggles, Enter from focused checkbox saves!
+# Switch to HTML, set filename, Tab to CRT view checkbox, Space toggles, Enter from focused checkbox saves!
+# HTML fields: Filename -> Destination -> Browse -> Speed -> Font -> CRT view (5 Tabs).
 "$BM" send tui2 -k Up -k Enter || fail "select HTML failed"
 "$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui2 >&2; fail "HTML did not keep toggled state"; }
-"$BM" send tui2 -k C-u --text "$TEST_ROOT/tui-enter-from-box.html" -k Tab ' ' || fail "Tab + Space off failed"
+"$BM" send tui2 -k C-u --text "$TEST_ROOT/tui-enter-from-box.html" -k Tab -k Tab -k Tab -k Tab -k Tab ' ' || fail "Tab + Space off failed"
 "$BM" wait tui2 --match '[ ] CRT view' --timeout 5000 >/dev/null || fail "Space did not toggle off"
 "$BM" send tui2 ' ' || fail "Space back on failed"
 "$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || fail "Space did not toggle back on"
