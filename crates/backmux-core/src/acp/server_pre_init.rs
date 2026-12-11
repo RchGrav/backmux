@@ -136,17 +136,34 @@ fn push_writer_json(
     cid: ClientId,
     resp: &JsonRpcResponse,
 ) {
-    let Ok(line) = serde_json::to_string(resp) else {
-        return;
-    };
-    if let Some(w) = clients.get(&cid) {
-        let _ = w.try_push(line);
+    if let Ok(line) = serde_json::to_string(resp) {
+        if let Some(w) = clients.get(&cid) {
+            let _ = w.try_push(line);
+        }
     }
+}
+
+fn reply_ok(clients: &mut HashMap<ClientId, ClientWriter>, cid: ClientId, id: JsonRpcId, v: Value) {
+    push_writer_json(clients, cid, &JsonRpcResponse::ok(id, v));
+}
+
+fn reply_err(
+    clients: &mut HashMap<ClientId, ClientWriter>,
+    cid: ClientId,
+    id: JsonRpcId,
+    code: i64,
+    msg: impl Into<String>,
+) {
+    push_writer_json(clients, cid, &JsonRpcResponse::err(id, code, msg.into()));
 }
 
 /// Mutable state tracked during Phase 1 (before agent `initialize` completes).
 pub(crate) struct PreInitState {
     pub clients: HashMap<ClientId, ClientWriter>,
+    pub registered: HashSet<ClientId>,
+    pub owner_client_id: Option<ClientId>,
+    pub owner_claimed: bool,
+    pub shutdown_requested: bool,
     pub deferred: Vec<(ClientId, String)>,
     pub deferred_bytes: usize,
     pub msg_sent_at: VecDeque<Instant>,
@@ -163,6 +180,10 @@ impl PreInitState {
     ) -> Self {
         Self {
             clients: HashMap::new(),
+            registered: HashSet::new(),
+            owner_client_id: None,
+            owner_claimed: false,
+            shutdown_requested: false,
             deferred: Vec::new(),
             deferred_bytes: 0,
             msg_sent_at: VecDeque::new(),
@@ -176,6 +197,13 @@ impl PreInitState {
     pub fn remove_client(&mut self, cid: ClientId) {
         if let Some(w) = self.clients.remove(&cid) {
             w.abort();
+        }
+        self.registered.remove(&cid);
+        if self.owner_client_id == Some(cid) {
+            self.owner_client_id = None;
+            if self.registered.is_empty() {
+                self.shutdown_requested = true;
+            }
         }
         let mut kept = Vec::with_capacity(self.deferred.len());
         let mut bytes = 0usize;
@@ -257,76 +285,90 @@ pub(crate) fn handle_pre_init_client_line(
     };
     let method = val.get("method").and_then(Value::as_str).unwrap_or("");
     let id: Option<JsonRpcId> = val.get("id").and_then(|v| serde_json::from_value(v.clone()).ok());
-    if method == "_backmux/ping" {
-        if let Some(req_id) = id {
-            push_writer_json(&mut pre.clients, client_id, &JsonRpcResponse::ok(req_id, json!({})));
+    match method {
+        "_backmux/ping" => {
+            if let Some(req_id) = id {
+                push_writer_json(&mut pre.clients, client_id, &JsonRpcResponse::ok(req_id, json!({})));
+            }
+            return;
         }
-        return;
-    }
-    if method != "_backmux/msg" {
-        buffer_deferred(pre, client_id, line, id);
-        return;
+        "_backmux/clients" => {
+            if let Some(req_id) = id {
+                let n = pre.registered.len();
+                push_writer_json(
+                    &mut pre.clients,
+                    client_id,
+                    &JsonRpcResponse::ok(req_id, json!({"clients": n, "joined": 0})),
+                );
+            }
+            return;
+        }
+        "_backmux/shutdown_if_sole" => {
+            let others = pre.registered.iter().filter(|&&c| c != client_id).count();
+            let shutdown = others == 0;
+            if shutdown {
+                pre.shutdown_requested = true;
+            }
+            if let Some(req_id) = id {
+                push_writer_json(
+                    &mut pre.clients,
+                    client_id,
+                    &JsonRpcResponse::ok(req_id, json!({"shutdown": shutdown, "otherClients": others})),
+                );
+            }
+            return;
+        }
+        m if m.starts_with("_backmux/")
+            && !matches!(m, "_backmux/msg" | "_backmux/take_control" | "_backmux/set_policy") =>
+        {
+            if let Some(req_id) = id {
+                push_writer_json(
+                    &mut pre.clients,
+                    client_id,
+                    &JsonRpcResponse::err(req_id, -32601, "method not found"),
+                );
+            }
+            return;
+        }
+        "_backmux/msg" => {}
+        _ => {
+            pre.registered.insert(client_id);
+            if !pre.owner_claimed
+                && matches!(method, "initialize" | "session/resume" | "session/load" | "session/new")
+                && val.pointer("/params/_meta/backmux/owner").and_then(Value::as_bool) == Some(true)
+            {
+                pre.owner_client_id = Some(client_id);
+                pre.owner_claimed = true;
+            }
+            buffer_deferred(pre, client_id, line, id);
+            return;
+        }
     }
     let req_id = id.unwrap_or(JsonRpcId::Null);
     let parsed = match parse_msg_params(val.get("params")) {
         Ok(p) => p,
-        Err(msg) => {
-            push_writer_json(&mut pre.clients, client_id, &JsonRpcResponse::err(req_id, -32602, msg));
-            return;
-        }
+        Err(msg) => return reply_err(&mut pre.clients, client_id, req_id, -32602, msg),
     };
     let lock = match QueueLock::exclusive(store_dir, broker_id) {
         Ok(l) => l,
-        Err(e) => {
-            push_writer_json(
-                &mut pre.clients,
-                client_id,
-                &JsonRpcResponse::err(req_id, -32603, e.to_string()),
-            );
-            return;
-        }
+        Err(e) => return reply_err(&mut pre.clients, client_id, req_id, -32603, e.to_string()),
     };
     let mut snap = match lock.read_snapshot() {
         Ok(s) => s,
-        Err(e) => {
-            push_writer_json(
-                &mut pre.clients,
-                client_id,
-                &JsonRpcResponse::err(req_id, -32603, e.to_string()),
-            );
-            return;
-        }
+        Err(e) => return reply_err(&mut pre.clients, client_id, req_id, -32603, e.to_string()),
     };
     warn_malformed_once(&mut pre.warned_malformed, snap.malformed_count, store_dir, broker_id);
     if let Some(key) = parsed.idempotency_key.as_deref() {
         if let Some(i) = find_duplicate_key_pos(&snap.entries, key) {
             let dup = &snap.entries[i];
-            push_writer_json(
-                &mut pre.clients,
-                client_id,
-                &JsonRpcResponse::ok(
-                    req_id,
-                    json!({"id": dup.id, "status": "queued", "position": i + 1}),
-                ),
-            );
-            return;
+            return reply_ok(&mut pre.clients, client_id, req_id, json!({"id": dup.id, "status": "queued", "position": i + 1}));
         }
         if let Some(prev_id) = pre.delivered_keys.get(key) {
-            push_writer_json(
-                &mut pre.clients,
-                client_id,
-                &JsonRpcResponse::ok(req_id, json!({"id": prev_id, "status": "sent"})),
-            );
-            return;
+            return reply_ok(&mut pre.clients, client_id, req_id, json!({"id": prev_id, "status": "sent"}));
         }
     }
     if snap.entries.len() >= MAX_QUEUE_LEN {
-        push_writer_json(
-            &mut pre.clients,
-            client_id,
-            &JsonRpcResponse::err(req_id, ERR_MSG_QUEUE_FULL, QueueError::Full.to_string()),
-        );
-        return;
+        return reply_err(&mut pre.clients, client_id, req_id, ERR_MSG_QUEUE_FULL, QueueError::Full.to_string());
     }
     let entry = QueuedMsg {
         id: resolve_unique_msg_id_with_set(parsed.id.as_deref(), &snap.entries, &pre.delivered_ids),
@@ -342,45 +384,21 @@ pub(crate) fn handle_pre_init_client_line(
     };
     let recipient = recipient_label_in(store_dir, broker_id);
     if let Err(e) = validate_prompt_line_size(&entry, &recipient) {
-        push_writer_json(
-            &mut pre.clients,
-            client_id,
-            &JsonRpcResponse::err(req_id, -32602, e.to_string()),
-        );
-        return;
+        return reply_err(&mut pre.clients, client_id, req_id, -32602, e.to_string());
     }
     let serialized_len = serde_json::to_string(&entry).map(|s| s.len() + 1).unwrap_or(0);
     if snap.total_bytes.saturating_add(serialized_len) > MAX_QUEUE_BYTES {
-        push_writer_json(
-            &mut pre.clients,
-            client_id,
-            &JsonRpcResponse::err(req_id, ERR_MSG_QUEUE_FULL, QueueError::FullBytes.to_string()),
-        );
-        return;
+        return reply_err(&mut pre.clients, client_id, req_id, ERR_MSG_QUEUE_FULL, QueueError::FullBytes.to_string());
     }
     if let Err(msg) = check_and_record_rate(&mut pre.msg_sent_at) {
-        push_writer_json(
-            &mut pre.clients,
-            client_id,
-            &JsonRpcResponse::err(req_id, ERR_MSG_RATE_LIMIT, msg),
-        );
-        return;
+        return reply_err(&mut pre.clients, client_id, req_id, ERR_MSG_RATE_LIMIT, msg);
     }
     snap.entries.push(entry.clone());
     let pos = snap.entries.len();
     if let Err(e) = lock.write_snapshot(&snap) {
-        push_writer_json(
-            &mut pre.clients,
-            client_id,
-            &JsonRpcResponse::err(req_id, -32603, e.to_string()),
-        );
-        return;
+        return reply_err(&mut pre.clients, client_id, req_id, -32603, e.to_string());
     }
-    push_writer_json(
-        &mut pre.clients,
-        client_id,
-        &JsonRpcResponse::ok(req_id, json!({"id": entry.id, "status": "queued", "position": pos})),
-    );
+    reply_ok(&mut pre.clients, client_id, req_id, json!({"id": entry.id, "status": "queued", "position": pos}));
 }
 
 fn buffer_deferred(

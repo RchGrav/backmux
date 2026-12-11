@@ -30,7 +30,8 @@ export XDG_CONFIG_HOME="$TMP/.config"
 unset BACKMUX_ID BACKMUX_NAME
 
 cleanup() {
-  local id
+  local rc=$?
+  local id leaked
   for id in $("$BM" list 2>/dev/null | awk 'NR > 1 && $3 != "Service" { print $1 }'); do
     "$BM" end "$id" >/dev/null 2>&1 || true
     "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
@@ -40,7 +41,14 @@ cleanup() {
     "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
   done
   "$BM" purge all >/dev/null 2>&1 || true
+  leaked="$(ps aux 2>/dev/null | grep 'acp _serve' | grep -F "$BM" | grep -v grep || true)"
   rm -rf "$TMP"
+  if [ -n "$leaked" ]; then
+    echo "test_agent_registry: FAIL: leaked acp _serve broker(s) after cleanup:" >&2
+    echo "$leaked" >&2
+    exit 1
+  fi
+  exit "$rc"
 }
 trap cleanup EXIT
 

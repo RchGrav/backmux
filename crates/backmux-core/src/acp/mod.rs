@@ -74,6 +74,8 @@ mod server_msg_edge_tests;
 #[cfg(test)]
 mod server_msg_r3_tests;
 #[cfg(test)]
+mod server_owner_tests;
+#[cfg(test)]
 mod server_policy_tests;
 #[cfg(test)]
 mod server_policy_edge_tests;

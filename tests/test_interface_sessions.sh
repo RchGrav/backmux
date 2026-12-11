@@ -74,14 +74,18 @@ file_mode() {
 "$BM" config set default-agent antigravity-acp >/dev/null
 
 # 1. --add-dir validation rejects nonexistent paths, /, $HOME, parent of $HOME,
-#    store ancestors (~/.local, ~/.local/state), and the store itself.
-mkdir -p "$XDG_STATE_HOME/backmux"
-for bad in "$TMP/does-not-exist" "/" "$(dirname "$HOME")" "$HOME" "$HOME/.local" "$XDG_STATE_HOME" "$XDG_STATE_HOME/backmux"; do
+#    store/config ancestors (~/.local, ~/.local/state, ~/.config, $XDG_CONFIG_HOME), and store.
+mkdir -p "$XDG_STATE_HOME/backmux" "$HOME/.config" "$TMP/xdg-cfg"
+for bad in "$TMP/does-not-exist" "/" "$(dirname "$HOME")" "$HOME" "$HOME/.local" "$XDG_STATE_HOME" "$XDG_STATE_HOME/backmux" "$HOME/.config"; do
   if "$BM" interface --add-dir "$bad" -p "hi" 2>"$TMP/adddir.err"; then
     fail "--add-dir accepted forbidden/missing path: $bad"
   fi
   grep -qi 'add-dir' "$TMP/adddir.err" || fail "missing --add-dir error for $bad: $(cat "$TMP/adddir.err")"
 done
+if XDG_CONFIG_HOME="$TMP/xdg-cfg" "$BM" interface --add-dir "$TMP/xdg-cfg" -p "hi" 2>"$TMP/adddir_xdg.err"; then
+  fail "--add-dir accepted custom XDG_CONFIG_HOME"
+fi
+grep -qi 'add-dir' "$TMP/adddir_xdg.err" || fail "missing --add-dir error for XDG_CONFIG_HOME: $(cat "$TMP/adddir_xdg.err")"
 
 # 2. Non-interactive -p / --print with </dev/null (no stdin spin), text & json,
 #    strict --model/--permission-mode refusal, JSON control chars, and permission refusal.
@@ -281,16 +285,12 @@ run_matrix() {
 
   (cd "$wdir" && "$BM" detach --name "${tag}-r" --size "$cols" "$rows" -- "$BM" interface -r >/dev/null)
   expect "${tag}-r" 'Resume session'
+  expect "${tag}-r" "▸ ${tag}-dup"
   expect "${tag}-r" "${tag}-renamed"
-  before_jk="$("$BM" peek "${tag}-r" | grep -n '▸' | head -1)"
-  "$BM" send "${tag}-r" --text 'j'
-  "$BM" wait "${tag}-r" --idle 150 --timeout 2000 >/dev/null
-  after_j="$("$BM" peek "${tag}-r" | grep -n '▸' | head -1)"
-  [ "$before_jk" != "$after_j" ] || fail "($tag) 'j' did not move picker selection: $before_jk"
-  "$BM" send "${tag}-r" --text 'k'
-  "$BM" wait "${tag}-r" --idle 150 --timeout 2000 >/dev/null
-  after_k="$("$BM" peek "${tag}-r" | grep -n '▸' | head -1)"
-  [ "$before_jk" = "$after_k" ] || fail "($tag) 'k' did not move picker selection back: $after_k vs $before_jk"
+  "$BM" send "${tag}-r" --text 'jj'
+  expect "${tag}-r" "▸ ${tag}-renamed"
+  "$BM" send "${tag}-r" --text 'kk'
+  expect "${tag}-r" "▸ ${tag}-dup"
   "$BM" send "${tag}-r" --text ' '
   expect "${tag}-r" 'Preview'
   "$BM" send "${tag}-r" -k Escape

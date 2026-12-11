@@ -117,6 +117,11 @@ impl Connection {
         let _ = self.out.send(line);
     }
 
+    /// Waits up to `wait` for the next connection event.
+    pub fn recv_timeout(&self, wait: Duration) -> Result<ConnEvent, mpsc::RecvTimeoutError> {
+        self.events.recv_timeout(wait)
+    }
+
     /// The events that arrived since the last call, without waiting.
     pub fn poll(&self) -> Vec<ConnEvent> {
         let mut out = Vec::new();
