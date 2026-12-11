@@ -348,6 +348,22 @@ impl AgentPane {
         self.with_session(Session::clear_session)
     }
 
+    /// Pulls any queued prompts back out of the active session for editing.
+    pub fn take_queued_prompts(&mut self) -> Option<String> {
+        self.attached.as_mut().and_then(|(s, _)| s.take_queued())
+    }
+
+    /// `Ctrl-Enter`: interrupts a running v1 turn (or steers on v2) so queued
+    /// prompts send immediately.
+    pub fn send_queued_now(&mut self, extra: Option<&str>) -> Option<Vec<TranscriptEntry>> {
+        let has_work = self.attached.as_ref().is_some_and(|(s, _)| {
+            s.controlling()
+                && s.is_joined()
+                && (!s.queued().is_empty() || extra.is_some_and(|t| !t.trim().is_empty()))
+        });
+        has_work.then(|| self.with_session(|s| s.send_queued_now(extra)))
+    }
+
     /// Esc: cancels pending background startup/registry/install or interrupts a running turn.
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {

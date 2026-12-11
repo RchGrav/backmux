@@ -168,6 +168,41 @@ impl Session {
         &self.queued
     }
 
+    /// Removes all queued prompts and joins them with `\n` so the user can edit
+    /// them back in the input box (`Up` on empty input).
+    pub fn take_queued(&mut self) -> Option<String> {
+        if self.queued.is_empty() {
+            return None;
+        }
+        let items: Vec<String> = self.queued.drain(..).collect();
+        Some(items.join("\n"))
+    }
+
+    /// `Ctrl-Enter`: sends queued prompts immediately (steering on v2, or
+    /// cancelling the active v1 turn so the queued prompt dispatches next).
+    pub fn send_queued_now(&mut self, extra: Option<&str>) -> Vec<Effect> {
+        if !self.joined || !self.controlling {
+            return Vec::new();
+        }
+        if let Some(text) = extra.filter(|s| !s.trim().is_empty()) {
+            self.queued.push_back(text.to_string());
+        }
+        if self.queued.is_empty() {
+            return Vec::new();
+        }
+        if self.prompts_running > 0 {
+            if self.protocol >= 2 {
+                let mut out = Vec::new();
+                self.flush_queued_prompts(&mut out);
+                return out;
+            }
+            return self.cancel();
+        }
+        let mut out = Vec::new();
+        self.flush_queued_prompts(&mut out);
+        out
+    }
+
     /// Elapsed duration of the active turn, or `None` when idle.
     pub fn turn_elapsed(&self) -> Option<Duration> {
         self.is_turn_running().then(|| self.turn_started_at.map_or(Duration::ZERO, |t| t.elapsed()))
