@@ -137,10 +137,7 @@ static void spawn_auto_remove_watcher(const struct backmux_store *store, const s
             backmux_auto_remove_settle(&watch_store, watch_record.id, 2000);
             _exit(0);
         }
-        struct timespec sl = {.tv_sec = 0, .tv_nsec = 200 * 1000000L};
-        while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-            continue;
-        }
+        backmux_wait_program_gone(&watch_record);
     }
 }
 

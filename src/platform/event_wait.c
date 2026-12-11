@@ -162,7 +162,7 @@ bool backmux_event_watch_add_dir_subdirs(struct backmux_event_watch *w, const ch
 }
 
 bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid) {
-    if (!w || pid <= 1) return false;
+    if (!w || pid <= 1) return errno = EINVAL, false;
 #if defined(__linux__) && defined(SYS_pidfd_open)
     if (w->pid_fd >= 0) {
         close(w->pid_fd);
@@ -183,7 +183,7 @@ bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid) {
     w->watching_pid = true;
     return true;
 #else
-    return false;
+    return errno = ENOSYS, false;
 #endif
 }
 

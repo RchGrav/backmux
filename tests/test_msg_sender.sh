@@ -9,7 +9,8 @@
 # given with the first pane's BACKMUX_ID. Only a command that claims a pane
 # (BACKMUX_ID) or names one (--as) is traced.
 
-# shared_server SOCK DIR: runs the command in DIR/req.N as DIR/res.N.
+# shared_server SOCK DIR: runs the command in DIR/req.N as DIR/res.N, until
+# DIR/stop exists or DIR is removed.
 shared_server() {
   as_user python3 - "$1" "$2" <<'PY' &
 import os, socket, subprocess, sys, threading, time
@@ -18,7 +19,7 @@ s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(8)
 held = []
 threading.Thread(target=lambda: [held.append(s.accept()[0]) for _ in iter(int, 1)], daemon=True).start()
 n = 0
-while not os.path.exists(os.path.join(d, "stop")):
+while os.path.isdir(d) and not os.path.exists(os.path.join(d, "stop")):  # a failed test leaves no stop file
     req = os.path.join(d, "req.%d" % n)
     if not os.path.exists(req):
         time.sleep(0.05); continue
