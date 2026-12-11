@@ -5,6 +5,7 @@
 #include "mux_share.h"
 #include "mux_approval.h"
 #include "mux_field.h"
+#include "mux_fx.h"
 
 /* A name typed in place: the active pane's (rename, save), or with
  * PROMPT_CHAT the person's chat name, on the bar (a right-click on it). */
@@ -218,6 +219,10 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_manager_key(m, seq, n);
         return;
     }
+    if (m->fl == FL_FX) {
+        mux_fx_menu_key(m, seq, n);
+        return;
+    }
     if (esc) {
         m->fl = FL_NONE;
         return;
@@ -290,7 +295,14 @@ int mux_command(struct mux *m, unsigned char key) {
     }
     switch (key) {
     case 'x': /* leave the terminal: every pane lets go, every process keeps running */
+        if (mux_fx_begin_detach(m)) return 0;
         return 1;
+    case 'e': /* Effects menu */
+        mux_fx_menu_open(m);
+        return 0;
+    case 'p': /* Rotate global pane animation speed (Medium -> Fast -> Slow) */
+        mux_fx_cycle_speed(m);
+        return 0;
     case 'c':
         mux_chat_key_pressed(m);
         return 0;

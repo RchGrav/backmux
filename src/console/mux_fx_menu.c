@@ -1,0 +1,209 @@
+/* console/mux_fx_menu.c - the Effects floating menu (prefix + e) and
+ * the 1500 ms pane animation speed OSD (prefix + p).
+ *
+ * Persists only the single setting that changed. */
+#include "mux.h"
+#include "mux_fx.h"
+
+enum fx_menu_row {
+    FX_ROW_ENABLED,
+    FX_ROW_ATTACH,
+    FX_ROW_DETACH,
+    FX_ROW_KILL,
+    FX_ROW_TUI,
+    FX_ROW_WEATHER,
+    FX_ROW_PANE,
+    FX_ROW_PREVIEW,
+    FX_ROW_COUNT,
+};
+
+static const int pane_opts[] = {-1, FX_RIPPLE, FX_STORM};
+static const enum fx_kind preview_opts[] = {FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF};
+
+static int cycle_int(int cur, const int *opts, int count, int dir) {
+    int idx = 0;
+    for (int i = 0; i < count; i++)
+        if (opts[i] == cur) idx = i;
+    return opts[(idx + dir + count) % count];
+}
+
+static const char *kind_label(int kind) {
+    if (kind < 0) return "off";
+    const char *name = fx_kind_name((enum fx_kind)kind);
+    return name ? name : "off";
+}
+
+static const char *row_label(int row) {
+    switch (row) {
+    case FX_ROW_ENABLED: return "Special effects";
+    case FX_ROW_ATTACH:  return "Attach effect";
+    case FX_ROW_DETACH:  return "Detach effect";
+    case FX_ROW_KILL:    return "Kill effect";
+    case FX_ROW_TUI:     return "Full-screen switch";
+    case FX_ROW_WEATHER: return "Load storms";
+    case FX_ROW_PANE:    return "Active pane";
+    case FX_ROW_PREVIEW: return "Preview";
+    default:             return "";
+    }
+}
+
+static void row_value(const struct mux *m, const struct mux_fx *f, int row, char *buf, size_t n) {
+    switch (row) {
+    case FX_ROW_ENABLED: snprintf(buf, n, "%s", f->fx_enabled ? "On" : "Off"); break;
+    case FX_ROW_ATTACH:  snprintf(buf, n, "%s", f->fx_attach ? "On" : "Off"); break;
+    case FX_ROW_DETACH:  snprintf(buf, n, "%s", f->fx_detach ? "On" : "Off"); break;
+    case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
+    case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
+    case FX_ROW_WEATHER: snprintf(buf, n, "%s", f->fx_weather ? "On" : "Off"); break;
+    case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
+    case FX_ROW_PREVIEW: {
+        int idx = f->preview_idx >= 0 && f->preview_idx < (int)(sizeof(preview_opts) / sizeof(preview_opts[0]))
+                      ? f->preview_idx : 0;
+        snprintf(buf, n, "< %s > (Enter)", fx_kind_name(preview_opts[idx]));
+        break;
+    }
+    default: buf[0] = '\0'; break;
+    }
+}
+
+void mux_fx_menu_open(struct mux *m) {
+    if (m->tcols < 24 || m->arows < 5) {
+        mux_notice(m, "terminal too small for Effects menu");
+        return;
+    }
+    mux_open_floater(m, FL_FX);
+}
+
+void mux_fx_menu_draw(struct mux *m) {
+    struct mux_fx *f = m->fx;
+    if (!f) return;
+    if (m->tcols < 24 || m->arows < 5) {
+        m->fl = FL_NONE;
+        return;
+    }
+    int w = 52;
+    int h = FX_ROW_COUNT + 4;
+    if (w > m->tcols) w = m->tcols;
+    if (h > m->arows) h = m->arows;
+    int x = (m->tcols - w) / 2;
+    int y = (m->arows - h) / 2;
+    mux_draw_frame(m, y, x, h, w, "Effects", "Up/Down  Left/Right  Enter/Space  Esc");
+    int inner_w = w - 4;
+    int label_w = 18;
+    if (label_w > inner_w / 2) label_w = inner_w / 2;
+    int val_w = inner_w - label_w;
+    int max_rows = h - 4;
+    for (int i = 0; i < FX_ROW_COUNT && i < max_rows; i++) {
+        int ry = y + 2 + i;
+        bool sel = i == f->menu_sel;
+        const struct comp_style *lst = sel ? &ST_SEL : &ST_BOX;
+        const struct comp_style *vst = sel ? &ST_SEL : (i == FX_ROW_ENABLED && f->fx_enabled ? &ST_KEY : &ST_BOX_DIM);
+        char val[48];
+        row_value(m, f, i, val, sizeof(val));
+        if (sel) comp_fill(m->comp, ry, x + 2, inner_w, &ST_SEL);
+        mux_put(m, ry, x + 2, label_w, row_label(i), lst);
+        mux_put(m, ry, x + 2 + label_w, val_w, val, vst);
+    }
+}
+
+static void change_row(struct mux *m, int dir, bool activate) {
+    struct mux_fx *f = m->fx;
+    if (!f) return;
+    int nprev = (int)(sizeof(preview_opts) / sizeof(preview_opts[0]));
+    switch (f->menu_sel) {
+    case FX_ROW_ENABLED:
+        f->fx_enabled = !f->fx_enabled;
+        if (!f->fx_enabled) mux_fx_stop_all(m);
+        mux_fx_save_key("fx", f->fx_enabled ? "on" : "off");
+        break;
+    case FX_ROW_ATTACH:
+        f->fx_attach = !f->fx_attach;
+        mux_fx_save_key("fx-attach", f->fx_attach ? "on" : "off");
+        break;
+    case FX_ROW_DETACH:
+        f->fx_detach = !f->fx_detach;
+        mux_fx_save_key("fx-detach", f->fx_detach ? "on" : "off");
+        break;
+    case FX_ROW_KILL:
+        f->fx_kill = !f->fx_kill;
+        mux_fx_save_key("fx-kill", f->fx_kill ? "on" : "off");
+        break;
+    case FX_ROW_TUI:
+        f->fx_tui = !f->fx_tui;
+        mux_fx_save_key("fx-tui", f->fx_tui ? "on" : "off");
+        break;
+    case FX_ROW_WEATHER:
+        f->fx_weather = !f->fx_weather;
+        mux_fx_save_key("fx-weather", f->fx_weather ? "on" : "off");
+        break;
+    case FX_ROW_PANE: {
+        int next = cycle_int(mux_fx_active_pane_kind(m), pane_opts, 3, dir);
+        mux_fx_start_pane_effect(m, next);
+        break;
+    }
+    case FX_ROW_PREVIEW:
+        if (activate) {
+            int idx = f->preview_idx >= 0 && f->preview_idx < nprev ? f->preview_idx : 0;
+            m->fl = FL_NONE;
+            mux_fx_start_preview(m, preview_opts[idx]);
+        } else {
+            f->preview_idx = (f->preview_idx + dir + nprev) % nprev;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
+    struct mux_fx *f = m->fx;
+    if (!f) {
+        m->fl = FL_NONE;
+        return;
+    }
+    bool esc = n == 1 && (seq[0] == 0x1b || seq[0] == 'q');
+    bool up = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'A') ||
+              (n == 1 && seq[0] == 'k');
+    bool down = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'B') ||
+                (n == 1 && seq[0] == 'j');
+    bool right = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'C') ||
+                 (n == 1 && seq[0] == 'l');
+    bool left = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'D') ||
+                (n == 1 && seq[0] == 'h');
+    bool enter = n == 1 && (seq[0] == '\r' || seq[0] == '\n' || seq[0] == ' ');
+    m->dirty = true;
+    if (esc) {
+        m->fl = FL_NONE;
+        return;
+    }
+    if (up) f->menu_sel = (f->menu_sel + FX_ROW_COUNT - 1) % FX_ROW_COUNT;
+    else if (down) f->menu_sel = (f->menu_sel + 1) % FX_ROW_COUNT;
+    else if (left) change_row(m, -1, false);
+    else if (right) change_row(m, 1, false);
+    else if (enter) change_row(m, 1, true);
+}
+
+/* Temporary 1500 ms OSD overlay shown on prefix + p. */
+void mux_fx_osd_draw(struct mux *m) {
+    struct mux_fx *f = m->fx;
+    if (!f || f->speed_osd_until <= 0) return;
+    if (m->now >= f->speed_osd_until) {
+        f->speed_osd_until = 0;
+        return;
+    }
+    static const char *const labels[3] = {
+        "Pane animation speed: Slow (1200 ms)",
+        "Pane animation speed: Medium (600 ms)",
+        "Pane animation speed: Fast (300 ms)",
+    };
+    const char *text = labels[f->speed >= 0 && f->speed <= 2 ? f->speed : 1];
+    int len = (int)strlen(text);
+    int w = len + 4;
+    int h = 3;
+    if (w > m->tcols) w = m->tcols;
+    if (h > m->arows || w < 12) return;
+    int x = (m->tcols - w) / 2;
+    int y = (m->arows - h) / 2;
+    mux_draw_frame(m, y, x, h, w, "Speed", NULL);
+    mux_put(m, y + 1, x + 2, w - 4, text, &ST_KEY);
+}

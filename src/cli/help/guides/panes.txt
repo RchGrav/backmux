@@ -204,4 +204,24 @@ opens it or moves the keyboard into it (again: hides it); there, Tab picks
 the recipient, Enter sends, Ctrl-S ticks Assist, Esc hides it. Drag its
 title bar to move it. backmux help share brings an agent into your app.
 
+EFFECTS AND ANIMATION SPEED
+Ctrl-Space p cycles pane animation speed for the current terminal and saves
+fx-speed for future terminals: Medium (600 ms, default), Fast (300 ms), and
+Slow (1200 ms), showing the speed for 1500 ms. This speed scales view
+slides, pane glides, zoom, chat step-aside, and visual effects. Slide on
+the bar and backmux config set slide on|off toggle pane slides and moves.
+
+Ctrl-Space e opens the Effects menu. Special effects are off by default
+(backmux config set fx on|off), render over a copy of the composed frame,
+and never alter recordings, output logs, or program input. Pane effects
+draw behind floating windows; full-screen transitions cover the terminal.
+When fx is on: every pane attach plays crt-on (local) or decrypt (remote),
+every pane detach plays crt-off, End process (k, x on the name bar) and
+Kill play vortex, full-screen program starts play burn on a dry pane and
+ends play melt, and storm charge rises with CPU load, memory use, and pane
+output rate in bytes per second (decaying while idle) to trigger storms
+followed by typing ripples. Non-blocking effects skip on key input and pass
+every key to the program; terminal exit transitions leave stdin intact for
+the outer shell.
+
 See backmux help keys, layout, swap, attach, shell, and config.

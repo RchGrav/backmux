@@ -205,7 +205,7 @@ pane; the window stays open. With one pane on screen, the window moves to
 its starting place, the top right corner. With more than one, it takes 70%
 of the width and height of the largest other pane, at that pane's top
 right corner. A click on the window moves it back to the place and size
-that the person gave it. Both moves slide over about 450 ms. Dragging or
+that the person gave it. Both moves slide over about 600 ms (Medium; Ctrl-Space p cycles Medium, Fast, Slow). Dragging or
 resizing the window while it is moved makes that its place. Closing the
 window, or a change in the terminal's size, returns it to its own place. Resizing the terminal
 or changing a pane's layout resizes the corresponding PTY and screen;

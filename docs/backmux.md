@@ -54,6 +54,8 @@ sending either byte to the program.
 | View size | Ctrl-Space Z | Open or close the zoom bar, a small floating window in the lower right: Left and Right change the view's width, Up and Down its height, each 1 to 6 quads; Esc closes it, and a drag on its title bar moves it. A change of size ends zoom. A terminal too small for the size chosen shows the largest view that fits and says "room for W×H at most". The bar's size box shows the size, such as ` 2x2 `. |
 | Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
 | Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
+| Animation speed | Ctrl-Space p | Cycle pane animation speed for the current terminal and save `fx-speed` for future terminals (Medium 600 ms, Fast 300 ms, Slow 1200 ms), displaying the speed for 1500 ms. |
+| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), active-pane `ripple`/`storm`, or one-shot pane previews. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
 | tmux layouts | Ctrl-Space Alt-1 to Alt-5 | Arrange the active pane's window as tmux's preset layouts do, with the active pane as the main one: Alt-1 even-horizontal (2 panes side by side), Alt-2 even-vertical (2 stacked), Alt-3 main-horizontal (the main pane across the top, up to 2 below), Alt-4 main-vertical (the main pane on the left, up to 2 stacked on the right), Alt-5 tiled (up to 4). The window's dividers go to its middle. A pane stays in its window, so a window with more panes than the layout shows is left as it is, with a notice. Zoom turns off. |
@@ -487,7 +489,7 @@ size when the view lines up with one window again. The dividers sit by the
 view's ratios, evenly unless dragged.
 
 **The slide.** When the view moves, it travels over the map for about
-450 ms instead of jumping, on both axes when the move is diagonal, and the
+600 ms (Medium, default; Fast 300 ms or Slow 1200 ms via Ctrl-Space p) instead of jumping, on both axes when the move is diagonal, and the
 windows on the way pass by. The move starts and ends slowly, so the eye
 can follow it. Only where the view is going changes. On the
 way, each pane is drawn as it is in its own window: its shape there follows
