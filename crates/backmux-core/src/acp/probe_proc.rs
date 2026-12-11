@@ -50,6 +50,14 @@ impl ProbeGuard {
     /// reparented grandchild keeps stderr open, so `drop` never hangs.
     pub fn sandboxed(pid: i32, stderr: File, life_fd: Option<File>) -> Self {
         let Ok([stop_r, stop_w]) = pipe_cloexec() else {
+            // Still drain stderr to EOF so the adapter does not hit EPIPE/SIGPIPE,
+            // without storing the JoinHandle so Drop cannot block.
+            let _ = thread::Builder::new()
+                .name("probe-stderr".into())
+                .spawn(move || {
+                    let mut err = stderr;
+                    let _ = io::copy(&mut err, &mut io::sink());
+                });
             return Self::Sandboxed {
                 pid,
                 stderr_stop_fd: -1,

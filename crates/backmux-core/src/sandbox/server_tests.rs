@@ -1,4 +1,6 @@
 use super::*;
+#[path = "server_lock_tests.rs"]
+mod lock_tests;
 use crate::sandbox::tls_sni::build_test_client_hello;
 use rand::rngs::OsRng;
 use rand::RngCore;

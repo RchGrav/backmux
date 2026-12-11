@@ -80,6 +80,7 @@ dkms.conf
 /viewer-test
 /viewer-demo
 /shim-oauth-test
+/home-test
 
 # Local scratch/test executable
 /hello

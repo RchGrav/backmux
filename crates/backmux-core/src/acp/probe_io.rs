@@ -8,7 +8,7 @@
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::io::RawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use serde_json::Value;
@@ -115,6 +115,24 @@ pub(crate) struct SpawnGateGuard<'a> {
 }
 
 impl SpawnGate {
+    /// Returns the process-wide spawn gate, lazily initializing it without
+    /// caching transient creation failures.
+    pub(crate) fn global() -> io::Result<&'static Self> {
+        static GATE: OnceLock<SpawnGate> = OnceLock::new();
+        static INIT: Mutex<()> = Mutex::new(());
+        if let Some(g) = GATE.get() {
+            return Ok(g);
+        }
+        let _guard = INIT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(g) = GATE.get() {
+            return Ok(g);
+        }
+        let g = Self::new()?;
+        let _ = GATE.set(g);
+        GATE.get()
+            .ok_or_else(|| io::Error::other("spawn gate unavailable"))
+    }
+
     pub(crate) fn new() -> io::Result<Self> {
         let [rfd, wfd] = pipe_cloexec()?;
         set_nonblock(rfd);

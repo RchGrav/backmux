@@ -7,7 +7,6 @@
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -26,15 +25,13 @@ pub use crate::acp::discover::{discover_and_probe, discover_and_probe_with};
 pub use crate::acp::probe_io::CancelPipe;
 
 static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
-static SPAWN_GATE: OnceLock<Option<SpawnGate>> = OnceLock::new();
 
 fn acquire_spawn_gate(
     deadline: Instant,
     cancel: &CancelPipe,
 ) -> Result<Option<crate::acp::probe_io::SpawnGateGuard<'static>>, SignInState> {
-    let Some(gate) = SPAWN_GATE.get_or_init(|| SpawnGate::new().ok()).as_ref() else {
-        return Ok(None);
-    };
+    let gate =
+        SpawnGate::global().map_err(|_| SignInState::Unknown("spawn gate unavailable".into()))?;
     gate.acquire(deadline, cancel).map(Some).map_err(|e| match e {
         ReadErr::Timeout => SignInState::TimedOut,
         ReadErr::Cancelled => SignInState::Unknown("cancelled".into()),

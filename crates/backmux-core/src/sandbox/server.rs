@@ -45,7 +45,6 @@ pub struct ProxyServerConfig {
 }
 
 struct BoundListeners {
-    _lock: fs::File,
     proxy: UnixListener,
     tcp_proxy: Option<(TcpListener, u16)>,
     ctl: UnixListener,
@@ -169,14 +168,11 @@ fn cleanup_sandbox_dir(dir: &Path) {
 /// Runs the host-side sandbox proxy until `life_fd` reaches EOF (or error).
 pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     let bridge_dir = cfg.sandbox_dir.join("bridge");
+    let mut owned_lock: Option<fs::File> = None;
     let setup_res: Result<BoundListeners, String> = (|| {
         create_dir_0700(&cfg.sandbox_dir)
             .map_err(|e| format!("cannot create sandbox dir {}: {e}", cfg.sandbox_dir.display()))?;
-        let lock_file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
+        let lock_file = OpenOptions::new().read(true).write(true).create(true).truncate(false)
             .mode(0o600)
             .open(cfg.sandbox_dir.join("lock"))
             .map_err(|e| format!("cannot open sandbox lock: {e}"))?;
@@ -184,6 +180,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
         if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err("sandbox dir lock already held".to_string());
         }
+        owned_lock = Some(lock_file);
         create_dir_0700(&bridge_dir)
             .map_err(|e| format!("cannot create sandbox bridge dir: {e}"))?;
 
@@ -222,7 +219,6 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
             port_listeners.push((tcp, port_sock));
         }
         Ok(BoundListeners {
-            _lock: lock_file,
             proxy: proxy_listener,
             tcp_proxy,
             ctl: ctl_listener,
@@ -231,7 +227,6 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     })();
 
     let BoundListeners {
-        _lock: lock_file,
         proxy: proxy_listener,
         tcp_proxy,
         ctl: ctl_listener,
@@ -239,7 +234,10 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     } = match setup_res {
         Ok(v) => v,
         Err(msg) => {
-            cleanup_sandbox_dir(&cfg.sandbox_dir);
+            if let Some(lock_file) = owned_lock {
+                cleanup_sandbox_dir(&cfg.sandbox_dir);
+                drop(lock_file);
+            }
             let err_frame = format!("E{msg}");
             notify_ready(cfg.ready_fd, err_frame.as_bytes());
             return Err(msg);
@@ -451,7 +449,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
     close_and_cleanup_unix_listener(ctl_listener);
     close_and_cleanup_unix_listener(proxy_listener);
     cleanup_sandbox_dir(&cfg.sandbox_dir);
-    drop(lock_file);
+    drop(owned_lock);
     if cfg.life_fd >= 0 {
         // SAFETY: owned fd.
         unsafe {

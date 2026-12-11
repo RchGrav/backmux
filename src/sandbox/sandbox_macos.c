@@ -279,28 +279,6 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     return b.data;
 }
 
-static void close_extra_fds_keep2(int keep1, int keep2) {
-    DIR *d = opendir("/dev/fd");
-    if (d) {
-        int dfd = dirfd(d);
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (ent->d_name[0] == '.') continue;
-            char *end = NULL;
-            long fd = strtol(ent->d_name, &end, 10);
-            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == keep1 || fd == keep2) continue;
-            close((int)fd);
-        }
-        closedir(d);
-        return;
-    }
-    long max_fd = sysconf(_SC_OPEN_MAX);
-    if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
-    for (int fd = 3; fd < (int)max_fd; fd++) {
-        if (fd != keep1 && fd != keep2) close(fd);
-    }
-}
-
 static void apply_macos_proxy_env(uint16_t proxy_port) {
     if (proxy_port == 0) return;
     char url[64];
@@ -355,7 +333,7 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     if (cfg->life_fd >= 0) {
         int fl = fcntl(cfg->life_fd, F_GETFD);
         if (fl >= 0) (void)fcntl(cfg->life_fd, F_SETFD, fl & ~FD_CLOEXEC);
-        close_extra_fds_keep2(keep_fd, cfg->life_fd);
+        backmux_sandbox_close_extra_fds_keep2(keep_fd, cfg->life_fd);
     } else {
         backmux_sandbox_close_extra_fds(keep_fd);
     }

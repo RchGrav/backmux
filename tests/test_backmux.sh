@@ -2320,7 +2320,7 @@ test_operator_monitor_stream_and_seen() {
 # Parsing an inbox timeout must reject overflow, and a representable long
 # wait must not wrap its deadline and time out before a delayed reply.
 test_operator_inbox_timeout_bounds() {
-  local verb value rc name timeout_ms max_timeout reply_pid monitor_pid line mfd
+  local verb value rc name timeout_ms max_timeout reply_pid monitor_pid line
   local args=()
   "$BACKMUX_TEST_BIN" -dt --name receiver -- sh -c 'echo ready; while IFS= read -r line; do :; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait receiver --match ready --timeout 5000 || return 1
@@ -2357,19 +2357,17 @@ test_operator_inbox_timeout_bounds() {
     rm -f "$TEST_ROOT/monitor.fifo"; mkfifo "$TEST_ROOT/monitor.fifo" || return 1
     BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" monitor "$name" --timeout "$timeout_ms" >"$TEST_ROOT/monitor.fifo" 2>"$TEST_ROOT/long-monitor.err" &
     monitor_pid=$!
-    exec {mfd}<"$TEST_ROOT/monitor.fifo"
+    exec 7<"$TEST_ROOT/monitor.fifo"
     sleep 0.3
-    BACKMUX_ID=receiver BACKMUX_NAME=receiver "$BACKMUX_TEST_BIN" msg "$name" "monitor delayed $timeout_ms" >/dev/null || return 1
-    line=; IFS= read -r -t 15 line <&"$mfd" || true
+    BACKMUX_ID=receiver BACKMUX_NAME=receiver "$BACKMUX_TEST_BIN" msg "$name" "monitor delayed $timeout_ms" >/dev/null || { kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true; exec 7<&-; return 1; }
+    line=; IFS= read -r -t 15 line <&7 || true
     if [[ "$line" != *"monitor delayed $timeout_ms"* ]] || ! kill -0 "$monitor_pid" 2>/dev/null; then
       printf '%s\n' "$line" >&2; cat "$TEST_ROOT/long-monitor.err" >&2
-      kill "$monitor_pid" 2>/dev/null || true
-      exec {mfd}<&-
-      return 1
+      kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true; exec 7<&-; return 1
     fi
     kill "$monitor_pid" || return 1
     wait "$monitor_pid" 2>/dev/null || true
-    exec {mfd}<&-
+    exec 7<&-
     # The monitor marks a message read after printing it, so the kill can leave it unread: read it here, so the next --wait starts empty.
     BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" inbox >/dev/null 2>&1 || true
   done

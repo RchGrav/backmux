@@ -11,14 +11,34 @@
 static volatile sig_atomic_t g_fwd_pid = 0;
 static volatile sig_atomic_t g_init_pid = 0;
 static volatile sig_atomic_t g_parent_died = 0;
-static volatile sig_atomic_t g_pending_sig = 0;
+static volatile sig_atomic_t g_pending_mask = 0;
+
+enum {
+    PEND_TERM  = 1 << 0,
+    PEND_INT   = 1 << 1,
+    PEND_HUP   = 1 << 2,
+    PEND_QUIT  = 1 << 3,
+    PEND_WINCH = 1 << 4
+};
+
+static sig_atomic_t pending_bit_for(int sig) {
+    switch (sig) {
+    case SIGTERM:  return PEND_TERM;
+    case SIGINT:   return PEND_INT;
+    case SIGHUP:   return PEND_HUP;
+    case SIGQUIT:  return PEND_QUIT;
+    case SIGWINCH: return PEND_WINCH;
+    default:       return 0;
+    }
+}
 
 static void forward_signal(int sig) {
     pid_t p = (pid_t)g_fwd_pid;
     if (p > 0) {
         (void)kill(p, sig);
-    } else if (sig == SIGTERM || sig == SIGINT || sig == SIGHUP || sig == SIGQUIT) {
-        g_pending_sig = (sig_atomic_t)sig;
+    } else {
+        sig_atomic_t bit = pending_bit_for(sig);
+        if (bit) g_pending_mask |= bit;
     }
 }
 
@@ -43,10 +63,15 @@ static void install_signal_forwarders(pid_t child, bool outer_sup) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = forward_signal;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_RESTART;
-    /* Normal forwarded signals keep the caller's own grace period (no alarm). */
+    /* Normal forwarded signals keep the caller's own grace period (no alarm).
+     * Mask all 5 forwarded signals during forward_signal so a second early
+     * signal cannot interrupt g_pending_mask |= bit and erase a bit. */
     static const int sigs[] = {SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGWINCH};
+    sigemptyset(&sa.sa_mask);
+    for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+        sigaddset(&sa.sa_mask, sigs[i]);
+    }
+    sa.sa_flags = SA_RESTART;
     for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
         (void)sigaction(sigs[i], &sa, NULL);
     }
@@ -84,43 +109,6 @@ static void detach_stdio(void) {
     }
 }
 
-static void close_extra_fds_except2(int keep1, int keep2) {
-    if (keep2 <= 2 || keep2 == keep1) {
-        backmux_sandbox_close_extra_fds(keep1);
-        return;
-    }
-    if (keep1 <= 2) {
-        backmux_sandbox_close_extra_fds(keep2);
-        return;
-    }
-    int lo = keep1 < keep2 ? keep1 : keep2;
-    int hi = keep1 < keep2 ? keep2 : keep1;
-#ifdef SYS_close_range
-    long r1 = (lo > 3) ? syscall(SYS_close_range, 3U, (unsigned int)(lo - 1), 0U) : 0;
-    long r2 = (hi > lo + 1) ? syscall(SYS_close_range, (unsigned int)(lo + 1), (unsigned int)(hi - 1), 0U) : 0;
-    long r3 = syscall(SYS_close_range, (unsigned int)(hi + 1), ~0U, 0U);
-    if (r1 == 0 && r2 == 0 && r3 == 0) return;
-#endif
-    DIR *d = opendir("/proc/self/fd");
-    if (d) {
-        int dfd = dirfd(d);
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL) {
-            char *end = NULL;
-            long fd = strtol(ent->d_name, &end, 10);
-            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == lo || fd == hi) continue;
-            close((int)fd);
-        }
-        closedir(d);
-        return;
-    }
-    long max_fd = sysconf(_SC_OPEN_MAX);
-    if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
-    for (int fd = 3; fd < (int)max_fd; fd++) {
-        if (fd != lo && fd != hi) close(fd);
-    }
-}
-
 int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
                                    const char *home_dir, const char *root_dir,
                                    int keep_fd, const char *exec_path,
@@ -153,7 +141,7 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     (void)sigprocmask(SIG_BLOCK, &guard_set, NULL);
     g_init_pid = 0;
     g_parent_died = 0;
-    g_pending_sig = 0;
+    g_pending_mask = 0;
     install_signal_forwarders(0, true);
     pid_t init_pid = fork();
     if (init_pid < 0) {
@@ -186,20 +174,40 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
          * and r_p[0] open, close every other fd > 2, and detach stdio so
          * handshake/output EOF follow the workload. Hold forwarded signals until
          * PID 1 reports via r_p[0] that its signal forwarders are installed. */
-        close_extra_fds_except2(cfg->life_fd, r_p[0]);
+        backmux_sandbox_close_extra_fds_keep2(cfg->life_fd, r_p[0]);
         detach_stdio();
         (void)sigprocmask(SIG_UNBLOCK, &guard_set, NULL);
         char rdy = 0;
         while (read(r_p[0], &rdy, 1) < 0 && errno == EINTR) continue;
         close(r_p[0]);
+        sigset_t fwd_set;
+        sigemptyset(&fwd_set);
+        sigaddset(&fwd_set, SIGTERM);
+        sigaddset(&fwd_set, SIGINT);
+        sigaddset(&fwd_set, SIGHUP);
+        sigaddset(&fwd_set, SIGQUIT);
+        sigaddset(&fwd_set, SIGWINCH);
+        (void)sigprocmask(SIG_BLOCK, &fwd_set, NULL);
         g_fwd_pid = (sig_atomic_t)init_pid;
+        sig_atomic_t pend = g_pending_mask;
+        g_pending_mask = 0;
+        (void)sigprocmask(SIG_UNBLOCK, &fwd_set, NULL);
         if (g_parent_died) {
             (void)kill(init_pid, SIGTERM);
             alarm(1);
-        } else if (g_pending_sig > 0) {
-            int sig = (int)g_pending_sig;
-            g_pending_sig = 0;
-            (void)kill(init_pid, sig);
+        }
+        static const struct { sig_atomic_t bit; int sig; } pend_map[] = {
+            {PEND_WINCH, SIGWINCH},
+            {PEND_TERM,  SIGTERM},
+            {PEND_INT,   SIGINT},
+            {PEND_HUP,   SIGHUP},
+            {PEND_QUIT,  SIGQUIT},
+        };
+        for (size_t i = 0; i < sizeof(pend_map) / sizeof(pend_map[0]); i++) {
+            if (pend & pend_map[i].bit) {
+                if (g_parent_died && pend_map[i].sig == SIGTERM) continue;
+                (void)kill(init_pid, pend_map[i].sig);
+            }
         }
         int st = 0;
         while (waitpid(init_pid, &st, 0) < 0) {
@@ -228,7 +236,7 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     g_fwd_pid = 0;
     g_init_pid = 0;
     g_parent_died = 0;
-    g_pending_sig = 0;
+    g_pending_mask = 0;
     signal(SIGTERM, SIG_DFL);
     signal(SIGINT, SIG_DFL);
     signal(SIGHUP, SIG_DFL);
@@ -269,7 +277,7 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
 
     /* Close all inherited fds > 2 (including life_fd) except keep_fd and r_p[1]
      * before setting up the in-sandbox network bridge. */
-    close_extra_fds_except2(keep_fd, r_p[1]);
+    backmux_sandbox_close_extra_fds_keep2(keep_fd, r_p[1]);
 
     struct backmux_sandbox_net_bridge net_bridge;
     char n_err[256] = {0};
