@@ -38,7 +38,7 @@ struct mux_fx_slot {
     int rect_row, rect_col, rect_rows, rect_cols;
     int64_t real_anchor;
     int64_t virt_anchor;
-    int64_t stop_at_ms; /* > 0: auto-stop storm at this real timestamp */
+    int64_t stop_at_ms; /* > 0: auto-stop storm at this virtual timestamp */
     struct backmux_snapshot snap_from;
 };
 
@@ -47,6 +47,7 @@ struct mux_fx_pane_env {
     float dryness;      /* 0..1: idle/low-CPU dryness for burn conditions */
     float wetness;      /* 0..1: post-storm wet ground enabling typing ripples */
     int64_t last_io_ms;
+    int64_t env_at_ms;
     bool wet_ripple;    /* true if active ripple was started by post-storm wetness */
 };
 
@@ -110,6 +111,7 @@ void mux_fx_skip_on_input(struct mux *m);
 /* Event-driven PTY output & alt-screen hooks (mux_fx_weather.c). */
 void mux_fx_before_feed(struct mux *m, struct pane *p, const char *buf, size_t len, struct mux_fx_pre_feed *pre);
 void mux_fx_after_feed(struct mux *m, struct pane *p, size_t len, struct mux_fx_pre_feed *pre);
+void mux_fx_weather_decay_env(struct mux *m, struct pane *p);
 void mux_fx_on_storm_done(struct mux *m, const char *pane_id);
 
 /* Compositor loop and rendering hooks. */

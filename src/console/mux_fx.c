@@ -316,7 +316,7 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
     struct mux_fx *f = m->fx;
     if (!f || !f->fx_enabled) {
-        if (m) mux_notice(m, "Special effects are off");
+        mux_notice(m, "Special effects are off");
         return;
     }
     struct pane *p = m->active && m->active->visible ? m->active : NULL;
@@ -352,6 +352,7 @@ void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     if (!f || !m->active || !m->active->visible) return;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(f, m->active->id);
     if (!s || !s->fx || s->role != MUX_FX_PANE || s->kind != FX_RIPPLE) return;
+    mux_fx_weather_decay_env(m, m->active);
     if (fx_phase(s->fx) != FX_RUNNING) return;
     bool printable = (n == 1 && k[0] >= 0x20 && k[0] < 0x7f) || (n > 1 && k[0] >= 0xc0);
     if (!printable) return;
@@ -392,7 +393,8 @@ bool mux_fx_keeps_mux(const struct mux *m) {
 
 static int64_t slot_due(const struct mux_fx *f, const struct mux_fx_slot *s, int64_t now) {
     if (!s->fx) return -1;
-    int64_t due = fx_due_in(s->fx, mux_fx_virt_now(f, s, now));
+    int64_t vnow = mux_fx_virt_now(f, s, now);
+    int64_t due = fx_due_in(s->fx, vnow);
     if (due > 0) {
         if (f->speed == 0) due *= 2;
         else if (f->speed == 2) {
@@ -401,8 +403,14 @@ static int64_t slot_due(const struct mux_fx *f, const struct mux_fx_slot *s, int
         }
     }
     if (s->stop_at_ms > 0) {
-        int64_t rem = s->stop_at_ms - now;
-        if (rem < 0) rem = 0;
+        int64_t rem = s->stop_at_ms - vnow;
+        if (rem <= 0) {
+            rem = 0;
+        } else if (f->speed == 0) {
+            rem *= 2;
+        } else if (f->speed == 2) {
+            rem = (rem + 1) / 2;
+        }
         if (due < 0 || rem < due) due = rem;
     }
     return due;

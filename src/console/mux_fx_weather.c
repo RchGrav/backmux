@@ -16,7 +16,14 @@ static uint32_t next_rng(struct mux_fx *f) {
     return x;
 }
 
-static struct mux_fx_pane_env *env_for(struct mux_fx *f, const char *pane_id) {
+static struct mux_fx_pane_env *env_find(struct mux_fx *f, const char *pane_id) {
+    if (!f || !pane_id || !pane_id[0]) return NULL;
+    for (int i = 0; i < MUX_FX_WEATHER_MAX; i++)
+        if (!strcmp(f->env[i].pane_id, pane_id)) return &f->env[i];
+    return NULL;
+}
+
+static struct mux_fx_pane_env *env_for(struct mux_fx *f, const char *pane_id, int64_t now) {
     if (!f || !pane_id || !pane_id[0]) return NULL;
     int free_idx = -1;
     for (int i = 0; i < MUX_FX_WEATHER_MAX; i++) {
@@ -32,7 +39,43 @@ static struct mux_fx_pane_env *env_for(struct mux_fx *f, const char *pane_id) {
     memset(&f->env[idx], 0, sizeof(f->env[idx]));
     snprintf(f->env[idx].pane_id, sizeof(f->env[idx].pane_id), "%s", pane_id);
     f->env[idx].dryness = 0.5f; /* newly opened idle pane starts dry */
+    f->env[idx].env_at_ms = now;
     return &f->env[idx];
+}
+
+static void drop_wetness(struct mux *m, struct mux_fx_pane_env *env, const char *pane_id, float amount) {
+    if (env->wetness <= 0.0f || amount <= 0.0f) return;
+    env->wetness -= amount;
+    if (env->wetness <= 0.05f) {
+        env->wetness = 0.0f;
+        if (env->wet_ripple) {
+            env->wet_ripple = false;
+            struct mux_fx_slot *s = mux_fx_slot_for_pane(m->fx, pane_id);
+            if (s && s->role == MUX_FX_PANE && s->kind == FX_RIPPLE) {
+                fx_stop(s->fx, mux_fx_virt_now(m->fx, s, m->now));
+                m->dirty = true;
+            }
+        }
+    }
+}
+
+void mux_fx_weather_decay_env(struct mux *m, struct pane *p) {
+    if (!m || !m->fx || !p) return;
+    struct mux_fx_pane_env *env = env_find(m->fx, p->id);
+    if (!env) return;
+    int64_t dt = env->env_at_ms ? m->now - env->env_at_ms : 0;
+    if (dt < 0) dt = 0;
+    env->env_at_ms = m->now;
+    if (dt == 0) return;
+
+    /* Quiet / low-CPU intervals rebuild dryness for burn on full-screen start. */
+    if (dt > 3000 && p->cpu_pct <= 15) {
+        env->dryness += (float)dt * 0.00004f;
+        if (env->dryness > 1.0f) env->dryness = 1.0f;
+    }
+
+    /* Post-storm wetness dries over elapsed time. */
+    drop_wetness(m, env, p->id, (float)dt * 0.00005f);
 }
 
 void mux_fx_on_pane_gone(struct mux *m, const char *pane_id) {
@@ -91,7 +134,7 @@ static void start_tui_fx(struct mux *m, struct pane *p, enum fx_kind kind, struc
 
 static void update_weather(struct mux *m, struct pane *p, size_t bytes) {
     struct mux_fx *f = m->fx;
-    struct mux_fx_pane_env *env = env_for(f, p->id);
+    struct mux_fx_pane_env *env = env_for(f, p->id, m->now);
     if (!env) return;
 
     int64_t dt_pane = env->last_io_ms ? m->now - env->last_io_ms : 0;
@@ -105,53 +148,41 @@ static void update_weather(struct mux *m, struct pane *p, size_t bytes) {
     }
     f->atmo_at_ms = m->now;
 
-    /* Quiet / low-CPU intervals rebuild dryness for burn on full-screen start. */
-    if (dt_pane > 3000 && p->cpu_pct <= 15) {
-        env->dryness += (float)dt_pane * 0.00004f;
-        if (env->dryness > 1.0f) env->dryness = 1.0f;
-    }
+    /* Scale charge accumulation and storm roll by elapsed seconds (clamped to
+     * [0, 2.0]) so fragmented small PTY reads do not disproportionately charge
+     * or trigger storms. */
+    float dt_s = (float)dt_pane * 0.001f;
+    if (dt_s > 2.0f) dt_s = 2.0f;
 
     /* Output rate (bytes/sec, ignoring slow interactive typing < 512 B/s),
      * CPU load (>= 25%), and memory use (>= 75%) raise storm charge. */
     float rate_bps = dt_pane > 0 ? ((float)bytes * 1000.0f / (float)dt_pane) : 0.0f;
-    float rate_add = rate_bps >= 512.0f ? ((rate_bps > 65536.0f ? 65536.0f : rate_bps) / 65536.0f) * 0.16f : 0.0f;
+    float rate_add = rate_bps >= 512.0f
+                         ? ((rate_bps > 65536.0f ? 65536.0f : rate_bps) / 65536.0f) * 0.16f * dt_s
+                         : 0.0f;
     int cpu_pct = p->cpu_pct > m->sys_cpu ? p->cpu_pct : m->sys_cpu;
-    float cpu_add = cpu_pct >= 25 ? ((float)(cpu_pct - 25) / 75.0f) * 0.15f : 0.0f;
+    float cpu_add = cpu_pct >= 25 ? ((float)(cpu_pct - 25) / 75.0f) * 0.15f * dt_s : 0.0f;
     float mem_ratio = m->mem_total > 0 ? (float)m->mem_used / (float)m->mem_total : 0.0f;
-    float mem_add = mem_ratio >= 0.75f ? ((mem_ratio - 0.75f) / 0.25f) * 0.08f : 0.0f;
+    float mem_add = mem_ratio >= 0.75f ? ((mem_ratio - 0.75f) / 0.25f) * 0.08f * dt_s : 0.0f;
     float add = rate_add + cpu_add + mem_add;
     f->atmo_charge += add;
     if (f->atmo_charge > 1.0f) f->atmo_charge = 1.0f;
 
-    /* Post-storm typing ripples fade out as elapsed time and activity dry the pane. */
-    if (env->wetness > 0.0f) {
-        float dry_step = (float)dt_pane * 0.00005f + add * 0.6f;
-        env->wetness -= dry_step;
-        if (env->wetness <= 0.05f) {
-            env->wetness = 0.0f;
-            if (env->wet_ripple) {
-                env->wet_ripple = false;
-                struct mux_fx_slot *s = mux_fx_slot_for_pane(f, p->id);
-                if (s && s->role == MUX_FX_PANE && s->kind == FX_RIPPLE) {
-                    fx_stop(s->fx, mux_fx_virt_now(f, s, m->now));
-                    m->dirty = true;
-                }
-            }
-        }
-    }
+    /* Active output further dries post-storm wetness (time decay ran earlier). */
+    drop_wetness(m, env, p->id, add * 0.6f);
 
     if (!f->fx_weather || f->atmo_charge < 0.75f || add <= 0.0f) return;
     if (!p->visible || p->rows < 2 || p->cols < 4) return;
     if (mux_fx_slot_for_pane(f, p->id) != NULL) return;
 
-    uint32_t roll = next_rng(f) % 1000u;
-    uint32_t thresh = (uint32_t)((f->atmo_charge - 0.70f) * 350.0f);
-    if (roll < thresh) {
+    float p_trigger = (f->atmo_charge - 0.70f) * 0.35f * dt_s;
+    float roll = (float)(next_rng(f) & 0xFFFFFFu) / 16777216.0f;
+    if (roll < p_trigger) {
         struct mux_fx_slot *s = mux_fx_slot_alloc(f, p->id);
         snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
         if (mux_fx_slot_start(m, s, FX_STORM, MUX_FX_PANE)) {
             int64_t dur = 2500 + (int64_t)(f->atmo_charge * 3500.0f);
-            s->stop_at_ms = m->now + dur;
+            s->stop_at_ms = mux_fx_virt_now(f, s, m->now) + dur;
             env->wetness = 1.0f;
             env->dryness = 0.0f;
             f->atmo_charge *= 0.25f;
@@ -165,11 +196,12 @@ void mux_fx_after_feed(struct mux *m, struct pane *p, size_t len, struct mux_fx_
         if (pre->has_snap) backmux_snapshot_free(&pre->snap);
         return;
     }
+    mux_fx_weather_decay_env(m, p);
     if (pre->has_snap) {
         struct backmux_screen_modes after = {0};
         backmux_screen_modes(p->scr, &after);
         if (after.alt_screen != pre->alt_before) {
-            struct mux_fx_pane_env *env = env_for(f, p->id);
+            struct mux_fx_pane_env *env = env_for(f, p->id, m->now);
             if (!pre->alt_before && after.alt_screen) {
                 /* Full-screen program starts: burn when the pane is dry. */
                 if (!env || (env->dryness >= 0.2f && env->wetness <= 0.1f)) {
@@ -190,7 +222,7 @@ void mux_fx_after_feed(struct mux *m, struct pane *p, size_t len, struct mux_fx_
 void mux_fx_on_storm_done(struct mux *m, const char *pane_id) {
     struct mux_fx *f = m->fx;
     if (!f || !f->fx_enabled || !f->fx_weather) return;
-    struct mux_fx_pane_env *env = env_for(f, pane_id);
+    struct mux_fx_pane_env *env = env_for(f, pane_id, m->now);
     if (!env || env->wetness <= 0.15f) return;
     struct mux_fx_slot *s = mux_fx_slot_alloc(f, pane_id);
     snprintf(s->pane_id, sizeof(s->pane_id), "%s", pane_id);

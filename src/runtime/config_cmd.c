@@ -14,11 +14,13 @@ static const char config_usage[] =
     "usage: backmux config get <setting>\n"
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
-    "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
-    "          agent-features on|off, default-agent ID, default-policy NAME, start shell|interface, wizard done|skipped,\n"
-    "          export-crt on|off, export-dest DIR, export-speed N, export-font-size fit|8..128,\n"
-    "          export-autoplay on|off, export-loop on|off, export-controls 0..127,\n"
-    "          fx on|off, fx-speed slow|medium|fast, fx-attach on|off, fx-detach on|off,\n"
+    "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off,\n"
+    "          autokey on|off, agent-features on|off, default-agent ID,\n"
+    "          default-policy NAME, start shell|interface, wizard done|skipped,\n"
+    "          export-crt on|off, export-dest DIR, export-speed N,\n"
+    "          export-font-size fit|8..128, export-autoplay on|off,\n"
+    "          export-loop on|off, export-controls 0..127, fx on|off,\n"
+    "          fx-speed slow|medium|fast, fx-attach on|off, fx-detach on|off,\n"
     "          fx-kill on|off, fx-tui on|off, fx-weather on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */

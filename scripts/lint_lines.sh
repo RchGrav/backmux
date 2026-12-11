@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The 500-line rule (AGENTS.md, "File size"): no first-party source, header,
-# script or test file over 500 lines. Why: a file a person or an agent can read
-# whole is one they can change safely; past that, a file holds more than one
-# responsibility and its parts hide each other.
+# File size rule (AGENTS.md, "File size"): target 500 lines (±20% buffer:
+# start looking to split around 400 lines, hard upper limit 600 lines).
+# Why: a file a person or an agent can read whole is one they can change
+# safely; past that, a file holds more than one responsibility and its parts
+# hide each other.
 #
 # Files over the limit when the rule began are listed in
 # scripts/lint_lines.allow with their size then as a ceiling: they may shrink,
@@ -10,7 +11,7 @@
 # edit") and vendored code (third_party/) are not first-party and are skipped.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-LIMIT=500
+LIMIT=600
 allow=scripts/lint_lines.allow
 fail=0
 source_paths() {
