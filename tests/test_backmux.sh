@@ -7216,6 +7216,8 @@ run_test "end waits for the program's exit on events, not a timer" test_end_wait
 run_test "wait --exit waits for the exit on events, not a timer, and removes an --rm process" test_wait_exit_waits_on_events
 run_test "end on several waits on events, not a timer, for processes that ignore SIGTERM" test_end_several_waits_on_events
 run_test "the watcher of a detached --rm process waits on events, not a timer" test_rm_watcher_waits_on_events
+run_test "end on several returns once each target's process group is gone, not at the time limit" test_end_several_waits_for_groups
+run_test "the watcher of a detached --rm process removes it once its whole process group has ended" test_rm_watcher_waits_for_the_group
 run_test "inbox --wait waits on events: no timer wakes with nothing unread, and a reply ends it at once" test_inbox_wait_on_events
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver

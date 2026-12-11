@@ -126,9 +126,6 @@ static void spawn_auto_remove_watcher(const struct backmux_store *store, const s
     backmux_close_stdio_to_devnull();
     struct backmux_store watch_store = *store;
     struct backmux_run_record watch_record = *record;
-    struct backmux_record_watch rw; /* the program's exit or a record change wakes the wait */
-    backmux_record_watch_init(&rw, watch_store.record_dir);
-    (void)backmux_record_watch_arm(&rw, backmux_record_watch_pid(&watch_record)); /* before the check */
     for (;;) {
         char boot[128];
         const char *boot_id = backmux_boot_id_or_null(boot);
@@ -140,7 +137,7 @@ static void spawn_auto_remove_watcher(const struct backmux_store *store, const s
             backmux_auto_remove_settle(&watch_store, watch_record.id, 2000);
             _exit(0);
         }
-        backmux_record_watch_wait(&rw, -1);
+        backmux_wait_program_gone(&watch_record);
     }
 }
 

@@ -118,6 +118,40 @@ PY
   "$BACKMUX_TEST_BIN" delete evstub1 evstub2 >/dev/null 2>&1 || true
 }
 
+# end on several, where each program dies at the signal and another process
+# of its group exits 1 s later: end returns once both groups are gone, not
+# at the 5 s limit.
+test_end_several_waits_for_groups() {
+  local i
+  for i in 1 2; do
+    "$BACKMUX_TEST_BIN" -d --name "evgrp$i" -- /bin/sh -c '(trap "sleep 1; exit 0" TERM; sleep 30 & wait) & exec sleep 30' >/dev/null || return 1
+  done
+  sleep 0.3 # each group's subshell has set its trap
+  python3 - "$BACKMUX_TEST_BIN" <<'PY' || return 1
+import subprocess, sys, time
+start = time.monotonic()
+p = subprocess.run([sys.argv[1], "end", "evgrp1", "evgrp2"], capture_output=True, text=True)
+took = time.monotonic() - start
+print(f"end: rc={p.returncode} took={took:.2f}s {p.stderr.strip()}")
+sys.exit(0 if p.returncode == 0 and 0.8 <= took < 3.5 else 1)
+PY
+  "$BACKMUX_TEST_BIN" delete evgrp1 evgrp2 >/dev/null 2>&1 || true
+}
+
+# An --rm process whose program exits while another process of its group
+# runs on: the watcher removes the record once that process has ended too.
+# Nothing else may remove it here (backmux wait --exit would).
+test_rm_watcher_waits_for_the_group() {
+  local out id json
+  out=$("$BACKMUX_TEST_BIN" -d --rm -- /bin/sh -c 'sleep 1 & exit 0' 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
+  id=$(printf '%s\n' "$out" | extract_id)
+  json=$(record_path "$id" "$HOME/.local/state/backmux") || { printf '%s\n' "$out" >&2; return 1; }
+  sleep 0.5
+  [ -f "$json" ] || { echo "--rm removed the record while its group still ran" >&2; return 1; }
+  sleep 0.7 # the group's sleep 1 has ended
+  path_absent_soon "$json" || { echo "--rm did not remove $json after its group ended" >&2; return 1; }
+}
+
 # The watcher that removes a detached --rm process when it ends sleeps until
 # then: no Backmux process of it wakes on a timer while it runs.
 test_rm_watcher_waits_on_events() {
