@@ -171,15 +171,18 @@ static void crt_on_paint(struct fx *f, const struct backmux_snapshot *in, const 
         float scan = 0.28f * (1.0f - fx_smoothstep(ON_OPEN, ON_END, t));
         float bar_y = (t - ON_OPEN) / (ON_END - ON_OPEN) * ((float)f->rows + 8.0f) - 4.0f;
         float bar = 0.18f * (1.0f - fx_smoothstep(ON_END - 0.4f, ON_END, t)) * (t > ON_OPEN);
-        struct fx_ramp lines; /* the scan lines: the same tint for every cell of an odd row */
+        /* the scan lines: the same tint for every cell of an odd row. Why the
+         * text only: a scan line is a row of text tall here, and on a window
+         * with its own background, such as chat, darker rows read as stripes. */
+        struct fx_ramp lines;
         lines.made = false;
-        fx_tint_ramp(&lines, GLASS, scan * 0.5f, scan);
+        fx_tint_ramp(&lines, GLASS, scan * 0.5f, 0.0f);
         for (int r = 0; r < f->rows; r++) {
             float lit = bar * fx_smoothstep(4.0f, 0.0f, fabsf((float)r - bar_y));
             for (int c = 0; c < f->cols; c++) {
                 struct backmux_cell *d = fx_at(out, r, c);
                 if (r % 2) fx_ramp_cell(f, &lines, d);
-                fx_light(f, d, PHOSPHOR, lit, lit * 0.6f);
+                fx_light(f, d, PHOSPHOR, lit, 0.0f); /* the bar too: a band of lit background reads as a box */
                 if (snow > 0.0f && fx_randf(f) < snow) {
                     float v = fx_randf(f);
                     fx_glyph(out, r, c, (uint32_t[]){0x2591, 0x00b7, 0x2027, 0x2591}[fx_randi(f, 0, 3)],
