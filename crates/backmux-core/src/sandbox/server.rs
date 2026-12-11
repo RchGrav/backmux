@@ -26,6 +26,19 @@ const MAX_ACTIVE_CONNS: usize = 64;
 const MAX_PORT_CONNS: usize = 64;
 const ACCEPT_ERR_BACKOFF: Duration = Duration::from_millis(50);
 
+/// After an accept error: true to accept again at once (a client that hung
+/// up before its accept, or a signal). Out of descriptors or memory, no event
+/// reports one freed: wait 50 ms, less if the life pipe closes, then false.
+fn retry_accept(e: &io::Error, life_fd: libc::c_int) -> bool {
+    if e.kind() == io::ErrorKind::Interrupted || matches!(e.raw_os_error(), Some(libc::ECONNABORTED | libc::EPROTO)) {
+        return true;
+    }
+    let mut pfd = libc::pollfd { fd: life_fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: pfd is one valid pollfd; poll ignores a negative fd and just waits.
+    unsafe { libc::poll(&mut pfd, 1, ACCEPT_ERR_BACKOFF.as_millis() as libc::c_int) };
+    false
+}
+
 #[derive(Debug, Clone)]
 pub struct PortForward {
     pub host_ip: String,
@@ -361,11 +374,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                         }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(_) => {
-                        // No OS event reports a freed descriptor after EMFILE/ENFILE.
-                        thread::sleep(ACCEPT_ERR_BACKOFF);
-                        break;
-                    }
+                    Err(e) => if retry_accept(&e, cfg.life_fd) { continue } else { break },
                 }
             }
         }
@@ -378,11 +387,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                         handle_ctl_client(stream, &policy);
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(_) => {
-                        // No OS event reports a freed descriptor after EMFILE/ENFILE.
-                        thread::sleep(ACCEPT_ERR_BACKOFF);
-                        break;
-                    }
+                    Err(e) => if retry_accept(&e, cfg.life_fd) { continue } else { break },
                 }
             }
         }
@@ -405,11 +410,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                                 });
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(_) => {
-                            // No OS event reports a freed descriptor after EMFILE/ENFILE.
-                            thread::sleep(ACCEPT_ERR_BACKOFF);
-                            break;
-                        }
+                        Err(e) => if retry_accept(&e, cfg.life_fd) { continue } else { break },
                     }
                 }
             }
@@ -433,11 +434,7 @@ pub fn run_proxy_server(cfg: ProxyServerConfig) -> Result<(), String> {
                                 });
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(_) => {
-                            // No OS event reports a freed descriptor after EMFILE/ENFILE.
-                            thread::sleep(ACCEPT_ERR_BACKOFF);
-                            break;
-                        }
+                        Err(e) => if retry_accept(&e, cfg.life_fd) { continue } else { break },
                     }
                 }
             }
@@ -496,3 +493,7 @@ pub fn reload_proxy(
 #[cfg(test)]
 #[path = "server_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "server_accept_tests.rs"]
+mod accept_tests;

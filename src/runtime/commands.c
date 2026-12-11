@@ -55,24 +55,30 @@ bool backmux_call_still_running(const struct backmux_store *store, const char *i
     return running;
 }
 
-static void nap_ms(long ms) {
-    struct timespec sl = {.tv_sec = 0, .tv_nsec = ms * 1000000L};
-    while (nanosleep(&sl, &sl) != 0 && errno == EINTR) {
-        continue;
+/* Looks at the record until LOOK is satisfied or LIMIT_MS pass. A change in
+ * the record folder or the program's exit wakes each look; the watch is set
+ * before the first look. */
+static void watch_record(const struct backmux_store *store, const struct backmux_run_record *r, int64_t limit_ms,
+                         bool (*look)(const struct backmux_store *, const char *, void *), void *ctx) {
+    struct backmux_record_watch rw;
+    backmux_record_watch_init(&rw, store->record_dir);
+    (void)backmux_record_watch_arm(&rw, backmux_record_watch_pid(r));
+    for (int64_t until = backmux_monotonic_ms() + limit_ms, left; !look(store, r->id, ctx);) {
+        if ((left = until - backmux_monotonic_ms()) <= 0) break;
+        backmux_record_watch_wait(&rw, left);
     }
+    backmux_record_watch_close(&rw);
 }
 
-/* Wait for the broker to publish the exit status after saving its final screen. */
-static void await_exit_record(const struct backmux_store *store, const char *id) {
-    for (int i = 0; i < 30; i++) {
-        struct backmux_run_record r;
-        char path[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return;
-        bool marked = r.has_exit_code;
-        backmux_free_run_record(&r);
-        if (marked) return;
-        nap_ms(100);
-    }
+/* The broker publishes the exit status after saving its final screen. */
+static bool exit_stamped(const struct backmux_store *store, const char *id, void *ctx) {
+    (void)ctx;
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return true;
+    bool marked = r.has_exit_code;
+    backmux_free_run_record(&r);
+    return marked;
 }
 
 /* The broker stamps the program's exit in the record when it reaps it. A
@@ -95,6 +101,10 @@ static bool program_ended(enum run_state st) {
     return st == STATE_EXITED || st == STATE_STALE || st == STATE_FAILED;
 }
 
+static bool looks_ended(const struct backmux_store *store, const char *id, void *state) {
+    return program_ended(*(enum run_state *)state = program_state(store, id));
+}
+
 static enum run_state after_attach(const struct backmux_invocation *inv, const struct backmux_store *store,
                                   const struct backmux_run_record *r, const char *label, bool unseen,
                                   bool *console_closed) {
@@ -104,12 +114,9 @@ static enum run_state after_attach(const struct backmux_invocation *inv, const s
      * can come: the program ended, or closed its terminal and runs on. */
     bool closed = unseen || program_ended(state) || (lstat(r->console_sock, &st) != 0 && errno == ENOENT);
     /* A console that closed under a running program is most often a program
-     * on its way out: give it a moment to be gone before saying it runs on. */
-    for (int i = 0; !program_ended(state) && closed && i < 10; i++) {
-        nap_ms(100);
-        state = program_state(store, r->id);
-    }
-    if (program_ended(state)) await_exit_record(store, r->id);
+     * on its way out: give it up to 1 s to be gone before saying it runs on. */
+    if (!program_ended(state) && closed) watch_record(store, r, 1000, looks_ended, &state);
+    if (program_ended(state)) watch_record(store, r, 3000, exit_stamped, NULL);
     /* The terminal stays as the attach left it: the screen from before the
      * attach, or inline, what the program wrote. The program's saved last
      * screen is not printed over it; backmux peek and backmux logs show it.

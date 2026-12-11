@@ -100,6 +100,9 @@ struct broker {
     int64_t sent_ms[BROKER_MSG_RATE];
     int sent_idx;
     uint32_t msg_count; /* feeds each message's id */
+    int64_t sender_due; /* the oldest message waits on its sender's record until then (0: it does not) */
+    struct backmux_event_watch sender_watch; /* armed while it waits: a record write wakes the loop */
+    int sender_fd;
     struct chat *chat;  /* optional broker-hosted chat (options->chat) */
     off_t log_start;
     uint64_t log_offset;
@@ -908,53 +911,6 @@ static int64_t wait_due_in(const struct broker *b, const struct control_client *
     return due < 0 ? 0 : due;
 }
 
-struct name_lookup {
-    const char *name;
-    char id[ID_STR_LEN];
-    int matches;
-};
-
-static int match_record_name(const char *id, const char *path, struct backmux_run_record *r, void *ctx) {
-    (void)path;
-    struct name_lookup *nl = ctx;
-    if (!r) return 0; /* a corrupt record */
-    if (r->has_name && !strcmp(r->name, nl->name)) {
-        snprintf(nl->id, sizeof(nl->id), "%s", id);
-        nl->matches++;
-    }
-    return 0;
-}
-
-/* Who is speaking: the sender's process (its BACKMUX_ID, or a name), named as
- * its record names it now - so a renamed process is shown, and answered, by its
- * new name. Not a proof: anything that can reach this console runs as the
- * console's user (the socket admits no one else), and could as well type
- * any text with backmux send. Why no more than that: the session and
- * ancestry check this replaced guarded only against the user's own
- * processes, cost every agent a longer header and a verify step, and read
- * as "safe" when it meant only "from". 1 found, -1 no record (yet: a process
- * that messages the moment it starts can beat its own record write), 0 not
- * one process. */
-static int resolve_sender(const struct broker *b, const char *claim, char *label, size_t n, char id[ID_STR_LEN]) {
-    label[0] = '\0';
-    id[0] = '\0';
-    if (!b->store) return 0;
-    if (backmux_resolve_record_id(b->store->record_dir, claim, id, ID_STR_LEN) != 0) {
-        struct name_lookup nl = {.name = claim};
-        (void)backmux_for_each_record(b->store->record_dir, match_record_name, &nl);
-        if (nl.matches != 1) return nl.matches == 0 ? -1 : 0;
-        memcpy(id, nl.id, ID_STR_LEN);
-    }
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(b->store->record_dir, id, &r, path, sizeof(path)) != 0) return -1;
-    char display[ID_DISPLAY_HEX_LEN + 1];
-    backmux_run_id_display(r.id, display);
-    snprintf(label, n, "%s", r.has_name && r.name[0] ? r.name : display);
-    backmux_free_run_record(&r);
-    return 1;
-}
-
 static void handle_msg(struct broker *b, struct control_client *c, const char *args, char *body) {
     if (b->target_done) {
         control_replyf(c, "error the process has ended\n");
@@ -1139,28 +1095,39 @@ static void pump_msgs(struct broker *b, int64_t now) {
     if (!oldest || b->target_done) return;
     /* Name the sender at delivery: by now a just-launched sender's record
      * exists. If it still has none, give it up to 2 s before deciding. */
+    const char *dir = b->store ? b->store->record_dir : NULL;
     char label[BACKMUX_AT_MACHINE_MAX] = "", sender_id[BACKMUX_AT_MACHINE_MAX] = "";
-    int found = oldest->has_claim ? resolve_sender(b, oldest->claim, label, sizeof(label), sender_id) : 0;
+    int found = oldest->has_claim ? backmux_broker_resolve_sender(dir, oldest->claim, label, sizeof(label), sender_id) : 0;
     if (oldest->operator) {
         /* an operator has no record to look up: its name is its address */
         found = 1;
         snprintf(label, sizeof(label), "%.*s", (int)sizeof(label) - 1, oldest->claim);
         snprintf(sender_id, sizeof(sender_id), "%.*s", (int)sizeof(sender_id) - 1, oldest->claim);
     }
-    if (found == -1 && now - oldest->start_ms < BROKER_MSG_SENDER_GRACE_MS) return;
+    if (found == -1 && now - oldest->start_ms < BROKER_MSG_SENDER_GRACE_MS) {
+        if (b->sender_fd < 0 && (b->sender_fd = backmux_broker_sender_watch_fd(&b->sender_watch, dir)) >= 0)
+            found = backmux_broker_resolve_sender(dir, oldest->claim, label, sizeof(label), sender_id); /* armed, then looked again */
+        b->sender_due = oldest->start_ms + BROKER_MSG_SENDER_GRACE_MS;
+        if (found == -1) return;
+    }
+    if (b->sender_fd >= 0) backmux_event_watch_close(&b->sender_watch);
+    b->sender_fd = -1;
+    b->sender_due = 0;
     deliver_msg(b, oldest, found == 1 ? label : NULL, sender_id);
 }
 
-static int64_t msgs_due_in(const struct broker *b) {
-    int64_t due = INT64_MAX;
+static int64_t msgs_due_in(const struct broker *b, int64_t now) {
     for (int i = 0; i < BROKER_MAX_MSGS; i++) {
-        const struct pending_msg *m = &b->msgs[i];
-        if (!m->used) continue;
-        /* Delivered at once; one still here waits on its sender's record. */
-        int64_t d = m->has_claim ? 50 : 0;
-        if (d < due) due = d;
+        if (!b->msgs[i].used) continue;
+        /* Delivered at once, unless the oldest waits on its sender's record:
+         * then a record write wakes the loop, or the 2 s run out. Where no
+         * watch could be set (out of inotify watches), look every 50 ms. */
+        if (!b->sender_due) return 0;
+        int64_t due = b->sender_due - now;
+        if (b->sender_fd < 0 && due > 50) due = 50;
+        return due < 0 ? 0 : due;
     }
-    return due < 0 ? 0 : due;
+    return INT64_MAX;
 }
 
 static void dispatch_control(struct broker *b, struct control_client *c) {
@@ -1450,6 +1417,12 @@ static void broker_serve(struct broker *b) {
     for (int i = 0; i < BROKER_MAX_CONTROL; i++) ctl[i].fd = -1;
     b->ctl = ctl;
     b->last_output_ms = now_ms();
+    backmux_event_watch_init(&b->sender_watch);
+    b->sender_fd = -1;
+    /* The program's exit wakes the loop (a pidfd, or a kqueue on macOS), armed before the first look. */
+    struct backmux_event_watch ew;
+    backmux_event_watch_init(&ew);
+    bool exit_watched = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target);
     while (1) {
         if (!b->target_done) reap_target(b, false);
 
@@ -1460,6 +1433,10 @@ static void broker_serve(struct broker *b) {
         pfds[nfds++] = (struct pollfd){.fd = b->ep.err_fd, .events = POLLIN};
         nfds_t listener_idx = nfds;
         pfds[nfds++] = (struct pollfd){.fd = b->listener, .events = POLLIN};
+        nfds_t exit_idx = nfds, sender_idx = nfds + 1;
+        bool watch_exit = exit_watched && !b->target_done && b->target > 0;
+        pfds[nfds++] = (struct pollfd){.fd = !watch_exit ? -1 : ew.pid_fd >= 0 ? ew.pid_fd : ew.watch_fd, .events = POLLIN};
+        pfds[nfds++] = (struct pollfd){.fd = b->sender_fd, .events = POLLIN};
         int client_idx = -1;
         if (cl.fd >= 0) {
             /* Poll for disconnects after the client closes its input. */
@@ -1475,10 +1452,15 @@ static void broker_serve(struct broker *b) {
             pfds[nfds++] = (struct pollfd){.fd = b->ep.in_fd, .events = POLLOUT};
         }
         int64_t now = now_ms();
-        int64_t timeout = 1000;
-        int64_t msg_due = msgs_due_in(b);
+        /* Wait for an event. Time limits only these: output after the exit
+         * (one quiet second ends it), a request arriving after the output
+         * ended, and an exit with no event (no pidfd before Linux 5.3). */
+        int64_t timeout = b->target_done || (!watch_exit && b->target > 0) ? 1000 : INT64_MAX;
+        if (b->eof_ms && b->eof_ms + BROKER_SNIFF_MS - now < timeout) timeout = b->eof_ms + BROKER_SNIFF_MS - now;
+        int64_t msg_due = msgs_due_in(b, now);
         if (msg_due < timeout) timeout = msg_due;
-        if (b->initial_input && timeout > 50) timeout = 50; /* watch for the prompt */
+        /* Watch for the prompt: no event reports a terminal leaving canonical mode. */
+        if (b->initial_input && timeout > 50) timeout = 50;
         for (int i = 0; i < BROKER_MAX_CONTROL; i++) {
             ctl_idx[i] = -1;
             if (ctl[i].fd < 0) continue;
@@ -1517,7 +1499,10 @@ static void broker_serve(struct broker *b) {
 
         timeout = backmux_shell_exec_timeout(b->shell_exec, timeout);
         timeout = backmux_recorder_tick(&b->rec, b->screen, timeout);
-        int pr = poll(pfds, nfds, (int)timeout);
+#if defined(__APPLE__)
+        if (b->fifo_writer >= 0 && timeout > 1000) timeout = 1000; /* FIFO hang-ups: the quiet pass below */
+#endif
+        int pr = poll(pfds, nfds, timeout < 0 ? 0 : timeout > INT_MAX ? -1 : (int)timeout);
         if (pr < 0) {
             if (errno == EINTR) {
                 continue;
@@ -1526,6 +1511,8 @@ static void broker_serve(struct broker *b) {
         }
         pump_shell_exec(b);
         bool quiet = pr == 0;
+        if (pr > 0 && pfds[exit_idx].revents) reap_target(b, true); /* it has exited: no wait */
+        if (pr > 0 && pfds[sender_idx].revents) (void)backmux_event_watch_drain(&b->sender_watch);
         if (b->chat) {
             if (pr > 0) chat_poll_done(b->chat, pfds + chat_idx, chat_nfds, now_ms());
             chat_tick(b->chat, now_ms());
@@ -1722,8 +1709,7 @@ static void broker_serve(struct broker *b) {
      * The screen is saved at once. An exiting program is reaped on its exit event
      * (at most 500 ms), and its exit is recorded before the console closes. */
     write_final_screen(b);
-    struct backmux_event_watch ew;
-    backmux_event_watch_init(&ew);
+    backmux_event_watch_close(&b->sender_watch);
     bool armed = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target); /* armed before the check */
     reap_target(b, false);
     for (int64_t until = now_ms() + 500; armed && !b->target_done && b->target > 0 && now_ms() < until;) {
