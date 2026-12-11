@@ -411,7 +411,8 @@ pub fn load_registry_cached_only_with(home: &Path, file_override: Option<&Path>)
     if home.is_absolute() {
         let cpath = cache_path(home);
         if let Ok(text) = fs::read_to_string(&cpath) {
-            if let Ok(reg) = parse_registry(&text) {
+            if let Ok(mut reg) = parse_registry(&text) {
+                apply_pinned_adapter_versions(&mut reg);
                 return reg;
             }
         }

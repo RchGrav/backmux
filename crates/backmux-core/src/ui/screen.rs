@@ -274,7 +274,8 @@ pub fn render_inline_chrome(frame: &mut Frame<'_>, chrome: &ChromeView<'_>) {
     let rule = "─".repeat(area.width as usize);
     let rule_style = Style::default().fg(Color::DarkGray);
     frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[2]);
-    render_input_area(frame, chunks[3], chrome.input);
+    let ghost = ghost_completion_suffix(chrome.input, chrome.popup);
+    render_input_area(frame, chunks[3], chrome.input, ghost.as_deref());
     if let Some(pos) = popup_cursor {
         frame.set_cursor_position(pos);
     }
@@ -323,7 +324,37 @@ fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> O
     }
 }
 
-fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState) {
+fn ghost_completion_suffix(input: &InputState, popup: &InlinePopup<'_>) -> Option<String> {
+    let lines = input.lines();
+    let (row, col) = input.cursor();
+    let line = lines.get(row)?;
+    if col != line.len() {
+        return None;
+    }
+    match popup {
+        InlinePopup::CommandMenu(menu) if lines.len() == 1 => {
+            let item = menu.selected_item()?;
+            let full = item.completion_text();
+            let full = full.trim_end();
+            full.strip_prefix(line)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }
+        InlinePopup::FileComplete(complete) => {
+            let (start, end, path) = complete.accept_selection()?;
+            if end != col || start > end {
+                return None;
+            }
+            let typed = &line[start..end];
+            path.strip_prefix(typed)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }
+        _ => None,
+    }
+}
+
+fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState, ghost: Option<&str>) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -334,21 +365,30 @@ fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState) {
     let scroll_top = input.adjust_scroll(wrapped.cursor_vrow, visible_rows, wrapped.rows.len());
 
     let bg = Style::default().bg(PROMPT_BG);
+    let text_style = Style::default().fg(Color::White).bg(PROMPT_BG);
+    let ghost_style = Style::default().fg(Color::DarkGray).bg(PROMPT_BG);
     let prompt_style = Style::default()
         .fg(Color::Green)
         .bg(PROMPT_BG)
         .add_modifier(Modifier::BOLD);
     let mut rendered = Vec::with_capacity(visible_rows);
-    for vrow in wrapped.rows.iter().skip(scroll_top).take(visible_rows) {
+    for (idx, vrow) in wrapped.rows.iter().enumerate().skip(scroll_top).take(visible_rows) {
         let prefix = if vrow.is_first { "> " } else { "  " };
         let seg = &input.lines()[vrow.logical_row][vrow.start_byte..vrow.end_byte];
-        rendered.push(
-            Line::from(vec![
-                Span::styled(prefix, prompt_style),
-                Span::styled(seg.to_string(), bg),
-            ])
-            .style(bg),
-        );
+        let mut spans = vec![
+            Span::styled(prefix, prompt_style),
+            Span::styled(seg.to_string(), text_style),
+        ];
+        if idx == wrapped.cursor_vrow {
+            if let Some(g) = ghost {
+                let avail = inner_w.saturating_sub(wrapped.cursor_vcol);
+                let shown: String = g.chars().take(avail).collect();
+                if !shown.is_empty() {
+                    spans.push(Span::styled(shown, ghost_style));
+                }
+            }
+        }
+        rendered.push(Line::from(spans).style(bg));
     }
     frame.render_widget(Paragraph::new(rendered).style(bg), area);
 

@@ -123,8 +123,11 @@ Pass --sandbox to isolate the program inside a default-deny root filesystem
 read-only system directories, minimal /dev with a private /dev/pts, private
 /tmp and /var/tmp, the working directory (or git worktree), read-only host
 toolchains, and the matched harness's state are mounted. Host /home, /mnt,
-/media, /srv, and /run are absent; dangerous cwd or -v sources (/, host HOME,
-or store/config/vault ancestors) are refused.
+/media, /srv, and /run are absent; dangerous cwd (/, or store/config/vault
+paths) and dangerous -v sources (/, host HOME, or store/config/vault ancestors)
+are refused. When cwd is host HOME, Backmux mounts host HOME directly while
+masking Backmux's store, config, and vault plus host credential paths (~/.ssh,
+~/.aws, ~/.gnupg, ~/.netrc, ~/.git-credentials, ~/.docker/config.json).
 
 Under --sandbox, HOME is an empty per-launch disk directory that Backmux
 deletes on exit. Build and package caches (~/.npm, ~/.cache, ~/.cargo) write
@@ -143,12 +146,12 @@ agent can still write claude projects/*/memory, codex memories databases,
 new files at the top of those folders, and the working directory's own
 .claude/ or AGENTS.md, and the person's own agents read them later.
 
-Because host HOME is hidden, ~/bin, dangling symlinks in ~/.local/bin (such
-as uv or pipx tools pointing into ~/.local/share), host credentials (~/.ssh,
-~/.aws, ~/.netrc), and sibling repositories are not visible by default. Pass
--v HOST:TARGET[:ro] to expose needed directories (for example
--v ~/bin:~/bin:ro or a sibling repo) and --secret ENV=NAME to inject vault
-credentials. Container images, -P/--publish-all, --privileged, and capability
+When cwd is not host HOME, host credentials (~/.ssh, ~/.aws, ~/.netrc), ~/bin,
+and sibling repositories stay hidden by default while ~/.local/bin (read-only)
+and toolchain data dirs (~/.local/share/uv, pipx, mise, pnpm) remain usable via
+read-only or ephemeral tmpfs overlays. Pass -v HOST:TARGET[:ro] to expose
+needed directories (for example -v ~/bin:~/bin:ro or a sibling repo) and
+--secret ENV=NAME to inject vault credentials. Container images, -P/--publish-all, --privileged, and capability
 flags remain refused. Programs normally start in the current working
 directory; launches under sudo start in /. Use a shell or program option to
 change directories when needed.

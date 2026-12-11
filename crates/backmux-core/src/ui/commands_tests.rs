@@ -167,9 +167,22 @@ fn agent_commands_collisions_and_dot_commands_route_correctly() {
         submit("/review src", &cwd, Some(&fake), &cmds, false),
         CommandAction::Prompt("/review src".into())
     );
-    assert_eq!(
+    assert!(matches!(
         submit("/help", &cwd, Some(&fake), &cmds, false),
-        CommandAction::Prompt("/help".into())
+        CommandAction::Append(_)
+    ));
+    assert!(matches!(
+        submit("/help permissions", &cwd, Some(&fake), &cmds, false),
+        CommandAction::Append(ref entries)
+            if entries.iter().any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("Related:")))
+    ));
+    assert_eq!(
+        submit("/attach", &cwd, Some(&fake), &cmds, false),
+        CommandAction::PickTarget { input: "/attach".into(), cmd: "attach".into() }
+    );
+    assert_eq!(
+        crate::ui::help_topics::reformat_for_interface("Run backmux attach foo or backmux list"),
+        "Run /attach foo or /list"
     );
     assert!(matches!(
         submit("/help", &cwd, Some(&fake), &cmds, true),

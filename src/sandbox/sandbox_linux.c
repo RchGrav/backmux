@@ -236,12 +236,18 @@ int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg,
     probe.proxy_port = 0;
 
     int hs_p[2];
-    if (pipe2(hs_p, O_CLOEXEC) != 0) return 0;
+    if (pipe2(hs_p, O_CLOEXEC) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "sandbox probe pipe failed: %s", strerror(errno));
+        return -1;
+    }
     pid_t pid = fork();
     if (pid < 0) {
+        int saved = errno;
         close(hs_p[0]);
         close(hs_p[1]);
-        return 0;
+        errno = saved;
+        backmux_sandbox_set_err(err, err_cap, "sandbox probe fork failed: %s", strerror(saved));
+        return -1;
     }
     if (pid == 0) {
         close(hs_p[0]);

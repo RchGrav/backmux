@@ -9,16 +9,20 @@ use crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use super::format_ui::sanitize_agent_text;
 use crate::acp::policy::{
     list_policy_names, load_policy, policy_file_path, PermissionDecision, PolicySpec, ALL_TOOL_KINDS,
 };
 use crate::acp::policy_builtin::{builtin_role, BUILTIN_POLICY_NAMES};
+
+const MAX_EXTRA_FOLDERS: usize = 32;
 
 /// One role on the screen: a policy name and what it allows.
 #[derive(Debug, Clone)]
 pub struct RoleEntry {
     pub name: String,
     pub label: String,
+    pub sandboxed: bool,
     pub can: Vec<String>,
     pub cannot: Vec<String>,
 }
@@ -74,7 +78,7 @@ fn describe_spec(name: &str, spec: &PolicySpec) -> RoleEntry {
     if sandboxed {
         cannot.push("see the rest of your home folder, other folders, or the Backmux store".to_string());
     }
-    RoleEntry { name: name.to_string(), label, can, cannot }
+    RoleEntry { name: name.to_string(), label, sandboxed, can, cannot }
 }
 
 /// The roles to offer: the built-in roles first, then the person's own
@@ -93,6 +97,7 @@ pub fn load_roles(home: &Path) -> Vec<RoleEntry> {
             (Some(r), false) => roles.push(RoleEntry {
                 name: r.name.to_string(),
                 label: r.label.to_string(),
+                sandboxed: r.name != "system",
                 can: r.can.iter().map(|s| s.to_string()).collect(),
                 cannot: r.cannot.iter().map(|s| s.to_string()).collect(),
             }),
@@ -121,6 +126,19 @@ fn resolve_folder(raw: &str, home: &Path) -> Result<String, String> {
     if !real.is_dir() {
         return Err(format!("{raw} is not a folder."));
     }
+    if real == Path::new("/") {
+        return Err("Cannot add the root folder '/'.".to_string());
+    }
+    let home_real = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    if real == home_real || home_real.starts_with(&real) {
+        return Err("Cannot add your home folder or an ancestor of it.".to_string());
+    }
+    for sub in [".config/backmux", ".local/state/backmux"] {
+        let prot = home_real.join(sub);
+        if real.starts_with(&prot) || prot.starts_with(&real) {
+            return Err("Cannot add Backmux's config or state folder.".to_string());
+        }
+    }
     Ok(real.to_string_lossy().into_owned())
 }
 
@@ -143,6 +161,16 @@ impl AccessPicker {
         self.roles.get(self.sel)
     }
 
+    pub fn handle_paste(&mut self, text: &str) {
+        if let Some(buf) = self.typing.as_mut() {
+            for ch in text.chars() {
+                if ch != '\r' && ch != '\n' && !ch.is_control() {
+                    buf.push(ch);
+                }
+            }
+        }
+    }
+
     pub fn handle_key(&mut self, code: KeyCode, home: &Path) -> AccessAction {
         if let Some(text) = self.typing.as_mut() {
             match code {
@@ -154,6 +182,10 @@ impl AccessPicker {
                 KeyCode::Enter => match resolve_folder(text, home) {
                     Ok(dir) => {
                         if !self.folders.contains(&dir) {
+                            if self.folders.len() >= MAX_EXTRA_FOLDERS {
+                                self.note = Some(format!("At most {MAX_EXTRA_FOLDERS} folders can be added."));
+                                return AccessAction::Stay;
+                            }
                             self.folders.push(dir);
                         }
                         self.typing = None;
@@ -166,6 +198,7 @@ impl AccessPicker {
             return AccessAction::Stay;
         }
         self.note = None;
+        let sandboxed = self.selected().is_none_or(|r| r.sandboxed);
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.sel = self.sel.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
@@ -174,14 +207,15 @@ impl AccessPicker {
                 }
             }
             KeyCode::Char('?') => self.help = !self.help,
-            KeyCode::Char('f') => self.typing = Some(String::new()),
-            KeyCode::Char('x') | KeyCode::Backspace => {
+            KeyCode::Char('f') if sandboxed => self.typing = Some(String::new()),
+            KeyCode::Char('x') | KeyCode::Backspace if sandboxed => {
                 self.folders.pop();
             }
             KeyCode::Esc => return AccessAction::Cancel,
             KeyCode::Enter => {
                 if let Some(role) = self.selected() {
-                    return AccessAction::Start { policy: role.name.clone(), folders: self.folders.clone() };
+                    let folders = if role.sandboxed { self.folders.clone() } else { Vec::new() };
+                    return AccessAction::Start { policy: role.name.clone(), folders };
                 }
             }
             _ => {}
@@ -191,7 +225,7 @@ impl AccessPicker {
 
     pub fn render_lines(&self, width: u16) -> Vec<Line<'static>> {
         let w = usize::from(width).max(20);
-        let fit = |s: String| -> String { s.chars().take(w).collect() };
+        let fit = |s: String| -> String { sanitize_agent_text(&s).chars().take(w).collect() };
         let bold = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let dim = Style::default().fg(Color::DarkGray);
         let mut lines = vec![Line::from(Span::styled(fit(format!("Agent access for {}", self.agent_label)), bold))];
@@ -202,26 +236,28 @@ impl AccessPicker {
             let style = if i == self.sel { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
             lines.push(Line::from(Span::styled(text, style)));
         }
-        if self.selected().is_some_and(|r| r.name == "system") {
+        if self.selected().is_some_and(|r| !r.sandboxed) {
             lines.push(Line::from(Span::raw(fit(
-                "Folders: every folder you can use (the system role has no sandbox)".to_string(),
+                "Folders: every folder you can use (this role has no sandbox)".to_string(),
             ))));
         } else {
             // One folder per line; a long path keeps its end, where the folder's name is.
-            let cwd = self.cwd.display().to_string();
+            let cwd = sanitize_agent_text(&self.cwd.display().to_string());
             lines.push(Line::from(Span::raw(fit_tail("Folders: ", &cwd, " (this folder)", w))));
             for f in &self.folders {
-                lines.push(Line::from(Span::raw(fit_tail("         ", f, " (added)", w))));
+                let sf = sanitize_agent_text(f);
+                lines.push(Line::from(Span::raw(fit_tail("         ", &sf, " (added)", w))));
             }
         }
         if let Some(text) = &self.typing {
-            lines.push(Line::from(Span::raw(fit(format!("Add folder: {text}▏  (Enter add · Esc cancel)")))));
+            let clean = sanitize_agent_text(text);
+            lines.push(Line::from(Span::raw(fit_tail("Add folder: ", &clean, "▏  (Enter add · Esc cancel)", w))));
         }
         if let Some(note) = &self.note {
             lines.push(Line::from(Span::styled(fit(note.clone()), Style::default().fg(Color::Yellow))));
         }
         if self.help {
-            for role in &self.roles {
+            if let Some(role) = self.selected() {
                 lines.push(Line::from(Span::styled(fit(role.name.clone()), bold)));
                 for c in &role.can {
                     lines.push(Line::from(Span::raw(fit(format!("  can: {c}")))));

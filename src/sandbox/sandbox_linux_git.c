@@ -264,6 +264,20 @@ int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cf
     if (mounted_root && mounted_cap) mounted_root[0] = '\0';
     if (!cfg->cwd[0]) return 0;
 
+    /* When cwd == HOME, Step 3 already mounted host HOME and layered hidden-path,
+     * credential, and harness protections on top. Do not overmount it; only
+     * protect $HOME/.git if present. */
+    if (backmux_sandbox_cwd_is_home(cfg)) {
+        if (mounted_root && mounted_cap) snprintf(mounted_root, mounted_cap, "%s", cfg->cwd);
+        char dotgit[BACKMUX_PATH_MAX];
+        struct stat st;
+        if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cfg->cwd) == 0 &&
+            lstat(dotgit, &st) == 0 && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
+            return protect_git_tree(newroot, cfg->cwd, S_ISREG(st.st_mode), NULL, NULL, err, err_cap);
+        }
+        return 0;
+    }
+
     /* Walk upward from cwd to locate a git worktree top without crossing HOME or '/'. */
     char cur[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(cur, sizeof(cur), "%s", cfg->cwd) != 0) {

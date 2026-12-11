@@ -27,6 +27,7 @@ use crate::acp::probe::{
 };
 use crate::acp::registry::{AgentAvailability, AgentEntry, InstallMethod};
 
+pub const OTHER_AGENTS_LABEL: &str = "Other agents (browse & install from registry)";
 pub const NO_AGENTS_LABEL: &str = "No agents (terminal multiplexer only)";
 pub const SKIP_SIGN_IN_LABEL: &str = "Skip setup (saves wizard skipped)";
 pub const PROBING_TEXT: &str = "Checking installed agents… (Esc skips setup)";
@@ -66,8 +67,13 @@ pub enum FirstRunScreen {
         unresponsive: Vec<DiscoveredHarness>,
     },
     NoneInstalled { popular: Vec<PopularChoice> },
+    AskAccess {
+        choice: FirstRunChoice,
+        previous: Box<FirstRunScreen>,
+    },
     AskStartWith {
         choice: FirstRunChoice,
+        default_policy: String,
         previous: Box<FirstRunScreen>,
     },
 }
@@ -79,9 +85,11 @@ pub enum FirstRunAction {
     Skip,
     CancelReprobe,
     OpenWizard,
+    BrowseRegistry,
     NoAgents,
     ConfirmStart {
         choice: FirstRunChoice,
+        default_policy: String,
         start_with_interface: bool,
     },
     SignInHarness(Box<DiscoveredHarness>),
@@ -129,11 +137,11 @@ impl FirstRun {
         }
     }
 
-    /// Opens the final `AskStartWith` step after post-sign-in verification
+    /// Opens the `AskAccess` step after post-sign-in verification
     /// succeeds, preserving `previous` so Esc can return to the earlier screen.
     pub fn ask_start_with(harness: DiscoveredHarness, previous: FirstRun) -> Self {
         Self {
-            screen: FirstRunScreen::AskStartWith {
+            screen: FirstRunScreen::AskAccess {
                 choice: FirstRunChoice::StartHarness(Box::new(harness)),
                 previous: Box::new(previous.screen),
             },
@@ -266,10 +274,10 @@ impl FirstRun {
     pub fn choice_count(&self) -> usize {
         match &self.screen {
             FirstRunScreen::Probing | FirstRunScreen::Reprobing { .. } => 0,
-            FirstRunScreen::QuickStart { harnesses } => harnesses.len() + 1,
-            FirstRunScreen::SignIn { harnesses, .. } => harnesses.len() + 2,
-            FirstRunScreen::NoneInstalled { popular } => popular.len() + 1,
-            FirstRunScreen::AskStartWith { .. } => 2,
+            FirstRunScreen::QuickStart { harnesses } => harnesses.len() + 2,
+            FirstRunScreen::SignIn { harnesses, .. } => harnesses.len() + 3,
+            FirstRunScreen::NoneInstalled { popular } => popular.len() + 2,
+            FirstRunScreen::AskAccess { .. } | FirstRunScreen::AskStartWith { .. } => 2,
         }
     }
 
@@ -285,7 +293,9 @@ impl FirstRun {
         }
         match code {
             KeyCode::Esc => {
-                if let FirstRunScreen::AskStartWith { previous, .. } = &self.screen {
+                if let FirstRunScreen::AskAccess { previous, .. }
+                | FirstRunScreen::AskStartWith { previous, .. } = &self.screen
+                {
                     self.screen = (**previous).clone();
                     self.selected = 0;
                     self.error = None;
@@ -360,13 +370,9 @@ impl FirstRun {
         }
     }
 
-    fn enter_ask_start(&mut self, choice: FirstRunChoice) -> FirstRunAction {
+    fn enter_ask_access(&mut self, choice: FirstRunChoice) -> FirstRunAction {
         let prev = self.screen.clone();
-        self.screen = FirstRunScreen::AskStartWith {
-            choice,
-            previous: Box::new(prev),
-        };
-        // Preselect option 0 ("The shell") so `start` stays `shell` unless chosen.
+        self.screen = FirstRunScreen::AskAccess { choice, previous: Box::new(prev) };
         self.selected = 0;
         self.error = None;
         FirstRunAction::Stay
@@ -391,8 +397,10 @@ impl FirstRun {
                             self.error = Some(msg.clone());
                             FirstRunAction::Stay
                         }
-                        _ => self.enter_ask_start(FirstRunChoice::StartHarness(Box::new(h))),
+                        _ => self.enter_ask_access(FirstRunChoice::StartHarness(Box::new(h))),
                     }
+                } else if self.selected == harnesses.len() {
+                    FirstRunAction::BrowseRegistry
                 } else {
                     FirstRunAction::NoAgents
                 }
@@ -401,6 +409,8 @@ impl FirstRun {
                 if let Some(h) = harnesses.get(self.selected).cloned() {
                     FirstRunAction::SignInHarness(Box::new(h))
                 } else if self.selected == harnesses.len() {
+                    FirstRunAction::BrowseRegistry
+                } else if self.selected == harnesses.len() + 1 {
                     FirstRunAction::Skip
                 } else {
                     FirstRunAction::NoAgents
@@ -412,16 +422,27 @@ impl FirstRun {
                         self.error = Some(err);
                         return FirstRunAction::Stay;
                     }
-                    self.enter_ask_start(FirstRunChoice::InstallPopular {
+                    self.enter_ask_access(FirstRunChoice::InstallPopular {
                         id: p.id.clone(),
                         display_name: p.display_name.clone(),
                     })
+                } else if self.selected == popular.len() {
+                    FirstRunAction::BrowseRegistry
                 } else {
                     FirstRunAction::NoAgents
                 }
             }
-            FirstRunScreen::AskStartWith { choice, .. } => FirstRunAction::ConfirmStart {
+            FirstRunScreen::AskAccess { choice, .. } => {
+                let default_policy = if self.selected == 1 { "system" } else { "default" }.to_string();
+                let prev = self.screen.clone();
+                self.screen = FirstRunScreen::AskStartWith { choice, default_policy, previous: Box::new(prev) };
+                self.selected = 0;
+                self.error = None;
+                FirstRunAction::Stay
+            }
+            FirstRunScreen::AskStartWith { choice, default_policy, .. } => FirstRunAction::ConfirmStart {
                 choice,
+                default_policy,
                 start_with_interface: self.selected == 1,
             },
         }

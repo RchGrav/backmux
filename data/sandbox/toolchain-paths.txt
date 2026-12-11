@@ -4,22 +4,28 @@
 # ~/.git-credentials, ~/.docker/config.json, etc.).
 #
 # Format:
-#   dir ~/PATH   Read-only directory bind-mount if present on host (O_NOFOLLOW).
-#   file ~/PATH  Read-only regular-file bind-mount if present on host (O_NOFOLLOW, S_ISREG).
+#   dir ~/PATH        Read-only directory bind-mount if present on host (O_NOFOLLOW).
+#   tmpfs_dir ~/PATH  Writable tmpfs projecting existing host children read-only.
+#   file ~/PATH       Read-only regular-file bind-mount if present on host (O_NOFOLLOW, S_ISREG).
 
 dir ~/.cargo/bin
 dir ~/.rustup
 dir ~/.nvm
 dir ~/.fnm
+dir ~/.local/bin
 dir ~/.local/share/fnm
-dir ~/.local/share/uv
+tmpfs_dir ~/.local/share/uv/python
+tmpfs_dir ~/.local/share/uv/tools
+tmpfs_dir ~/.local/share/pipx
+tmpfs_dir ~/.local/share/mise
+tmpfs_dir ~/.local/share/pnpm
 dir ~/.volta
 dir ~/.bun/bin
 dir ~/go/bin
-dir ~/go/pkg/mod
+tmpfs_dir ~/go/pkg/mod
 dir ~/.pyenv/shims
 dir ~/.pyenv/versions
-# ~/.local/bin is deliberately omitted: it holds mixed user tools and scripts,
-# so runtime path exposure mounts only the specific executable file needed.
+file ~/.pyenv/version
 file ~/.gitconfig
 file ~/.config/git/config
+file ~/.config/uv/uv.toml

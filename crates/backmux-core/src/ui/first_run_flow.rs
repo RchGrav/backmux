@@ -156,6 +156,13 @@ pub(super) fn handle_first_run_key(
         FirstRunAction::OpenWizard => {
             ctx.setup.open_wizard();
         }
+        FirstRunAction::BrowseRegistry => {
+            ctx.setup.cancel_discovery();
+            ctx.setup.cancel_reprobe();
+            ctx.setup.first_run = None;
+            let entries = ctx.agent.command(&[]);
+            insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
+        }
         FirstRunAction::CancelReprobe => {
             ctx.setup.cancel_reprobe_to_screen(Some(
                 "Sign-in check cancelled. Press Enter to try again or Esc to skip.".to_string(),
@@ -172,13 +179,14 @@ pub(super) fn handle_first_run_key(
         }
         FirstRunAction::ConfirmStart {
             choice,
+            default_policy,
             start_with_interface,
         } => match choice {
             FirstRunChoice::StartHarness(h) => {
-                finish_start_harness(ctx, terminal, *h, start_with_interface)?;
+                finish_start_harness(ctx, terminal, *h, default_policy, start_with_interface)?;
             }
             FirstRunChoice::InstallPopular { id, display_name } => {
-                handle_install_popular(ctx, terminal, &id, &display_name, start_with_interface)?;
+                handle_install_popular(ctx, terminal, &id, &display_name, default_policy, start_with_interface)?;
             }
         },
         FirstRunAction::SignInHarness(h) => {
@@ -192,6 +200,7 @@ fn pending_save_for(
     id: &str,
     harness_name: &str,
     display_name: &str,
+    default_policy: String,
     start_with_interface: bool,
 ) -> PendingFirstRunSave {
     let default_agent = if is_valid_agent_id(id) {
@@ -203,6 +212,7 @@ fn pending_save_for(
     };
     PendingFirstRunSave {
         default_agent,
+        default_policy: Some(default_policy),
         display_name: display_name.to_string(),
         start_with_interface,
     }
@@ -213,12 +223,14 @@ pub(super) fn finish_start_harness(
     ctx: &mut UiContext<'_>,
     terminal: &mut InlineTerminal,
     h: DiscoveredHarness,
+    default_policy: String,
     start_with_interface: bool,
 ) -> io::Result<()> {
     ctx.setup.cancel_discovery();
     ctx.setup.cancel_reprobe();
     ctx.setup.first_run = None;
-    let save = pending_save_for(&h.id, &h.harness_name, &h.display_name, start_with_interface);
+    ctx.agent.set_launch_policy(Some(default_policy.clone()));
+    let save = pending_save_for(&h.id, &h.harness_name, &h.display_name, default_policy, start_with_interface);
 
     let entries = if let Some((reg_agent, method)) = h.adapter_install {
         ctx.agent
@@ -371,6 +383,7 @@ fn handle_install_popular(
     terminal: &mut InlineTerminal,
     id: &str,
     display_name: &str,
+    default_policy: String,
     start_with_interface: bool,
 ) -> io::Result<()> {
     let found = ctx.setup.first_run.as_ref().and_then(|fr| {
@@ -387,7 +400,8 @@ fn handle_install_popular(
         Some((entry, fr.allow_local_archive()))
     });
 
-    let save = pending_save_for(id, id, display_name, start_with_interface);
+    ctx.agent.set_launch_policy(Some(default_policy.clone()));
+    let save = pending_save_for(id, id, display_name, default_policy.clone(), start_with_interface);
     let Some((entry, allow_local)) = found else {
         ctx.setup.cancel_discovery();
         ctx.setup.cancel_reprobe();
@@ -402,7 +416,7 @@ fn handle_install_popular(
             ctx.setup.cancel_discovery();
             ctx.setup.cancel_reprobe();
             ctx.setup.first_run = None;
-            let save = pending_save_for(&entry.agent.id, id, display_name, start_with_interface);
+            let save = pending_save_for(&entry.agent.id, id, display_name, default_policy, start_with_interface);
             let entries = ctx.agent.install_adapter_on_first_use(
                 &entry.agent,
                 &method,
@@ -415,7 +429,7 @@ fn handle_install_popular(
             ctx.setup.cancel_discovery();
             ctx.setup.cancel_reprobe();
             ctx.setup.first_run = None;
-            let save = pending_save_for(&entry.agent.id, id, display_name, start_with_interface);
+            let save = pending_save_for(&entry.agent.id, id, display_name, default_policy, start_with_interface);
             let entries = ctx.agent.start_from_first_run(&entry.agent.id, save);
             insert_lines(terminal, ctx.history, entries_to_lines(&entries))
         }

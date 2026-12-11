@@ -108,7 +108,8 @@ pub fn check_probe_sandbox(cwd: &Path, sandbox: &ProbeSandbox) -> Result<(), Sig
     };
     let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
     let probe_id = format!("probe-check-{}-{seq}", std::process::id());
-    let cwd_str = cwd.to_string_lossy();
+    let safe_cwd = if cwd == Path::new("/") { std::env::temp_dir() } else { cwd.to_path_buf() };
+    let cwd_str = safe_cwd.to_string_lossy();
     let argv = [resolve_true_binary()];
     match spawner(
         &probe_id,
@@ -467,7 +468,8 @@ fn spawn_probe_with_policy(
             }
             let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
             let probe_id = format!("probe-{}-{seq}", std::process::id());
-            let cwd_str = cwd.to_string_lossy();
+            let safe_cwd = if cwd == Path::new("/") { std::env::temp_dir() } else { cwd.to_path_buf() };
+            let cwd_str = safe_cwd.to_string_lossy();
             return match spawner(
                 &probe_id,
                 Some(cwd_str.as_ref()),

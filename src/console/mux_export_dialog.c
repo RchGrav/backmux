@@ -228,7 +228,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
         snprintf(g->status, sizeof(g->status), "%s", error);
     } else {
         mux_export_set_prefs(m, &prefs, kind == EXPORT_HTML);
-        snprintf(g->input, sizeof(g->input), "%s", full_path);
+        snprintf(dlg->saved_path, sizeof(dlg->saved_path), "%s", full_path);
         g->export_step = EXPORT_SAVING;
     }
 }

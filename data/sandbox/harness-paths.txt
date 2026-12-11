@@ -210,7 +210,7 @@ tmpfs_root ~/.config/opencode
 dir ~/.local/share/opencode
 ro_dir ~/.local/share/opencode/bin
 dir ~/.local/state/opencode
-ro_dir ~/.cache/opencode
+# ~/.cache/opencode stays ephemeral in private HOME (opencode creates ~/.cache/opencode/bin at startup).
 
 [harness:gemini]
 # Gemini CLI (Google) — not installed on this host.

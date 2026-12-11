@@ -67,6 +67,10 @@ fn signed_in_advances_to_ask_start_with_prefix_and_shows_signed_out_login_cmd() 
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
+        text.contains("Welcome to Backmux"),
+        "{text}"
+    );
+    assert!(
         text.contains("Start with Claude Code? (installed, signed in)"),
         "{text}"
     );
@@ -74,12 +78,15 @@ fn signed_in_advances_to_ask_start_with_prefix_and_shows_signed_out_login_cmd() 
         text.contains("Google Antigravity (installed, signed out · agy login)"),
         "{text}"
     );
+    assert!(text.contains(crate::ui::first_run::OTHER_AGENTS_LABEL), "{text}");
 
     for c in "/wizard".chars() {
         assert_eq!(fr.handle_key(KeyCode::Char(c)), FirstRunAction::Stay);
     }
     assert_eq!(fr.handle_key(KeyCode::Enter), FirstRunAction::OpenWizard);
 
+    assert_eq!(fr.handle_key(KeyCode::Enter), FirstRunAction::Stay);
+    assert!(matches!(fr.screen(), FirstRunScreen::AskAccess { .. }));
     assert_eq!(fr.handle_key(KeyCode::Enter), FirstRunAction::Stay);
     assert!(matches!(fr.screen(), FirstRunScreen::AskStartWith { .. }));
     let ask_text: String = fr
@@ -95,8 +102,9 @@ fn signed_in_advances_to_ask_start_with_prefix_and_shows_signed_out_login_cmd() 
         fr.handle_key(KeyCode::Enter),
         FirstRunAction::ConfirmStart {
             choice: FirstRunChoice::StartHarness(h),
+            default_policy,
             start_with_interface: true,
-        } if h.id == "claude-acp"
+        } if h.id == "claude-acp" && default_policy == "default"
     ));
 }
 
@@ -120,7 +128,7 @@ fn narrow_39col_split_wraps_all_setup_lines_without_clipping() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        joined.contains("Choose an agent to install, or start without agents:"),
+        joined.contains("Pick an agent to install, browse the full registry"),
         "{joined}"
     );
     assert!(joined.contains("/wizard for settings"), "{joined}");
