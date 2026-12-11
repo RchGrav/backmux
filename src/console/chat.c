@@ -1692,10 +1692,10 @@ void chat_free(struct chat *c) {
 
 void chat_terminal_resized(struct chat *c, int rows, int cols) {
     if (rows < 1 || cols < 1) return;
-    c->trows = rows;
-    c->tcols = cols;
+    bool changed = c->trows != rows || c->tcols != cols; /* why only then: chat_stop_aside */
+    c->trows = rows, c->tcols = cols;
     (void)comp_set_size(c->comp, rows, cols);
-    chat_stop_aside(c);
+    if (changed) chat_stop_aside(c);
     if (c->placed) chat_refit(c);
     c->dirty = true;
 }

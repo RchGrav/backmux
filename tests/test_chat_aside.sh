@@ -9,8 +9,17 @@ chat_title_at() {
   screen_pos term 'chat -> '
 }
 
+# How wide the window whose title is on ROW is: from its title to its close control.
+chat_width() {
+  "$BACKMUX_TEST_BIN" peek term --json | python3 -c '
+import json, sys
+line = json.load(sys.stdin)["lines"][int(sys.argv[1])]
+a = line.find("chat -> "); b = line.find("\u00d7", a)
+print(b - a) if a >= 0 and b > a else sys.exit(1)' "$1"
+}
+
 test_chat_steps_aside_and_comes_back() {
-  local col0 row0 col1 row1 col2 row2
+  local col0 row0 col1 row1 col2 row2 w0 w1
   "$BACKMUX_TEST_BIN" detach --name ca -- sh -c 'echo CA-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name cb -- sh -c 'echo CB-UP; exec cat' >/dev/null || return 1
   start_term term ca 120 30 || return 1
@@ -22,9 +31,16 @@ test_chat_steps_aside_and_comes_back() {
   # chat starts at the top right, over the right-hand pane; a click in that
   # pane below the window moves the window onto the other pane
   [ "$col0" -ge 60 ] || { echo "chat did not start over the right-hand pane (column $col0)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # the focus on the left pane first: a click that moves the focus lays the
+  # panes out again, and the window used to go back as soon as it had gone
+  "$BACKMUX_TEST_BIN" send term --mouse "click,10,26" || return 1
+  "$BACKMUX_TEST_BIN" wait term --idle 400 --timeout 5000 >/dev/null 2>&1 || true
+  w0=$(chat_width "$row0") || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,100,26" || return 1
   read -r col1 row1 < <(chat_title_at) || return 1
-  [ "$col1" -lt 59 ] || { echo "a click in the covered pane left chat over it (column $col1)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$col1" -lt 59 ] || { echo "one click in the covered pane left chat over it (column $col1)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  w1=$(chat_width "$row1") || return 1
+  [ "$w1" -le "$w0" ] || { echo "stepping aside grew the window: $w1 columns, was $w0" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" peek term | grep -qF 'chat -> ' || { echo "stepping aside closed chat" >&2; return 1; }
   # a click on the window brings it back where it was
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((col1 + 2)),$((row1 + 3))" || return 1
@@ -34,5 +50,5 @@ test_chat_steps_aside_and_comes_back() {
 }
 
 register_chat_aside_tests() {
-  run_test "a click in a pane the chat window covers moves the window onto another pane without closing it; a click on the window brings it back" test_chat_steps_aside_and_comes_back
+  run_test "a click in a pane the chat window covers moves the window onto another pane, no larger and without closing it, even when the click moves the focus; a click on the window brings it back" test_chat_steps_aside_and_comes_back
 }
