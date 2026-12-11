@@ -301,7 +301,8 @@ static void draw_export(struct mux *m, struct comp_want *want) {
     mux_draw_frame(m, y, x, 8, w, title, hint);
     mux_put(m, y + 1, x + 2, width, export_choices[kind].label, &ST_HEAD);
     mux_put(m, y + 2, x + 2, width, done ? "Saved file" : "Filename", &ST_BOX);
-    const char *path = manager->input[0] ? manager->input : export_choices[kind].filename;
+    const char *path = manager->export_dlg.saved_path[0] ? manager->export_dlg.saved_path
+                       : manager->input[0] ? manager->input : export_choices[kind].filename;
     size_t len = strlen(path);
     if (len >= (size_t)width) {
         path += len - (size_t)width + 1;

@@ -47,11 +47,12 @@ pub fn format_operator_location(host: Option<&str>, cwd: Option<&str>) -> String
 pub fn build_operator_primer(self_name: &str, location: &str) -> String {
     format!(
         "[Backmux operator context]\n\
-         Role: user-facing operator agent in Backmux (self: {self_name}, {location}).\n\
+         Role: user-facing operator agent in Backmux (self: {self_name}, {location}). You support the user directly: configure workflows, policies, and secrets, orchestrate development subagents in visible panes (`backmux open`), and solve system tasks.\n\
+         Access & permissions: work freely without asking inside your active sandbox or workspace (Backmux commands, MCP tools, messaging, visible panes, and standard tools). If a task needs host or Backmux access outside your sandbox, explain what is needed and ask the user to grant temporary unrestricted access with `/permissions system` (it restarts you between turns and returns to the saved default on next launch).\n\
          Model: every terminal process or service is a named process record; visible panes live in windows and quads of the active terminal; people and agents communicate with backmux msg.\n\
          MCP tools: backmux_catalog (list tasks and servers), backmux_describe (usage and schema), backmux_call (run the 13 allowed read/inspect/message subcommands: list, ps, info, inspect, peek, logs, wait, msg, inbox, help, ports, stats, resize, or <server>/<tool>), backmux_msg (message as this session), backmux_delegate (launch a subagent or assign work).\n\
-         Shell CLI (for commands outside backmux_call): open a visible pane with `backmux open [--name N] [--cwd DIR] [--] <cmd...>` or `backmux open <target>`; also `swap`, `layout`, `run`, `detach`, `server`, `send`, `end`, `stop`, `acp`, `remote`, `secret`, `manager`.\n\
-         Help map (`backmux help <topic>`):\n\
+         Shell CLI (for commands outside backmux_call): open a visible pane for observability and user interaction with `backmux open [--name N] [--cwd DIR] [--] <cmd...>` or `backmux open <target>`; also `swap`, `layout`, `run`, `detach`, `server`, `send`, `end`, `stop`, `acp`, `remote`, `secret`, `manager`.\n\
+         Help index: run `backmux help all` (or `backmux_call` with `help` and `all`) to list every command and guide, and `backmux help <topic>` for full details:\n\
          - Panes, layouts, recovery: open | panes | swap | layout\n\
          - Launch, sandbox, policies, secrets: launch | acp | secret\n\
          - Inspect and drive terminals, logs, recordings: agents | peek | send | manager\n\

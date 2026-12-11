@@ -29,12 +29,44 @@ impl AgentPane {
         self.access.as_ref().map(|(picker, _)| picker)
     }
 
-    /// Lines of the open access screen, else of the open `/resume` picker.
-    pub fn picker_lines(&self, width: u16) -> Option<Vec<Line<'static>>> {
-        match &self.access {
-            Some((picker, _)) => Some(picker.render_lines(width)),
-            None => self.resume_picker().map(|p| p.render_lines(width)),
+    pub fn target_picker(&self) -> Option<&super::target_picker::TargetPicker> {
+        self.target_picker.as_ref()
+    }
+
+    pub fn open_target_picker(&mut self, cmd: &str) -> Vec<TranscriptEntry> {
+        let Some(filter) = super::target_picker::target_picker_filter(cmd) else {
+            return Vec::new();
+        };
+        let tty = super::registry::needs_terminal(cmd, &[]);
+        match super::target_picker::TargetPicker::open(cmd, filter, tty) {
+            Ok(p) => {
+                self.target_picker = Some(p);
+                Vec::new()
+            }
+            Err(msg) => vec![TranscriptEntry::Notice(msg)],
         }
+    }
+
+    pub fn target_picker_key(&mut self, code: KeyCode) -> super::target_picker::TargetAction {
+        let Some(picker) = self.target_picker.as_mut() else {
+            return super::target_picker::TargetAction::Stay;
+        };
+        let act = picker.handle_key(code);
+        if act != super::target_picker::TargetAction::Stay {
+            self.target_picker = None;
+        }
+        act
+    }
+
+    /// Lines of the open access screen, target picker, or `/resume` picker.
+    pub fn picker_lines(&self, width: u16) -> Option<Vec<Line<'static>>> {
+        if let Some((picker, _)) = &self.access {
+            return Some(picker.render_lines(width));
+        }
+        if let Some(picker) = &self.target_picker {
+            return Some(picker.render_lines(width));
+        }
+        self.resume_picker().map(|p| p.render_lines(width))
     }
 
     /// Opens the access screen for `default_agent`. Starts the agent at once
@@ -120,6 +152,13 @@ impl AgentPane {
         }
     }
 
+    /// Pastes text into the access screen when adding a folder.
+    pub fn access_paste(&mut self, text: &str) {
+        if let Some((picker, _)) = self.access.as_mut() {
+            picker.handle_paste(text);
+        }
+    }
+
     /// Handles a key while the access screen is open.
     pub fn access_key(&mut self, code: KeyCode) -> Vec<TranscriptEntry> {
         let Some((picker, _)) = self.access.as_mut() else {
@@ -133,6 +172,11 @@ impl AgentPane {
                 // First-run defaults are saved only once the agent starts.
                 let first_run = self.pending_first_run_save.take().is_some();
                 let mut out = Vec::new();
+                if let Some(q) = self.initial_query.take() {
+                    if self.restored_input.is_none() {
+                        self.restored_input = Some(q);
+                    }
+                }
                 out.extend(self.clear_deferred_prompts("Your prompt is back in the input."));
                 out.push(TranscriptEntry::Notice(if first_run {
                     "No agent started, and setup is not saved. /agent starts an agent; /wizard runs setup again.".into()

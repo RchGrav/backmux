@@ -12,7 +12,7 @@ use super::commands::TranscriptEntry;
 use super::screen::entries_to_lines;
 use super::setup::{
     default_chat_name, is_valid_agent_id, save_setting, unset_setting, UiSettings,
-    AGENT_FEATURES_KEY, CHAT_NAME_KEY, DEFAULT_AGENT_KEY, WIZARD_KEY,
+    AGENT_FEATURES_KEY, CHAT_NAME_KEY, DEFAULT_AGENT_KEY, DEFAULT_POLICY_KEY, WIZARD_KEY,
 };
 use super::viewport::InlineTerminal;
 use super::wakeup::WakeSender;
@@ -88,7 +88,7 @@ pub(super) fn spawn_skip_save(wake: Option<WakeSender>) -> PendingSave {
 
 pub(super) fn spawn_no_agents_save(wake: Option<WakeSender>) -> PendingSave {
     spawn_save(wake, || {
-        SaveOutcome::NoAgents(save_first_run_defaults(None, false, false))
+        SaveOutcome::NoAgents(save_first_run_defaults(None, None, false, false))
     })
 }
 
@@ -104,6 +104,7 @@ pub(super) fn spawn_wizard_save(answers: Answers, wake: Option<WakeSender>) -> P
 /// `start`, and `wizard done` still save cleanly.
 pub(super) fn save_first_run_defaults(
     default_agent: Option<&str>,
+    default_policy: Option<&str>,
     agents_on: bool,
     start_with_interface: bool,
 ) -> Result<Option<String>, String> {
@@ -123,6 +124,9 @@ pub(super) fn save_first_run_defaults(
     if agents_on {
         if let Some(id) = default_agent.filter(|id| is_valid_agent_id(id)) {
             save_setting(DEFAULT_AGENT_KEY, id)?;
+        }
+        if let Some(pol) = default_policy.filter(|p| !p.is_empty()) {
+            save_setting(DEFAULT_POLICY_KEY, pol)?;
         }
     }
     let start_val = if agents_on && start_with_interface {

@@ -140,11 +140,10 @@ else
     fail "private devpts isolation (rc=$rc out=$out)"
 fi
 
-# 3. Dangerous cwd (/, $HOME, store ancestor) and dangerous -v ($HOME, /, store parent) refused.
+# 3. Dangerous cwd (/, store ancestor) and dangerous -v ($HOME, /, store parent) refused;
+# cwd=$HOME succeeds while masking Backmux store/config/vault and host credentials.
 expect_fail_grep "refuse cwd=/" "refused|host root" \
     bash -c 'cd / && exec "$1" run --sandbox --network none -- true' _ "$BIN"
-expect_fail_grep "refuse cwd=\$HOME" "refused|host HOME" \
-    bash -c 'cd "$HOME" && exec "$1" run --sandbox --network none -- true' _ "$BIN"
 expect_fail_grep "refuse cwd=store ancestor" "refused|store|config|vault" \
     bash -c 'cd "$HOME/.local" && exec "$1" run --sandbox --network none -- true' _ "$BIN"
 expect_fail_grep "refuse -v \$HOME:/work" "refused|host HOME" \
@@ -153,6 +152,28 @@ expect_fail_grep "refuse -v /:/hostroot" "refused|host root" \
     "$BIN" run --sandbox --network none -v "/:/hostroot" -- true
 expect_fail_grep "refuse -v store ancestor" "refused|store|config|vault" \
     "$BIN" run --sandbox --network none -v "$HOME/.local/state:/st" -- true
+
+mkdir -p "$HOME/.ssh" "$HOME/.config/backmux"
+printf 'SSH_SECRET\n' > "$HOME/.ssh/id_test"
+printf 'NETRC_SECRET\n' > "$HOME/.netrc"
+printf 'CFG_SECRET\n' > "$HOME/.config/backmux/secret.txt"
+printf 'HOME_NOTE\n' > "$HOME/notes.txt"
+out=""
+rc=0
+out="$(bash -c 'cd "$HOME" && exec "$1" run --sandbox --network none -- /bin/sh -c '\''
+    set -e
+    test "$(cat "$HOME/notes.txt")" = "HOME_NOTE"
+    ! cat "$HOME/.ssh/id_test" >/dev/null 2>&1
+    ! test -s "$HOME/.netrc"
+    ! cat "$HOME/.config/backmux/secret.txt" >/dev/null 2>&1
+    ! ls "$HOME/.local/state/backmux" >/dev/null 2>&1
+    echo HOME_CWD_MASKED_OK
+'\''' _ "$BIN" 2>&1)" || rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "HOME_CWD_MASKED_OK"; then
+    pass "cwd=\$HOME succeeds while masking Backmux config/store and host credentials"
+else
+    fail "cwd=\$HOME masking (rc=$rc out=$out)"
+fi
 
 # 4. Private per-launch HOME writable for caches and cleaned up on exit.
 out=""

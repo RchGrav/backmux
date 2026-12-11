@@ -7,9 +7,13 @@
 void backmux_sandbox_set_err(char *err, size_t err_cap, const char *fmt, ...);
 bool backmux_sandbox_is_root(void);
 bool backmux_sandbox_path_is_under(const char *path, const char *prefix);
+bool backmux_sandbox_cwd_is_home(const struct backmux_sandbox_cfg *cfg);
 bool backmux_sandbox_is_dangerous_host_path(const struct backmux_sandbox_cfg *cfg,
                                             const char *path,
                                             const char **reason_out);
+bool backmux_sandbox_is_dangerous_cwd(const struct backmux_sandbox_cfg *cfg,
+                                      const char *path,
+                                      const char **reason_out);
 
 /* Close every inherited fd > 2 except keep1 and keep2 (when > 2). */
 void backmux_sandbox_close_extra_fds_keep2(int keep1, int keep2);
@@ -61,12 +65,19 @@ int backmux_sandbox_bind_mount_fd(int src_fd, bool is_dir, const char *dst,
 int backmux_sandbox_bind_mount_path(const char *src, const char *dst,
                                     bool ro, char *err, size_t err_cap);
 
-/* Per-launch private disk-backed HOME + stale-PID GC (sandbox_linux_home.c). */
+/* Per-launch private disk-backed HOME + stale-PID GC + host HOME cwd mount (sandbox_linux_home.c). */
 int backmux_sandbox_home_create(const struct backmux_sandbox_cfg *cfg,
                                 char *home_dir, size_t home_cap,
                                 char *root_dir, size_t root_cap,
                                 char *err, size_t err_cap);
 void backmux_sandbox_home_cleanup(const char *home_dir, const char *root_dir);
+int backmux_sandbox_linux_mount_home_cwd(const struct backmux_sandbox_cfg *cfg,
+                                         const char *newroot,
+                                         char *dst_home, size_t dst_cap,
+                                         char *err, size_t err_cap);
+int backmux_sandbox_linux_mount_toolchains_ro(const struct backmux_sandbox_cfg *cfg,
+                                              const char *newroot,
+                                              char *err, size_t err_cap);
 
 /* Git worktree detection, mounting, and private copies (sandbox_linux_git*.c). */
 int backmux_sandbox_git_open_nofollow_read(const char *path, bool want_dir,
@@ -92,6 +103,8 @@ int backmux_sandbox_linux_mount_exec(const struct backmux_sandbox_cfg *cfg,
 
 /* tmpfs_root projection and seed-file copying (sandbox_linux_tmpfs_root.c). */
 bool backmux_sandbox_is_under_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const char *p);
+int backmux_sandbox_project_dir_tmpfs(const char *host_dir, const char *dst_dir,
+                                      char *err, size_t err_cap);
 int backmux_sandbox_copy_seed_to_path(const char *src, const char *dst,
                                       char *err, size_t err_cap);
 int backmux_sandbox_linux_tmpfs_roots(const struct backmux_sandbox_cfg *cfg,

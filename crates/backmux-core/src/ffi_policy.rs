@@ -424,6 +424,15 @@ pub(crate) fn wrap_c_sandbox_spawner(
         if rc == 0 {
             #[cfg(unix)]
             {
+                if out.stdin_fd < 0 || out.stdout_fd < 0 || out.stderr_fd < 0 {
+                    if out.stdin_fd >= 0 { unsafe { let _ = File::from_raw_fd(out.stdin_fd); } }
+                    if out.stdout_fd >= 0 { unsafe { let _ = File::from_raw_fd(out.stdout_fd); } }
+                    if out.stderr_fd >= 0 { unsafe { let _ = File::from_raw_fd(out.stderr_fd); } }
+                    if out.life_fd >= 0 { unsafe { let _ = File::from_raw_fd(out.life_fd); } }
+                    return Err(SandboxSpawnError::Fatal(
+                        "sandbox spawner returned invalid stdio file descriptor".into(),
+                    ));
+                }
                 let stdin = unsafe { File::from_raw_fd(out.stdin_fd) };
                 let stdout = unsafe { File::from_raw_fd(out.stdout_fd) };
                 let stderr = unsafe { File::from_raw_fd(out.stderr_fd) };
@@ -441,6 +450,7 @@ pub(crate) fn wrap_c_sandbox_spawner(
                 "sandbox requires Unix".into(),
             ));
         }
+        err_buf[err_buf.len() - 1] = 0;
         let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
             .to_string_lossy()
             .into_owned();

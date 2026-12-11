@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::acp::msg_client::{send_or_queue_msg, MsgSendOutcome, MsgSendRequest};
 use crate::acp::queue::{has_pending_queued_msgs, read_queued_msgs};
 use crate::ffi_util::{
-    clear_error, cstr_to_str, ffi_catch_status, opt_cstr, status_of, write_error,
+    clear_error, cstr_to_str, ffi_catch_status, ffi_catch_val, opt_cstr, status_of, write_error,
     BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
 };
 
@@ -277,14 +277,16 @@ pub unsafe extern "C" fn bm_acp_queue_has_pending(
     store_dir: *const c_char,
     id: *const c_char,
 ) -> c_int {
-    let Ok(store_str) = cstr_to_str(store_dir, "store_dir") else {
-        return 0;
-    };
-    let Ok(id_str) = cstr_to_str(id, "id") else {
-        return 0;
-    };
-    match has_pending_queued_msgs(Path::new(store_str), id_str) {
-        Ok(true) | Err(_) => 1,
-        Ok(false) => 0,
-    }
+    ffi_catch_val(1, || {
+        let Ok(store_str) = cstr_to_str(store_dir, "store_dir") else {
+            return 0;
+        };
+        let Ok(id_str) = cstr_to_str(id, "id") else {
+            return 0;
+        };
+        match has_pending_queued_msgs(Path::new(store_str), id_str) {
+            Ok(true) | Err(_) => 1,
+            Ok(false) => 0,
+        }
+    })
 }

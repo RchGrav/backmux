@@ -33,6 +33,7 @@ const CONNECT_WAIT: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFirstRunSave {
     pub default_agent: Option<String>,
+    pub default_policy: Option<String>,
     pub display_name: String,
     pub start_with_interface: bool,
 }
@@ -48,6 +49,7 @@ impl PendingFirstRunSave {
         };
         match save_first_run_defaults(
             self.default_agent.as_deref(),
+            self.default_policy.as_deref(),
             true,
             self.start_with_interface,
         ) {
@@ -68,6 +70,10 @@ impl PendingFirstRunSave {
 }
 
 impl AgentPane {
+    pub fn set_launch_policy(&mut self, policy: Option<String>) {
+        self.launch_policy = policy;
+    }
+
     /// `/agent ARGS`: handles immediate commands or loads the registry on a
     /// background thread so the UI never freezes. Drops any pending first-run
     /// save so a manual `/agent` switch never saves the wrong agent as default.
@@ -408,6 +414,7 @@ mod tests {
         });
         pane.pending_first_run_save = Some(PendingFirstRunSave {
             default_agent: Some("antigravity-acp".into()),
+            default_policy: Some("default".into()),
             display_name: "Google Antigravity".into(),
             start_with_interface: false,
         });
@@ -458,6 +465,7 @@ mod tests {
         let mut pane = AgentPane::new(None, Path::new("/tmp"), false);
         pane.pending_first_run_save = Some(PendingFirstRunSave {
             default_agent: Some("claude-acp".into()),
+            default_policy: Some("default".into()),
             display_name: "Claude Code".into(),
             start_with_interface: false,
         });

@@ -7,7 +7,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::first_run::{
-    FirstRun, FirstRunScreen, NO_AGENTS_LABEL, PROBING_TEXT, SKIP_SIGN_IN_LABEL,
+    FirstRun, FirstRunScreen, NO_AGENTS_LABEL, OTHER_AGENTS_LABEL, PROBING_TEXT, SKIP_SIGN_IN_LABEL,
 };
 use super::format_ui::sanitize_agent_text;
 use crate::acp::probe::{sandbox_unavailable_hint, DiscoveredHarness, SignInState};
@@ -36,10 +36,11 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
             return lines;
         }
         FirstRunScreen::QuickStart { harnesses } => {
+            push_wrapped(&mut lines, "Welcome to Backmux", "", max_w, bold);
             if let Some(primary) = harnesses.first() {
                 let tag = harness_status_tag(primary);
                 let name = sanitize_agent_text(&primary.display_name);
-                push_wrapped(&mut lines, &format!("Start with {name}? ({tag})"), "", max_w, bold);
+                push_wrapped(&mut lines, &format!("Start with {name}? ({tag})"), "", max_w, dim);
             }
             let mut rows: Vec<(String, Option<(String, Style)>)> = harnesses
                 .iter()
@@ -56,17 +57,18 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                     (sanitize_agent_text(&h.display_name), Some((format!("({tag})"), st)))
                 })
                 .collect();
+            rows.push((OTHER_AGENTS_LABEL.to_string(), None));
             rows.push((NO_AGENTS_LABEL.to_string(), None));
-            push_choices(&mut lines, &rows, fr.selected(), 6, max_w, sel_style);
+            push_choices(&mut lines, &rows, fr.selected(), 7, max_w, sel_style);
         }
         FirstRunScreen::SignIn {
             harnesses,
             unresponsive,
         } => {
-            push_wrapped(&mut lines, "Installed agents need sign-in", "", max_w, bold);
+            push_wrapped(&mut lines, "Welcome to Backmux — installed agents need sign-in", "", max_w, bold);
             push_wrapped(
                 &mut lines,
-                "Select an agent to run its sign-in command and start it.",
+                "Select an agent to sign in, browse other agents, or use Backmux without agents.",
                 "",
                 max_w,
                 dim,
@@ -82,9 +84,10 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                     (label, Some(("(installed, signed out)".to_string(), yellow)))
                 })
                 .collect();
+            rows.push((OTHER_AGENTS_LABEL.to_string(), None));
             rows.push((SKIP_SIGN_IN_LABEL.to_string(), None));
             rows.push((NO_AGENTS_LABEL.to_string(), None));
-            push_choices(&mut lines, &rows, fr.selected(), 6, max_w, sel_style);
+            push_choices(&mut lines, &rows, fr.selected(), 7, max_w, sel_style);
             for h in unresponsive {
                 let tag = harness_status_tag(h);
                 let name = sanitize_agent_text(&h.display_name);
@@ -92,10 +95,10 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
             }
         }
         FirstRunScreen::NoneInstalled { popular } => {
-            push_wrapped(&mut lines, "No agent harnesses found", "", max_w, bold);
+            push_wrapped(&mut lines, "Welcome to Backmux — No agent harnesses found", "", max_w, bold);
             push_wrapped(
                 &mut lines,
-                "Choose an agent to install, or start without agents:",
+                "Pick an agent to install, browse the full registry, or use Backmux as a terminal multiplexer:",
                 "",
                 max_w,
                 dim,
@@ -111,16 +114,40 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                     (name, tag)
                 })
                 .collect();
+            rows.push((OTHER_AGENTS_LABEL.to_string(), None));
             rows.push((NO_AGENTS_LABEL.to_string(), None));
-            push_choices(&mut lines, &rows, fr.selected(), 6, max_w, sel_style);
+            push_choices(&mut lines, &rows, fr.selected(), 7, max_w, sel_style);
         }
-        FirstRunScreen::AskStartWith { choice, .. } => {
+        FirstRunScreen::AskAccess { choice, .. } => {
             let name = sanitize_agent_text(choice.display_name());
+            push_wrapped(&mut lines, &format!("How should {name} run by default?"), "", max_w, bold);
+            push_wrapped(
+                &mut lines,
+                "You can switch modes at any time with /permissions.",
+                "",
+                max_w,
+                dim,
+            );
+            let rows = vec![
+                (
+                    "Sandboxed (recommended)".to_string(),
+                    Some(("(works freely in sandbox; asks before host access)".to_string(), green)),
+                ),
+                (
+                    "Unrestricted (system)".to_string(),
+                    Some(("(full user access in your launch folder)".to_string(), yellow)),
+                ),
+            ];
+            push_choices(&mut lines, &rows, fr.selected(), 4, max_w, sel_style);
+        }
+        FirstRunScreen::AskStartWith { choice, default_policy, .. } => {
+            let name = sanitize_agent_text(choice.display_name());
+            let pol = sanitize_agent_text(default_policy);
             let prefix = sanitize_agent_text(fr.prefix_label());
             push_wrapped(&mut lines, "What should bare backmux open?", "", max_w, bold);
             push_wrapped(
                 &mut lines,
-                &format!("Default agent: {name}. Bare backmux keeps opening the shell unless changed."),
+                &format!("Default agent: {name} ({pol}). Bare backmux keeps opening the shell unless changed."),
                 "",
                 max_w,
                 dim,
@@ -157,7 +184,7 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
         FirstRunScreen::NoneInstalled { .. } => {
             "Enter choose · Up/Down select · Esc skip setup · /wizard for settings"
         }
-        FirstRunScreen::AskStartWith { .. } => {
+        FirstRunScreen::AskAccess { .. } | FirstRunScreen::AskStartWith { .. } => {
             "Enter confirm · Up/Down select · Esc back · /wizard for settings"
         }
         _ => "Enter continue · Up/Down select · Esc skip setup · /wizard for settings",

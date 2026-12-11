@@ -255,55 +255,6 @@ static int mount_minimal_dev(const char *newroot, char *err, size_t err_cap) {
     return 0;
 }
 
-static int mount_toolchains_ro(const struct backmux_sandbox_cfg *cfg,
-                               const char *newroot, char *err, size_t err_cap) {
-    if (!cfg->home[0]) return 0;
-    for (size_t i = 0; backmux_toolchain_paths_lines[i]; i++) {
-        char buf[512];
-        snprintf(buf, sizeof(buf), "%s", backmux_toolchain_paths_lines[i]);
-        char *hash = strchr(buf, '#');
-        if (hash) *hash = '\0';
-        char *p = buf;
-        while (*p && isspace((unsigned char)*p)) p++;
-        size_t len = strlen(p);
-        while (len > 0 && isspace((unsigned char)p[len - 1])) p[--len] = '\0';
-        if (len == 0) continue;
-
-        bool want_dir = false;
-        const char *rel = NULL;
-        if (strncmp(p, "dir ~/", 6) == 0 && p[6]) {
-            want_dir = true;
-            rel = p + 6;
-        } else if (strncmp(p, "file ~/", 7) == 0 && p[7]) {
-            want_dir = false;
-            rel = p + 7;
-        } else {
-            continue;
-        }
-
-        char host_path[BACKMUX_PATH_MAX], dst_path[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(host_path, sizeof(host_path), "%s/%s", cfg->home, rel) != 0 ||
-            backmux_sandbox_join_newroot(newroot, host_path, dst_path, sizeof(dst_path)) != 0) {
-            continue;
-        }
-        int fd = backmux_sandbox_open_nofollow(host_path, want_dir);
-        if (fd < 0) continue; /* optional: skip absent or symlinked host toolchain paths */
-        struct stat st;
-        if (fstat(fd, &st) != 0 || (want_dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))) {
-            close(fd);
-            continue;
-        }
-        int rc = backmux_sandbox_bind_mount_fd(fd, want_dir, dst_path, true, err, err_cap);
-        int saved = errno;
-        close(fd);
-        if (rc != 0) {
-            errno = saved;
-            return -1;
-        }
-    }
-    return 0;
-}
-
 static int mount_tmp_and_var(const char *newroot, char *err, size_t err_cap) {
     char p[BACKMUX_PATH_MAX];
     if (backmux_sandbox_join_newroot(newroot, "/tmp", p, sizeof(p)) != 0 ||
@@ -388,14 +339,22 @@ int backmux_sandbox_linux_root(const struct backmux_sandbox_cfg *cfg,
         }
     }
 
-    /* 3. Private disk-backed HOME + read-only toolchains + matched harness folders. */
+    /* 3. HOME: host HOME with hidden/credential masks when cwd == HOME,
+     * otherwise private disk-backed HOME + read-only toolchains; then harness overlays. */
     char dst_home[BACKMUX_PATH_MAX] = "";
     if (cfg->home[0]) {
-        if (backmux_sandbox_join_newroot(newroot_mp, cfg->home, dst_home, sizeof(dst_home)) != 0 ||
-            backmux_sandbox_bind_mount_path(private_home, dst_home, false, err, err_cap) != 0) {
-            return -1;
+        if (backmux_sandbox_cwd_is_home(cfg)) {
+            if (backmux_sandbox_linux_mount_home_cwd(cfg, newroot_mp, dst_home, sizeof(dst_home),
+                                                     err, err_cap) != 0) {
+                return -1;
+            }
+        } else {
+            if (backmux_sandbox_join_newroot(newroot_mp, cfg->home, dst_home, sizeof(dst_home)) != 0 ||
+                backmux_sandbox_bind_mount_path(private_home, dst_home, false, err, err_cap) != 0) {
+                return -1;
+            }
+            if (backmux_sandbox_linux_mount_toolchains_ro(cfg, newroot_mp, err, err_cap) != 0) return -1;
         }
-        if (mount_toolchains_ro(cfg, newroot_mp, err, err_cap) != 0) return -1;
     }
     if (backmux_sandbox_linux_tmpfs_roots(cfg, newroot_mp, err, err_cap) != 0) return -1;
     if (backmux_sandbox_linux_rw_roots(cfg, newroot_mp, err, err_cap) != 0) return -1;

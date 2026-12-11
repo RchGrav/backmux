@@ -318,6 +318,96 @@ out:
     return rc;
 }
 
+int backmux_sandbox_project_dir_tmpfs(const char *host_dir, const char *dst_dir,
+                                      char *err, size_t err_cap) {
+    int dir_fd = open(host_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir_fd < 0) {
+        if (errno == ENOENT || errno == ENOTDIR || errno == ELOOP) return 0;
+        backmux_sandbox_set_err(err, err_cap, "failed to open toolchain dir '%s': %s",
+                                host_dir, strerror(errno));
+        return -1;
+    }
+    int dup_fd = dup(dir_fd);
+    if (dup_fd < 0) {
+        int saved = errno;
+        close(dir_fd);
+        errno = saved;
+        return -1;
+    }
+    DIR *d = fdopendir(dup_fd);
+    if (!d) {
+        int saved = errno;
+        close(dup_fd);
+        close(dir_fd);
+        errno = saved;
+        return -1;
+    }
+    size_t cap = 16, n = 0;
+    struct root_proj_entry *ents = calloc(cap, sizeof(*ents));
+    if (!ents) {
+        closedir(d);
+        close(dir_fd);
+        errno = ENOMEM;
+        return -1;
+    }
+    int rc = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        struct stat st;
+        if (fstatat(dir_fd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) continue;
+        if (n == cap) {
+            struct root_proj_entry *next = realloc(ents, cap * 2 * sizeof(*ents));
+            if (!next) { errno = ENOMEM; rc = -1; break; }
+            ents = next;
+            cap *= 2;
+        }
+        struct root_proj_entry *e = &ents[n];
+        memset(e, 0, sizeof(*e));
+        e->fd = -1;
+        snprintf(e->name, sizeof(e->name), "%s", de->d_name);
+        if (S_ISLNK(st.st_mode)) {
+            ssize_t rlen = readlinkat(dir_fd, de->d_name, e->link_target, sizeof(e->link_target) - 1);
+            if (rlen < 0) continue;
+            e->link_target[rlen] = '\0';
+            e->kind = PROJ_SYMLINK;
+        } else {
+            int efd = openat(dir_fd, de->d_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+            if (efd < 0) continue;
+            e->fd = efd;
+            e->kind = S_ISDIR(st.st_mode) ? PROJ_DIR : PROJ_REG;
+        }
+        n++;
+    }
+    closedir(d);
+    close(dir_fd);
+    if (rc == 0) {
+        if (backmux_sandbox_mkdir_p(dst_dir, 0700) != 0 ||
+            mount("tmpfs", dst_dir, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0700") != 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to mount tmpfs over '%s': %s",
+                                    host_dir, strerror(errno));
+            rc = -1;
+        }
+    }
+    for (size_t i = 0; rc == 0 && i < n; i++) {
+        char dst[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dst, sizeof(dst), "%s/%s", dst_dir, ents[i].name) != 0) continue;
+        if (ents[i].kind == PROJ_SYMLINK) {
+            if (symlink(ents[i].link_target, dst) != 0) { rc = -1; break; }
+        } else if (backmux_sandbox_bind_mount_fd(ents[i].fd, ents[i].kind == PROJ_DIR,
+                                                 dst, true, err, err_cap) != 0) {
+            rc = -1;
+            break;
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (ents[i].fd >= 0) close(ents[i].fd);
+    }
+    free(ents);
+    return rc;
+}
+
 int backmux_sandbox_linux_tmpfs_roots(const struct backmux_sandbox_cfg *cfg,
                                       const char *newroot,
                                       char *err, size_t err_cap) {

@@ -38,6 +38,7 @@ struct export_dialog {
     enum export_field focus;
     char dest[BACKMUX_PATH_MAX];
     size_t dest_cursor;
+    char saved_path[BACKMUX_PATH_MAX];
     char speed_text[24];
     size_t speed_cursor;
     char font_text[16];

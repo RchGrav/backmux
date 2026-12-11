@@ -97,6 +97,10 @@ impl ExitConfirm {
 
 /// Processes a bracketed paste event (`Event::Paste`).
 pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
+    if ctx.agent.access_picker().is_some() {
+        ctx.agent.access_paste(text);
+        return;
+    }
     if ctx.diff.is_open()
         || ctx.agent.is_transcript_open()
         || ctx.setup.first_run.is_some()
@@ -105,7 +109,7 @@ pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
         || ctx.agent.picker().is_some()
         || ctx.agent.config_picker().is_some()
         || ctx.agent.resume_picker().is_some()
-        || ctx.agent.access_picker().is_some()
+        || ctx.agent.target_picker().is_some()
     {
         return;
     }
@@ -176,8 +180,33 @@ pub(super) fn handle_key_event(
     if ctx.agent.access_picker().is_some() {
         ctx.exit_confirm.clear();
         let stop = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
+        if (ctrl || alt) && !stop {
+            return Ok(false);
+        }
         let entries = ctx.agent.access_key(if stop { KeyCode::Esc } else { key.code });
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        return Ok(false);
+    }
+
+    // The bare `<target>` slash command picker takes every key while open.
+    if ctx.agent.target_picker().is_some() {
+        ctx.exit_confirm.clear();
+        let stop = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
+        if (ctrl || alt) && !stop {
+            return Ok(false);
+        }
+        if let super::target_picker::TargetAction::Run { cmd, target, needs_tty } =
+            ctx.agent.target_picker_key(if stop { KeyCode::Esc } else { key.code })
+        {
+            let echo = format!("/{cmd} {target}");
+            let args = vec![target];
+            if needs_tty {
+                super::dispatch::run_in_terminal(ctx, terminal, echo, &cmd, &args)?;
+            } else {
+                let entries = super::exec::run_backmux_cli(&echo, &cmd, &args, ctx.cwd, ctx.term_width);
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+        }
         return Ok(false);
     }
 
@@ -244,7 +273,9 @@ pub(super) fn handle_key_event(
             }
             KeyCode::Enter if !alt && !ctrl && !shift && ctx.menu.enter_takes_selection() => {
                 if let Some(item) = ctx.menu.selected_item().cloned() {
-                    if item.requires_args {
+                    if item.requires_args
+                        && super::target_picker::target_picker_filter(&item.name).is_none()
+                    {
                         ctx.input.set_text(&item.completion_text());
                         ctx.menu.close();
                         sync_popups(ctx);

@@ -332,6 +332,9 @@ static void expose_program_dir_ro(struct backmux_sandbox_cfg *sb, const char *bi
                 maybe_expose_node_modules(sb, rdir);
             } else {
                 add_ro_mount(sb, eff, false);
+                if (strcmp(eff, bin_path) != 0 && is_under_home(sb, bin_path)) {
+                    add_ro_mount(sb, bin_path, false);
+                }
             }
             if (strcmp(eff, bin_path) != 0) {
                 prepend_sandbox_path(sb, rdir);
@@ -420,32 +423,20 @@ static void expose_shebang_interpreter_ro(struct backmux_sandbox_cfg *sb, const 
     }
 }
 
-/* Give each sandboxed process its own writable npm cache inside the sandbox's
- * private HOME (or its private /tmp under --read-only), never the host's
- * ~/.npm or ~/.cache/npm. On macOS, backmux_sandbox_exec makes the cache. */
-static void configure_isolated_npm_cache(struct backmux_sandbox_cfg *sb) {
-#ifdef __APPLE__
-    (void)sb;
-#else
-    if (!sb) return;
+static void set_sandbox_cache_env(struct backmux_sandbox_cfg *sb, const char *key,
+                                  const char *tmp_dir, const char *home_sub) {
     char cache_dir[BACKMUX_PATH_MAX];
     if (sb->read_only || !sb->home[0]) {
-        snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
-    } else if (backmux_checked_snprintf(cache_dir, sizeof(cache_dir), "%s/.cache/backmux-npm", sb->home) != 0) {
-        snprintf(cache_dir, sizeof(cache_dir), "/tmp/.backmux-npm-cache");
+        snprintf(cache_dir, sizeof(cache_dir), "%s", tmp_dir);
+    } else if (backmux_checked_snprintf(cache_dir, sizeof(cache_dir), "%s/%s", sb->home, home_sub) != 0) {
+        snprintf(cache_dir, sizeof(cache_dir), "%s", tmp_dir);
     }
-    static const char key[] = "npm_config_cache";
     if (sb->allow_env_count < BACKMUX_SANDBOX_MAX_ALLOW_ENV) {
         bool have = false;
         for (int i = 0; i < sb->allow_env_count; i++) {
-            if (strcmp(sb->allow_env[i], key) == 0) {
-                have = true;
-                break;
-            }
+            if (strcmp(sb->allow_env[i], key) == 0) { have = true; break; }
         }
-        if (!have) {
-            snprintf(sb->allow_env[sb->allow_env_count++], sizeof(sb->allow_env[0]), "%s", key);
-        }
+        if (!have) snprintf(sb->allow_env[sb->allow_env_count++], sizeof(sb->allow_env[0]), "%s", key);
     }
     for (int i = 0; i < sb->set_env_count; i++) {
         if (strcmp(sb->set_env[i].key, key) == 0) return;
@@ -455,6 +446,19 @@ static void configure_isolated_npm_cache(struct backmux_sandbox_cfg *sb) {
         snprintf(sb->set_env[sb->set_env_count].val, sizeof(sb->set_env[0].val), "%s", cache_dir);
         sb->set_env_count++;
     }
+}
+
+/* Give each sandboxed process its own writable npm, uv, and go caches inside the
+ * sandbox's private HOME (or its private /tmp under --read-only). On macOS,
+ * backmux_sandbox_exec creates per-process cache directories instead. */
+static void configure_isolated_tool_caches(struct backmux_sandbox_cfg *sb) {
+#ifdef __APPLE__
+    (void)sb;
+#else
+    if (!sb) return;
+    set_sandbox_cache_env(sb, "npm_config_cache", "/tmp/.backmux-npm-cache", ".cache/backmux-npm");
+    set_sandbox_cache_env(sb, "UV_CACHE_DIR", "/tmp/.backmux-uv-cache", ".cache/uv");
+    set_sandbox_cache_env(sb, "GOCACHE", "/tmp/.backmux-go-cache", ".cache/go-build");
 #endif
 }
 
@@ -474,5 +478,5 @@ void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int ar
             expose_program_dir_ro(sb, found, true);
         }
     }
-    configure_isolated_npm_cache(sb);
+    configure_isolated_tool_caches(sb);
 }

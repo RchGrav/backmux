@@ -277,6 +277,8 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
 void shim_oauth_on_port(struct shim_oauth *o, struct remote_link *link, uint16_t port) {
     if (!o || !o->st || port < 1024) return;
     struct shim_oauth_state *st = o->st;
+    /* Never open a loopback tunnel if approval is required and not yet granted, or after denial. */
+    if (st->failed || st->pending_approval || (st->approve_fn && !st->opened_once)) return;
     if (st->relay && bm_oauth_relay_port(st->relay) == port) return;
     if (st->relay) {
         bm_oauth_relay_stop(st->relay);

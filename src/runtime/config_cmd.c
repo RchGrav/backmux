@@ -15,7 +15,7 @@ static const char config_usage[] =
     "       backmux config set <setting> <value>\n"
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
-    "          agent-features on|off, default-agent ID, start shell|interface, wizard done|skipped,\n"
+    "          agent-features on|off, default-agent ID, default-policy NAME, start shell|interface, wizard done|skipped,\n"
     "          export-crt on|off, export-dest DIR, export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off, export-controls 0..127\n";
 
@@ -227,6 +227,33 @@ static int parse_default_agent_value(int argc, char **argv, char *out, size_t n)
     return 0;
 }
 
+/* Default permission policy for backmux interface startup; empty clears it. */
+static int parse_default_policy_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1) {
+        fprintf(stderr, "backmux: error: default-policy requires a policy name (lowercase letters, digits, hyphens, underscores; max 64 chars) or empty string\n");
+        return -1;
+    }
+    if (argv[0][0] == '\0') {
+        out[0] = '\0';
+        return 0;
+    }
+    const char *s = argv[0];
+    size_t len = strlen(s);
+    if (len == 0 || len > 64 || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) {
+        fprintf(stderr, "backmux: error: default-policy must match [a-z0-9][a-z0-9_-]* (1-64 characters)\n");
+        return -1;
+    }
+    for (size_t i = 1; i < len; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) {
+            fprintf(stderr, "backmux: error: default-policy must match [a-z0-9][a-z0-9_-]* (1-64 characters)\n");
+            return -1;
+        }
+    }
+    snprintf(out, n, "%s", s);
+    return 0;
+}
+
 static const struct setting {
     const char *name;
     setting_parse parse;
@@ -240,6 +267,7 @@ static const struct setting {
     {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds this machine's key"},
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
     {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
+    {"default-policy", parse_default_policy_value, "default-policy is unset: backmux interface shows the access screen before starting"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface runs first-run setup (unless agent-features is off)"},
     {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},

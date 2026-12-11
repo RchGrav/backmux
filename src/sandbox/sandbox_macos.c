@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <fnmatch.h>
 #include <mach-o/dyld.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -152,7 +153,17 @@ static void sbpl_append_path_rule(struct sbpl_buf *b, const char *prefix,
     }
 }
 
-static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const char *npm_cache,
+static bool macos_rw_entry_matches(const struct backmux_sandbox_cfg *cfg,
+                                   const char *root, const char *name) {
+    char full[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(full, sizeof(full), "%s/%s", root, name) != 0) return false;
+    for (int i = 0; i < cfg->rw_entry_count; i++) {
+        if (fnmatch(cfg->rw_entries[i], full, FNM_PATHNAME) == 0) return true;
+    }
+    return false;
+}
+
+static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const char *cache_root,
                                 char *err, size_t err_cap) {
     struct sbpl_buf b = {0};
     sbpl_append(&b, "(version 1)\n(deny default)\n");
@@ -171,7 +182,7 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         sbpl_append_path_rule(&b, "(allow file-write* (literal ", rw_devs[i], "))\n");
     }
     sbpl_append(&b, "(allow file-write* (subpath \"/tmp\") (subpath \"/private/tmp\"))\n");
-    if (cfg->cwd[0] && (!cfg->home[0] || strcmp(cfg->cwd, cfg->home) != 0)) {
+    if (cfg->cwd[0]) {
         sbpl_append_path_rule(&b, "(allow file-write* (subpath ", cfg->cwd, "))\n");
     }
     for (int i = 0; i < cfg->rw_count; i++) {
@@ -181,6 +192,36 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     for (int i = 0; i < cfg->rw_root_count; i++) {
         if (!cfg->rw_roots[i][0]) continue;
         sbpl_append_path_rule(&b, "(allow file-write* (subpath ", cfg->rw_roots[i], "))\n");
+        /* Match Linux default-deny RO overmounts: deny writes to every existing
+         * entry under rw_root outside the explicit rw_entry allow-list. */
+        DIR *rd = opendir(cfg->rw_roots[i]);
+        if (rd) {
+            struct dirent *de;
+            while ((de = readdir(rd)) != NULL) {
+                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+                if (macos_rw_entry_matches(cfg, cfg->rw_roots[i], de->d_name)) continue;
+                char ep[BACKMUX_PATH_MAX];
+                if (backmux_checked_snprintf(ep, sizeof(ep), "%s/%s", cfg->rw_roots[i], de->d_name) == 0) {
+                    sbpl_append_path_rule(&b, "(deny file-write* (subpath ", ep, "))\n");
+                }
+            }
+            closedir(rd);
+        }
+    }
+    if (cfg->home[0]) {
+        /* Shield high-value host credential directories and files under HOME. */
+        static const char *const cred_rel[] = {
+            ".ssh", ".aws", ".gnupg", ".kube", ".azure",
+            ".config/gcloud", ".config/gh", ".config/hub",
+            ".netrc", ".git-credentials", ".npmrc", ".pypirc",
+            ".docker/config.json", ".cargo/credentials", ".cargo/credentials.toml"
+        };
+        for (size_t i = 0; i < sizeof(cred_rel) / sizeof(cred_rel[0]); i++) {
+            char cp[BACKMUX_PATH_MAX];
+            if (backmux_checked_snprintf(cp, sizeof(cp), "%s/%s", cfg->home, cred_rel[i]) == 0) {
+                sbpl_append_path_rule(&b, "(deny file-read* file-write* (subpath ", cp, "))\n");
+            }
+        }
     }
 
     /* Hide store, config, and vault paths AFTER all write allows (including
@@ -212,7 +253,7 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
     /* After the store's deny, so this one folder in it is writable. npm also
      * reads the metadata of each folder above its cache: the store and its
      * sandbox folder, which stay unlistable. */
-    sbpl_append_path_rule(&b, "(allow file-read* file-write* (subpath ", npm_cache, "))\n");
+    sbpl_append_path_rule(&b, "(allow file-read* file-write* (subpath ", cache_root, "))\n");
     if (cfg->private_self_bin[0]) {
         /* Allow read+exec of ONLY the per-process private backmux copy inside
          * the store so `mcpServers` (`backmux mcp --bridge <sock>`) can run. */
@@ -320,14 +361,25 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     }
     if (validate_macos_support(cfg, err, err_cap) != 0) return -1;
 
-    char npm_cache[BACKMUX_PATH_MAX];
-    if (make_npm_cache(cfg, npm_cache, sizeof(npm_cache)) != 0) {
-        backmux_sandbox_set_err(err, err_cap, "failed to create the sandbox's npm cache in '%s': %s",
+    char cache_root[BACKMUX_PATH_MAX];
+    if (make_npm_cache(cfg, cache_root, sizeof(cache_root)) != 0) {
+        backmux_sandbox_set_err(err, err_cap, "failed to create the sandbox cache dir in '%s': %s",
                                 cfg->sandbox_dir, strerror(errno));
         return -1;
     }
+    char uv_cache[BACKMUX_PATH_MAX], go_cache[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(uv_cache, sizeof(uv_cache), "%s/uv", cache_root) == 0) {
+        (void)mkdir(uv_cache, 0700);
+    } else {
+        uv_cache[0] = '\0';
+    }
+    if (backmux_checked_snprintf(go_cache, sizeof(go_cache), "%s/go", cache_root) == 0) {
+        (void)mkdir(go_cache, 0700);
+    } else {
+        go_cache[0] = '\0';
+    }
     /* Pass profile inline via -p so no temp file is created or leaked. */
-    char *profile = build_sbpl_profile(cfg, npm_cache, err, err_cap);
+    char *profile = build_sbpl_profile(cfg, cache_root, err, err_cap);
     if (!profile) return -1;
 
     if (cfg->life_fd >= 0) {
@@ -339,7 +391,9 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     }
     backmux_sandbox_filter_env_cfg(cfg);
     apply_macos_proxy_env(cfg->proxy_port);
-    (void)setenv("npm_config_cache", npm_cache, 1);
+    (void)setenv("npm_config_cache", cache_root, 1);
+    if (uv_cache[0]) (void)setenv("UV_CACHE_DIR", uv_cache, 1);
+    if (go_cache[0]) (void)setenv("GOCACHE", go_cache, 1);
 
     int argc = 0;
     while (argv && argv[argc]) argc++;

@@ -17,6 +17,7 @@ pub const WIZARD_KEY: &str = "wizard";
 /// `agents` already holds the list of extra terminal chat harness program names.
 pub const AGENT_FEATURES_KEY: &str = "agent-features";
 pub const DEFAULT_AGENT_KEY: &str = "default-agent";
+pub const DEFAULT_POLICY_KEY: &str = "default-policy";
 pub const CHAT_NAME_KEY: &str = "chat-name";
 
 /// Harness programs the wizard looks for, in the order it lists them.
@@ -41,6 +42,7 @@ pub struct UiSettings {
     pub wizard: Option<String>,
     pub agents_off: bool,
     pub default_agent: Option<String>,
+    pub default_policy: Option<String>,
     pub chat_name: Option<String>,
 }
 
@@ -52,6 +54,7 @@ impl UiSettings {
             wizard: setting_in(&text, WIZARD_KEY),
             agents_off: setting_in(&text, AGENT_FEATURES_KEY).as_deref() == Some("off"),
             default_agent: setting_in(&text, DEFAULT_AGENT_KEY).filter(|s| !s.is_empty()),
+            default_policy: setting_in(&text, DEFAULT_POLICY_KEY).filter(|s| !s.is_empty()),
             chat_name: setting_in(&text, CHAT_NAME_KEY),
         }
     }

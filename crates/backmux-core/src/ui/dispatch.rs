@@ -147,6 +147,11 @@ pub(super) fn submit_input_with(
                 entries.extend(ctx.agent.rename_command(&args));
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
+            CommandAction::PickTarget { input, cmd } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.open_target_picker(&cmd));
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
         }
     }
     Ok(false)

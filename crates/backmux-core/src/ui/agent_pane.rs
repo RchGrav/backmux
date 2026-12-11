@@ -50,6 +50,7 @@ pub struct AgentPane {
     pub(crate) install_prompt: Option<InstallPrompt>,
     pub(crate) config_picker: Option<ConfigPicker>,
     pub(crate) resume_picker: Option<ResumePicker>,
+    pub(crate) target_picker: Option<super::target_picker::TargetPicker>,
     /// The access screen, open before the default agent starts.
     pub(crate) access: Option<(AccessPicker, super::agent_access::AccessThen)>,
     /// The policy (role) chosen on the access screen for the next start.
@@ -69,6 +70,8 @@ pub struct AgentPane {
     pub(crate) pending_first_run_save: Option<PendingFirstRunSave>,
     pub(crate) pending_save_rx: Option<Receiver<TranscriptEntry>>,
     pub(crate) transcript_view: TranscriptView,
+    /// Policy switch queued to restart the broker once the current turn finishes.
+    pub(crate) pending_policy_restart: Option<String>,
     pub(crate) wake: Option<WakeSender>,
 }
 
@@ -83,6 +86,7 @@ impl AgentPane {
             install_prompt: None,
             config_picker: None,
             resume_picker: None,
+            target_picker: None,
             access: None,
             launch_policy: None,
             owned_broker: None,
@@ -97,6 +101,7 @@ impl AgentPane {
             pending_first_run_save: None,
             pending_save_rx: None,
             transcript_view: TranscriptView::default(),
+            pending_policy_restart: None,
             wake: None,
         }
     }
@@ -147,6 +152,7 @@ impl AgentPane {
                 TaskFinished::Pending(t) => self.pending = Some(t),
                 TaskFinished::Disconnected(msg) => {
                     self.pending_first_run_save = None;
+                    self.launch_policy = None;
                     let mut out = vec![TranscriptEntry::Notice(msg.into())];
                     if let Some(note) = self.clear_deferred_prompts(
                         "Queued prompt could not be sent and was restored to the input.",
@@ -176,6 +182,7 @@ impl AgentPane {
                 }
                 TaskFinished::Start(Err(msg)) => {
                     self.pending_first_run_save = None;
+                    self.launch_policy = None;
                     let mut out = vec![TranscriptEntry::Notice(msg)];
                     if let Some(note) = self.clear_deferred_prompts(
                         "Queued prompt could not be sent and was restored to the input.",
@@ -205,6 +212,7 @@ impl AgentPane {
                         }
                         Err(e) => {
                             self.pending_first_run_save = None;
+                            self.launch_policy = None;
                             vec![TranscriptEntry::Notice(format!("Install failed: {e}"))]
                         }
                     };
@@ -291,6 +299,13 @@ impl AgentPane {
         if !ended {
             let on_join = self.apply_on_join_actions();
             out.extend(self.apply(on_join));
+            if self.pending_policy_restart.is_some()
+                && !self.attached.as_ref().is_some_and(|(s, _)| s.is_running())
+            {
+                if let Some(pol) = self.pending_policy_restart.take() {
+                    out.extend(self.restart_with_policy(&pol));
+                }
+            }
         }
         out.extend(extra_notices);
         if ended {
@@ -359,6 +374,7 @@ impl AgentPane {
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {
             self.pending_first_run_save = None;
+            self.launch_policy = None;
             let mut out = vec![TranscriptEntry::Notice(task.cancel_and_notice().into())];
             if let Some(note) = self.clear_deferred_prompts(
                 "Queued prompt cancelled and restored to the input.",
@@ -377,6 +393,7 @@ impl AgentPane {
                 out.push(TranscriptEntry::Notice(note));
             }
             self.attached = None;
+            self.launch_policy = None;
             self.transcript_view.close();
             out.push(TranscriptEntry::Notice("Agent startup cancelled.".into()));
             if let Some(note) = self.clear_deferred_prompts(

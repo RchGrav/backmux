@@ -9,15 +9,13 @@ mod agent_pane_setup;
 pub mod access_picker;
 mod agent_access;
 pub mod agent_picker;
-#[cfg(test)]
-mod agent_picker_tests;
+#[cfg(test)] mod agent_picker_tests;
 mod agent_popups;
 mod agent_tasks;
 pub mod commands;
 pub mod complete;
 pub mod config_picker;
-#[cfg(test)]
-mod config_picker_tests;
+#[cfg(test)] mod config_picker_tests;
 pub mod diff;
 pub mod diff_files;
 pub mod diff_panel;
@@ -29,6 +27,7 @@ mod first_run_flow;
 mod first_run_view;
 pub mod format_ui;
 pub mod handoff;
+pub mod help_topics;
 pub mod input;
 pub mod input_wrap;
 mod keys;
@@ -43,6 +42,7 @@ pub mod registry;
 pub mod resume_picker;
 pub mod screen;
 pub mod session;
+pub mod target_picker;
 pub mod session_config;
 mod session_errors;
 mod session_events;
@@ -288,7 +288,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     agent.configure_launch(
         cfg.session_name,
         cfg.model,
-        cfg.permission_mode,
+        cfg.permission_mode.or_else(|| settings.default_policy.clone()),
         cfg.add_dirs,
         cfg.initial_query,
         resuming,

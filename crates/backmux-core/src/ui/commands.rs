@@ -3,8 +3,10 @@
 use std::path::Path;
 
 use super::exec::{run_backmux_cli, run_shell_command, split_command_args};
+use super::help_topics::build_topic_help;
 use super::registry::{find_backmux_command, needs_terminal, HarnessCommand};
 use super::status::AgentStatus;
+use super::target_picker::target_picker_filter;
 
 /// One row in the `/help` key reference table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +216,8 @@ pub enum CommandAction {
     Resume { input: String, args: Vec<String> },
     /// `/rename [name]`: rename the current session.
     Rename { input: String, args: Vec<String> },
+    /// Bare `<target>` command (e.g. `/attach`, `/peek`, `/logs`): open inline target picker.
+    PickTarget { input: String, cmd: String },
 }
 
 /// Handles one submitted input string in the current session context.
@@ -252,6 +256,7 @@ pub fn handle_submission(
     if let Some(rest) = trimmed.strip_prefix('/') {
         let first_word = rest.split_whitespace().next().unwrap_or("");
         if !force_backmux
+            && first_word != "help"
             && attached_agent.is_some()
             && harness_commands.iter().any(|c| c.name == first_word)
         {
@@ -261,6 +266,9 @@ pub fn handle_submission(
     }
 
     if attached_agent.is_none() {
+        if trimmed.eq_ignore_ascii_case("help") {
+            return CommandAction::Append(build_help_entries());
+        }
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(input.to_string()),
             TranscriptEntry::Notice(
@@ -298,6 +306,7 @@ fn handle_slash_command(
     match cmd {
         "exit" | "quit" => return CommandAction::Exit,
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
+        "help" => return CommandAction::Append(build_topic_help(echo_text, args, cwd, term_width)),
         "wizard" if args.is_empty() => return CommandAction::Wizard(echo_text.to_string()),
         "diff" => return CommandAction::Diff(echo_text.to_string()),
         "clear" | "new" | "reset" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
@@ -360,6 +369,13 @@ fn handle_slash_command(
             TranscriptEntry::UserMessage(echo_text.to_string()),
             TranscriptEntry::Notice(guidance.to_string()),
         ]);
+    }
+
+    if args.is_empty() && target_picker_filter(cmd).is_some() {
+        return CommandAction::PickTarget {
+            input: echo_text.to_string(),
+            cmd: cmd.to_string(),
+        };
     }
 
     if needs_terminal(cmd, args) {
