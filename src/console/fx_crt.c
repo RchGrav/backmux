@@ -19,6 +19,7 @@
  * tube that is off shows dark glass, not a picture. */
 #include "fx_internal.h"
 #include <math.h>
+#include <string.h>
 
 #define ON_DOT 0.10f   /* the point appears */
 #define ON_LINE 0.27f  /* the line has reached the edges */
@@ -50,12 +51,10 @@ static void crt_release(struct fx *f) {
 /* The dark glass: blank cells, k of the way from the terminal's background
  * to the tube's color. */
 static void glass(const struct fx *f, struct backmux_snapshot *out, float k) {
-    for (int r = 0; r < out->rows; r++)
-        for (int c = 0; c < out->cols; c++) {
-            struct backmux_cell *d = fx_at(out, r, c);
-            *d = fx_blank();
-            fx_tint(f, d, GLASS, k, k);
-        }
+    struct backmux_cell d = fx_blank(); /* every cell of the glass is this cell */
+    fx_tint(f, &d, GLASS, k, k);
+    size_t n = (size_t)out->rows * out->cols;
+    for (size_t i = 0; i < n; i++) out->cells[i] = d;
 }
 
 /* The picture squeezed into a band half rows tall around the middle (in
@@ -65,6 +64,9 @@ static void glass(const struct fx *f, struct backmux_snapshot *out, float k) {
 static void band(const struct fx *f, const struct backmux_snapshot *in, struct backmux_snapshot *out, float half,
                  float bloom, float glow, int roll) {
     float mid = (float)f->rows / 2.0f;
+    struct fx_ramp lit; /* the bloom: the same light for every cell of the picture */
+    lit.made = false;
+    fx_light_ramp(&lit, WHITE, bloom, glow);
     for (int r = 0; r < f->rows; r++) {
         float y = (float)r + 0.5f - mid; /* from the middle, in rows */
         if (fabsf(y) > half || half < 0.5f) continue;
@@ -77,7 +79,7 @@ static void band(const struct fx *f, const struct backmux_snapshot *in, struct b
         for (int c = 0; c < f->cols; c++) {
             struct backmux_cell *d = fx_at(out, r, c);
             *d = *fx_get(in, src, c);
-            fx_light(f, d, WHITE, bloom, glow);
+            fx_ramp_cell(f, &lit, d);
         }
     }
 }
@@ -117,18 +119,20 @@ static void beam_dot(struct fx_pixels *px, float radius, float level, struct fx_
  * pushed sideways, both fading by k. */
 static void degauss(const struct fx *f, struct backmux_snapshot *out, float k) {
     if (k <= 0.0f) return;
-    struct backmux_snapshot row = *out;
+    struct fx_noise_run run = {0}; /* the blotches are wide: neighboring cells share their noise's lattice */
     for (int r = 0; r < out->rows; r++) {
         int shift = (int)lroundf(1.8f * k * sinf((float)r * 0.55f + f->t * 38.0f));
         struct backmux_cell line[512];
         int n = out->cols < 512 ? out->cols : 512;
-        for (int c = 0; c < n; c++) line[c] = *fx_at(&row, r, c);
+        memcpy(line, &out->cells[(size_t)r * out->cols], (size_t)n * sizeof(line[0]));
         for (int c = 0; c < n; c++) {
             int s = c - shift;
             struct backmux_cell *d = fx_at(out, r, c);
             *d = s >= 0 && s < n ? line[s] : fx_blank();
-            float h = fx_fbm3(0xc0117u, (float)c * 0.045f, (float)r * 0.09f, f->t * 1.6f, 2);
+            float h = fx_fbm3_run(&run, 0xc0117u, (float)c * 0.045f, (float)r * 0.09f, f->t * 1.6f, 2);
             float amt = k * fx_smoothstep(0.42f, 0.75f, h);
+            /* no blotch here: fx_tint would leave the cell as it is, so its hue is not needed */
+            if (0.55f * amt < FX_LIGHT_MIN && 0.22f * amt < FX_LIGHT_MIN) continue;
             fx_tint(f, d, fx_hue(h * 2.3f + f->t * 0.4f), 0.55f * amt, 0.22f * amt);
         }
     }
@@ -167,11 +171,14 @@ static void crt_on_paint(struct fx *f, const struct backmux_snapshot *in, const 
         float scan = 0.28f * (1.0f - fx_smoothstep(ON_OPEN, ON_END, t));
         float bar_y = (t - ON_OPEN) / (ON_END - ON_OPEN) * ((float)f->rows + 8.0f) - 4.0f;
         float bar = 0.18f * (1.0f - fx_smoothstep(ON_END - 0.4f, ON_END, t)) * (t > ON_OPEN);
+        struct fx_ramp lines; /* the scan lines: the same tint for every cell of an odd row */
+        lines.made = false;
+        fx_tint_ramp(&lines, GLASS, scan * 0.5f, scan);
         for (int r = 0; r < f->rows; r++) {
             float lit = bar * fx_smoothstep(4.0f, 0.0f, fabsf((float)r - bar_y));
             for (int c = 0; c < f->cols; c++) {
                 struct backmux_cell *d = fx_at(out, r, c);
-                if (r % 2) fx_tint(f, d, GLASS, scan * 0.5f, scan);
+                if (r % 2) fx_ramp_cell(f, &lines, d);
                 fx_light(f, d, PHOSPHOR, lit, lit * 0.6f);
                 if (snow > 0.0f && fx_randf(f) < snow) {
                     float v = fx_randf(f);
@@ -199,6 +206,11 @@ const struct fx_ops fx_crt_on_ops = {
 static void crt_off_step(struct fx *f, const struct backmux_snapshot *in) {
     (void)in;
     if (f->phase == FX_RUNNING && f->t >= OFF_END) fx_set_phase(f, FX_COVERED);
+}
+
+/* Why: the dark glass does not change while the effect waits for fx_stop. */
+static bool crt_off_busy(const struct fx *f) {
+    return f->phase != FX_COVERED;
 }
 
 static void crt_off_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
@@ -237,6 +249,6 @@ const struct fx_ops fx_crt_off_ops = {
     .begin = crt_begin,
     .step = crt_off_step,
     .paint = crt_off_paint,
-    .busy = NULL,
+    .busy = crt_off_busy,
     .release = crt_release,
 };

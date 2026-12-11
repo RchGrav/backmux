@@ -1,60 +1,18 @@
 /* console/fx_cells.c - reading, lighting, and placing cells. */
 #include "fx_internal.h"
 
-struct backmux_cell *fx_at(struct backmux_snapshot *s, int row, int col) {
-    if (row < 0 || col < 0 || row >= s->rows || col >= s->cols) return NULL;
-    return &s->cells[(size_t)row * s->cols + col];
+/* What a cell shows as RGB: its colors with the theme standing in for the
+ * default colors, and reverse video and dim applied. */
+static inline void shown(const struct fx *f, const struct backmux_cell *c, struct fx_rgb *fg, struct fx_rgb *bg) {
+    *fg = fx_fg_of(f, c), *bg = fx_bg_of(f, c);
 }
 
-const struct backmux_cell *fx_get(const struct backmux_snapshot *s, int row, int col) {
-    if (row < 0 || col < 0 || row >= s->rows || col >= s->cols) return NULL;
-    return &s->cells[(size_t)row * s->cols + col];
-}
-
-struct backmux_cell fx_blank(void) {
-    return (struct backmux_cell){
-        .ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
-}
-
-bool fx_has_text(const struct backmux_cell *c) {
-    return c->ch != 0 && c->ch != ' ' && !(c->attrs & BACKMUX_ATTR_CONCEAL);
-}
-
-/* A palette color's RGB is resolved in the cell (screen.h), so only the
- * default colors need the theme. */
-static struct fx_rgb raw_fg(const struct fx *f, const struct backmux_cell *c) {
-    return c->flags & BACKMUX_CELL_FG_DEFAULT ? f->theme_fg : (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
-}
-
-static struct fx_rgb raw_bg(const struct fx *f, const struct backmux_cell *c) {
-    return c->flags & BACKMUX_CELL_BG_DEFAULT ? f->theme_bg : (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
-}
-
-struct fx_rgb fx_fg_of(const struct fx *f, const struct backmux_cell *c) {
-    struct fx_rgb v = c->attrs & BACKMUX_ATTR_REVERSE ? raw_bg(f, c) : raw_fg(f, c);
-    return c->attrs & BACKMUX_ATTR_DIM ? fx_lerp(raw_bg(f, c), v, 0.6f) : v;
-}
-
-struct fx_rgb fx_bg_of(const struct fx *f, const struct backmux_cell *c) {
-    return c->attrs & BACKMUX_ATTR_REVERSE ? raw_fg(f, c) : raw_bg(f, c);
-}
-
-/* Both colors as RGB and reverse video undone, so they can be set apart. */
-static void resolve(const struct fx *f, struct backmux_cell *c) {
-    struct fx_rgb fg = fx_fg_of(f, c), bg = fx_bg_of(f, c);
+/* Give a cell the RGB colors fg and bg, with reverse video and dim undone:
+ * the colors are what the cell showed, changed, so neither applies again. */
+static inline void recolor(struct backmux_cell *c, struct fx_rgb fg, struct fx_rgb bg) {
     c->attrs &= (uint8_t)~(BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_DIM);
     fx_set_fg(c, fg);
     fx_set_bg(c, bg);
-}
-
-void fx_set_fg(struct backmux_cell *c, struct fx_rgb v) {
-    c->flags &= (uint8_t)~(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
-    c->fg[0] = v.r, c->fg[1] = v.g, c->fg[2] = v.b;
-}
-
-void fx_set_bg(struct backmux_cell *c, struct fx_rgb v) {
-    c->flags &= (uint8_t)~(BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED);
-    c->bg[0] = v.r, c->bg[1] = v.g, c->bg[2] = v.b;
 }
 
 void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struct fx_rgb fg, const struct fx_rgb *bg) {
@@ -77,44 +35,47 @@ void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struc
     }
 }
 
-#define LIGHT_MIN (1.0f / 64.0f)
-
-void fx_light(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb) {
-    if (!c || (k < LIGHT_MIN && kb < LIGHT_MIN)) return;
-    resolve(f, c);
-    struct fx_rgb fg = {c->fg[0], c->fg[1], c->fg[2]}, bg = {c->bg[0], c->bg[1], c->bg[2]};
-    fx_set_fg(c, fx_add(fg, light, k));
-    fx_set_bg(c, fx_add(bg, light, kb));
+void fx_light_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb) {
+    struct fx_rgb fg, bg;
+    shown(f, c, &fg, &bg);
+    recolor(c, fx_add(fg, light, k), fx_add(bg, light, kb));
 }
 
-void fx_tint(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb) {
-    if (!c || (k < LIGHT_MIN && kb < LIGHT_MIN)) return;
-    resolve(f, c);
-    struct fx_rgb fg = {c->fg[0], c->fg[1], c->fg[2]}, bg = {c->bg[0], c->bg[1], c->bg[2]};
-    fx_set_fg(c, fx_lerp(fg, tint, k));
-    fx_set_bg(c, fx_lerp(bg, tint, kb));
+void fx_tint_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb) {
+    struct fx_rgb fg, bg;
+    shown(f, c, &fg, &bg);
+    recolor(c, fx_lerp(fg, tint, k), fx_lerp(bg, tint, kb));
 }
 
-void fx_place(struct backmux_snapshot *out, int row, int col, const struct backmux_cell *c) {
-    struct backmux_cell *d = fx_at(out, row, col);
-    if (!d) return;
-    *d = *c;
-    if (c->width != 2) return;
-    struct backmux_cell *right = fx_at(out, row, col + 1);
-    if (!right) return;
-    *right = *c; /* the right half: the same pen, no character of its own */
-    right->ch = 0, right->marks = 0, right->width = 0;
+static void ramp(struct fx_ramp *m, bool tint, struct fx_rgb color, float k, float kb) {
+    if (m->made && m->tint == tint && m->k == k && m->kb == kb && m->color.r == color.r && m->color.g == color.g &&
+        m->color.b == color.b)
+        return;
+    m->made = true, m->tint = tint, m->color = color, m->k = k, m->kb = kb;
+    m->on = !(k < FX_LIGHT_MIN && kb < FX_LIGHT_MIN); /* the test fx_light and fx_tint make */
+    for (int v = 0; m->on && v < 256; v++) {
+        struct fx_rgb was = {(uint8_t)v, (uint8_t)v, (uint8_t)v};
+        struct fx_rgb fg = tint ? fx_lerp(was, color, k) : fx_add(was, color, k);
+        struct fx_rgb bg = tint ? fx_lerp(was, color, kb) : fx_add(was, color, kb);
+        m->fg[0][v] = fg.r, m->fg[1][v] = fg.g, m->fg[2][v] = fg.b;
+        m->bg[0][v] = bg.r, m->bg[1][v] = bg.g, m->bg[2][v] = bg.b;
+    }
+}
+
+void fx_light_ramp(struct fx_ramp *m, struct fx_rgb light, float k, float kb) {
+    ramp(m, false, light, k, kb);
+}
+
+void fx_tint_ramp(struct fx_ramp *m, struct fx_rgb tint, float k, float kb) {
+    ramp(m, true, tint, k, kb);
 }
 
 static bool same_size(const struct backmux_snapshot *a, const struct backmux_snapshot *b) {
     return a && b && a->cells && a->rows == b->rows && a->cols == b->cols;
 }
 
-struct backmux_cell fx_under_cell(const struct backmux_snapshot *under, const struct backmux_snapshot *out, int row,
-                                  int col) {
-    if (!same_size(under, out)) return fx_blank();
-    const struct backmux_cell *c = fx_get(under, row, col);
-    return c ? *c : fx_blank();
+const struct backmux_cell *fx_under_cells(const struct backmux_snapshot *under, const struct backmux_snapshot *out) {
+    return same_size(under, out) ? under->cells : NULL;
 }
 
 void fx_fill_under(struct backmux_snapshot *out, const struct backmux_snapshot *under) {
@@ -134,6 +95,7 @@ void fx_repair_wide(struct backmux_snapshot *out) {
     for (int r = 0; r < out->rows; r++) {
         struct backmux_cell *row = &out->cells[(size_t)r * out->cols];
         for (int c = 0; c < out->cols; c++) {
+            if (row[c].width == 1) continue; /* nearly every cell */
             if (row[c].width == 2 && (c + 1 >= out->cols || row[c + 1].width != 0)) unwide(&row[c]);
             else if (row[c].width == 0 && (c == 0 || row[c - 1].width != 2)) unwide(&row[c]);
         }
