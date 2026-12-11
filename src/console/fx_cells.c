@@ -35,16 +35,32 @@ void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struc
     }
 }
 
+/* Whether a change of kb to the background leaves it as it was: then only
+ * the text changes. Why: the theme only guesses the terminal's default
+ * background, and a cell given the guess as RGB shows as a box of another
+ * color when the guess is wrong. Reverse video swaps the colors, so there
+ * both change. */
+static inline bool text_only(const struct backmux_cell *c, float kb) {
+    return kb < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE);
+}
+
+static inline void recolor_text(struct backmux_cell *c, struct fx_rgb fg) {
+    c->attrs &= (uint8_t)~BACKMUX_ATTR_DIM; /* fg is what the cell showed, dim applied */
+    fx_set_fg(c, fg);
+}
+
 void fx_light_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb) {
     struct fx_rgb fg, bg;
     shown(f, c, &fg, &bg);
-    recolor(c, fx_add(fg, light, k), fx_add(bg, light, kb));
+    if (text_only(c, kb)) recolor_text(c, fx_add(fg, light, k));
+    else recolor(c, fx_add(fg, light, k), fx_add(bg, light, kb));
 }
 
 void fx_tint_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb) {
     struct fx_rgb fg, bg;
     shown(f, c, &fg, &bg);
-    recolor(c, fx_lerp(fg, tint, k), fx_lerp(bg, tint, kb));
+    if (text_only(c, kb)) recolor_text(c, fx_lerp(fg, tint, k));
+    else recolor(c, fx_lerp(fg, tint, k), fx_lerp(bg, tint, kb));
 }
 
 static void ramp(struct fx_ramp *m, bool tint, struct fx_rgb color, float k, float kb) {

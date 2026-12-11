@@ -70,8 +70,13 @@ void fx_dots_paint(const struct fx *f, const struct fx_dots *d, struct backmux_s
                 continue;
             }
             struct fx_rgb bg = fx_bg_of(f, c);
-            if (glow > 0.0f) bg = fx_add(bg, d->color[i], glow * k * 0.35f);
-            fx_glyph(out, row, col, 0x2800u + d->bits[i], fx_lerp(bg, d->color[i], 0.35f + 0.65f * k), &bg);
+            struct fx_rgb fg = fx_lerp(bg, d->color[i], 0.35f + 0.65f * k);
+            if (glow <= 0.0f) { /* Why NULL: the background stays as it was, as fx_light_cell keeps it */
+                fx_glyph(out, row, col, 0x2800u + d->bits[i], fg, NULL);
+                continue;
+            }
+            bg = fx_add(bg, d->color[i], glow * k * 0.35f);
+            fx_glyph(out, row, col, 0x2800u + d->bits[i], fg, &bg);
         }
     }
 }
