@@ -70,7 +70,7 @@ bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, 
     if (!m || !s) return false;
     struct fx *next = fx_new(kind, 0);
     if (!next) return false;
-    if (m->fx && m->fx->term_known) fx_set_theme(next, m->fx->term_fg, m->fx->term_bg);
+    mux_fx_give_colors(m->fx, next);
     fx_free(s->fx);
     s->fx = next;
     s->kind = kind;
@@ -114,6 +114,7 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
     f->fx_kill = read_on_off(home, "fx-kill", true);
     f->fx_tui = read_on_off(home, "fx-tui", true);
     f->fx_weather = read_on_off(home, "fx-weather", true);
+    mux_fx_load_colors(f, home);
 }
 
 void mux_fx_save_key(const char *key, const char *val) {
@@ -127,7 +128,6 @@ struct mux_fx *mux_fx_new(struct mux *m) {
     struct mux_fx *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
     f->sky.rng = 0x9E3779B9u ^ (uint32_t)(uintptr_t)f;
-    memcpy(f->term_fg, (uint8_t[3]){0xd8, 0xda, 0xdf}, 3); /* fx.c's, for a terminal that answers 11 and not 10 */
     mux_fx_load_prefs_from(f, backmux_console_home());
     return f;
 }
@@ -174,52 +174,6 @@ void mux_fx_stop_all(struct mux *m) {
     mux_fx_slot_clear(&f->screen);
     f->close_hold = false;
     m->dirty = true;
-}
-
-void mux_fx_ask_colors(struct mux *m) {
-    struct mux_fx *f = m->fx;
-    if (!f || !f->fx_enabled || f->term_asked) return;
-    f->term_asked = true;
-    /* Why ST, not BEL: a terminal answers in the terminator it was asked in,
-     * and a BEL in the answer would ring in a terminal that echoes it. */
-    (void)backmux_write_all(STDOUT_FILENO, "\033]10;?\033\\\033]11;?\033\\", 16);
-}
-
-/* One color of an answer: "rgb:R/G/B", each 1 to 4 hex digits. */
-static bool parse_rgb(const char *s, uint8_t out[3]) {
-    if (strncmp(s, "rgb:", 4) != 0) return false;
-    s += 4;
-    for (int i = 0; i < 3; i++) {
-        char *end;
-        unsigned long v = strtoul(s, &end, 16);
-        int digits = (int)(end - s);
-        if (digits < 1 || digits > 4 || (i < 2 && *end != '/')) return false;
-        unsigned long max = (1ul << (4 * digits)) - 1;
-        out[i] = (uint8_t)((v * 255ul + max / 2) / max);
-        s = end + 1;
-    }
-    return true;
-}
-
-bool mux_fx_on_osc(struct mux *m, const unsigned char *s, size_t n) {
-    struct mux_fx *f = m->fx;
-    char buf[64];
-    if (!f || n < 6 || n >= sizeof(buf) || s[2] != '1' || (s[3] != '0' && s[3] != '1') || s[4] != ';') return false;
-    size_t len = n - 5;
-    while (len && (s[5 + len - 1] == 0x07 || s[5 + len - 1] == 0x1b || s[5 + len - 1] == '\\')) len--;
-    memcpy(buf, s + 5, len);
-    buf[len] = '\0';
-    uint8_t rgb[3];
-    if (!parse_rgb(buf, rgb)) return true; /* ours, but not a color: dropped all the same */
-    memcpy(s[3] == '0' ? f->term_fg : f->term_bg, rgb, 3);
-    if (s[3] == '0') return true;
-    f->term_known = true;
-    /* effects already running take them too: the attach effect starts before the answer comes */
-    for (int i = 0; i < MUX_FX_SLOTS; i++)
-        if (f->panes[i].fx) fx_set_theme(f->panes[i].fx, f->term_fg, f->term_bg);
-    if (f->screen.fx) fx_set_theme(f->screen.fx, f->term_fg, f->term_bg);
-    m->dirty = true;
-    return true;
 }
 
 void mux_fx_on_attach(struct mux *m, bool remote) {

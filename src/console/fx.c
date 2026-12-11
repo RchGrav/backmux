@@ -55,6 +55,11 @@ void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
     f->theme_known = true;
 }
 
+void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
+    fx_set_theme(f, fg, bg);
+    f->theme_known = false;
+}
+
 void fx_free(struct fx *f) {
     if (!f) return;
     fx_set_phase(f, FX_OFF);

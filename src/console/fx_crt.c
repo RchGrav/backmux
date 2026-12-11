@@ -11,8 +11,8 @@
  *
  * crt-off, about 1.2 s: the picture flares, collapses top and bottom into
  * a bright line, the line shrinks into a point, and the point fades the way
- * phosphor does. Then the phase is FX_COVERED, with the dark glass shown,
- * until fx_stop.
+ * phosphor does, and the glass with it into the terminal's background.
+ * Then the phase is FX_COVERED, the background shown, until fx_stop.
  *
  * Both draw the beam on a pixel canvas (two pixels a cell, about square),
  * so the line and the point are finer than a row. Both ignore under: a
@@ -219,7 +219,9 @@ static void crt_off_paint(struct fx *f, const struct backmux_snapshot *in, const
     float t = f->t;
     fx_pixels_clear(&s->px);
     (void)under;
-    glass(f, out, 0.9f);
+    /* Why the glass fades as the afterglow does: what follows the tube is the
+     * terminal's own background, and a shade left on the glass would jump. */
+    glass(f, out, 0.9f * (1.0f - fx_smoothstep(OFF_LINE, OFF_END, t)));
     if (t < OFF_FOLD) {
         float u = fx_clamp01((t - OFF_FLARE * 0.5f) / (OFF_FOLD - OFF_FLARE * 0.5f));
         float half = (float)f->rows / 2.0f * (1.0f - fx_ease_in_cubic(u));
