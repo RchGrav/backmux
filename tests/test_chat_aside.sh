@@ -1,5 +1,5 @@
 # tests/test_chat_aside.sh - the chat window steps aside from the pane a click
-# went to, and comes back on a click on it (src/console/chat_window.c,
+# or the focus went to, and comes back on a click on it (src/console/chat_window.c,
 # mux_chat_click). Sourced by test_backmux.sh; its helpers (start_term,
 # add_pane, screen_pos, wait_mouse) are used here.
 
@@ -28,27 +28,32 @@ test_chat_steps_aside_and_comes_back() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   read -r col0 row0 < <(chat_title_at) || return 1
-  # chat starts at the top right, over the right-hand pane; a click in that
-  # pane below the window moves the window onto the other pane
-  [ "$col0" -ge 60 ] || { echo "chat did not start over the right-hand pane (column $col0)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # the focus on the left pane first: a click that moves the focus lays the
-  # panes out again, and the window used to go back as soon as it had gone
-  "$BACKMUX_TEST_BIN" send term --mouse "click,10,26" || return 1
-  "$BACKMUX_TEST_BIN" wait term --idle 400 --timeout 5000 >/dev/null 2>&1 || true
   w0=$(chat_width "$row0") || return 1
-  "$BACKMUX_TEST_BIN" send term --mouse "click,100,26" || return 1
+  # chat starts at the top right, over the right-hand pane
+  [ "$col0" -ge 60 ] || { echo "chat did not start over the right-hand pane (column $col0)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # a click in the left pane: the keyboard and the focus go there; the window,
+  # already out of that pane's way at the size it starts at, stays
+  "$BACKMUX_TEST_BIN" send term --mouse "click,10,26" || return 1
   read -r col1 row1 < <(chat_title_at) || return 1
-  [ "$col1" -lt 59 ] || { echo "one click in the covered pane left chat over it (column $col1)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  w1=$(chat_width "$row1") || return 1
-  [ "$w1" -le "$w0" ] || { echo "stepping aside grew the window: $w1 columns, was $w0" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$col1 $row1" = "$col0 $row0" ] || { echo "a click in the pane chat does not cover moved it: $col1 $row1, was $col0 $row0" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # the focus moved by keys (Alt-Right) to the pane it covers: it goes
+  "$BACKMUX_TEST_BIN" send term --text $'\e[1;3C' || return 1
+  read -r col1 row1 < <(chat_title_at) || return 1
+  [ "$col1" -lt 59 ] || { echo "the focus moved to the covered pane left chat over it (column $col1)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" peek term | grep -qF 'chat -> ' || { echo "stepping aside closed chat" >&2; return 1; }
+  w1=$(chat_width "$row1") || return 1
+  [ "$w1" -eq "$w0" ] || { echo "stepping aside changed the window's size: $w1 columns, was $w0" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # a click on the window brings it back where it was
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((col1 + 2)),$((row1 + 3))" || return 1
   read -r col2 row2 < <(chat_title_at) || return 1
   [ "$col2 $row2" = "$col0 $row0" ] || { echo "a click on chat did not bring it back: $col2 $row2, was $col0 $row0" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # one click in the pane it covers, now in focus, moves it again
+  "$BACKMUX_TEST_BIN" send term --mouse "click,100,26" || return 1
+  read -r col1 row1 < <(chat_title_at) || return 1
+  [ "$col1" -lt 59 ] || { echo "one click in the covered pane left chat over it (column $col1)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ca cb term >/dev/null 2>&1 || true
 }
 
 register_chat_aside_tests() {
-  run_test "a click in a pane the chat window covers moves the window onto another pane, no larger and without closing it, even when the click moves the focus; a click on the window brings it back" test_chat_steps_aside_and_comes_back
+  run_test "a click in a pane the chat window covers moves the window to a corner clear of that pane at the size chat starts at, on the first click and without closing it; so does the focus moving there by keys; a click on the window brings it back" test_chat_steps_aside_and_comes_back
 }
