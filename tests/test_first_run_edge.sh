@@ -231,9 +231,9 @@ if cfg_get "$h4" wizard >/dev/null 2>&1; then
 fi
 end_case "$h4" edge-fail
 
-# 5. Two panes: Pane A controls `antigravity-acp`; Pane B starts idle with
-#    default-agent set and submits a plain prompt -> Pane B attaches as
-#    watching, does NOT steal control from Pane A, and restores the prompt.
+# 5. Two panes: Pane A controls `antigravity-acp`; Pane B starts a fresh
+#    session on launch (never auto-attaching to Pane A's broker), and
+#    explicitly attaching via `/resume` watches Pane A without stealing control.
 h5="$TEST_ROOT/case-twopane"
 mkdir -p "$h5/bin"
 cat >"$h5/bin/agy" <<EOF
@@ -250,7 +250,7 @@ HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
 HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
   "$BM" config set default-agent antigravity-acp >/dev/null
 
-# Start Pane A; it auto-starts the broker and takes control.
+# Start Pane A; it starts a fresh broker and takes control.
 (cd "$WORK" && HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
   "$BM" detach --name edge-pane-a --size 100 30 \
   -e "PATH=$h5/bin:/usr/bin:/bin" -e USER=paneuser \
@@ -258,32 +258,22 @@ HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
   -- "$BM" interface >/dev/null) || fail "detach edge-pane-a failed"
 expect "$h5" edge-pane-a '· ready'
 
-# Start Pane B without default-agent so it starts idle, then set default-agent
-# and submit a plain prompt.
-HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
-  "$BM" config unset default-agent >/dev/null
+# Start Pane B with `-c` so it attaches to Pane A's running broker as watching.
 (cd "$WORK" && HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
   "$BM" detach --name edge-pane-b --size 100 30 \
   -e "PATH=$h5/bin:/usr/bin:/bin" -e USER=paneuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
-  -- "$BM" interface >/dev/null) || fail "detach edge-pane-b failed"
-expect "$h5" edge-pane-b 'idle · no agent'
-send_case "$h5" edge-pane-b '/agent default antigravity-acp' --enter
-expect "$h5" edge-pane-b 'Default agent set to antigravity-acp'
+  -- "$BM" interface -c >/dev/null) || fail "detach edge-pane-b failed"
+expect "$h5" edge-pane-b 'This pane is watching'
+expect "$h5" edge-pane-b 'idle · watching'
 
 send_case "$h5" edge-pane-b 'keep this prompt' --enter
-expect "$h5" edge-pane-b 'This pane is watching'
-expect "$h5" edge-pane-b 'your prompt was not sent and was restored to the input'
-# Prompt text must be restored into Pane B's input line (`> keep this prompt`).
-expect "$h5" edge-pane-b '> keep this prompt'
-# Submitting again while already attached as watching MUST also keep text in input.
-send_case "$h5" edge-pane-b -k Enter
 expect "$h5" edge-pane-b 'the message was not sent. Ctrl-T to take control.'
 expect "$h5" edge-pane-b '> keep this prompt'
 
 # Pane A must still hold control (never stolen by Pane B).
 if peek_case "$h5" edge-pane-a | grep -q 'Control moved to'; then
-  fail "Pane B idle prompt stole control from Pane A: $(peek_case "$h5" edge-pane-a)"
+  fail "Pane B stole control from Pane A: $(peek_case "$h5" edge-pane-a)"
 fi
 send_case "$h5" edge-pane-a 'from controller a' --enter
 expect "$h5" edge-pane-a 'Fake reply to from controller a.'

@@ -219,7 +219,19 @@ pub fn default_chat_name(saved: Option<&str>, user: Option<&str>) -> String {
 pub fn is_agent_command(name: &str) -> bool {
     matches!(
         name,
-        "mcp" | "acp" | "agent" | "diff" | "clear" | "model" | "mode" | "options" | "permissions"
+        "mcp"
+            | "acp"
+            | "agent"
+            | "diff"
+            | "clear"
+            | "new"
+            | "reset"
+            | "resume"
+            | "continue"
+            | "model"
+            | "mode"
+            | "options"
+            | "permissions"
     )
 }
 

@@ -246,6 +246,17 @@ impl BrokerState {
             }
             return Ok(());
         }
+        if method == "_backmux/clients" {
+            if let Some(req_id) = id {
+                let clients = self.clients.values().filter(|c| c.registered).count();
+                let joined = self.clients.values().filter(|c| c.joined).count();
+                self.send_json_to(
+                    client_id,
+                    &JsonRpcResponse::ok(req_id, json!({"clients": clients, "joined": joined})),
+                );
+            }
+            return Ok(());
+        }
         if method == "_backmux/msg" {
             return self.handle_msg_rpc(client_id, id, val.get("params"));
         }

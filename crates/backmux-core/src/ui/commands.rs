@@ -77,15 +77,19 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Alt+1 to Alt+9",
-        action: "Permission request: choose an option (input keeps focus)",
+        action: "Permission request: choose option (input keeps focus)",
     },
     KeyHelpRow {
         key: "Ctrl-T",
         action: "Take control of the agent (when watching)",
     },
     KeyHelpRow {
-        key: "Ctrl-D (empty input)",
-        action: "Exit the interface",
+        key: "Ctrl-C",
+        action: "Interrupt turn, clear input, or press twice to exit",
+    },
+    KeyHelpRow {
+        key: "Ctrl-D",
+        action: "Delete forward, or press twice on empty input to exit",
     },
 ];
 
@@ -102,8 +106,16 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show interface keys or a Backmux help topic",
     },
     CommandHelpRow {
-        name: "/agent [--policy <n>] [--no-sandbox] [list|default|id]",
-        description: "Browse, install, set default, start, or attach an agent",
+        name: "/agent [opts] [id]",
+        description: "Browse, install, set default, start, or attach agent",
+    },
+    CommandHelpRow {
+        name: "/resume [name|id]",
+        description: "Resume a session in this folder (alias: /continue)",
+    },
+    CommandHelpRow {
+        name: "/rename [name]",
+        description: "Show or change the current session name",
     },
     CommandHelpRow {
         name: "/model [<name|value>]",
@@ -114,12 +126,12 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show or switch the session mode",
     },
     CommandHelpRow {
-        name: "/options [<opt> [<val>]]",
+        name: "/options [opt [val]]",
         description: "Browse or change session config options",
     },
     CommandHelpRow {
-        name: "/permissions [ask|allow-all|<policy>]",
-        description: "Switch permission mode or policy for the attached agent",
+        name: "/permissions [mode]",
+        description: "Switch permission mode or policy for attached agent",
     },
     CommandHelpRow {
         name: "/diff",
@@ -127,7 +139,7 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     },
     CommandHelpRow {
         name: "/clear",
-        description: "Start a new session with the attached agent",
+        description: "Start a new session (aliases: /new, /reset)",
     },
     CommandHelpRow {
         name: "/<command> [args]",
@@ -196,8 +208,12 @@ pub enum CommandAction {
     Prompt(String),
     /// `/diff`: opens or closes the diff panel; holds the submitted line.
     Diff(String),
-    /// `/clear`: starts a fresh ACP session with the same attached agent.
+    /// `/clear` (aliases `/new`, `/reset`): starts a fresh ACP session.
     Clear(String),
+    /// `/resume` (alias `/continue`): open resume picker or resume a session.
+    Resume { input: String, args: Vec<String> },
+    /// `/rename [name]`: rename the current session.
+    Rename { input: String, args: Vec<String> },
 }
 
 /// Handles one submitted input string in the current session context.
@@ -223,11 +239,11 @@ pub fn handle_submission(
             if !first_word.is_empty() && find_backmux_command(first_word).is_some() {
                 let zero_arg_only = matches!(
                     first_word,
-                    "exit" | "quit" | "clear" | "diff" | "wizard"
+                    "exit" | "quit" | "clear" | "new" | "reset" | "diff" | "wizard"
                 );
                 if !(zero_arg_only && has_args) {
                     let as_slash = format!("/{rest}");
-                    return handle_slash_command(&as_slash, trimmed, cwd, term_width);
+                    return handle_slash_command(&as_slash, trimmed, cwd, term_width, true);
                 }
             }
         }
@@ -241,7 +257,7 @@ pub fn handle_submission(
         {
             return CommandAction::Prompt(trimmed.to_string());
         }
-        return handle_slash_command(trimmed, trimmed, cwd, term_width);
+        return handle_slash_command(trimmed, trimmed, cwd, term_width, false);
     }
 
     if attached_agent.is_none() {
@@ -262,6 +278,7 @@ fn handle_slash_command(
     echo_text: &str,
     cwd: &Path,
     term_width: u16,
+    from_dot: bool,
 ) -> CommandAction {
     let tokens = match split_command_args(parse_text) {
         Ok(t) => t,
@@ -283,7 +300,19 @@ fn handle_slash_command(
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "wizard" if args.is_empty() => return CommandAction::Wizard(echo_text.to_string()),
         "diff" => return CommandAction::Diff(echo_text.to_string()),
-        "clear" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
+        "clear" | "new" | "reset" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
+        "resume" | "continue" => {
+            return CommandAction::Resume {
+                input: echo_text.to_string(),
+                args: args.to_vec(),
+            }
+        }
+        "rename" if !from_dot || args.len() <= 1 => {
+            return CommandAction::Rename {
+                input: echo_text.to_string(),
+                args: args.to_vec(),
+            }
+        }
         "agent" => {
             return CommandAction::Agent {
                 input: echo_text.to_string(),
