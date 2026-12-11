@@ -51,7 +51,7 @@ pub struct AgentPane {
     pub(crate) config_picker: Option<ConfigPicker>,
     pub(crate) resume_picker: Option<ResumePicker>,
     /// The access screen, open before the default agent starts.
-    pub(crate) access: Option<AccessPicker>,
+    pub(crate) access: Option<(AccessPicker, super::agent_access::AccessThen)>,
     /// The policy (role) chosen on the access screen for the next start.
     pub(crate) launch_policy: Option<String>,
     /// Broker ID started or restarted by THIS interface (eligible for `/exit` cleanup).

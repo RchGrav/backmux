@@ -10,7 +10,7 @@ use super::agent_cmd::{
 };
 use super::agent_conn::Connection;
 use super::agent_pane::{client_name, AgentPane};
-use super::agent_picker::{prepare_install_action, AgentPicker, PickerAction};
+use super::agent_picker::AgentPicker;
 use super::agent_tasks::{
     resolve_registry_command, LoadedRegistry, PendingTask, RegistryResolution,
 };
@@ -20,7 +20,7 @@ use super::setup_save::save_first_run_defaults;
 use super::session::{Session, SessionTarget};
 use super::session_mgr::{load_session_name, save_session_name, write_terminal_title};
 use super::setup::UiSettings;
-use crate::acp::registry::{resolve_home_dir, InstallMethod, RegistryAgent};
+use crate::acp::registry::resolve_home_dir;
 use crate::acp::sock::broker_socket_path;
 
 /// How long the interface tries to reach a broker's socket.
@@ -225,36 +225,6 @@ impl AgentPane {
     ) -> Vec<TranscriptEntry> {
         self.pending_first_run_save = Some(save);
         self.ask_access_then_agent_command(agent_id)
-    }
-
-    /// Fetches or confirms installation of an adapter on first use, then
-    /// launches it. Verified SHA-256 binary downloads start immediately after
-    /// selection; entries without a SHA-256 digest open the confirmation box.
-    pub fn install_adapter_on_first_use(
-        &mut self,
-        agent: &RegistryAgent,
-        method: &InstallMethod,
-        allow_local: bool,
-        save: Option<PendingFirstRunSave>,
-    ) -> Vec<TranscriptEntry> {
-        self.pending_first_run_save = save;
-        let home = match resolve_home_dir() {
-            Ok(h) => h,
-            Err(e) => {
-                self.pending_first_run_save = None;
-                return vec![TranscriptEntry::Notice(e)];
-            }
-        };
-        match prepare_install_action(agent, method, &home, allow_local) {
-            PickerAction::Prompt(prompt) if prompt.confirm.has_sha256 => {
-                let name = agent.display_name().to_string();
-                self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
-                vec![TranscriptEntry::Notice(format!(
-                    "Fetching ACP adapter for {name}… (Esc to cancel)"
-                ))]
-            }
-            act => self.finish_picker_action(act),
-        }
     }
 
     pub(crate) fn launch_broker(
