@@ -26,8 +26,9 @@ bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid) {
     backmux_event_watch_close(&rw->w);
     backmux_event_watch_init(&rw->w);
     (void)backmux_event_watch_add_dir(&rw->w, rw->record_dir);
-    /* ESRCH: the process is gone already; there is nothing to watch. */
-    rw->pid_unwatched = pid > 0 && !backmux_event_watch_add_pid(&rw->w, pid) && errno != ESRCH;
+    /* ESRCH, or EINVAL from Linux when the pid still names the process group
+     * or session of processes it left: the process is gone; nothing to watch. */
+    rw->pid_unwatched = pid > 0 && !backmux_event_watch_add_pid(&rw->w, pid) && errno != ESRCH && errno != EINVAL;
     rw->pid = pid;
     rw->armed = true;
     return true;
@@ -51,7 +52,7 @@ void backmux_wait_program_gone(const struct backmux_run_record *r) {
     struct backmux_event_watch w;
     backmux_event_watch_init(&w);
     bool watched = pid > 0 && backmux_event_watch_add_pid(&w, pid);
-    bool gone = !watched && pid > 0 && errno == ESRCH;
+    bool gone = !watched && pid > 0 && (errno == ESRCH || errno == EINVAL); /* as in arm */
     if (watched) (void)backmux_event_watch_wait(&w, -1);
     backmux_event_watch_close(&w);
     if ((watched || gone) && r->pgid > 1 && r->sid > 0) {
