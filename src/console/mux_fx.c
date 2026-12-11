@@ -125,7 +125,7 @@ struct mux_fx *mux_fx_new(struct mux *m) {
     (void)m;
     struct mux_fx *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
-    f->rng = 0x9E3779B9u ^ (uint32_t)(uintptr_t)f;
+    f->sky.rng = 0x9E3779B9u ^ (uint32_t)(uintptr_t)f;
     mux_fx_load_prefs_from(f, backmux_console_home());
     return f;
 }
@@ -351,7 +351,7 @@ void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f || !m->active || !m->active->visible) return;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(f, m->active->id);
-    if (!s || !s->fx || s->role != MUX_FX_PANE || s->kind != FX_RIPPLE) return;
+    if (!s || !s->fx || (s->role != MUX_FX_PANE && s->role != MUX_FX_WEATHER) || s->kind != FX_RIPPLE) return;
     if (fx_phase(s->fx) != FX_RUNNING) return;
     bool printable = (n == 1 && k[0] >= 0x20 && k[0] < 0x7f) || (n > 1 && k[0] >= 0xc0);
     if (!printable) return;
@@ -408,7 +408,8 @@ static int64_t slot_due(const struct mux_fx *f, const struct mux_fx_slot *s, int
     return due;
 }
 
-int64_t mux_fx_due_in(const struct mux *m) {
+/* When the next frame is due for an effect or the speed display. */
+static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
     int64_t best = slot_due(f, &f->screen, m->now);
@@ -426,8 +427,14 @@ int64_t mux_fx_due_in(const struct mux *m) {
     return best;
 }
 
+int64_t mux_fx_due_in(const struct mux *m) {
+    int64_t best = frames_due(m), sky = mux_fx_weather_due(m);
+    return sky >= 0 && (best < 0 || sky < best) ? sky : best;
+}
+
+/* Why not mux_fx_due_in: the weather's tick changes numbers, not the screen. */
 bool mux_fx_needs_frame(const struct mux *m) {
     if (!m || !m->fx) return false;
     if (m->fx->speed_osd_until > 0 && m->now >= m->fx->speed_osd_until) return true;
-    return mux_fx_due_in(m) == 0;
+    return frames_due(m) == 0;
 }

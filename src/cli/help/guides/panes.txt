@@ -217,10 +217,12 @@ and never alter recordings, output logs, or program input. Pane effects
 draw behind floating windows; full-screen transitions cover the terminal.
 When fx is on: every pane attach plays crt-on (local) or decrypt (remote),
 every pane detach plays crt-off, End process (k, x on the name bar) and
-Kill play vortex, full-screen program starts play burn on a dry pane and
-ends play melt, and storm charge rises with CPU load, memory use, and pane
-output rate in bytes per second (decaying while idle) to trigger storms
-followed by typing ripples. Non-blocking effects skip on key input and pass
+Kill play vortex, and every pane has weather: its output fills a cloud that
+rains for minutes, its CPU load adds lightning, rain leaves puddles that
+ripple under typing, a full-screen program starting on bone-dry ground
+burns the screen away, and one ending on damp ground melts away. Wind blows
+rain from busier panes onto quieter neighbors. The Effects menu shows the
+active pane's weather. Non-blocking effects skip on key input and pass
 every key to the program; terminal exit transitions leave stdin intact for
 the outer shell.
 

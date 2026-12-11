@@ -100,15 +100,11 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     enum fx_phase after = fx_phase(s->fx);
     if (after == FX_OFF) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
-        bool was_storm = scoped && s->role == MUX_FX_PANE && s->kind == FX_STORM;
-        char finished_id[ID_STR_LEN];
-        snprintf(finished_id, sizeof(finished_id), "%s", s->pane_id);
         mux_fx_slot_clear(s);
         if (!scoped) f->close_hold = false;
         if (was_detach) f->detach_ready = true;
         free(out.cells);
         free(sub_live.cells);
-        if (was_storm && finished_id[0]) mux_fx_on_storm_done(m, finished_id);
         return;
     }
     if (!fx_cursor_shown(s->fx)) want->cursor_visible = false;
