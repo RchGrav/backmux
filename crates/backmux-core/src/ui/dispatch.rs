@@ -7,6 +7,7 @@ use crossterm::terminal;
 
 use super::commands::{handle_submission, CommandAction, TranscriptEntry};
 use super::handoff;
+use super::history;
 use super::setup::UiSettings;
 use super::viewport::InlineTerminal;
 use super::wizard_flow::agents_off_reply;
@@ -28,6 +29,9 @@ pub(super) fn submit_input_with(
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
+        if let Some(store) = ctx.store_dir {
+            let _ = history::save_folder_history(store, ctx.cwd, ctx.input.history());
+        }
         if let Some(entries) = ctx
             .status
             .agents_off

@@ -1,17 +1,20 @@
 //! Key and paste handling for the interface: modal overlays first (diff panel,
-//! setup wizard, install prompt, agent picker), then non-blocking popups
-//! (`@` file completion, `/` command menu), then `Alt+1`..`Alt+9` permission
-//! choices, then agent shortcuts, then wrapped multi-line input editing.
+//! setup wizard, install prompt, agent/config/resume pickers, reverse history
+//! search, shortcuts panel), then non-blocking popups (`@` file completion,
+//! `/` command menu), then `Alt+1`..`Alt+9` permission choices, then agent
+//! shortcuts, then full readline multi-line input editing.
 //!
 //! Permission requests never trap or block input focus: typing, `Enter`, and
 //! `Esc` stay with the input box, and only `Alt+1`..`Alt+9` answers a request.
 
 use std::io;
-use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::input_edit::StashOutcome;
 use super::permission::PermKey;
+use super::reverse_search::SearchAction;
+use super::suspend;
 use super::viewport::InlineTerminal;
 use super::wizard_flow::handle_setup_key;
 use super::{
@@ -19,80 +22,17 @@ use super::{
     UiContext,
 };
 
-const CTRL_C_EXIT_WINDOW: Duration = Duration::from_secs(2);
-const CTRL_D_EXIT_WINDOW: Duration = Duration::from_millis(800);
-
-/// Double-press exit confirmation state for `Ctrl-C` and `Ctrl-D`.
-#[derive(Debug, Default)]
-pub(super) struct ExitConfirm {
-    ctrl_c_at: Option<Instant>,
-    ctrl_d_at: Option<Instant>,
-}
-
-impl ExitConfirm {
-    pub(super) fn clear(&mut self) {
-        self.ctrl_c_at = None;
-        self.ctrl_d_at = None;
+fn nav_code(key: KeyEvent) -> KeyCode {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    if ctrl && !alt {
+        match key.code {
+            KeyCode::Char('p') => return KeyCode::Up,
+            KeyCode::Char('n') => return KeyCode::Down,
+            _ => {}
+        }
     }
-
-    pub(super) fn hint(&mut self) -> Option<&'static str> {
-        let now = Instant::now();
-        if let Some(t) = self.ctrl_c_at {
-            if now.duration_since(t) <= CTRL_C_EXIT_WINDOW {
-                return Some("Press Ctrl-C again to exit");
-            }
-            self.ctrl_c_at = None;
-        }
-        if let Some(t) = self.ctrl_d_at {
-            if now.duration_since(t) <= CTRL_D_EXIT_WINDOW {
-                return Some("Press Ctrl-D again to exit");
-            }
-            self.ctrl_d_at = None;
-        }
-        None
-    }
-
-    /// Bounded wait timeout until an active exit-confirmation hint expires
-    /// (`None` when no hint is armed, so idle panes have zero timer wakeups).
-    pub(super) fn next_expire_ms(&self) -> Option<i32> {
-        let now = Instant::now();
-        let mut best: Option<Duration> = None;
-        if let Some(t) = self.ctrl_c_at {
-            let rem = CTRL_C_EXIT_WINDOW.saturating_sub(now.duration_since(t));
-            best = Some(best.map_or(rem, |b| b.min(rem)));
-        }
-        if let Some(t) = self.ctrl_d_at {
-            let rem = CTRL_D_EXIT_WINDOW.saturating_sub(now.duration_since(t));
-            best = Some(best.map_or(rem, |b| b.min(rem)));
-        }
-        best.map(|d| d.as_millis().clamp(1, i32::MAX as u128) as i32)
-    }
-
-    fn press_ctrl_c(&mut self) -> bool {
-        let now = Instant::now();
-        self.ctrl_d_at = None;
-        if let Some(prev) = self.ctrl_c_at {
-            if now.duration_since(prev) <= CTRL_C_EXIT_WINDOW {
-                self.ctrl_c_at = None;
-                return true;
-            }
-        }
-        self.ctrl_c_at = Some(now);
-        false
-    }
-
-    fn press_ctrl_d(&mut self) -> bool {
-        let now = Instant::now();
-        self.ctrl_c_at = None;
-        if let Some(prev) = self.ctrl_d_at {
-            if now.duration_since(prev) <= CTRL_D_EXIT_WINDOW {
-                self.ctrl_d_at = None;
-                return true;
-            }
-        }
-        self.ctrl_d_at = Some(now);
-        false
-    }
+    key.code
 }
 
 /// Processes a bracketed paste event (`Event::Paste`).
@@ -105,9 +45,11 @@ pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
         || ctx.agent.picker().is_some()
         || ctx.agent.config_picker().is_some()
         || ctx.agent.resume_picker().is_some()
+        || ctx.reverse_search.is_active()
     {
         return;
     }
+    ctx.shortcuts.close();
     ctx.exit_confirm.clear();
     ctx.input.insert_str(text);
     sync_popups(ctx);
@@ -158,7 +100,7 @@ pub(super) fn handle_key_event(
 
     // The /agent registry selector takes every key while open.
     if ctx.agent.picker().is_some() {
-        let entries = ctx.agent.picker_key(key.code);
+        let entries = ctx.agent.picker_key(nav_code(key));
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
@@ -166,7 +108,7 @@ pub(super) fn handle_key_event(
     // The /model, /mode, /options, or /permissions picker takes every key while open.
     if ctx.agent.config_picker().is_some() {
         ctx.exit_confirm.clear();
-        let entries = ctx.agent.config_picker_key(key.code);
+        let entries = ctx.agent.config_picker_key(nav_code(key));
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
@@ -174,15 +116,51 @@ pub(super) fn handle_key_event(
     // The /resume session picker takes every key while open.
     if ctx.agent.resume_picker().is_some() {
         ctx.exit_confirm.clear();
-        let entries = ctx.agent.resume_picker_key(key);
+        let mapped = if ctrl && !alt && matches!(key.code, KeyCode::Char('p' | 'n')) {
+            KeyEvent::new(nav_code(key), KeyModifiers::NONE)
+        } else {
+            key
+        };
+        let entries = ctx.agent.resume_picker_key(mapped);
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        return Ok(false);
+    }
+
+    // Ctrl-R incremental reverse history search takes keys while active.
+    if ctx.reverse_search.is_active() {
+        ctx.exit_confirm.clear();
+        match ctx.reverse_search.handle_key(key, ctx.input.history()) {
+            SearchAction::Stay => {}
+            SearchAction::AcceptAndRun(Some(text)) => {
+                ctx.input.set_text(&text);
+                return submit_input(ctx, terminal);
+            }
+            SearchAction::AcceptAndRun(None) => {}
+            SearchAction::AcceptToInput(Some(text)) => {
+                ctx.input.set_text(&text);
+                sync_popups(ctx);
+            }
+            SearchAction::AcceptToInput(None) => {}
+            SearchAction::Cancel {
+                saved_text,
+                saved_cursor: (r, c),
+            } => {
+                ctx.input.restore_text_and_cursor(&saved_text, r, c);
+                sync_popups(ctx);
+            }
+        }
+        return Ok(false);
+    }
+
+    // `?` shortcuts panel closes on `?`, `Esc`, `Ctrl-C`, or closes and falls through.
+    if ctx.shortcuts.is_open() && ctx.shortcuts.handle_key(key) {
         return Ok(false);
     }
 
     // Intercept non-blocking popup navigation/acceptance/dismissal before input
     // or agent keys so Esc/Enter closing a menu never leaks into anything else.
     if ctx.complete.is_open() {
-        match key.code {
+        match nav_code(key) {
             KeyCode::Up => {
                 ctx.complete.select_prev();
                 return Ok(false);
@@ -215,7 +193,7 @@ pub(super) fn handle_key_event(
             _ => {}
         }
     } else if ctx.menu.is_open() {
-        match key.code {
+        match nav_code(key) {
             KeyCode::Up => {
                 ctx.menu.select_prev();
                 return Ok(false);
@@ -271,9 +249,21 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
+    handle_input_key(key, ctx, terminal)
+}
+
+fn handle_input_key(
+    key: KeyEvent,
+    ctx: &mut UiContext<'_>,
+    terminal: &mut InlineTerminal,
+) -> io::Result<bool> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
     let inner_width = usize::from(ctx.term_width).saturating_sub(2).max(1);
+
     match key.code {
-        KeyCode::Char('d') if ctrl => {
+        KeyCode::Char('d') if ctrl && !alt => {
             if !ctx.input.is_empty() {
                 ctx.exit_confirm.clear();
                 ctx.input.delete();
@@ -283,7 +273,7 @@ pub(super) fn handle_key_event(
             }
             return Ok(false);
         }
-        KeyCode::Char('c') if ctrl => {
+        KeyCode::Char('c') if ctrl && !alt => {
             if let Some(entries) = ctx.agent.cancel() {
                 ctx.exit_confirm.clear();
                 print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
@@ -296,12 +286,43 @@ pub(super) fn handle_key_event(
             }
             return Ok(false);
         }
-        _ => {
-            ctx.exit_confirm.clear();
+        KeyCode::Char('s') if ctrl && !alt => {
+            match ctx.input.stash_or_restore() {
+                StashOutcome::Stashed => {
+                    ctx.exit_confirm
+                        .set_notice("Prompt stashed · Ctrl-S to restore");
+                }
+                StashOutcome::Restored => {
+                    ctx.exit_confirm.set_notice("Stash restored");
+                }
+                StashOutcome::NoOp => ctx.exit_confirm.clear(),
+            }
+            sync_popups(ctx);
+            return Ok(false);
         }
+        _ => ctx.exit_confirm.clear(),
     }
+
     match key.code {
-        KeyCode::Char('j') if ctrl => {
+        KeyCode::Char('z') if ctrl && !alt => {
+            suspend::suspend_and_resume()?;
+            *ctx.force_redraw = true;
+        }
+        KeyCode::Char('l') if ctrl && !alt => {
+            *ctx.force_redraw = true;
+        }
+        KeyCode::Char('r') if ctrl && !alt => {
+            ctx.menu.close();
+            ctx.complete.close();
+            ctx.shortcuts.close();
+            ctx.reverse_search.open(ctx.input);
+        }
+        KeyCode::Char('?') if !ctrl && !alt && ctx.input.is_empty() => {
+            ctx.menu.close();
+            ctx.complete.close();
+            ctx.shortcuts.toggle();
+        }
+        KeyCode::Char('j') if ctrl && !alt => {
             ctx.input.insert_newline();
             sync_popups(ctx);
         }
@@ -309,8 +330,29 @@ pub(super) fn handle_key_event(
             ctx.input.insert_newline();
             sync_popups(ctx);
         }
+        KeyCode::Enter if ctrl && !alt => {
+            if ctx.agent.turn_running() {
+                let extra = (!ctx.input.is_empty()).then(|| ctx.input.submit()).flatten();
+                if extra.is_some() {
+                    if let Some(store) = ctx.store_dir {
+                        let _ = super::history::save_folder_history(store, ctx.cwd, ctx.input.history());
+                    }
+                }
+                if let Some(entries) = ctx.agent.send_queued_now(extra.as_deref()) {
+                    print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+                }
+                sync_popups(ctx);
+            } else {
+                return submit_input(ctx, terminal);
+            }
+        }
         KeyCode::Enter if !alt && !ctrl => {
-            return submit_input(ctx, terminal);
+            if ctx.input.ends_with_backslash_at_cursor() {
+                ctx.input.backslash_newline();
+                sync_popups(ctx);
+            } else {
+                return submit_input(ctx, terminal);
+            }
         }
         KeyCode::Esc => {
             if alt {
@@ -347,23 +389,64 @@ pub(super) fn handle_key_event(
             ctx.input.move_end();
             sync_popups(ctx);
         }
-        KeyCode::Char('a') if ctrl => {
+        KeyCode::Char('a') if ctrl && !alt => {
             ctx.input.move_home();
             sync_popups(ctx);
         }
-        KeyCode::Char('e') if ctrl => {
+        KeyCode::Char('e') if ctrl && !alt => {
             ctx.input.move_end();
             sync_popups(ctx);
         }
-        KeyCode::Char('u') if ctrl => {
-            ctx.input.clear();
+        KeyCode::Char('k') if ctrl && !alt => {
+            ctx.input.kill_to_end();
             sync_popups(ctx);
         }
-        KeyCode::Up => {
+        KeyCode::Char('u') if ctrl && !alt => {
+            ctx.input.kill_to_start();
+            sync_popups(ctx);
+        }
+        KeyCode::Char('w') if ctrl && !alt => {
+            ctx.input.kill_word_back();
+            sync_popups(ctx);
+        }
+        KeyCode::Char('y') if ctrl && !alt => {
+            ctx.input.yank();
+            sync_popups(ctx);
+        }
+        KeyCode::Char('y') if alt && !ctrl => {
+            ctx.input.yank_pop();
+            sync_popups(ctx);
+        }
+        KeyCode::Char('b') if alt && !ctrl => {
+            ctx.input.move_word_back();
+            sync_popups(ctx);
+        }
+        KeyCode::Char('f') if alt && !ctrl => {
+            ctx.input.move_word_forward();
+            sync_popups(ctx);
+        }
+        KeyCode::Char('d') if alt && !ctrl => {
+            ctx.input.kill_word_forward();
+            sync_popups(ctx);
+        }
+        // Terminals send 0x1F for Ctrl-_ / Ctrl-/, which crossterm maps to Ctrl-7;
+        // CSI u / modifyOtherKeys sends Ctrl-_ or Ctrl-/.
+        KeyCode::Char('_' | '/' | '7') if ctrl && !alt => {
+            ctx.input.undo();
+            sync_popups(ctx);
+        }
+        KeyCode::Up | KeyCode::Char('p') if key.code == KeyCode::Up || (ctrl && !alt) => {
+            if ctx.input.is_empty() {
+                if let Some(queued) = ctx.agent.take_queued_prompts() {
+                    ctx.input.set_text(&queued);
+                    sync_popups(ctx);
+                    return Ok(false);
+                }
+            }
             ctx.input.move_up_wrapped(inner_width);
             sync_popups(ctx);
         }
-        KeyCode::Down => {
+        KeyCode::Down | KeyCode::Char('n') if key.code == KeyCode::Down || (ctrl && !alt) => {
             ctx.input.move_down_wrapped(inner_width);
             sync_popups(ctx);
         }
