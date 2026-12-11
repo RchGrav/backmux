@@ -113,7 +113,18 @@ fn spawn_accept_loop(
                     Ok((s, _)) => s,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => break 'outer,
+                    // A client that hung up before its accept: skip it.
+                    Err(e) if matches!(e.raw_os_error(), Some(libc::ECONNABORTED | libc::EPROTO)) => continue,
+                    Err(_) => {
+                        // Out of descriptors or memory. The system gives no
+                        // event when one is freed, so wait 100 ms (or for a
+                        // stop) before accepting again.
+                        pfds[1].revents = 0;
+                        if unsafe { libc::poll(&mut pfds[1], 1, 100) } > 0 {
+                            break 'outer;
+                        }
+                        break;
+                    }
                 };
                 let _ = stream.set_nonblocking(false);
                 let Ok(write_stream) = stream.try_clone() else { continue };
