@@ -7,6 +7,7 @@
 //! `Esc` stay with the input box, and only `Alt+1`..`Alt+9` answers a request.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -18,6 +19,80 @@ use super::{
     UiContext,
 };
 
+const CTRL_C_EXIT_WINDOW: Duration = Duration::from_secs(2);
+const CTRL_D_EXIT_WINDOW: Duration = Duration::from_millis(800);
+
+/// Double-press exit confirmation state for `Ctrl-C` and `Ctrl-D`.
+#[derive(Debug, Default)]
+pub(super) struct ExitConfirm {
+    ctrl_c_at: Option<Instant>,
+    ctrl_d_at: Option<Instant>,
+}
+
+impl ExitConfirm {
+    pub(super) fn clear(&mut self) {
+        self.ctrl_c_at = None;
+        self.ctrl_d_at = None;
+    }
+
+    pub(super) fn hint(&mut self) -> Option<&'static str> {
+        let now = Instant::now();
+        if let Some(t) = self.ctrl_c_at {
+            if now.duration_since(t) <= CTRL_C_EXIT_WINDOW {
+                return Some("Press Ctrl-C again to exit");
+            }
+            self.ctrl_c_at = None;
+        }
+        if let Some(t) = self.ctrl_d_at {
+            if now.duration_since(t) <= CTRL_D_EXIT_WINDOW {
+                return Some("Press Ctrl-D again to exit");
+            }
+            self.ctrl_d_at = None;
+        }
+        None
+    }
+
+    pub(super) fn next_expire_ms(&self) -> Option<i32> {
+        let now = Instant::now();
+        let mut best: Option<Duration> = None;
+        if let Some(t) = self.ctrl_c_at {
+            let rem = CTRL_C_EXIT_WINDOW.saturating_sub(now.duration_since(t));
+            best = Some(best.map_or(rem, |b| b.min(rem)));
+        }
+        if let Some(t) = self.ctrl_d_at {
+            let rem = CTRL_D_EXIT_WINDOW.saturating_sub(now.duration_since(t));
+            best = Some(best.map_or(rem, |b| b.min(rem)));
+        }
+        best.map(|d| d.as_millis().clamp(1, i32::MAX as u128) as i32)
+    }
+
+    fn press_ctrl_c(&mut self) -> bool {
+        let now = Instant::now();
+        self.ctrl_d_at = None;
+        if let Some(prev) = self.ctrl_c_at {
+            if now.duration_since(prev) <= CTRL_C_EXIT_WINDOW {
+                self.ctrl_c_at = None;
+                return true;
+            }
+        }
+        self.ctrl_c_at = Some(now);
+        false
+    }
+
+    fn press_ctrl_d(&mut self) -> bool {
+        let now = Instant::now();
+        self.ctrl_c_at = None;
+        if let Some(prev) = self.ctrl_d_at {
+            if now.duration_since(prev) <= CTRL_D_EXIT_WINDOW {
+                self.ctrl_d_at = None;
+                return true;
+            }
+        }
+        self.ctrl_d_at = Some(now);
+        false
+    }
+}
+
 /// Processes a bracketed paste event (`Event::Paste`).
 pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
     if ctx.diff.is_open()
@@ -27,9 +102,11 @@ pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
         || ctx.agent.install_prompt().is_some()
         || ctx.agent.picker().is_some()
         || ctx.agent.config_picker().is_some()
+        || ctx.agent.resume_picker().is_some()
     {
         return;
     }
+    ctx.exit_confirm.clear();
     ctx.input.insert_str(text);
     sync_popups(ctx);
 }
@@ -86,7 +163,16 @@ pub(super) fn handle_key_event(
 
     // The /model, /mode, /options, or /permissions picker takes every key while open.
     if ctx.agent.config_picker().is_some() {
+        ctx.exit_confirm.clear();
         let entries = ctx.agent.config_picker_key(key.code);
+        print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        return Ok(false);
+    }
+
+    // The /resume session picker takes every key while open.
+    if ctx.agent.resume_picker().is_some() {
+        ctx.exit_confirm.clear();
+        let entries = ctx.agent.resume_picker_key(key);
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
@@ -178,6 +264,7 @@ pub(super) fn handle_key_event(
     }
 
     if let Some(entries) = agent_key(key, ctx) {
+        ctx.exit_confirm.clear();
         print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
@@ -185,17 +272,33 @@ pub(super) fn handle_key_event(
     let inner_width = usize::from(ctx.term_width).saturating_sub(2).max(1);
     match key.code {
         KeyCode::Char('d') if ctrl => {
-            if ctx.input.is_empty() {
+            if !ctx.input.is_empty() {
+                ctx.exit_confirm.clear();
+                ctx.input.delete();
+                sync_popups(ctx);
+            } else if ctx.exit_confirm.press_ctrl_d() {
                 return Ok(true);
             }
+            return Ok(false);
         }
         KeyCode::Char('c') if ctrl => {
-            if ctx.input.is_empty() {
+            if let Some(entries) = ctx.agent.cancel() {
+                ctx.exit_confirm.clear();
+                print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            } else if !ctx.input.is_empty() {
+                ctx.exit_confirm.clear();
+                ctx.input.clear();
+                sync_popups(ctx);
+            } else if ctx.exit_confirm.press_ctrl_c() {
                 return Ok(true);
             }
-            ctx.input.clear();
-            sync_popups(ctx);
+            return Ok(false);
         }
+        _ => {
+            ctx.exit_confirm.clear();
+        }
+    }
+    match key.code {
         KeyCode::Char('j') if ctrl => {
             ctx.input.insert_newline();
             sync_popups(ctx);

@@ -188,11 +188,13 @@ grep -q '> /attach ui-cat' <<<"$screen" || fail "/attach echo missing: $screen"
 "$BM" wait ui-test --exit --timeout 5000 >/dev/null || fail "ui-test did not exit on /exit"
 "$BM" info ui-test | grep -q 'exited (exit 0)' || fail "ui-test did not exit 0"
 
-# 9. Ctrl-D on empty input cleanly exits 0.
+# 9. Ctrl-D on empty input shows exit hint on first press and exits 0 on second press within 800ms.
 "$BM" detach --name ui-eof -- "$BM" interface >/dev/null || fail "detach ui-eof failed"
 "$BM" wait ui-eof --match 'idle · no agent' --timeout 5000 >/dev/null || fail "ui-eof did not start"
-"$BM" send ui-eof -k C-d || fail "send C-d failed"
-"$BM" wait ui-eof --exit --timeout 5000 >/dev/null || fail "ui-eof did not exit on C-d"
+"$BM" send ui-eof -k C-d || fail "send first C-d failed"
+"$BM" wait ui-eof --match 'Press Ctrl-D again to exit' --timeout 2000 >/dev/null || fail "first C-d did not show hint"
+"$BM" send ui-eof -k C-d || fail "send second C-d failed"
+"$BM" wait ui-eof --exit --timeout 5000 >/dev/null || fail "ui-eof did not exit on second C-d"
 "$BM" info ui-eof | grep -q 'exited (exit 0)' || fail "ui-eof did not exit 0"
 
 # 10. The offer does not return after a skip; /wizard runs the wizard. It

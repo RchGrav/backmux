@@ -74,6 +74,8 @@ pub struct StatusState {
     pub policy: Option<StatusPolicy>,
     /// Whether the attached agent is running inside a sandbox.
     pub sandboxed: Option<bool>,
+    /// Transient exit confirmation hint (e.g. "Press Ctrl-C again to exit").
+    pub exit_hint: Option<String>,
 }
 
 impl Default for StatusState {
@@ -84,6 +86,7 @@ impl Default for StatusState {
             agents_off: false,
             policy: None,
             sandboxed: None,
+            exit_hint: None,
         }
     }
 }
@@ -114,6 +117,9 @@ impl StatusState {
 
     /// Formats the left-side session state label, including policy and sandbox badges.
     pub fn left_text(&self) -> String {
+        if let Some(hint) = self.exit_hint.as_deref() {
+            return hint.to_string();
+        }
         let mut text = self.base_left_text();
         if self.agents_off {
             return text;
@@ -132,6 +138,14 @@ impl StatusState {
     }
 
     fn left_line(&self) -> Line<'static> {
+        if let Some(hint) = self.exit_hint.as_deref() {
+            return Line::from(Span::styled(
+                hint.to_string(),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
         let dim = Style::default().fg(Color::DarkGray);
         let base = self.base_left_text();
         if self.agents_off {
@@ -268,6 +282,7 @@ mod tests {
             agents_off: false,
             policy: Some(StatusPolicy::AllowAll),
             sandboxed: Some(false),
+            exit_hint: None,
         };
         assert_eq!(
             s.left_text(),
@@ -290,6 +305,7 @@ mod tests {
             agents_off: false,
             policy: Some(StatusPolicy::Named("strict".into())),
             sandboxed: Some(true),
+            exit_hint: None,
         };
         assert_eq!(
             named.left_text(),

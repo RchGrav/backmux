@@ -4,16 +4,30 @@ it. Its tasks: backmux help.
 
 The whole page: backmux help --full interface
 [person]
-usage: backmux interface [--dangerously-skip-permissions]
+usage: backmux interface [-c | -r [<target>]] [-n <name>] [--model <model>]
+                         [--permission-mode <mode>] [--add-dir <dir>]...
+                         [--dangerously-skip-permissions]
+                         [-p [--output-format text|json]] [<query>]
 
 Open the Backmux interface
 
 Open the Backmux interactive interface on the primary terminal screen. The
 terminal's scrollback keeps the transcript; Backmux does not switch to the
 alternate screen. In a Backmux terminal, Ctrl-Space / opens a new pane
-running backmux interface in the active pane's working directory.
+running backmux interface in the active pane's working directory. Opening the
+interface starts a fresh session with the default agent unless -c or -r is
+given.
 
 Options:
+  -c, --continue          Continue the most recent session in this folder
+  -r, --resume [<target>] Resume a session by name or ID, or open the picker
+  -n, --name <name>       Name the session (shown in /resume and window title)
+  --model <model>         Set the initial session model via ACP config options
+  --permission-mode <m>   Set the initial ACP session mode
+  --add-dir <dir>         Expose an extra directory inside the sandbox
+                          (repeatable; path must exist and be a directory)
+  -p, --print             Run non-interactively, print the answer, and exit
+  --output-format <fmt>   Output format for -p/--print: text (default) or json
   --dangerously-skip-permissions
                           Use allow-all permission mode for agents this
                           interface starts or controls (status line shows
@@ -21,6 +35,7 @@ Options:
                           to the broker event log. Reverts to the agent's
                           launch policy when this pane detaches or releases
                           control.
+  <query>                 Send this prompt as soon as the session is ready
 
 The screen shows a welcome header with the Backmux version, the current
 working directory, and usage tips. The input area sits pinned at the bottom
@@ -43,7 +58,16 @@ Keys:
   Ctrl-O                  Open or close the detailed transcript view
   Ctrl-G                  Open or close the diff panel
   Ctrl-T                  Take control of the agent (when watching)
-  Ctrl-D (empty input)    Exit the interface
+  Ctrl-C                  Interrupt turn, clear input, or press twice to exit
+  Ctrl-D                  Delete forward, or press twice on empty input to
+                          exit (within 800 ms)
+
+Resume picker keys (while /resume or -r is open):
+  Up / Down, k / j        Move selection (when filter is empty)
+  Space                   Preview the selected session's recent turns
+  Type text               Filter sessions by name, prompt, agent, or ID
+  Enter                   Resume the selected session
+  Esc                     Close the picker without changing the session
 
 Permission request keys (input box keeps focus while the box is open):
   Alt+1 to Alt+9          Choose that option (Esc and Enter never answer)
@@ -59,6 +83,9 @@ Commands:
   /help [topic]           Show interface keys or a Backmux help topic
   /agent [--policy <name>] [--no-sandbox] [<harness>|list|default|<id>]
                           Browse, install, set default, start, or attach agent
+  /resume [<name|id>]     Resume an earlier session in this folder (alias:
+                          /continue)
+  /rename [<name>]        Show or change the current session name
   /model [<name|value>]   Show or switch the session model
   /mode [<name|value>]    Show or switch the session mode
   /options [<opt> [<val>]]
@@ -67,11 +94,12 @@ Commands:
                           Switch permission mode or policy for the attached
                           agent only (does not carry over to later launches)
   /diff                   Show the files the agent changed in this session
-  /clear                  Start a new session with the attached agent
+  /clear                  Start a new session (aliases: /new, /reset)
   /<command> [args]       Run an agent or Backmux command (agent wins on ties)
   .<command> [args]       Run a Backmux command (skips agent commands)
   /wizard                 Set up Backmux: agents, chat name, remote machine
-  /exit, /quit            Restore the terminal and exit
+  /exit, /quit            End a broker this interface started (unless another
+                          client is attached), restore the terminal, and exit
   !<command>              Run a command with $SHELL in the working directory
 
 A command that needs the terminal, such as /attach, /shell, /call, /manager,
@@ -140,21 +168,22 @@ installed CLI without a cached adapter installs the adapter into
 digest is listed, and refusing any mismatched digest) and starts its ACP
 broker. /agent default [<id>|none] shows, sets, or clears the default-agent
 setting. With agent-features on and default-agent set, backmux interface
-attaches to a running broker of that agent in the current directory or
-starts one (Esc cancels startup and leaves it idle). While idle with
-default-agent set, submitting a prompt starts the default agent and sends
-that prompt to it. /agent <harness> -- <command> runs <command> as the
-agent, and /agent <id> attaches to a running broker. Agents started with
-/agent or default-agent run sandboxed under the default policy unless
---no-sandbox or a policy with sandbox off is given. Policy errors or sandbox
-refusals (missing user namespaces, AppArmor, or root) refuse the launch with
-the reason and setup command; pass --no-sandbox to run unsandboxed with ask
-permissions. Brokers started by the interface run with --role operator: the
-agent and its backmux mcp server receive BACKMUX_ROLE=operator (so backmux
-help shows full pane and command help), and the broker prepends a compact
-operator context block to the first prompt of a new session (hidden from the
-transcript and replay). The broker is a server record: it keeps running
-after the interface exits, and backmux end <id> stops it.
+starts a fresh session with that agent in the current directory (Esc cancels
+startup and leaves it idle). Use -c, -r, or /resume to continue or resume an
+earlier session. While idle with default-agent set, submitting a prompt starts
+the default agent and sends that prompt to it. /agent <harness> -- <command>
+runs <command> as the agent, and /agent <id> attaches to a running broker.
+Agents started with /agent or default-agent run sandboxed under the default
+policy unless --no-sandbox or a policy with sandbox off is given. Policy
+errors or sandbox refusals (missing user namespaces, AppArmor, or root) refuse
+the launch with the reason and setup command; pass --no-sandbox to run
+unsandboxed with ask permissions. Brokers started by the interface run with
+--role operator: the agent and its backmux mcp server receive
+BACKMUX_ROLE=operator (so backmux help shows full pane and command help), and
+the broker prepends a compact operator context block to the first prompt of a
+new session (hidden from the transcript and replay). Exiting the interface
+ends a broker that this interface started unless another client is attached;
+brokers attached via /agent <id> or /resume of a running broker keep running.
 
 When this pane attaches, the broker replays the session's agent messages,
 reasoning, and tool calls. Enter sends the input as a prompt. The agent's
@@ -230,9 +259,10 @@ match only when typed alone); any other text starting with . (such as
 ./configure, .env, or ". ps") is sent unchanged to the agent. /clear starts a
 fresh session with the same attached agent when idle.
 
-With agent-features off, the menu leaves out /agent, /model, /mode, /options,
-/permissions, /diff, /clear, /mcp, and /acp, the status line says "no agents",
-and plain text or an agent command prints a notice.
+With agent-features off, the menu leaves out /agent, /resume, /continue,
+/model, /mode, /options, /permissions, /diff, /clear, /new, /reset, /mcp, and
+/acp, the status line says "no agents", and plain text or an agent command
+prints a notice.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached and
 default-agent is unset, plain text prints a notice instead of sending input

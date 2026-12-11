@@ -288,8 +288,19 @@ pub fn start_broker(
     cwd: &Path,
     policy: Option<&str>,
     sandbox_mode: Option<bool>,
+    session_name: Option<&str>,
+    add_dirs: &[String],
 ) -> Result<String, String> {
     let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
+    if let Some(name) = session_name.filter(|s| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    }) {
+        args.push("--name");
+        args.push(name);
+    }
     if let Some(pol) = policy.filter(|s| !s.is_empty()) {
         args.push("--policy");
         args.push(pol);
@@ -298,6 +309,12 @@ pub fn start_broker(
         Some(true) => args.push("--sandbox"),
         Some(false) => args.push("--no-sandbox"),
         None => {}
+    }
+    for dir in add_dirs {
+        if !dir.is_empty() {
+            args.push("--add-dir");
+            args.push(dir.as_str());
+        }
     }
     if !command.is_empty() {
         args.push("--");

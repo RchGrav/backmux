@@ -54,6 +54,8 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
 
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL, *policy = NULL, *role = NULL;
+    const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
+    int add_dir_count = 0;
     bool use_vault = false;
     int sandbox_mode = -1;
     int at = 0;
@@ -93,6 +95,22 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         if (!strcmp(argv[at], "--role") && at + 1 >= argc) {
             fprintf(stderr, "backmux: error: --role requires a value (supported: operator)\n");
             return BACKMUX_EXIT_USAGE;
+        }
+        if (!strcmp(argv[at], "--add-dir") && at + 1 < argc) {
+            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+                fprintf(stderr, "backmux: error: too many --add-dir entries\n");
+                return BACKMUX_EXIT_USAGE;
+            }
+            add_dirs[add_dir_count++] = argv[++at];
+            continue;
+        }
+        if (!strncmp(argv[at], "--add-dir=", 10)) {
+            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+                fprintf(stderr, "backmux: error: too many --add-dir entries\n");
+                return BACKMUX_EXIT_USAGE;
+            }
+            add_dirs[add_dir_count++] = argv[at] + 10;
+            continue;
         }
         if ((!strcmp(argv[at], "--id") || !strcmp(argv[at], "--host") ||
              !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
@@ -162,6 +180,8 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         .store = store,
         .backmux_bin = self,
         .new_pgrp = false,
+        .add_dirs = add_dir_count > 0 ? add_dirs : NULL,
+        .add_dir_count = add_dir_count,
     };
     bm_acp_serve_cfg_t cfg = {
         .id = id,
@@ -199,10 +219,42 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
  * any server. backmux server prints the record's ID. */
 int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
                                const char *cwd, const char *agent, const char *policy, const char *role,
-                               int sandbox_mode, bool use_vault, int argc, char **argv) {
+                               int sandbox_mode, bool use_vault,
+                               const char *const *add_dirs, int add_dir_count,
+                               int argc, char **argv) {
     if (backmux_console_fallback_selected()) {
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
         return 1;
+    }
+    char resolved_dirs[BACKMUX_SANDBOX_MAX_MOUNTS][PATH_MAX];
+    char *mount_specs[BACKMUX_SANDBOX_MAX_MOUNTS];
+    int mount_spec_count = 0;
+    for (int i = 0; i < add_dir_count; i++) {
+        struct stat st;
+        if (!add_dirs[i] || !add_dirs[i][0] || stat(add_dirs[i], &st) != 0) {
+            fprintf(stderr, "backmux: error: --add-dir path '%s': %s\n",
+                    add_dirs[i] ? add_dirs[i] : "", strerror(errno));
+            for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (!S_ISDIR(st.st_mode)) {
+            fprintf(stderr, "backmux: error: --add-dir path '%s' is not a directory\n", add_dirs[i]);
+            for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (!realpath(add_dirs[i], resolved_dirs[i])) {
+            fprintf(stderr, "backmux: error: --add-dir path '%s': %s\n", add_dirs[i], strerror(errno));
+            for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
+            return BACKMUX_EXIT_USAGE;
+        }
+        size_t len = strlen(resolved_dirs[i]);
+        char *spec = malloc(len * 2 + 2);
+        if (!spec) {
+            for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
+            return 1;
+        }
+        snprintf(spec, len * 2 + 2, "%s:%s", resolved_dirs[i], resolved_dirs[i]);
+        mount_specs[mount_spec_count++] = spec;
     }
     bool want_sandbox = false;
     char home_buf[BACKMUX_PATH_MAX] = "";
@@ -241,6 +293,8 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         memset(&vopts, 0, sizeof(vopts));
         vopts.sandbox = true;
         vopts.policy = policy;
+        vopts.sandbox_mounts = mount_spec_count > 0 ? mount_specs : NULL;
+        vopts.sandbox_mountc = mount_spec_count;
         vopts.argc = argc;
         vopts.argv = argv;
         char cwd_buf[BACKMUX_PATH_MAX] = "";
@@ -274,9 +328,10 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         return 1;
     }
     char self[BACKMUX_PATH_MAX];
-    const char **args = calloc((size_t)argc + 28, sizeof(*args));
+    const char **args = calloc((size_t)argc + (size_t)add_dir_count * 2 + 28, sizeof(*args));
     if (!args || backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         fputs("backmux: error: cannot find the backmux executable\n", stderr);
+        for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
         free(args);
         return 1;
     }
@@ -292,11 +347,13 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
     if (sandbox_mode == 1) args[n++] = "--sandbox";
     else if (sandbox_mode == 0) args[n++] = "--no-sandbox";
     if (use_vault) args[n++] = "--vault";
+    for (int i = 0; i < add_dir_count; i++) args[n++] = "--add-dir", args[n++] = resolved_dirs[i];
     if (argc > 0) args[n++] = "--";
     for (int i = 0; i < argc; i++) args[n++] = argv[i];
     args[n] = NULL;
     execv(self, (char *const *)args);
     fprintf(stderr, "backmux: error: cannot run %s: %s\n", self, strerror(errno));
+    for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
     free(args);
     return 1;
 }
