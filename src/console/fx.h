@@ -75,6 +75,17 @@ void fx_stop(struct fx *f, int64_t now);
  * host decides which keys count, for example printable characters, at the
  * cursor. Other effects ignore keys. */
 void fx_key(struct fx *f, int row, int col);
+/* For the effects a weather drives, which keep these across fx_start:
+ * how strong it is, 0 to 1 (1 until set): storm's rain, where 0 is
+ * lightning from a dry sky; ripple's water depth; how soft melt's ground
+ * is, softer falling sooner and faster. It may change while it runs. */
+void fx_set_level(struct fx *f, float level);
+/* Storm's wind, -1 (to the left) to 1 (to the right). Until it is set the
+ * storm's wind gusts by itself. */
+void fx_set_wind(struct fx *f, float wind);
+/* Storm: lightning strikes at the next step. From the first call the
+ * storm strikes only when asked. */
+void fx_strike(struct fx *f);
 
 enum fx_phase fx_phase(const struct fx *f);
 /* Milliseconds until the effect needs another frame, 0 if it needs one now,
