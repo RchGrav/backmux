@@ -36,6 +36,8 @@ struct text_rec {
     unsigned utf8_left, utf8_len;
 };
 
+struct pushed_row;
+
 struct backmux_recorder {
     int fd;                 /* the archive, NAME.thst; -1 for a call log (backmux_recorder_open_spool) */
     th_writer *w;
@@ -62,6 +64,8 @@ struct backmux_recorder {
         char args[48];
     } wire;
     struct text_rec text, stderr_text;
+    struct pushed_row *pushed;
+    size_t pushed_len, pushed_cap;
     uint64_t dirty_since;
     uint64_t lines_ns; /* while lines are recorded: the last time given to the archive (screen_start in record.c) */
     unsigned lines_since_commit;
@@ -95,5 +99,10 @@ int text_stop(struct backmux_recorder *r, uint64_t now, th_line_ending ending);
 void record_sgr(th_style *style, const long args[], int count);
 int64_t text_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms);
 void text_free(struct text_rec *t);
+
+/* record_pushline.c */
+void record_pushline(void *context, int cols, const struct backmux_cell *cells);
+int record_pushline_flush(struct backmux_recorder *r, uint64_t now, bool reopen_spatial);
+void record_pushline_free(struct backmux_recorder *r);
 
 #endif
