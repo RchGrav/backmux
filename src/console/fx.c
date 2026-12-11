@@ -31,12 +31,33 @@ struct fx *fx_new(enum fx_kind kind, uint32_t seed) {
     /* The colors backmux's exports use (screen.h, src/screen/render.c). */
     f->theme_fg = (struct fx_rgb){0xd8, 0xda, 0xdf};
     f->theme_bg = (struct fx_rgb){BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
+    f->level = 1.0f;
     return f;
+}
+
+void fx_set_level(struct fx *f, float level) {
+    f->level = fx_clamp01(level);
+}
+
+void fx_set_wind(struct fx *f, float wind) {
+    f->wind = fx_clamp01((wind + 1.0f) / 2.0f) * 2.0f - 1.0f;
+    f->wind_set = true;
+}
+
+void fx_strike(struct fx *f) {
+    f->strikes_driven = true;
+    if (f->phase == FX_RUNNING && f->strikes < 4) f->strikes++;
 }
 
 void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
     f->theme_fg = (struct fx_rgb){fg[0], fg[1], fg[2]};
     f->theme_bg = (struct fx_rgb){bg[0], bg[1], bg[2]};
+    f->theme_known = true;
+}
+
+void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
+    fx_set_theme(f, fg, bg);
+    f->theme_known = false;
 }
 
 void fx_free(struct fx *f) {

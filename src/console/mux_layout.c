@@ -169,7 +169,8 @@ void mux_view_to(struct mux *m, int nx, int ny) {
  * window its home is in. */
 void mux_set_focus(struct mux *m, struct pane *p) {
     if (!p || mux_base_slot(m, p) < 0) return;
-    if (m->active != p) focus_told(m, p);
+    bool moved = m->active != p;
+    if (moved) focus_told(m, p);
     m->active = p;
     mux_base_refresh(m);
     struct pane *base[MUX_VIEW_CELLS];
@@ -179,6 +180,7 @@ void mux_set_focus(struct mux *m, struct pane *p) {
         if (s >= 0) mux_view_to(m, (s % MUX_MAP) & ~1, (s / MUX_MAP) & ~1);
     } else {
         mux_relayout(m);
+        if (moved) mux_chat_avoid(m, p, false); /* the pane in focus is the one being used: chat out of its way */
     }
     m->dirty = true;
     m->advertise = true;

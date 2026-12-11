@@ -7,6 +7,7 @@
 
 #include "backmux/types.h"
 #include "fx.h"
+#include "mux_fx_sky.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,7 +17,6 @@ struct pane;
 struct comp_want;
 
 #define MUX_FX_SLOTS 8
-#define MUX_FX_WEATHER_MAX 32
 #define MUX_FX_OSD_MS 1500
 
 enum mux_fx_role {
@@ -27,6 +27,7 @@ enum mux_fx_role {
     MUX_FX_TUI,
     MUX_FX_PANE,
     MUX_FX_PREVIEW,
+    MUX_FX_WEATHER, /* the weather's rain, lightning and puddles (mux_fx_weather.c) */
 };
 
 struct mux_fx_slot {
@@ -38,17 +39,8 @@ struct mux_fx_slot {
     int rect_row, rect_col, rect_rows, rect_cols;
     int64_t real_anchor;
     int64_t virt_anchor;
-    int64_t stop_at_ms; /* > 0: auto-stop storm at this virtual timestamp */
+    int64_t stop_at_ms; /* > 0: auto-stop storm at this real timestamp */
     struct backmux_snapshot snap_from;
-};
-
-struct mux_fx_pane_env {
-    char pane_id[ID_STR_LEN];
-    float dryness;      /* 0..1: idle/low-CPU dryness for burn conditions */
-    float wetness;      /* 0..1: post-storm wet ground enabling typing ripples */
-    int64_t last_io_ms;
-    int64_t env_at_ms;
-    bool wet_ripple;    /* true if active ripple was started by post-storm wetness */
 };
 
 struct mux_fx_pre_feed {
@@ -75,11 +67,16 @@ struct mux_fx {
     bool detach_ready;
     bool close_hold;
 
-    /* Event-driven weather ecosystem state. */
-    float atmo_charge;
-    int64_t atmo_at_ms;
-    uint32_t rng;
-    struct mux_fx_pane_env env[MUX_FX_WEATHER_MAX];
+    /* The weather (mux_fx_weather.c): one sky entry a pane, by its id. */
+    struct sky sky;
+    char sky_id[SKY_PANES][ID_STR_LEN];
+    uint64_t sky_bytes[SKY_PANES]; /* the pane's output since the last tick */
+    int64_t sky_at;                /* the last tick; 0 while the weather is off */
+
+    /* The terminal's default colors (mux_fx_colors.c): from its answer to
+     * OSC 10 and 11, or fx-bg; until then a guess. */
+    bool term_asked, term_known, term_bg_set; /* term_bg_set: from fx-bg */
+    uint8_t term_fg[3], term_bg[3];
 
     /* prefix + p speed OSD (event-driven 1500 ms deadline; 0 when inactive). */
     int64_t speed_osd_until;
@@ -95,6 +92,18 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home);
 
 /* Lifecycle hooks called from mux.c, mux_draw.c, mux_keys.c, mux_input.c, mux_end.c. */
 void mux_fx_on_attach(struct mux *m, bool remote);
+/* Whether the full-screen attach effect is playing: it plays under chat
+ * and the panels (mux_finish_frame). */
+bool mux_fx_attaching(const struct mux *m);
+/* The terminal's colors (mux_fx_colors.c). load reads fx-bg; give passes
+ * what is known, or the guess, to an effect. */
+void mux_fx_load_colors(struct mux_fx *f, const char *home);
+void mux_fx_give_colors(const struct mux_fx *f, struct fx *fx);
+/* Ask the terminal for its default colors, once, while effects are on. */
+void mux_fx_ask_colors(struct mux *m);
+/* An OSC sequence the terminal sent (ESC ] ... BEL or ST): true when it
+ * was the answer to mux_fx_ask_colors, which is then taken. */
+bool mux_fx_on_osc(struct mux *m, const unsigned char *s, size_t n);
 void mux_fx_on_pane_attach(struct mux *m, struct pane *p);
 bool mux_fx_begin_detach(struct mux *m);
 void mux_fx_on_last_detach(struct mux *m);
@@ -108,11 +117,13 @@ void mux_fx_on_resize(struct mux *m);
 void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_fx_skip_on_input(struct mux *m);
 
-/* Event-driven PTY output & alt-screen hooks (mux_fx_weather.c). */
+/* Output and alternate-screen hooks, and the weather's tick once a second
+ * (mux_fx_weather.c). mux_fx_weather_due is when the next tick is due, or
+ * -1 while the weather is off. */
 void mux_fx_before_feed(struct mux *m, struct pane *p, const char *buf, size_t len, struct mux_fx_pre_feed *pre);
 void mux_fx_after_feed(struct mux *m, struct pane *p, size_t len, struct mux_fx_pre_feed *pre);
-void mux_fx_weather_decay_env(struct mux *m, struct pane *p);
-void mux_fx_on_storm_done(struct mux *m, const char *pane_id);
+void mux_fx_weather_tick(struct mux *m);
+int64_t mux_fx_weather_due(const struct mux *m);
 
 /* Compositor loop and rendering hooks. */
 bool mux_fx_keeps_mux(const struct mux *m);

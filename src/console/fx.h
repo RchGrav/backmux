@@ -56,8 +56,13 @@ void fx_free(struct fx *f);
  * Effects need them to light or tint a cell in the default colors. Until
  * this is called they are #d8dadf and BACKMUX_THEME_BG (#16181d), the
  * colors backmux's exports use. A host that learns the terminal's colors
- * (OSC 10 and 11) passes them here. */
+ * (OSC 10 and 11) passes them here. Some looks, such as the storm's clouds,
+ * shade the default background and are drawn only once it is known: on a
+ * guess, their edges would show as boxes of the guessed color. */
 void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]);
+/* The same colors as a host's best guess, not known: they stand in for the
+ * default colors, but the looks that need the real ones are left out. */
+void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]);
 
 /* The kind's name (the names in the list above), and the kind a name
  * gives: -1 for a name that is not one of them. */
@@ -75,6 +80,17 @@ void fx_stop(struct fx *f, int64_t now);
  * host decides which keys count, for example printable characters, at the
  * cursor. Other effects ignore keys. */
 void fx_key(struct fx *f, int row, int col);
+/* For the effects a weather drives, which keep these across fx_start:
+ * how strong it is, 0 to 1 (1 until set): storm's rain, where 0 is
+ * lightning from a dry sky; ripple's water depth; how soft melt's ground
+ * is, softer falling sooner and faster. It may change while it runs. */
+void fx_set_level(struct fx *f, float level);
+/* Storm's wind, -1 (to the left) to 1 (to the right). Until it is set the
+ * storm's wind gusts by itself. */
+void fx_set_wind(struct fx *f, float wind);
+/* Storm: lightning strikes at the next step. From the first call the
+ * storm strikes only when asked. */
+void fx_strike(struct fx *f);
 
 enum fx_phase fx_phase(const struct fx *f);
 /* Milliseconds until the effect needs another frame, 0 if it needs one now,

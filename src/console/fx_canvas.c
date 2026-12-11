@@ -58,10 +58,11 @@ void fx_dot_line(struct fx_dots *d, float x0, float y0, float x1, float y1, stru
 }
 
 void fx_dots_paint(const struct fx *f, const struct fx_dots *d, struct backmux_snapshot *out, float glow, float over_text) {
-    for (int row = 0; row < d->rows && row < out->rows; row++)
+    for (int row = 0; row < d->rows && row < out->rows; row++) {
+        const uint8_t *bits = &d->bits[(size_t)row * d->cols];
         for (int col = 0; col < d->cols && col < out->cols; col++) {
+            if (!bits[col]) continue; /* most cells have no dot */
             size_t i = (size_t)row * d->cols + col;
-            if (!d->bits[i]) continue;
             struct backmux_cell *c = fx_at(out, row, col);
             float k = fx_clamp01(d->level[i]);
             if (k < over_text && (fx_has_text(c) || c->width != 1)) { /* the text stays, lit */
@@ -69,9 +70,15 @@ void fx_dots_paint(const struct fx *f, const struct fx_dots *d, struct backmux_s
                 continue;
             }
             struct fx_rgb bg = fx_bg_of(f, c);
-            if (glow > 0.0f) bg = fx_add(bg, d->color[i], glow * k * 0.35f);
-            fx_glyph(out, row, col, 0x2800u + d->bits[i], fx_lerp(bg, d->color[i], 0.35f + 0.65f * k), &bg);
+            struct fx_rgb fg = fx_lerp(bg, d->color[i], 0.35f + 0.65f * k);
+            if (glow <= 0.0f) { /* Why NULL: the background stays as it was, as fx_light_cell keeps it */
+                fx_glyph(out, row, col, 0x2800u + d->bits[i], fg, NULL);
+                continue;
+            }
+            bg = fx_add(bg, d->color[i], glow * k * 0.35f);
+            fx_glyph(out, row, col, 0x2800u + d->bits[i], fg, &bg);
         }
+    }
 }
 
 int fx_pixels_init(struct fx_pixels *p, int rows, int cols) {

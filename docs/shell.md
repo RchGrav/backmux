@@ -200,12 +200,14 @@ typing while a pane has focus goes to that pane's program.
 Pointer input is routed according to the pane and floating window under it.
 Dragging the chat window changes only its geometry.
 
-A click in a pane that the chat window covers moves the window off that
-pane; the window stays open. With one pane on screen, the window moves to
-its starting place, the top right corner. With more than one, it takes 70%
-of the width and height of the largest other pane, at that pane's top
-right corner. A click on the window moves it back to the place and size
-that the person gave it. Both moves slide over about 600 ms (Medium; Ctrl-Space p cycles Medium, Fast, Slow). Dragging or
+A click in a pane moves the chat window out of that pane's way at the
+size chat starts at; the window stays open. It goes to the corner of the
+screen nearest it that is clear of the pane, as far from the edges as it
+starts: with one pane on screen, the top right corner where it starts;
+with two side by side, the other side. The focus moving to a pane the
+window covers, by keys too, moves it the same way. A click on the window,
+or Ctrl-Space c, moves it back to the place and size that the person gave
+it. Both moves slide over about 600 ms (Medium; Ctrl-Space p cycles Medium, Fast, Slow). Dragging or
 resizing the window while it is moved makes that its place. Closing the
 window, or a change in the terminal's size, returns it to its own place. Resizing the terminal
 or changing a pane's layout resizes the corresponding PTY and screen;

@@ -14,6 +14,7 @@ enum fx_menu_row {
     FX_ROW_WEATHER,
     FX_ROW_PANE,
     FX_ROW_PREVIEW,
+    FX_ROW_SKY, /* the active pane's weather: shown, not chosen */
     FX_ROW_COUNT,
 };
 
@@ -40,11 +41,26 @@ static const char *row_label(int row) {
     case FX_ROW_DETACH:  return "Detach effect";
     case FX_ROW_KILL:    return "Kill effect";
     case FX_ROW_TUI:     return "Full-screen switch";
-    case FX_ROW_WEATHER: return "Load storms";
+    case FX_ROW_WEATHER: return "Weather";
+    case FX_ROW_SKY:     return "Weather here";
     case FX_ROW_PANE:    return "Active pane";
     case FX_ROW_PREVIEW: return "Preview";
     default:             return "";
     }
+}
+
+/* The active pane's weather, in a few words. */
+static void sky_value(const struct mux *m, const struct mux_fx *f, char *buf, size_t n) {
+    const struct sky_pane *sp = NULL;
+    for (int i = 0; m->active && i < SKY_PANES && !sp; i++)
+        if (f->sky.p[i].used && !strcmp(f->sky_id[i], m->active->id)) sp = &f->sky.p[i];
+    if (!f->fx_enabled || !f->fx_weather || !sp) {
+        snprintf(buf, n, "-");
+        return;
+    }
+    int cloud = (int)(sp->cloud * 100.0f + 0.5f), charge = (int)(sp->charge * 100.0f + 0.5f);
+    if (sp->storm_len > 0.0f) snprintf(buf, n, "raining, charge %d%%", charge);
+    else snprintf(buf, n, "%s, cloud %d%%, charge %d%%", sky_ground_name(sky_ground(sp)), cloud, charge);
 }
 
 static void row_value(const struct mux *m, const struct mux_fx *f, int row, char *buf, size_t n) {
@@ -55,6 +71,7 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
     case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
     case FX_ROW_WEATHER: snprintf(buf, n, "%s", f->fx_weather ? "On" : "Off"); break;
+    case FX_ROW_SKY:     sky_value(m, f, buf, n); break;
     case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
     case FX_ROW_PREVIEW: {
         int idx = f->preview_idx >= 0 && f->preview_idx < (int)(sizeof(preview_opts) / sizeof(preview_opts[0]))
@@ -114,6 +131,7 @@ static void change_row(struct mux *m, int dir, bool activate) {
     case FX_ROW_ENABLED:
         f->fx_enabled = !f->fx_enabled;
         if (!f->fx_enabled) mux_fx_stop_all(m);
+        else mux_fx_ask_colors(m);
         mux_fx_save_key("fx", f->fx_enabled ? "on" : "off");
         break;
     case FX_ROW_ATTACH:
@@ -176,8 +194,10 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         m->fl = FL_NONE;
         return;
     }
-    if (up) f->menu_sel = (f->menu_sel + FX_ROW_COUNT - 1) % FX_ROW_COUNT;
-    else if (down) f->menu_sel = (f->menu_sel + 1) % FX_ROW_COUNT;
+    if (up || down) {
+        do f->menu_sel = (f->menu_sel + (up ? FX_ROW_COUNT - 1 : 1)) % FX_ROW_COUNT;
+        while (f->menu_sel == FX_ROW_SKY);
+    }
     else if (left) change_row(m, -1, false);
     else if (right) change_row(m, 1, false);
     else if (enter) change_row(m, 1, true);

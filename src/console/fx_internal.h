@@ -10,6 +10,11 @@
 #include "fx.h"
 #include <stddef.h>
 
+/* The functions defined in this file, not only declared, are the ones an
+ * effect calls for every cell of every frame. Why here: a call into
+ * another file costs more than the work these functions do, and the
+ * compiler can only put a function in its caller when it sees its body. */
+
 #define FX_PI 3.14159265358979323846f
 #define FX_STEP_S (FX_STEP_MS / 1000.0f)
 /* The most steps one fx_draw takes. Why: after a long pause (a suspended
@@ -58,7 +63,14 @@ struct fx {
     float t;        /* seconds stepped since the start */
     uint32_t rng;
     struct fx_rgb theme_fg, theme_bg; /* what the terminal's default colors are taken to be */
+    bool theme_known;                 /* fx_set_theme gave them: they are the terminal's, not a guess */
     void *st;                         /* the effect's state, ops->state_size bytes */
+    /* What the host asks of the effects the weather drives (fx.h): kept
+     * across fx_start, so the host may set them before or after. */
+    float level;                      /* fx_set_level, 0 to 1; 1 until set */
+    float wind;                       /* fx_set_wind, -1 to 1 */
+    bool wind_set, strikes_driven;    /* fx_set_wind and fx_strike were called */
+    int strikes;                      /* bolts asked for and not struck yet */
 };
 
 extern const struct fx_ops fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,
@@ -71,13 +83,55 @@ void fx_set_phase(struct fx *f, enum fx_phase phase);
 /* ---- fx_math.c ------------------------------------------------------------ */
 
 /* xorshift32. */
-uint32_t fx_rand(struct fx *f);
-float fx_randf(struct fx *f);               /* [0, 1] */
-float fx_randr(struct fx *f, float lo, float hi);
+static inline uint32_t fx_rand(struct fx *f) {
+    uint32_t x = f->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return f->rng = x;
+}
+
+static inline float fx_randf(struct fx *f) { /* [0, 1] */
+    return (float)(fx_rand(f) >> 8) / (float)(1u << 24);
+}
+
+static inline float fx_randr(struct fx *f, float lo, float hi) {
+    return lo + (hi - lo) * fx_randf(f);
+}
+
 int fx_randi(struct fx *f, int lo, int hi); /* [lo, hi] */
 
-float fx_clamp01(float v);
-float fx_smoothstep(float e0, float e1, float v);
+/* v rounded to the nearest whole number, a half away from zero: the value
+ * lroundf(v) has, for |v| below 2^31. Why not lroundf: it is a call into
+ * libm, and a color has three channels to round for every cell.
+ * Why it is the same value: (int)v drops v's fraction, and v - (float)(int)v
+ * is that fraction with no rounding error. */
+static inline int fx_round(float v) {
+    int i = (int)v;
+    float d = v - (float)i;
+    return i + (d >= 0.5f) - (d <= -0.5f);
+}
+
+/* The largest whole number not above v: the value (int)floorf(v) has. */
+static inline int fx_floor(float v) {
+    int i = (int)v;
+    return i - (v < (float)i);
+}
+
+/* The larger of two numbers, neither NaN: fmaxf without the call into libm. */
+static inline float fx_max(float a, float b) {
+    return a > b ? a : b;
+}
+
+static inline float fx_clamp01(float v) {
+    return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+}
+
+static inline float fx_smoothstep(float e0, float e1, float v) {
+    float t = fx_clamp01((v - e0) / (e1 - e0));
+    return t * t * (3.0f - 2.0f * t);
+}
+
 float fx_ease_out_cubic(float t);
 float fx_ease_in_cubic(float t);
 float fx_ease_out_expo(float t);
@@ -87,52 +141,185 @@ float fx_ease_in_out_sine(float t);
 
 /* A well-mixed 32-bit hash of a seed and three integers: a random value
  * that is the same for the same place. */
-uint32_t fx_hash3(uint32_t seed, int x, int y, int z);
+static inline uint32_t fx_hash3(uint32_t seed, int x, int y, int z) {
+    uint32_t h = seed ^ (uint32_t)x * 0x8da6b343u ^ (uint32_t)y * 0xd8163841u ^ (uint32_t)z * 0xcb1ab31fu;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return h;
+}
 /* Smooth value noise in [0, 1], and the sum of octaves of it (fractal
  * noise), also in [0, 1]. seed picks an independent field. */
 float fx_noise3(uint32_t seed, float x, float y, float z);
 float fx_fbm3(uint32_t seed, float x, float y, float z, int octaves);
+/* fx_fbm3 for an effect that asks for many places close together, such as
+ * the cells along a row: the same value, for less work. Why: the noise at
+ * a place mixes the random values of the 8 corners of the lattice cell the
+ * place is in. Places close together share a lattice cell, and a run
+ * remembers each octave's last lattice cell, so it hashes the 8 corners
+ * again only when a place leaves it. Start a run zeroed. */
+#define FX_RUN_OCTAVES 4
+struct fx_noise_run {
+    struct fx_lattice {
+        bool known;
+        uint32_t seed;
+        int x0, y0, z0;
+        float corner[8];
+    } octave[FX_RUN_OCTAVES];
+};
+float fx_fbm3_run(struct fx_noise_run *run, uint32_t seed, float x, float y, float z, int octaves);
 
-struct fx_rgb fx_lerp(struct fx_rgb a, struct fx_rgb b, float t);
+static inline struct fx_rgb fx_lerp(struct fx_rgb a, struct fx_rgb b, float t) {
+    t = fx_clamp01(t);
+    return (struct fx_rgb){
+        (uint8_t)fx_round((float)a.r + ((float)b.r - (float)a.r) * t),
+        (uint8_t)fx_round((float)a.g + ((float)b.g - (float)a.g) * t),
+        (uint8_t)fx_round((float)a.b + ((float)b.b - (float)a.b) * t),
+    };
+}
+
+static inline uint8_t fx_clamp8(float v) {
+    return v <= 0.0f ? 0 : v >= 255.0f ? 255 : (uint8_t)fx_round(v);
+}
+
 struct fx_rgb fx_scale(struct fx_rgb c, float k);
 /* a plus b times k, each channel clamped: light added to a color. */
-struct fx_rgb fx_add(struct fx_rgb a, struct fx_rgb b, float k);
+static inline struct fx_rgb fx_add(struct fx_rgb a, struct fx_rgb b, float k) {
+    return (struct fx_rgb){fx_clamp8((float)a.r + (float)b.r * k), fx_clamp8((float)a.g + (float)b.g * k),
+                           fx_clamp8((float)a.b + (float)b.b * k)};
+}
 /* The color of a fully saturated hue h in [0, 1). */
 struct fx_rgb fx_hue(float h);
 /* Incandescence: t = 0 is dark red, 0.5 orange, 0.8 yellow, 1 white-hot. */
-struct fx_rgb fx_heat(float t);
+static inline struct fx_rgb fx_heat(float t) {
+    static const struct fx_rgb ramp[] = {{0x20, 0x02, 0x00}, {0x7a, 0x0c, 0x00}, {0xd2, 0x3a, 0x00},
+                                         {0xff, 0x80, 0x10}, {0xff, 0xc8, 0x40}, {0xff, 0xf4, 0xb0},
+                                         {0xff, 0xff, 0xff}};
+    const int n = (int)(sizeof(ramp) / sizeof(ramp[0]));
+    float at = fx_clamp01(t) * (float)(n - 1);
+    int i = (int)at < n - 1 ? (int)at : n - 2;
+    return fx_lerp(ramp[i], ramp[i + 1], at - (float)i);
+}
 
 /* ---- fx_cells.c ----------------------------------------------------------- */
 
 /* The cell at (row, col); NULL outside the frame. */
-struct backmux_cell *fx_at(struct backmux_snapshot *s, int row, int col);
-const struct backmux_cell *fx_get(const struct backmux_snapshot *s, int row, int col);
-struct backmux_cell fx_blank(void);
+static inline struct backmux_cell *fx_at(struct backmux_snapshot *s, int row, int col) {
+    if (row < 0 || col < 0 || row >= s->rows || col >= s->cols) return NULL;
+    return &s->cells[(size_t)row * s->cols + col];
+}
+
+static inline const struct backmux_cell *fx_get(const struct backmux_snapshot *s, int row, int col) {
+    if (row < 0 || col < 0 || row >= s->rows || col >= s->cols) return NULL;
+    return &s->cells[(size_t)row * s->cols + col];
+}
+
+static inline struct backmux_cell fx_blank(void) {
+    return (struct backmux_cell){
+        .ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
+}
+
 /* Whether a cell shows a character, not a space or nothing. */
-bool fx_has_text(const struct backmux_cell *c);
+static inline bool fx_has_text(const struct backmux_cell *c) {
+    return c->ch != 0 && c->ch != ' ' && !(c->attrs & BACKMUX_ATTR_CONCEAL);
+}
 /* A cell's colors as RGB, with the theme standing in for default colors,
- * and reverse video applied. */
-struct fx_rgb fx_fg_of(const struct fx *f, const struct backmux_cell *c);
-struct fx_rgb fx_bg_of(const struct fx *f, const struct backmux_cell *c);
-void fx_set_fg(struct backmux_cell *c, struct fx_rgb v);
-void fx_set_bg(struct backmux_cell *c, struct fx_rgb v);
+ * and reverse video applied. A palette color's RGB is resolved in the cell
+ * (screen.h), so only the default colors need the theme. */
+static inline struct fx_rgb fx_raw_fg(const struct fx *f, const struct backmux_cell *c) {
+    return c->flags & BACKMUX_CELL_FG_DEFAULT ? f->theme_fg : (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
+}
+
+static inline struct fx_rgb fx_raw_bg(const struct fx *f, const struct backmux_cell *c) {
+    return c->flags & BACKMUX_CELL_BG_DEFAULT ? f->theme_bg : (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
+}
+
+static inline struct fx_rgb fx_fg_of(const struct fx *f, const struct backmux_cell *c) {
+    struct fx_rgb v = c->attrs & BACKMUX_ATTR_REVERSE ? fx_raw_bg(f, c) : fx_raw_fg(f, c);
+    return c->attrs & BACKMUX_ATTR_DIM ? fx_lerp(fx_raw_bg(f, c), v, 0.6f) : v;
+}
+
+static inline struct fx_rgb fx_bg_of(const struct fx *f, const struct backmux_cell *c) {
+    return c->attrs & BACKMUX_ATTR_REVERSE ? fx_raw_fg(f, c) : fx_raw_bg(f, c);
+}
+static inline void fx_set_fg(struct backmux_cell *c, struct fx_rgb v) {
+    c->flags &= (uint8_t)~(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
+    c->fg[0] = v.r, c->fg[1] = v.g, c->fg[2] = v.b;
+}
+
+static inline void fx_set_bg(struct backmux_cell *c, struct fx_rgb v) {
+    c->flags &= (uint8_t)~(BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED);
+    c->bg[0] = v.r, c->bg[1] = v.g, c->bg[2] = v.b;
+}
 /* Draw one narrow character in an RGB color, on bg or, with bg NULL, on
  * the cell's background as it was. Outside the frame it is dropped. */
 void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struct fx_rgb fg, const struct fx_rgb *bg);
 /* Shine light of color c on a cell: k of it reaches the text and kb of it
  * the background. Light below 1/64 is ignored, so a cell no light reaches
  * keeps its palette colors. Why: a palette or default color changed to RGB
- * would show backmux's guess of the person's colors, not their colors. */
-void fx_light(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb);
+ * would show backmux's guess of the person's colors, not their colors.
+ * fx_light_cell and fx_tint_cell do the work for a cell that light reaches.
+ * Why the test is here: most cells of most frames get no light, and they
+ * then cost a comparison, not a call. */
+#define FX_LIGHT_MIN (1.0f / 64.0f)
+void fx_light_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb);
+void fx_tint_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb);
+
+static inline void fx_light(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb) {
+    if (!c || (k < FX_LIGHT_MIN && kb < FX_LIGHT_MIN)) return;
+    fx_light_cell(f, c, light, k, kb);
+}
+
 /* Move a cell's colors toward c by k: fog, smoke, a tint. */
-void fx_tint(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb);
+static inline void fx_tint(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb) {
+    if (!c || (k < FX_LIGHT_MIN && kb < FX_LIGHT_MIN)) return;
+    fx_tint_cell(f, c, tint, k, kb);
+}
+/* One light or tint for many cells: what it makes of each of the 256 values
+ * a color's channel can have, for the text (fg) and the background (bg).
+ * fx_ramp_cell(m) then changes a cell exactly as fx_light or fx_tint with
+ * the ramp's color and strengths does. Why: an overcast or a glow has the
+ * same color and strength over a whole frame, so a table of 256 results a
+ * channel replaces the arithmetic for six channels of every cell.
+ * fx_light_ramp and fx_tint_ramp leave a ramp that is already for the same
+ * light as it is, so an effect that keeps one in its state fills it only
+ * when the light changes. Before the first call, made must be false. */
+struct fx_ramp {
+    bool made, on; /* on: false when the light is below FX_LIGHT_MIN, and cells stay as they are */
+    bool tint;
+    struct fx_rgb color;
+    float k, kb;
+    uint8_t fg[3][256], bg[3][256];
+};
+void fx_light_ramp(struct fx_ramp *m, struct fx_rgb light, float k, float kb);
+void fx_tint_ramp(struct fx_ramp *m, struct fx_rgb tint, float k, float kb);
+
+static inline void fx_ramp_cell(const struct fx *f, const struct fx_ramp *m, struct backmux_cell *c) {
+    if (!m->on) return;
+    struct fx_rgb fg = fx_fg_of(f, c), bg = fx_bg_of(f, c);
+    bool text_only = m->kb < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE); /* as fx_light_cell */
+    c->attrs &= (uint8_t)~(BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_DIM);
+    fx_set_fg(c, (struct fx_rgb){m->fg[0][fg.r], m->fg[1][fg.g], m->fg[2][fg.b]});
+    if (!text_only) fx_set_bg(c, (struct fx_rgb){m->bg[0][bg.r], m->bg[1][bg.g], m->bg[2][bg.b]});
+}
+
 /* Copy a cell to (row, col). A wide character also takes the cell to its
  * right, if that cell is in the frame. */
-void fx_place(struct backmux_snapshot *out, int row, int col, const struct backmux_cell *c);
-/* The under cell at (row, col), or a blank cell when under is NULL or of
- * another size than out. */
-struct backmux_cell fx_under_cell(const struct backmux_snapshot *under, const struct backmux_snapshot *out, int row,
-                                  int col);
+static inline void fx_place(struct backmux_snapshot *out, int row, int col, const struct backmux_cell *c) {
+    struct backmux_cell *d = fx_at(out, row, col);
+    if (!d) return;
+    *d = *c;
+    if (c->width != 2) return;
+    struct backmux_cell *right = fx_at(out, row, col + 1);
+    if (!right) return;
+    *right = *c; /* the right half: the same pen, no character of its own */
+    right->ch = 0, right->marks = 0, right->width = 0;
+}
+/* under's cells, row-major as out's are; NULL when under is NULL or of
+ * another size than out, and blank cells show in its place. */
+const struct backmux_cell *fx_under_cells(const struct backmux_snapshot *under, const struct backmux_snapshot *out);
 void fx_fill_under(struct backmux_snapshot *out, const struct backmux_snapshot *under);
 /* Make every half of a wide character whose other half is missing a space,
  * in the colors the cell has. Why: effects move and overwrite cells one at a
@@ -181,29 +368,5 @@ void fx_pixel(struct fx_pixels *p, int x, int y, struct fx_rgb c, float a);
 /* Draw the pixels over out. A cell with only one half drawn keeps the
  * other half's color from the cell's background. */
 void fx_pixels_paint(const struct fx *f, const struct fx_pixels *p, struct backmux_snapshot *out);
-
-/* ---- fx_storm_clouds.c: volumetric storm clouds --------------------------- */
-
-struct fx_bolt_seg {
-    float x0, y0, x1, y1, level;
-};
-
-struct fx_storm_sky {
-    float drift;
-    float dark;
-    float flash;
-    float after;
-    float scorch;
-    float hit_x, hit_y;
-    const struct fx_bolt_seg *bolt;
-    int nbolt;
-};
-
-/* Paint multi-layer parallax storm clouds, localized lightning illumination,
- * and struck-text glow onto out. */
-void fx_storm_clouds_paint(const struct fx *f, const struct fx_storm_sky *sky, struct backmux_snapshot *out);
-/* Foreground cloud density in [0, 1] at cell position (col, row), used to
- * partially occlude lightning passing behind foreground clouds. */
-float fx_storm_cloud_front(const struct fx *f, float drift, float col, float row);
 
 #endif /* BACKMUX_CONSOLE_FX_INTERNAL_H */

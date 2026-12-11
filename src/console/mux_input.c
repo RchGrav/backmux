@@ -195,6 +195,11 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
         return n >= 32 ? n : 0;
     }
     if (s[1] == 'O') return n >= 3 ? 3 : 0;
+    if (s[1] == ']') { /* an OSC: the terminal answering a question, to BEL or ST */
+        for (size_t i = 2; i < n; i++)
+            if (s[i] == 0x07 || (s[i] == '\\' && s[i - 1] == 0x1b)) return i + 1;
+        return n >= 64 ? n : 0;
+    }
     if (s[1] == 0x1b && n >= 3 && (s[2] == '[' || s[2] == 'O')) { /* Esc-prefixed arrow: Alt on some terminals */
         size_t k = esc_len(s + 1, n - 1, at_end);
         return k ? k + 1 : 0;
@@ -272,7 +277,10 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
 /* Returns 1 to detach. */
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     if (mux_sliding(m)) mux_slide_stop(m); /* a key mid-slide: straight to where it was going */
-    mux_fx_skip_on_input(m);
+    /* Why not for an OSC: the terminal answering mux_fx_ask_colors is not a
+     * key, and the attach effect it answers for is still playing. */
+    bool osc = (n >= 2 && buf[0] == 0x1b && buf[1] == ']') || (m->esc_len >= 2 && m->esc[1] == ']');
+    if (!osc) mux_fx_skip_on_input(m);
     unsigned char all[4096 + 64];
     size_t total = 0;
     memcpy(all, m->esc, m->esc_len);
@@ -294,6 +302,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             }
             const unsigned char *s = all + i;
             i += k;
+            if (k > 2 && s[1] == ']') { /* the terminal's answer: never a key */
+                (void)mux_fx_on_osc(m, s, k);
+                continue;
+            }
             /* a pointer report: always ours to route, and never the key the
              * prefix waits for */
             if (k > 3 && s[1] == '[' && s[2] == '<') {
