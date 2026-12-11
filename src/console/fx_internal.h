@@ -298,9 +298,10 @@ void fx_tint_ramp(struct fx_ramp *m, struct fx_rgb tint, float k, float kb);
 static inline void fx_ramp_cell(const struct fx *f, const struct fx_ramp *m, struct backmux_cell *c) {
     if (!m->on) return;
     struct fx_rgb fg = fx_fg_of(f, c), bg = fx_bg_of(f, c);
+    bool text_only = m->kb < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE); /* as fx_light_cell */
     c->attrs &= (uint8_t)~(BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_DIM);
     fx_set_fg(c, (struct fx_rgb){m->fg[0][fg.r], m->fg[1][fg.g], m->fg[2][fg.b]});
-    fx_set_bg(c, (struct fx_rgb){m->bg[0][bg.r], m->bg[1][bg.g], m->bg[2][bg.b]});
+    if (!text_only) fx_set_bg(c, (struct fx_rgb){m->bg[0][bg.r], m->bg[1][bg.g], m->bg[2][bg.b]});
 }
 
 /* Copy a cell to (row, col). A wide character also takes the cell to its

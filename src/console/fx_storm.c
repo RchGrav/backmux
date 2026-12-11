@@ -1,6 +1,6 @@
 /* console/fx_storm.c - a thunderstorm over the frame.
  *
- * The sky darkens and rain builds over about 2.5 s. The rain falls in three
+ * Clouds gather along the top and rain builds over about 2.5 s. The rain falls in three
  * layers: far drops small, dim, and slow; near drops long, bright, and
  * fast, all slanted by a gusting wind. Near drops land on the first text in
  * their way and splash. Every few seconds lightning strikes: a jagged,
@@ -10,14 +10,22 @@
  * no new rain or lightning comes; the effect ends when the last drop has
  * fallen and the sky has cleared.
  *
- * Rain, splashes, sparks, and the bolt are drawn on the dot canvas, so they
- * move in quarter rows and half columns.
+ * Rain, splashes, sparks, the bolt, and the clouds are drawn on the dot
+ * canvas, so they move in quarter rows and half columns. Nothing changes
+ * the background of a cell except the flash: the background the terminal
+ * shows by default is not known, and a guess at it would show as boxes.
+ *
+ * The clouds are a thin band of sparse grey dots: warped noise, so they
+ * change shape as they drift with the wind. Light comes down through them
+ * and each cell's cloud takes some away, so the tops of clusters are lighter
+ * than their undersides; a bolt lights them from inside.
  *
  * A weather drives it through fx.h: the level is how hard it rains (at 0
- * the sky only dims, for lightning out of a dry sky), the wind slants the
+ * only a few clouds gather, for lightning out of a dry sky), the wind slants the
  * rain its way with gusts on top, and fx_strike strikes. */
 #include "fx_internal.h"
 #include <math.h>
+#include <stdlib.h>
 
 #define DROPS 180
 #define SPLASHES 320
@@ -26,9 +34,11 @@
 #define CLEAR_S 1.2f
 #define AFTER_S 0.5f /* the bolt's afterimage */
 #define SCORCH_S 1.6f /* how long struck text glows */
+#define CLOUD_SEED 0xc10du
 
 static const struct fx_rgb RAIN = {0x8a, 0xa4, 0xc8}, SKY = {0x05, 0x08, 0x12}, FLASH = {0xd8, 0xe4, 0xff},
-                           BOLT = {0xf4, 0xf6, 0xff}, AFTER = {0x7a, 0x5c, 0xd8}, EMBER = {0xff, 0x9a, 0x3c};
+                           BOLT = {0xf4, 0xf6, 0xff}, AFTER = {0x7a, 0x5c, 0xd8}, EMBER = {0xff, 0x9a, 0x3c},
+                           BELLY = {0x5c, 0x62, 0x6e}, CREST = {0xa4, 0xac, 0xb8}; /* a cloud's underside, its top */
 
 struct drop {
     float x, y, speed; /* in dots */
@@ -53,7 +63,9 @@ struct storm {
     float hit_x, hit_y;        /* where it struck, in cells */
     float stopped_at;          /* when fx_stop was called; 0 while it runs */
     float wind;
-    struct fx_ramp sky;        /* the overcast: filled again only when the darkness changes */
+    float drift;               /* how far the wind has moved the clouds, in cells */
+    float bolt_x;              /* where the last bolt left the cloud, in cells */
+    float *shade;              /* one per column: how much light is left as it comes down */
 };
 
 static float stroke(const struct storm *s, float t) {
@@ -85,12 +97,18 @@ static void zigzag(struct fx *f, struct storm *s, float x0, float y0, float x1, 
     }
 }
 
+/* How many rows the clouds take at most. */
+static float cloud_rows(const struct fx *f) {
+    return fminf(fmaxf((float)f->rows * 0.2f, 2.0f), 8.0f);
+}
+
 static void strike(struct fx *f, struct storm *s) {
     float x0 = fx_randr(f, 0.15f, 0.85f) * (float)f->cols * 2.0f;
     float x1 = x0 + fx_randr(f, -0.25f, 0.25f) * (float)f->cols * 2.0f;
     float y1 = fx_randr(f, 0.55f, 0.95f) * (float)f->rows * 4.0f;
     s->nbolt = 0;
-    zigzag(f, s, x0, 0.0f, x1, y1, 7, 1.0f);
+    zigzag(f, s, x0, cloud_rows(f) * fx_randr(f, 1.0f, 2.5f), x1, y1, 7, 1.0f); /* from inside the cloud */
+    s->bolt_x = x0 / 2.0f;
     s->bolt_at = f->t;
     s->hit_x = x1 / 2.0f, s->hit_y = y1 / 4.0f;
     s->next_bolt = f->strikes_driven ? 1e9f : f->t + fx_randr(f, 3.0f, 6.5f);
@@ -106,11 +124,16 @@ static int storm_begin(struct fx *f, const struct backmux_snapshot *in) {
     (void)in;
     struct storm *s = f->st;
     s->next_bolt = fx_randr(f, 2.2f, 3.2f);
+    s->shade = malloc((size_t)(f->cols > 0 ? f->cols : 1) * sizeof(float));
+    if (!s->shade) return -1;
     return fx_dots_init(&s->dots, f->rows, f->cols);
 }
 
 static void storm_release(struct fx *f) {
-    fx_dots_free(&((struct storm *)f->st)->dots);
+    struct storm *s = f->st;
+    fx_dots_free(&s->dots);
+    free(s->shade);
+    s->shade = NULL;
 }
 
 static void storm_end(struct fx *f) {
@@ -161,9 +184,9 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     }
 }
 
-static float darkness(const struct fx *f, const struct storm *s) {
-    /* Why: a dry sky that throws a bolt dims a little; a downpour darkens it. */
-    float up = fx_smoothstep(0.0f, BUILD_S, f->t) * (0.3f + 0.7f * f->level);
+static float cover(const struct fx *f, const struct storm *s) {
+    /* Why: a dry sky that throws a bolt has a few clouds; a downpour a deck of them. */
+    float up = fx_smoothstep(0.0f, BUILD_S, f->t) * (0.4f + 0.6f * f->level);
     return s->stopped_at > 0.0f ? up * (1.0f - fx_smoothstep(s->stopped_at, s->stopped_at + CLEAR_S, f->t)) : up;
 }
 
@@ -171,11 +194,14 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     struct storm *s = f->st;
     if (in->rows != s->dots.rows || in->cols != s->dots.cols) {
         fx_dots_free(&s->dots);
-        if (fx_dots_init(&s->dots, in->rows, in->cols) != 0) fx_set_phase(f, FX_OFF);
+        float *shade = realloc(s->shade, (size_t)(in->cols > 0 ? in->cols : 1) * sizeof(float));
+        if (shade) s->shade = shade;
+        if (!shade || fx_dots_init(&s->dots, in->rows, in->cols) != 0) fx_set_phase(f, FX_OFF);
         return;
     }
     float gust = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
     s->wind = f->wind_set ? f->wind * 1.3f + gust * 0.35f : gust;
+    s->drift += s->wind * 0.03f; /* clouds go the way the rain slants, slower */
     float density = s->stopped_at > 0.0f ? 0.0f : fx_smoothstep(0.0f, BUILD_S, f->t) * f->level;
     rain_step(f, s, in, density);
     if (f->strikes_driven) s->next_bolt = 1e9f;
@@ -191,28 +217,59 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     }
 }
 
+/* The clouds, as dots. Each column's light starts full above the screen and
+ * each cell of cloud it passes takes some away: a cheap volume. */
+static void clouds(const struct fx *f, struct storm *s, float cov, float flash) {
+    if (cov <= 0.0f) return;
+    int band = (int)ceilf(cloud_rows(f));
+    float z = f->t * 0.05f, shift = floorf(s->drift * 2.0f);
+    for (int c = 0; c < f->cols; c++) s->shade[c] = 1.0f;
+    for (int r = 0; r < band && r < f->rows; r++) {
+        float depth = ((float)r + 0.5f) / cloud_rows(f);
+        float edge = 0.38f + 0.32f * depth + 0.3f * (1.0f - cov); /* thinner lower down and in a light storm */
+        struct fx_noise_run warp_run = {0}, run = {0};
+        for (int c = 0; c < f->cols; c++) {
+            float wx = ((float)c - s->drift) * 0.06f, wy = (float)r * 0.3f;
+            float warp = fx_fbm3_run(&warp_run, CLOUD_SEED + 7u, wx * 0.5f, wy * 0.5f, z, 2) - 0.5f;
+            float n = fx_fbm3_run(&run, CLOUD_SEED, wx + warp * 1.8f, wy + warp * 0.6f, z, 3);
+            float thick = fx_smoothstep(edge, edge + 0.2f, n);
+            float light = s->shade[c];
+            s->shade[c] *= 1.0f - 0.45f * thick;
+            if (thick <= 0.0f) continue;
+            /* a bolt lights the whole deck a little and the cloud it leaves a lot */
+            float inside = flash * (0.35f + 0.65f * expf(-fabsf((float)c - s->bolt_x) / 12.0f));
+            struct fx_rgb col = fx_lerp(fx_lerp(BELLY, CREST, light), FLASH, inside);
+            float lv = 0.3f + 0.2f * light * thick + 0.45f * inside;
+            for (int k = 0; k < 8; k++) { /* sparse dots, fixed to the cloud as it moves */
+                int dx = k & 1, dy = k >> 1;
+                uint32_t h = fx_hash3(CLOUD_SEED, c * 2 + dx - (int)shift, r * 4 + dy, 0);
+                if ((float)(h >> 8) * (1.0f / 16777216.0f) < thick * 0.55f)
+                    fx_dot(&s->dots, (float)(c * 2 + dx) + 0.5f, (float)(r * 4 + dy) + 0.5f, col, lv);
+            }
+        }
+    }
+}
+
 static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
                         struct backmux_snapshot *out) {
     (void)in, (void)under;
     struct storm *s = f->st;
-    float dark = darkness(f, s), flash = stroke(s, f->t), since = f->t - s->bolt_at;
+    float cov = cover(f, s), flash = stroke(s, f->t), since = f->t - s->bolt_at;
     /* how much struck text still glows; 0 before the first bolt and when the glow has gone */
     float ember = s->nbolt && since > 0.1f ? 1.0f - fx_clamp01((since - 0.1f) / SCORCH_S) : 0.0f;
     /* Why: between bolts there is no flash and no glow, so how near a cell is
      * to the bolt changes nothing, and a storm is between bolts most of its time. */
     bool bolt = flash != 0.0f || ember > 0.0f;
-    fx_tint_ramp(&s->sky, SKY, 0.35f * dark, 0.55f * dark); /* the overcast: the same tint for every cell */
-    for (int r = 0; r < f->rows; r++)
+    for (int r = 0; bolt && r < f->rows; r++)
         for (int c = 0; c < f->cols; c++) {
             struct backmux_cell *d = fx_at(out, r, c);
-            fx_ramp_cell(f, &s->sky, d);
-            if (!bolt) continue;
             float near = s->nbolt ? fx_clamp01(1.0f - hypotf((float)c - s->hit_x, ((float)r - s->hit_y) * FX_ASPECT) / 30.0f) : 0.0f;
             fx_light(f, d, FLASH, flash * (0.5f + 0.4f * near), flash * (0.14f + 0.16f * near));
             float glow = ember * near * near;
             if (glow > 0.0f && fx_has_text(d)) fx_tint(f, d, EMBER, 0.9f * glow, 0.0f); /* struck text glows */
         }
     fx_dots_clear(&s->dots);
+    clouds(f, s, cov, flash);
     static const float level[] = {0.25f, 0.5f, 0.85f}, length[] = {1.5f, 3.0f, 5.5f};
     for (int i = 0; i < DROPS; i++) {
         const struct drop *d = &s->drop[i];
