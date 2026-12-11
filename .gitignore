@@ -76,6 +76,7 @@ dkms.conf
 /marks-test
 /lines-test
 /crt-frame-test
+/folder-browser-test
 /network-test
 /viewer-test
 /viewer-demo

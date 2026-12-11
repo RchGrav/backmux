@@ -267,6 +267,8 @@ bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run) {
 
 void mux_manager_close(struct mux *m) {
     if (!m->manager) return;
+    folder_browser_close(&m->manager->export_dlg.browser);
+    folder_browser_close(&m->manager->form_browser);
     recording_player_close(m->manager->player);
     link_files_close(m->manager->linking);
     free(m->manager->items);

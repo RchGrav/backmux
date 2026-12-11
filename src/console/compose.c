@@ -270,6 +270,7 @@ int comp_text(struct compositor *c, int row, int col, int max_cols, const char *
         uint32_t cp;
         i += comp_utf8_next(text + i, len - i, &cp);
         if (cp == '\t' || cp == '\n' || cp == '\r') cp = ' ';
+        if (cp < 0x20 || cp == 0x7f || (cp >= 0x80 && cp <= 0x9f)) cp = 0xfffd;
         int w = cp < 0x80 ? 1 : backmux_char_width(cp);
         if (w == 0) {
             /* a combining mark rides on the character before it */

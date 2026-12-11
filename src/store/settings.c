@@ -85,7 +85,16 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
     return rc;
 }
 
-int backmux_settings_put(const char *home, const char *name, const char *value) {
+int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count) {
+    if (count == 0) return 0;
+    for (size_t i = 0; i < count; i++) {
+        if (!names[i] || !names[i][0] || backmux_has_control_chars(names[i]) ||
+            strchr(names[i], ' ') || strchr(names[i], '\t') ||
+            (values[i] && backmux_has_control_chars(values[i]))) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
     char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
     if (backmux_settings_path(home, path, sizeof(path)) != 0) return -1;
     char *slash = strrchr(path, '/');
@@ -96,34 +105,52 @@ int backmux_settings_put(const char *home, const char *name, const char *value) 
     char *old = NULL;
     int had = read_settings(path, &old);
     if (had < 0) return -1;
-    if (had == 1 && !value) return 0; /* nothing saved, nothing to clear */
+    bool any_val = false;
+    for (size_t i = 0; i < count; i++)
+        if (values[i]) any_val = true;
+    if (had == 1 && !any_val) return 0;
 
-    /* Every line as it is, but this setting's: its new value goes where its
-     * first line was (a setting keeps its place), or at the end. */
-    size_t want = strlen(name), cap = (old ? strlen(old) : 0) + want + (value ? strlen(value) : 0) + 4, len = 0;
-    bool placed = false;
+    size_t cap = (old ? strlen(old) : 0) + 4;
+    for (size_t i = 0; i < count; i++)
+        cap += strlen(names[i]) + (values[i] ? strlen(values[i]) : 0) + 4;
     char *next = malloc(cap);
-    if (!next) {
+    bool *placed = calloc(count, sizeof(*placed));
+    if (!next || !placed) {
         free(old);
+        free(next);
+        free(placed);
         return -1;
     }
+    size_t len = 0;
     for (const char *line = old ? old : ""; *line;) {
         const char *end = strchr(line, '\n');
         if (!end) end = line + strlen(line);
         const char *nm;
         size_t nl;
-        if (!(line_name(line, end, &nm, &nl) && nl == want && !memcmp(nm, name, want))) {
+        size_t match = count;
+        if (line_name(line, end, &nm, &nl)) {
+            for (size_t i = 0; i < count; i++) {
+                if (nl == strlen(names[i]) && !memcmp(nm, names[i], nl)) {
+                    match = i;
+                    break;
+                }
+            }
+        }
+        if (match == count) {
             memcpy(next + len, line, (size_t)(end - line));
             len += (size_t)(end - line);
             next[len++] = '\n';
-        } else if (value && !placed) {
-            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", name, value);
-            placed = true;
+        } else if (values[match] && !placed[match]) {
+            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", names[match], values[match]);
+            placed[match] = true;
         }
         line = *end ? end + 1 : end;
     }
-    if (value && !placed) len += (size_t)snprintf(next + len, cap - len, "%s %s\n", name, value);
+    for (size_t i = 0; i < count; i++)
+        if (values[i] && !placed[i])
+            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", names[i], values[i]);
     free(old);
+    free(placed);
 
     int rc = -1;
     if (len == 0) {
@@ -146,6 +173,10 @@ int backmux_settings_put(const char *home, const char *name, const char *value) 
 out:
     free(next);
     return rc;
+}
+
+int backmux_settings_put(const char *home, const char *name, const char *value) {
+    return backmux_settings_put_many(home, &name, &value, 1);
 }
 
 int backmux_settings_each(const char *home, const char *prefix, backmux_setting_fn fn, void *ctx) {
@@ -205,6 +236,72 @@ bool backmux_export_crt_default(const char *home) {
     char value[32];
     if (!home || !*home) return true;
     return !(backmux_settings_get(home, "export-crt", value, sizeof(value)) == 0 && !strcmp(value, "off"));
+}
+
+void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out) {
+    memset(out, 0, sizeof(*out));
+    out->speed = 1.0;
+    out->font_size = 32;
+    out->controls = 0x7fu;
+    out->crt = backmux_export_crt_default(home);
+    if (!home || !*home) return;
+    char val[BACKMUX_PATH_MAX];
+    if (backmux_settings_get(home, "export-dest", val, sizeof(val)) == 0 && val[0] && !backmux_has_control_chars(val))
+        snprintf(out->dest, sizeof(out->dest), "%s", val);
+    if (backmux_settings_get(home, "export-speed", val, sizeof(val)) == 0) {
+        char *end = NULL;
+        double s = strtod(val, &end);
+        double mag = s < 0 ? -s : s;
+        if (end && end != val && !*end && mag <= 1000.0 && (s == 0.0 || mag >= 0.001)) out->speed = s;
+    }
+    if (backmux_settings_get(home, "export-font-size", val, sizeof(val)) == 0) {
+        if (!strcmp(val, "fit") || !strcmp(val, "Fit")) {
+            out->font_size = 0;
+        } else {
+            char *end = NULL;
+            unsigned long f = strtoul(val, &end, 10);
+            if (end && end != val && !*end && f >= 8 && f <= 128) out->font_size = (uint16_t)f;
+        }
+    }
+    if (backmux_settings_get(home, "export-autoplay", val, sizeof(val)) == 0)
+        out->autoplay = !strcmp(val, "on");
+    if (backmux_settings_get(home, "export-loop", val, sizeof(val)) == 0)
+        out->loop = !strcmp(val, "on");
+    if (backmux_settings_get(home, "export-controls", val, sizeof(val)) == 0) {
+        char *end = NULL;
+        unsigned long mask = strtoul(val, &end, 10);
+        if (end && end != val && !*end && mask <= 0x7fu) out->controls = (uint32_t)mask;
+    }
+}
+
+void backmux_export_prefs_save(const char *home, const struct backmux_export_prefs *prefs, bool save_html_opts) {
+    if (!home || !*home || !prefs) return;
+    const char *names[7], *values[7];
+    char speed_buf[32], font_buf[16], ctrl_buf[16];
+    size_t n = 0;
+    if (prefs->dest[0] && !backmux_has_control_chars(prefs->dest)) {
+        names[n] = "export-dest";
+        values[n++] = prefs->dest;
+    }
+    names[n] = "export-crt";
+    values[n++] = prefs->crt ? "on" : "off";
+    if (save_html_opts) {
+        snprintf(speed_buf, sizeof(speed_buf), "%.3f", prefs->speed);
+        names[n] = "export-speed";
+        values[n++] = speed_buf;
+        if (prefs->font_size == 0) snprintf(font_buf, sizeof(font_buf), "fit");
+        else snprintf(font_buf, sizeof(font_buf), "%u", (unsigned)prefs->font_size);
+        names[n] = "export-font-size";
+        values[n++] = font_buf;
+        names[n] = "export-autoplay";
+        values[n++] = prefs->autoplay ? "on" : "off";
+        names[n] = "export-loop";
+        values[n++] = prefs->loop ? "on" : "off";
+        snprintf(ctrl_buf, sizeof(ctrl_buf), "%u", (unsigned)(prefs->controls & 0x7fu));
+        names[n] = "export-controls";
+        values[n++] = ctrl_buf;
+    }
+    (void)backmux_settings_put_many(home, names, values, n);
 }
 
 bool backmux_setup_is_pending(const char *home) {

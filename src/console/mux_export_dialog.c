@@ -1,0 +1,356 @@
+/* console/mux_export_dialog.c - Save Export dialog logic: field navigation,
+ * validation, preference persistence, Folder Browser integration, and
+ * spawning `backmux manager export`. */
+#include "mux_export_dialog.h"
+#include "mux_manager.h"
+#include "backmux/store.h"
+#include <math.h>
+#include <stdlib.h>
+
+static bool is_compact(const struct mux *m, enum export_kind kind) {
+    bool is_html = kind == EXPORT_HTML;
+    bool has_crt = kind <= EXPORT_VIDEO;
+    int w = m->tcols > 68 ? 66 : m->tcols - 2;
+    int full_h = is_html ? 20 : (has_crt ? 11 : 10);
+    return m->arows < full_h || (is_html && w < 52);
+}
+
+static bool field_active(const struct mux *m, enum export_kind kind, enum export_field f) {
+    int w = m->tcols > 68 ? 66 : m->tcols - 2;
+    if (w < 22 || m->arows < 9) return false;
+    bool compact = is_compact(m, kind);
+    int inner = w - 4;
+    if (f == EXF_BROWSE) return inner > 18;
+    if (f == EXF_FILENAME || f == EXF_DEST) return true;
+    if (f == EXF_SAVE || f == EXF_CANCEL) {
+        if (!compact) return true;
+        int h = m->arows > 10 ? 10 : m->arows - 1;
+        return 8 < h - 1;
+    }
+    if (f == EXF_CRT) {
+        if (kind > EXPORT_VIDEO) return false;
+        if (!compact) return true;
+        int h = m->arows > 10 ? 10 : m->arows - 1;
+        return 6 < h - 1;
+    }
+    if (compact) return false; /* HTML extended fields are not drawn in compact mode */
+    return kind == EXPORT_HTML;
+}
+
+static enum export_field next_field(const struct mux *m, enum export_kind kind, enum export_field cur, int dir) {
+    int f = (int)cur;
+    for (int i = 0; i < EXF_COUNT; i++) {
+        f = (f + dir + EXF_COUNT) % EXF_COUNT;
+        if (field_active(m, kind, (enum export_field)f)) return (enum export_field)f;
+    }
+    return EXF_FILENAME;
+}
+
+static bool resolve_dest(const char *dest, char *out, size_t n) {
+    if (!dest || !dest[0]) {
+        if (getcwd(out, n)) return true;
+        const char *home = backmux_console_home();
+        return snprintf(out, n, "%s", home && home[0] ? home : "/") < (int)n;
+    }
+    return folder_browser_resolve_path(dest, NULL, out, n);
+}
+
+static uint32_t ctrl_bit(enum export_field f) {
+    switch (f) {
+    case EXF_CTRL_PLAYBACK: return BACKMUX_HTML_CTRL_PLAYBACK;
+    case EXF_CTRL_SCRUB: return BACKMUX_HTML_CTRL_SCRUB;
+    case EXF_CTRL_SPEED: return BACKMUX_HTML_CTRL_SPEED;
+    case EXF_CTRL_JOG: return BACKMUX_HTML_CTRL_JOG;
+    case EXF_CTRL_FONT: return BACKMUX_HTML_CTRL_FONT_SIZE;
+    case EXF_CTRL_TIME: return BACKMUX_HTML_CTRL_TIME;
+    case EXF_CTRL_CRT: return BACKMUX_HTML_CTRL_CRT;
+    default: return 0;
+    }
+}
+
+void mux_export_dialog_init(struct export_dialog *dlg, const char *home) {
+    folder_browser_close(&dlg->browser);
+    memset(dlg, 0, sizeof(*dlg));
+    struct backmux_export_prefs prefs;
+    backmux_export_prefs_load(home, &prefs);
+    if (prefs.dest[0]) {
+        snprintf(dlg->dest, sizeof(dlg->dest), "%s", prefs.dest);
+    } else if (!getcwd(dlg->dest, sizeof(dlg->dest))) {
+        snprintf(dlg->dest, sizeof(dlg->dest), "%s", home && home[0] ? home : "/");
+    }
+    dlg->dest_cursor = strlen(dlg->dest);
+    snprintf(dlg->speed_text, sizeof(dlg->speed_text), "%.3f", prefs.speed);
+    dlg->speed_cursor = strlen(dlg->speed_text);
+    if (prefs.font_size == 0) snprintf(dlg->font_text, sizeof(dlg->font_text), "Fit");
+    else snprintf(dlg->font_text, sizeof(dlg->font_text), "%u", (unsigned)prefs.font_size);
+    dlg->font_cursor = strlen(dlg->font_text);
+    dlg->crt = prefs.crt;
+    dlg->autoplay = prefs.autoplay;
+    dlg->loop = prefs.loop;
+    dlg->controls = prefs.controls;
+    dlg->focus = EXF_FILENAME;
+}
+
+void mux_export_dialog_enter_save(struct mux *m) {
+    struct mux_manager *g = m->manager;
+    snprintf(g->input, sizeof(g->input), "%s", export_choices[g->export_kind].filename);
+    g->cursor = strlen(g->input);
+    g->export_dlg.focus = EXF_FILENAME;
+    g->status[0] = '\0';
+    g->export_step = EXPORT_FILENAME;
+}
+
+static void part_text(const struct mux_manager *manager, char from[32], char to[32]) {
+    uint64_t a = manager->export_from / 1000000, b = manager->export_to / 1000000;
+    if (b && b * 1000000 == manager->export_to) b--;
+    if (a > b) a = b;
+    snprintf(from, 32, "%" PRIu64 ".%03u", a / 1000, (unsigned)(a % 1000));
+    snprintf(to, 32, "%" PRIu64 ".%03u", b / 1000, (unsigned)(b % 1000));
+}
+
+static bool parse_speed(const char *text, double *out) {
+    if (!text || !*text) return false;
+    char *end = NULL;
+    double v = strtod(text, &end);
+    double mag = fabs(v);
+    if (!end || end == text || !isfinite(v) || mag > 1000.0 || (v != 0.0 && mag < 0.001)) return false;
+    while (*end == ' ' || *end == 'x' || *end == 'X') end++;
+    if (*end && !strcmp(end, "\xc3\x97")) end += 2; /* UTF-8 multiplication sign */
+    if (*end) return false;
+    *out = v;
+    return true;
+}
+
+static bool parse_font(const char *text, uint16_t *out) {
+    if (!text || !*text) return false;
+    if (!strcmp(text, "fit") || !strcmp(text, "Fit") || !strcmp(text, "FIT")) {
+        *out = 0;
+        return true;
+    }
+    char *end = NULL;
+    unsigned long v = strtoul(text, &end, 10);
+    if (!end || end == text || *end || v < 8 || v > 128) return false;
+    *out = (uint16_t)v;
+    return true;
+}
+
+static void trigger_save(struct mux *m, const struct backmux_session_item *item) {
+    struct mux_manager *g = m->manager;
+    struct export_dialog *dlg = &g->export_dlg;
+    enum export_kind kind = g->export_kind;
+    double speed = 1.0;
+    uint16_t font = 32;
+    if (kind == EXPORT_HTML) {
+        if (!parse_speed(dlg->speed_text, &speed)) {
+            snprintf(g->status, sizeof(g->status), "Playback speed must be 0 or 0.001 to 1000.");
+            return;
+        }
+        if (!parse_font(dlg->font_text, &font)) {
+            snprintf(g->status, sizeof(g->status), "Font size must be Fit or 8 to 128.");
+            return;
+        }
+    }
+    if (backmux_has_control_chars(g->input) || backmux_has_control_chars(dlg->dest)) {
+        snprintf(g->status, sizeof(g->status), "Filename and destination cannot contain control characters.");
+        return;
+    }
+    if (!g->input[0]) snprintf(g->input, sizeof(g->input), "%s", export_choices[kind].filename);
+    g->cursor = strlen(g->input);
+    char resolved_dest[BACKMUX_PATH_MAX] = "";
+    char full_path[BACKMUX_PATH_MAX];
+    if (g->input[0] == '/') {
+        snprintf(full_path, sizeof(full_path), "%s", g->input);
+    } else {
+        if (!resolve_dest(dlg->dest, resolved_dest, sizeof(resolved_dest))) {
+            snprintf(g->status, sizeof(g->status), "Invalid destination folder.");
+            return;
+        }
+        size_t dl = strlen(resolved_dest);
+        while (dl > 1 && resolved_dest[dl - 1] == '/') dl--;
+        int rc = (dl == 1 && resolved_dest[0] == '/')
+                     ? backmux_checked_snprintf(full_path, sizeof(full_path), "/%s", g->input)
+                     : backmux_checked_snprintf(full_path, sizeof(full_path), "%.*s/%s", (int)dl, resolved_dest, g->input);
+        if (rc != 0) {
+            snprintf(g->status, sizeof(g->status), "Output path is too long.");
+            return;
+        }
+    }
+    /* Stage preferences on the running export job once started. */
+    struct backmux_export_prefs prefs = {
+        .speed = speed,
+        .font_size = font,
+        .controls = dlg->controls,
+        .crt = dlg->crt,
+        .autoplay = dlg->autoplay,
+        .loop = dlg->loop,
+    };
+    if (resolved_dest[0]) snprintf(prefs.dest, sizeof(prefs.dest), "%s", resolved_dest);
+    else if (dlg->dest[0] && resolve_dest(dlg->dest, resolved_dest, sizeof(resolved_dest)))
+        snprintf(prefs.dest, sizeof(prefs.dest), "%s", resolved_dest);
+
+    char run[32], from[32], to[32], id[ID_STR_LEN];
+    char speed_arg[32], font_arg[16], ctrl_arg[16];
+    snprintf(id, sizeof(id), "%s", item->id);
+    snprintf(run, sizeof(run), "%" PRIu64, g->export_run);
+    part_text(g, from, to);
+    snprintf(speed_arg, sizeof(speed_arg), "%.3f", speed);
+    if (font == 0) snprintf(font_arg, sizeof(font_arg), "fit");
+    else snprintf(font_arg, sizeof(font_arg), "%u", (unsigned)font);
+    snprintf(ctrl_arg, sizeof(ctrl_arg), "%u", (unsigned)(dlg->controls & BACKMUX_HTML_CTRL_ALL));
+
+    char *args[28] = {"manager"};
+    size_t n = 1;
+    if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
+    args[n++] = "export";
+    args[n++] = id;
+    args[n++] = (char *)export_choices[kind].command;
+    args[n++] = full_path;
+    if (kind <= EXPORT_VIDEO) args[n++] = dlg->crt ? "--crt" : "--no-crt";
+    if (kind == EXPORT_HTML) {
+        args[n++] = "--speed";
+        args[n++] = speed_arg;
+        args[n++] = "--font-size";
+        args[n++] = font_arg;
+        args[n++] = dlg->autoplay ? "--autoplay" : "--no-autoplay";
+        args[n++] = dlg->loop ? "--loop" : "--no-loop";
+        args[n++] = "--controls";
+        args[n++] = ctrl_arg;
+    }
+    if (g->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
+    if (g->export_run && kind <= EXPORT_VIDEO && g->export_part) {
+        args[n++] = from;
+        args[n++] = to;
+    }
+    args[n++] = "--progress";
+    args[n] = NULL;
+    const char *error = mux_export_start(m, args);
+    if (error) {
+        snprintf(g->status, sizeof(g->status), "%s", error);
+    } else {
+        mux_export_set_prefs(m, &prefs, kind == EXPORT_HTML);
+        snprintf(g->input, sizeof(g->input), "%s", full_path);
+        g->export_step = EXPORT_SAVING;
+    }
+}
+
+static void toggle_field(struct export_dialog *dlg, enum export_field f) {
+    if (f == EXF_CRT) dlg->crt = !dlg->crt;
+    else if (f == EXF_AUTOPLAY) dlg->autoplay = !dlg->autoplay;
+    else if (f == EXF_LOOP) dlg->loop = !dlg->loop;
+    else {
+        uint32_t bit = ctrl_bit(f);
+        if (bit) dlg->controls ^= bit;
+    }
+}
+
+void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *item,
+                           const unsigned char *key, size_t len) {
+    struct mux_manager *g = m->manager;
+    struct export_dialog *dlg = &g->export_dlg;
+    if (dlg->browser.open) {
+        enum folder_browser_action act = folder_browser_key(&dlg->browser, key, len);
+        if (act == FB_SELECTED) {
+            snprintf(dlg->dest, sizeof(dlg->dest), "%s", folder_browser_path(&dlg->browser));
+            dlg->dest_cursor = strlen(dlg->dest);
+            dlg->focus = EXF_DEST;
+            folder_browser_close(&dlg->browser);
+        } else if (act == FB_CANCELLED) {
+            folder_browser_close(&dlg->browser);
+        }
+        return;
+    }
+    bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
+    bool esc = len == 1 && key[0] == 27;
+    bool tab = len == 1 && key[0] == '\t';
+    bool shift_tab = len == 3 && !memcmp(key, "\033[Z", 3);
+    int mod = 0;
+    char arrow = mux_arrow_of(key, len, &mod, false);
+    if (esc) {
+        g->status[0] = '\0';
+        g->export_step = EXPORT_FORMAT;
+        return;
+    }
+    if (!field_active(m, g->export_kind, dlg->focus)) dlg->focus = EXF_FILENAME;
+    if (tab || arrow == 'B') {
+        dlg->focus = next_field(m, g->export_kind, dlg->focus, 1);
+        return;
+    }
+    if (shift_tab || arrow == 'A') {
+        dlg->focus = next_field(m, g->export_kind, dlg->focus, -1);
+        return;
+    }
+    if (enter) {
+        if (dlg->focus == EXF_BROWSE) {
+            char dir[BACKMUX_PATH_MAX];
+            folder_browser_open(&dlg->browser, resolve_dest(dlg->dest, dir, sizeof(dir)) ? dir : NULL);
+        } else if (dlg->focus == EXF_CANCEL) { g->status[0] = '\0'; g->export_step = EXPORT_FORMAT; }
+        else trigger_save(m, item);
+        return;
+    }
+    bool is_text = dlg->focus == EXF_FILENAME || dlg->focus == EXF_DEST ||
+                   dlg->focus == EXF_SPEED || dlg->focus == EXF_FONT;
+    if (!is_text) {
+        if (len == 1 && key[0] == ' ') {
+            if (dlg->focus == EXF_BROWSE) {
+                char dir[BACKMUX_PATH_MAX];
+                folder_browser_open(&dlg->browser, resolve_dest(dlg->dest, dir, sizeof(dir)) ? dir : NULL);
+            } else if (dlg->focus == EXF_SAVE) trigger_save(m, item);
+            else if (dlg->focus == EXF_CANCEL) { g->status[0] = '\0'; g->export_step = EXPORT_FORMAT; }
+            else toggle_field(dlg, dlg->focus);
+        }
+        return;
+    }
+    g->status[0] = '\0';
+    if (dlg->focus == EXF_FILENAME)
+        (void)mux_field_key(g->input, sizeof(g->input) - 1, &g->cursor, key, len, NULL);
+    else if (dlg->focus == EXF_DEST)
+        (void)mux_field_key(dlg->dest, sizeof(dlg->dest) - 1, &dlg->dest_cursor, key, len, NULL);
+    else if (dlg->focus == EXF_SPEED)
+        (void)mux_field_key(dlg->speed_text, sizeof(dlg->speed_text) - 1, &dlg->speed_cursor, key, len, NULL);
+    else if (dlg->focus == EXF_FONT)
+        (void)mux_field_key(dlg->font_text, sizeof(dlg->font_text) - 1, &dlg->font_cursor, key, len, NULL);
+}
+
+static bool hit(const struct folder_rect *r, int col, int row) {
+    return r->w > 0 && r->h > 0 && row >= r->y && row < r->y + r->h && col >= r->x && col < r->x + r->w;
+}
+
+void mux_export_dialog_mouse(struct mux *m, int b, int col, int row, bool release) {
+    struct mux_manager *g = m->manager;
+    struct export_dialog *dlg = &g->export_dlg;
+    if (dlg->browser.open) {
+        enum folder_browser_action act = folder_browser_mouse(&dlg->browser, b, col, row, release);
+        if (act == FB_SELECTED) {
+            snprintf(dlg->dest, sizeof(dlg->dest), "%s", folder_browser_path(&dlg->browser));
+            dlg->dest_cursor = strlen(dlg->dest);
+            dlg->focus = EXF_DEST;
+            folder_browser_close(&dlg->browser);
+        } else if (act == FB_CANCELLED) {
+            folder_browser_close(&dlg->browser);
+        }
+        m->dirty = true;
+        return;
+    }
+    /* Button-1 press only: reject release, wheel (64), motion (32), other buttons. */
+    if (release || (b & ~28) != 0) return;
+    for (int i = 0; i < EXF_COUNT; i++) {
+        enum export_field f = (enum export_field)i;
+        if (!hit(&dlg->rects[f], col, row)) continue;
+        m->dirty = true;
+        if (f == EXF_FILENAME || f == EXF_DEST || f == EXF_SPEED || f == EXF_FONT) {
+            dlg->focus = f;
+        } else if (f == EXF_BROWSE) {
+            char dir[BACKMUX_PATH_MAX];
+            dlg->focus = f;
+            folder_browser_open(&dlg->browser, resolve_dest(dlg->dest, dir, sizeof(dir)) ? dir : NULL);
+        } else if (f == EXF_SAVE) {
+            if (g->count) trigger_save(m, &g->items[g->selected]);
+        } else if (f == EXF_CANCEL) {
+            g->status[0] = '\0';
+            g->export_step = EXPORT_FORMAT;
+        } else {
+            toggle_field(dlg, f);
+        }
+        return;
+    }
+}

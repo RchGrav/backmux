@@ -185,16 +185,18 @@ SH
   "$BACKMUX_TEST_BIN" send term x && "$BACKMUX_TEST_BIN" wait term --match 'Clip Selection' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter && "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use all of run 1.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Save Export' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-u --text "$html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Choose another name.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-u && "$BACKMUX_TEST_BIN" send term "$dest/from manager.html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Export complete' --timeout 5000 >/dev/null || return 1
-  cmp "$html" "$dest/from manager.html" || return 1
+  # The dialog's font default is 32; the CLI's is 14 (otherwise the same).
+  "$BACKMUX_TEST_BIN" manager export editor html "$dest/cli 32.html" 1 --font-size 32 || return 1
+  cmp "$dest/cli 32.html" "$dest/from manager.html" || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x -k Enter -k Down -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Save export' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Save Export' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-u --text "$dest/slow.mp4" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '\] [1-9][0-9]?%' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1

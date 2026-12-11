@@ -21,9 +21,16 @@ reports inventory and flags.
   runs <target>                         List numbered runs
   play <target> [<run>]                  Open recording playback
   export <target> archive|log <path>      Copy a recording or raw log
-  export <target> html|video <path> [--crt|--no-crt]
-                                    [<run> [<from-seconds> <to-seconds>]]
-                                        Export standalone HTML or MP4
+  export <target> html <path> [--crt|--no-crt] [--speed <n>]
+                              [--font-size fit|8..128]
+                              [--autoplay|--no-autoplay]
+                              [--loop|--no-loop]
+                              [--controls all|none|0..127|<list>]
+                              [<run> [<from-seconds> <to-seconds>]]
+                                        Export standalone HTML
+  export <target> video <path> [--crt|--no-crt]
+                               [<run> [<from-seconds> <to-seconds>]]
+                                        Export MP4 video
 
 protect and unprotect set what purge keeps. For log and recording, Keep
 means purge keeps the item; a new process's log and recordings start not
@@ -53,15 +60,16 @@ record's name with the next free number: NAME-2, NAME-3, and so on.
 With multi off, a launch starts the process again under its own Backmux ID.
 A comma on any session opens the latest run paused. In backmux manager,
 Enter always opens the latest run. Use [ or ] to switch runs. Press x to
-export. Choose a file type with Up or Down, then press Enter. Type the
-filename and press Enter to save. Press Enter on an empty field to use the
-suggested name. For HTML and MP4, the save screen shows a [x] CRT view
-checkbox for the CRT (cathode-ray tube) view. It starts from the export-crt
-setting, which defaults to on. Click the checkbox, or press Up, Down, or Tab
-to select it and Space to toggle it for that export. Press Enter from either
-field to save. HTML and MP4 use the selected run in playback or the latest
-run from the session list. HTML and MP4 show the percentage processed. Esc
-hides a running export.
+export. Choose a file type with Up or Down, then press Enter. On Save
+Export, edit Filename and Destination (or open Select Folder with
+[ Browse… ]). Select Folder supports pasted paths, Tab path completion,
+hidden folder toggling, and New Folder creation. For HTML, set initial
+playback speed (0 or 0.001..1000), initial font size (Fit or 8..128),
+CRT view, Autoplay, Loop playback, and Visible Player Controls. A
+successful save remembers the destination and export preferences. HTML
+and MP4 use the selected run in playback or the latest run from the
+session list and show the percentage processed. Esc hides a running
+export.
 
 To set a fixed home directory, use backmux manager set <target> home=<dir>.
 Use backmux manager unset <target> home to take the home directory from
@@ -70,13 +78,15 @@ source pane or process. Without a source pane, they use the caller's home
 directory. launch starts in the caller's current directory. relaunch starts
 in the directory that recall uses and ignores multi.
 
-HTML includes the compressed recording and a standalone player. The file
-marks the section you can copy into another page. Video needs FFmpeg with
-the libx264 encoder. Both HTML and MP4 use the CRT view by default, set by
-backmux config set export-crt on|off. Pass --crt or --no-crt to override
-that setting for one export. --crt with --no-crt is refused with a usage
-error. Specify a run number to export an earlier run and elapsed seconds to
-export a clip. An archive export includes all runs.
+HTML includes the compressed recording and a standalone player. On the CLI,
+HTML defaults to font size 14, speed 1, autoplay off, loop off, all controls
+visible, and CRT from export-crt (default on). Pass --speed, --font-size,
+--autoplay/--no-autoplay, --loop/--no-loop, or --controls to override. Valid
+--controls names and bit values are playback (1), scrub (2), speed (4),
+jog (8), font-size (16), time (32), and crt (64). Video needs FFmpeg with
+the libx264 encoder. Pass --crt or --no-crt to override export-crt for one
+export; using both is refused. Specify a run number to export an earlier run
+and elapsed seconds to export a clip. An archive export includes all runs.
 For CLI progress, append --progress after the export arguments. Backmux
 prints percentage values on separate lines. 100 means the file was saved.
 
