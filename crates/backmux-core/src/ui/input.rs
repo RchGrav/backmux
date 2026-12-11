@@ -2,19 +2,24 @@
 
 use std::cell::Cell;
 
+use super::input_edit::EditState;
 use super::input_wrap::{byte_col_for_visual_col, wrap_input};
 
-/// Multi-line text input with cursor movement, history, and `Esc Esc` clear.
+const MAX_HISTORY_ENTRIES: usize = 500;
+
+/// Multi-line text input with cursor movement, history, readline editing, and
+/// `Esc Esc` clear.
 #[derive(Debug, Clone)]
 pub struct InputState {
-    lines: Vec<String>,
-    row: usize,
-    col: usize,
+    pub(super) lines: Vec<String>,
+    pub(super) row: usize,
+    pub(super) col: usize,
     scroll_top: Cell<usize>,
-    history: Vec<String>,
-    history_idx: Option<usize>,
-    draft: Option<String>,
-    pending_esc: bool,
+    pub(super) history: Vec<String>,
+    pub(super) history_idx: Option<usize>,
+    pub(super) draft: Option<String>,
+    pub(super) pending_esc: bool,
+    pub(super) edit: EditState,
 }
 
 impl Default for InputState {
@@ -35,6 +40,7 @@ impl InputState {
             history_idx: None,
             draft: None,
             pending_esc: false,
+            edit: EditState::default(),
         }
     }
 
@@ -68,11 +74,48 @@ impl InputState {
         &self.lines[self.row]
     }
 
+    /// Returns the in-memory prompt history (oldest first, newest last).
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    /// Returns true while navigating previous entries with `Up`/`Down`.
+    pub fn in_history_mode(&self) -> bool {
+        self.history_idx.is_some()
+    }
+
+    /// Loads persisted prompt history (bounded to the most recent entries).
+    pub fn set_history(&mut self, mut entries: Vec<String>) {
+        if entries.len() > MAX_HISTORY_ENTRIES {
+            let drain = entries.len() - MAX_HISTORY_ENTRIES;
+            entries.drain(..drain);
+        }
+        self.history = entries;
+        self.history_idx = None;
+    }
+
     /// Replaces the entire input buffer with `text` and moves the cursor to the end.
     pub fn set_text(&mut self, text: &str) {
         self.reset_esc();
         self.leave_history_mode();
+        self.begin_edit();
         self.load_text(text);
+    }
+
+    /// Restores `text` and `(row, col)` cursor position without recording undo
+    /// (used when cancelling `Ctrl-R` reverse search).
+    pub fn restore_text_and_cursor(&mut self, text: &str, row: usize, col: usize) {
+        self.reset_esc();
+        self.leave_history_mode();
+        self.edit.clear_yank();
+        self.load_text(text);
+        self.row = row.min(self.lines.len() - 1);
+        let max_col = self.lines[self.row].len();
+        let mut c = col.min(max_col);
+        while c > 0 && !self.lines[self.row].is_char_boundary(c) {
+            c -= 1;
+        }
+        self.col = c;
     }
 
     /// Replaces `start_byte..end_byte` on the active line with `replacement` and
@@ -85,13 +128,16 @@ impl InputState {
     ) {
         self.reset_esc();
         self.leave_history_mode();
-        let line = &mut self.lines[self.row];
-        if start_byte <= end_byte
-            && end_byte <= line.len()
-            && line.is_char_boundary(start_byte)
-            && line.is_char_boundary(end_byte)
-        {
-            line.replace_range(start_byte..end_byte, replacement);
+        let valid = {
+            let line = &self.lines[self.row];
+            start_byte <= end_byte
+                && end_byte <= line.len()
+                && line.is_char_boundary(start_byte)
+                && line.is_char_boundary(end_byte)
+        };
+        if valid {
+            self.begin_edit();
+            self.lines[self.row].replace_range(start_byte..end_byte, replacement);
             self.col = start_byte + replacement.len();
         }
     }
@@ -148,6 +194,11 @@ impl InputState {
         }
         self.reset_esc();
         self.leave_history_mode();
+        self.begin_edit();
+        self.insert_str_raw(text);
+    }
+
+    pub(super) fn insert_str_raw(&mut self, text: &str) {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         let mut parts = normalized.split('\n');
         if let Some(first) = parts.next() {
@@ -169,6 +220,7 @@ impl InputState {
     pub fn insert_char(&mut self, c: char) {
         self.reset_esc();
         self.leave_history_mode();
+        self.begin_edit();
         self.lines[self.row].insert(self.col, c);
         self.col += c.len_utf8();
     }
@@ -177,6 +229,7 @@ impl InputState {
     pub fn insert_newline(&mut self) {
         self.reset_esc();
         self.leave_history_mode();
+        self.begin_edit();
         let tail = self.lines[self.row].split_off(self.col);
         self.row += 1;
         self.col = 0;
@@ -188,14 +241,18 @@ impl InputState {
         self.reset_esc();
         self.leave_history_mode();
         if self.col > 0 {
+            self.begin_edit();
             let prev = prev_char_boundary(&self.lines[self.row], self.col);
             self.lines[self.row].replace_range(prev..self.col, "");
             self.col = prev;
         } else if self.row > 0 {
+            self.begin_edit();
             let current = self.lines.remove(self.row);
             self.row -= 1;
             self.col = self.lines[self.row].len();
             self.lines[self.row].push_str(&current);
+        } else {
+            self.edit.clear_yank();
         }
     }
 
@@ -205,17 +262,22 @@ impl InputState {
         self.leave_history_mode();
         let line_len = self.lines[self.row].len();
         if self.col < line_len {
+            self.begin_edit();
             let next = next_char_boundary(&self.lines[self.row], self.col);
             self.lines[self.row].replace_range(self.col..next, "");
         } else if self.row + 1 < self.lines.len() {
+            self.begin_edit();
             let next_line = self.lines.remove(self.row + 1);
             self.lines[self.row].push_str(&next_line);
+        } else {
+            self.edit.clear_yank();
         }
     }
 
     /// Moves the cursor one character to the left, wrapping to the previous line.
     pub fn move_left(&mut self) {
         self.reset_esc();
+        self.edit.clear_yank();
         if self.col > 0 {
             self.col = prev_char_boundary(&self.lines[self.row], self.col);
         } else if self.row > 0 {
@@ -227,6 +289,7 @@ impl InputState {
     /// Moves the cursor one character to the right, wrapping to the next line.
     pub fn move_right(&mut self) {
         self.reset_esc();
+        self.edit.clear_yank();
         let line_len = self.lines[self.row].len();
         if self.col < line_len {
             self.col = next_char_boundary(&self.lines[self.row], self.col);
@@ -239,12 +302,14 @@ impl InputState {
     /// Moves the cursor to the start of the current line.
     pub fn move_home(&mut self) {
         self.reset_esc();
+        self.edit.clear_yank();
         self.col = 0;
     }
 
     /// Moves the cursor to the end of the current line.
     pub fn move_end(&mut self) {
         self.reset_esc();
+        self.edit.clear_yank();
         self.col = self.lines[self.row].len();
     }
 
@@ -252,6 +317,7 @@ impl InputState {
     /// history entry when on the top visual row.
     pub fn move_up_wrapped(&mut self, inner_width: usize) {
         self.reset_esc();
+        self.edit.clear_yank();
         let wrapped = wrap_input(&self.lines, self.row, self.col, inner_width);
         if wrapped.cursor_vrow > 0 {
             let target = &wrapped.rows[wrapped.cursor_vrow - 1];
@@ -266,6 +332,7 @@ impl InputState {
     /// history entry when on the bottom visual row.
     pub fn move_down_wrapped(&mut self, inner_width: usize) {
         self.reset_esc();
+        self.edit.clear_yank();
         let wrapped = wrap_input(&self.lines, self.row, self.col, inner_width);
         if wrapped.cursor_vrow + 1 < wrapped.rows.len() {
             let target = &wrapped.rows[wrapped.cursor_vrow + 1];
@@ -280,6 +347,7 @@ impl InputState {
     /// history entry when on the first line (or when the input is empty).
     pub fn move_up(&mut self) {
         self.reset_esc();
+        self.edit.clear_yank();
         if self.row > 0 {
             let target_chars = self.cursor_char_col();
             self.row -= 1;
@@ -293,6 +361,7 @@ impl InputState {
     /// history entry when on the last line (or when the input is empty).
     pub fn move_down(&mut self) {
         self.reset_esc();
+        self.edit.clear_yank();
         if self.row + 1 < self.lines.len() {
             let target_chars = self.cursor_char_col();
             self.row += 1;
@@ -302,8 +371,17 @@ impl InputState {
         self.history_next();
     }
 
-    /// Clears the input buffer and resets history navigation state.
+    /// Clears the input buffer and resets history navigation state (undoable).
     pub fn clear(&mut self) {
+        if !self.is_empty() {
+            self.begin_edit();
+        } else {
+            self.edit.clear_yank();
+        }
+        self.clear_raw();
+    }
+
+    fn clear_raw(&mut self) {
         self.lines.clear();
         self.lines.push(String::new());
         self.row = 0;
@@ -318,11 +396,16 @@ impl InputState {
     /// the buffer, and returns the submitted text (`None` if blank).
     pub fn submit(&mut self) -> Option<String> {
         let raw = self.text();
-        self.clear();
+        self.clear_raw();
+        self.edit.clear_undo();
         if raw.trim().is_empty() {
             return None;
         }
         if self.history.last().map(String::as_str) != Some(raw.as_str()) {
+            if self.history.len() >= MAX_HISTORY_ENTRIES {
+                let drain = self.history.len() + 1 - MAX_HISTORY_ENTRIES;
+                self.history.drain(..drain);
+            }
             self.history.push(raw.clone());
         }
         Some(raw)
@@ -361,7 +444,7 @@ impl InputState {
         }
     }
 
-    fn leave_history_mode(&mut self) {
+    pub(super) fn leave_history_mode(&mut self) {
         self.history_idx = None;
         self.draft = None;
     }
@@ -397,103 +480,4 @@ fn byte_index_for_char_col(s: &str, char_col: usize) -> usize {
         .nth(char_col)
         .map(|(i, _)| i)
         .unwrap_or(s.len())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn editing_and_multiline_cursor() {
-        let mut inp = InputState::new();
-        assert!(inp.is_empty());
-        for c in "hello".chars() {
-            inp.insert_char(c);
-        }
-        inp.insert_newline();
-        for c in "world".chars() {
-            inp.insert_char(c);
-        }
-        assert_eq!(inp.line_count(), 2);
-        assert_eq!(inp.text(), "hello\nworld");
-        assert_eq!(inp.cursor(), (1, 5));
-
-        inp.move_up();
-        assert_eq!(inp.cursor(), (0, 5));
-        inp.backspace();
-        assert_eq!(inp.text(), "hell\nworld");
-
-        inp.move_down();
-        inp.move_home();
-        inp.backspace();
-        assert_eq!(inp.line_count(), 1);
-        assert_eq!(inp.text(), "hellworld");
-    }
-
-    #[test]
-    fn history_walks_back_and_restores_draft() {
-        let mut inp = InputState::new();
-        for c in "first".chars() {
-            inp.insert_char(c);
-        }
-        assert_eq!(inp.submit().as_deref(), Some("first"));
-
-        for c in "second".chars() {
-            inp.insert_char(c);
-        }
-        assert_eq!(inp.submit().as_deref(), Some("second"));
-
-        for c in "draft".chars() {
-            inp.insert_char(c);
-        }
-        inp.move_up();
-        assert_eq!(inp.text(), "second");
-        inp.move_up();
-        assert_eq!(inp.text(), "first");
-        inp.move_up();
-        assert_eq!(inp.text(), "first");
-
-        inp.move_down();
-        assert_eq!(inp.text(), "second");
-        inp.move_down();
-        assert_eq!(inp.text(), "draft");
-    }
-
-    #[test]
-    fn esc_esc_clears_non_empty_input() {
-        let mut inp = InputState::new();
-        assert!(!inp.press_esc());
-
-        for c in "abc".chars() {
-            inp.insert_char(c);
-        }
-        assert!(!inp.press_esc());
-        assert_eq!(inp.text(), "abc");
-        assert!(inp.press_esc());
-        assert!(inp.is_empty());
-    }
-
-    #[test]
-    fn esc_resets_when_interrupted_by_typing() {
-        let mut inp = InputState::new();
-        inp.insert_char('a');
-        assert!(!inp.press_esc());
-        inp.insert_char('b');
-        assert!(!inp.press_esc());
-        assert_eq!(inp.text(), "ab");
-        assert!(inp.press_esc());
-        assert!(inp.is_empty());
-    }
-
-    #[test]
-    fn unicode_editing_respects_char_boundaries() {
-        let mut inp = InputState::new();
-        for c in "aé中".chars() {
-            inp.insert_char(c);
-        }
-        assert_eq!(inp.cursor_char_col(), 3);
-        inp.move_left();
-        inp.backspace();
-        assert_eq!(inp.text(), "a中");
-    }
 }

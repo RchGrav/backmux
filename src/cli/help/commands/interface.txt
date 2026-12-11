@@ -54,13 +54,32 @@ to min(10, height/3) rows before scrolling internally.
 
 Keys:
   Enter                   Send the input (or run/complete menu item)
-  Ctrl-J / Shift-Enter    New line in the input
-  Up / Down               Previous/next input or menu item
+  Ctrl-J / Shift-Enter    Insert a new line in the input
+  \ then Enter            Insert a new line (removes the trailing \)
+  Ctrl-A / Ctrl-E         Move to start or end of the current line
+  Alt-B / Alt-F           Move backward or forward by one word
+  Ctrl-K / Ctrl-U         Kill to end or start of current line (kill ring)
+  Ctrl-W / Alt-D          Kill previous or next word (kill ring)
+  Ctrl-Y / Alt-Y          Yank kill ring; Alt-Y cycles older entries
+  Ctrl-_ / Ctrl-/         Undo the last edit in the input
+  Up / Down               Previous/next line, folder history, or menu item;
+                          on empty input, Up pulls queued prompts to edit
+  Ctrl-P / Ctrl-N         Same as Up / Down
+  Ctrl-R                  Reverse incremental search of folder history
+                          (Ctrl-R older, Enter run, Tab/Right edit, Esc
+                          or Ctrl-G cancel)
+  Ctrl-S                  Stash non-empty input, or restore stash when empty
+  Ctrl-L                  Redraw the screen cleanly
+  ? (on empty input)      Toggle the keyboard shortcuts panel (? / Esc close)
+  Ctrl-Z                  Suspend the interface (fg in the shell resumes)
+  Ctrl-Enter              Send queued prompts immediately (when terminal
+                          reports Ctrl-Enter via CSI u / modifyOtherKeys)
   / (at start)            Open command menu, filtered by name prefix
   . (at start)            Open Backmux-only command menu, filtered by prefix
   @                       Complete a file name from the working folder
   Tab                     Accept a completion
-  Esc                     Interrupt the turn, close a panel, or step back
+  Esc                     Interrupt turn (sending queued prompt next), close
+                          a panel, or step back
   Esc Esc                 Clear non-empty input
   Shift-Tab               Next value of the agent's mode
   Ctrl-O                  Open or close the detailed transcript view
@@ -225,10 +244,13 @@ text appears as it arrives, and its reasoning appears as one dimmed
 "Thinking…" line. The status line shows idle, running, or "waiting
 for you", controller or watching, the active policy or "skipping permissions",
 and "sandboxed" or "not sandboxed"; on the right, the harness, the model,
-the thinking level, and the machine when it is not this one. Esc interrupts
-a turn that this pane started. An ACP v1 agent takes one prompt at a time: a
-prompt sent during a turn is queued and sent when the turn ends. A watching
-pane sends nothing.
+the thinking level, and the machine when it is not this one. Esc interrupts a
+turn that this pane started and sends the next queued prompt when one is
+waiting. An ACP v1 agent takes one prompt at a time: a prompt sent during a
+turn is queued and sent when the turn ends. Pressing Up on empty input pulls
+queued prompts back into the input for editing; Ctrl-Enter sends queued
+prompts immediately when the terminal reports Ctrl-Enter. A watching pane
+sends nothing.
 
 Tool calls: running tool calls update in place in the live area above the
 input (○ pending, ◐ in progress) and commit once to the transcript when they

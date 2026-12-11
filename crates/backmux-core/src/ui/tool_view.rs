@@ -193,9 +193,13 @@ pub fn agent_panel_lines(
     if let Some(b) = session.turn().permission_box() {
         rows.extend(b.lines(width));
     }
-    for queued in session.queued() {
+    for (idx, queued) in session.queued().iter().enumerate() {
         let first_line = queued.lines().next().unwrap_or(queued.as_str()).trim();
-        let text = format!("> {first_line} (queued)");
+        let text = if idx == 0 {
+            format!("> {first_line} (queued · Up to edit)")
+        } else {
+            format!("> {first_line} (queued)")
+        };
         rows.push(Line::from(Span::styled(truncate_to_width(&text, cols), dim)));
     }
     rows

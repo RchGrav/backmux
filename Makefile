@@ -303,6 +303,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_sessions.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_access.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_keys.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_operator_context.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_tools.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_diff.sh
