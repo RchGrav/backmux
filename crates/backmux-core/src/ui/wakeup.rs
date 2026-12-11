@@ -64,11 +64,17 @@ pub struct Wakeup {
 }
 
 impl Wakeup {
-    /// Creates a non-blocking, close-on-exec self-pipe.
+    /// Creates a non-blocking, close-on-exec self-pipe polling stdin and wake events.
     pub fn new() -> io::Result<Self> {
         let mut w = Self::with_input(libc::STDIN_FILENO)?;
         w.wake_on_resize()?;
         Ok(w)
+    }
+
+    /// Creates a wakeup self-pipe that does NOT poll stdin (for headless `-p` mode,
+    /// where stdin may be `/dev/null` and always readable).
+    pub fn without_input() -> io::Result<Self> {
+        Self::with_input(-1)
     }
 
     fn with_input(input: RawFd) -> io::Result<Self> {
@@ -163,7 +169,7 @@ impl Wakeup {
         if wakeup {
             self.drain();
         }
-        let stdin = (pfds[0].revents & (libc::POLLIN | libc::POLLHUP)) != 0;
+        let stdin = self.input >= 0 && (pfds[0].revents & (libc::POLLIN | libc::POLLHUP)) != 0;
         Ok(WakeReady {
             stdin,
             wakeup,
@@ -235,5 +241,20 @@ mod tests {
             libc::close(input[0]);
             libc::close(input[1]);
         }
+    }
+
+    #[test]
+    fn without_input_blocks_until_timeout_or_wake_without_spinning() {
+        let w = Wakeup::without_input().unwrap();
+        let t0 = std::time::Instant::now();
+        let r = w.wait(25).unwrap();
+        assert!(r.timed_out);
+        assert!(!r.stdin);
+        assert!(!r.wakeup);
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(15));
+        w.sender().wake();
+        let r2 = w.wait(1000).unwrap();
+        assert!(r2.wakeup);
+        assert!(!r2.stdin);
     }
 }

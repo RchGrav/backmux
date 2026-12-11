@@ -6,6 +6,7 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "backmux/runtime.h"
+#include "backmux/sandbox.h"
 #include "remote_internal.h"
 #include "backmux_core.h"
 
@@ -206,6 +207,8 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         return remote_acp_serve(store, argc - 1, argv + 1);
     }
     const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL, *policy = NULL, *role = NULL;
+    const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
+    int add_dir_count = 0;
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     bool use_vault = false, serve = false;
@@ -244,6 +247,22 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         if (!strcmp(argv[at], "--role") && at + 1 >= argc) {
             fprintf(stderr, "backmux: error: --role requires a value (supported: operator)\n");
             return BACKMUX_EXIT_USAGE;
+        }
+        if (!strcmp(argv[at], "--add-dir") && at + 1 < argc) {
+            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+                fprintf(stderr, "backmux: error: too many --add-dir entries\n");
+                return BACKMUX_EXIT_USAGE;
+            }
+            add_dirs[add_dir_count++] = argv[++at];
+            continue;
+        }
+        if (!strncmp(argv[at], "--add-dir=", 10)) {
+            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+                fprintf(stderr, "backmux: error: too many --add-dir entries\n");
+                return BACKMUX_EXIT_USAGE;
+            }
+            add_dirs[add_dir_count++] = argv[at] + 10;
+            continue;
         }
         if ((!strcmp(argv[at], "--host") || !strcmp(argv[at], "--cwd") || !strcmp(argv[at], "--agent") ||
              !strcmp(argv[at], "--session") || !strcmp(argv[at], "--attach") || !strcmp(argv[at], "--name") ||
@@ -291,9 +310,9 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");
             return BACKMUX_EXIT_USAGE;
         }
-        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, role, sandbox_mode, use_vault, argc - at, argv + at);
+        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, role, sandbox_mode, use_vault, add_dirs, add_dir_count, argc - at, argv + at);
     }
-    if (name || policy || sandbox_mode != -1) {
+    if (name || policy || sandbox_mode != -1 || add_dir_count > 0) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }

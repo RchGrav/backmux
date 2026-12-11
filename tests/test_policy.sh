@@ -276,16 +276,22 @@ grep -q '"optionId": "allow-once"' "$ANS_SKIP" || fail "skip-permissions did not
 "$BM" peek ui-skip | grep -q 'Permission request' && fail "permission box appeared under --dangerously-skip-permissions"
 SKIP_BID=$("$BM" list | awk '$3 == "Service" { print $1; exit }')
 [ -n "$SKIP_BID" ] || fail "could not find broker ID for ui-skip"
-# Detach controller -> broker must revert allow_all back to launch policy (`ask`)!
-"$BM" end ui-skip >/dev/null 2>&1 || true
-"$BM" wait ui-skip --exit --timeout 5000 >/dev/null 2>&1 || true
+# Attach a second client before ending ui-skip so the broker stays running for it,
+# then verify allow_all reverts back to launch policy (`ask`) on controller detach.
 python3 - "$BM" "$SKIP_BID" "$XDG_STATE_HOME/backmux/logs/${SKIP_BID}.acp.1" <<'PY'
 import json, subprocess, sys
+obs = subprocess.Popen([sys.argv[1], "acp", "--attach", sys.argv[2]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+obs.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}})+"\n")
+obs.stdin.flush()
+assert json.loads(obs.stdout.readline())["result"]["_meta"]["backmux"]["policyMode"] == "allow_all"
+subprocess.run([sys.argv[1], "end", "ui-skip"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run([sys.argv[1], "wait", "ui-skip", "--exit", "--timeout", "5000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 p = subprocess.Popen([sys.argv[1], "acp", "--attach", sys.argv[2]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 p.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}})+"\n")
 p.stdin.flush()
 assert json.loads(p.stdout.readline())["result"]["_meta"]["backmux"]["policyMode"] == "ask"
 p.stdin.close(); p.wait(timeout=5)
+obs.stdin.close(); obs.wait(timeout=5)
 recs = [json.loads(l)["msg"] for l in open(sys.argv[3])]
 assert any(m.get("type") == "policy_changed" and m.get("mode") == "allow_all" for m in recs), recs
 assert any(m.get("type") == "policy_changed" and m.get("mode") == "ask" and m.get("reason") == "controller_detached" for m in recs), recs

@@ -122,6 +122,10 @@ impl Session {
         &self.target.broker_id
     }
 
+    pub fn client_id(&self) -> Option<u64> {
+        self.client_id
+    }
+
     pub fn saw_clean_exit(&self) -> bool {
         self.clean_exit
     }
@@ -230,7 +234,7 @@ impl Session {
     /// and the client's name.
     fn role_meta(&self) -> Value {
         let role = self.target.want_control.then_some("controller");
-        json!({"backmux": {"role": role, "client": {"name": self.target.client_name}}})
+        json!({"backmux": {"role": role, "owner": self.target.want_control, "client": {"name": self.target.client_name}}})
     }
 
     /// The first message: `initialize`.

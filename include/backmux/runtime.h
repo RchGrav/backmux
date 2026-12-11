@@ -312,6 +312,8 @@ struct backmux_acp_sandbox_ctx {
     const struct backmux_store *store;
     const char *backmux_bin;
     bool new_pgrp; /* true for probes on macOS; false for brokers so kill(-pgid) reaches agent */
+    const char *const *add_dirs;
+    int add_dir_count;
 };
 struct bm_acp_sandbox_child;
 int backmux_acp_sandbox_spawn(void *vctx,
@@ -326,5 +328,11 @@ int backmux_acp_sandbox_spawn(void *vctx,
                               struct bm_acp_sandbox_child *out,
                               char *err,
                               size_t err_cap);
+int backmux_validate_add_dir(const struct backmux_store *store,
+                             const char *dir,
+                             char *resolved_out,
+                             size_t out_cap,
+                             char *err,
+                             size_t err_cap);
 
 #endif /* BACKMUX_RUNTIME_H */

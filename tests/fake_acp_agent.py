@@ -179,10 +179,11 @@ for line in sys.stdin:
     params = msg.get("params") or {}
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": rid, "result": {
-            "protocolVersion": 1, "agentCapabilities": {"loadSession": False},
+            "protocolVersion": 1, "agentCapabilities": {"loadSession": True},
             "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}})
-    elif method == "session/new":
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": SESSION, "configOptions": OPTIONS}})
+    elif method in ("session/new", "session/load", "session/resume"):
+        sid = params.get("sessionId") or SESSION
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid, "configOptions": OPTIONS}})
         update("available_commands_update", availableCommands=[
             {"name": "review", "description": "Review the changes", "input": {"hint": "path"}}])
     elif method is None and rid == PERMISSION_ID:

@@ -30,12 +30,25 @@ export XDG_CONFIG_HOME="$TMP/.config"
 unset BACKMUX_ID BACKMUX_NAME
 
 cleanup() {
-  local id
+  local rc=$?
+  local id leaked
+  for id in $("$BM" list 2>/dev/null | awk 'NR > 1 && $3 != "Service" { print $1 }'); do
+    "$BM" end "$id" >/dev/null 2>&1 || true
+    "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
+  done
   for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
     "$BM" end "$id" >/dev/null 2>&1 || true
+    "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
   done
   "$BM" purge all >/dev/null 2>&1 || true
+  leaked="$(ps aux 2>/dev/null | grep 'acp _serve' | grep -F "$BM" | grep -v grep || true)"
   rm -rf "$TMP"
+  if [ -n "$leaked" ]; then
+    echo "test_agent_registry: FAIL: leaked acp _serve broker(s) after cleanup:" >&2
+    echo "$leaked" >&2
+    exit 1
+  fi
+  exit "$rc"
 }
 trap cleanup EXIT
 
@@ -187,16 +200,25 @@ expect ui-reg 'idle · controller'
 "$BM" send ui-reg 'hello installed agent' --enter || fail "send prompt failed"
 expect ui-reg 'Fake reply to hello installed agent.'
 
-# 3. Auto-attach on interface open when default-agent is set and broker runs in cwd.
+# 3. Fresh session on interface open when default-agent is set; explicit /agent <id> watches.
 "$BM" config set default-agent reg-demo >/dev/null || fail "set default-agent failed"
 (cd "$WORK" && "$BM" detach --name ui-auto-attach --size 90 30 \
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface >/dev/null) || fail "detach ui-auto-attach failed"
-expect ui-auto-attach 'This pane is watching'
-expect ui-auto-attach 'Fake reply to hello installed agent.'
+expect ui-auto-attach 'idle · controller'
 "$BM" send ui-auto-attach '/exit' --enter || fail "exit ui-auto-attach failed"
 "$BM" wait ui-auto-attach --exit --timeout 5000 >/dev/null || fail "ui-auto-attach did not exit"
+orig_broker="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print $1; exit }')"
+[ -n "$orig_broker" ] || fail "original reg-demo broker missing"
+(cd "$WORK" && "$BM" detach --name ui-watch --size 90 30 \
+  -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
+  -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
+  -- "$BM" interface -r "$orig_broker" >/dev/null) || fail "detach ui-watch failed"
+expect ui-watch 'This pane is watching'
+expect ui-watch 'Fake reply to hello installed agent.'
+"$BM" send ui-watch '/exit' --enter || fail "exit ui-watch failed"
+"$BM" wait ui-watch --exit --timeout 5000 >/dev/null || fail "ui-watch did not exit"
 "$BM" send ui-reg '/exit' --enter || fail "exit ui-reg failed"
 "$BM" wait ui-reg --exit --timeout 5000 >/dev/null || fail "ui-reg did not exit"
 

@@ -17,20 +17,18 @@ use super::agent_pane_setup::PendingFirstRunSave;
 use super::agent_picker::{AgentPicker, InstallPrompt};
 use super::agent_tasks::{PendingTask, TaskFinished};
 use super::commands::TranscriptEntry;
-use super::config_picker::{ConfigPicker, PolicyChoice};
+use super::config_picker::ConfigPicker;
 use super::diff_files::SessionDiffs;
 use super::menu::CommandMenu;
 use super::permission::{PermKey, PermissionBox};
+use super::resume_picker::ResumePicker;
 use super::session::{Effect, Session};
 use super::session_errors::last_broker_rpc_error;
-use super::setup::UiSettings;
 use super::status::{SessionState, StatusState};
 use super::tool_view::working_status_line;
 use super::transcript_view::TranscriptView;
 use super::wakeup::WakeSender;
-use crate::acp::harnesses::find_harness;
 use crate::acp::install::InstallOutcome;
-use crate::acp::registry::resolve_home_dir;
 
 /// The name this pane gives the broker: "<chat name>'s interface", or
 /// "interface" when the `chat-name` setting is unset.
@@ -50,6 +48,15 @@ pub struct AgentPane {
     pub(crate) picker: Option<AgentPicker>,
     pub(crate) install_prompt: Option<InstallPrompt>,
     pub(crate) config_picker: Option<ConfigPicker>,
+    pub(crate) resume_picker: Option<ResumePicker>,
+    /// Broker ID started or restarted by THIS interface (eligible for `/exit` cleanup).
+    pub(crate) owned_broker: Option<String>,
+    /// Explicit session name set via `-n`/`--name` or `/rename`.
+    pub(crate) session_name: Option<String>,
+    pub(crate) launch_model: Option<String>,
+    pub(crate) launch_permission_mode: Option<String>,
+    pub(crate) add_dirs: Vec<String>,
+    pub(crate) initial_query: Option<String>,
     /// Interface-wide `--dangerously-skip-permissions` flag (never mutated by `/permissions`).
     pub(crate) skip_permissions: bool,
     pub(crate) deferred_prompts: VecDeque<String>,
@@ -70,6 +77,13 @@ impl AgentPane {
             picker: None,
             install_prompt: None,
             config_picker: None,
+            resume_picker: None,
+            owned_broker: None,
+            session_name: None,
+            launch_model: None,
+            launch_permission_mode: None,
+            add_dirs: Vec::new(),
+            initial_query: None,
             skip_permissions,
             deferred_prompts: VecDeque::new(),
             restored_input: None,
@@ -110,74 +124,6 @@ impl AgentPane {
         self.restored_input.take()
     }
 
-    /// Starts or attaches (as watcher) to `default_agent` in the background.
-    /// Pressing Esc cancels startup and leaves the interface idle.
-    pub fn auto_start_default(&mut self, default_agent: &str) -> Vec<TranscriptEntry> {
-        let Some(store) = self.store.clone() else {
-            self.pending_first_run_save = None;
-            return Vec::new();
-        };
-        let home = match resolve_home_dir() {
-            Ok(h) => h,
-            Err(e) => {
-                self.pending_first_run_save = None;
-                return vec![TranscriptEntry::Notice(e)];
-            }
-        };
-        let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
-        self.pending = Some(PendingTask::spawn_start(
-            store,
-            home,
-            self.cwd.clone(),
-            default_agent.to_string(),
-            cname,
-            self.skip_permissions.then_some(PolicyChoice::AllowAll),
-            self.wake.clone(),
-        ));
-        let display = find_harness(default_agent).map_or(default_agent, |s| s.display_name);
-        vec![TranscriptEntry::Notice(format!(
-            "Starting {display}… (Esc to cancel)"
-        ))]
-    }
-
-    /// Starts `default_agent` when idle and queues `text` to be sent as soon as
-    /// this pane joins as controller. Never queues behind an unrelated
-    /// background task, and never steals control from another pane.
-    pub fn prompt_with_default(&mut self, default_agent: &str, text: &str) -> Vec<TranscriptEntry> {
-        if let Some(task) = &self.pending {
-            if !task.is_starting_agent(default_agent) {
-                self.restored_input = Some(text.to_string());
-                return vec![
-                    TranscriptEntry::Notice(
-                        "Finish or cancel the current /agent action before sending a prompt."
-                            .into(),
-                    ),
-                    TranscriptEntry::Plain(String::new()),
-                ];
-            }
-            self.deferred_prompts.push_back(text.to_string());
-            return vec![
-                TranscriptEntry::UserMessage(text.to_string()),
-                TranscriptEntry::Notice("Queued until the default agent is ready.".into()),
-                TranscriptEntry::Plain(String::new()),
-            ];
-        }
-        self.deferred_prompts.push_back(text.to_string());
-        let mut out = vec![TranscriptEntry::UserMessage(text.to_string())];
-        out.extend(self.auto_start_default(default_agent));
-        out.push(TranscriptEntry::Plain(String::new()));
-        out
-    }
-
-    pub(super) fn clear_deferred_prompts(&mut self, reason: &str) -> Option<TranscriptEntry> {
-        if self.deferred_prompts.is_empty() {
-            return None;
-        }
-        let joined = self.deferred_prompts.drain(..).collect::<Vec<_>>().join("\n");
-        self.restored_input = Some(joined);
-        Some(TranscriptEntry::Notice(reason.to_string()))
-    }
-
     /// Handles pending background tasks and what arrived on the connection.
     pub fn pump(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(rx) = self.pending_save_rx.take() {
@@ -202,13 +148,20 @@ impl AgentPane {
                     }
                     return Some(out);
                 }
-                TaskFinished::Start(Ok((target, _started, registry_changed))) => {
+                TaskFinished::Start(Ok((target, started, registry_changed, alias_note))) => {
                     let mut entries = Vec::new();
                     if registry_changed {
                         entries.push(TranscriptEntry::Notice(
                             "registry changed; /agent to review".into(),
                         ));
                     }
+                    if let Some(note) = alias_note {
+                        entries.push(TranscriptEntry::Notice(note));
+                    }
+                    if let Some(note) = self.release_owned_broker() {
+                        entries.push(TranscriptEntry::Notice(note));
+                    }
+                    self.owned_broker = started.then(|| target.broker_id.clone());
                     if let Some(store) = self.store.clone() {
                         entries.extend(self.connect_target(&store, target));
                     }
@@ -328,6 +281,10 @@ impl AgentPane {
             }
         }
         let mut out = self.apply(effects);
+        if !ended {
+            let on_join = self.apply_on_join_actions();
+            out.extend(self.apply(on_join));
+        }
         out.extend(extra_notices);
         if ended {
             self.attached = None;
@@ -408,9 +365,13 @@ impl AgentPane {
             .as_ref()
             .is_some_and(|(s, _)| s.state() == SessionState::Connecting)
         {
+            let mut out = Vec::new();
+            if let Some(note) = self.release_owned_broker() {
+                out.push(TranscriptEntry::Notice(note));
+            }
             self.attached = None;
             self.transcript_view.close();
-            let mut out = vec![TranscriptEntry::Notice("Agent startup cancelled.".into())];
+            out.push(TranscriptEntry::Notice("Agent startup cancelled.".into()));
             if let Some(note) = self.clear_deferred_prompts(
                 "Queued prompt cancelled and restored to the input.",
             ) {

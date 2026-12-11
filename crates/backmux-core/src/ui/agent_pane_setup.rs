@@ -18,6 +18,7 @@ use super::commands::TranscriptEntry;
 use super::config_picker::PolicyChoice;
 use super::setup_save::save_first_run_defaults;
 use super::session::{Session, SessionTarget};
+use super::session_mgr::{load_session_name, save_session_name, write_terminal_title};
 use super::setup::UiSettings;
 use crate::acp::registry::{resolve_home_dir, InstallMethod, RegistryAgent};
 use crate::acp::sock::broker_socket_path;
@@ -277,14 +278,34 @@ impl AgentPane {
             }
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let mut out = Vec::new();
+        if let Some(note) = self.release_owned_broker() {
+            out.push(TranscriptEntry::Notice(note));
+        }
         let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(explicit_policy, no_sandbox);
-        let id = match start_broker(harness, command, &self.cwd, launch_pol.as_deref(), sb_mode) {
-            Ok(id) => id,
+        let (id, alias_note) = match start_broker(
+            harness,
+            command,
+            &self.cwd,
+            launch_pol.as_deref(),
+            sb_mode,
+            self.session_name.as_deref(),
+            &self.add_dirs,
+        ) {
+            Ok(pair) => pair,
             Err(msg) => {
                 self.pending_first_run_save = None;
-                return vec![TranscriptEntry::Notice(msg)];
+                out.push(TranscriptEntry::Notice(msg));
+                return out;
             }
         };
+        if let Some(note) = alias_note {
+            out.push(TranscriptEntry::Notice(note));
+        }
+        if let Some(name) = self.session_name.as_deref().filter(|s| !s.trim().is_empty()) {
+            let _ = save_session_name(&store, &id, name);
+        }
+        self.owned_broker = Some(id.clone());
         let desired_policy = if explicit_policy.is_some() {
             None
         } else {
@@ -299,7 +320,8 @@ impl AgentPane {
             client_name: cname,
             desired_policy,
         };
-        self.connect_target(&store, target)
+        out.extend(self.connect_target(&store, target));
+        out
     }
 
     pub(super) fn attach_broker(&mut self, target_name: &str) -> Vec<TranscriptEntry> {
@@ -314,6 +336,9 @@ impl AgentPane {
     }
 
     pub(super) fn attach_broker_record(&mut self, rec: BrokerRecord) -> Vec<TranscriptEntry> {
+        if self.attached.as_ref().is_some_and(|(s, _)| s.broker_id() == rec.id) {
+            return vec![TranscriptEntry::Notice("Already attached to this session.".into())];
+        }
         let Some(store) = self.store.clone() else {
             self.pending_first_run_save = None;
             return vec![TranscriptEntry::Notice(
@@ -328,6 +353,17 @@ impl AgentPane {
             }
         };
         let cname = client_name(UiSettings::load(&home).chat_name.as_deref());
+        let mut out = Vec::new();
+        if self.owned_broker.as_deref() != Some(rec.id.as_str()) {
+            if let Some(note) = self.release_owned_broker() {
+                out.push(TranscriptEntry::Notice(note));
+            }
+        }
+        self.owned_broker = None;
+        self.session_name = load_session_name(&store, &rec.id);
+        if let Some(name) = self.session_name.as_deref() {
+            write_terminal_title(name);
+        }
         let target = SessionTarget {
             broker_id: rec.id,
             harness: rec.harness,
@@ -337,7 +373,8 @@ impl AgentPane {
             client_name: cname,
             desired_policy: self.skip_permissions.then_some(PolicyChoice::AllowAll),
         };
-        self.connect_target(&store, target)
+        out.extend(self.connect_target(&store, target));
+        out
     }
 
     pub(super) fn connect_target(
@@ -396,7 +433,7 @@ mod tests {
         pane.pending = Some(PendingTask::Start {
             agent_id: "agy".into(),
             rx,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)), handle: None,
         });
         pane.pending_first_run_save = Some(PendingFirstRunSave {
             default_agent: Some("antigravity-acp".into()),
@@ -428,7 +465,7 @@ mod tests {
         pane.pending = Some(PendingTask::Start {
             agent_id: "agy".into(),
             rx,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)), handle: None,
         });
         let _ = pane.prompt_with_default("agy", "old prompt");
         assert!(!pane.deferred_prompts.is_empty());
