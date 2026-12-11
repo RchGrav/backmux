@@ -183,6 +183,111 @@ static void test_storm(void) {
     free(in.cells);
 }
 
+static void assert_valid_wide(const struct backmux_snapshot *s);
+
+static void test_storm_immediate_stop(void) {
+    struct backmux_snapshot in = make_snap(24, 80, 'S');
+    struct backmux_snapshot out;
+    struct fx *f = fx_new(FX_STORM, 42);
+    assert(f != NULL);
+
+    int64_t now = 6000;
+    fx_start(f, now);
+    /* Draw exactly 1 frame at start time so f->begun is true while f->t == 0.0f. */
+    assert(fx_draw(f, &in, NULL, &out, now) == 0);
+    free(out.cells);
+    assert(fx_phase(f) == FX_RUNNING);
+
+    fx_stop(f, now);
+    assert(fx_phase(f) == FX_ENDING);
+
+    int steps = 0;
+    while (fx_phase(f) != FX_OFF && steps < 300) {
+        now += FX_STEP_MS;
+        assert(fx_draw(f, &in, NULL, &out, now) == 0);
+        free(out.cells);
+        steps++;
+    }
+    assert(fx_phase(f) == FX_OFF);
+    assert(steps < 300);
+
+    fx_free(f);
+    free(in.cells);
+}
+
+static void test_storm_lightning_and_clouds(void) {
+    struct backmux_snapshot in = make_snap(24, 80, ' ');
+    for (int r = 0; r < in.rows; r++) {
+        for (int c = 0; c + 1 < in.cols; c += 8) {
+            struct backmux_cell *a = &in.cells[(size_t)r * (size_t)in.cols + (size_t)c];
+            struct backmux_cell *b = &in.cells[(size_t)r * (size_t)in.cols + (size_t)(c + 1)];
+            a->ch = 0x4E2Du; /* CJK wide character */
+            a->width = 2;
+            b->ch = 0;
+            b->width = 0;
+        }
+        for (int c = 4; c < in.cols; c += 8) {
+            in.cells[(size_t)r * (size_t)in.cols + (size_t)c].ch = 'T';
+        }
+    }
+
+    struct fx *f = fx_new(FX_STORM, 19);
+    assert(f != NULL);
+    const uint8_t fg[3] = {0xd8, 0xda, 0xdf};
+    const uint8_t bg[3] = {0x16, 0x18, 0x1d};
+    fx_set_theme(f, fg, bg);
+
+    int64_t now = 10000;
+    fx_start(f, now);
+
+    int overcast_spread = 0;
+    int pre_lightning_max_bg = 0;
+    int peak_flash_bg = 0;
+    int peak_flash_spread = 0;
+    bool saw_braille = false;
+
+    /* 260 steps * 16 ms = 4.16 s, well past the 2.2..3.2 s first-bolt window. */
+    for (int step = 0; step < 260; step++) {
+        struct backmux_snapshot out;
+        assert(fx_draw(f, &in, NULL, &out, now) == 0);
+        assert(out.rows == in.rows && out.cols == in.cols);
+        assert_valid_wide(&out);
+
+        int min_luma = 255 * 3, max_luma = 0;
+        size_t n = (size_t)out.rows * (size_t)out.cols;
+        for (size_t i = 0; i < n; i++) {
+            const struct backmux_cell *c = &out.cells[i];
+            if (c->ch >= 0x2800u && c->ch <= 0x28FFu) saw_braille = true;
+            if (c->flags & BACKMUX_CELL_BG_DEFAULT) continue;
+            int luma = (int)c->bg[0] + (int)c->bg[1] + (int)c->bg[2];
+            if (luma < min_luma) min_luma = luma;
+            if (luma > max_luma) max_luma = luma;
+        }
+
+        if (step == 120) { /* ~1.92 s: overcast clouds built, before first bolt */
+            overcast_spread = max_luma - min_luma;
+            pre_lightning_max_bg = max_luma;
+        }
+        if (step > 120 && max_luma > peak_flash_bg) {
+            peak_flash_bg = max_luma;
+            peak_flash_spread = max_luma - min_luma;
+        }
+
+        free(out.cells);
+        now += FX_STEP_MS;
+    }
+
+    assert(saw_braille);
+    /* Multi-layer clouds produce spatial variation even before lightning. */
+    assert(overcast_spread > 0);
+    /* Lightning fires cleanly, brightly illuminating clouds locally. */
+    assert(peak_flash_bg > pre_lightning_max_bg + 60);
+    assert(peak_flash_spread > 40);
+
+    fx_free(f);
+    free(in.cells);
+}
+
 static void test_resize_behavior(void) {
     struct backmux_snapshot a = make_snap(24, 80, 'A');
     struct backmux_snapshot b = make_snap(30, 100, 'B');
@@ -302,6 +407,8 @@ int main(void) {
     test_transition(FX_VORTEX, true);
     test_ripple();
     test_storm();
+    test_storm_immediate_stop();
+    test_storm_lightning_and_clouds();
     test_resize_behavior();
     test_small_sizes();
     test_wide_chars();

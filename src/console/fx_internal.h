@@ -182,4 +182,28 @@ void fx_pixel(struct fx_pixels *p, int x, int y, struct fx_rgb c, float a);
  * other half's color from the cell's background. */
 void fx_pixels_paint(const struct fx *f, const struct fx_pixels *p, struct backmux_snapshot *out);
 
+/* ---- fx_storm_clouds.c: volumetric storm clouds --------------------------- */
+
+struct fx_bolt_seg {
+    float x0, y0, x1, y1, level;
+};
+
+struct fx_storm_sky {
+    float drift;
+    float dark;
+    float flash;
+    float after;
+    float scorch;
+    float hit_x, hit_y;
+    const struct fx_bolt_seg *bolt;
+    int nbolt;
+};
+
+/* Paint multi-layer parallax storm clouds, localized lightning illumination,
+ * and struck-text glow onto out. */
+void fx_storm_clouds_paint(const struct fx *f, const struct fx_storm_sky *sky, struct backmux_snapshot *out);
+/* Foreground cloud density in [0, 1] at cell position (col, row), used to
+ * partially occlude lightning passing behind foreground clouds. */
+float fx_storm_cloud_front(const struct fx *f, float drift, float col, float row);
+
 #endif /* BACKMUX_CONSOLE_FX_INTERNAL_H */

@@ -1,9 +1,10 @@
-//! Sandboxed harness child spawning and safe fallback for `run_acp_server`.
+//! Sandboxed harness child spawning for `run_acp_server`.
 //!
 //! Spawns a local ACP harness inside Backmux's C sandbox when enabled by the
 //! launch flags or policy. If the sandbox cannot start (e.g., restricted user
-//! namespaces, AppArmor, root refusal), reports `SandboxSpawnError::Unavailable`
-//! so the broker falls back to unsandboxed execution with `BrokerPolicy::Ask`.
+//! namespaces, AppArmor, root refusal), `SandboxSpawnFn` returns
+//! `SandboxSpawnError::Unavailable` and `spawn_agent_process()` fails closed
+//! with an error instead of falling back to unsandboxed execution.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -34,10 +35,10 @@ pub struct SandboxChild {
 /// Failure modes returned by a `SandboxSpawnFn`.
 #[derive(Debug, Clone)]
 pub enum SandboxSpawnError {
-    /// Sandbox could not start (userns/AppArmor/root/etc.); caller falls back
-    /// to unsandboxed execution with `BrokerPolicy::Ask`.
+    /// Sandbox could not start (userns/AppArmor/root/etc.); `spawn_agent_process`
+    /// fails closed and refuses to start unsandboxed.
     Unavailable(String),
-    /// Non-sandbox fatal failure (e.g., missing binary); do not retry unsandboxed.
+    /// Non-sandbox fatal failure (e.g., missing binary).
     Fatal(String),
 }
 
