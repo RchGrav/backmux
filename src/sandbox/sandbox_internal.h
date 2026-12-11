@@ -11,7 +11,9 @@ bool backmux_sandbox_is_dangerous_host_path(const struct backmux_sandbox_cfg *cf
                                             const char *path,
                                             const char **reason_out);
 
-/* Close every inherited fd > 2 except keep_fd (when >= 0). */
+/* Close every inherited fd > 2 except keep1 and keep2 (when > 2). */
+void backmux_sandbox_close_extra_fds_keep2(int keep1, int keep2);
+/* Close every inherited fd > 2 except keep_fd (when > 2). */
 void backmux_sandbox_close_extra_fds(int keep_fd);
 
 /* Harness host-side no-symlink filesystem helpers (sandbox_harness_fs.c). */
