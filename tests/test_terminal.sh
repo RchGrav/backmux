@@ -299,8 +299,9 @@ EOF
     env BACKMUX_TEST_CLIPBOARD=1 DISPLAY=:99 WAYLAND_DISPLAY="" PATH="$bin:/usr/bin:/bin" \
     "$BACKMUX_TEST_REAL_BIN" attach oauth-pane >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do [ "$(mux_slots | wc -w)" -ge 2 ] && break; sleep 0.1; done
-  for i in $(seq 1 30); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek clip-ws --json && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" wait clip-ws --match '┤ oauth-pane ├' --timeout 10000 >/dev/null ||
+    { echo "the oauth-pane pane never showed" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
+  wait_mouse clip-ws || return 1
   read -r col row < <(screen_pos clip-ws 'oauth-pane') && "$BACKMUX_TEST_BIN" send clip-ws --mouse "click,$col,$((row + 2))" || return 1
   "$BACKMUX_TEST_BIN" send oauth-pane "printf '\\033[2J\\033[H%s\\n' '$url'" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait clip-ws --match 'KEN1234567890ABCDEF' --timeout 5000 >/dev/null || return 1
