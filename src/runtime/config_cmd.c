@@ -17,7 +17,9 @@ static const char config_usage[] =
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
     "          agent-features on|off, default-agent ID, default-policy NAME, start shell|interface, wizard done|skipped,\n"
     "          export-crt on|off, export-dest DIR, export-speed N, export-font-size fit|8..128,\n"
-    "          export-autoplay on|off, export-loop on|off, export-controls 0..127\n";
+    "          export-autoplay on|off, export-loop on|off, export-controls 0..127,\n"
+    "          fx on|off, fx-speed slow|medium|fast, fx-attach on|off, fx-detach on|off,\n"
+    "          fx-kill on|off, fx-tui on|off, fx-weather on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -209,6 +211,49 @@ static int parse_export_controls_value(int argc, char **argv, char *out, size_t 
     return 0;
 }
 
+static int parse_one_of_list(const char *name, const char *const *vals, size_t count, const char *desc,
+                             int argc, char **argv, char *out, size_t n) {
+    if (argc == 1) {
+        for (size_t i = 0; i < count; i++) {
+            if (!strcmp(argv[0], vals[i])) {
+                snprintf(out, n, "%s", argv[0]);
+                return 0;
+            }
+        }
+    }
+    fprintf(stderr, "backmux: error: %s is %s\n", name, desc);
+    return -1;
+}
+
+static int parse_fx_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("fx", "on", "off", argc, argv, out, n);
+}
+
+static int parse_fx_speed_value(int argc, char **argv, char *out, size_t n) {
+    static const char *const vals[] = {"slow", "medium", "fast"};
+    return parse_one_of_list("fx-speed", vals, 3, "slow, medium, or fast", argc, argv, out, n);
+}
+
+static int parse_fx_attach_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("fx-attach", "on", "off", argc, argv, out, n);
+}
+
+static int parse_fx_detach_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("fx-detach", "on", "off", argc, argv, out, n);
+}
+
+static int parse_fx_kill_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("fx-kill", "on", "off", argc, argv, out, n);
+}
+
+static int parse_fx_tui_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("fx-tui", "on", "off", argc, argv, out, n);
+}
+
+static int parse_fx_weather_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("fx-weather", "on", "off", argc, argv, out, n);
+}
+
 /* Default ACP registry agent ID for backmux interface startup; empty clears it. */
 static int parse_default_agent_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1) {
@@ -277,6 +322,13 @@ static const struct setting {
     {"export-autoplay", parse_export_autoplay_value, "export-autoplay is unset: Save Export starts with autoplay off"},
     {"export-loop", parse_export_loop_value, "export-loop is unset: Save Export starts with loop off"},
     {"export-controls", parse_export_controls_value, "export-controls is unset: all 7 HTML player controls are shown (127)"},
+    {"fx", parse_fx_value, "fx is unset: special visual effects are off"},
+    {"fx-speed", parse_fx_speed_value, "fx-speed is unset: pane animation speed is medium (600 ms)"},
+    {"fx-attach", parse_fx_attach_value, "fx-attach is unset: attach effects (crt-on/decrypt) run when fx is on"},
+    {"fx-detach", parse_fx_detach_value, "fx-detach is unset: detach effect (crt-off) runs when fx is on"},
+    {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
+    {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
+    {"fx-weather", parse_fx_weather_value, "fx-weather is unset: load-driven storm and post-storm ripple run when fx is on"},
 };
 
 static const struct setting *find_setting(const char *name) {

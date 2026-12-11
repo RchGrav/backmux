@@ -26,6 +26,8 @@ View
   =           Toggle pure grid
   f           Toggle the bar
   i           Toggle name bars
+  p           Cycle pane animation speed
+  e           Open Effects menu
 
 This pane
   n           Rename process

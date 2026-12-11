@@ -81,7 +81,7 @@ struct pane {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -253,6 +253,7 @@ struct mux {
     struct bus *bus; /* the machine's bus (bus.h); NULL without one */
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
     struct mux_approvals *approvals; /* bar-anchored sign-in approval popups (mux_approval.c) */
+    struct mux_fx *fx;               /* console visual effects and prefix + e menu (mux_fx.c) */
     bool chat_loaded; /* the conversation log is replayed into it */
     struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
     bool chat_looked;                                /* their history was looked at once */
@@ -273,7 +274,7 @@ struct mux {
  * not to one run, so they live here. */
 extern bool g_bar;
 extern bool g_info;
-extern bool g_slide; /* the view slides when it moves (config slide; the bar's Slide) */
+extern bool g_slide; /* pane slides and movements (config slide; the bar's Slide) */
 extern char g_locked[MUX_MAX_PANES][ID_STR_LEN];
 
 /* ---- drawing ----------------------------------------------------------- */

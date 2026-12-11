@@ -3,10 +3,12 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          default-agent <id>, start shell|interface, wizard done|skipped,
-          export-crt on|off, export-dest <dir>, export-speed <n>,
-          export-font-size fit|8..128, export-autoplay on|off,
-          export-loop on|off, export-controls 0..127
+          default-agent <id>, default-policy <name>, start shell|interface,
+          wizard done|skipped, export-crt on|off, export-dest <dir>,
+          export-speed <n>, export-font-size fit|8..128, export-autoplay on|off,
+          export-loop on|off, export-controls 0..127, fx on|off,
+          fx-speed slow|medium|fast, fx-attach on|off, fx-detach on|off,
+          fx-kill on|off, fx-tui on|off, fx-weather on|off
 
 Change your defaults
 
@@ -37,8 +39,9 @@ Read or change user defaults in ~/.config/backmux/config.
     adds its program's name; set replaces the list.
 
   slide on|off
-    Whether the view slides when it moves between windows (on unless set
-    off). Turn it off over a slow link; Slide on the bar toggles it too.
+    Whether pane slides and movements animate (on unless set off). Turn it
+    off over a slow link; Slide on the bar toggles it too. Use Ctrl-Space p
+    or fx-speed to set animation speed.
 
   autokey on|off
     Automatic SSH public key setup: whether backmux connect adds this
@@ -96,6 +99,38 @@ Read or change user defaults in ~/.config/backmux/config.
     Bitmask of visible HTML player controls saved by Save Export (default
     127): playback=1, scrub=2, speed=4, jog=8, font-size=16, time=32,
     crt=64.
+
+  fx on|off
+    Whether special console visual effects are enabled (off when unset).
+    Ctrl-Space e opens the Effects menu to toggle fx, its triggers, active
+    pane effects, and previews.
+
+  fx-speed slow|medium|fast
+    Pane animation speed for the current terminal (saved for future
+    terminals): slow (1200 ms), medium (600 ms, default), or fast (300 ms).
+    Applies to view slides, pane glides, zoom, chat step-aside, and visual
+    effects. Ctrl-Space p cycles this setting.
+
+  fx-attach on|off
+    Whether every pane attach plays crt-on for a local process and decrypt
+    for a remote process while fx is on (on when unset).
+
+  fx-detach on|off
+    Whether every pane detach plays crt-off while fx is on (on when unset).
+
+  fx-kill on|off
+    Whether End process (k, x on the name bar) and Kill play vortex while
+    fx is on (on when unset). Does not run when Record Manager attach
+    replaces an idle shell.
+
+  fx-tui on|off
+    Whether burn runs when a full-screen program starts on a dry pane and
+    melt runs when a full-screen program ends while fx is on (on when unset).
+
+  fx-weather on|off
+    Whether load-driven storms and post-storm typing ripples run while fx
+    is on (on when unset). Storm charge rises with CPU load, memory use,
+    and pane output rate in bytes per second, and decays while idle.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

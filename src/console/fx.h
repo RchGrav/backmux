@@ -1,0 +1,97 @@
+#pragma once
+#ifndef BACKMUX_CONSOLE_FX_H
+#define BACKMUX_CONSOLE_FX_H
+
+/* Full-screen effects over the composed frame, private to the console layer.
+ *
+ * An effect takes a frame the compositor composed (comp_take_frame) and
+ * returns a new frame of the same size, which the host draws with
+ * comp_begin and comp_blit, as mux_slide.c draws a slide. Effects read
+ * their frames and write only their own copy: a program's screen, output
+ * log, recording, and input never see them.
+ *
+ * Every effect has the same lifecycle (enum fx_phase) and the same clock:
+ * the effect advances in fixed steps of FX_STEP_MS, however often the host
+ * draws, so it runs at the same speed at any drawing rate.
+ *
+ * The effects, and the use each was made for:
+ *   crt-on   attach: an old picture tube warming up into the frame.
+ *   crt-off  detach: the picture collapses to a line, then a fading point.
+ *   decrypt  attach: cipher characters lock onto the frame's text.
+ *   melt     switching views: the frame melts down in strips over under.
+ *   burn     switching views: the frame burns like paper, showing under.
+ *   vortex   switching views: a black hole swallows the frame; after
+ *            fx_stop the frame it is given bursts out of it.
+ *   ripple   while typing: each fx_key drops a pebble in water.
+ *   storm    for fun: rain and lightning over the frame.
+ *
+ * A transition (crt-off, melt, burn, vortex) ends in FX_COVERED: the frame
+ * is gone and the effect waits, and the host changes what it shows and
+ * calls fx_stop. While a transition runs from one view to another, in is
+ * the view being left, as it was when the transition began, and under is
+ * the view arriving. crt-on and decrypt end by themselves. */
+
+#include "backmux/screen.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#define FX_STEP_MS 16
+
+enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_KINDS };
+
+enum fx_phase {
+    FX_OFF,     /* not running: fx_draw copies the frame unchanged */
+    FX_RUNNING, /* started and animating */
+    FX_ENDING,  /* fx_stop was called; the effect finishes by itself, then FX_OFF */
+    FX_COVERED, /* a transition has hidden the frame; the effect waits for fx_stop */
+};
+
+struct fx;
+
+/* An effect of kind, stopped. seed 0 takes a seed from the clock; any
+ * other seed repeats the same animation. NULL on allocation failure. */
+struct fx *fx_new(enum fx_kind kind, uint32_t seed);
+void fx_free(struct fx *f);
+/* The RGB the terminal shows for its default text and background colors.
+ * Effects need them to light or tint a cell in the default colors. Until
+ * this is called they are #d8dadf and BACKMUX_THEME_BG (#16181d), the
+ * colors backmux's exports use. A host that learns the terminal's colors
+ * (OSC 10 and 11) passes them here. */
+void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]);
+
+/* The kind's name (the names in the list above), and the kind a name
+ * gives: -1 for a name that is not one of them. */
+const char *fx_kind_name(enum fx_kind kind);
+int fx_kind_of(const char *name);
+
+/* Start, or start again from the beginning. The effect takes its size from
+ * the next frame fx_draw is given. */
+void fx_start(struct fx *f, int64_t now);
+/* Ask the effect to end. ripple lets the water settle and storm lets the
+ * last rain fall (FX_ENDING); vortex bursts the frame back out (FX_ENDING);
+ * the others end at once. */
+void fx_stop(struct fx *f, int64_t now);
+/* A key typed at (row, col) of the frame: ripple drops a pebble there. The
+ * host decides which keys count, for example printable characters, at the
+ * cursor. Other effects ignore keys. */
+void fx_key(struct fx *f, int row, int col);
+
+enum fx_phase fx_phase(const struct fx *f);
+/* Milliseconds until the effect needs another frame, 0 if it needs one now,
+ * or -1 when nothing moves (stopped, still water, a transition waiting in
+ * FX_COVERED). */
+int64_t fx_due_in(const struct fx *f, int64_t now);
+/* Whether the host should show the terminal's cursor while the effect runs:
+ * yes for ripple and storm, which leave the frame in place. */
+bool fx_cursor_shown(const struct fx *f);
+
+/* Advance the effect to now and compose its frame of in into out (free
+ * out->cells with free()). under is what shows where the frame has gone;
+ * NULL, or a frame of another size, shows blank cells. crt-on, crt-off,
+ * burn, and melt keep state for each cell, so a change in the size of in
+ * ends them (FX_OFF); the others follow the new size. -1 on allocation
+ * failure, with out left empty. */
+int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
+            struct backmux_snapshot *out, int64_t now);
+
+#endif /* BACKMUX_CONSOLE_FX_H */

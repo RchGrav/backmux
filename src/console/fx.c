@@ -1,0 +1,157 @@
+/* console/fx.c - the effects' lifecycle and clock, the same for every effect.
+ *
+ * The core starts and stops effects, steps them at FX_STEP_MS, and copies
+ * the frame for them to paint on. What an effect does to the frame is in
+ * its own file (fx_ripple.c, fx_storm.c, fx_burn.c, fx_vortex.c), through
+ * struct fx_ops. */
+#include "fx_internal.h"
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static const struct fx_ops *const kinds[FX_KINDS] = {
+    [FX_RIPPLE] = &fx_ripple_ops,
+    [FX_STORM] = &fx_storm_ops,
+    [FX_BURN] = &fx_burn_ops,
+    [FX_VORTEX] = &fx_vortex_ops,
+    [FX_CRT_ON] = &fx_crt_on_ops,
+    [FX_CRT_OFF] = &fx_crt_off_ops,
+    [FX_DECRYPT] = &fx_decrypt_ops,
+    [FX_MELT] = &fx_melt_ops,
+};
+
+struct fx *fx_new(enum fx_kind kind, uint32_t seed) {
+    if ((int)kind < 0 || kind >= FX_KINDS) return NULL;
+    struct fx *f = calloc(1, sizeof(*f));
+    if (!f) return NULL;
+    f->ops = kinds[kind];
+    f->phase = FX_OFF;
+    if (!seed) seed = (uint32_t)time(NULL) ^ (uint32_t)(uintptr_t)f;
+    f->rng = seed ? seed : 0x9E3779B9u; /* xorshift stays at 0 forever */
+    /* The colors backmux's exports use (screen.h, src/screen/render.c). */
+    f->theme_fg = (struct fx_rgb){0xd8, 0xda, 0xdf};
+    f->theme_bg = (struct fx_rgb){BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
+    return f;
+}
+
+void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
+    f->theme_fg = (struct fx_rgb){fg[0], fg[1], fg[2]};
+    f->theme_bg = (struct fx_rgb){bg[0], bg[1], bg[2]};
+}
+
+void fx_free(struct fx *f) {
+    if (!f) return;
+    fx_set_phase(f, FX_OFF);
+    free(f);
+}
+
+const char *fx_kind_name(enum fx_kind kind) {
+    return (int)kind >= 0 && kind < FX_KINDS ? kinds[kind]->name : NULL;
+}
+
+int fx_kind_of(const char *name) {
+    for (int k = 0; name && k < FX_KINDS; k++)
+        if (strcmp(name, kinds[k]->name) == 0) return k;
+    return -1;
+}
+
+void fx_set_phase(struct fx *f, enum fx_phase phase) {
+    f->phase = phase;
+    if (phase != FX_OFF) return;
+    if (f->begun && f->ops->release) f->ops->release(f);
+    free(f->st);
+    f->st = NULL;
+    f->begun = false;
+}
+
+void fx_start(struct fx *f, int64_t now) {
+    fx_set_phase(f, FX_OFF); /* a start while running starts over */
+    if (f->ops->state_size) {
+        f->st = calloc(1, f->ops->state_size);
+        if (!f->st) return;
+    }
+    f->phase = FX_RUNNING;
+    f->clock = now;
+    f->t = 0.0f;
+}
+
+void fx_stop(struct fx *f, int64_t now) {
+    (void)now;
+    if (f->phase == FX_OFF || f->phase == FX_ENDING) return;
+    /* Not drawn yet: there is nothing on screen to finish. */
+    if (!f->begun || !f->ops->end) fx_set_phase(f, FX_OFF);
+    else f->ops->end(f);
+}
+
+void fx_key(struct fx *f, int row, int col) {
+    if (f->phase == FX_RUNNING && f->begun && f->ops->key) f->ops->key(f, row, col);
+}
+
+enum fx_phase fx_phase(const struct fx *f) {
+    return f->phase;
+}
+
+int64_t fx_due_in(const struct fx *f, int64_t now) {
+    if (f->phase == FX_OFF) return -1;
+    if (!f->begun) return 0; /* it takes its size from the first frame */
+    if (f->ops->busy && !f->ops->busy(f)) return -1;
+    int64_t d = f->clock + FX_STEP_MS - now;
+    return d < 0 ? 0 : d;
+}
+
+bool fx_cursor_shown(const struct fx *f) {
+    return f->phase == FX_OFF || f->ops->cursor_shown;
+}
+
+/* Take the effect to now, one step at a time. */
+static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now) {
+    int64_t steps = (now - f->clock) / FX_STEP_MS;
+    if (steps < 0) { /* the clock went back: start counting again from now */
+        f->clock = now;
+        return;
+    }
+    if (steps > FX_MAX_STEPS) {
+        f->clock = now - (int64_t)FX_MAX_STEPS * FX_STEP_MS;
+        steps = FX_MAX_STEPS;
+    }
+    for (int64_t i = 0; i < steps && f->phase != FX_OFF; i++) {
+        f->t += FX_STEP_S;
+        if (f->ops->step) f->ops->step(f, in);
+        f->clock += FX_STEP_MS;
+    }
+}
+
+int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
+            struct backmux_snapshot *out, int64_t now) {
+    memset(out, 0, sizeof(*out));
+    if (!in || (!in->cells && in->rows && in->cols)) return -1;
+    size_t n = (size_t)in->rows * in->cols;
+    struct backmux_cell *cells = malloc((n ? n : 1) * sizeof(*cells));
+    if (!cells) return -1;
+    *out = *in;
+    out->cells = cells;
+    if (n) memcpy(cells, in->cells, n * sizeof(*cells));
+    if (f->phase == FX_OFF || !n) return 0;
+
+    if (f->begun && (in->rows != f->rows || in->cols != f->cols)) {
+        if (f->ops->per_cell) { /* its cells are no longer the frame's */
+            fx_set_phase(f, FX_OFF);
+            return 0;
+        }
+        f->rows = in->rows, f->cols = in->cols;
+    }
+    if (!f->begun) {
+        f->rows = in->rows, f->cols = in->cols;
+        if (f->ops->begin && f->ops->begin(f, in) != 0) {
+            fx_set_phase(f, FX_OFF); /* no room for it: the frame is shown as it is */
+            return 0;
+        }
+        f->begun = true;
+        f->clock = now;
+    }
+    advance(f, in, now);
+    if (f->phase == FX_OFF) return 0;
+    if (f->ops->paint) f->ops->paint(f, in, under, out);
+    fx_repair_wide(out);
+    return 0;
+}

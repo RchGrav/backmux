@@ -212,8 +212,9 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         if (m->fl == FL_MANAGER) m->fl = FL_NONE;
         else (void)mux_command(m, 'r');
         return;
-    case BA_SLIDE: /* the slide on or off, kept in the config for next time */
+    case BA_SLIDE: /* pane slides and movements on or off, kept in config */
         g_slide = !g_slide;
+        if (!g_slide) mux_slide_stop(m);
         if (backmux_console_home()) (void)backmux_settings_put(backmux_console_home(), "slide", g_slide ? "on" : "off");
         return; /* the button shows on or off: no notice repeats it */
     case BA_HELP: /* shows keyboard help, or closes it when it is shown */

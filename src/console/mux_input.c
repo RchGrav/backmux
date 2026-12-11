@@ -1,6 +1,7 @@
 /* console/mux_input.c - the terminal's input: keys split from escape
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
+#include "mux_fx.h"
 #include "mux_approval.h"
 
 /* The bar item drawn at a cell, or NULL. */
@@ -241,6 +242,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         } else if (!m->active || !m->active->visible) {
             mux_notice(m, "no pane on screen");
         } else {
+            mux_fx_on_key(m, k, n);
             mux_to_pane(m, k, n);
         }
     }
@@ -249,6 +251,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
 /* Returns 1 to detach. */
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     if (mux_sliding(m)) mux_slide_stop(m); /* a key mid-slide: straight to where it was going */
+    mux_fx_skip_on_input(m);
     unsigned char all[4096 + 64];
     size_t total = 0;
     memcpy(all, m->esc, m->esc_len);
@@ -258,7 +261,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     total += take;
     m->esc_len = 0;
     int rc = 0;
-    for (size_t i = 0; i < total && !rc;) {
+    for (size_t i = 0; i < total && !rc && !mux_fx_exiting(m);) {
         unsigned char b = all[i];
         if (b == 0x1b) {
             size_t k = esc_len(all + i, total - i, true);
