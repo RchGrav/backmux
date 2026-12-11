@@ -5,8 +5,9 @@
  *
  * Stepping aside: a click in a pane the window covers moves the window off
  * that pane instead of closing it (mux_chat.c chooses where to), and a click
- * on the window brings it back to the person's place. Both moves slide over
- * motion_scaled_ms() on motion.h's curve, so the person sees where it went. A drag
+ * on the window, or the keyboard back in chat, brings it back to the person's
+ * place. Both moves slide over half of motion_scaled_ms() on motion.h's
+ * curve, so the person sees where it went and does not wait for it. A drag
  * or a resize while it is aside makes the place it is at the person's. */
 #include "chat_impl.h"
 #include "motion.h"
@@ -78,7 +79,9 @@ void chat_come_back(struct chat *c, int64_t now) {
 }
 
 /* Back at the person's place at once: the window closed, the terminal
- * changed size, or the person took hold of it. */
+ * changed size, or the person took hold of it. Why only when the size
+ * changed: the compositor lays its panes out again on a click that changes
+ * focus, and the window went back as soon as it had stepped aside. */
 void chat_stop_aside(struct chat *c) {
     c->aside = false;
     c->moving = false;
@@ -97,7 +100,9 @@ static int between(int from, int to, double e) {
 void chat_move_step(struct chat *c, int64_t now) {
     chat_refit(c);
     if (!c->moving) return;
-    double t = (double)(now - c->move_start) / motion_scaled_ms();
+    /* Why half the time of other moves: the window is in the way of what was
+     * clicked, and the person waits for it to go. */
+    double t = (double)(now - c->move_start) / (motion_scaled_ms() * 0.5);
     if (t >= 1.0) {
         c->moving = false;
         c->dirty = true;

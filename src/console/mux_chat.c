@@ -396,6 +396,7 @@ void mux_chat_key_pressed(struct mux *m) {
     if (!chat_visible(m->chat) && f && f->id[0] && f->agent[0]) chat_open_on(m->chat, f->id, f->name);
     else if (chat_has_keyboard(m->chat)) chat_put_away(m->chat);
     else chat_toggle(m->chat);
+    if (chat_has_keyboard(m->chat)) chat_come_back(m->chat, m->now); /* the keyboard back in chat: the window too */
     m->dirty = true;
 }
 
@@ -435,8 +436,9 @@ void mux_advertise(struct mux *m) {
 
 /* A click in a pane that the chat window covers moves the window out of the
  * way instead of closing it. With one pane on screen it goes to where chat
- * starts; with more, it takes 70% of the largest other pane, at that pane's
- * top right. A click on the window brings it back to the place and size the
+ * starts; with more, to the largest other pane's top right. It keeps its
+ * size, made smaller where it would take more than 70% of that pane: it
+ * never grows. A click on the window brings it back to the place and size the
  * person gave it. Both moves slide (chat_window.c), so the person sees
  * where it went. */
 void mux_chat_click(struct mux *m, int row, int col) {
@@ -459,10 +461,12 @@ void mux_chat_click(struct mux *m, int row, int col) {
     int x, y, w, h;
     if (!other) {
         chat_start_place(c, &x, &y, &w, &h);
+        if (w > cw) x += w - cw, w = cw; /* at its top right corner, no larger */
+        if (h > ch) h = ch;
     } else {
         int otop = mux_info_on(m) ? other->brow : other->row, orows = other->row + other->rows - otop;
-        w = other->cols * 7 / 10;
-        h = orows * 7 / 10;
+        w = cw < other->cols * 7 / 10 ? cw : other->cols * 7 / 10;
+        h = ch < orows * 7 / 10 ? ch : orows * 7 / 10;
         x = other->col + other->cols - w;
         y = otop;
     }
