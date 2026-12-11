@@ -299,4 +299,44 @@ impl BrokerState {
         }));
         prev
     }
+
+    pub(crate) fn handle_clients_rpc(&mut self, client_id: ClientId, id: Option<JsonRpcId>) {
+        if let Some(req_id) = id {
+            let clients = self.clients.values().filter(|c| c.registered).count();
+            let joined = self.clients.values().filter(|c| c.joined).count();
+            self.send_json_to(
+                client_id,
+                &JsonRpcResponse::ok(req_id, json!({"clients": clients, "joined": joined})),
+            );
+        }
+    }
+
+    pub(crate) fn handle_shutdown_if_sole_rpc(
+        &mut self,
+        client_id: ClientId,
+        id: Option<JsonRpcId>,
+        params: Option<&Value>,
+    ) {
+        let self_cid = params
+            .and_then(|p| p.get("selfClientId"))
+            .and_then(Value::as_u64);
+        let others = self
+            .clients
+            .iter()
+            .filter(|(&cid, c)| cid != client_id && Some(cid) != self_cid && c.registered)
+            .count();
+        let shutdown = others == 0;
+        if shutdown {
+            self.shutdown_requested = true;
+        }
+        if let Some(req_id) = id {
+            self.send_json_to(
+                client_id,
+                &JsonRpcResponse::ok(
+                    req_id,
+                    json!({"shutdown": shutdown, "otherClients": others}),
+                ),
+            );
+        }
+    }
 }

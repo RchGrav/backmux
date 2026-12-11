@@ -1,15 +1,19 @@
-//! Session discovery, naming, previewing, terminal titles, and broker
-//! ownership helpers for `backmux interface` (`-c`, `-r`, `/resume`,
-//! `/rename`, and `/exit`).
+//! Session discovery and turn previewing for `backmux interface` (`-c`, `-r`,
+//! `/resume`, `/continue`). Naming, sanitization, terminal titles, and atomic
+//! sole-client shutdown live in `session_name.rs`.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::agent_cmd::backmux_output;
+use super::format_ui::sanitize_agent_text;
+pub use super::session_name::{
+    is_valid_record_alias, load_session_name, rename_session, request_shutdown_if_sole,
+    sanitize_terminal_title, save_session_name, write_terminal_title, SoleShutdown,
+};
 use crate::acp::event_log::{latest_segment, segment_path, EventDir, EventLog};
 use crate::acp::sock::{broker_socket_path, connect_unix_socket};
 
@@ -29,18 +33,18 @@ pub struct FolderSession {
 
 impl FolderSession {
     /// Primary label shown in `/resume`: explicit session name, else first
-    /// prompt, else record name, else broker ID.
+    /// prompt, else record name, else broker ID. Always sanitized for display.
     pub fn display_title(&self) -> String {
-        if let Some(name) = self.explicit_name.as_deref().filter(|s| !s.is_empty()) {
-            return name.to_string();
-        }
-        if let Some(prompt) = self.first_prompt.as_deref().filter(|s| !s.is_empty()) {
-            return prompt.to_string();
-        }
-        if let Some(name) = self.record_name.as_deref().filter(|s| !s.is_empty()) {
-            return name.to_string();
-        }
-        self.broker_id.clone()
+        let raw = if let Some(name) = self.explicit_name.as_deref().filter(|s| !s.is_empty()) {
+            name
+        } else if let Some(prompt) = self.first_prompt.as_deref().filter(|s| !s.is_empty()) {
+            prompt
+        } else if let Some(name) = self.record_name.as_deref().filter(|s| !s.is_empty()) {
+            name
+        } else {
+            self.broker_id.as_str()
+        };
+        sanitize_agent_text(raw)
     }
 
     /// True when `query` matches this session's title, names, harness, or ID.
@@ -88,7 +92,7 @@ pub fn format_relative_time(ts_ms: u64, now: u64) -> String {
 /// working directory matches `cwd`, newest first.
 pub fn list_folder_sessions(store: &Path, cwd: &Path) -> Vec<FolderSession> {
     let want_cwd = canonical_or_self(cwd);
-    let mut out = scan_store_sessions(store, Some(&want_cwd));
+    let mut out = scan_store_sessions(store, &want_cwd);
     out.sort_by(|a, b| {
         b.last_ts_ms
             .cmp(&a.last_ts_ms)
@@ -97,34 +101,34 @@ pub fn list_folder_sessions(store: &Path, cwd: &Path) -> Vec<FolderSession> {
     out
 }
 
-/// Finds a session by explicit name, record name, full ID, or unique ID prefix.
-/// Checks sessions in `cwd` first, then falls back to any session in `store`.
+/// Finds a session in `cwd` by explicit name, record name, full ID, or unique
+/// ID prefix. Scoped strictly to `cwd` and refuses ambiguous name matches.
 pub fn find_session_target(store: &Path, cwd: &Path, target: &str) -> Result<FolderSession, String> {
     let needle = target.trim();
     if needle.is_empty() {
         return Err("Session name or ID cannot be empty.".to_string());
     }
     let in_folder = list_folder_sessions(store, cwd);
-    if let Some(found) = match_session_list(&in_folder, needle)? {
-        return Ok(found);
+    if let Some(s) = in_folder.iter().find(|s| s.broker_id == needle) {
+        return Ok(s.clone());
     }
-    let all = scan_store_sessions(store, None);
-    if let Some(found) = match_session_list(&all, needle)? {
-        return Ok(found);
-    }
-    Err(format!("No session found matching '{needle}'."))
-}
-
-fn match_session_list(list: &[FolderSession], needle: &str) -> Result<Option<FolderSession>, String> {
-    if let Some(s) = list.iter().find(|s| {
-        s.broker_id == needle
-            || s.explicit_name.as_deref() == Some(needle)
-            || s.record_name.as_deref() == Some(needle)
-    }) {
-        return Ok(Some(s.clone()));
+    let exact: Vec<&FolderSession> = in_folder
+        .iter()
+        .filter(|s| {
+            s.explicit_name.as_deref() == Some(needle) || s.record_name.as_deref() == Some(needle)
+        })
+        .collect();
+    match exact.len() {
+        1 => return Ok(exact[0].clone()),
+        n if n > 1 => {
+            return Err(format!(
+                "Session name '{needle}' is ambiguous ({n} matches in this folder). Use /resume or pass a session ID."
+            ));
+        }
+        _ => {}
     }
     let lower = needle.to_ascii_lowercase();
-    let ci_exact: Vec<&FolderSession> = list
+    let ci: Vec<&FolderSession> = in_folder
         .iter()
         .filter(|s| {
             s.explicit_name
@@ -135,17 +139,25 @@ fn match_session_list(list: &[FolderSession], needle: &str) -> Result<Option<Fol
                     .is_some_and(|n| n.to_ascii_lowercase() == lower)
         })
         .collect();
-    if ci_exact.len() == 1 {
-        return Ok(Some(ci_exact[0].clone()));
+    match ci.len() {
+        1 => return Ok(ci[0].clone()),
+        n if n > 1 => {
+            return Err(format!(
+                "Session name '{needle}' is ambiguous ({n} matches in this folder). Use /resume or pass a session ID."
+            ));
+        }
+        _ => {}
     }
-    let prefixes: Vec<&FolderSession> = list
+    let prefixes: Vec<&FolderSession> = in_folder
         .iter()
         .filter(|s| s.broker_id.starts_with(needle))
         .collect();
     match prefixes.len() {
-        1 => Ok(Some(prefixes[0].clone())),
-        n if n > 1 => Err(format!("Session target '{needle}' is ambiguous ({n} matches).")),
-        _ => Ok(None),
+        1 => Ok(prefixes[0].clone()),
+        n if n > 1 => Err(format!(
+            "Session target '{needle}' is ambiguous ({n} matches in this folder)."
+        )),
+        _ => Err(format!("No session found matching '{needle}' in this folder.")),
     }
 }
 
@@ -153,7 +165,7 @@ fn canonical_or_self(p: &Path) -> PathBuf {
     fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn scan_store_sessions(store: &Path, want_cwd: Option<&Path>) -> Vec<FolderSession> {
+fn scan_store_sessions(store: &Path, want_cwd: &Path) -> Vec<FolderSession> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for dir in [store.join("runs"), store.to_path_buf()] {
@@ -182,11 +194,7 @@ fn scan_store_sessions(store: &Path, want_cwd: Option<&Path>) -> Vec<FolderSessi
     out
 }
 
-fn parse_broker_session(
-    store: &Path,
-    rec: &Value,
-    want_cwd: Option<&Path>,
-) -> Option<FolderSession> {
+fn parse_broker_session(store: &Path, rec: &Value, want_cwd: &Path) -> Option<FolderSession> {
     let argv: Vec<&str> = rec["argv"]
         .as_array()?
         .iter()
@@ -211,10 +219,8 @@ fn parse_broker_session(
         .or_else(|| rec["working"].as_str().map(str::to_string))
         .or_else(|| rec["initial_launch"]["cwd"].as_str().map(str::to_string))
         .or_else(|| rec["observed"]["cwd"].as_str().map(str::to_string))?;
-    if let Some(want) = want_cwd {
-        if canonical_or_self(Path::new(&cwd)) != want {
-            return None;
-        }
+    if canonical_or_self(Path::new(&cwd)) != want_cwd {
+        return None;
     }
     let running = broker_socket_path(store, &id)
         .ok()
@@ -224,14 +230,23 @@ fn parse_broker_session(
     if !running && seg.is_none() {
         return None;
     }
-    let (first_prompt, log_ts) = seg
+    let (mut first_prompt, log_ts) = seg
         .map(|n| read_log_summary(&segment_path(&log_base, n)))
         .unwrap_or((None, 0));
-    let rec_ts = rec["started_at"]
-        .as_u64()
-        .or_else(|| rec["created_at"].as_u64())
-        .unwrap_or(0)
-        .saturating_mul(1000);
+    if first_prompt.is_none() {
+        if let Some(latest) = seg {
+            for n in 1..latest {
+                let (p, _) = read_log_summary(&segment_path(&log_base, n));
+                if p.is_some() {
+                    first_prompt = p;
+                    break;
+                }
+            }
+        }
+    }
+    let rec_ts = parse_record_ts_ms(&rec["started_at"])
+        .or_else(|| parse_record_ts_ms(&rec["created_at"]))
+        .unwrap_or(0);
     let last_ts_ms = log_ts.max(rec_ts);
     let harness = flag_val("--agent")
         .or(program)
@@ -252,6 +267,39 @@ fn parse_broker_session(
         first_prompt,
         last_ts_ms,
     })
+}
+
+fn parse_record_ts_ms(val: &Value) -> Option<u64> {
+    if let Some(n) = val.as_u64() {
+        return Some(n.saturating_mul(1000));
+    }
+    parse_rfc3339_ms(val.as_str()?)
+}
+
+/// Parses an RFC3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ` or fractional) into epoch ms.
+pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let y: i64 = s[0..4].parse().ok()?;
+    let m: i64 = s[5..7].parse().ok()?;
+    let d: i64 = s[8..10].parse().ok()?;
+    let hh: i64 = s[11..13].parse().ok()?;
+    let mm: i64 = s[14..16].parse().ok()?;
+    let ss: i64 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    // Howard Hinnant's civil-from-days inverse (days since 1970-01-01).
+    let yr = if m <= 2 { y - 1 } else { y };
+    let era = yr.div_euclid(400);
+    let yoe = yr.rem_euclid(400);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days.checked_mul(86_400)? + hh * 3600 + mm * 60 + ss;
+    u64::try_from(secs).ok().map(|v| v.saturating_mul(1000))
 }
 
 fn read_log_summary(path: &Path) -> (Option<String>, u64) {
@@ -294,26 +342,21 @@ fn extract_prompt_text(msg: &Value) -> Option<String> {
             }
         }
     }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(" "))
-    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 fn strip_operator_primer(text: &str) -> &str {
     const END_TAG: &str = "</backmux-operator-context>";
-    if let Some(idx) = text.find(END_TAG) {
-        text[idx + END_TAG.len()..].trim_start()
-    } else {
-        text
+    match text.find(END_TAG) {
+        Some(idx) => text[idx + END_TAG.len()..].trim_start(),
+        None => text,
     }
 }
 
 fn compact_one_line(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
     let mut prev_space = false;
-    for ch in text.chars() {
+    for ch in sanitize_agent_text(text).chars() {
         if ch.is_control() || ch.is_whitespace() {
             if !prev_space && !out.is_empty() {
                 out.push(' ');
@@ -373,105 +416,19 @@ pub fn load_session_preview(store: &Path, broker_id: &str, max_lines: usize) -> 
     turns[start..].to_vec()
 }
 
-fn name_file_path(store: &Path, broker_id: &str) -> PathBuf {
-    store.join("logs").join(format!("{broker_id}.acp.name"))
-}
-
-/// Persists an explicit session name for `broker_id` (mode `0600`).
-pub fn save_session_name(store: &Path, broker_id: &str, name: &str) -> io::Result<()> {
-    let path = name_file_path(store, broker_id);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(&path)?;
-    f.write_all(name.trim().as_bytes())?;
-    f.write_all(b"\n")?;
-    Ok(())
-}
-
-/// Reads an explicit session name for `broker_id`, if one was set.
-pub fn load_session_name(store: &Path, broker_id: &str) -> Option<String> {
-    let text = fs::read_to_string(name_file_path(store, broker_id)).ok()?;
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
-/// Queries the broker's `_backmux/clients` RPC for its registered client count.
-pub fn query_broker_client_count(store: &Path, broker_id: &str) -> Option<usize> {
-    let sock = broker_socket_path(store, broker_id).ok()?;
-    let mut stream = connect_unix_socket(&sock).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "_backmux/clients", "params": {}});
-    stream.write_all(req.to_string().as_bytes()).ok()?;
-    stream.write_all(b"\n").ok()?;
-    stream.flush().ok()?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    let val: Value = serde_json::from_str(line.trim()).ok()?;
-    val.pointer("/result/clients")
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-}
-
 /// Restarts an ended ACP broker record so its event log and agent session resume.
 pub fn restart_ended_broker(broker_id: &str, cwd: &Path) -> Result<(), String> {
     backmux_output(&["start", broker_id], cwd).map(|_| ())
 }
 
-/// Renames a broker session: updates the Backmux record when valid and saves
-/// the explicit session name for `/resume` and terminal title display.
-pub fn rename_session(
-    store: &Path,
-    broker_id: &str,
-    new_name: &str,
-    cwd: &Path,
-) -> Result<(), String> {
-    let trimmed = new_name.trim();
-    if trimmed.is_empty() {
-        return Err("Session name cannot be empty.".to_string());
-    }
-    if is_valid_record_name(trimmed) {
-        backmux_output(&["rename", broker_id, trimmed], cwd)?;
-    }
-    save_session_name(store, broker_id, trimmed)
-        .map_err(|e| format!("cannot save session name: {e}"))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn is_valid_record_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-}
-
-/// Strips control characters and OSC/CSI escape bytes from a terminal title.
-pub fn sanitize_terminal_title(title: &str) -> String {
-    title
-        .chars()
-        .filter(|c| !c.is_control() && *c != '\x1b' && *c != '\x07' && *c != '\u{9c}')
-        .take(120)
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-/// Writes an OSC 0 terminal title safely when stdout is a terminal.
-pub fn write_terminal_title(title: &str) {
-    let clean = sanitize_terminal_title(title);
-    if clean.is_empty() {
-        return;
+    #[test]
+    fn parses_rfc3339_utc_timestamps() {
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339_ms("2026-12-11T00:00:00Z"), Some(1_796_947_200_000));
+        assert_eq!(parse_rfc3339_ms("not-a-timestamp"), None);
     }
-    let mut out = io::stdout();
-    let _ = write!(out, "\x1b]0;{clean}\x07");
-    let _ = out.flush();
 }

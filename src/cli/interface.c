@@ -161,17 +161,10 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
                     fprintf(stderr, "backmux: error: too many --add-dir entries\n");
                     return BACKMUX_EXIT_USAGE;
                 }
-                struct stat st;
-                if (stat(dir, &st) != 0) {
-                    fprintf(stderr, "backmux: error: --add-dir path '%s': %s\n", dir, strerror(errno));
-                    return BACKMUX_EXIT_USAGE;
-                }
-                if (!S_ISDIR(st.st_mode)) {
-                    fprintf(stderr, "backmux: error: --add-dir path '%s' is not a directory\n", dir);
-                    return BACKMUX_EXIT_USAGE;
-                }
-                if (!realpath(dir, add_dir_bufs[add_dir_count])) {
-                    fprintf(stderr, "backmux: error: --add-dir path '%s': %s\n", dir, strerror(errno));
+                char derr[256] = {0};
+                if (backmux_validate_add_dir(store, dir, add_dir_bufs[add_dir_count],
+                                             sizeof(add_dir_bufs[0]), derr, sizeof(derr)) != 0) {
+                    fprintf(stderr, "backmux: error: %s\n", derr[0] ? derr : "invalid --add-dir path");
                     return BACKMUX_EXIT_USAGE;
                 }
                 add_dirs[add_dir_count] = add_dir_bufs[add_dir_count];

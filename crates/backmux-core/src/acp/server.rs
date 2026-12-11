@@ -432,6 +432,9 @@ where
                         run_res = Err(e);
                         break;
                     }
+                    if state.shutdown_requested {
+                        break;
+                    }
                 }
                 BrokerEvent::ClientDisconnected(client_id) => {
                     state.handle_client_disconnected(client_id);

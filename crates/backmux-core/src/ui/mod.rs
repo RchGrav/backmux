@@ -45,6 +45,7 @@ pub mod session_config;
 mod session_errors;
 mod session_events;
 pub mod session_mgr;
+pub mod session_name;
 mod session_policy;
 pub mod session_stream;
 #[cfg(test)]
@@ -80,6 +81,7 @@ use crossterm::tty::IsTty;
 use ratatui::text::Line;
 
 use self::agent_pane::AgentPane;
+use self::agent_pane_sessions::AgentExitGuard;
 use self::commands::TranscriptEntry;
 use self::complete::FileComplete;
 use self::diff_panel::DiffPanel;
@@ -278,14 +280,18 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let initial_height = desired_viewport_height(&init_chrome, last_w);
     let mut terminal = InlineTerminal::new_stdout(initial_height, last_w, last_h)?;
 
-    let mut agent = AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
-        .with_wake(wakeup.sender());
+    let mut agent = AgentExitGuard(
+        AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
+            .with_wake(wakeup.sender()),
+    );
+    let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
     agent.configure_launch(
         cfg.session_name,
         cfg.model,
         cfg.permission_mode,
         cfg.add_dirs,
         cfg.initial_query,
+        resuming,
     );
     let welcome = WelcomeInfo { version: cfg.version, cwd: cfg.cwd };
     insert_lines(&mut terminal, &mut history, welcome_lines(&welcome))?;
@@ -405,7 +411,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         }
     }
 
-    let exit_notice = agent.cleanup_on_exit();
+    let exit_notice = agent.0.cleanup_on_exit();
     let mut out = io::stdout();
     writeln!(out)?;
     if let Some(msg) = exit_notice {
