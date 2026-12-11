@@ -4,7 +4,9 @@ usage: backmux config get <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
           default-agent <id>, start shell|interface, wizard done|skipped,
-          export-crt on|off
+          export-crt on|off, export-dest <dir>, export-speed <n>,
+          export-font-size fit|8..128, export-autoplay on|off,
+          export-loop on|off, export-controls 0..127
 
 Change your defaults
 
@@ -72,7 +74,27 @@ Read or change user defaults in ~/.config/backmux/config.
     Whether HTML and MP4 exports use the CRT (cathode-ray tube) view.
     It is on unless set off. HTML opens with CRT checked, and MP4 renders
     the curved tube and bezel. Pass --crt or --no-crt to override this
-    setting for one export.
+    setting on the CLI. Saving from Save Export updates this setting.
+
+  export-dest <dir>
+    Last export destination folder remembered by Save Export.
+
+  export-speed <n>
+    Initial HTML playback speed for Save Export: 0, or 0.001 to 1000
+    (positive or negative). Default is 1.000.
+
+  export-font-size fit|8..128
+    Initial HTML font size for Save Export (default 32; CLI defaults to 14).
+
+  export-autoplay on|off
+    Whether HTML recordings saved from Save Export start playing at load.
+
+  export-loop on|off
+    Whether HTML recordings saved from Save Export loop at the end or start.
+
+  export-controls 0..127
+    Bitmask of visible HTML player controls saved by Save Export (default
+    127, all controls shown).
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

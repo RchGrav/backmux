@@ -71,6 +71,8 @@ struct mux_manager {
     size_t form_cursor; /* where typing goes in the page's field */
     char form_value[PAGE_FIELDS][BACKMUX_PATH_MAX], form_before[PAGE_FIELDS][BACKMUX_PATH_MAX];
     char form_why[PAGE_FIELDS][160]; /* a refusal at save, under its field */
+    struct folder_browser form_browser; /* reusable Folder Browser for Working folder */
+    struct folder_rect form_browse_rect;
     char page_of[BACKMUX_PATH_MAX];  /* the record: a process ID, a machine's or a layout's name; "" a new machine */
     char page_state[32];             /* shown at the page's top right, as the grid shows it */
     bool page_fixed;                 /* remote: a machine that links this one; layout: a linked machine's */
@@ -130,6 +132,7 @@ void mux_manager_cell_text(const struct mux *m, char *text, size_t size);
 /* The edit form (mux_manager_form.c). */
 void mux_manager_form_open(struct mux *m);
 void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len);
+void mux_manager_form_mouse(struct mux *m, int b, int col, int row, bool release);
 void mux_manager_form_draw(struct mux *m, struct comp_want *want);
 
 /* The tabs (mux_manager_tabs.c). */

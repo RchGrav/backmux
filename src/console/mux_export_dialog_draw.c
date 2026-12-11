@@ -121,7 +121,7 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
         return;
     }
 
-    /* Full HTML Save Export layout (section 4 of spec). */
+    /* Full HTML Save Export layout. */
     draw_rule(m, y + 6, x + 2, inner, "Playback Settings");
     mux_put(m, y + 7, x + 2, 24, "Initial playback speed", &ST_BOX);
     draw_text_field(m, want, dlg, EXF_SPEED, y + 7, x + 27, 10, dlg->speed_text, dlg->speed_cursor);

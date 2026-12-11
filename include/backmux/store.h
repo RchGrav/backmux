@@ -147,9 +147,13 @@ int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *
  * rewrites the file atomically, 0600 (value NULL removes the setting); it
  * runs with the caller's own rights only - never as root in another user's
  * home. */
+/* True when s contains any C0 (< 0x20, 0x7f) or C1 (U+0080..U+009F) control character. */
+bool backmux_has_control_chars(const char *s);
 int backmux_settings_path(const char *home, char *out, size_t n);
 int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
 int backmux_settings_put(const char *home, const char *name, const char *value);
+/* Writes multiple settings in one atomic temp-file + fsync + rename. */
+int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count);
 /* Whether HTML and MP4 exports use the CRT view (true unless export-crt is "off"). */
 bool backmux_export_crt_default(const char *home);
 /* Last used export destination and HTML playback/control preferences. */

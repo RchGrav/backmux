@@ -268,6 +268,7 @@ bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run) {
 void mux_manager_close(struct mux *m) {
     if (!m->manager) return;
     folder_browser_close(&m->manager->export_dlg.browser);
+    folder_browser_close(&m->manager->form_browser);
     recording_player_close(m->manager->player);
     link_files_close(m->manager->linking);
     free(m->manager->items);
@@ -452,6 +453,7 @@ void mux_manager_enter(struct mux *m) {
 void mux_manager_export_result(struct mux *m, bool ok, const char *error) {
     const char *message = ok ? "Export saved." : *error ? error : "Export failed.";
     struct mux_manager *manager = m->manager;
+    if (ok && manager) mux_export_dialog_commit_prefs(m);
     if (m->fl == FL_MANAGER && manager) {
         snprintf(manager->status, sizeof(manager->status), "%s", message);
         if (manager->export_step == EXPORT_SAVING) manager->export_step = ok ? EXPORT_DONE : EXPORT_FILENAME;

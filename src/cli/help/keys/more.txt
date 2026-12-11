@@ -73,10 +73,12 @@ THE RECORD MANAGER (Ctrl-Space r)
   Export of a recording starts with clip selection, all of the run
   chosen: a press or drag on the bar moves the nearer end. Space
   switches the end the keys move: Left and Right finely, Up and Down a
-  block. ? shows the keys. Enter confirms the clip, then the file type
-  and the filename; for HTML and MP4, click [x] CRT view or press
-  Up/Down or Tab to select it and Space to toggle the CRT (cathode-ray
-  tube) view. Esc goes back a step, and on the clip cancels.
+  block. ? shows the keys. Enter confirms the clip, then the file type.
+  On Save export, edit Filename and Destination, or choose [ Browse… ] to
+  open Select Folder (Tab completes paths, Enter opens a folder, New
+  Folder creates one). For HTML, set initial speed, font size (8..128 or
+  Fit), CRT view, Autoplay, Loop playback, and Visible Player Controls.
+  Saving remembers the destination and preferences. Esc goes back a step.
   n               Save the zone in view as a new layout (Ctrl-Space S)
   On a linked machine's row (backmux remote link; State shows the machine):
   Enter           Attach it in the active pane's place; the pane there
@@ -101,6 +103,7 @@ THE RECORD MANAGER (Ctrl-Space r)
 EDITOR PAGE (e in the Record Manager)
   Up/Down Tab     Move between fields
   Space           Change a choice, such as Shell or Color
+  Ctrl-O          On Working folder: open Select Folder (or click Browse)
   Ctrl-U          Clear the field
   Enter           Save; a field marked ! must be corrected first
   Esc             Close without saving

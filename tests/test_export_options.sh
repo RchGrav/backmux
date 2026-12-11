@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Exercise HTML export enhancements: playback settings (speed, font size up to
 # 128, autoplay, loop), zero-space omitted player controls, bidirectional
-# exponential jog control, terminal behavior metadata (agent harness and mouse
-# reporting), and Record Manager Save Export + Folder Browser + New Folder.
+# exponential jog control, neutral terminal behavior metadata (agent harness
+# and mouse reporting), config settings + control-char rejection, Save Export +
+# Folder Browser + New Folder + preference persistence, compact layout focus
+# skipping, and reusable Folder Browser in the process record editor.
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 
@@ -33,6 +35,11 @@ fail() {
   exit 1
 }
 
+# 0. Verify web/jog.js via node if available.
+if command -v node >/dev/null 2>&1; then
+  node "$ROOT/crates/libth/web/check_jog.js" >/dev/null || fail "check_jog.js failed"
+fi
+
 # 1. Plain shell recording (non-agent, mouse reporting off).
 "$BM" detach --name plainrec --size 80 24 -- sh -c 'printf "plain output\n"; sleep 0.3' >/dev/null || fail "start plainrec"
 "$BM" wait plainrec --exit --timeout 10000 >/dev/null || fail "wait plainrec"
@@ -53,7 +60,13 @@ chmod +x "$TEST_ROOT/bin/fakeagent"
 "$BM" detach --name agentrec --size 80 24 -- "$TEST_ROOT/bin/fakeagent" >/dev/null || fail "start agentrec"
 "$BM" wait agentrec --exit --timeout 10000 >/dev/null || fail "wait agentrec"
 
-# 4. Export with autoplay at 10x, font size 128, CRT on, loop on, zero controls.
+# 4. CLI default HTML export keeps font size 14 and neutral metadata.
+"$BM" manager export plainrec html "$TEST_ROOT/cli-default.html" || fail "cli default html export"
+grep -q '"font":14' "$TEST_ROOT/cli-default.html" || fail "CLI default font size was not 14"
+grep -q 'data-agent-harness="no"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-agent-harness=no"
+grep -q 'data-mouse-reporting="off"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-mouse-reporting=off"
+
+# 5. Export with autoplay at 10x, font size 128, CRT on, loop on, zero controls.
 "$BM" manager export plainrec html "$TEST_ROOT/embed.html" \
   --crt --speed 10 --font-size 128 --autoplay --loop --controls none || fail "embed html export"
 grep -q '"speed":10' "$TEST_ROOT/embed.html" || fail "missing speed 10"
@@ -62,10 +75,8 @@ grep -q '"autoplay":true' "$TEST_ROOT/embed.html" || fail "missing autoplay"
 grep -q '"loop":true' "$TEST_ROOT/embed.html" || fail "missing loop"
 grep -q '<option value="128">128</option>' "$TEST_ROOT/embed.html" || fail "missing font size option 128"
 grep -q '<nav aria-label="Recording controls" hidden>' "$TEST_ROOT/embed.html" || fail "nav not hidden when controls=none"
-grep -q 'data-bmx-agent-harness="no"' "$TEST_ROOT/embed.html" || fail "plainrec should have agent-harness=no"
-grep -q 'data-bmx-mouse-reporting="off"' "$TEST_ROOT/embed.html" || fail "plainrec should have mouse-reporting=off"
 
-# 5. Export with selective controls: playback + jog only.
+# 6. Export with selective controls: playback + jog only.
 "$BM" manager export plainrec html "$TEST_ROOT/jog.html" \
   --no-crt --speed -2.5 --font-size fit --controls playback,jog || fail "jog html export"
 grep -q '"speed":-2.5' "$TEST_ROOT/jog.html" || fail "missing negative speed -2.5"
@@ -78,28 +89,58 @@ grep -q '<input type="range" data-scrub hidden ' "$TEST_ROOT/jog.html" || fail "
 grep -q '<output data-time hidden>' "$TEST_ROOT/jog.html" || fail "time should be hidden"
 grep -q '<label data-crt hidden ' "$TEST_ROOT/jog.html" || fail "crt should be hidden"
 grep -q 'function thJog(' "$TEST_ROOT/jog.html" || fail "missing thJog implementation"
+grep -q '−.001×' "$TEST_ROOT/jog.html" || fail "missing -.001x jog tick"
 grep -q 'Speed: +1.000×' "$TEST_ROOT/jog.html" || fail "missing jog speed readout"
 
-# 6. Terminal behavior metadata: mouse reporting & agent harness.
+# 7. Terminal behavior metadata: mouse reporting & agent harness.
 "$BM" manager export mouserec html "$TEST_ROOT/mouse.html" || fail "mouse html export"
-grep -q 'data-bmx-mouse-reporting="on"' "$TEST_ROOT/mouse.html" || fail "mouserec missing mouse-reporting=on"
-grep -q 'data-bmx-agent-harness="no"' "$TEST_ROOT/mouse.html" || fail "mouserec should have agent-harness=no"
+grep -q 'data-mouse-reporting="on"' "$TEST_ROOT/mouse.html" || fail "mouserec missing data-mouse-reporting=on"
+grep -q 'data-agent-harness="no"' "$TEST_ROOT/mouse.html" || fail "mouserec should have data-agent-harness=no"
 
 "$BM" manager export agentrec html "$TEST_ROOT/agent.html" || fail "agent html export"
-grep -q 'data-bmx-agent-harness="yes"' "$TEST_ROOT/agent.html" || fail "agentrec missing agent-harness=yes"
+grep -q 'data-agent-harness="yes"' "$TEST_ROOT/agent.html" || fail "agentrec missing data-agent-harness=yes"
 
-# 7. Reject HTML-only options on video/archive/log and invalid ranges.
-if "$BM" manager export plainrec archive "$TEST_ROOT/bad.thst" --autoplay >/dev/null 2>&1; then
-  fail "archive export accepted --autoplay"
-fi
-if "$BM" manager export plainrec html "$TEST_ROOT/badfont.html" --font-size 200 >/dev/null 2>&1; then
-  fail "html export accepted --font-size 200"
-fi
-if "$BM" manager export plainrec html "$TEST_ROOT/badspeed.html" --speed 2000 >/dev/null 2>&1; then
-  fail "html export accepted --speed 2000"
-fi
+# 8. Flag validation and config validation (including control-char / newline injection).
+for bad in \
+  "archive $TEST_ROOT/bad.thst --autoplay" \
+  "html $TEST_ROOT/bad1.html --font-size 7" \
+  "html $TEST_ROOT/bad2.html --font-size 200" \
+  "html $TEST_ROOT/bad3.html --speed 2000" \
+  "html $TEST_ROOT/bad4.html --speed 0.0001" \
+  "html $TEST_ROOT/bad5.html --controls 999" \
+  "html $TEST_ROOT/bad6.html --controls playback," \
+  "html $TEST_ROOT/bad7.html --speed" \
+  "html $TEST_ROOT/bad8.html --font-size" \
+  "html $TEST_ROOT/bad9.html --controls"; do
+  # shellcheck disable=SC2086
+  if "$BM" manager export plainrec $bad >/dev/null 2>&1; then
+    fail "export unexpectedly accepted: $bad"
+  fi
+done
 
-# 8. Record Manager TUI: Save Export + Browse... -> Select Folder -> New Folder -> Save + remember prefs.
+"$BM" config set export-speed 2.5 >/dev/null || fail "config set export-speed"
+[ "$("$BM" config get export-speed)" = "2.500" ] || fail "config get export-speed mismatch"
+"$BM" config set export-font-size 64 >/dev/null || fail "config set export-font-size"
+"$BM" config set export-autoplay on >/dev/null || fail "config set export-autoplay"
+"$BM" config set export-loop on >/dev/null || fail "config set export-loop"
+"$BM" config set export-controls 63 >/dev/null || fail "config set export-controls"
+if "$BM" config set export-controls 999 >/dev/null 2>&1; then
+  fail "config set export-controls accepted 999"
+fi
+NL=$'\n'
+if "$BM" config set export-dest "/tmp/evil${NL}export-crt off" >/dev/null 2>&1; then
+  fail "config set export-dest accepted newline injection"
+fi
+if grep -q 'evil' "$HOME/.config/backmux/config" 2>/dev/null; then
+  fail "newline-injected export-dest reached config file"
+fi
+"$BM" config unset export-speed >/dev/null || true
+"$BM" config unset export-font-size >/dev/null || true
+"$BM" config unset export-autoplay >/dev/null || true
+"$BM" config unset export-loop >/dev/null || true
+"$BM" config unset export-controls >/dev/null || true
+
+# 9. Record Manager TUI: Save Export + Browse... -> Select Folder -> New Folder -> Save + persist CRT & dest.
 "$BM" detach --name mgr --size 100 28 -- "$BM" manager >/dev/null || fail "start mgr"
 "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "mgr did not open"
 if ! "$BM" peek mgr | grep -q 'plainrec'; then
@@ -108,27 +149,53 @@ fi
 "$BM" wait mgr --match 'plainrec' --timeout 5000 >/dev/null || fail "plainrec not listed"
 "$BM" send mgr '/' --text plainrec -k Enter || fail "filter plainrec"
 "$BM" wait mgr --match 'filter plainrec' --timeout 5000 >/dev/null || fail "filter did not apply"
+
+# 9a. Reusable Folder Browser in Edit form (e -> Working folder -> Ctrl-O -> Select Folder -> Esc).
+"$BM" send mgr e && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "edit form did not open"
+"$BM" send mgr -k Down -k Down -k Down -k Down -k C-o || fail "open form browser failed"
+"$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "edit form Select Folder did not open"; }
+"$BM" send mgr -k Escape && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "close form browser failed"
+"$BM" send mgr -k Escape && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "close edit form failed"
+
+# 9b. Save Export + Browse -> New Folder -> untick CRT -> Save -> verify export-dest & export-crt persisted.
 "$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "clip did not open"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format did not open"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Visible Player Controls' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "HTML Save export did not show Visible Player Controls"; }
 
-# Set Destination to TEST_ROOT/out, then open [ Browse… ] -> New Folder -> create "exports" -> Select.
 "$BM" send mgr -k Down -k C-u --text "$TEST_ROOT/out" -k Down -k Enter || fail "open Browse failed"
 "$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "Select Folder did not open"; }
 "$BM" send mgr -k Tab -k Tab -k Enter || fail "open New Folder failed"
 "$BM" wait mgr --match 'Create a folder in' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "New Folder did not open"; }
 "$BM" send mgr --text 'exports' -k Enter || fail "create folder failed"
 "$BM" wait mgr --match 'out/exports' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "browser did not enter new folder"; }
-# Focus is on list; Tab -> Hidden, Tab -> New Folder, Tab -> Select, Enter.
 "$BM" send mgr -k Tab -k Tab -k Tab -k Enter || fail "select folder failed"
 "$BM" wait mgr --match 'Save export' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "did not return to Save export"; }
 "$BM" peek mgr | grep -q 'out/exports' || { "$BM" peek mgr >&2; fail "Destination did not update to out/exports"; }
 
-# Save using Enter -> creates $TEST_ROOT/out/exports/recording.html and remembers destination.
+# Untick CRT view (Destination -> Browse -> Speed -> Font -> CRT view = 4 Tabs), then Save.
+"$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' || fail "untick CRT failed"
+"$BM" wait mgr --match '[ ] CRT view' --timeout 5000 >/dev/null || fail "CRT did not untick"
 "$BM" send mgr -k Enter || fail "save export failed"
 "$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "TUI export did not complete"; }
 [ -s "$TEST_ROOT/out/exports/recording.html" ] || fail "exported HTML missing in new folder"
-grep -q "export-dest .*out/exports" "$HOME/.config/backmux/config" || fail "export-dest not persisted in config"
+grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "export-dest not persisted in config"
+[ "$("$BM" config get export-crt)" = "off" ] || fail "export-crt off was not persisted after successful save"
 "$BM" end mgr >/dev/null 2>&1 || true
+
+# 10. Compact layout (40x16): Tab skips hidden HTML controls (Filename -> Dest -> Browse -> CRT -> Save -> Cancel -> Filename).
+"$BM" detach --name mgr40 --size 40 16 -- "$BM" manager >/dev/null || fail "start mgr40"
+"$BM" wait mgr40 --match 'Record Manager' --timeout 5000 >/dev/null || fail "mgr40 did not open"
+if ! "$BM" peek mgr40 | grep -q 'plainrec'; then
+  "$BM" send mgr40 -k Tab || fail "mgr40 Tab to Ended"
+fi
+"$BM" send mgr40 '/' --text plainrec -k Enter || fail "mgr40 filter"
+"$BM" wait mgr40 --match 'filter plainrec' --timeout 5000 >/dev/null || fail "mgr40 filter wait"
+"$BM" send mgr40 x && "$BM" wait mgr40 --match 'Clip' --timeout 5000 >/dev/null || fail "mgr40 clip"
+"$BM" send mgr40 -k Enter && "$BM" wait mgr40 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "mgr40 format"
+"$BM" send mgr40 -k Enter && "$BM" wait mgr40 --match 'CRT view' --timeout 5000 >/dev/null || fail "mgr40 save"
+# 3 Tabs from Filename -> Destination -> Browse -> CRT view (Space toggles [ ] CRT view -> [x] CRT view)
+"$BM" send mgr40 -k Tab -k Tab -k Tab ' ' || fail "mgr40 Tab to CRT failed"
+"$BM" wait mgr40 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek mgr40 >&2; fail "mgr40 compact Tab did not land on CRT view"; }
+"$BM" end mgr40 >/dev/null 2>&1 || true
 
 echo "test_export_options: PASS"
