@@ -52,6 +52,7 @@ void fx_strike(struct fx *f) {
 void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
     f->theme_fg = (struct fx_rgb){fg[0], fg[1], fg[2]};
     f->theme_bg = (struct fx_rgb){bg[0], bg[1], bg[2]};
+    f->theme_known = true;
 }
 
 void fx_free(struct fx *f) {

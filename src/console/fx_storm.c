@@ -10,15 +10,17 @@
  * no new rain or lightning comes; the effect ends when the last drop has
  * fallen and the sky has cleared.
  *
- * Rain, splashes, sparks, the bolt, and the clouds are drawn on the dot
- * canvas, so they move in quarter rows and half columns. Nothing changes
- * the background of a cell except the flash: the background the terminal
- * shows by default is not known, and a guess at it would show as boxes.
+ * Rain, splashes, sparks, and the bolt are drawn on the dot canvas, so they
+ * move in quarter rows and half columns, and leave the background of a cell
+ * as it was: a guess at the terminal's default background would show as
+ * boxes.
  *
- * The clouds are a thin band of sparse grey dots: warped noise, so they
- * change shape as they drift with the wind. Light comes down through them
- * and each cell's cloud takes some away, so the tops of clusters are lighter
- * than their undersides; a bolt lights them from inside.
+ * The clouds are a faint shade of the background along the top: warped
+ * noise, so they change shape as they drift with the wind. Light comes down
+ * through them and each cell's cloud takes some away, so the tops of
+ * clusters are lighter than their undersides; a bolt lights them from
+ * inside. They are drawn only when the host has given the terminal's own
+ * background (fx_set_theme).
  *
  * A weather drives it through fx.h: the level is how hard it rains (at 0
  * only a few clouds gather, for lightning out of a dry sky), the wind slants the
@@ -99,7 +101,7 @@ static void zigzag(struct fx *f, struct storm *s, float x0, float y0, float x1, 
 
 /* How many rows the clouds take at most. */
 static float cloud_rows(const struct fx *f) {
-    return fminf(fmaxf((float)f->rows * 0.2f, 2.0f), 8.0f);
+    return fminf(fmaxf((float)f->rows * 0.3f, 2.0f), 10.0f);
 }
 
 static void strike(struct fx *f, struct storm *s) {
@@ -217,35 +219,32 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     }
 }
 
-/* The clouds, as dots. Each column's light starts full above the screen and
- * each cell of cloud it passes takes some away: a cheap volume. */
-static void clouds(const struct fx *f, struct storm *s, float cov, float flash) {
-    if (cov <= 0.0f) return;
+/* The clouds: a shade of the background along the top. Each column's light
+ * starts full above the screen and each cell of cloud it passes takes some
+ * away, so the tops of clusters are lighter than their undersides: a cheap
+ * volume. Why only with the terminal's colors known: the shade is mixed into
+ * the default background, and mixed into a guess its edges show as boxes. */
+static void clouds(const struct fx *f, struct storm *s, struct backmux_snapshot *out, float cov, float flash) {
+    if (cov <= 0.0f || !f->theme_known) return;
     int band = (int)ceilf(cloud_rows(f));
-    float z = f->t * 0.05f, shift = floorf(s->drift * 2.0f);
+    float z = f->t * 0.05f;
     for (int c = 0; c < f->cols; c++) s->shade[c] = 1.0f;
     for (int r = 0; r < band && r < f->rows; r++) {
         float depth = ((float)r + 0.5f) / cloud_rows(f);
-        float edge = 0.38f + 0.32f * depth + 0.3f * (1.0f - cov); /* thinner lower down and in a light storm */
+        float edge = 0.32f + 0.3f * depth + 0.3f * (1.0f - cov); /* thinner lower down and in a light storm */
         struct fx_noise_run warp_run = {0}, run = {0};
         for (int c = 0; c < f->cols; c++) {
             float wx = ((float)c - s->drift) * 0.06f, wy = (float)r * 0.3f;
             float warp = fx_fbm3_run(&warp_run, CLOUD_SEED + 7u, wx * 0.5f, wy * 0.5f, z, 2) - 0.5f;
             float n = fx_fbm3_run(&run, CLOUD_SEED, wx + warp * 1.8f, wy + warp * 0.6f, z, 3);
-            float thick = fx_smoothstep(edge, edge + 0.2f, n);
+            float thick = fx_smoothstep(edge, edge + 0.35f, n) * (1.0f - 0.6f * depth);
             float light = s->shade[c];
-            s->shade[c] *= 1.0f - 0.45f * thick;
+            s->shade[c] *= 1.0f - 0.4f * thick;
             if (thick <= 0.0f) continue;
             /* a bolt lights the whole deck a little and the cloud it leaves a lot */
             float inside = flash * (0.35f + 0.65f * expf(-fabsf((float)c - s->bolt_x) / 12.0f));
             struct fx_rgb col = fx_lerp(fx_lerp(BELLY, CREST, light), FLASH, inside);
-            float lv = 0.3f + 0.2f * light * thick + 0.45f * inside;
-            for (int k = 0; k < 8; k++) { /* sparse dots, fixed to the cloud as it moves */
-                int dx = k & 1, dy = k >> 1;
-                uint32_t h = fx_hash3(CLOUD_SEED, c * 2 + dx - (int)shift, r * 4 + dy, 0);
-                if ((float)(h >> 8) * (1.0f / 16777216.0f) < thick * 0.55f)
-                    fx_dot(&s->dots, (float)(c * 2 + dx) + 0.5f, (float)(r * 4 + dy) + 0.5f, col, lv);
-            }
+            fx_tint(f, fx_at(out, r, c), col, 0.0f, thick * (0.18f + 0.3f * inside));
         }
     }
 }
@@ -268,8 +267,8 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
             float glow = ember * near * near;
             if (glow > 0.0f && fx_has_text(d)) fx_tint(f, d, EMBER, 0.9f * glow, 0.0f); /* struck text glows */
         }
+    clouds(f, s, out, cov, flash);
     fx_dots_clear(&s->dots);
-    clouds(f, s, cov, flash);
     static const float level[] = {0.25f, 0.5f, 0.85f}, length[] = {1.5f, 3.0f, 5.5f};
     for (int i = 0; i < DROPS; i++) {
         const struct drop *d = &s->drop[i];

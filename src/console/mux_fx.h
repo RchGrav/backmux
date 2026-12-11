@@ -73,6 +73,11 @@ struct mux_fx {
     uint64_t sky_bytes[SKY_PANES]; /* the pane's output since the last tick */
     int64_t sky_at;                /* the last tick; 0 while the weather is off */
 
+    /* The terminal's default colors, from its answer to OSC 10 and 11:
+     * effects started after the answer are given them (fx_set_theme). */
+    bool term_asked, term_known;
+    uint8_t term_fg[3], term_bg[3];
+
     /* prefix + p speed OSD (event-driven 1500 ms deadline; 0 when inactive). */
     int64_t speed_osd_until;
 
@@ -87,6 +92,11 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home);
 
 /* Lifecycle hooks called from mux.c, mux_draw.c, mux_keys.c, mux_input.c, mux_end.c. */
 void mux_fx_on_attach(struct mux *m, bool remote);
+/* Ask the terminal for its default colors, once, while effects are on. */
+void mux_fx_ask_colors(struct mux *m);
+/* An OSC sequence the terminal sent (ESC ] ... BEL or ST): true when it
+ * was the answer to mux_fx_ask_colors, which is then taken. */
+bool mux_fx_on_osc(struct mux *m, const unsigned char *s, size_t n);
 void mux_fx_on_pane_attach(struct mux *m, struct pane *p);
 bool mux_fx_begin_detach(struct mux *m);
 void mux_fx_on_last_detach(struct mux *m);
