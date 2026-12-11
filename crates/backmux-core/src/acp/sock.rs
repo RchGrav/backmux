@@ -138,7 +138,8 @@ pub fn lock_broker(sock_path: &Path, id: &str) -> Result<BrokerLock, AcpError> {
         .open(&lock_path)
         .map_err(|e| AcpError::Io(format!("failed to open {}: {e}", lock_path.display())))?;
     // A broker that has just ended, or a child forked by this process that has
-    // not yet reached exec, can hold the lock for a moment: retry briefly.
+    // not yet reached exec, can hold the lock for a moment. No event reports a
+    // lock's release, and a blocking flock has no time limit: look every 20 ms.
     let deadline = std::time::Instant::now() + LOCK_WAIT;
     loop {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
