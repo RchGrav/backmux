@@ -789,14 +789,14 @@ static void handle_signal(struct broker *b, struct control_client *c, const char
     const char *v = backmux_console_kv_get(args, "sig");
     int sig = v ? atoi(v) : 0;
     if (sig != SIGTERM && sig != SIGKILL && sig != SIGINT && sig != SIGHUP) {
-        control_replyf(c, "error unsupported signal\n");
-        return;
+        control_replyf(c, "error unsupported signal\n"); return;
     }
     if (b->relay) sig = sig == SIGHUP ? SIGUSR1 : sig == SIGKILL ? SIGUSR2 : sig; /* backmux_console_options.relay */
     if (b->target_done || b->target <= 0 || (kill(-b->target, sig) != 0 && errno == ESRCH)) {
         control_replyf(c, "error the process has ended\n");
         return;
     }
+    if (!b->relay && sig == SIGKILL) (void)backmux_kill_session_remaining(b->target);
     control_replyf(c, "ok\n");
 }
 

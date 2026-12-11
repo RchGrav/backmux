@@ -404,6 +404,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
  * bar; then the frame goes out. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     mux_fx_apply_pane(m, want);
+    if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);

@@ -60,6 +60,16 @@ int backmux_system_memory(uint64_t *total, uint64_t *available);
 int backmux_for_each_group_process(pid_t pgid, pid_t sid, int (*cb)(pid_t pid, void *ctx), void *ctx,
                                 bool *denied);
 
+/* cb(pid, ctx) for every live (non-zombie) process in session sid.
+ * Nonzero cb aborts with rc -1; an unreadable table reads as empty (rc 0).
+ * *denied is set when a candidate's ids were unreadable. */
+int backmux_for_each_session_process(pid_t sid, int (*cb)(pid_t pid, void *ctx), void *ctx,
+                                     bool *denied);
+
+/* Send SIGKILL to every remaining live process in session sid (skipping
+ * getpid() and ignoring ESRCH). Returns the number of processes signaled. */
+int backmux_kill_session_remaining(pid_t sid);
+
 /* cb(inode, ctx) for each socket inode pid holds open; nonzero cb aborts with
  * rc -1. *denied is set when the fd table is unreadable (another user's). */
 int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long inode, void *ctx), void *ctx,

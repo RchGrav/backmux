@@ -56,6 +56,10 @@ bool chat_is_aside(const struct chat *c) {
     return c->aside;
 }
 
+void chat_set_can_quick_focus(struct chat *c, bool yes) {
+    if (c) c->can_quick_focus = yes;
+}
+
 /* A move starts from where the window is drawn now, mid-move included. */
 static void begin_move(struct chat *c, int64_t now) {
     c->fx = c->x, c->fy = c->y, c->fw = c->w, c->fh = c->h;

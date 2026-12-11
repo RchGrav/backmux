@@ -7,7 +7,9 @@
 use std::io::{self, Write};
 
 use crossterm::cursor::Show;
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste,
+};
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
@@ -24,7 +26,7 @@ impl RawModeGuard {
 
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableBracketedPaste, Show);
+        let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste, Show);
         let _ = disable_raw_mode();
     }
 }
@@ -33,7 +35,7 @@ impl Drop for RawModeGuard {
 /// paste upon `SIGCONT` (`fg`).
 pub(super) fn suspend_and_resume() -> io::Result<()> {
     let mut out = io::stdout();
-    let _ = execute!(out, DisableBracketedPaste, Show);
+    let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, Show);
     let _ = disable_raw_mode();
     let _ = out.write_all(b"\r\n");
     let _ = out.flush();

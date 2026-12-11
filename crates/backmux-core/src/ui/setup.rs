@@ -53,7 +53,8 @@ impl UiSettings {
         Self {
             wizard: setting_in(&text, WIZARD_KEY),
             agents_off: setting_in(&text, AGENT_FEATURES_KEY).as_deref() == Some("off"),
-            default_agent: setting_in(&text, DEFAULT_AGENT_KEY).filter(|s| !s.is_empty()),
+            default_agent: setting_in(&text, DEFAULT_AGENT_KEY)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none")),
             default_policy: setting_in(&text, DEFAULT_POLICY_KEY).filter(|s| !s.is_empty()),
             chat_name: setting_in(&text, CHAT_NAME_KEY),
         }
@@ -346,5 +347,24 @@ mod tests {
         assert_eq!(default_chat_name(None, Some("alice")), "alice");
         assert_eq!(default_chat_name(None, Some("bad name")), "");
         assert_eq!(default_chat_name(None, None), "");
+    }
+
+    #[test]
+    fn default_agent_none_resolves_to_none() {
+        for raw in ["none", "NONE", "None", ""] {
+            let home = scratch(&format!("none-{raw}"));
+            let cfg = settings_path(&home);
+            fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            fs::write(&cfg, format!("wizard done\ndefault-agent {raw}\n")).unwrap();
+            let loaded = UiSettings::load(&home);
+            assert_eq!(loaded.default_agent, None, "raw value {raw:?} should resolve to None");
+            let _ = fs::remove_dir_all(&home);
+        }
+        let home = scratch("real-agent");
+        let cfg = settings_path(&home);
+        fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        fs::write(&cfg, "default-agent claude-acp\n").unwrap();
+        assert_eq!(UiSettings::load(&home).default_agent.as_deref(), Some("claude-acp"));
+        let _ = fs::remove_dir_all(&home);
     }
 }

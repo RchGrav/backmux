@@ -161,6 +161,7 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
     }
     p->rfd = fd;
     p->wfd = w;
+    p->prompt_empty = true;
     snprintf(p->id, sizeof(p->id), "%s", id);
     snprintf(p->name, sizeof(p->name), "%s", name);
     snprintf(p->sock, sizeof(p->sock), "%s", sock);

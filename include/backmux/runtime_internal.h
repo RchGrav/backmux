@@ -110,6 +110,8 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
                                  const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd);
 void backmux_rollback_spawned_group(pid_t pid, pid_t pgid);
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms);
+void backmux_wait_session_gone(pid_t sid, int timeout_ms);
+bool backmux_after_signal(const struct backmux_run_record *r, int sig, int graceful, int timeout_ms);
 /* Returns once the program and every other process of its group have exited
  * (wait_record.c). */
 void backmux_wait_program_gone(const struct backmux_run_record *r);

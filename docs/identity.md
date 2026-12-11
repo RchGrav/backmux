@@ -143,9 +143,9 @@ as `docker stop` does):
 3. If it remains, validate again and send `SIGKILL`.
 4. Wait up to 1 second more. A group that still remains gives exit 4.
 
-**`kill`** sends `SIGKILL` at once and does not wait.
+**`kill`** sends `SIGKILL` at once to the process group and to remaining live processes in the managed session. It then waits up to 500 ms for them to exit. Escalation in `end` and `stop` also sends `SIGKILL` to remaining live processes in the session.
 
-Afterwards, `backmux_report_session_escapees` warns about processes still in the session but outside the group.
+Afterwards, `backmux_report_session_escapees` warns if any live process remains in the session outside the process group, for example after a permission denial.
 
 **`--print`** runs the same validation and also requires the process to be live. It then prints `kill -TERM -- -<pgid>` or `kill -KILL -- -<pgid>` and signals nothing. Nothing is printed for a process that is stale, cannot be validated, has already exited, or runs in another PID namespace.
 
@@ -155,7 +155,7 @@ PID reuse is the core hazard. Backmux has no central daemon to keep live state, 
 
 ## Implementation map
 
-`backmux_eval_state`, `eval_local_state`, `probe_log_lock`, `backmux_call_elsewhere`, `backmux_report_session_escapees`, `backmux_wait_target_group_gone` (src/runtime/state.c); `backmux_read_proc_stat_tokens`, `backmux_read_proc_exe`, `backmux_leader_present`, `backmux_group_exists`, `backmux_group_session_liveness`, `backmux_count_session_escapees`, `backmux_current_pid_ns` (src/platform/process.c); `backmux_current_boot_id`, `backmux_boot_id_or_null` (src/platform/boot.c); `validate_signal_target`, `signal_through_broker`, `signal_one`, `backmux_cmd_signal_action` (src/runtime/signal.c).
+`backmux_eval_state`, `eval_local_state`, `probe_log_lock`, `backmux_call_elsewhere`, `backmux_report_session_escapees`, `backmux_wait_target_group_gone`, `backmux_wait_session_gone`, `backmux_after_signal` (src/runtime/state.c); `backmux_read_proc_stat_tokens`, `backmux_read_proc_exe`, `backmux_leader_present`, `backmux_group_exists`, `backmux_group_session_liveness`, `backmux_count_session_escapees`, `backmux_for_each_session_process`, `backmux_kill_session_remaining`, `backmux_current_pid_ns` (src/platform/process.c); `backmux_current_boot_id`, `backmux_boot_id_or_null` (src/platform/boot.c); `validate_signal_target`, `signal_through_broker`, `signal_one`, `backmux_cmd_signal_action` (src/runtime/signal.c).
 
 ## Continue
 

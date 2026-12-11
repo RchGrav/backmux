@@ -293,6 +293,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     // idle to `backmux wait --idle`.
     let mut dirty = true;
     let mut resized = false;
+    let mut mouse_captured = false;
     'main: loop {
         if agent.is_transcript_open() {
             let deferred = transcript_view::run_overlay(&mut agent, &wakeup)?;
@@ -356,6 +357,16 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             dirty = false;
         }
 
+        let want_mouse = diff.is_open() && agent.diffs().is_some_and(|d| !d.is_empty());
+        if want_mouse != mouse_captured {
+            if want_mouse {
+                let _ = crossterm::execute!(io::stdout(), event::EnableMouseCapture);
+            } else {
+                let _ = crossterm::execute!(io::stdout(), event::DisableMouseCapture);
+            }
+            mouse_captured = want_mouse;
+        }
+
         let timeout_ms = match (agent.next_clock_tick_ms(), exit_confirm.next_expire_ms()) {
             (Some(a), Some(b)) => a.min(b),
             (Some(a), None) | (None, Some(a)) => a,
@@ -367,9 +378,9 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         }
         if ready.stdin || ready.interrupted {
             while event::poll(Duration::ZERO)? {
-                dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        dirty = true;
                         let mut ctx = ui_ctx!(
                             cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
                             setup, agent, diff, exit_confirm, reverse_search, shortcuts,
@@ -379,7 +390,18 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                             break 'main;
                         }
                     }
+                    Event::Mouse(mouse) if diff.is_open() => {
+                        match agent.diffs() {
+                            Some(files) if diff.mouse(mouse, files) => dirty = true,
+                            Some(_) => {}
+                            None => {
+                                diff.close();
+                                dirty = true;
+                            }
+                        }
+                    }
                     Event::Paste(text) => {
+                        dirty = true;
                         let mut ctx = ui_ctx!(
                             cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
                             setup, agent, diff, exit_confirm, reverse_search, shortcuts,
@@ -388,6 +410,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                         keys::handle_paste_event(&text, &mut ctx);
                     }
                     Event::Resize(w, h) if w != last_w || h != last_h => {
+                        dirty = true;
                         last_w = w;
                         last_h = h;
                         resized = true;
@@ -435,7 +458,7 @@ fn active_popup<'a>(
     } else if let Some(lines) = agent.picker_lines(width) {
         InlinePopup::Lines(lines)
     } else if let Some(diffs) = diffs {
-        InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
+        InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows_for(diffs, width, diff.wrap()))
     } else if reverse_search.is_active() {
         InlinePopup::Lines(reverse_search.render_lines(input.history(), width))
     } else if shortcuts.is_open() {

@@ -88,7 +88,10 @@ impl SetupState {
         state.wake = wake.clone();
         if settings.wizard.is_some()
             || settings.agents_off
-            || settings.default_agent.as_deref().is_some_and(|a| !a.is_empty() && a != "none")
+            || settings
+                .default_agent
+                .as_deref()
+                .is_some_and(|a| !a.is_empty() && !a.eq_ignore_ascii_case("none"))
         {
             return state;
         }

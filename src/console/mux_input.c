@@ -163,6 +163,18 @@ static void flush_keys(struct mux *m) {
 }
 
 void mux_to_pane(struct mux *m, const unsigned char *b, size_t n) {
+    if (m->active && n > 0) {
+        bool focus_report = n == 3 && b[0] == 0x1b && b[1] == '[' && (b[2] == 'I' || b[2] == 'O');
+        bool mouse_report = n > 3 && b[0] == 0x1b && b[1] == '[' && (b[2] == '<' || b[2] == 'M');
+        if (!focus_report && !mouse_report) {
+            bool prev = m->active->prompt_empty;
+            for (size_t i = 0; i < n; i++) {
+                if (b[i] == '\r' || b[i] == '\n' || b[i] == 0x03) m->active->prompt_empty = true;
+                else m->active->prompt_empty = false;
+            }
+            if (m->active->prompt_empty != prev && m->chat && chat_visible(m->chat)) m->dirty = true;
+        }
+    }
     if (m->out_len + n > sizeof(m->out)) flush_keys(m);
     if (n > sizeof(m->out)) {
         struct pane *p = m->active;
@@ -241,6 +253,15 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
             (void)mux_move_pane(m, dir); /* says why when it cannot */
         } else if (!m->active || !m->active->visible) {
             mux_notice(m, "no pane on screen");
+        } else if (n == 1 && k[0] == '\t' && mux_chat_quick_keys(m)) {
+            flush_keys(m);
+            chat_toggle(m->chat);
+            chat_input(m->chat, k, n, m->now);
+            m->dirty = true;
+        } else if (n == 1 && k[0] == 0x1b && mux_chat_quick_keys(m)) {
+            flush_keys(m);
+            chat_put_away(m->chat);
+            m->dirty = true;
         } else {
             mux_fx_on_key(m, k, n);
             mux_to_pane(m, k, n);
