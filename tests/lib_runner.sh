@@ -51,7 +51,11 @@ run_one() {
   # person's pages whoever runs it, an agent included. Reader tests set it.
   export BACKMUX_TEST_HELP_READER=person
   set +e
-  ( set -Eeuo pipefail; "$fn" ) &
+  # On failure, name the last step that ran (a `|| return 1` says nothing).
+  ( set -Eeuo pipefail; set -T
+    trap '[[ $BASH_COMMAND == return* ]] || bm_step="$BASH_COMMAND (${BASH_SOURCE[0]##*/}:$LINENO)"' DEBUG
+    trap 'bm_rc=$?; trap - DEBUG; case $bm_rc in 0|77|78) ;; *) printf "failed at: %s\n" "${bm_step:-?}" >&2 ;; esac' EXIT
+    "$fn" ) &
   pid=$!
   deadline=$((SECONDS + BACKMUX_TEST_TIMEOUT * times))
   while kill -0 "$pid" 2>/dev/null; do
