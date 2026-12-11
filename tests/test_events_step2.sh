@@ -29,6 +29,8 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/backmux-events-step2.XXXXXX")"
+# Processes the cleanup kills: the shim holders, and the relay to the mock
+# machine, which never reports an exit (kill would wait for it).
 HOLDER_PID_FILE="$TEST_ROOT/holder.pid"
 cleanup() {
     if [ -f "$HOLDER_PID_FILE" ]; then
@@ -314,6 +316,8 @@ while sys.stdin.buffer.read(4096): pass
     assert read_line_fd(relay_rfd, 10.0) == "ok"
     os.close(relay_rfd)
     relay_pid = int(json.loads(subprocess.check_output([bin_path, "inspect", "step2_relay"], text=True))[0]["pid"])
+    with open(holder_pid_file, "a") as pf:
+        pf.write(f"{relay_pid}\n")
     cmdline = open(f"/proc/{relay_pid}/cmdline", "rb").read()
     assert b"remote\x00relay\x00" in cmdline, cmdline
 
