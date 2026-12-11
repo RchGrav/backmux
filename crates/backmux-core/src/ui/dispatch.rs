@@ -7,6 +7,7 @@ use crossterm::terminal;
 
 use super::commands::{handle_submission, CommandAction, TranscriptEntry};
 use super::handoff;
+use super::history;
 use super::setup::UiSettings;
 use super::viewport::InlineTerminal;
 use super::wizard_flow::agents_off_reply;
@@ -28,6 +29,9 @@ pub(super) fn submit_input_with(
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
+        if let Some(store) = ctx.store_dir {
+            let _ = history::save_folder_history(store, ctx.cwd, ctx.input.history());
+        }
         if let Some(entries) = ctx
             .status
             .agents_off
@@ -195,4 +199,59 @@ pub(super) fn run_in_terminal(
     let (term_w, term_h) = terminal::size()?;
     terminal.replace_stdout(height, term_w, term_h)?;
     print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)
+}
+
+pub(super) fn handle_target_picker_key(
+    key: crossterm::event::KeyEvent,
+    ctx: &mut UiContext<'_>,
+    terminal: &mut InlineTerminal,
+) -> io::Result<()> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    ctx.exit_confirm.clear();
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let stop = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
+    if (ctrl || alt) && !stop {
+        return Ok(());
+    }
+    if let super::target_picker::TargetAction::Run { cmd, target, needs_tty } =
+        ctx.agent.target_picker_key(if stop { KeyCode::Esc } else { key.code })
+    {
+        let echo = format!("/{cmd} {target}");
+        let args = vec![target];
+        if needs_tty {
+            run_in_terminal(ctx, terminal, echo, &cmd, &args)?;
+        } else {
+            let entries = super::exec::run_backmux_cli(&echo, &cmd, &args, ctx.cwd, ctx.term_width);
+            print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn handle_reverse_search_key(
+    key: crossterm::event::KeyEvent,
+    ctx: &mut UiContext<'_>,
+    terminal: &mut InlineTerminal,
+) -> io::Result<bool> {
+    use super::reverse_search::SearchAction;
+    ctx.exit_confirm.clear();
+    match ctx.reverse_search.handle_key(key, ctx.input.history()) {
+        SearchAction::Stay => {}
+        SearchAction::AcceptAndRun(Some(text)) => {
+            ctx.input.set_text(&text);
+            return submit_input(ctx, terminal);
+        }
+        SearchAction::AcceptAndRun(None) => {}
+        SearchAction::AcceptToInput(Some(text)) => {
+            ctx.input.set_text(&text);
+            super::sync_popups(ctx);
+        }
+        SearchAction::AcceptToInput(None) => {}
+        SearchAction::Cancel { saved_text, saved_cursor: (r, c) } => {
+            ctx.input.restore_text_and_cursor(&saved_text, r, c);
+            super::sync_popups(ctx);
+        }
+    }
+    Ok(false)
 }

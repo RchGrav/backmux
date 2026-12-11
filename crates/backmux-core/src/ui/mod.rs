@@ -28,7 +28,12 @@ mod first_run_view;
 pub mod format_ui;
 pub mod handoff;
 pub mod help_topics;
+mod hints;
+pub mod history;
 pub mod input;
+pub mod input_edit;
+#[cfg(test)]
+mod input_tests;
 pub mod input_wrap;
 mod keys;
 pub mod markdown;
@@ -40,6 +45,7 @@ pub mod plan_view;
 pub mod print_mode;
 pub mod registry;
 pub mod resume_picker;
+pub mod reverse_search;
 pub mod screen;
 pub mod session;
 pub mod target_picker;
@@ -54,7 +60,9 @@ pub mod session_stream;
 mod session_tests;
 pub mod setup;
 mod setup_save;
+pub mod shortcuts_panel;
 pub mod status;
+mod suspend;
 pub mod tool_render;
 pub mod tool_view;
 pub mod tools;
@@ -75,9 +83,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
-use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
-use crossterm::{cursor::Show, execute, tty::IsTty};
+use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::terminal;
+use crossterm::tty::IsTty;
 use ratatui::text::Line;
 
 use self::agent_pane::AgentPane;
@@ -86,15 +94,18 @@ use self::commands::TranscriptEntry;
 use self::complete::FileComplete;
 use self::diff_panel::DiffPanel;
 use self::dispatch::{run_in_terminal, submit_input, submit_input_with, toggle_diff};
+use self::hints::ExitConfirm;
 use self::input::InputState;
-use self::keys::ExitConfirm;
 use self::menu::CommandMenu;
+use self::reverse_search::ReverseSearch;
 use self::screen::{
     desired_viewport_height, render_entries, render_inline_chrome, welcome_lines, ChromeView,
     InlinePopup, WelcomeInfo,
 };
 use self::setup::UiSettings;
+use self::shortcuts_panel::ShortcutsPanel;
 use self::status::StatusState;
+use self::suspend::RawModeGuard;
 use self::viewport::InlineTerminal;
 use self::wakeup::Wakeup;
 use self::wizard_flow::SetupState;
@@ -114,13 +125,9 @@ pub enum OutputFormat {
 pub struct InterfaceConfig {
     pub version: String,
     pub cwd: String,
-    /// The user's store, where ACP broker sockets are.
     pub store_dir: Option<PathBuf>,
-    /// True when started with `--dangerously-skip-permissions`.
     pub skip_permissions: bool,
-    /// Configured pane prefix key label (e.g. `"Ctrl-Space"`).
     pub prefix_label: String,
-    /// Optional C sandbox launcher callback used by first-run ACP probes.
     pub sandbox_spawn: Option<SandboxSpawnFn>,
     pub continue_recent: bool,
     pub resume_picker: bool,
@@ -165,27 +172,9 @@ impl fmt::Display for UiError {
 }
 
 impl std::error::Error for UiError {}
-
 impl From<io::Error> for UiError {
     fn from(e: io::Error) -> Self {
         UiError::Io(e)
-    }
-}
-
-struct RawModeGuard;
-
-impl RawModeGuard {
-    fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        execute!(io::stdout(), EnableBracketedPaste)?;
-        Ok(Self)
-    }
-}
-
-impl Drop for RawModeGuard {
-    fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableBracketedPaste, Show);
-        let _ = disable_raw_mode();
     }
 }
 
@@ -200,6 +189,9 @@ struct UiContext<'a> {
     agent: &'a mut AgentPane,
     diff: &'a mut DiffPanel,
     exit_confirm: &'a mut ExitConfirm,
+    reverse_search: &'a mut ReverseSearch,
+    shortcuts: &'a mut ShortcutsPanel,
+    force_redraw: &'a mut bool,
     history: &'a mut Vec<Line<'static>>,
     last_was_sep: &'a mut bool,
     term_width: u16,
@@ -207,11 +199,12 @@ struct UiContext<'a> {
 }
 
 macro_rules! ui_ctx {
-    ($cwd:expr, $sd:expr, $in:expr, $st:expr, $mn:expr, $cp:expr, $su:expr, $ag:expr, $df:expr, $ec:expr, $hi:expr, $ls:expr, $w:expr, $h:expr) => {
+    ($cwd:expr, $sd:expr, $in:expr, $st:expr, $mn:expr, $cp:expr, $su:expr, $ag:expr, $df:expr, $ec:expr, $rs:expr, $sc:expr, $fr:expr, $hi:expr, $ls:expr, $w:expr, $h:expr) => {
         UiContext {
             cwd: &$cwd, store_dir: $sd, input: &mut $in, status: &mut $st, menu: &mut $mn,
             complete: &mut $cp, setup: &mut $su, agent: &mut $ag, diff: &mut $df,
-            exit_confirm: &mut $ec, history: &mut $hi, last_was_sep: &mut $ls,
+            exit_confirm: &mut $ec, reverse_search: &mut $rs, shortcuts: &mut $sc,
+            force_redraw: &mut $fr, history: &mut $hi, last_was_sep: &mut $ls,
             term_width: $w, term_height: $h,
         }
     };
@@ -224,8 +217,8 @@ impl Drop for AuthWrapCleanupGuard {
     }
 }
 
-/// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or `Ctrl-D`
-/// on an empty input.
+/// Runs the Backmux primary-screen interface until `/exit`, `/quit`, or
+/// double `Ctrl-C`/`Ctrl-D` on an empty input.
 pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     if cfg.print_mode {
         return print_mode::run_print_mode(cfg);
@@ -234,65 +227,53 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     if !io::stdin().is_tty() || !io::stdout().is_tty() {
         return Err(UiError::NotATty);
     }
-    // Broken pipes when probing or talking to an ACP child must surface as
-    // `ErrorKind::BrokenPipe` rather than killing the interface with SIGPIPE.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-    }
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN); }
 
     let _raw_guard = RawModeGuard::enter()?;
     let _wrap_cleanup = AuthWrapCleanupGuard(cfg.store_dir.clone());
     let _ = event::poll(Duration::ZERO);
     let wakeup = Wakeup::new()?;
 
+    let cwd_path = PathBuf::from(&cfg.cwd);
     let mut input = InputState::new();
+    if let Some(store) = cfg.store_dir.as_deref() {
+        input.set_history(history::load_folder_history(store, &cwd_path));
+    }
     let mut status = StatusState::default();
     let mut menu = CommandMenu::new();
     let mut complete = FileComplete::new();
     let mut diff = DiffPanel::default();
     let mut exit_confirm = ExitConfirm::default();
+    let mut reverse_search = ReverseSearch::default();
+    let mut shortcuts = ShortcutsPanel::default();
+    let mut force_redraw = false;
     let mut history: Vec<Line<'static>> = Vec::new();
     let mut last_was_sep = true;
 
-    let settings = resolve_home_dir()
-        .map(|h| UiSettings::load(&h))
-        .unwrap_or_default();
-    let cwd_path = PathBuf::from(&cfg.cwd);
+    let settings = resolve_home_dir().map(|h| UiSettings::load(&h)).unwrap_or_default();
     let mut setup = SetupState::new(
-        &settings,
-        &cwd_path,
-        cfg.store_dir.as_deref(),
-        cfg.prefix_label,
-        cfg.sandbox_spawn,
-        Some(wakeup.sender()),
+        &settings, &cwd_path, cfg.store_dir.as_deref(), cfg.prefix_label,
+        cfg.sandbox_spawn, Some(wakeup.sender()),
     );
     status.agents_off = settings.agents_off;
     menu.set_hide_agent_commands(settings.agents_off);
 
     let (mut last_w, mut last_h) = terminal::size()?;
     let init_chrome = ChromeView {
-        input: &input,
-        status: &status,
-        popup: &InlinePopup::None,
-        working: None,
-        term_height: last_h,
+        input: &input, status: &status, popup: &InlinePopup::None,
+        working: None, term_height: last_h,
     };
-    let initial_height = desired_viewport_height(&init_chrome, last_w);
-    let mut terminal = InlineTerminal::new_stdout(initial_height, last_w, last_h)?;
+    let mut terminal = InlineTerminal::new_stdout(
+        desired_viewport_height(&init_chrome, last_w), last_w, last_h,
+    )?;
 
     let mut agent = AgentExitGuard(
         AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
             .with_wake(wakeup.sender()),
     );
     let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
-    agent.configure_launch(
-        cfg.session_name,
-        cfg.model,
-        cfg.permission_mode.or_else(|| settings.default_policy.clone()),
-        cfg.add_dirs,
-        cfg.initial_query,
-        resuming,
-    );
+    agent.configure_launch(cfg.session_name, cfg.model, cfg.permission_mode, cfg.add_dirs, cfg.initial_query, resuming);
+    if settings.default_policy.is_some() { agent.set_launch_policy(settings.default_policy.clone()); }
     let welcome = WelcomeInfo { version: cfg.version, cwd: cfg.cwd };
     insert_lines(&mut terminal, &mut history, welcome_lines(&welcome))?;
     let startup_entries = if cfg.continue_recent {
@@ -302,11 +283,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     } else if cfg.resume_picker {
         agent.open_resume_picker()
     } else if !settings.agents_off && !setup.is_first_run_active() {
-        settings
-            .default_agent
-            .as_deref()
-            .map(|id| agent.start_or_ask_access(id))
-            .unwrap_or_default()
+        settings.default_agent.as_deref().map(|id| agent.start_or_ask_access(id)).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -330,8 +307,9 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 setup.ask_start_with_previous(ready, prev);
             }
             let mut ctx = ui_ctx!(
-                cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
-                setup, agent, diff, exit_confirm, history, last_was_sep, last_w, last_h
+                cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup,
+                agent, diff, exit_confirm, reverse_search, shortcuts, force_redraw,
+                history, last_was_sep, last_w, last_h
             );
             setup_save::apply_completed_save(&mut ctx, &mut terminal)?;
             dirty = true;
@@ -342,10 +320,11 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             dirty = true;
         }
         let (cur_w, cur_h) = terminal::size()?;
-        if cur_w != last_w || cur_h != last_h {
+        if cur_w != last_w || cur_h != last_h || force_redraw {
             last_w = cur_w;
             last_h = cur_h;
             resized = true;
+            force_redraw = false;
             dirty = true;
         }
         if let Some(restored) = agent.take_restored_input() {
@@ -358,13 +337,13 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             agent.sync(&mut status, &mut menu);
             status.exit_hint = exit_confirm.hint().map(str::to_string);
             let working = agent.working_line(cur_w);
-            let popup = active_popup(&menu, &complete, &setup, &agent, &diff, cur_w, cur_h);
+            let popup = active_popup(
+                &menu, &complete, &setup, &agent, &diff, &reverse_search, &shortcuts, &input,
+                cur_w, cur_h,
+            );
             let chrome = ChromeView {
-                input: &input,
-                status: &status,
-                popup: &popup,
-                working: working.as_ref(),
-                term_height: cur_h,
+                input: &input, status: &status, popup: &popup,
+                working: working.as_ref(), term_height: cur_h,
             };
             let want_height = desired_viewport_height(&chrome, cur_w);
             if resized {
@@ -391,13 +370,21 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, exit_confirm, history, last_was_sep, last_w, last_h);
+                        let mut ctx = ui_ctx!(
+                            cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
+                            setup, agent, diff, exit_confirm, reverse_search, shortcuts,
+                            force_redraw, history, last_was_sep, last_w, last_h
+                        );
                         if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                             break 'main;
                         }
                     }
                     Event::Paste(text) => {
-                        let mut ctx = ui_ctx!(cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete, setup, agent, diff, exit_confirm, history, last_was_sep, last_w, last_h);
+                        let mut ctx = ui_ctx!(
+                            cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
+                            setup, agent, diff, exit_confirm, reverse_search, shortcuts,
+                            force_redraw, history, last_was_sep, last_w, last_h
+                        );
                         keys::handle_paste_event(&text, &mut ctx);
                     }
                     Event::Resize(w, h) if w != last_w || h != last_h => {
@@ -421,12 +408,16 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn active_popup<'a>(
     menu: &'a CommandMenu,
     complete: &'a FileComplete,
     setup: &'a SetupState,
     agent: &'a AgentPane,
     diff: &'a DiffPanel,
+    reverse_search: &'a ReverseSearch,
+    shortcuts: &'a ShortcutsPanel,
+    input: &'a InputState,
     width: u16,
     height: u16,
 ) -> InlinePopup<'a> {
@@ -445,6 +436,10 @@ fn active_popup<'a>(
         InlinePopup::Lines(lines)
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows(diffs, width))
+    } else if reverse_search.is_active() {
+        InlinePopup::Lines(reverse_search.render_lines(input.history(), width))
+    } else if shortcuts.is_open() {
+        InlinePopup::Lines(shortcuts.render_lines(width))
     } else if complete.is_open() {
         InlinePopup::FileComplete(complete)
     } else if menu.is_open() {
@@ -461,13 +456,16 @@ fn active_popup<'a>(
 }
 
 fn sync_popups(ctx: &mut UiContext<'_>) {
+    if ctx.input.in_history_mode() {
+        ctx.menu.close();
+        ctx.complete.close();
+        return;
+    }
     ctx.menu.sync_from_input(ctx.input.lines());
     let (row, col) = ctx.input.cursor();
-    ctx.complete
-        .sync_from_input(row, ctx.input.current_line(), col, ctx.cwd);
+    ctx.complete.sync_from_input(row, ctx.input.current_line(), col, ctx.cwd);
 }
 
-/// Prints transcript entries with a trailing inter-block separator.
 fn print_entries(
     terminal: &mut InlineTerminal,
     history: &mut Vec<Line<'static>>,
@@ -477,7 +475,6 @@ fn print_entries(
     insert_lines(terminal, history, render_entries(entries, true, last_was_sep))
 }
 
-/// Prints session entries, deduplicating only explicit inter-block separators.
 fn print_session(
     terminal: &mut InlineTerminal,
     history: &mut Vec<Line<'static>>,
