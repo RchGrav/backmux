@@ -92,14 +92,22 @@ static int link_machine(const struct backmux_store *store, const char *home, con
         fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
         return 1;
     }
+    /* The link writes its status whole, renamed into place: a change in the
+     * links folder wakes each look (set before the link starts). Where the
+     * folder cannot be watched (out of inotify watches), look every 100 ms. */
+    char links[BACKMUX_PATH_MAX], status[400] = "";
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
+    bool watched = linked_path(store, name, ".status", links, sizeof(links)) == 0 && /* makes the folder */
+                   backmux_checked_snprintf(links, sizeof(links), "%s/links", store->base) == 0 && backmux_event_watch_add_dir(&w, links);
     remote_link_start(name);
-    char status[400] = "";
-    for (int waited = 0; waited < LINK_WAIT_MS; waited += 100) {
+    for (int64_t until = backmux_monotonic_ms() + LINK_WAIT_MS, left;;) {
         link_status(store, name, status, sizeof(status));
         if (!strcmp(status, "linked") || !strncmp(status, "unreachable", 11) || !strncmp(status, "needs sign-in", 13)) break;
-        struct timespec sl = {0, 100 * 1000000L};
-        nanosleep(&sl, NULL);
+        if ((left = until - backmux_monotonic_ms()) <= 0) break;
+        (void)backmux_event_watch_wait(&w, watched ? (int)left : (int)(left < 100 ? left : 100));
     }
+    backmux_event_watch_close(&w);
     if (!strcmp(status, "linked")) printf("Linked %s: its processes are listed in the Record Manager.\n", name);
     else printf("Linked %s, not connected yet (%s): the link keeps trying.\n", name, status[0] ? status : "connecting");
     return 0;
@@ -114,15 +122,21 @@ void remote_link_stop(const struct backmux_store *store, const char *name) {
         close(lock);
         return; /* no link process holds the lock; do not signal a stale PID */
     }
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
     if (backmux_read_owned_file_no_symlink(path, &text) == 0) {
         int pid = atoi(text);
         free(text);
-        if (pid > 1) (void)kill(pid, SIGTERM);
+        if (pid > 1) (void)backmux_event_watch_add_pid(&w, pid), (void)kill(pid, SIGTERM); /* watched first */
     }
-    for (int waited = 0; waited < 3000 && flock(lock, LOCK_EX | LOCK_NB) != 0; waited += 50) {
-        struct timespec sl = {0, 50 * 1000000L};
-        nanosleep(&sl, NULL);
+    /* The link's exit releases its lock. A child it forked may hold the lock
+     * until that child calls exec, and no event reports a lock's release:
+     * past the exit (or with no watch on it), look every 50 ms. */
+    for (int64_t until = backmux_monotonic_ms() + 3000, left; flock(lock, LOCK_EX | LOCK_NB) != 0;) {
+        if ((left = until - backmux_monotonic_ms()) <= 0) break;
+        (void)backmux_event_watch_wait(&w, w.watching_pid ? (int)left : (int)(left < 50 ? left : 50));
     }
+    backmux_event_watch_close(&w);
     close(lock);
 }
 

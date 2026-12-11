@@ -1,9 +1,9 @@
-# tests/test_broker_events.sh - a process's console waits on events: idle, it
-# does not wake on a timer; it learns of the program's exit from the exit
-# itself; and a message that waits for its sender's record wakes when a record
-# is written. Sourced by test_backmux.sh, which calls
-# register_broker_event_tests; it uses the helpers of test_backmux.sh. Why a
-# file of its own: the 500-line rule (AGENTS.md).
+# tests/test_event_waits.sh - waits that block on events, not timers: a
+# process's console (idle, at the program's exit, for a message's sender),
+# the end of a foreground launch whose console closed, and remote link
+# waiting for its link. Sourced by test_backmux.sh, which calls
+# register_event_wait_tests; it uses the helpers of test_backmux.sh and
+# test_link.sh. Why a file of its own: the 500-line rule (AGENTS.md).
 
 # The console's process: the parent of the program's process.
 broker_pid_of() {
@@ -165,9 +165,45 @@ PY
   esac
 }
 
-register_broker_event_tests() {
+# remote link waits for the link to say linked: a machine whose link takes
+# 1.5 s to answer. The status is written whole into the links folder, which
+# wakes the wait. From 0.5 s to 1.1 s nothing changes there, and remote link
+# does not wake; it looked every 100 ms. Linux only: the count comes from /proc.
+test_remote_link_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux /proc"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  link_setup || return 1
+  local there="$TEST_ROOT/there" rc=0
+  "$BACKMUX_TEST_BIN" remote add slowbox -- sh -c 'case "$*" in *"serve --link"*) sleep 1.5;; esac; exec "$@"' sh \
+    env HOME="$there" BACKMUX_TEST_INVOKING_HOME="$there" PATH="$there/bin:/usr/bin:/bin" sh -c >/dev/null || rc=1
+  [ "$rc" -eq 0 ] && python3 - "$BACKMUX_TEST_BIN" <<'PY' || rc=1
+import os, subprocess, sys, time
+def switches(pid):
+    n = 0
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        for line in open(f"/proc/{pid}/task/{tid}/status"):
+            if line.startswith("voluntary_ctxt_switches:"):
+                n += int(line.split()[1])
+    return n
+p = subprocess.Popen([sys.argv[1], "remote", "link", "slowbox"], stdout=subprocess.PIPE, text=True)
+time.sleep(0.5)
+before = switches(p.pid)
+time.sleep(0.6)
+idle = switches(p.pid) - before
+out = p.communicate()[0].strip()
+print(f"  remote link: {out!r}, {idle} switches from 0.5 s to 1.1 s", file=sys.stderr)
+sys.exit(0 if out.startswith("Linked slowbox: its processes") and idle <= 1 else 1)
+PY
+  "$BACKMUX_TEST_BIN" remote unlink slowbox >/dev/null 2>&1 || true
+  "$BACKMUX_TEST_BIN" remote rm slowbox >/dev/null 2>&1 || true
+  link_cleanup
+  return $rc
+}
+
+register_event_wait_tests() {
   run_test "an idle console wakes only for events, not on a timer" test_idle_console_waits_on_events
   run_test "the console learns of the exit from the exit while a child still holds the output pipe" test_pipe_console_learns_of_the_exit
   run_test "a message waiting for its sender's record wakes when the record is written" test_msg_waits_on_the_sender_record
   run_test "a foreground launch waits for a program that closed its terminal on events, not a timer" test_attach_end_waits_on_events
+  run_test "remote link waits for its link on events, not a timer" test_remote_link_waits_on_events
 }
