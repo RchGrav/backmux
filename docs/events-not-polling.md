@@ -100,6 +100,34 @@ and `crates/backmux-core` cover the sandbox net bridge, sandbox proxy,
 and `src/term/tty.c` are covered by code review and existing functional
 suites rather than dedicated timing tests.
 
+Steps 3, 4 and 6 are done in part:
+
+- Earlier branches made `backmux wait --exit`, the `--rm` settle wait,
+  `end`, `kill`, `restart` and `inbox --wait` wait on events.
+- The first poll audit (merged 2026-12-10) did the same for:
+  - the `--rm` watcher (`start.c`);
+  - `end` on several processes (`signal_many.c`);
+  - the MCP child (`src/cli/mcp.c`);
+  - the console's last reap and exit stamp (`broker.c`, `src/store/lifecycle.c`);
+  - the link's reconnect wait (`linked_machines.c`).
+- The second (branch `events-poll-audit-2`) removes these timers:
+  - the console's 1 s wake and its 50 ms checks for a sender's record;
+  - the 100 ms checks after an attach's console closes (`commands.c`);
+  - the 50 to 100 ms checks in `remote_cmd.c` and `linked_rename.c`.
+
+  The sandbox server now retries an aborted accept at once. Its wait after
+  running out of descriptors now ends when the sandbox ends.
+  `tests/test_event_waits.sh` tests each change against the old timers.
+
+Still open:
+
+- the terminal's 250 ms wake (`mux.c`, `manager_terminal.c`);
+- the link's 1 s look at the record folder, which also has to notice a
+  process that ends without a record change;
+- the remote port scan;
+- the sign-in tunnel;
+- the `ui` and ACP waits in tables 3 and 4.
+
 ### Table 2: timeouts with an event already present, and fixed slices (done)
 
 | Place | Now | Change |
