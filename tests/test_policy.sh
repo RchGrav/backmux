@@ -120,7 +120,7 @@ echo "  PASS: CLI validation, --host refusal, writable-mode refusal, and 64-char
 
 # 2. Broker --policy (unsandboxed: allow->ask, deny->deny; sandboxed: allow->allow) + event log.
 cat >"$HOME/.config/backmux/policies/strict.txt" <<'EOF'
-sandbox off
+sandbox on
 permission execute deny
 permission read allow
 permission edit ask
@@ -167,7 +167,8 @@ for line in sys.stdin:
 EOF
 chmod +x "$TEST_ROOT/work/policy_agent.py"
 
-# 2a. Unsandboxed broker with strict policy: `read` (allow) MUST downgrade to ask; execute/other still deny!
+# 2a. strict asks for a sandbox; started with --no-sandbox, its `read` (allow) MUST downgrade to ask;
+#     execute/other still deny. (A policy with `sandbox off` keeps allow: see test_interface_access.sh.)
 BID=$("$BM" acp --serve --policy strict --no-sandbox --cwd "$TEST_ROOT/work" -- python3 "$TEST_ROOT/work/policy_agent.py")
 [ -n "$BID" ] || fail "acp --serve --policy strict printed no ID"
 LOG1="$XDG_STATE_HOME/backmux/logs/${BID}.acp.1"
@@ -358,7 +359,9 @@ grep -q '"optionId": "reject-once"' "$ANS_LIVE" || fail "/permissions strict did
 
 "$BM" send ui-live '/permissions' --enter
 expect ui-live 'Permissions'
-"$BM" send ui-live -k Up -k Up -k Up --enter
+# The list: ask, allow-all, then the policies by name (default, open-network,
+# strict, system); strict is selected, so four rows up is ask.
+"$BM" send ui-live -k Up -k Up -k Up -k Up --enter
 expect ui-live 'Permissions: ask.'
 
 "$BM" send ui-live '/model sonnet' --enter

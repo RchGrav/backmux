@@ -87,9 +87,7 @@ expect() {
 }
 
 peek_case() {
-  local bm_home="$1" name="$2"
-  HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" XDG_CONFIG_HOME="$bm_home/.config" \
-    "$BM" peek "$name"
+  HOME="$1" XDG_STATE_HOME="$1/.local/state" XDG_CONFIG_HOME="$1/.config" "$BM" peek "$2"
 }
 
 send_case() {
@@ -100,10 +98,10 @@ send_case() {
 }
 
 cfg_get() {
-  local bm_home="$1" key="$2"
-  HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" XDG_CONFIG_HOME="$bm_home/.config" \
-    "$BM" config get "$key"
+  HOME="$1" XDG_STATE_HOME="$1/.local/state" XDG_CONFIG_HOME="$1/.config" "$BM" config get "$2"
 }
+
+pick_access() { expect "$1" "$2" 'Agent access'; send_case "$1" "$2" -k Enter; }
 
 end_case() {
   local bm_home="$1" name="$2"
@@ -237,6 +235,7 @@ EOF
   expect "$h1" "fr1-$tag" 'What should bare backmux open?'
   expect "$h1" "fr1-$tag" '▸ The shell (panes)'
   send_case "$h1" "fr1-$tag" -k Enter
+  pick_access "$h1" "fr1-$tag"
   expect "$h1" "fr1-$tag" '/wizard changes these settings'
   expect "$h1" "fr1-$tag" '· ready'
   [ "$(cfg_get "$h1" default-agent)" = "claude-acp" ] || fail "fr1-$tag default-agent mismatch"
@@ -262,6 +261,7 @@ EOF
   send_case "$h2" "fr2-$tag" -k Enter
   expect "$h2" "fr2-$tag" 'What should bare backmux open?'
   send_case "$h2" "fr2-$tag" -k Down -k Enter
+  pick_access "$h2" "fr2-$tag"
   expect "$h2" "fr2-$tag" '· ready'
   expect "$h2" "fr2-$tag" 'Saved defaults'
   [ -f "$marker" ] || fail "fr2-$tag login command did not run"
@@ -324,6 +324,7 @@ EOF
   send_case "$h4" "fr4-$tag" '/list' --enter
   expect "$h4" "fr4-$tag" "fr4-$tag"
   send_case "$h4" "fr4-$tag" 'hello auto prompt' --enter
+  pick_access "$h4" "fr4-$tag"
   expect "$h4" "fr4-$tag" 'Fake reply to hello auto prompt.'
   if peek_case "$h4" "fr4-$tag" | grep -q 'No agent is attached'; then
     fail "fr4-$tag printed 'No agent is attached' when default-agent was set"
@@ -404,6 +405,7 @@ EOF
   expect "$h5" "fr5-$tag" 'Summary'
   send_case "$h5" "fr5-$tag" -k Enter
   expect "$h5" "fr5-$tag" 'Setup saved: agent features on, default agent claude-acp'
+  pick_access "$h5" "fr5-$tag"
   expect "$h5" "fr5-$tag" 'Starting Claude Code'
   [ "$(cfg_get "$h5" default-agent)" = "claude-acp" ] || fail "fr5-$tag wizard default-agent != claude-acp"
   [ "$(cfg_get "$h5" start)" = "interface" ] || fail "fr5-$tag wizard start != interface"
@@ -431,6 +433,7 @@ EOF
   send_case "$h6" "fr6-$tag" -k Enter
   expect "$h6" "fr6-$tag" 'What should bare backmux open?'
   send_case "$h6" "fr6-$tag" -k Enter
+  pick_access "$h6" "fr6-$tag"
   expect "$h6" "fr6-$tag" '· ready'
   expect "$h6" "fr6-$tag" 'Saved defaults'
   [ -f "$h6/.cache/backmux/agents/claude-acp/0.116.0/.approved" ] \

@@ -14,6 +14,7 @@ use ratatui::text::Line;
 
 use super::agent_conn::{ConnEvent, Connection};
 use super::agent_pane_setup::PendingFirstRunSave;
+use super::access_picker::AccessPicker;
 use super::agent_picker::{AgentPicker, InstallPrompt};
 use super::agent_tasks::{PendingTask, TaskFinished};
 use super::commands::TranscriptEntry;
@@ -49,6 +50,10 @@ pub struct AgentPane {
     pub(crate) install_prompt: Option<InstallPrompt>,
     pub(crate) config_picker: Option<ConfigPicker>,
     pub(crate) resume_picker: Option<ResumePicker>,
+    /// The access screen, open before the default agent starts.
+    pub(crate) access: Option<(AccessPicker, super::agent_access::AccessThen)>,
+    /// The policy (role) chosen on the access screen for the next start.
+    pub(crate) launch_policy: Option<String>,
     /// Broker ID started or restarted by THIS interface (eligible for `/exit` cleanup).
     pub(crate) owned_broker: Option<String>,
     /// Explicit session name set via `-n`/`--name` or `/rename`.
@@ -78,6 +83,8 @@ impl AgentPane {
             install_prompt: None,
             config_picker: None,
             resume_picker: None,
+            access: None,
+            launch_policy: None,
             owned_broker: None,
             session_name: None,
             launch_model: None,

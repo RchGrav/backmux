@@ -234,7 +234,7 @@ pub(super) fn apply_completed_save(
                 run_in_terminal(ctx, terminal, format!("/connect {addr}"), "connect", &[addr])?;
             } else if a.agents && !ctx.agent.is_attached() {
                 if let Some(default_id) = a.default_agent.as_deref() {
-                    let entries = ctx.agent.auto_start_default(default_id);
+                    let entries = ctx.agent.start_or_ask_access(default_id);
                     insert_lines(terminal, ctx.history, entries_to_lines(&entries))?;
                 }
             }

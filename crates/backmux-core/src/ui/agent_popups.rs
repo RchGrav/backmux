@@ -13,7 +13,7 @@ use super::session_config::ConfigOptionSummary;
 use super::session_policy::status_policy;
 use super::status::StatusPolicy;
 use super::tool_view::agent_panel_lines;
-use crate::acp::policy::{list_policy_names, load_policy};
+use crate::acp::policy::{list_policy_names, load_policy, policy_file_path};
 use crate::acp::registry::resolve_home_dir;
 
 fn format_values(opt: &ConfigOptionSummary) -> String {
@@ -254,14 +254,18 @@ impl AgentPane {
                 .into_iter()
                 .map(|name| match load_policy(&home, &name) {
                     Ok(spec) => PolicyPickerItem {
+                        builtin: !policy_file_path(&home, &name).is_ok_and(|p| p.is_file()),
                         name,
                         allows_any: spec.allows_any_tool(),
                         allows_all: spec.allows_all_tools(),
+                        sandbox_off: spec.sandbox == Some(false),
                     },
                     Err(_) => PolicyPickerItem {
                         name,
                         allows_any: false,
                         allows_all: false,
+                        sandbox_off: false,
+                        builtin: false,
                     },
                 })
                 .collect();

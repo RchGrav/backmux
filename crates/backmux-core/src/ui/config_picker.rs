@@ -35,6 +35,11 @@ pub struct PolicyPickerItem {
     pub name: String,
     pub allows_any: bool,
     pub allows_all: bool,
+    /// The policy sets `sandbox off`, so its `allow` rules still allow on an
+    /// unsandboxed agent.
+    pub sandbox_off: bool,
+    /// A built-in policy with no file of the same name.
+    pub builtin: bool,
 }
 
 /// Result of handling a key in `ConfigPicker`.
@@ -131,8 +136,8 @@ impl ConfigPicker {
 
     /// Opens the `/permissions` picker (`ask`, `allow-all`, and named policies).
     /// `sandboxed` is `true` on a sandboxed running agent and `false` on an
-    /// unsandboxed running agent (where policies cannot add a sandbox and named
-    /// policy `allow` rules ask instead).
+    /// unsandboxed running agent (where policies cannot add a sandbox, and a
+    /// named policy's `allow` rules ask instead unless it sets `sandbox off`).
     pub fn permissions(
         current: &PolicyChoice,
         sandboxed: bool,
@@ -159,9 +164,15 @@ impl ConfigPicker {
             let desc = if sandboxed {
                 if pol.name == "default" {
                     "Default policy (sandboxed)".to_string()
+                } else if pol.builtin {
+                    "Built-in policy: allows every tool call".to_string()
                 } else {
                     format!("Policy ~/.config/backmux/policies/{}.txt", pol.name)
                 }
+            } else if pol.sandbox_off && pol.allows_all {
+                "Not sandboxed, as this policy sets: every tool call allowed".to_string()
+            } else if pol.sandbox_off && pol.allows_any {
+                "Not sandboxed, as this policy sets: allow rules allow".to_string()
             } else if pol.allows_all {
                 "Not sandboxed: all allow rules ask instead".to_string()
             } else if pol.allows_any {
