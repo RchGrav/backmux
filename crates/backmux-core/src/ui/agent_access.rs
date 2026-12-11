@@ -27,22 +27,39 @@ impl AgentPane {
     /// Opens the access screen for `default_agent`. Starts the agent at once
     /// when a role is already chosen, or with `--dangerously-skip-permissions`.
     pub fn start_or_ask_access(&mut self, default_agent: &str) -> Vec<TranscriptEntry> {
+        self.start_or_ask_access_with(default_agent, false)
+    }
+
+    /// Opens the access screen for `agent_id`, then starts it with
+    /// `/agent <agent_id>`, which installs its adapter first if needed.
+    pub fn ask_access_then_agent_command(&mut self, agent_id: &str) -> Vec<TranscriptEntry> {
+        self.start_or_ask_access_with(agent_id, true)
+    }
+
+    fn start_or_ask_access_with(&mut self, agent_id: &str, via_agent_command: bool) -> Vec<TranscriptEntry> {
         if self.launch_policy.is_some() || self.skip_permissions || self.store.is_none() {
-            return self.auto_start_default(default_agent);
+            return self.start_with_access(agent_id, via_agent_command);
         }
         let home = match resolve_home_dir() {
             Ok(h) => h,
-            Err(e) => return vec![TranscriptEntry::Notice(e)],
+            Err(e) => {
+                self.pending_first_run_save = None;
+                return vec![TranscriptEntry::Notice(e)];
+            }
         };
-        let label = find_harness(default_agent).map_or(default_agent, |s| s.display_name);
-        self.access = Some(AccessPicker::new(
-            default_agent,
-            label,
-            &self.cwd,
-            load_roles(&home),
-            self.add_dirs.clone(),
-        ));
+        let label = find_harness(agent_id).map_or(agent_id, |s| s.display_name);
+        let mut picker = AccessPicker::new(agent_id, label, &self.cwd, load_roles(&home), self.add_dirs.clone());
+        picker.via_agent_command = via_agent_command;
+        self.access = Some(picker);
         Vec::new()
+    }
+
+    fn start_with_access(&mut self, agent_id: &str, via_agent_command: bool) -> Vec<TranscriptEntry> {
+        if via_agent_command {
+            self.command_inner(&[agent_id.to_string()])
+        } else {
+            self.auto_start_default(agent_id)
+        }
     }
 
     /// Handles a key while the access screen is open.
@@ -65,11 +82,12 @@ impl AgentPane {
             }
             AccessAction::Start { policy, folders } => {
                 let agent = picker.agent_id.clone();
+                let via_agent_command = picker.via_agent_command;
                 self.access = None;
                 self.launch_policy = Some(policy.clone());
                 self.add_dirs = folders;
                 let mut out = vec![TranscriptEntry::Notice(format!("Access: {policy}."))];
-                out.extend(self.auto_start_default(&agent));
+                out.extend(self.start_with_access(&agent, via_agent_command));
                 out
             }
         }

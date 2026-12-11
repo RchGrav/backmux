@@ -76,7 +76,7 @@ impl AgentPane {
         self.command_inner(args)
     }
 
-    fn command_inner(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
+    pub(super) fn command_inner(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
         let mut prefix = Vec::new();
         if let Some(note) = self.clear_deferred_prompts(
             "Queued prompt cleared because you ran /agent; text restored to the input.",
@@ -216,15 +216,15 @@ impl AgentPane {
         self.start_or_ask_access(agent_id)
     }
 
-    /// Runs `/agent <agent_id>` from first-run setup (fetching the registry on
-    /// demand after explicit user selection); saves defaults only after start.
+    /// Asks for the agent's access, then runs `/agent <agent_id>` (fetching the
+    /// registry on demand); saves first-run defaults only after start.
     pub fn start_from_first_run_registry(
         &mut self,
         agent_id: &str,
         save: PendingFirstRunSave,
     ) -> Vec<TranscriptEntry> {
         self.pending_first_run_save = Some(save);
-        self.command_inner(&[agent_id.to_string()])
+        self.ask_access_then_agent_command(agent_id)
     }
 
     /// Fetches or confirms installation of an adapter on first use, then
@@ -282,7 +282,8 @@ impl AgentPane {
         if let Some(note) = self.release_owned_broker() {
             out.push(TranscriptEntry::Notice(note));
         }
-        let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(explicit_policy, no_sandbox);
+        let chosen = explicit_policy.map(str::to_string).or_else(|| self.launch_policy.clone());
+        let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(chosen.as_deref(), no_sandbox);
         let (id, alias_note) = match start_broker(
             harness,
             command,
