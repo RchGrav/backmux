@@ -26,7 +26,7 @@ bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid) {
     backmux_event_watch_close(&rw->w);
     backmux_event_watch_init(&rw->w);
     (void)backmux_event_watch_add_dir(&rw->w, rw->record_dir);
-    /* ESRCH: the process is already gone, which the caller's next read shows. */
+    /* ESRCH: the process is gone already; there is nothing to watch. */
     rw->pid_unwatched = pid > 0 && !backmux_event_watch_add_pid(&rw->w, pid) && errno != ESRCH;
     rw->pid = pid;
     rw->armed = true;
@@ -39,6 +39,27 @@ void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms)
      * before 5.3 has no pidfd): look again every 100 ms. */
     if ((!rw->w.watching_path || rw->pid_unwatched) && (ms < 0 || ms > 100)) ms = 100;
     (void)backmux_event_watch_wait(&rw->w, ms);
+}
+
+/* Returns once the program has exited and every other process of its group
+ * has too. The program's exit comes first (it may have left its group), then
+ * each member's (backmux_wait_target_group_gone); both are events. With no
+ * watch for the program (Linux before 5.3 has no pidfd), it returns after
+ * 200 ms for the caller to look again. */
+void backmux_wait_program_gone(const struct backmux_run_record *r) {
+    pid_t pid = backmux_record_watch_pid(r);
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
+    bool watched = pid > 0 && backmux_event_watch_add_pid(&w, pid);
+    bool gone = !watched && pid > 0 && errno == ESRCH;
+    if (watched) (void)backmux_event_watch_wait(&w, -1);
+    backmux_event_watch_close(&w);
+    if ((watched || gone) && r->pgid > 1 && r->sid > 0) {
+        (void)backmux_wait_target_group_gone(r, -1);
+        return;
+    }
+    struct timespec sl = {.tv_sec = 0, .tv_nsec = 200 * 1000000L};
+    while (nanosleep(&sl, &sl) != 0 && errno == EINTR) continue;
 }
 
 void backmux_record_watch_close(struct backmux_record_watch *rw) {

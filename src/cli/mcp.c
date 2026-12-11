@@ -232,6 +232,7 @@ static int run(const char *self, char **argv, const char *in, size_t in_len, int
         if (!err_open) pf[1].fd = -1;
         if (in && sent == in_len) pf[2].fd = -1;
         int64_t left = until - mono_ms();
+        /* With no exit_fd (no pidfd: Linux before 5.3), look every 50 ms. */
         (void)poll(pf, 4, left <= 0 ? 0 : exit_fd < 0 && left > 50 ? 50 : (int)left);
         if (out_open) take(po[0], out, &out_open);
         if (err_open) take(pe[0], err, &err_open);
@@ -361,6 +362,7 @@ int backmux_cli_mcp(const char *version, int argc, char **argv) {
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL); /* an inherited ignore would reap each command before waitpid reads its status */
     char *line = NULL;
     size_t cap = 0;
     for (ssize_t len; (len = getline(&line, &cap, stdin)) >= 0;) {

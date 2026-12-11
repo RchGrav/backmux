@@ -41,11 +41,11 @@
 #define FIND_BACKMUX REMOTE_FIND_BACKMUX
 
 static volatile sig_atomic_t stopping;
-static int stop_wake = -1; /* written by on_stop: wakes the wait between connections */
+static volatile sig_atomic_t stop_wake = -1; /* written by on_stop: wakes the wait between connections */
 static void on_stop(int sig) {
     (void)sig;
     stopping = 1;
-    if (stop_wake >= 0) (void)!write(stop_wake, "x", 1);
+    if (stop_wake >= 0) { int e = errno; (void)!write(stop_wake, "x", 1); errno = e; }
 }
 
 static int64_t now_ms(void) {
@@ -402,7 +402,7 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
     int pn = snprintf(pid, sizeof(pid), "%d\n", (int)getpid());
     if (ftruncate(lock, 0) == 0) (void)!pwrite(lock, pid, (size_t)pn, 0);
     int wake[2] = {-1, -1};
-    if (backmux_cloexec_pipe(wake) == 0) (void)fcntl(wake[1], F_SETFL, O_NONBLOCK), stop_wake = wake[1];
+    if (backmux_cloexec_pipe(wake) == 0) fcntl(wake[0], F_SETFL, O_NONBLOCK), fcntl(wake[1], F_SETFL, O_NONBLOCK), stop_wake = wake[1];
     struct sigaction sa = {.sa_handler = on_stop};
     sigemptyset(&sa.sa_mask);
     (void)sigaction(SIGTERM, &sa, NULL);
@@ -433,8 +433,7 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
         drop_file(store, name, ".list");
         if (stopping || !still_linked(&ctx)) break;
         if (ever) set_status(store, name, "unreachable: the connection ended");
-        /* No event says a machine can be reached again: wait LINK_RETRY_MS,
-         * or less when a stop signal comes or the settings change (an unlink). */
+        /* No event says a machine is reachable again: wait LINK_RETRY_MS, or less on a stop or a settings change. */
         struct backmux_event_watch w;
         backmux_event_watch_init(&w);
         (void)backmux_event_watch_add_fd(&w, wake[0]);
@@ -443,6 +442,7 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
         for (int64_t until = now_ms() + LINK_RETRY_MS, left; !stopping && still_linked(&ctx);) {
             if ((left = until - now_ms()) <= 0) break;
             (void)backmux_event_watch_wait(&w, (int)left);
+            for (char c[64]; wake[0] >= 0 && read(wake[0], c, sizeof(c)) > 0;) continue; /* a child's byte is not a stop */
         }
         backmux_event_watch_close(&w);
     }
