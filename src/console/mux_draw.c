@@ -399,11 +399,31 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     }
 }
 
+/* The bar along the bottom, with a new chat name's cursor in it, or a
+ * notice when no pane is on screen to say it in. */
+static void draw_bar_line(struct mux *m, struct comp_want *want) {
+    if (mux_bar_on(m)) {
+        mux_draw_bar(m);
+        for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */
+            if (m->hits[i].act == BA_CHAT)
+                mux_field_draw(m, want, m->trows - 1, m->hits[i].x0 + 1, m->hits[i].x1 - m->hits[i].x0 - 1, m->in, m->in_cur,
+                               m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT);
+    } else if (!(m->active && m->active->visible) && m->now < m->notice_until)
+        mux_put(m, m->trows - 1, 0, m->tcols, m->notice, &ST_BAD); /* no pane to say it in */
+}
+
 /* Over the panes: chat and the map panels, the one pressed last on top;
  * the pane list or the Record Manager, which are up alone; the keys, the
- * bar; then the frame goes out. */
+ * bar; then the frame goes out. The attach effect is the terminal coming
+ * on: it plays over the panes and the bar, under what floats over them.
+ * Why: chat and the panels float over the terminal, not in it. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     mux_fx_apply_pane(m, want);
+    bool coming_on = mux_fx_attaching(m);
+    if (coming_on) {
+        draw_bar_line(m, want);
+        mux_fx_apply_screen(m, want);
+    }
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
@@ -424,15 +444,10 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     }
     mux_approval_draw(m);
     mux_fx_osd_draw(m);
-    if (mux_bar_on(m)) {
-        mux_draw_bar(m);
-        for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */
-            if (m->hits[i].act == BA_CHAT)
-                mux_field_draw(m, want, m->trows - 1, m->hits[i].x0 + 1, m->hits[i].x1 - m->hits[i].x0 - 1, m->in, m->in_cur,
-                               m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT);
-    } else if (!(m->active && m->active->visible) && m->now < m->notice_until)
-        mux_put(m, m->trows - 1, 0, m->tcols, m->notice, &ST_BAD); /* no pane to say it in */
-    mux_fx_apply_screen(m, want);
+    if (!coming_on) {
+        draw_bar_line(m, want);
+        mux_fx_apply_screen(m, want);
+    }
     char *buf = NULL;
     size_t len = 0, cap = 0;
     if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);

@@ -92,6 +92,9 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home);
 
 /* Lifecycle hooks called from mux.c, mux_draw.c, mux_keys.c, mux_input.c, mux_end.c. */
 void mux_fx_on_attach(struct mux *m, bool remote);
+/* Whether the full-screen attach effect is playing: it plays under chat
+ * and the panels (mux_finish_frame). */
+bool mux_fx_attaching(const struct mux *m);
 /* The terminal's colors (mux_fx_colors.c). load reads fx-bg; give passes
  * what is known, or the guess, to an effect. */
 void mux_fx_load_colors(struct mux_fx *f, const char *home);

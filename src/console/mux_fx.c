@@ -176,6 +176,10 @@ void mux_fx_stop_all(struct mux *m) {
     m->dirty = true;
 }
 
+bool mux_fx_attaching(const struct mux *m) {
+    return m && m->fx && m->fx->screen.fx && m->fx->screen.role == MUX_FX_ATTACH;
+}
+
 void mux_fx_on_attach(struct mux *m, bool remote) {
     struct mux_fx *f = m->fx;
     if (!f || !f->fx_enabled || !f->fx_attach || m->panel) return;
