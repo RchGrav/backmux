@@ -64,6 +64,12 @@ struct fx {
     uint32_t rng;
     struct fx_rgb theme_fg, theme_bg; /* what the terminal's default colors are taken to be */
     void *st;                         /* the effect's state, ops->state_size bytes */
+    /* What the host asks of the effects the weather drives (fx.h): kept
+     * across fx_start, so the host may set them before or after. */
+    float level;                      /* fx_set_level, 0 to 1; 1 until set */
+    float wind;                       /* fx_set_wind, -1 to 1 */
+    bool wind_set, strikes_driven;    /* fx_set_wind and fx_strike were called */
+    int strikes;                      /* bolts asked for and not struck yet */
 };
 
 extern const struct fx_ops fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,

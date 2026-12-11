@@ -11,7 +11,11 @@
  * fallen and the sky has cleared.
  *
  * Rain, splashes, sparks, and the bolt are drawn on the dot canvas, so they
- * move in quarter rows and half columns. */
+ * move in quarter rows and half columns.
+ *
+ * A weather drives it through fx.h: the level is how hard it rains (at 0
+ * the sky only dims, for lightning out of a dry sky), the wind slants the
+ * rain its way with gusts on top, and fx_strike strikes. */
 #include "fx_internal.h"
 #include <math.h>
 
@@ -89,7 +93,7 @@ static void strike(struct fx *f, struct storm *s) {
     zigzag(f, s, x0, 0.0f, x1, y1, 7, 1.0f);
     s->bolt_at = f->t;
     s->hit_x = x1 / 2.0f, s->hit_y = y1 / 4.0f;
-    s->next_bolt = f->t + fx_randr(f, 3.0f, 6.5f);
+    s->next_bolt = f->strikes_driven ? 1e9f : f->t + fx_randr(f, 3.0f, 6.5f);
     for (int k = 0, i = 0; k < 24 && i < SPLASHES; i++) { /* sparks thrown up from where it struck */
         if (s->splash[i].life > 0.0f) continue;
         float a = fx_randr(f, -FX_PI * 0.95f, -FX_PI * 0.05f), v = fx_randr(f, 0.6f, 2.2f);
@@ -158,7 +162,8 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
 }
 
 static float darkness(const struct fx *f, const struct storm *s) {
-    float up = fx_smoothstep(0.0f, BUILD_S, f->t);
+    /* Why: a dry sky that throws a bolt dims a little; a downpour darkens it. */
+    float up = fx_smoothstep(0.0f, BUILD_S, f->t) * (0.3f + 0.7f * f->level);
     return s->stopped_at > 0.0f ? up * (1.0f - fx_smoothstep(s->stopped_at, s->stopped_at + CLEAR_S, f->t)) : up;
 }
 
@@ -169,10 +174,15 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
         if (fx_dots_init(&s->dots, in->rows, in->cols) != 0) fx_set_phase(f, FX_OFF);
         return;
     }
-    s->wind = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
-    float density = s->stopped_at > 0.0f ? 0.0f : fx_smoothstep(0.0f, BUILD_S, f->t);
+    float gust = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
+    s->wind = f->wind_set ? f->wind * 1.3f + gust * 0.35f : gust;
+    float density = s->stopped_at > 0.0f ? 0.0f : fx_smoothstep(0.0f, BUILD_S, f->t) * f->level;
     rain_step(f, s, in, density);
-    if (!s->stopped_at && f->t >= s->next_bolt) strike(f, s);
+    if (f->strikes_driven) s->next_bolt = 1e9f;
+    if (!s->stopped_at && (f->t >= s->next_bolt || f->strikes > 0)) {
+        if (f->strikes > 0) f->strikes--;
+        strike(f, s);
+    }
     if (s->stopped_at > 0.0f && f->t > s->stopped_at + CLEAR_S) {
         bool any = false;
         for (int i = 0; i < DROPS && !any; i++) any = s->drop[i].live;
