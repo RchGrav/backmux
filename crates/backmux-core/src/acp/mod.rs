@@ -16,6 +16,7 @@ pub mod msgs_log;
 pub mod operator;
 pub(crate) mod pid_wait;
 pub mod policy;
+pub mod policy_builtin;
 mod policy_store;
 pub mod probe;
 mod probe_io;

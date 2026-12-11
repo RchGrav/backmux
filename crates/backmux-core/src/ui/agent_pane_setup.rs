@@ -213,7 +213,7 @@ impl AgentPane {
         save: PendingFirstRunSave,
     ) -> Vec<TranscriptEntry> {
         self.pending_first_run_save = Some(save);
-        self.auto_start_default(agent_id)
+        self.start_or_ask_access(agent_id)
     }
 
     /// Runs `/agent <agent_id>` from first-run setup (fetching the registry on

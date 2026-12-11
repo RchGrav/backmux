@@ -46,6 +46,7 @@ impl AgentPane {
             self.skip_permissions.then_some(PolicyChoice::AllowAll),
             self.session_name.clone(),
             self.add_dirs.clone(),
+            self.launch_policy.clone(),
             self.wake.clone(),
         ));
         let display = find_harness(default_agent).map_or(default_agent, |s| s.display_name);
@@ -78,7 +79,7 @@ impl AgentPane {
         }
         self.deferred_prompts.push_back(text.to_string());
         let mut out = vec![TranscriptEntry::UserMessage(text.to_string())];
-        out.extend(self.auto_start_default(default_agent));
+        out.extend(self.start_or_ask_access(default_agent));
         out.push(TranscriptEntry::Plain(String::new()));
         out
     }

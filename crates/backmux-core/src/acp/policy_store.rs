@@ -10,7 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::policy::{
-    default_policy, parse_policy_text, validate_policy_name, PolicySpec, DEFAULT_POLICY_TEXT,
+    parse_policy_text, validate_policy_name, PolicySpec, DEFAULT_POLICY_TEXT,
 };
 
 /// Maximum policy file size accepted when loading from disk.
@@ -76,8 +76,8 @@ pub fn load_policy(home: &Path, name: &str) -> Result<PolicySpec, String> {
     let file = match open_nofollow_regular(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if name == "default" {
-                return Ok(default_policy());
+            if let Some(spec) = super::policy_builtin::builtin_policy(name) {
+                return Ok(spec);
             }
             return Err(format!("policy '{name}' not found ({})", path.display()));
         }
@@ -158,7 +158,7 @@ pub fn ensure_default_policy(home: &Path) -> Result<bool, String> {
 /// always including `"default"`.
 pub fn list_policy_names(home: &Path) -> Vec<String> {
     let mut names = BTreeSet::new();
-    names.insert("default".to_string());
+    names.extend(super::policy_builtin::BUILTIN_POLICY_NAMES.iter().map(|n| n.to_string()));
     let dir = policies_dir(home);
     if let Ok(meta) = fs::symlink_metadata(&dir) {
         if meta.file_type().is_symlink() {

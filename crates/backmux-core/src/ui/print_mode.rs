@@ -186,6 +186,7 @@ fn resolve_print_broker(
         desired_policy,
         cfg.session_name.as_deref(),
         &cfg.add_dirs,
+        None,
         &cancel,
     )
     .map_err(UiError::Message)?;

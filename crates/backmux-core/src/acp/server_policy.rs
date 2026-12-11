@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventDir;
-use crate::acp::policy::{load_policy, BrokerPolicy, PermissionDecision, ToolKind};
+use crate::acp::policy::{load_policy, BrokerPolicy, PermissionDecision, PolicySpec, ToolKind};
 use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
 use crate::acp::server_client::ClientId;
 use crate::acp::server_state::BrokerState;
@@ -53,23 +53,28 @@ pub(crate) fn select_permission_outcome(
     }
 }
 
+/// A named policy's decision for `kind`. An `allow` becomes `ask` when the
+/// agent runs outside a sandbox that the policy did not turn off, for example
+/// after `--no-sandbox` or a sandbox that failed to start. A policy with
+/// `sandbox off`, such as the built-in `system` role, keeps its `allow`: the
+/// person chose that access. `deny` rules always deny.
+pub(crate) fn named_decision(spec: &PolicySpec, kind: ToolKind, sandboxed: bool) -> PermissionDecision {
+    let d = spec.permission_for(kind);
+    if !sandboxed && d == PermissionDecision::Allow && spec.sandbox != Some(false) {
+        PermissionDecision::Ask
+    } else {
+        d
+    }
+}
+
 impl BrokerState {
-    /// Effective decision for `kind`, enforcing the unsandboxed safety rule:
-    /// when `self.sandboxed == false`, a named policy's `allow` decision
-    /// downgrades to `ask` (only explicit `BrokerPolicy::AllowAll` auto-allows
-    /// an unsandboxed agent; `deny` rules still deny).
+    /// Effective decision for `kind` under the current policy; see
+    /// `named_decision` for the rule outside a sandbox.
     pub(crate) fn effective_permission(&self, kind: ToolKind) -> PermissionDecision {
         match &self.policy {
             BrokerPolicy::Ask => PermissionDecision::Ask,
             BrokerPolicy::AllowAll => PermissionDecision::Allow,
-            BrokerPolicy::Named(spec) => {
-                let d = spec.permission_for(kind);
-                if !self.sandboxed && d == PermissionDecision::Allow {
-                    PermissionDecision::Ask
-                } else {
-                    d
-                }
-            }
+            BrokerPolicy::Named(spec) => named_decision(spec, kind, self.sandboxed),
         }
     }
 
@@ -341,14 +346,7 @@ impl BrokerState {
             let decision = match &policy_snapshot {
                 BrokerPolicy::Ask => PermissionDecision::Ask,
                 BrokerPolicy::AllowAll => PermissionDecision::Allow,
-                BrokerPolicy::Named(spec) => {
-                    let d = spec.permission_for(tool_kind);
-                    if !sandboxed && d == PermissionDecision::Allow {
-                        PermissionDecision::Ask
-                    } else {
-                        d
-                    }
-                }
+                BrokerPolicy::Named(spec) => named_decision(spec, tool_kind, sandboxed),
             };
             decision != PermissionDecision::Ask
                 && select_permission_outcome(decision, req.params.get("options")).is_some()
