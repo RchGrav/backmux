@@ -101,13 +101,17 @@ Read or change user defaults in ~/.config/backmux/config.
     replaces an idle shell.
 
   fx-tui on|off
-    Whether burn runs when a full-screen program starts on a dry pane and
-    melt runs when a full-screen program ends while fx is on (on when unset).
+    Whether burn runs when a full-screen program starts and melt when one
+    ends while fx is on (on when unset). With fx-weather on, the pane's
+    ground decides: burn only on bone-dry ground, melt only on damp.
 
   fx-weather on|off
-    Whether load-driven storms and post-storm typing ripples run while fx
-    is on (on when unset). Storm charge rises with CPU load, memory use,
-    and pane output rate in bytes per second, and decays while idle.
+    Whether each pane has weather while fx is on (on when unset). A pane's
+    output is its moisture and its CPU load its heat: steady output fills
+    a cloud that rains for 5 to 15 minutes, heat adds lightning, rain
+    leaves puddles that ripple under typing, and the ground dries over an
+    hour or two. Wind carries rain to a quieter neighbor. The Effects menu
+    shows the active pane's weather.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

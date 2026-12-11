@@ -301,6 +301,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_links_follow(m);
         if (!m->first_run_hint && m->cfg_watch.watch_fd >= 0) backmux_event_watch_close(&m->cfg_watch);
         if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
+        mux_fx_weather_tick(m);
         int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
         mux_share_sync(m);
         if (!hold) mux_render(m);
