@@ -615,7 +615,7 @@ static int attach_once(const char *sock_path) {
                     term->owned;
     if (mux_keys) {
         /* Commands that transfer a plain attachment to the terminal ('\n': Enter typed before raw mode, ICRNL). */
-        static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', '\n', '/', ',', 'r', '[', 'x', 'w', 'T', 'e', 'p'};
+        static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', '\n', '/', ',', 'r', '[', 'x', 'w', 'T', 'e', 'p', 'k'};
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
     }
     enum backmux_client_end end = BACKMUX_CLIENT_OUTPUT_ENDED;

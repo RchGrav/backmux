@@ -74,6 +74,7 @@ struct pane {
     int cpu_pct;  /* -1 not known */
     uint64_t rss; /* bytes, 0 not known */
     bool visible; /* on screen in the current view */
+    bool prompt_empty; /* true while no non-Enter/Ctrl-C input has been sent since prompt */
     int order;    /* its place in the base's reading order (a stable sort by name) */
     int saved;    /* its home in the layout last saved or loaded, -1 none: where it goes back to */
 };
@@ -466,6 +467,7 @@ void mux_chat_to_app(void *app, const unsigned char *bytes, size_t n);
 void mux_chat_pointer(void *app, int b, int x, int y, bool release);
 void mux_chat_key_pressed(struct mux *m);
 void mux_chat_click(struct mux *m, int row, int col);
+bool mux_chat_quick_keys(struct mux *m);
 void mux_advertise(struct mux *m);
 /* mux_draw.c */
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st);

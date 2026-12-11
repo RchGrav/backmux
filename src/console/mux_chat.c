@@ -469,3 +469,9 @@ void mux_chat_click(struct mux *m, int row, int col) {
     chat_step_aside(c, x, y, w, h, m->now);
     m->dirty = true;
 }
+
+bool mux_chat_quick_keys(struct mux *m) {
+    return m->chat && chat_visible(m->chat) && !chat_has_keyboard(m->chat) &&
+           m->active && m->active->visible && m->active->prompt_empty &&
+           mux_pane_idle_shell(m, m->active);
+}

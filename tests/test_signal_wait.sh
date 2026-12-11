@@ -218,6 +218,31 @@ PY
   "$BACKMUX_TEST_BIN" wait rmwatch --exit --timeout 8000 >/dev/null || return 1
 }
 
+# Killing an interactive shell pane sends SIGKILL across the managed session,
+# including job-control children that bash placed in their own process group,
+# without a spurious escaped-process-group warning.
+test_kill_kills_interactive_shell_job_control_children() {
+  command -v bash >/dev/null 2>&1 || skip "bash is not installed"
+  local pidfile="$TEST_ROOT/sleep.pid" child_pid err_out
+  "$BACKMUX_TEST_BIN" detach --name killsh -- bash --norc --noprofile -i >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait killsh --idle 150 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send killsh "sh -c 'echo \$\$ > \"$pidfile\"; echo CHILD_READY; exec sleep 60'" --enter >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait killsh --match CHILD_READY --timeout 5000 >/dev/null || return 1
+  child_pid=$(cat "$pidfile" 2>/dev/null || true)
+  [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null || { echo "child sleep did not start (pid='$child_pid')" >&2; return 1; }
+  err_out=$("$BACKMUX_TEST_BIN" kill killsh 2>&1 >/dev/null) || { echo "backmux kill failed: $err_out" >&2; kill -9 "$child_pid" 2>/dev/null || true; return 1; }
+  if printf '%s\n' "$err_out" | grep -q 'escaped process-group'; then
+    echo "unexpected escaped process-group warning: $err_out" >&2
+    kill -9 "$child_pid" 2>/dev/null || true
+    return 1
+  fi
+  if kill -0 "$child_pid" 2>/dev/null; then
+    echo "job-control child pid $child_pid survived backmux kill" >&2
+    kill -9 "$child_pid" 2>/dev/null || true
+    return 1
+  fi
+}
+
 register_signal_wait_tests() {
   run_test "end waits for the program's exit on events, not a timer" test_end_waits_on_events
   run_test "wait --exit waits for the exit on events, not a timer, and removes an --rm process" test_wait_exit_waits_on_events
@@ -226,4 +251,5 @@ register_signal_wait_tests() {
   run_test "end on several returns once each target's process group is gone, not at the time limit" test_end_several_waits_for_groups
   run_test "the watcher of a detached --rm process removes it once its whole process group has ended" test_rm_watcher_waits_for_the_group
   run_test "inbox --wait waits on events: no timer wakes with nothing unread, and a reply ends it at once" test_inbox_wait_on_events
+  run_test "kill kills job-control children in an interactive shell's session without escapee warnings" test_kill_kills_interactive_shell_job_control_children
 }

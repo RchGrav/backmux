@@ -28,9 +28,9 @@ static int cycle_int(int cur, const int *opts, int count, int dir) {
 }
 
 static const char *kind_label(int kind) {
-    if (kind < 0) return "off";
+    if (kind < 0) return "Off";
     const char *name = fx_kind_name((enum fx_kind)kind);
-    return name ? name : "off";
+    return name ? name : "Off";
 }
 
 static const char *row_label(int row) {
@@ -89,7 +89,7 @@ void mux_fx_menu_draw(struct mux *m) {
     int y = (m->arows - h) / 2;
     mux_draw_frame(m, y, x, h, w, "Effects", "Up/Down  Left/Right  Enter/Space  Esc");
     int inner_w = w - 4;
-    int label_w = 18;
+    int label_w = 20;
     if (label_w > inner_w / 2) label_w = inner_w / 2;
     int val_w = inner_w - label_w;
     int max_rows = h - 4;

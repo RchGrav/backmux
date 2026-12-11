@@ -46,13 +46,16 @@ static void drop_ended(struct mux *m) {
                 backmux_console_note_detached(p->name);
             } else if (detached) {
                 mux_fx_on_pane_detach(m, p);
+            } else {
+                if (p->detach_ms == 0 && p->visible && m->fx && m->fx->fx_enabled && m->fx->fx_kill)
+                    mux_fx_on_close(m, p);
+                /* A missing endpoint confirms console closure, not process exit.
+                 * An existing endpoint may belong to a replacement attach. A
+                 * linked machine's process says only that its connection ended:
+                 * it ended, or a terminal there or on another machine took it. */
+                if (p->machine[0]) mux_notice(m, "%s: the connection to %s ended", p->name, p->machine);
+                else if (!backmux_path_exists(p->sock)) mux_notice(m, "%s: console closed", p->name);
             }
-            /* A missing endpoint confirms console closure, not process exit.
-             * An existing endpoint may belong to a replacement attach. A
-             * linked machine's process says only that its connection ended:
-             * it ended, or a terminal there or on another machine took it. */
-            else if (!detached && p->machine[0]) mux_notice(m, "%s: the connection to %s ended", p->name, p->machine);
-            else if (!detached && !backmux_path_exists(p->sock)) mux_notice(m, "%s: console closed", p->name);
             if (!detached && !p->machine[0]) mux_links_note_place(m, p->id, i, p->name); /* another machine took it */
             mux_fx_on_pane_gone(m, p->id);
             mux_base_remove(m, p);

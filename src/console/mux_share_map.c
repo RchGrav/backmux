@@ -46,6 +46,7 @@ struct pane *share_unheld_pane(const char *id, const char *name) {
     p->rfd = p->wfd = -1;
     p->saved = -1;
     p->cpu_pct = -1;
+    p->prompt_empty = true;
     snprintf(p->id, sizeof(p->id), "%s", id);
     snprintf(p->name, sizeof(p->name), "%s", name);
     return p;

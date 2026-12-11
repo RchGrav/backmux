@@ -143,7 +143,8 @@ impl Wizard {
 
     /// Preselects a saved `default-agent` value.
     pub fn with_default_agent(mut self, default_agent: Option<String>) -> Self {
-        self.answers.default_agent = default_agent;
+        self.answers.default_agent =
+            default_agent.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"));
         self
     }
 

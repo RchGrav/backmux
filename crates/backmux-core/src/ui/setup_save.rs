@@ -122,7 +122,9 @@ pub(super) fn save_first_run_defaults(
     }
     save_setting(AGENT_FEATURES_KEY, if agents_on { "on" } else { "off" })?;
     if agents_on {
-        if let Some(id) = default_agent.filter(|id| is_valid_agent_id(id)) {
+        if let Some(id) =
+            default_agent.filter(|id| is_valid_agent_id(id) && !id.eq_ignore_ascii_case("none"))
+        {
             save_setting(DEFAULT_AGENT_KEY, id)?;
         }
         if let Some(pol) = default_policy.filter(|p| !p.is_empty()) {
@@ -152,7 +154,7 @@ fn save_wizard_answers(a: Answers) -> Result<Answers, String> {
     }
     writes.push((AGENT_FEATURES_KEY, if a.agents { "on" } else { "off" }));
     if a.agents {
-        if let Some(id) = a.default_agent.as_deref() {
+        if let Some(id) = a.default_agent.as_deref().filter(|id| !id.eq_ignore_ascii_case("none")) {
             writes.push((DEFAULT_AGENT_KEY, id));
         }
     }

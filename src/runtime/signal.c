@@ -239,8 +239,7 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
         else rc = errno == EPERM ? 3 : 4;
         goto out;
     }
-    if (graceful != BACKMUX_SIGNAL_GRACE) { if (graceful == BACKMUX_SIGNAL_NOW) backmux_report_session_escapees(&r); goto out; }
-    if (backmux_wait_target_group_gone(&r, timeout)) { backmux_report_session_escapees(&r); goto out; }
+    if (backmux_after_signal(&r, sig, graceful, timeout)) goto out;
     state = SIGNAL_TARGET_RUNNING;
     rc = validate_signal_target(id, &r, false, &state);
     if (rc != 0) goto out;
@@ -249,7 +248,7 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
         rc = errno == EPERM ? 3 : 4;
         goto out;
     }
-    if (backmux_wait_target_group_gone(&r, 1000)) { backmux_report_session_escapees(&r); goto out; }
+    if (backmux_after_signal(&r, SIGKILL, BACKMUX_SIGNAL_GRACE, 1000)) goto out;
     rc = 4;
 out:
     backmux_free_run_record(&r);

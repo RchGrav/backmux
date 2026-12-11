@@ -66,7 +66,9 @@ static void end_together(struct backmux_resolved_target *targets, int n, int sig
         rcs[i] = backmux_signal_one(&targets[i].store, targets[i].id, sig, BACKMUX_SIGNAL_ONLY, false, &done[i]);
         waiting[i] = rcs[i] == 0 && !done[i];
     }
+    bool escalated = false;
     if (wait_gone(targets, n, waiting, STOP_TIMEOUT_MS) > 0) {
+        escalated = true;
         /* The escalation one target gets, for all that are left. Each is
          * validated again before it is killed, as any signal is. */
         for (int i = 0; i < n; i++) {
@@ -80,7 +82,10 @@ static void end_together(struct backmux_resolved_target *targets, int n, int sig
     for (int i = 0; i < n; i++) {
         if (!waiting[i]) continue;
         if (still_running(&targets[i])) rcs[i] = 4; /* still there after SIGKILL */
-        else if (have[i]) backmux_report_session_escapees(&before[i]);
+        else if (have[i]) {
+            if (escalated && before[i].sid > 0) backmux_wait_session_gone(before[i].sid, 500);
+            backmux_report_session_escapees(&before[i]);
+        }
     }
 out:
     for (int i = 0; before && have && i < n; i++) {

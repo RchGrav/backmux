@@ -1573,7 +1573,7 @@ static void draw_window(struct chat *c) {
 
     if (L.footer >= 0) {
         int u = put(c, L.footer, c->x + 1, c->w - 4, c->assist ? "[x] Assist" : "[ ] Assist", c->assist ? &ST_ASSIST : &ST_DIM);
-        put(c, L.footer, c->x + 1 + u, c->w - 4 - u, " Ctrl-S  \xc2\xb7  Tab: to  \xc2\xb7  Esc: hide", &ST_DIM);
+        put(c, L.footer, c->x + 1 + u, c->w - 4 - u, c->focused || c->can_quick_focus ? " Ctrl-S  \xc2\xb7  Tab: to  \xc2\xb7  Esc: hide" : " Ctrl-S", &ST_DIM);
         comp_put(c->comp, L.footer, c->x + c->w - 1, 0x25e2, &ST_DIM); /* the corner to resize by */
     }
 }

@@ -369,10 +369,12 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
             };
             vec![TranscriptEntry::Notice(msg)]
         }
-        Some("none" | "clear") => match unset_setting(DEFAULT_AGENT_KEY) {
-            Ok(()) => vec![TranscriptEntry::Notice("Cleared default-agent.".into())],
-            Err(e) => vec![TranscriptEntry::Notice(format!("Cannot clear default-agent: {e}"))],
-        },
+        Some(v) if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("clear") => {
+            match unset_setting(DEFAULT_AGENT_KEY) {
+                Ok(()) => vec![TranscriptEntry::Notice("Cleared default-agent.".into())],
+                Err(e) => vec![TranscriptEntry::Notice(format!("Cannot clear default-agent: {e}"))],
+            }
+        }
         Some(id) => {
             if !is_valid_agent_id(id) {
                 return vec![TranscriptEntry::Notice(

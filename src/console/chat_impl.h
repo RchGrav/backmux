@@ -89,7 +89,7 @@ struct chat {
     bool attached;
     int trows, tcols; /* the attached terminal */
 
-    bool visible, focused, placed;
+    bool visible, focused, placed, can_quick_focus;
     int ux, uy, uw, uh; /* the window where the person put it, in terminal cells */
     int x, y, w, h;     /* ... and as it fits on the terminal right now */
     /* Stepped aside (chat_window.c): drawn where the person did not put it,
