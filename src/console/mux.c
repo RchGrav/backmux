@@ -7,10 +7,12 @@
 #include "mux_share.h"
 #include "mux_approval.h"
 #include "mux_links.h"
+#include "mux_fx.h"
 
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
-bool g_slide = true; /* the view slides when it moves; config slide off, or the bar's Slide, turns it off */
+bool g_slide = true; /* pane slides and movements; config slide off or Bar Slide turns them off */
+double g_motion_scale = 1.0; /* motion.h speed multiplier (fx-speed: slow=2.0, medium=1.0, fast=0.5) */
 
 void backmux_console_set_slide(bool on) {
     g_slide = on;
@@ -39,8 +41,11 @@ static void drop_ended(struct mux *m) {
             if (!detached && mux_play_on(m, p)) continue;
             if (detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: the terminal is left, and says so */
+                mux_fx_on_last_detach(m);
                 backmux_console_note_detached(NULL);
                 backmux_console_note_detached(p->name);
+            } else if (detached) {
+                mux_fx_on_pane_detach(m, p);
             }
             /* A missing endpoint confirms console closure, not process exit.
              * An existing endpoint may belong to a replacement attach. A
@@ -49,6 +54,7 @@ static void drop_ended(struct mux *m) {
             else if (!detached && p->machine[0]) mux_notice(m, "%s: the connection to %s ended", p->name, p->machine);
             else if (!detached && !backmux_path_exists(p->sock)) mux_notice(m, "%s: console closed", p->name);
             if (!detached && !p->machine[0]) mux_links_note_place(m, p->id, i, p->name); /* another machine took it */
+            mux_fx_on_pane_gone(m, p->id);
             mux_base_remove(m, p);
             mux_pane_forget(m, p);
             mux_pane_free(p);
@@ -127,6 +133,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     m->prefix = two ? keys[0] : KEY_PREFIX;
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
+    m->fx = mux_fx_new(m);
     m->now = mux_mono_ms();
     m->resident = backmux_console_is_resident();
     m->sys_cpu = -1;
@@ -195,6 +202,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_share_close(m);
         backmux_term_signals_restore(&sig);
         chat_free(m->chat);
+        mux_fx_free(m->fx);
         comp_free(m->comp);
         for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
         free(m);
@@ -236,6 +244,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         if (!m->first_run_hint) backmux_event_watch_close(&m->cfg_watch);
     }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) goto detach;
+    if (m->resident || !cmd) mux_fx_on_attach(m, first->machine[0] != '\0');
 
     for (;;) {
         m->now = mux_mono_ms();
@@ -248,17 +257,19 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             m->tcols = ws.ws_col;
             comp_set_size(m->comp, m->trows, m->tcols);
             mux_relayout(m); /* chat too, clear of the bar */
+            mux_fx_on_resize(m);
         }
         (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
         drop_ended(m);
         mux_export_tick(m);
-        if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m)) break;
+        if (mux_fx_detach_ready(m)) goto detach;
+        if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) break;
         /* One pane left and nothing floating: back to plain attach, the
          * screen exactly as it is without panes - unless the compositor is
          * here for good (backmux shell). */
         if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
             m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !mux_panels_shown(m) &&
-            !mux_approval_active(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+            !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
             /* the one pane left: windows keep their numbers, so it need not
              * be in the first */
             struct pane *p = NULL;
@@ -297,7 +308,11 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         struct pollfd pfds[2 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
         int idx[MUX_SLOTS], write_idx[MUX_SLOTS];
         nfds_t nf = 0;
-        pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
+        int stdin_idx = -1;
+        if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
+            stdin_idx = (int)nf;
+            pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
+        }
         int cfg_idx = -1;
         if (m->first_run_hint && m->cfg_watch.watch_fd >= 0) {
             cfg_idx = (int)nf;
@@ -341,6 +356,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         if (bus_due >= 0 && bus_due < timeout) timeout = (int)bus_due + 1;
         int64_t appr_due = mux_approval_due(m);
         if (appr_due >= 0 && appr_due < timeout) timeout = (int)appr_due + 1;
+        int64_t fx_due = hold ? -1 : mux_fx_due_in(m);
+        if (fx_due >= 0 && fx_due < timeout) timeout = (int)fx_due;
         int pr = poll(pfds, nf, timeout);
         if (pr < 0 && errno != EINTR) {
             rc = 1;
@@ -377,7 +394,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             char buf[16384];
             ssize_t k = read(p->rfd, buf, sizeof(buf));
             if (k > 0) {
+                struct mux_fx_pre_feed pre;
+                mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
                 backmux_screen_feed(p->scr, buf, (size_t)k);
+                mux_fx_after_feed(m, p, (size_t)k, &pre);
                 mux_pane_sync_scan(p, buf, (size_t)k, m->now);
                 backmux_screen_discard_output(p->scr); /* its broker answers queries */
                 (void)backmux_screen_take_bells(p->scr);
@@ -388,7 +408,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             }
         }
         if (pr <= 0) continue;
-        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+        if (stdin_idx >= 0 && (pfds[stdin_idx].revents & (POLLIN | POLLHUP | POLLERR))) {
             unsigned char buf[4096];
             ssize_t k = read(STDIN_FILENO, buf, sizeof(buf));
             if (k > 0) {
@@ -420,6 +440,7 @@ out:
     mux_chat_release(m);
     chat_free(m->chat);
     mux_approval_free(m);
+    mux_fx_free(m->fx);
     backmux_event_watch_close(&m->cfg_watch);
     mux_share_close(m);
     comp_free(m->comp);

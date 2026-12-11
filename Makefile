@@ -286,6 +286,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_options.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_events_step2.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret_mask_write.sh
@@ -326,6 +327,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@$(MAKE) lines-test
 	@$(MAKE) crt-frame-test
 	@$(MAKE) folder-browser-test
+	@$(MAKE) fx-test
 	@$(MAKE) viewer-test
 	@bash tests/test_version_makefile.sh
 	@bash tests/test_release_installer.sh
@@ -348,6 +350,11 @@ crt-frame-test: tests/crt_frame_test.c src/viewer/crt_frame.c src/viewer/crt_fra
 folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c include/backmux/config.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/mux_field.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c
 	@./folder-browser-test
+
+FX_SRCS := $(wildcard src/console/fx*.c)
+fx-test: tests/fx_test.c $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c $(FX_SRCS) -lm
+	@./fx-test
 
 network-test: tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN) include/backmux/network.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o network-test tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN)
@@ -401,9 +408,9 @@ lint:
 -include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test crt-frame-test folder-browser-test network-test viewer-test viewer-demo shim-oauth-test home-test
+	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test viewer-demo shim-oauth-test home-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test network-test viewer-test shim-oauth-test home-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test shim-oauth-test home-test print-version
 
 obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)

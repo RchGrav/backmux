@@ -1,0 +1,152 @@
+/* console/fx_ripple.c - the screen as a water surface: each key typed
+ * drops a pebble where it was typed.
+ *
+ * Rings spread from each drop, cross and pass through each other, reflect
+ * from the screen's edges, and die down over about two seconds. Each cell
+ * shows the cell its light comes from through the water: one shifted down
+ * the slope of the surface under it. The slope also shades the cell, light
+ * where the surface faces the upper left and dark where it faces away, so
+ * the rings read as raised glass.
+ *
+ * How: the classic two-buffer wave: each step a point's new height is half
+ * the sum of its four neighbors minus its height a step ago, a little
+ * damped. The surface has two points a cell, one for each half of the cell,
+ * so its points are about square. Nothing moves when the water is still:
+ * the effect asks for no frames then. fx_stop lets the water settle first. */
+#include "fx_internal.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DAMPING 0.982f
+#define DROP_DEPTH 5.0f
+#define DROP_RADIUS 2.2f /* in points */
+#define BEND 1.1f        /* cells of shift for a slope of 1 */
+#define STILL 0.02f      /* below this height everywhere the water is still */
+
+static const struct fx_rgb SHINE = {0xd8, 0xf0, 0xff}, DEEP = {0x00, 0x08, 0x14};
+
+struct ripple {
+    float *now, *was; /* (rows * 2) x cols heights */
+    int w, h;
+    bool moving;
+};
+
+static int water(struct ripple *s, int rows, int cols) {
+    free(s->now);
+    free(s->was);
+    s->w = cols, s->h = rows * 2;
+    s->now = calloc((size_t)s->w * s->h, sizeof(float));
+    s->was = calloc((size_t)s->w * s->h, sizeof(float));
+    s->moving = false;
+    return s->now && s->was ? 0 : -1;
+}
+
+static int ripple_begin(struct fx *f, const struct backmux_snapshot *in) {
+    (void)in;
+    return water(f->st, f->rows, f->cols);
+}
+
+static void ripple_release(struct fx *f) {
+    struct ripple *s = f->st;
+    free(s->now);
+    free(s->was);
+}
+
+static void ripple_key(struct fx *f, int row, int col) {
+    struct ripple *s = f->st;
+    float cx = (float)col + 0.5f, cy = (float)row * 2.0f + 1.0f;
+    int reach = (int)ceilf(DROP_RADIUS * 2.5f);
+    for (int y = (int)cy - reach; y <= (int)cy + reach; y++)
+        for (int x = (int)cx - reach; x <= (int)cx + reach; x++) {
+            if (x < 1 || y < 1 || x >= s->w - 1 || y >= s->h - 1) continue;
+            float dx = (float)x - cx, dy = (float)y - cy;
+            s->now[(size_t)y * s->w + x] -= DROP_DEPTH * expf(-(dx * dx + dy * dy) / (DROP_RADIUS * DROP_RADIUS));
+        }
+    s->moving = true;
+}
+
+static void ripple_end(struct fx *f) {
+    struct ripple *s = f->st;
+    fx_set_phase(f, s->moving ? FX_ENDING : FX_OFF); /* the water settles first */
+}
+
+static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
+    struct ripple *s = f->st;
+    if (in->rows * 2 != s->h || in->cols != s->w) { /* the screen changed size: still water of the new size */
+        if (water(s, in->rows, in->cols) != 0) fx_set_phase(f, FX_OFF);
+        return;
+    }
+    if (!s->moving) {
+        if (f->phase == FX_ENDING) fx_set_phase(f, FX_OFF);
+        return;
+    }
+    float most = 0.0f;
+    for (int y = 1; y < s->h - 1; y++)
+        for (int x = 1; x < s->w - 1; x++) {
+            size_t i = (size_t)y * s->w + x;
+            float v = (s->now[i - 1] + s->now[i + 1] + s->now[i - (size_t)s->w] + s->now[i + (size_t)s->w]) * 0.5f -
+                      s->was[i];
+            s->was[i] = v * DAMPING; /* was becomes the next step's now */
+            most = fmaxf(most, fabsf(s->was[i]));
+        }
+    float *t = s->now;
+    s->now = s->was, s->was = t;
+    if (most < STILL) {
+        memset(s->now, 0, sizeof(float) * (size_t)s->w * s->h);
+        memset(s->was, 0, sizeof(float) * (size_t)s->w * s->h);
+        s->moving = false;
+    }
+}
+
+static float height(const struct ripple *s, int x, int y) {
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= s->w) x = s->w - 1;
+    if (y >= s->h) y = s->h - 1;
+    return s->now[(size_t)y * s->w + x];
+}
+
+static void ripple_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
+                         struct backmux_snapshot *out) {
+    (void)under;
+    const struct ripple *s = f->st;
+    if (!s->moving || in->rows * 2 != s->h || in->cols != s->w) return;
+    for (int r = 0; r < f->rows; r++)
+        for (int c = 0; c < f->cols; c++) {
+            int y = r * 2;
+            /* the slope at the cell's middle, from both of its points */
+            float gx = (height(s, c + 1, y) + height(s, c + 1, y + 1) - height(s, c - 1, y) - height(s, c - 1, y + 1)) * 0.25f;
+            float gy = (height(s, c, y + 2) - height(s, c, y - 1)) * (1.0f / 3.0f);
+            if (fabsf(gx) + fabsf(gy) < 0.01f) continue;
+            int sc = c + (int)lroundf(gx * BEND), sr = r + (int)lroundf(gy * BEND / FX_ASPECT);
+            const struct backmux_cell *src = fx_get(in, sr < 0 ? 0 : sr >= f->rows ? f->rows - 1 : sr,
+                                                    sc < 0 ? 0 : sc >= f->cols ? f->cols - 1 : sc);
+            if (src->width == 0 && sc > 0) src = fx_get(in, sr < 0 ? 0 : sr >= f->rows ? f->rows - 1 : sr, sc - 1);
+            float light = -(gx * 0.6f + gy * 0.8f) * 0.6f; /* the surface facing the upper left is lit */
+            for (int k = 0; k < src->width && c + k < f->cols; k++) { /* a wide character moves whole */
+                fx_place(out, r, c, src);
+                struct backmux_cell *d = fx_at(out, r, c + k);
+                if (light > 0.0f) fx_light(f, d, SHINE, fx_clamp01(light * 1.4f), fx_clamp01(light * 0.5f));
+                else fx_tint(f, d, DEEP, fx_clamp01(-light * 0.9f), fx_clamp01(-light * 0.8f));
+            }
+            if (src->width == 2) c++;
+        }
+}
+
+static bool ripple_busy(const struct fx *f) {
+    return ((const struct ripple *)f->st)->moving;
+}
+
+const struct fx_ops fx_ripple_ops = {
+    .name = "ripple",
+    .state_size = sizeof(struct ripple),
+    .cursor_shown = true,
+    .begin = ripple_begin,
+    .end = ripple_end,
+    .key = ripple_key,
+    .step = ripple_step,
+    .paint = ripple_paint,
+    .busy = ripple_busy,
+    .release = ripple_release,
+};

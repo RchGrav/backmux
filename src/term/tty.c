@@ -33,7 +33,8 @@ int backmux_term_input_enter(int fd, enum backmux_term_input_mode mode, struct b
 
 void backmux_term_input_restore(struct backmux_term_saved *saved) {
     if (!saved->saved) return;
-    (void)tcsetattr(saved->fd, TCSAFLUSH, &saved->t);
+    /* TCSADRAIN, not TCSAFLUSH: preserve unread input typed for the outer shell. */
+    (void)tcsetattr(saved->fd, TCSADRAIN, &saved->t);
     saved->saved = false;
 }
 

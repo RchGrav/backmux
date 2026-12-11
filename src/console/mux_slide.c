@@ -1,8 +1,8 @@
 /* console/mux_slide.c - the screen moving to what it shows next.
  *
  * The slide: when the view moves (Alt-arrows past the edge, a window key,
- * selecting a pane elsewhere), it travels over the map for about 450 ms
- * (motion.h) instead of jumping, and the windows on the way pass by. Only where the
+ * selecting a pane elsewhere), it travels over the map for about 600 ms
+ * (motion.h, Medium; Fast 300 ms, Slow 1200 ms via prefix p) instead of jumping, and the windows on the way pass by. Only where the
  * view is going changes: on the way every pane is drawn as it is in its
  * own window - its shape there follows from what shares the window and
  * from the taller-or-wider preference - at the size its program has, cut
@@ -242,7 +242,7 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
         m->slide_pending = false;
         m->slide_start = m->now;
     }
-    double t = (double)(m->now - m->slide_start) / motion_ms();
+    double t = (double)(m->now - m->slide_start) / motion_scaled_ms();
     if (t >= 1.0 || (!m->cam && (m->slide_from.rows != m->slide_to.rows || m->slide_from.cols != m->slide_to.cols))) {
         mux_slide_stop(m);
         return false;
