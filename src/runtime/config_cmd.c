@@ -6,6 +6,7 @@
 #include "backmux/store.h"
 #include "backmux/console.h"
 #include "backmux/access.h"
+#include <math.h>
 
 /* User defaults are validated before store/settings.c writes them. */
 
@@ -15,7 +16,8 @@ static const char config_usage[] =
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME..., slide on|off, autokey on|off,\n"
     "          agent-features on|off, default-agent ID, start shell|interface, wizard done|skipped,\n"
-    "          export-crt on|off\n";
+    "          export-crt on|off, export-dest DIR, export-speed N, export-font-size fit|8..128,\n"
+    "          export-autoplay on|off, export-loop on|off, export-controls 0..127\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -136,6 +138,77 @@ static int parse_export_crt_value(int argc, char **argv, char *out, size_t n) {
     return parse_one_of("export-crt", "on", "off", argc, argv, out, n);
 }
 
+static int parse_export_dest_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1 || !argv[0][0] || backmux_has_control_chars(argv[0])) {
+        fprintf(stderr, "backmux: error: export-dest requires a directory path without control characters\n");
+        return -1;
+    }
+    if (backmux_checked_snprintf(out, n, "%s", argv[0]) != 0) {
+        fprintf(stderr, "backmux: error: export-dest path is too long\n");
+        return -1;
+    }
+    return 0;
+}
+
+static int parse_export_speed_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1) {
+        fprintf(stderr, "backmux: error: export-speed requires a number (0, or 0.001..1000 with optional -)\n");
+        return -1;
+    }
+    char *end = NULL;
+    double v = strtod(argv[0], &end);
+    double mag = fabs(v);
+    if (!end || end == argv[0] || *end || !isfinite(v) || mag > 1000.0 || (v != 0.0 && mag < 0.001)) {
+        fprintf(stderr, "backmux: error: export-speed must be 0 or between 0.001 and 1000 (positive or negative)\n");
+        return -1;
+    }
+    snprintf(out, n, "%.3f", v);
+    return 0;
+}
+
+static int parse_export_font_size_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1) {
+        fprintf(stderr, "backmux: error: export-font-size must be fit or an integer from 8 to 128\n");
+        return -1;
+    }
+    if (!strcmp(argv[0], "fit") || !strcmp(argv[0], "Fit")) {
+        snprintf(out, n, "fit");
+        return 0;
+    }
+    char *end = NULL;
+    unsigned long f = strtoul(argv[0], &end, 10);
+    if (!end || end == argv[0] || *end || f < 8 || f > 128) {
+        fprintf(stderr, "backmux: error: export-font-size must be fit or an integer from 8 to 128\n");
+        return -1;
+    }
+    snprintf(out, n, "%lu", f);
+    return 0;
+}
+
+static int parse_export_autoplay_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("export-autoplay", "on", "off", argc, argv, out, n);
+}
+
+static int parse_export_loop_value(int argc, char **argv, char *out, size_t n) {
+    return parse_one_of("export-loop", "on", "off", argc, argv, out, n);
+}
+
+static int parse_export_controls_value(int argc, char **argv, char *out, size_t n) {
+    if (argc != 1 || !isdigit((unsigned char)argv[0][0])) {
+        fprintf(stderr, "backmux: error: export-controls must be an integer bitmask from 0 to 127\n");
+        return -1;
+    }
+    char *end = NULL;
+    errno = 0;
+    unsigned long mask = strtoul(argv[0], &end, 10);
+    if (errno || !end || *end || mask > 127) {
+        fprintf(stderr, "backmux: error: export-controls must be an integer bitmask from 0 to 127\n");
+        return -1;
+    }
+    snprintf(out, n, "%lu", mask);
+    return 0;
+}
+
 /* Default ACP registry agent ID for backmux interface startup; empty clears it. */
 static int parse_default_agent_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1) {
@@ -170,6 +243,12 @@ static const struct setting {
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface runs first-run setup (unless agent-features is off)"},
     {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},
+    {"export-dest", parse_export_dest_value, "export-dest is unset: Save Export starts in the current directory"},
+    {"export-speed", parse_export_speed_value, "export-speed is unset: Save Export starts at 1.000x"},
+    {"export-font-size", parse_export_font_size_value, "export-font-size is unset: Save Export starts at 32 (CLI starts at 14)"},
+    {"export-autoplay", parse_export_autoplay_value, "export-autoplay is unset: Save Export starts with autoplay off"},
+    {"export-loop", parse_export_loop_value, "export-loop is unset: Save Export starts with loop off"},
+    {"export-controls", parse_export_controls_value, "export-controls is unset: all 7 HTML player controls are shown (127)"},
 };
 
 static const struct setting *find_setting(const char *name) {
@@ -228,7 +307,7 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
         fprintf(stderr, "backmux: error: HOME is not a valid absolute path\n");
         return 3;
     }
-    char value[128];
+    char value[BACKMUX_PATH_MAX];
     if (get) {
         int rc = backmux_settings_get(home, s->name, value, sizeof(value));
         if (rc < 0) {
@@ -238,6 +317,15 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
         if (rc == 1) {
             backmux_sig_note(inv, "backmux: %s\n", s->unset_note);
             return 1;
+        }
+        if (!strcmp(s->name, "export-controls")) {
+            char *end = NULL;
+            errno = 0;
+            unsigned long mask = isdigit((unsigned char)value[0]) ? strtoul(value, &end, 10) : 128;
+            if (errno || !end || *end || mask > 127) {
+                fprintf(stderr, "backmux: error: saved export-controls '%s' is invalid (expected 0..127)\n", value);
+                return 3;
+            }
         }
         printf("%s\n", value);
         return 0;

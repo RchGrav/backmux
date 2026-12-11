@@ -12,8 +12,7 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
     const char *home = backmux_console_home();
     manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
     manager->export_part = false;
-    manager->export_crt = backmux_export_crt_default(home);
-    manager->export_crt_focus = false;
+    mux_export_dialog_init(&manager->export_dlg, home);
     manager->export_run = 0;
     manager->status[0] = '\0';
     manager->dragging = false;
@@ -32,6 +31,7 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
 
 /* The export is over or cancelled: the player is as it was before x. */
 static void close_export(struct mux_manager *manager) {
+    folder_browser_close(&manager->export_dlg.browser);
     manager->export_step = EXPORT_CLOSED;
     manager->dragging = false;
     if (manager->player) recording_player_range_end(manager->player);
@@ -65,28 +65,17 @@ static void range_key(struct mux *m, const unsigned char *key, size_t len) {
     }
 }
 
-/* The part's ends as seconds from the run's start, for manager export, to
- * the millisecond: rounded down, and an end on a whole millisecond one
- * less, as its decimal could read past the run's end. */
-static void part_text(const struct mux_manager *manager, char from[32], char to[32]) {
-    uint64_t a = manager->export_from / 1000000, b = manager->export_to / 1000000;
-    if (b && b * 1000000 == manager->export_to) b--;
-    if (a > b) a = b;
-    snprintf(from, 32, "%" PRIu64 ".%03u", a / 1000, (unsigned)(a % 1000));
-    snprintf(to, 32, "%" PRIu64 ".%03u", b / 1000, (unsigned)(b % 1000));
-}
-
 static void export_key(struct mux *m, const struct backmux_session_item *item, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
     if (manager->export_step == EXPORT_RANGE) {
         if (manager->player) range_key(m, key, len);
         else close_export(manager);
+    } else if (manager->export_step == EXPORT_FILENAME) {
+        mux_export_dialog_key(m, item, key, len);
     } else if (len == 1 && key[0] == 27) {
         manager->status[0] = '\0';
-        manager->export_crt_focus = false;
-        if (manager->export_step == EXPORT_FILENAME) manager->export_step = EXPORT_FORMAT;
-        else if (manager->export_step == EXPORT_FORMAT && item && item->recording && manager->player) manager->export_step = EXPORT_RANGE;
+        if (manager->export_step == EXPORT_FORMAT && item && item->recording && manager->player) manager->export_step = EXPORT_RANGE;
         else close_export(manager);
     } else if (manager->export_step == EXPORT_SAVING) {
         return;
@@ -99,48 +88,7 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
         enum export_kind last = item->log ? EXPORT_LOG : EXPORT_ARCHIVE;
         if (arrow == 'A' && manager->export_kind > first) manager->export_kind--;
         if (arrow == 'B' && manager->export_kind < last) manager->export_kind++;
-        if (enter) { /* the suggested filename, ready to edit */
-            snprintf(manager->input, sizeof(manager->input), "%s", export_choices[manager->export_kind].filename);
-            manager->cursor = strlen(manager->input);
-            manager->export_crt_focus = false;
-            manager->export_step = EXPORT_FILENAME;
-        }
-    } else if (enter) {
-        enum export_kind kind = manager->export_kind;
-        char run[32], from[32], to[32], id[ID_STR_LEN];
-        snprintf(id, sizeof(id), "%s", item->id);
-        snprintf(run, sizeof(run), "%" PRIu64, manager->export_run);
-        part_text(manager, from, to);
-        if (!manager->input[0]) snprintf(manager->input, sizeof(manager->input), "%s", export_choices[kind].filename);
-        manager->cursor = strlen(manager->input);
-        char *args[14] = {"manager"};
-        size_t n = 1;
-        if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
-        args[n++] = "export";
-        args[n++] = id;
-        args[n++] = (char *)export_choices[kind].command;
-        args[n++] = manager->input;
-        if (kind <= EXPORT_VIDEO) args[n++] = manager->export_crt ? "--crt" : "--no-crt";
-        if (manager->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
-        if (manager->export_run && kind <= EXPORT_VIDEO && manager->export_part) args[n++] = from, args[n++] = to;
-        args[n++] = "--progress";
-        args[n] = NULL;
-        const char *error = mux_export_start(m, args);
-        if (error) snprintf(manager->status, sizeof(manager->status), "%s", error);
-        else manager->export_step = EXPORT_SAVING;
-    } else {
-        int modifier;
-        char arrow = mux_arrow_of(key, len, &modifier, false);
-        bool tab = (len == 1 && key[0] == '\t') || (len == 3 && !memcmp(key, "\033[Z", 3));
-        if (manager->export_kind <= EXPORT_VIDEO && (tab || arrow == 'A' || arrow == 'B')) {
-            manager->export_crt_focus = !manager->export_crt_focus;
-        } else if (manager->export_kind <= EXPORT_VIDEO && manager->export_crt_focus) {
-            if (len == 1 && key[0] == ' ')
-                manager->export_crt = !manager->export_crt;
-        } else {
-            manager->status[0] = '\0';
-            (void)mux_field_key(manager->input, sizeof(manager->input) - 1, &manager->cursor, key, len, NULL);
-        }
+        if (enter) mux_export_dialog_enter_save(m);
     }
 }
 
@@ -271,18 +219,11 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
     if (!manager) return;
     if (manager->export_step == EXPORT_FILENAME) {
-        /* Button-1 press only: reject release, wheel (64), motion (32), and other buttons. */
-        if (!release && (b & ~28) == 0) {
-            if (manager->export_crt_w > 0 && row == manager->export_crt_y &&
-                col >= manager->export_crt_x && col < manager->export_crt_x + manager->export_crt_w) {
-                manager->export_crt = !manager->export_crt;
-                m->dirty = true;
-            } else if (manager->export_input_w > 0 && row == manager->export_input_y &&
-                       col >= manager->export_input_x && col < manager->export_input_x + manager->export_input_w) {
-                manager->export_crt_focus = false;
-                m->dirty = true;
-            }
-        }
+        mux_export_dialog_mouse(m, b, col, row, release);
+        return;
+    }
+    if (manager->editing) {
+        mux_manager_form_mouse(m, b, col, row, release);
         return;
     }
     if (manager->export_step && manager->export_step != EXPORT_RANGE) return;

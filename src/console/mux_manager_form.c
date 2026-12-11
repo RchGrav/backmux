@@ -75,8 +75,33 @@ static bool failing(struct mux *m, int f, char *why, size_t n) {
     return !def_of(g)->check(m, f, why, n);
 }
 
+static void open_form_browser(struct mux_manager *g) {
+    char dir[BACKMUX_PATH_MAX];
+    const char *cur = g->form_value[FORM_WORKING];
+    const char *init = (cur[0] && folder_browser_resolve_path(cur, NULL, dir, sizeof(dir))) ? dir : NULL;
+    folder_browser_open(&g->form_browser, init);
+}
+
+static void apply_form_browser(struct mux_manager *g, enum folder_browser_action act) {
+    if (act == FB_SELECTED) {
+        snprintf(g->form_value[FORM_WORKING], sizeof(g->form_value[FORM_WORKING]), "%s",
+                 folder_browser_path(&g->form_browser));
+        g->form_field = FORM_WORKING;
+        g->form_cursor = strlen(g->form_value[FORM_WORKING]);
+        g->form_why[FORM_WORKING][0] = '\0';
+        g->status[0] = '\0';
+        folder_browser_close(&g->form_browser);
+    } else if (act == FB_CANCELLED) {
+        folder_browser_close(&g->form_browser);
+    }
+}
+
 void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
+    if (g->form_browser.open) {
+        apply_form_browser(g, folder_browser_key(&g->form_browser, key, len));
+        return;
+    }
     const struct page_def *d = def_of(g);
     char *value = g->form_value[g->form_field], why[160];
     int modifier;
@@ -84,6 +109,8 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     if (len == 1 && key[0] == 27) {
         g->editing = false;
         g->status[0] = '\0';
+    } else if (g->page == PAGE_PROCESS && g->form_field == FORM_WORKING && len == 1 && key[0] == 15) {
+        open_form_browser(g);
     } else if (arrow == 'A' || (len == 3 && !memcmp(key, "\033[Z", 3))) {
         go_to(g, step_field(g, g->form_field, -1));
     } else if (arrow == 'B' || (len == 1 && key[0] == '\t')) {
@@ -104,8 +131,30 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     }
 }
 
+void mux_manager_form_mouse(struct mux *m, int b, int col, int row, bool release) {
+    struct mux_manager *g = m->manager;
+    if (!g || !g->editing) return;
+    if (g->form_browser.open) {
+        apply_form_browser(g, folder_browser_mouse(&g->form_browser, b, col, row, release));
+        m->dirty = true;
+        return;
+    }
+    if (!release && (b & ~28) == 0 && g->form_browse_rect.w > 0 &&
+        row == g->form_browse_rect.y && col >= g->form_browse_rect.x &&
+        col < g->form_browse_rect.x + g->form_browse_rect.w) {
+        g->form_field = FORM_WORKING;
+        open_form_browser(g);
+        m->dirty = true;
+    }
+}
+
 void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
     struct mux_manager *g = m->manager;
+    g->form_browse_rect = (struct folder_rect){0};
+    if (g->form_browser.open) {
+        folder_browser_draw(&g->form_browser, m, want);
+        return;
+    }
     const struct page_def *d = def_of(g);
     char why[PAGE_FIELDS][160], title[ALIAS_MAX_LEN + 48], hint[200];
     bool bad[PAGE_FIELDS], choices = false;
@@ -134,13 +183,23 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
         enum page_field_kind kind = d->kind(g, f);
         const char *value = g->form_value[f], *empty = d->empty ? d->empty(f) : NULL;
         const char *shown = value[0] ? value : empty ? empty : "";
+        bool has_browse = g->page == PAGE_PROCESS && f == FORM_WORKING && width > 18;
+        int field_w = has_browse ? width - 12 : width;
         mux_put(m, row, x + 2, label, d->label(g, f), on ? &ST_HEAD : &ST_BOX);
-        if (on) comp_fill(m->comp, row, x + 2 + label, width, &ST_NB_EDIT);
+        if (on) comp_fill(m->comp, row, x + 2 + label, field_w, &ST_NB_EDIT);
         if (on && kind == PAGE_TEXT) /* empty: what empty means, with the cursor at its start */
-            mux_field_draw(m, want, row, x + 2 + label, width, shown, value[0] ? g->form_cursor : 0, &ST_NB_EDIT);
+            mux_field_draw(m, want, row, x + 2 + label, field_w, shown, value[0] ? g->form_cursor : 0, &ST_NB_EDIT);
         else
-            mux_put(m, row, x + 2 + label, width, shown,
+            mux_put(m, row, x + 2 + label, field_w, shown,
                     on ? &ST_NB_EDIT : kind == PAGE_FIXED || !value[0] ? &ST_BOX_DIM : &ST_BOX);
+        if (has_browse) {
+            int bx = x + 2 + label + field_w + 1;
+            const char *blbl = "[ Browse\u2026 ]";
+            int bw = mux_text_cols(blbl);
+            mux_put(m, row, bx, bw, blbl, on ? &ST_KEY : &ST_BOX_DIM);
+            g->form_browse_rect = (struct folder_rect){row, bx, bw, 1};
+            want->mouse = BACKMUX_MOUSE_DRAG;
+        }
         if (bad[f] && row + 1 < y + h - 3) {
             char line[170];
             snprintf(line, sizeof(line), "! %.166s", why[f]);
@@ -150,9 +209,10 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
     const char *about = d->hint ? d->hint(m, g->form_field, hint, sizeof(hint)) : NULL;
     mux_put(m, y + h - 3, x + 2, w - 4, g->status[0] ? g->status : about ? about : "", g->status[0] ? &ST_BAD : &ST_BOX_DIM);
     int used = 0;
-    const char *keys[][2] = {{"Up/Down", "Field"}, {"Space", "Change"}, {"Ctrl-U", "Clear"}, {"Enter", "Save"}, {"Esc", "Cancel"}};
+    const char *keys[][2] = {{"Up/Down", "Field"}, {"Space", "Change"}, {"Ctrl-O", "Browse"}, {"Ctrl-U", "Clear"}, {"Enter", "Save"}, {"Esc", "Cancel"}};
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
         if (i == 1 && !choices) continue;
+        if (i == 2 && !(g->page == PAGE_PROCESS && g->form_field == FORM_WORKING)) continue;
         used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, keys[i][0], &ST_KEY) + 1;
         used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, keys[i][1], &ST_BOX_DIM) + 2;
     }

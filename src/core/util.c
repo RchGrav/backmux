@@ -17,6 +17,15 @@ _Noreturn void backmux_die_errno(const char *msg) {
 }
 
 /* Truncation is ENAMETOOLONG, never a silently shortened path. */
+bool backmux_has_control_chars(const char *s) {
+    if (!s) return false;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p < 0x20 || *p == 0x7f) return true;
+        if (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f) return true; /* UTF-8 C1 U+0080..U+009F */
+    }
+    return false;
+}
+
 int backmux_checked_snprintf(char *dst, size_t n, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
