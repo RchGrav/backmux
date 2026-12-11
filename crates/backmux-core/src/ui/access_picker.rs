@@ -202,14 +202,18 @@ impl AccessPicker {
             let style = if i == self.sel { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
             lines.push(Line::from(Span::styled(text, style)));
         }
-        let mut folders = format!("Folders: {} (this folder)", self.cwd.display());
-        for f in &self.folders {
-            folders.push_str(&format!(" · {f}"));
-        }
         if self.selected().is_some_and(|r| r.name == "system") {
-            folders = "Folders: every folder you can use (the system role has no sandbox)".to_string();
+            lines.push(Line::from(Span::raw(fit(
+                "Folders: every folder you can use (the system role has no sandbox)".to_string(),
+            ))));
+        } else {
+            // One folder per line; a long path keeps its end, where the folder's name is.
+            let cwd = self.cwd.display().to_string();
+            lines.push(Line::from(Span::raw(fit_tail("Folders: ", &cwd, " (this folder)", w))));
+            for f in &self.folders {
+                lines.push(Line::from(Span::raw(fit_tail("         ", f, " (added)", w))));
+            }
         }
-        lines.push(Line::from(Span::raw(fit(folders))));
         if let Some(text) = &self.typing {
             lines.push(Line::from(Span::raw(fit(format!("Add folder: {text}▏  (Enter add · Esc cancel)")))));
         }
@@ -235,6 +239,20 @@ impl AccessPicker {
         }
         lines
     }
+}
+
+/// `head` + `path` + `tail` in `width` columns; a path too long loses its
+/// start (shown as `…`), so the folder's own name stays visible.
+fn fit_tail(head: &str, path: &str, tail: &str, width: usize) -> String {
+    let room = width.saturating_sub(head.chars().count() + tail.chars().count());
+    let n = path.chars().count();
+    let shown = if n <= room {
+        path.to_string()
+    } else {
+        let keep = room.saturating_sub(1);
+        format!("…{}", path.chars().skip(n - keep).collect::<String>())
+    };
+    format!("{head}{shown}{tail}").chars().take(width).collect()
 }
 
 #[cfg(test)]

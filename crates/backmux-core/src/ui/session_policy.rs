@@ -190,11 +190,13 @@ impl Session {
             }
             PolicyChoice::Named(name) if self.sandboxed => format!("Permissions: policy {name}."),
             PolicyChoice::Named(name) => {
-                let allows_any = resolve_home_dir()
+                let spec = resolve_home_dir()
                     .ok()
-                    .and_then(|home| load_policy(&home, &name).ok())
-                    .is_some_and(|s| s.allows_any_tool());
-                if allows_any {
+                    .and_then(|home| load_policy(&home, &name).ok());
+                let allows_any = spec.as_ref().is_some_and(|s| s.allows_any_tool());
+                if spec.as_ref().is_some_and(|s| s.sandbox == Some(false)) {
+                    format!("Permissions: policy {name}. This agent is not sandboxed, as the policy sets.")
+                } else if allows_any {
                     format!(
                         "Permissions: policy {name}. Warning: this agent is not sandboxed; allow rules ask instead and sandbox settings do not apply."
                     )

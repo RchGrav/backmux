@@ -39,7 +39,9 @@ fail() {
 }
 
 # 1. Help page renders cleanly.
-"$BM" interface --help | grep -q 'Open the Backmux interface' || fail "interface --help missing summary"
+# Read the whole page first: grep -q quits early, and with pipefail a late write's SIGPIPE fails the check.
+help_page="$("$BM" interface --help)"
+grep -q 'Open the Backmux interface' <<<"$help_page" || fail "interface --help missing summary"
 
 # 2. Non-TTY invocation fails cleanly with an error message.
 if "$BM" interface </dev/null >/dev/null 2>"$TMP/notty.err"; then
