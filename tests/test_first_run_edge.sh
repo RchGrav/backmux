@@ -190,7 +190,7 @@ chmod 500 "$h3/.config/backmux"
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-ro failed"
 expect "$h3" edge-ro 'No agent harnesses found'
-send_case "$h3" edge-ro -k Down -k Down -k Down -k Down -k Down -k Enter
+send_case "$h3" edge-ro -k Down -k Down -k Down -k Down -k Down -k Down -k Enter
 expect "$h3" edge-ro 'Could not save settings'
 if peek_case "$h3" edge-ro | grep -q 'Saved defaults'; then
   fail "read-only config dir printed 'Saved defaults'"
@@ -220,9 +220,9 @@ EOF
   -- "$BM" interface >/dev/null) || fail "detach edge-fail failed"
 expect "$h4" edge-fail 'Start with Claude Code?'
 send_case "$h4" edge-fail -k Enter
-expect "$h4" edge-fail 'What should bare backmux open?'
+expect "$h4" edge-fail 'How should Claude Code run by default?'
 send_case "$h4" edge-fail -k Enter
-expect "$h4" edge-fail 'Agent access'
+expect "$h4" edge-fail 'What should bare backmux open?'
 send_case "$h4" edge-fail -k Enter
 expect "$h4" edge-fail 'Install failed'
 if cfg_get "$h4" default-agent >/dev/null 2>&1; then
@@ -370,9 +370,9 @@ rm -f "$WORK/.probed-h7"
   -- "$BM" interface >/dev/null) || fail "detach edge-fr-fail failed"
 expect "$h7" edge-fr-fail 'Start with Google Antigravity? (installed, signed in)'
 send_case "$h7" edge-fr-fail -k Enter
-expect "$h7" edge-fr-fail 'What should bare backmux open?'
+expect "$h7" edge-fr-fail 'How should Google Antigravity run by default?'
 send_case "$h7" edge-fr-fail -k Enter
-expect "$h7" edge-fr-fail 'Agent access'
+expect "$h7" edge-fr-fail 'What should bare backmux open?'
 send_case "$h7" edge-fr-fail -k Enter
 expect "$h7" edge-fr-fail 'Authentication required (-32000)'
 expect "$h7" edge-fr-fail "Run 'agy login' to sign in."
@@ -453,8 +453,8 @@ mkdir -p "$h10"
 expect "$h10" edge-split80 'SPLIT80>'
 expect "$h10" edge-split80 'Ctrl-Space /: agents and setup'
 send_case "$h10" edge-split80 -k C-Space -k '/'
-expect "$h10" edge-split80 'No agent harnesses found'
-expect "$h10" edge-split80 'without agents:'
+expect "$h10" edge-split80 'No agent harnesses'
+expect "$h10" edge-split80 'terminal multiplexer:'
 expect "$h10" edge-split80 'No agents (terminal multiplexer only)'
 expect "$h10" edge-split80 'setup · /wizard for settings'
 s10="$(peek_case "$h10" edge-split80)"
