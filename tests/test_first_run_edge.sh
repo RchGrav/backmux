@@ -43,30 +43,38 @@ stop_home_brokers() {
     HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" \
       XDG_CONFIG_HOME="$bm_home/.config" "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
   done
-  python3 - "$bm_home/.local/state/backmux/sandbox" <<'PY' >/dev/null 2>&1 || true
-import fcntl, glob, os, sys
+  python3 - "$bm_home/.local/state/backmux/sandbox" <<'PY' >/dev/null
+import fcntl, glob, os, signal, sys
+signal.signal(signal.SIGALRM, lambda s, f: (_ for _ in ()).throw(TimeoutError()))
+bad = False
 for lp in glob.glob(os.path.join(sys.argv[1], "*", "lock")):
+    folder = os.path.basename(os.path.dirname(lp))
+    try: fd = os.open(lp, os.O_RDONLY)
+    except OSError: continue
     try:
-        fd = os.open(lp, os.O_RDONLY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
+        signal.alarm(5); fcntl.flock(fd, fcntl.LOCK_EX)
+    except TimeoutError:
+        parts = folder.split(".")
+        lpid = parts[1] if len(parts) >= 2 and parts[1].isdigit() else "unknown"
+        sys.stderr.write(f"stop_home_brokers: timed out waiting for {lp} (launcher pid {lpid}, folder {folder})\n")
+        bad = True
+    except OSError: pass
+    finally: signal.alarm(0); os.close(fd)
+if bad: sys.exit(1)
 PY
 }
 
 cleanup() {
-  local sub
+  local sub rc=0
   for sub in "$TEST_ROOT"/case-*; do
     [ -d "$sub" ] || continue
     chmod -R u+rwx "$sub" >/dev/null 2>&1 || true
-    stop_home_brokers "$sub"
+    stop_home_brokers "$sub" || rc=1
     HOME="$sub" XDG_STATE_HOME="$sub/.local/state" XDG_CONFIG_HOME="$sub/.config" \
       "$BM" purge all >/dev/null 2>&1 || true
   done
   rm -rf "$TEST_ROOT"
+  [ "$rc" -eq 0 ] || exit 1
 }
 trap cleanup EXIT
 

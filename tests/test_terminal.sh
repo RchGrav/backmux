@@ -282,15 +282,26 @@ check_recording_size() {
 # Local clipboard helpers, wrapped OAuth URLs, pane OSC 52, and Alt-drag over
 # mouse-enabled programs all reach the system clipboard without line breaks.
 test_clipboard_helpers_and_program_osc52() {
-  local bin="$TEST_ROOT/clipbin" out="$TEST_ROOT/clipbin/xclip.out" url col row end_col end_row i # out: where the root lane's throwaway user can write
+  local bin="$TEST_ROOT/clipbin" out="$TEST_ROOT/clipbin/clip.out" clip_prefix="-selection clipboard:" url col row end_col end_row i # out: where the root lane's throwaway user can write
   mkdir -p "$bin" && chmod 777 "$bin" || return 1
-  cat >"$bin/xclip" <<EOF || return 1
+  if [ "$(uname -s)" = Darwin ]; then
+    clip_prefix="pbcopy:"
+    cat >"$bin/pbcopy" <<EOF || return 1
+#!/bin/sh
+printf 'pbcopy:' >"$out.tmp"
+cat >>"$out.tmp"
+mv "$out.tmp" "$out"
+EOF
+    chmod +x "$bin/pbcopy" || return 1
+  else
+    cat >"$bin/xclip" <<EOF || return 1
 #!/bin/sh
 printf '%s:' "\$*" >"$out.tmp"
 cat >>"$out.tmp"
 mv "$out.tmp" "$out"
 EOF
-  chmod +x "$bin/xclip" || return 1
+    chmod +x "$bin/xclip" || return 1
+  fi
   url="https://auth.example.test/oauth2/authorize?client_id=backmux&code=TOKEN1234567890ABCDEF"
   "$BACKMUX_TEST_BIN" detach --size 34 14 --name oauth-pane -- /bin/sh >/dev/null || return 1
 
@@ -310,7 +321,7 @@ EOF
   end_col=$((end_col + 5))
   "$BACKMUX_TEST_BIN" send clip-ws --mouse "press,$col,$row" --mouse "drag,$end_col,$end_row" --mouse "release,$end_col,$end_row" || return 1
   for i in $(seq 1 30); do [ -f "$out" ] && break; sleep 0.1; done
-  [ "$(cat "$out" 2>/dev/null)" = "-selection clipboard:$url" ] ||
+  [ "$(cat "$out" 2>/dev/null)" = "${clip_prefix}$url" ] ||
     { echo "wrapped URL copy mismatch: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
 
   rm -f "$out"
@@ -324,7 +335,7 @@ EOF
   "$BACKMUX_TEST_BIN" wait clip-ws --match 'osc-app' --timeout 5000 >/dev/null || { echo "osc-app is not shown: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
   "$BACKMUX_TEST_BIN" send clip-ws -k Enter || return 1
   for i in $(seq 1 100); do [ -f "$out" ] && break; sleep 0.1; done
-  [ "$(cat "$out" 2>/dev/null)" = "-selection clipboard:PROGRAM-OSC52" ] ||
+  [ "$(cat "$out" 2>/dev/null)" = "${clip_prefix}PROGRAM-OSC52" ] ||
     { echo "program OSC 52 not forwarded: $(cat "$out" 2>/dev/null) (panes: $(mux_slots))" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
 
   rm -f "$out"
@@ -333,7 +344,7 @@ EOF
   end_col=$((col + 14))
   "$BACKMUX_TEST_BIN" send clip-ws --text "$(printf '\033[<8;%d;%dM\033[<40;%d;%dM\033[<8;%d;%dm' "$((col + 1))" "$((row + 1))" "$end_col" "$((row + 1))" "$end_col" "$((row + 1))")" || return 1
   for i in $(seq 1 30); do [ -f "$out" ] && break; sleep 0.1; done
-  [ "$(cat "$out" 2>/dev/null)" = "-selection clipboard:MOUSE-TUI-CODE" ] ||
+  [ "$(cat "$out" 2>/dev/null)" = "${clip_prefix}MOUSE-TUI-CODE" ] ||
     { echo "Alt-drag over mouse TUI failed: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
   "$BACKMUX_TEST_BIN" end clip-ws oauth-pane osc-app >/dev/null 2>&1 || true
 }

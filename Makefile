@@ -255,10 +255,11 @@ install: backmux
 		true; \
 	elif [ -n "$(DESTDIR)" ]; then \
 		echo "Skipping AppArmor setup (DESTDIR is set)."; \
-	elif [ "$$(id -u)" != "0" ]; then \
-		echo "Skipping AppArmor setup (not root); run: sudo $(BINDIR)/backmux sandbox setup"; \
 	elif [ ! -d /etc/apparmor.d ]; then \
 		echo "Skipping AppArmor setup (/etc/apparmor.d not present)."; \
+	elif [ "$$(id -u)" != "0" ]; then \
+		echo "Skipping AppArmor setup (not root; $(BINDIR)/backmux is not root-owned)."; \
+		echo "Install backmux into a folder only root can write (for example: sudo make install PREFIX=/usr/local), remove any user-writable copy (such as ~/.local/bin/backmux), and run 'sudo <installed-bin> sandbox setup'."; \
 	else \
 		"$(BINDIR)/backmux" sandbox setup || true; \
 	fi
@@ -316,6 +317,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
 	@$(MAKE) shim-oauth-test
+	@$(MAKE) home-test
 	@$(MAKE) screen-test
 	@$(MAKE) marks-test
 	@$(MAKE) lines-test
@@ -346,6 +348,10 @@ network-test: tests/network_test.c src/store/networks.c src/store/settings.c src
 shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB) $(TH_SYSLIBS)
 	@./shim-oauth-test
+
+home-test: tests/home_test.c src/platform/paths.c src/core/util.c src/core/json.c $(wildcard include/backmux/*.h)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o home-test tests/home_test.c src/platform/paths.c src/core/util.c src/core/json.c
+	@./home-test
 
 marks-test: tests/marks_test.c $(SCREEN_TEST_SRCS) $(wildcard include/backmux/*.h) $(VTERM_OBJS)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o marks-test tests/marks_test.c $(SCREEN_TEST_SRCS) $(VTERM_OBJS) -lpthread
@@ -387,9 +393,9 @@ lint:
 -include $(wildcard obj/*.d obj/*/*.d obj-test/*.d obj-test/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test crt-frame-test network-test viewer-test viewer-demo shim-oauth-test
+	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test crt-frame-test network-test viewer-test viewer-demo shim-oauth-test home-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test network-test viewer-test shim-oauth-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test network-test viewer-test shim-oauth-test home-test print-version
 
 obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)
