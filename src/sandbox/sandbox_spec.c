@@ -453,17 +453,24 @@ void backmux_sandbox_filter_env(void) {
     backmux_sandbox_filter_env_cfg(NULL);
 }
 
-void backmux_sandbox_close_extra_fds(int keep_fd) {
+void backmux_sandbox_close_extra_fds_keep2(int keep1, int keep2) {
+    if (keep1 <= 2) keep1 = -1;
+    if (keep2 <= 2 || keep2 == keep1) keep2 = -1;
+    if (keep1 < 0 && keep2 > 2) { keep1 = keep2; keep2 = -1; }
+    if (keep1 > 2 && keep2 > 2 && keep1 > keep2) { int t = keep1; keep1 = keep2; keep2 = t; }
 #if defined(__linux__) && defined(SYS_close_range)
-    bool closed_via_range = false;
-    if (keep_fd > 2) {
-        long r1 = (keep_fd > 3) ? syscall(SYS_close_range, 3U, (unsigned int)(keep_fd - 1), 0U) : 0;
-        long r2 = syscall(SYS_close_range, (unsigned int)(keep_fd + 1), ~0U, 0U);
-        if (r1 == 0 && r2 == 0) closed_via_range = true;
+    long r1 = 0, r2 = 0, r3 = 0;
+    if (keep1 < 0) {
+        r1 = syscall(SYS_close_range, 3U, ~0U, 0U);
+    } else if (keep2 < 0) {
+        r1 = (keep1 > 3) ? syscall(SYS_close_range, 3U, (unsigned int)(keep1 - 1), 0U) : 0;
+        r2 = syscall(SYS_close_range, (unsigned int)(keep1 + 1), ~0U, 0U);
     } else {
-        if (syscall(SYS_close_range, 3U, ~0U, 0U) == 0) closed_via_range = true;
+        r1 = (keep1 > 3) ? syscall(SYS_close_range, 3U, (unsigned int)(keep1 - 1), 0U) : 0;
+        r2 = (keep2 > keep1 + 1) ? syscall(SYS_close_range, (unsigned int)(keep1 + 1), (unsigned int)(keep2 - 1), 0U) : 0;
+        r3 = syscall(SYS_close_range, (unsigned int)(keep2 + 1), ~0U, 0U);
     }
-    if (closed_via_range) return;
+    if (r1 == 0 && r2 == 0 && r3 == 0) return;
 #endif
     DIR *d = opendir("/proc/self/fd");
 #ifdef __APPLE__
@@ -476,7 +483,7 @@ void backmux_sandbox_close_extra_fds(int keep_fd) {
             if (ent->d_name[0] == '.') continue;
             char *end = NULL;
             long fd = strtol(ent->d_name, &end, 10);
-            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == keep_fd) continue;
+            if (!end || *end != '\0' || fd <= 2 || fd == dfd || fd == keep1 || fd == keep2) continue;
             close((int)fd);
         }
         closedir(d);
@@ -484,7 +491,7 @@ void backmux_sandbox_close_extra_fds(int keep_fd) {
     }
     long max_fd = sysconf(_SC_OPEN_MAX);
     if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
-    for (int fd = 3; fd < (int)max_fd; fd++) {
-        if (fd != keep_fd) close(fd);
-    }
+    for (int fd = 3; fd < (int)max_fd; fd++) if (fd != keep1 && fd != keep2) close(fd);
 }
+
+void backmux_sandbox_close_extra_fds(int keep_fd) { backmux_sandbox_close_extra_fds_keep2(keep_fd, -1); }
