@@ -6856,8 +6856,8 @@ test_send_mouse_off_is_reported() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_console_close.sh"
 # shellcheck source=tests/test_signal_wait.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_signal_wait.sh"
-# shellcheck source=tests/test_broker_events.sh
-. "$(dirname "${BASH_SOURCE[0]}")/test_broker_events.sh"
+# shellcheck source=tests/test_event_waits.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_event_waits.sh"
 # shellcheck source=tests/test_help.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_help.sh"
 # shellcheck source=tests/test_terminal.sh
@@ -7214,7 +7214,7 @@ run_test "the FIFO console keeps full capability" test_fifo_console_full_capabil
 run_test "a closed terminal is reported at once, in both console modes" test_console_closed_terminal_is_reported
 run_test "send --wait is let go when the program closes its terminal" test_send_wait_lets_go_when_the_terminal_closes
 run_test "a restarted process keeps its console while the previous run's broker finishes, in both console modes" test_restart_keeps_its_console
-register_signal_wait_tests; register_broker_event_tests
+register_signal_wait_tests; register_event_wait_tests
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
 run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame

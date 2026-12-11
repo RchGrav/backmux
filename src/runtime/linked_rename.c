@@ -46,14 +46,21 @@ static bool stop_link(const struct backmux_store *store, const char *old) {
     snprintf(sock, sizeof(sock), "%s.sock", old);
     int fd = linked_socket(store, sock, false);
     if (fd < 0) return true; /* not connected now */
-    bool asked = backmux_write_all(fd, LINKED_RENAMED, strlen(LINKED_RENAMED)) == 0;
+    /* The serving side removes the socket once the exchange ends: its removal
+     * from the links folder wakes each look (set before asking). Where the
+     * folder cannot be watched (out of inotify watches), look every 50 ms. */
+    char links[BACKMUX_PATH_MAX];
+    struct backmux_event_watch w;
+    backmux_event_watch_init(&w);
+    bool watched = backmux_checked_snprintf(links, sizeof(links), "%s/links", store->base) == 0 && backmux_event_watch_add_dir(&w, links);
+    bool asked = backmux_write_all(fd, LINKED_RENAMED, strlen(LINKED_RENAMED)) == 0, gone = false;
     close(fd);
-    for (int waited = 0; asked && waited < STOP_WAIT_MS; waited += 50) {
-        if (!exists(store, old, ".sock")) return true;
-        struct timespec ts = {0, 50 * 1000000L};
-        nanosleep(&ts, NULL);
+    for (int64_t until = backmux_monotonic_ms() + STOP_WAIT_MS, left; asked && !(gone = !exists(store, old, ".sock"));) {
+        if ((left = until - backmux_monotonic_ms()) <= 0) break;
+        (void)backmux_event_watch_wait(&w, watched ? (int)left : (int)(left < 50 ? left : 50));
     }
-    return false;
+    backmux_event_watch_close(&w);
+    return gone;
 }
 
 int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name) {
