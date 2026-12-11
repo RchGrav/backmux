@@ -1,6 +1,7 @@
 /* console/mux_draw.c - drawing a frame: panes, split lines, name bars,
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
+#include "mux_fx.h"
 #include "mux_agent_color.h"
 #include "mux_links.h"
 #include "mux_approval.h"
@@ -402,6 +403,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
  * the pane list or the Record Manager, which are up alone; the keys, the
  * bar; then the frame goes out. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
+    mux_fx_apply_pane(m, want);
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
@@ -412,12 +414,16 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     } else if (m->fl == FL_MANAGER) {
         mux_manager_look(m);
         mux_manager_draw(m, want);
+    } else if (m->fl == FL_FX) {
+        mux_fx_menu_draw(m);
+        want->cursor_visible = false;
     }
     if (m->help) {
         mux_draw_help(m);
         want->cursor_visible = false;
     }
     mux_approval_draw(m);
+    mux_fx_osd_draw(m);
     if (mux_bar_on(m)) {
         mux_draw_bar(m);
         for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */
@@ -426,6 +432,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
                                m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT);
     } else if (!(m->active && m->active->visible) && m->now < m->notice_until)
         mux_put(m, m->trows - 1, 0, m->tcols, m->notice, &ST_BAD); /* no pane to say it in */
+    mux_fx_apply_screen(m, want);
     char *buf = NULL;
     size_t len = 0, cap = 0;
     if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);
@@ -435,7 +442,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
 void mux_render(struct mux *m) {
     mux_advertise(m);
     if (m->fl != FL_MANAGER && m->manager) mux_manager_close(m);
-    if (mux_manager_moving(m)) m->dirty = true;
+    if (mux_manager_moving(m) || mux_fx_needs_frame(m)) m->dirty = true;
     if (!m->dirty) return;
     m->dirty = false;
     struct comp_want want;

@@ -141,10 +141,10 @@ bool mux_take_adds(const struct mux *m);
 /* mux_end.c: ending a pane's process (the prefix then k, its name bar's x). */
 bool mux_pane_idle_shell(struct mux *m, struct pane *p);
 void mux_pane_let_go(struct mux *m, struct pane *p);    /* it leaves; its process runs on */
-void mux_end_pane(struct mux *m, struct pane *p);       /* it leaves; backmux end, not waited for */
-void mux_end_ask(struct mux *m, struct pane *p);        /* an idle shell ends; else "End NAME? y/n" */
+void mux_end_pane(struct mux *m, struct pane *p);       /* direct end (mux_take_place); backmux end, not waited for */
+void mux_end_ask(struct mux *m, struct pane *p);        /* idle shell ends (with vortex if fx and fx-kill are on); else asks */
 void mux_end_answer(struct mux *m, bool yes);
-void mux_kill_pane(struct mux *m, struct pane *p);      /* it leaves; backmux kill, not waited for */
+void mux_kill_pane(struct mux *m, struct pane *p);      /* leaves (with vortex if fx and fx-kill are on); backmux kill */
 void mux_pane_detach(struct mux *m, struct pane *p);    /* mux_keys.c: it lets go, as the prefix then ] */
 
 #endif
