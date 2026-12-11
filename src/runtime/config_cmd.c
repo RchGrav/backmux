@@ -18,7 +18,7 @@ static const char config_usage[] =
     "          default-agent ID, start shell|interface, wizard done|skipped,\n"
     "          export-crt on|off, fx on|off, fx-speed slow|medium|fast,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-    "          fx-tui on|off, fx-weather on|off\n";
+    "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 typedef int (*setting_parse)(int argc, char **argv, char *out, size_t n);
@@ -182,6 +182,18 @@ static int parse_fx_weather_value(int argc, char **argv, char *out, size_t n) {
     return parse_one_of("fx-weather", "on", "off", argc, argv, out, n);
 }
 
+/* The terminal's background as #RRGGBB, saved as given with the #. */
+static int parse_fx_bg_value(int argc, char **argv, char *out, size_t n) {
+    const char *v = argc == 1 ? argv[0] : "";
+    if (*v == '#') v++;
+    if (argc != 1 || strlen(v) != 6 || strspn(v, "0123456789abcdefABCDEF") != 6) {
+        fprintf(stderr, "backmux: error: fx-bg is a color as #RRGGBB (for example #000000)\n");
+        return -1;
+    }
+    snprintf(out, n, "#%s", v);
+    return 0;
+}
+
 /* Default ACP registry agent ID for backmux interface startup; empty clears it. */
 static int parse_default_agent_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1) {
@@ -223,6 +235,7 @@ static const struct setting {
     {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
     {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
     {"fx-weather", parse_fx_weather_value, "fx-weather is unset: load-driven storm and post-storm ripple run when fx is on"},
+    {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
 };
 
 static const struct setting *find_setting(const char *name) {

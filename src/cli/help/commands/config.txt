@@ -6,7 +6,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           default-agent <id>, start shell|interface, wizard done|skipped,
           export-crt on|off, fx on|off, fx-speed slow|medium|fast,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
-          fx-tui on|off, fx-weather on|off
+          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB
 
 Change your defaults
 
@@ -112,6 +112,12 @@ Read or change user defaults in ~/.config/backmux/config.
     leaves puddles that ripple under typing, and the ground dries over an
     hour or two. Wind carries rain to a quieter neighbor. The Effects menu
     shows the active pane's weather.
+
+  fx-bg #RRGGBB
+    The terminal's background color, for effects that fade into it. When
+    unset, backmux asks the terminal; one that does not answer (Windows
+    Terminal before 1.22) is taken to be black, and the storm draws no
+    clouds. Set it when the effects end on another shade than the screen.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

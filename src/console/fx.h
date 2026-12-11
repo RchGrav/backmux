@@ -60,6 +60,9 @@ void fx_free(struct fx *f);
  * shade the default background and are drawn only once it is known: on a
  * guess, their edges would show as boxes of the guessed color. */
 void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]);
+/* The same colors as a host's best guess, not known: they stand in for the
+ * default colors, but the looks that need the real ones are left out. */
+void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]);
 
 /* The kind's name (the names in the list above), and the kind a name
  * gives: -1 for a name that is not one of them. */

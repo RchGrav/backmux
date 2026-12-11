@@ -120,7 +120,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          default-agent ID, start shell|interface, wizard done|skipped,\n"
      "          export-crt on|off, fx on|off, fx-speed slow|medium|fast,\n"
      "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-     "          fx-tui on|off, fx-weather on|off"},
+     "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
     {"network", NULL, 1, -1, SPEC_OWN_HELP,
