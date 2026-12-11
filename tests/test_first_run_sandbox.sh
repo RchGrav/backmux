@@ -310,6 +310,8 @@ end_case "$h2" sb-def-sh
   -e "PATH=$h2/bin:/usr/bin:/bin" -e USER=defuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach sb-def-ui failed"
+expect "$h2" sb-def-ui 'Agent access'
+send_case "$h2" sb-def-ui -k Enter
 expect "$h2" sb-def-ui '· ready'
 if peek_case "$h2" sb-def-ui | grep -q 'Start with '; then
   fail "default-agent set still ran first-run setup: $(peek_case "$h2" sb-def-ui)"

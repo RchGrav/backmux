@@ -68,6 +68,10 @@ fn f_adds_an_existing_folder_and_x_removes_it() {
     p.handle_key(KeyCode::Enter, &home);
     let want = extra.canonicalize().unwrap().to_string_lossy().into_owned();
     assert!(matches!(p.handle_key(KeyCode::Enter, &home), AccessAction::Start { folders, .. } if folders == vec![want.clone()]));
+    // At a narrow width the added folder keeps the end of its path.
+    let shown: Vec<String> = p.render_lines(30).iter().map(ToString::to_string).collect();
+    let added = shown.iter().find(|l| l.contains("(added)")).expect("added folder line");
+    assert!(added.ends_with("/extra (added)") && added.chars().count() <= 30, "{added:?}");
     p.handle_key(KeyCode::Char('x'), &home);
     assert!(matches!(p.handle_key(KeyCode::Enter, &home), AccessAction::Start { folders, .. } if folders.is_empty()));
     let _ = std::fs::remove_dir_all(&home);

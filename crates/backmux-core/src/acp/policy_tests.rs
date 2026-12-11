@@ -160,11 +160,14 @@ fn default_policy_fallback_ensure_no_overwrite_and_list() {
     assert_eq!(loaded.permission_for(ToolKind::Execute), PermissionDecision::Deny);
     assert_eq!(loaded.permission_for(ToolKind::Read), PermissionDecision::Ask);
 
-    // Listing sorts valid names and always includes default.
+    // Listing sorts valid names and always includes the built-in policies.
     fs::write(dir.join("zebra.txt"), "sandbox off\n").unwrap();
     fs::write(dir.join("alpha.txt"), "sandbox on\n").unwrap();
     fs::write(dir.join("BadName.txt"), "sandbox on\n").unwrap();
-    assert_eq!(list_policy_names(&home), vec!["alpha", "default", "zebra"]);
+    assert_eq!(
+        list_policy_names(&home),
+        vec!["alpha", "default", "open-network", "system", "zebra"]
+    );
 
     let _ = fs::remove_dir_all(&home);
 }

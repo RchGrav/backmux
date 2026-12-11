@@ -98,7 +98,7 @@ open_ui acc-def
 expect acc-def 'policy: default' 20000
 case "$(serve_args)" in *'--policy default'*) ;; *) fail "default role not passed: $(serve_args)" ;; esac
 "$BM" send acc-def 'tools' --enter >/dev/null
-expect acc-def 'Removed\.'
+expect acc-def 'Removed.'
 close_ui acc-def
 
 # 3. The system role runs without a sandbox and still needs no answer.
@@ -110,7 +110,7 @@ expect acc-sys 'policy: system' 20000
 expect acc-sys 'not sandboxed'
 case "$(serve_args)" in *'--policy system'*) ;; *) fail "system role not passed: $(serve_args)" ;; esac
 "$BM" send acc-sys 'tools' --enter >/dev/null
-expect acc-sys 'Removed\.'
+expect acc-sys 'Removed.'
 close_ui acc-sys
 
 # 4. Esc, then a prompt: the screen opens again; f adds a folder; the queued
@@ -125,7 +125,7 @@ expect acc-dir 'Agent access for Google Antigravity'
 "$BM" send acc-dir -k Enter >/dev/null
 expect acc-dir 'extra_dir'
 "$BM" send acc-dir -k Enter >/dev/null
-expect acc-dir 'Fake reply to hello access\.' 20000
+expect acc-dir 'Fake reply to hello access.' 20000
 case "$(serve_args)" in *"--add-dir $(cd "$EXTRA" && pwd -P)"*) ;; *) fail "folder not passed: $(serve_args)" ;; esac
 close_ui acc-dir
 

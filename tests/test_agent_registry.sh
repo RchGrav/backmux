@@ -283,6 +283,10 @@ expect ui-wiz 'What should bare backmux open'
 expect ui-wiz 'Summary'
 "$BM" send ui-wiz -k Enter || fail "summary save failed"
 expect ui-wiz 'Setup saved'
+# Saving the wizard starts the default agent, so the access screen opens; Esc starts none.
+expect ui-wiz 'Agent access'
+"$BM" send ui-wiz -k Escape || fail "close access screen (ui-wiz) failed"
+expect ui-wiz 'No agent started'
 saved_def="$("$BM" config get default-agent)" || fail "wizard did not save default-agent"
 [ "$saved_def" = "slow-demo" ] || [ "$saved_def" = "reg-demo" ] \
   || fail "unexpected wizard default-agent: $saved_def"
