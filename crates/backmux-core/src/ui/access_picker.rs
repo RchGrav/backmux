@@ -35,9 +35,6 @@ pub enum AccessAction {
 
 pub struct AccessPicker {
     pub agent_id: String,
-    /// Start the agent with `/agent <agent_id>` (installs its adapter first if
-    /// needed) instead of as the default agent.
-    pub via_agent_command: bool,
     agent_label: String,
     cwd: PathBuf,
     roles: Vec<RoleEntry>,
@@ -131,7 +128,6 @@ impl AccessPicker {
     pub fn new(agent_id: &str, agent_label: &str, cwd: &Path, roles: Vec<RoleEntry>, folders: Vec<String>) -> Self {
         Self {
             agent_id: agent_id.to_string(),
-            via_agent_command: false,
             agent_label: agent_label.to_string(),
             cwd: cwd.to_path_buf(),
             roles,
