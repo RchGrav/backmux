@@ -6,8 +6,8 @@
  * Stepping aside: a click in a pane the window covers moves the window off
  * that pane instead of closing it (mux_chat.c chooses where to), and a click
  * on the window, or the keyboard back in chat, brings it back to the person's
- * place. Both moves slide over half of motion_scaled_ms() on motion.h's
- * curve, so the person sees where it went and does not wait for it. A drag
+ * place. Both moves slide over motion_scaled_ms() on motion.h's curve, as
+ * the view does, so the person sees where it went. A drag
  * or a resize while it is aside makes the place it is at the person's. */
 #include "chat_impl.h"
 #include "motion.h"
@@ -100,9 +100,7 @@ static int between(int from, int to, double e) {
 void chat_move_step(struct chat *c, int64_t now) {
     chat_refit(c);
     if (!c->moving) return;
-    /* Why half the time of other moves: the window is in the way of what was
-     * clicked, and the person waits for it to go. */
-    double t = (double)(now - c->move_start) / (motion_scaled_ms() * 0.5);
+    double t = (double)(now - c->move_start) / motion_scaled_ms();
     if (t >= 1.0) {
         c->moving = false;
         c->dirty = true;

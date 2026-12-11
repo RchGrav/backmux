@@ -434,13 +434,38 @@ void mux_advertise(struct mux *m) {
     free(buf);
 }
 
-/* A click in a pane that the chat window covers moves the window out of the
- * way instead of closing it. With one pane on screen it goes to where chat
- * starts; with more, to the largest other pane's top right. It keeps its
- * size, made smaller where it would take more than 70% of that pane: it
- * never grows. A click on the window brings it back to the place and size the
- * person gave it. Both moves slide (chat_window.c), so the person sees
- * where it went. */
+/* The window off pane p - if it covers it, or always - at the size chat
+ * starts at, to the corner of the screen nearest it that is clear of p: top
+ * right, where chat starts, with one pane; the other side with two side by
+ * side. Why corners of the screen and that size: a window that grew, shrank
+ * or stopped mid-screen with the pane it went to read as broken. */
+void mux_chat_avoid(struct mux *m, struct pane *p, bool always) {
+    struct chat *c = m->chat;
+    if (!c || !chat_visible(c) || !p || !p->visible) return;
+    int cx, cy, cw, ch, top = mux_info_on(m) ? p->brow : p->row;
+    chat_rect(c, &cx, &cy, &cw, &ch);
+    if (!always && (cx >= p->col + p->cols || cx + cw <= p->col || cy >= p->row + p->rows || cy + ch <= top)) return;
+    int x, y, w, h;
+    chat_start_place(c, &x, &y, &w, &h); /* the top right corner */
+    int right = x, left = 1, high = y, low = m->arows - h - 1 > y ? m->arows - h - 1 : y;
+    const int corner[4][2] = {{right, high}, {left, high}, {right, low}, {left, low}};
+    long best = -1;
+    for (int i = 0; i < 4; i++) {
+        int kx = corner[i][0], ky = corner[i][1];
+        if (!(kx >= p->col + p->cols || kx + w <= p->col || ky >= p->row + p->rows || ky + h <= top)) continue;
+        long d = (long)(kx - cx) * (kx - cx) + (long)(ky - cy) * (ky - cy);
+        if (best < 0 || d < best) best = d, x = kx, y = ky;
+    }
+    chat_step_aside(c, x, y, w, h, m->now); /* no corner clear (one pane): the top right */
+    m->dirty = true;
+}
+
+/* A click in a pane is the person leaving chat for it: the window goes to
+ * the size chat starts at, out of that pane's way (mux_chat_avoid), and
+ * stays open. The focus moving to a pane the window covers moves it too
+ * (mux_set_focus). A click on the window brings it back to the place and
+ * size the person gave it. Both moves slide (chat_window.c), so
+ * the person sees where it went. */
 void mux_chat_click(struct mux *m, int row, int col) {
     struct chat *c = m->chat;
     if (!c || !chat_visible(c)) return;
@@ -449,27 +474,5 @@ void mux_chat_click(struct mux *m, int row, int col) {
         m->dirty = true;
         return;
     }
-    struct pane *p = mux_pane_at(m, row, col), *other = NULL;
-    if (!p) return;
-    int cx, cy, cw, ch, top = mux_info_on(m) ? p->brow : p->row;
-    chat_rect(c, &cx, &cy, &cw, &ch);
-    if (cx >= p->col + p->cols || cx + cw <= p->col || cy >= p->row + p->rows || cy + ch <= top) return;
-    for (int i = 0; i < mux_view_w(m) * mux_view_h(m); i++) {
-        struct pane *q = m->cell[i];
-        if (q && q != p && (!other || q->rows * q->cols > other->rows * other->cols)) other = q;
-    }
-    int x, y, w, h;
-    if (!other) {
-        chat_start_place(c, &x, &y, &w, &h);
-        if (w > cw) x += w - cw, w = cw; /* at its top right corner, no larger */
-        if (h > ch) h = ch;
-    } else {
-        int otop = mux_info_on(m) ? other->brow : other->row, orows = other->row + other->rows - otop;
-        w = cw < other->cols * 7 / 10 ? cw : other->cols * 7 / 10;
-        h = ch < orows * 7 / 10 ? ch : orows * 7 / 10;
-        x = other->col + other->cols - w;
-        y = otop;
-    }
-    chat_step_aside(c, x, y, w, h, m->now);
-    m->dirty = true;
+    mux_chat_avoid(m, mux_pane_at(m, row, col), true);
 }
