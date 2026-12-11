@@ -82,7 +82,7 @@ grep -q '<nav aria-label="Recording controls" hidden>' "$TEST_ROOT/embed.html" |
 grep -q '"speed":-2.5' "$TEST_ROOT/jog.html" || fail "missing negative speed -2.5"
 grep -q '"font":"fit"' "$TEST_ROOT/jog.html" || fail "missing font fit"
 grep -q '<button type="button" data-playback disabled>' "$TEST_ROOT/jog.html" || fail "playback should be visible"
-grep -q '<div data-bmx-jog>' "$TEST_ROOT/jog.html" || fail "jog should be visible"
+grep -q '<div data-th-jog>' "$TEST_ROOT/jog.html" || fail "jog should be visible"
 grep -q '<label data-speed hidden>' "$TEST_ROOT/jog.html" || fail "speed should be hidden"
 grep -q '<label data-size hidden>' "$TEST_ROOT/jog.html" || fail "font size should be hidden"
 grep -q '<input type="range" data-scrub hidden ' "$TEST_ROOT/jog.html" || fail "scrub should be hidden"
@@ -100,7 +100,7 @@ grep -q 'data-agent-harness="no"' "$TEST_ROOT/mouse.html" || fail "mouserec shou
 "$BM" manager export agentrec html "$TEST_ROOT/agent.html" || fail "agent html export"
 grep -q 'data-agent-harness="yes"' "$TEST_ROOT/agent.html" || fail "agentrec missing data-agent-harness=yes"
 
-# 8. Flag validation and config validation (including control-char / newline injection).
+# 8. Flag validation (asserting exact missing-value / invalid messages) and config validation.
 for bad in \
   "archive $TEST_ROOT/bad.thst --autoplay" \
   "html $TEST_ROOT/bad1.html --font-size 7" \
@@ -109,13 +109,15 @@ for bad in \
   "html $TEST_ROOT/bad4.html --speed 0.0001" \
   "html $TEST_ROOT/bad5.html --controls 999" \
   "html $TEST_ROOT/bad6.html --controls playback," \
-  "html $TEST_ROOT/bad7.html --speed" \
-  "html $TEST_ROOT/bad8.html --font-size" \
-  "html $TEST_ROOT/bad9.html --controls"; do
+  "html $TEST_ROOT/bad6b.html --controls bogus"; do
   # shellcheck disable=SC2086
   if "$BM" manager export plainrec $bad >/dev/null 2>&1; then
     fail "export unexpectedly accepted: $bad"
   fi
+done
+for flag in --speed --font-size --controls; do
+  err="$("$BM" manager export plainrec html "$TEST_ROOT/miss.html" "$flag" 2>&1 || true)"
+  echo "$err" | grep -q "error: $flag requires" || fail "missing-value error for $flag did not name flag: $err"
 done
 
 "$BM" config set export-speed 2.5 >/dev/null || fail "config set export-speed"
@@ -157,29 +159,46 @@ fi
 "$BM" send mgr -k Escape && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "close form browser failed"
 "$BM" send mgr -k Escape && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "close edit form failed"
 
-# 9b. Save Export + Browse -> New Folder -> untick CRT -> Save -> verify export-dest & export-crt persisted.
+# 9b. Save Export: Cancel in Select Folder leaves Destination unchanged; New Folder + Select updates it.
 "$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "clip did not open"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format did not open"
-"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Visible Player Controls' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "HTML Save export did not show Visible Player Controls"; }
+"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Visible Player Controls' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "HTML Save Export did not show Visible Player Controls"; }
 
 "$BM" send mgr -k Down -k C-u --text "$TEST_ROOT/out" -k Down -k Enter || fail "open Browse failed"
 "$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "Select Folder did not open"; }
+# Cancel via Esc keeps Destination unchanged ($TEST_ROOT/out).
+"$BM" send mgr -k Escape && "$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || fail "Cancel Select Folder failed"
+"$BM" peek mgr | grep -q '/out' || fail "Cancel changed Destination"
+
+# Reopen Browse -> New Folder -> create "exports" -> Select.
+"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || fail "reopen Select Folder failed"
 "$BM" send mgr -k Tab -k Tab -k Enter || fail "open New Folder failed"
 "$BM" wait mgr --match 'Create a folder in' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "New Folder did not open"; }
 "$BM" send mgr --text 'exports' -k Enter || fail "create folder failed"
 "$BM" wait mgr --match 'out/exports' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "browser did not enter new folder"; }
 "$BM" send mgr -k Tab -k Tab -k Tab -k Enter || fail "select folder failed"
-"$BM" wait mgr --match 'Save export' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "did not return to Save export"; }
+"$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "did not return to Save Export"; }
 "$BM" peek mgr | grep -q 'out/exports' || { "$BM" peek mgr >&2; fail "Destination did not update to out/exports"; }
 
-# Untick CRT view (Destination -> Browse -> Speed -> Font -> CRT view = 4 Tabs), then Save.
-"$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' || fail "untick CRT failed"
-"$BM" wait mgr --match '[ ] CRT view' --timeout 5000 >/dev/null || fail "CRT did not untick"
+# Change Speed (2.5), Font (64), untick CRT, tick Autoplay, then Save.
+"$BM" send mgr -k Tab -k Tab -k C-u --text '2.5' -k Tab -k C-u --text '64' -k Tab ' ' -k Tab ' ' || fail "edit HTML playback prefs failed"
+"$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || fail "Autoplay did not tick"
 "$BM" send mgr -k Enter || fail "save export failed"
 "$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "TUI export did not complete"; }
 [ -s "$TEST_ROOT/out/exports/recording.html" ] || fail "exported HTML missing in new folder"
 grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "export-dest not persisted in config"
 [ "$("$BM" config get export-crt)" = "off" ] || fail "export-crt off was not persisted after successful save"
+[ "$("$BM" config get export-speed)" = "2.500" ] || fail "export-speed 2.500 was not persisted"
+[ "$("$BM" config get export-font-size)" = "64" ] || fail "export-font-size 64 was not persisted"
+[ "$("$BM" config get export-autoplay)" = "on" ] || fail "export-autoplay on was not persisted"
+
+# Reopen Save Export and verify non-CRT settings (2.500, 64, [x] Autoplay) loaded back into dialog.
+"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "dismiss export complete"
+"$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "reopen clip"
+"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "reopen format"
+"$BM" send mgr -k Enter && "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "saved Autoplay not loaded back"; }
+"$BM" peek mgr | grep -q '2.500' || { "$BM" peek mgr >&2; fail "saved speed 2.500 not loaded back"; }
+"$BM" peek mgr | grep -q '64' || { "$BM" peek mgr >&2; fail "saved font 64 not loaded back"; }
 "$BM" end mgr >/dev/null 2>&1 || true
 
 # 10. Compact layout (40x16): Tab skips hidden HTML controls (Filename -> Dest -> Browse -> CRT -> Save -> Cancel -> Filename).

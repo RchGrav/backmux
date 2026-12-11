@@ -85,15 +85,6 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
     return rc;
 }
 
-bool backmux_has_control_chars(const char *s) {
-    if (!s) return false;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p < 0x20 || *p == 0x7f) return true;
-        if (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f) return true; /* UTF-8 C1 U+0080..U+009F */
-    }
-    return false;
-}
-
 int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count) {
     if (count == 0) return 0;
     for (size_t i = 0; i < count; i++) {

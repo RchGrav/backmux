@@ -94,7 +94,8 @@ Read or change user defaults in ~/.config/backmux/config.
 
   export-controls 0..127
     Bitmask of visible HTML player controls saved by Save Export (default
-    127, all controls shown).
+    127): playback=1, scrub=2, speed=4, jog=8, font-size=16, time=32,
+    crt=64.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

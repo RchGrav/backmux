@@ -70,8 +70,8 @@ struct backmux_html_export_opts {
     bool crt;               /* open with CRT view enabled */
     bool autoplay;          /* start playback automatically */
     bool loop;              /* loop playback when reaching start/end */
-    bool agent_harness;     /* data-bmx-agent-harness="yes"|"no" */
-    bool mouse_reporting;   /* data-bmx-mouse-reporting="on"|"off" */
+    bool agent_harness;     /* data-agent-harness="yes"|"no" */
+    bool mouse_reporting;   /* data-mouse-reporting="on"|"off" */
 };
 
 int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end,

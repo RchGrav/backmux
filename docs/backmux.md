@@ -122,7 +122,7 @@ for that cell.
 | Enter | Running terminal: attach it as a pane, or select the pane that shows it, and close. Running process without a terminal: open it in a viewer pane, and close. Ended process: launch it, as `r` does. Row with no process record: play its latest recorded run. On a tagged row: open or launch every tagged row the open tab shows. |
 | `p` | Play the latest recorded run. `,` does the same. |
 | `r` | Launch the process from its record, in the active pane's current directory unless the record's `working` setting names one. With `multi=on` (`backmux set NAME multi=on`), each launch starts a new process from the launch recipe, with a new Backmux ID and the record's name with the next free number (`NAME-2`, `NAME-3`). A terminal process is attached as a pane. |
-| `e` | Open the process record page in place of the grid: Name, Shell, Program, Arguments, Working folder, Environment source, and Multiple instances, then the environment overrides by name and, for a process started with `--host`, its machine, which no field changes. Up and Down (or Tab) move between fields, which take the text-field keys below. Space switches Multiple instances, and steps Shell through Off and the installed shells (`/etc/shells`, then `pwsh` when it is on `PATH`). A field that fails its check shows why on the line under it, starting with `!`, and Enter saves nothing until it is corrected; Esc closes the page without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are read as a shell reads them, without expansion: `"two words"` is one argument. Saving runs `backmux manager set` or `unset` for each field that changed, the name last. |
+| `e` | Open the process record page in place of the grid: Name, Shell, Program, Arguments, Working folder, Environment source, and Multiple instances, then the environment overrides by name and, for a process started with `--host`, its machine, which no field changes. Up and Down (or Tab) move between fields, which take the text-field keys below. On Working folder, press Ctrl-O or click `[ Browse… ]` to open the Folder Browser (`Select Folder`). Space switches Multiple instances, and steps Shell through Off and the installed shells (`/etc/shells`, then `pwsh` when it is on `PATH`). A field that fails its check shows why on the line under it, starting with `!`, and Enter saves nothing until it is corrected; Esc closes the page without changes. An empty Working folder means the active pane's current directory at each launch. Arguments are read as a shell reads them, without expansion: `"two words"` is one argument. Saving runs `backmux manager set` or `unset` for each field that changed, the name last. |
 | `x` | Export: the part of the run (a recording), the file type, then the filename. |
 | Wheel | Select the row above or below, as Up and Down do. |
 | Esc, `q` | Clear the filter; with no filter, close. |
@@ -160,21 +160,21 @@ bar, and Down forward one block. The start and end do not cross. `[` and
 `]` change runs and choose all of the new run. Enter confirms the clip and
 goes on; Esc cancels the export. HTML and MP4 export the clip; an archive
 holds every run, and an output log the whole log. Choose a file type with
-Up or Down, then press Enter. On Save export, edit Filename and Destination
+Up or Down, then press Enter. On Save Export, edit Filename and Destination
 or open the reusable Folder Browser (`Select Folder`) with `[ Browse… ]`.
-`Select Folder` supports pasted paths, `Tab` directory path completion,
-hidden folder toggling, and `New Folder` creation. For HTML exports, Save
-export also configures initial playback speed (`0`, or `0.001` to `1000`
-forward or reverse), initial font size (`Fit` or `8` to `128`), CRT view,
-Autoplay, Loop playback, and seven independently toggleable Visible Player
-Controls (`Playback controls`, `Scrubbing bar`, `Playback speed`, `Jog
-control`, `Font size`, `Time display`, `CRT control`). A successful save
-updates the saved destination and export preferences (`export-dest`,
-`export-crt`, `export-speed`, `export-font-size`, `export-autoplay`,
-`export-loop`, `export-controls`). Esc goes back a step. Use an absolute
-path in Filename to save outside Destination.
-HTML and MP4 show a progress bar. Press Esc to hide the dialog while the
-export continues.
+`Select Folder` supports pasted paths, `Tab` path completion, `Left` or
+`Backspace` for parent folder, `PgUp`/`PgDn` scrolling, hidden folders, and
+`New Folder`. For HTML exports, Save Export configures initial playback
+speed (`0`, or `0.001` to `1000` forward or reverse), initial font size
+(`Fit` or `8` to `128`), CRT view, Autoplay, and Loop playback. It also
+toggles each of the seven Visible Player Controls (`Playback controls`,
+`Scrubbing bar`, `Playback speed`, `Jog control`, `Font size`, `Time
+display`, `CRT control`). A successful save updates the remembered
+destination and preferences (`export-dest`, `export-crt`, `export-speed`,
+`export-font-size`, `export-autoplay`, `export-loop`, `export-controls`).
+Esc goes back a step. Use an absolute path in Filename to save outside
+Destination. HTML and MP4 show a progress bar. Press Esc to hide the dialog
+while the export continues.
 See `backmux help manager` for CLI operations and export formats.
 
 Press Ctrl-Space followed by `,` to open playback at the end of the active

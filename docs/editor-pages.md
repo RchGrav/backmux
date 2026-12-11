@@ -23,13 +23,13 @@ One page for every record type, in place of the grid (not a box over it):
  │ Shell               Off                                           │
  │ Program             /usr/bin/sh                                   │
  │ Arguments           --port 8080 "two words"                       │
- │ Working folder      ~/nowhere                                     │
+ │ Working folder      ~/nowhere                           [ Browse… ] │
  │                     ! not a folder: /home/user/nowhere            │
  │ Environment source  None                                          │
  │ Multiple instances  Off                                           │
  │ Environment         None                                          │
  │ Not saved: correct the fields marked !.                           │
- │ Up/Down Field  Space Change  Ctrl-U Clear  Enter Save  Esc Cancel │
+ │ Up/Down Field  Space Change  Ctrl-O Browse  Ctrl-U Clear  Enter   │
  ╰───────────────────────────────────────────────────────────────────╯
 ```
 
@@ -38,9 +38,10 @@ One page for every record type, in place of the grid (not a box over it):
 2. One field per line: label and value. Under a field that fails its
    check, one line says why, starting with `!`. A field that no setting
    changes is drawn dim, and the cursor skips it.
-3. Keys, the same on every page: Up and Down (or Tab and Shift-Tab) move,
-   typing edits the field, Ctrl-U clears it, Space changes a choice, Enter
-   saves, Esc closes without saving.
+3. Keys on every page: Up and Down (or Tab and Shift-Tab) move, typing edits
+   the field, Ctrl-U clears it, Space changes a choice, Enter saves, and Esc
+   closes without saving. On the process record page's Working folder field,
+   Ctrl-O or clicking `[ Browse… ]` opens the Folder Browser (`Select Folder`).
 4. Enter on a page with a failing field does not save: the cursor goes to
    the first failing field.
 5. A save runs the commands the command line runs (`manager set`,

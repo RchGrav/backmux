@@ -185,13 +185,13 @@ html_is_plain "$TEST_ROOT/tui-click-crt.html" || fail "mouse-unticked TUI export
 "$BM" send tui x && "$BM" wait tui --match 'Clip Selection' --timeout 5000 >/dev/null || fail "reopen export failed"
 "$BM" send tui -k Enter && "$BM" wait tui --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format step failed"
 "$BM" send tui -k Down -k Down -k Enter || fail "select archive failed"
-"$BM" wait tui --match 'Save export' --timeout 5000 >/dev/null || fail "archive save screen failed"
+"$BM" wait tui --match 'Save Export' --timeout 5000 >/dev/null || fail "archive save screen failed"
 if "$BM" peek tui | grep -q 'CRT view'; then
   fail "archive save screen unexpectedly showed CRT view"
 fi
 "$BM" send tui -k Escape && "$BM" wait tui --match 'Choose a file type' --timeout 5000 >/dev/null || fail "back to format failed"
 "$BM" send tui -k Down -k Enter || fail "select log failed"
-"$BM" wait tui --match 'Save export' --timeout 5000 >/dev/null || fail "log save screen failed"
+"$BM" wait tui --match 'Save Export' --timeout 5000 >/dev/null || fail "log save screen failed"
 if "$BM" peek tui | grep -q 'CRT view'; then
   fail "log save screen unexpectedly showed CRT view"
 fi

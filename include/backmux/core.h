@@ -16,6 +16,8 @@ struct sha256_ctx {
 _Noreturn void backmux_die_errno(const char *msg);
 void backmux_sig_note(const struct backmux_invocation *inv, const char *fmt, ...);
 int backmux_checked_snprintf(char *dst, size_t n, const char *fmt, ...);
+/* True when s contains any C0 (< 0x20, 0x7f) or C1 (U+0080..U+009F) control character. */
+bool backmux_has_control_chars(const char *s);
 bool backmux_has_suffix(const char *s, const char *suffix);
 int backmux_write_all(int fd, const void *buf, size_t n);
 /* Milliseconds on a clock that only goes forward: for waits that must

@@ -3,21 +3,13 @@
  * Rendering lives in folder_browser_draw.c. */
 #include "folder_browser.h"
 #include "mux_field.h"
+#include "backmux/console.h"
 #include "backmux/core.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-
-static bool has_ctrl(const char *s) {
-    if (!s) return false;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p < 0x20 || *p == 0x7f) return true;
-        if (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f) return true;
-    }
-    return false;
-}
 
 static void free_list(char **entries, size_t count) {
     for (size_t i = 0; i < count; i++) free(entries[i]);
@@ -63,9 +55,9 @@ static void parent_dir(const char *dir, char *out, size_t n) {
 }
 
 bool folder_browser_resolve_path(const char *path, const char *base_dir, char *out, size_t n) {
-    if (!path || !path[0] || !out || !n || has_ctrl(path)) return false;
+    if (!path || !path[0] || !out || !n || backmux_has_control_chars(path)) return false;
     if (path[0] == '~' && (path[1] == '\0' || path[1] == '/')) {
-        const char *home = getenv("HOME");
+        const char *home = backmux_console_home();
         if (home && home[0]) return backmux_checked_snprintf(out, n, "%s%s", home, path + 1) == 0;
         return backmux_checked_snprintf(out, n, "%s", path) == 0;
     }
@@ -146,7 +138,7 @@ static void normalize_dir(const char *path, char *out, size_t n) {
 
 bool folder_browser_navigate(struct folder_browser *fb, const char *path) {
     if (!fb || !path || !path[0]) return false;
-    if (has_ctrl(path)) {
+    if (backmux_has_control_chars(path)) {
         snprintf(fb->status, sizeof(fb->status), "Folder path cannot contain control characters.");
         return false;
     }
@@ -161,6 +153,10 @@ bool folder_browser_navigate(struct folder_browser *fb, const char *path) {
     }
     char next_dir[BACKMUX_PATH_MAX];
     normalize_dir(candidate, next_dir, sizeof(next_dir));
+    if (backmux_has_control_chars(next_dir)) {
+        snprintf(fb->status, sizeof(fb->status), "Resolved folder path cannot contain control characters.");
+        return false;
+    }
     char **list = NULL;
     size_t count = 0;
     if (!read_entries_for(next_dir, fb->show_hidden, &list, &count, fb->status, sizeof(fb->status)))
@@ -182,7 +178,7 @@ void folder_browser_open(struct folder_browser *fb, const char *initial_dir) {
     char cwd[BACKMUX_PATH_MAX];
     if (initial_dir && initial_dir[0] && folder_browser_navigate(fb, initial_dir)) return;
     if (getcwd(cwd, sizeof(cwd)) && folder_browser_navigate(fb, cwd)) return;
-    const char *home = getenv("HOME");
+    const char *home = backmux_console_home();
     if (home && home[0] && folder_browser_navigate(fb, home)) return;
     (void)folder_browser_navigate(fb, "/");
 }
@@ -269,7 +265,7 @@ bool folder_browser_create_dir(struct folder_browser *fb) {
         snprintf(fb->new_error, sizeof(fb->new_error), "Enter a folder name.");
         return false;
     }
-    if (has_ctrl(name)) {
+    if (backmux_has_control_chars(name)) {
         snprintf(fb->new_error, sizeof(fb->new_error), "Folder name cannot contain control characters.");
         return false;
     }
