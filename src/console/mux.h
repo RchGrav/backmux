@@ -468,6 +468,7 @@ void mux_chat_pointer(void *app, int b, int x, int y, bool release);
 void mux_chat_key_pressed(struct mux *m);
 void mux_chat_click(struct mux *m, int row, int col);
 bool mux_chat_quick_keys(struct mux *m);
+void mux_chat_avoid(struct mux *m, struct pane *p, bool always); /* chat off p: if it covers it, or always */
 void mux_advertise(struct mux *m);
 /* mux_draw.c */
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st);

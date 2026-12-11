@@ -12,7 +12,10 @@
  * the sum of its four neighbors minus its height a step ago, a little
  * damped. The surface has two points a cell, one for each half of the cell,
  * so its points are about square. Nothing moves when the water is still:
- * the effect asks for no frames then. fx_stop lets the water settle first. */
+ * the effect asks for no frames then. fx_stop lets the water settle first.
+ *
+ * The level (fx_set_level) is how deep the water is: a shallow puddle
+ * takes a smaller pebble and stills sooner. */
 #include "fx_internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -57,11 +60,12 @@ static void ripple_key(struct fx *f, int row, int col) {
     struct ripple *s = f->st;
     float cx = (float)col + 0.5f, cy = (float)row * 2.0f + 1.0f;
     int reach = (int)ceilf(DROP_RADIUS * 2.5f);
+    float depth = DROP_DEPTH * (0.3f + 0.7f * f->level);
     for (int y = (int)cy - reach; y <= (int)cy + reach; y++)
         for (int x = (int)cx - reach; x <= (int)cx + reach; x++) {
             if (x < 1 || y < 1 || x >= s->w - 1 || y >= s->h - 1) continue;
             float dx = (float)x - cx, dy = (float)y - cy;
-            s->now[(size_t)y * s->w + x] -= DROP_DEPTH * expf(-(dx * dx + dy * dy) / (DROP_RADIUS * DROP_RADIUS));
+            s->now[(size_t)y * s->w + x] -= depth * expf(-(dx * dx + dy * dy) / (DROP_RADIUS * DROP_RADIUS));
         }
     s->moving = true;
 }
@@ -81,14 +85,14 @@ static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
         if (f->phase == FX_ENDING) fx_set_phase(f, FX_OFF);
         return;
     }
-    float most = 0.0f;
+    float most = 0.0f, damping = DAMPING - (1.0f - f->level) * 0.02f;
     for (int y = 1; y < s->h - 1; y++)
         for (int x = 1; x < s->w - 1; x++) {
             size_t i = (size_t)y * s->w + x;
             float v = (s->now[i - 1] + s->now[i + 1] + s->now[i - (size_t)s->w] + s->now[i + (size_t)s->w]) * 0.5f -
                       s->was[i];
-            s->was[i] = v * DAMPING; /* was becomes the next step's now */
-            most = fmaxf(most, fabsf(s->was[i]));
+            s->was[i] = v * damping; /* was becomes the next step's now */
+            most = fx_max(fabsf(s->was[i]), most);
         }
     float *t = s->now;
     s->now = s->was, s->was = t;
@@ -116,10 +120,17 @@ static void ripple_paint(struct fx *f, const struct backmux_snapshot *in, const 
         for (int c = 0; c < f->cols; c++) {
             int y = r * 2;
             /* the slope at the cell's middle, from both of its points */
-            float gx = (height(s, c + 1, y) + height(s, c + 1, y + 1) - height(s, c - 1, y) - height(s, c - 1, y + 1)) * 0.25f;
-            float gy = (height(s, c, y + 2) - height(s, c, y - 1)) * (1.0f / 3.0f);
+            float gx, gy;
+            if (c > 0 && c < s->w - 1 && y > 0 && y + 2 < s->h) { /* away from the edges: the points are all there */
+                const float *p = &s->now[(size_t)y * s->w + c];
+                gx = (p[1] + p[s->w + 1] - p[-1] - p[s->w - 1]) * 0.25f;
+                gy = (p[2 * s->w] - p[-s->w]) * (1.0f / 3.0f);
+            } else {
+                gx = (height(s, c + 1, y) + height(s, c + 1, y + 1) - height(s, c - 1, y) - height(s, c - 1, y + 1)) * 0.25f;
+                gy = (height(s, c, y + 2) - height(s, c, y - 1)) * (1.0f / 3.0f);
+            }
             if (fabsf(gx) + fabsf(gy) < 0.01f) continue;
-            int sc = c + (int)lroundf(gx * BEND), sr = r + (int)lroundf(gy * BEND / FX_ASPECT);
+            int sc = c + fx_round(gx * BEND), sr = r + fx_round(gy * BEND / FX_ASPECT);
             const struct backmux_cell *src = fx_get(in, sr < 0 ? 0 : sr >= f->rows ? f->rows - 1 : sr,
                                                     sc < 0 ? 0 : sc >= f->cols ? f->cols - 1 : sc);
             if (src->width == 0 && sc > 0) src = fx_get(in, sr < 0 ? 0 : sr >= f->rows ? f->rows - 1 : sr, sc - 1);
