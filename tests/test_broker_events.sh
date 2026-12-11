@@ -120,8 +120,54 @@ PY
   out_has "hello from nobody" "$BACKMUX_TEST_BIN" peek msgrcv || { echo "the unnamed message was not delivered" >&2; return 1; }
 }
 
+# A foreground launch whose program closes its terminal, then ends 1.4 s
+# later. Its console closes 0.5 s after the terminal does; the launch then
+# waits for the exit (up to 1 s) on the record folder and the program's exit.
+# Between 0.8 s and 1.2 s nothing changes, and the launch does not wake; it
+# looked every 100 ms. Linux only: a running macOS session leader keeps its
+# terminal, and the count comes from /proc.
+test_attach_end_waits_on_events() {
+  [ "$(uname -s)" = Linux ] || skip "a running macOS session leader keeps its terminal"
+  command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
+  local fifo
+  fifo="$(actor_dir)/lateend.fifo" || return 1
+  rm -f "$fifo" && mkfifo "$fifo" || return 1
+  cat > "$TEST_ROOT/lateend.py" <<'PY'
+import os, subprocess, sys, time
+bm, fifo = sys.argv[1], sys.argv[2]
+def switches(pid):
+    n = 0
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        for line in open(f"/proc/{pid}/task/{tid}/status"):
+            if line.startswith("voluntary_ctxt_switches:"):
+                n += int(line.split()[1])
+    return n
+p = subprocess.Popen([bm, "-it", "--name", "lateend", "--", "sh", "-c",
+                      f"echo before-closing; echo closing > {fifo}; exec >/dev/null 2>&1 </dev/null; sleep 1.4; exit 4"])
+with open(fifo) as f:
+    f.read()  # it closes its terminal now
+time.sleep(0.8)
+before = switches(p.pid)
+time.sleep(0.4)
+idle = switches(p.pid) - before
+print(f"LATEEND rc={p.wait()} idle={idle}", flush=True)
+time.sleep(60)
+PY
+  "$BACKMUX_TEST_BIN" -dt --size 110 12 --name lateattach -- python3 "$TEST_ROOT/lateend.py" "$BACKMUX_TEST_REAL_BIN" "$fifo" </dev/null >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lateattach --match 'LATEEND rc=' --timeout 15000 || { "$BACKMUX_TEST_BIN" peek lateattach >&2; return 1; }
+  local line
+  line=$("$BACKMUX_TEST_BIN" peek lateattach | grep -o 'LATEEND rc=[0-9]* idle=[0-9]*')
+  echo "  $line" >&2
+  "$BACKMUX_TEST_BIN" kill lateattach >/dev/null 2>&1 || true
+  case "$line" in
+    "LATEEND rc=4 idle="[01]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 register_broker_event_tests() {
   run_test "an idle console wakes only for events, not on a timer" test_idle_console_waits_on_events
   run_test "the console learns of the exit from the exit while a child still holds the output pipe" test_pipe_console_learns_of_the_exit
   run_test "a message waiting for its sender's record wakes when the record is written" test_msg_waits_on_the_sender_record
+  run_test "a foreground launch waits for a program that closed its terminal on events, not a timer" test_attach_end_waits_on_events
 }
