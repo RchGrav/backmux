@@ -1,7 +1,8 @@
 //! Event-driven wakeup pipe for `backmux interface` (`AGENTS.md`: Events, not polling).
 //!
 //! Background threads (ACP broker socket reader, registry loader, installer)
-//! write one byte to the wakeup pipe whenever they enqueue an event. The UI
+//! write one byte to the wakeup pipe whenever they enqueue an event, and so
+//! does every `SIGWINCH`, whichever thread takes it. The UI
 //! loop blocks in `poll(2)` on stdin and the pipe read end with an infinite
 //! timeout (`-1`) when idle (zero timer wakeups) and a 1 s display clock
 //! timeout only while an agent turn is actively running.
@@ -58,12 +59,16 @@ pub struct Wakeup {
     /// The terminal input polled with the pipe: stdin, or a test's own pipe.
     input: RawFd,
     sender: WakeSender,
+    /// The `SIGWINCH` handler writing to the pipe, removed on drop.
+    resize_hook: Option<signal_hook::SigId>,
 }
 
 impl Wakeup {
     /// Creates a non-blocking, close-on-exec self-pipe.
     pub fn new() -> io::Result<Self> {
-        Self::with_input(libc::STDIN_FILENO)
+        let mut w = Self::with_input(libc::STDIN_FILENO)?;
+        w.wake_on_resize()?;
+        Ok(w)
     }
 
     fn with_input(input: RawFd) -> io::Result<Self> {
@@ -91,7 +96,17 @@ impl Wakeup {
             sender: WakeSender {
                 inner: Arc::new(WakePipe { tx: fds[1] }),
             },
+            resize_hook: None,
         })
+    }
+
+    /// Writes to the pipe on every `SIGWINCH`. The kernel may hand the signal
+    /// to any thread, and only that thread's `poll(2)` is interrupted, so
+    /// without this a resize could leave the loop asleep on a stale layout.
+    fn wake_on_resize(&mut self) -> io::Result<()> {
+        let id = signal_hook::low_level::pipe::register_raw(libc::SIGWINCH, self.sender.inner.tx)?;
+        self.resize_hook = Some(id);
+        Ok(())
     }
 
     /// Returns a cloneable sender for background threads.
@@ -160,6 +175,11 @@ impl Wakeup {
 
 impl Drop for Wakeup {
     fn drop(&mut self) {
+        // The handler writes to the pipe by descriptor number: remove it while
+        // the descriptor is still open.
+        if let Some(id) = self.resize_hook.take() {
+            signal_hook::low_level::unregister(id);
+        }
         // SAFETY: `rx` is an owned file descriptor created by `pipe(2)`.
         unsafe {
             libc::close(self.rx);
@@ -187,6 +207,28 @@ mod tests {
         let r2 = w.wait(0).unwrap();
         assert!(!r2.wakeup);
         assert!(r2.timed_out);
+        drop(w);
+        // SAFETY: both ends were returned by `pipe(2)` above and are not used again.
+        unsafe {
+            libc::close(input[0]);
+            libc::close(input[1]);
+        }
+    }
+
+    #[test]
+    fn a_resize_taken_by_another_thread_wakes_the_wait() {
+        let mut input = [0 as libc::c_int; 2];
+        // SAFETY: `input` is a valid 2-element array for `pipe(2)`.
+        assert_eq!(unsafe { libc::pipe(input.as_mut_ptr()) }, 0);
+        let mut w = Wakeup::with_input(input[0]).unwrap();
+        w.wake_on_resize().unwrap();
+        // `raise` sends the signal to the calling thread, so this thread's
+        // poll(2) is not interrupted: only the pipe can wake it.
+        std::thread::spawn(|| signal_hook::low_level::raise(libc::SIGWINCH).unwrap())
+            .join()
+            .unwrap();
+        let r = w.wait(2000).unwrap();
+        assert!(r.wakeup, "a resize on another thread did not wake the wait: {r:?}");
         drop(w);
         // SAFETY: both ends were returned by `pipe(2)` above and are not used again.
         unsafe {
