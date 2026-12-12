@@ -56,15 +56,20 @@ static bool export_range(struct backmux_recording *recording, int n, char **args
     uint64_t run = n ? parse_run(args[0]) : 1;
     if (!run || th_reader_run_range(recording->reader, run, start, end) != TH_OK || *end < *start) return false;
     uint64_t next_start, next_end;
+    bool has_next = false;
     if (!n) {
         while (run < UINT64_MAX && th_reader_run_range(recording->reader, run + 1, &next_start, &next_end) == TH_OK) {
             run++;
             *start = next_start;
             *end = next_end;
         }
-    } else if (run < UINT64_MAX && th_reader_run_range(recording->reader, run + 1, &next_start, &next_end) == TH_OK &&
-               next_start > *start && next_start <= *end) {
-        *end = next_start - 1;
+    } else if (run < UINT64_MAX && th_reader_run_range(recording->reader, run + 1, &next_start, &next_end) == TH_OK) {
+        has_next = true;
+        if (next_start > *start && next_start <= *end) *end = next_start - 1;
+    }
+    if (!has_next) {
+        uint64_t moves_end = backmux_moves_end(&recording->moves);
+        if (moves_end > *end) *end = moves_end;
     }
     if (*end < *start) return false;
     *run_start_out = *start;
@@ -292,10 +297,13 @@ static int list_runs(const struct backmux_store *store, const char *id, bool jso
     if (open_recording(store, id, &recording) != 0) return -1;
     if (json) putchar('[');
     else puts(" RUN  STARTED (UTC)                        DURATION");
-    uint64_t run = 1, start, end;
+    uint64_t run = 1, start, end, next_start, next_end;
+    uint64_t moves_end = backmux_moves_end(&recording.moves);
     th_status status;
     while ((status = th_reader_run_range(recording.reader, run, &start, &end)) == TH_OK) {
         if (end < start) { status = TH_ERR_CORRUPT; break; }
+        bool has_next = run < UINT64_MAX && th_reader_run_range(recording.reader, run + 1, &next_start, &next_end) == TH_OK;
+        if (!has_next && moves_end > end) end = moves_end;
         if (json) {
             printf("%s{\"run\":%" PRIu64 ",\"start_ns\":%" PRIu64 ",\"end_ns\":%" PRIu64 "}",
                    run == 1 ? "" : ",", run, start, end);

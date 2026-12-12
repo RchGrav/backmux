@@ -28,6 +28,8 @@ void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_rec
 void backmux_moves_close(struct backmux_moves *moves);
 /* Reads the file again: a recording still being made has grown. */
 void backmux_moves_refresh(struct backmux_moves *moves);
+/* Latest timestamp recorded in NAME.th5 (including .tail), or 0 if none. */
+uint64_t backmux_moves_end(struct backmux_moves *moves);
 /* The screen at a moment, or NULL. Good until the next call on `moves`.
  * spread: of the moment's beat, the moves the moment has reached, as a
  * playing player shows them; false: all of the beat's (th_play_seek). */

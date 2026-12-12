@@ -44,8 +44,12 @@ static void follow(struct recording_player *p) {
 static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
     uint64_t start, end, later_start, later_end;
     if (!run || th_reader_run_range(p->recording.reader, run, &start, &end) != TH_OK || end < start) return false;
-    if (run != UINT64_MAX && th_reader_run_range(p->recording.reader, run + 1, &later_start, &later_end) == TH_OK &&
-        later_start > start && later_start <= end) end = later_start - 1;
+    if (run != UINT64_MAX && th_reader_run_range(p->recording.reader, run + 1, &later_start, &later_end) == TH_OK) {
+        if (later_start > start && later_start <= end) end = later_start - 1;
+    } else {
+        uint64_t moves_end = backmux_moves_end(&p->recording.moves);
+        if (moves_end > end) end = moves_end;
+    }
     p->run = run;
     p->start = p->at = start;
     p->end = end;
