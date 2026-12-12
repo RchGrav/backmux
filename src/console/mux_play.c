@@ -322,7 +322,8 @@ void mux_play_tick(struct mux *m) {
         }
         return;
     }
-    if (m->now - pl->refreshed_ms >= (mux_th_linked(&pl->src) ? PLAY_REFRESH_LINK_MS : PLAY_REFRESH_MS)) {
+    if (!(pl->pane && pl->pane->ended) &&
+        m->now - pl->refreshed_ms >= (mux_th_linked(&pl->src) ? PLAY_REFRESH_LINK_MS : PLAY_REFRESH_MS)) {
         pl->refreshed_ms = m->now;
         (void)refresh_range(pl);
     }
