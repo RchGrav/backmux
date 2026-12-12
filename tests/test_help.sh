@@ -175,7 +175,7 @@ test_help_for_its_reader() {
   out=$(BACKMUX_TEST_HELP_READER=agent BACKMUX_ID="$id" BACKMUX_NAME=sleek_carbon BACKMUX_PARENT="$lead" "$BACKMUX_TEST_BIN" help) || return 1
   [[ $out == *"Direct parent: Lead"*"Report back: backmux msg lead"* ]] || { echo "parent by ID not shown by name: $out" >&2; return 1; }
   out=$(BACKMUX_TEST_HELP_READER=agent BACKMUX_ID="$id" BACKMUX_NAME=sleek_carbon "$BACKMUX_TEST_BIN" help reply) || return 1
-  [[ $out == *"for Sleek Carbon"* && $out == *"msg --received"* && $out != *"inbox"* ]] || { echo "inside reply page: $out" >&2; return 1; }
+  [[ $out == *"for Sleek Carbon"* && $out == *"msg --received"* && $out != *"your inbox"* && $out != *"backmux help replies"* ]] || { echo "inside reply page: $out" >&2; return 1; }
 
   out=$(env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_PARENT BACKMUX_TEST_HELP_READER=agent "$BACKMUX_TEST_BIN" help) || return 1
   [[ $out == *"outside Backmux"*"Debugging TUI"*"Orchestrating Agents"*"backmux monitor"*"backmux inbox --wait"*"Process Management (Background Processes)"* ]] || { echo "outside: wrong workflows: $out" >&2; return 1; }

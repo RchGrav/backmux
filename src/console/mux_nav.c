@@ -47,7 +47,8 @@ bool mux_shift(struct mux *m, char dir) {
     if (ny < zy) ny = zy - MUX_ZONE + fary;
     if ((!dx && !dy) || nx < 0 || ny < 0 || nx > MUX_MAP - w || ny > MUX_MAP - h) return false;
     struct pane *base[MUX_VIEW_CELLS], *after[MUX_VIEW_CELLS];
-    int stretched = mux_base_cells(m, base), ar = 0, ac = 0;
+    mux_base_cells(m, base);
+    int ar = 0, ac = 0;
     for (int c = 0; c < w * h; c++)
         if (base[c] == m->active) {
             ar = c / w, ac = c % w;
@@ -56,8 +57,7 @@ bool mux_shift(struct mux *m, char dir) {
     mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
     mux_base_refresh(m);
-    /* the slide draws whole windows, not a pane stretched over an empty one */
-    if (stretched + mux_base_cells(m, after)) mux_slide_stop(m);
+    mux_base_cells(m, after);
     /* the line of quads that came into view, the one beside where you were
      * first, then out from it; then, if the active pane is still in view,
      * that one; else the lines behind. Into the next zone every quad is

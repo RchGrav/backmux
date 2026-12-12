@@ -212,32 +212,20 @@ test_bar_counters_launch() {
 
 # The slide: with slide on, the view moving to the next window passes
 # through frames between the two (X1 part of the way across), then settles
-# where it goes. The test build's slide is slowed so a frame between is seen.
+# where it goes. Wait for a frame with the label away from the left edge.
 test_slide_shows_frames_between() {
-  local i try seen=0 col
   "$BACKMUX_TEST_BIN" config set slide on >/dev/null || return 1
-  export BACKMUX_TEST_SLIDE_MS=1200 # long enough to be seen on a busy machine (test builds only)
+  export BACKMUX_TEST_SLIDE_MS=400
   "$BACKMUX_TEST_BIN" detach --name l1 -- sh -c 'echo L1-UP; exec cat' >/dev/null || return 1
   start_term term l1 100 20 || { "$BACKMUX_TEST_BIN" logs term 2>&1 | tail -c 600 | cat -v >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --name x1 -- sh -c 'echo X1-UP; exec cat' mark-x1 >/dev/null || return 1
   add_pane term mark-x1 w2A || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
-  for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
-  for try in 1 2 3; do
-    "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
-    for i in $(seq 1 12); do
-      col=$(screen_pos term 'X1-UP' 2>/dev/null | cut -d' ' -f1 || true)
-      if [ -n "$col" ] && [ "$col" -gt 0 ]; then seen=1; break; fi
-      sleep 0.015
-    done
-    for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
-    [ "$seen" -eq 1 ] && break
-    "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
-    sleep 0.4
-  done
-  [ "$seen" -eq 1 ] || { echo "no frame between the two windows was seen" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^L1-UP' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex ' +X1-UP' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex '^X1-UP' --timeout 5000 || return 1
   [ "$(mux_viewport)" = "2 0" ] || { echo "the slide did not settle on window 2: $(mux_viewport)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '^X1-UP' --timeout 3000 >/dev/null || { echo "X1 is not at the left once settled" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end l1 x1 term >/dev/null 2>&1 || true
 }
 
@@ -530,4 +518,62 @@ test_bash_divider_reflow() {
   "$b" wait dragsh --regex '^in-progress-1234567890ABCDEFGHijklmnopqrstuvwxyz$' --timeout 5000 || return 1
   out_has '^17-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$' "$b" peek dragsh || return 1
   "$b" end dragview dragsh >/dev/null 2>&1 || true
+}
+
+# Report each terminal's size from SIGWINCH. Travel leaves those sizes
+# alone until the window arrives. The terminal then receives intermediate sizes.
+test_motion_geometry() {
+  local b="$BACKMUX_TEST_BIN" child
+  "$b" config set slide on || return 1
+  "$b" config set fx-speed medium || return 1
+  cat >"$HOME/motion.py" <<'PY'
+import os, signal
+
+def draw(*args):
+    cols, rows = os.get_terminal_size()
+    print(f"\033[H\033[2JSize {cols}x{rows}", flush=True)
+
+signal.signal(signal.SIGWINCH, draw)
+draw()
+while True:
+    signal.pause()
+PY
+  "$b" -dt --name moving --size 100 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name left bash --norc || return 1
+  "$b" wait moving --match left --timeout 5000 || return 1
+  "$b" send moving -k C-Space -k Enter || return 1
+  "$b" wait moving --match '┬' --timeout 5000 || return 1
+  "$b" send left 'exec python3 ~/motion.py' --enter || return 1
+  "$b" wait moving --match 'Size 49x28' --timeout 5000 || return 1
+  "$b" send moving --text $'\033[<0;50;6M\033[<32;71;6M\033[<0;71;6m' || return 1
+  "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
+  "$b" send moving -k C-Space -k = || return 1
+  "$b" wait moving --regex 'Size 6[0-8]x28' --timeout 4000 || return 1
+  "$b" wait moving --match 'Size 49x28' --timeout 4000 || return 1
+  "$b" send moving -k C-Space -k = || return 1
+  "$b" wait moving --match 'Size 70x28' --timeout 4000 || return 1
+  "$b" send moving --text $'\033[<0;4;1M' || return 1
+  "$b" send moving --text $'\033[<0;4;1m' || return 1
+  "$b" wait moving --match 'Size 70x13' --timeout 4000 || return 1
+  "$b" wait moving --regex 'Size 8[0-9]x13' --timeout 4000 || return 1
+  "$b" wait moving --match 'Size 100x13' --timeout 4000 || return 1
+  "$b" send moving --text $'\033[<0;4;1M\033[<0;4;1m' || return 1
+  "$b" wait moving --match 'Size 70x28' --timeout 4000 || return 1
+  "$b" send moving -k C-Space -k Enter || return 1
+  "$b" send moving 'exec python3 ~/motion.py' --enter || return 1
+  "$b" wait moving --regex '│Size [0-9]+x1[0-9]' --timeout 4000 || { "$b" peek moving >&2; return 1; }
+  child=$("$b" ps | awk 'NR==2{print $NF}') || return 1
+  "$b" swap "$child" w9A || return 1
+  "$b" send moving -k C-Space -k 1 || return 1
+  "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
+  "$b" send moving -k C-Space -k 9 || return 1
+  "$b" wait moving --regex ' +Size [0-9]+x[0-9]+' --timeout 5000 || return 1
+  "$b" wait moving --regex '^Size [8-9][0-9]x' --timeout 5000 || return 1
+  "$b" wait moving --match 'Size 100x28' --timeout 5000 || return 1
+  "$b" send moving -k C-Space -k 1 || return 1
+  "$b" wait moving --regex '^[^S]*70x28' --timeout 5000 || return 1
+  "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
+  "$b" swap "$child" w2A || return 1
+  "$b" send moving -k C-Space -k Z -k Right || return 1
+  "$b" wait moving --regex '^Size 5[0-9]x28' --timeout 5000 || return 1
+  "$b" end moving left "$child" >/dev/null 2>&1 || true
 }

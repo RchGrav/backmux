@@ -55,8 +55,7 @@ bool mux_windows_panel_uncut(struct mux *m) {
 }
 
 static void set_wide(struct mux *m, int w, bool wide) {
-    m->wide[w] = wide;
-    mux_relayout(m);
+    if (m->wide[w] != wide) mux_change_edges(m, w);
 }
 
 static void paste(struct mux *m) {

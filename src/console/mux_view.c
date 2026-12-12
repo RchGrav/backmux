@@ -55,10 +55,15 @@ void mux_view_size_set(struct mux *m, int w, int h) {
     int ww, wh;
     mux_view_wanted(m, &ww, &wh);
     if (w == ww && h == wh && w == mux_view_w(m) && h == mux_view_h(m)) return;
+    struct mux_part old[MUX_VIEW_CELLS];
+    /* A second handle drag can arrive before the previous move ends. */
+    int n = m->edges.count ? m->edges.shown_count : m->nparts;
+    memcpy(old, m->edges.count ? m->edges.shown : m->part, sizeof(old));
     m->vw_want = w, m->vh_want = h;
     mux_view_size_fit(m);
     if (m->active) mux_set_focus(m, m->active);
     else mux_relayout(m);
+    mux_animate_layout(m, old, n, false);
     if (w > mux_view_w(m) || h > mux_view_h(m))
         mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_w(m), mux_view_h(m)); /* short: a narrow name bar shows it */
 }
@@ -86,6 +91,8 @@ void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
 int mux_base_cells(const struct mux *m, struct pane **cell) {
     int w = mux_view_w(m), given = 0;
     for (int c = 0; c < w * mux_view_h(m); c++) cell[c] = mux_view_place(m, m->vx + c % w, m->vy + c / w);
+    /* Empty windows stay empty until the view lands. */
+    if (m->dry) return 0;
     if (w != 2 || mux_view_h(m) != 2) return mux_view_fill(m, cell);
     struct pane *own[4];
     memcpy(own, cell, sizeof(own));

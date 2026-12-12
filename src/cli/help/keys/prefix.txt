@@ -24,7 +24,7 @@ View
   z           Zoom
   Z           View size
   V           Stop terminal sharing
-  =           Toggle pure grid
+  =           Toggle equal and custom splits
   f           Toggle the bar
   i           Toggle name bars
   p           Cycle pane animation speed

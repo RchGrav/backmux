@@ -62,8 +62,17 @@ static void draw_separators(struct mux *m) {
 #define LN(r, c) line[(size_t)(r) * (size_t)C + (size_t)(c)]
     for (int i = 0; i < m->nparts; i++) {
         const struct mux_part *pt = &m->part[i];
+        if (m->dry && !pt->pane) continue;
         for (int r = pt->r0; r < pt->r1 && r < R; r++)
             for (int c = pt->c0; c < pt->c1 && c < C; c++) LN(r, c) = 0;
+    }
+    /* Draw only the perimeter of gaps between panes. */
+    if (m->edges.count || m->dry) {
+        for (int r = 0; r < R; r++)
+            for (int c = 0; c < C; c++)
+                if (LN(r, c) && (!r || LN(r - 1, c)) && (r + 1 == R || LN(r + 1, c)) &&
+                    (!c || LN(r, c - 1)) && (c + 1 == C || LN(r, c + 1))) LN(r, c) = 2;
+        for (int i = 0; i < R * C; i++) if (line[i] == 2) line[i] = 0;
     }
     static const uint32_t glyph[16] = {
         /* u d l r */
@@ -333,10 +342,11 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     /* the panes in view, each once */
     struct pane *vis[MUX_VIEW_CELLS];
     int n = 0;
-    for (int c = 0; c < mux_view_w(m) * mux_view_h(m); c++) {
+    for (int c = 0; c < m->nparts; c++) {
+        struct pane *p = m->part[c].pane;
         bool seen = false;
-        for (int k = 0; k < n; k++) seen = seen || vis[k] == m->cell[c];
-        if (m->cell[c] && !seen) vis[n++] = m->cell[c];
+        for (int k = 0; k < n; k++) seen = seen || vis[k] == p;
+        if (p && !seen) vis[n++] = p;
     }
     for (int k = 0; k < n; k++) {
         struct pane *p = vis[k];
@@ -349,7 +359,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
             backmux_snapshot_free(&snap);
         }
     }
-    if (!full) draw_separators(m);
+    if (!full && (!m->dry || n)) draw_separators(m);
     if (n > 0 && !full && !m->dry) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry) { /* nothing in this part of the grid */
         static const char empty[] = "No panes here. Ctrl-Space r opens the Record Manager.";
@@ -464,7 +474,7 @@ void mux_render(struct mux *m) {
     m->dirty = false;
     struct comp_want want;
     if (mux_slide_frame(m, &want)) return; /* sliding: that drew the frame */
-    mux_panes_fit(m); /* at rest: panes take the size they have here */
+    mux_panes_fit(m);
     mux_compose_panes(m, &want);
     mux_finish_frame(m, &want);
 }

@@ -301,8 +301,7 @@ static void windows_press(struct mux *m, int row, int col) {
     int id = zone * 9 + w, wx = (w % 3) * WCOLS;
     bool top = y % WROWS == 0 && y < WIN_H - 1;
     if (top && mux_window_hv_matters(m, id) && x >= wx + 2 && x < wx + 5) {
-        m->wide[id] = !m->wide[id];
-        mux_relayout(m);
+        mux_change_edges(m, id);
         return;
     }
     int q = quad_at(m, y, x);

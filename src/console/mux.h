@@ -189,16 +189,20 @@ struct mux {
     /* the slide (mux_slide.c): the frame before the view moved, the one
      * after, how far it moved (quadrants) and since when */
     struct backmux_snapshot slide_from, slide_to;
+    struct {
+        struct mux_part from[MUX_VIEW_CELLS], to[MUX_VIEW_CELLS];
+        struct mux_part shown[MUX_VIEW_CELLS];
+        int count, target, rows, cols, shown_count;
+        bool landing;
+        double shrink, grow;
+        int64_t start;
+    } edges;
     bool slide_pending; /* the frame after is still to be composed */
     int slide_dx, slide_dy;
     int64_t slide_start;
-    /* a pane moved while the view stayed: it glides from where it was */
-    /* the view travelling over the map (mux_slide.c): where it left and
-     * where it lands, in places, and the windows drawn so far on the way */
+    /* Start and destination in map coordinates. */
     bool cam;
     int cam_fx, cam_fy, cam_tx, cam_ty;
-    struct mux_tile { int wx, wy; struct backmux_snapshot snap; } cam_tile[MUX_CAM_TILES];
-    int cam_n;
     bool dry; /* laying a window out to draw it only: nothing is resized or told */
     struct pane *glide;
     int glide_row, glide_col, glide_h, glide_w;
@@ -430,6 +434,11 @@ int mux_sync_wait(const struct mux *m);
 void mux_layouts_read(struct mux *m);
 void mux_manager_name_layout(struct mux *m);
 void mux_serve_requests(struct mux *m);
+void mux_place_parts(struct mux *m);
+void mux_animate_layout(struct mux *m, const struct mux_part *old, int n, bool rotate);
+void mux_change_edges(struct mux *m, int window);
+void mux_arrive(struct mux *m);
+bool mux_edge_frame(struct mux *m, struct comp_want *want);
 void mux_slide_begin(struct mux *m, int nx, int ny);
 void mux_glide_begin(struct mux *m, struct pane *p);
 void mux_zoom_begin(struct mux *m);

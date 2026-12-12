@@ -35,10 +35,6 @@ void mux_split_ratios(const struct mux *m, int *cw, int *rw) {
     for (int k = 0; k < h; k++) rw[k] = s ? s->row[k] : PER_MILLE;
 }
 
-bool mux_split_kept(const struct mux *m) {
-    return mux_split_find(&m->splits[mux_view_zone(m)], view_x(m), view_y(m), mux_view_w(m), mux_view_h(m)) != NULL;
-}
-
 /* N values into thousandths that sum to 1000, each at least 1. */
 static void per_mille(const long *v, int n, short *out) {
     long sum = 0, given = 0;

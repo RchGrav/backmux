@@ -112,8 +112,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         }
         if (p->mark_col >= 0 && col >= p->mark_col && col < p->mark_col + 3) { /* [|] or [-]: the window's H or V changes */
             int w = mux_slot_window(mux_base_slot(m, p));
-            m->wide[w] = !m->wide[w];
-            mux_relayout(m);
+            mux_change_edges(m, w);
             return;
         }
         if (p != m->active) mux_set_focus(m, p);
@@ -280,7 +279,6 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
 
 /* Returns 1 to detach. */
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
-    if (mux_sliding(m)) mux_slide_stop(m); /* a key mid-slide: straight to where it was going */
     /* Why not for an OSC: the terminal answering mux_fx_ask_colors is not a
      * key, and the attach effect it answers for is still playing. */
     bool osc = (n >= 2 && buf[0] == 0x1b && buf[1] == ']') || (m->esc_len >= 2 && m->esc[1] == ']');
@@ -324,6 +322,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (sscanf(tmp, "%d;%d;%d", &mb, &mx, &my) == 3) {
                     flush_keys(m);
                     bool release = s[k - 1] == 'm';
+                    if (!release && !(mb & 32) && mux_sliding(m)) mux_slide_stop(m);
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
@@ -343,6 +342,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
+            if (mux_sliding(m)) mux_slide_stop(m);
             if (m->prefix == KEY_PREFIX && !m->panel &&
                 ((k == 7 && memcmp(s, "\x1b[32;5u", 7) == 0) || (k == 10 && memcmp(s, "\x1b[27;5;32~", 10) == 0))) {
                 if (m->lead) {
@@ -395,6 +395,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             key_in(m, s, k);
             continue;
         }
+        if (mux_sliding(m)) mux_slide_stop(m);
         size_t k = 1;
         if (b >= 0xc0) { /* a UTF-8 character, whole */
             k = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2;

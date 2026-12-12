@@ -19,7 +19,6 @@
 #define MUX_MAX_WINDOWS 9             /* windows in a zone, numbered 1-9 in reading order */
 #define MUX_ZONES 9                   /* zones on the map, numbered 1-9 in reading order */
 #define MUX_WINDOWS (MUX_ZONES * MUX_MAX_WINDOWS) /* windows on the map: zone * 9 + window */
-#define MUX_CAM_TILES 12              /* windows kept drawn while the view travels */
 /* The most panes one terminal holds, and the notice at that limit. The map
  * has room for MUX_SLOTS; 96 is the person's choice of the most one
  * terminal should hold. More panes need another terminal. */
@@ -94,7 +93,6 @@ struct mux_split { signed char x, y, w, h; short col[MUX_ZONE], row[MUX_ZONE]; }
 struct mux_splits { struct mux_split *v; int n, cap; }; /* a zone's adjusted views */
 const struct mux_split *mux_split_find(const struct mux_splits *s, int x, int y, int w, int h);
 void mux_split_ratios(const struct mux *m, int *cw, int *rw);
-bool mux_split_kept(const struct mux *m); /* the view in sight keeps ratios */
 bool mux_split_put(struct mux_splits *s, const struct mux_split *in);
 void mux_split_set(struct mux *m, bool cols, const long *v);
 void mux_split_even_window(struct mux *m, int w, bool cols, bool rows); /* window w's two columns, its two rows */
@@ -106,7 +104,6 @@ bool mux_split_parse(const char *text, struct mux_split *s);
 void mux_split_write(const struct mux *m, int z, FILE *file);
 bool mux_split_read(const char *line, struct mux_splits *s);
 /* mux_adjust.c: the grid (the prefix then =) and dragging a divider */
-bool mux_adjust_on(const struct mux *m);
 void mux_adjust_toggle(struct mux *m);
 bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);
 /* mux_zoom_panel.c: zoom, and the zoom bar that sets the view's size */

@@ -43,8 +43,9 @@ row or column at a time. A screen with no pane on it says
 
 Each view keeps its own divider positions, and each band of panes has its
 own dividers. Drag a divider to change the sizes on its two sides, in this
-view only; press it twice to even them out. Ctrl-Space = shows the pure grid,
-every quad the same size, and again the divider positions. A layout saves
+view only. Press it twice to even out the two sides. Ctrl-Space = gives
+all quads equal space. Press Ctrl-Space = again to restore the divider
+positions. With Slide on, programs resize as dividers move. A layout saves
 the view's size and the divider positions of each view.
 
 NEW PANES AND ATTACHING
@@ -204,11 +205,16 @@ the recipient, Enter sends, Ctrl-S ticks Assist, Esc hides it. Drag its
 title bar to move it. backmux help share brings an agent into your app.
 
 EFFECTS AND ANIMATION SPEED
-Ctrl-Space p cycles pane animation speed for the current terminal and saves
-fx-speed for future terminals: Medium (600 ms, default), Fast (300 ms), and
-Slow (1200 ms), showing the speed for 1500 ms. This speed scales view
-slides, pane glides, zoom, chat step-aside, and visual effects. Slide on
-the bar and backmux config set slide on|off toggle pane slides and moves.
+Click Slide on the bar to switch between animated movement and immediate
+changes. Set the preference with backmux config set slide on|off.
+With Slide on, the view passes over running terminals and empty windows.
+Only after arrival do the destination panes adjust to the available space.
+
+Ctrl-Space p cycles through Medium (600 ms, default), Fast (300 ms) and
+Slow (1200 ms). Backmux saves the choice as fx-speed. The time applies to
+travel by one terminal height. Two columns count as one row. Diagonal
+moves follow the straight-line distance. Pane edges move at half the
+view speed. The setting also affects zoom, chat and visual effects.
 
 Ctrl-Space e opens the Effects menu. Use Up and Down to select a setting.
 Use Left and Right to change it. On Preview, press Enter to play the

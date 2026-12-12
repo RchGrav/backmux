@@ -13,16 +13,10 @@
 
 #define ADJUST_DOUBLE_MS 400 /* two presses on a divider this close even it out */
 
-/* Whether the screen shows ratios that a drag set. */
-bool mux_adjust_on(const struct mux *m) {
-    return !m->grid && mux_split_kept(m);
-}
-
 /* The prefix then =: the pure grid, or the ratios again. */
 void mux_adjust_toggle(struct mux *m) {
-    m->grid = !m->grid;
-    mux_relayout(m);
-    mux_notice(m, m->grid ? "the pure grid; Ctrl-Space = again for the divider positions" : "the divider positions");
+    mux_change_edges(m, -1);
+    mux_notice(m, m->grid ? "Equal splits" : "Custom splits");
 }
 
 /* The dividers under the pointer: a column line's index + 1 in the low

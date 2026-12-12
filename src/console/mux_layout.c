@@ -109,12 +109,22 @@ void mux_relayout(struct mux *m) {
     if (cols < 3 || rows < 3) /* too small to split: the active pane alone */
         for (int c = 0; c < cells; c++) m->cell[c] = m->active ? m->active : m->cell[0];
     mux_band_lay_out(m, rows, cols);
+    mux_place_parts(m);
+    m->dirty = true;
+    if (!m->dry) m->advertise = true;
+}
+
+void mux_place_parts(struct mux *m) {
+    int rows = m->arows, cols = m->tcols;
     /* A name bar sits on the line above its pane: the split line, or - at
      * the top of the screen - the pane's own first row, which Info takes. */
     bool info = mux_info_on(m);
     for (int i = 0; i < m->nparts; i++) {
         struct pane *p = m->part[i].pane;
-        if (!p || p->visible) continue;
+        if (!p) continue;
+        bool seen = false;
+        for (int j = 0; j < i; j++) if (m->part[j].pane == p) seen = true;
+        if (seen) continue;
         int r0 = m->part[i].r0, r1 = m->part[i].r1, c0 = m->part[i].c0, c1 = m->part[i].c1;
         if (cols < 3 || rows < 3) r0 = 0, r1 = rows, c0 = 0, c1 = cols;
         p->brow = r0 > 0 ? r0 - 1 : 0;
@@ -123,16 +133,11 @@ void mux_relayout(struct mux *m) {
         p->row = r0, p->col = c0;
         p->rows = r1 - r0, p->cols = c1 - c0; /* its program is told when the screen is next drawn (mux_panes_fit) */
     }
-    m->dirty = true;
-    if (!m->dry) m->advertise = true;
 }
 
 /* Tells each pane in view the size it has now, if that is not the size its
- * program has. Called when the screen is drawn at rest, not from
- * mux_relayout. Why: one key can lay the screen out more than once, and
- * the view passes other layouts on its way; a pane that ends at the size
- * it began with was never resized, so its program does not redraw and its
- * recording holds no shrink and regrow. */
+ * program has. Only settled views and moving dividers send sizes.
+ * A view passing over a pane leaves its program and recording alone. */
 void mux_panes_fit(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];

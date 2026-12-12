@@ -205,6 +205,9 @@ test_layouts_delete_key() {
   local d="$HOME/.config/backmux/layouts"
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait term --match myshell --timeout 5000 >/dev/null || return 1
+  # Clear the welcome text, which also contains "Record Manager".
+  "$BACKMUX_TEST_BIN" send myshell 'printf "\033[2J\033[Hready\n"' --enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex '^ready$' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" layout save gone1 >/dev/null 2>&1 && "$BACKMUX_TEST_BIN" layout save gone2 >/dev/null 2>&1 || return 1
   layout_row_shows term 'gone1' gone1 open || return 1
   "$BACKMUX_TEST_BIN" send term -k d || return 1

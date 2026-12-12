@@ -479,6 +479,7 @@ out:
         unlink(mux_path);
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d.lock", store->base, (int)getpid()) == 0)
         unlink(mux_path);
+    mux_slide_stop(m);
     for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
     free(m);
     if (rc > 128 && !*handed_back) {
