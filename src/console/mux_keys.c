@@ -294,6 +294,11 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     }
     switch (key) {
+    case 'V':
+        m->view_session[0] = 0;
+        m->pointer_on = false;
+        mux_notice(m, "Terminal access off.");
+        return 0;
     case 'x': /* leave the terminal: every pane lets go, every process keeps running */
         if (mux_fx_begin_detach(m)) return 0;
         return 1;
@@ -393,6 +398,7 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     default:
         if (window_of_digit(key) >= 0) go_to_window(m, window_of_digit(key));
+        else if (key != 27) mux_notice(m, "Unknown key. Press the prefix and ? for help.");
         return 0;
     }
 }

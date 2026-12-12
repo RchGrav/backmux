@@ -7118,7 +7118,7 @@ run_test "the log viewer: type to filter, Space excludes lines like the selected
 run_test "the log viewer: help for its mode; numbers and times come from the index, none shown without one" test_viewer_help_and_index
 run_test "the log viewer: follows a growing log, leaves and returns to the tail, says how the process ended" test_viewer_follows_a_growing_log
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
-run_test "backmux shell: a cleared screen of its own, chat up, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
+run_test "backmux shell: a cleared screen of its own, chat hidden, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
 run_test "the name bar shows the program a terminal runs in the foreground, and the shell again after it" test_name_bar_shows_the_foreground_program
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch

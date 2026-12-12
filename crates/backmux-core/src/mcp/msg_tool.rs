@@ -26,7 +26,7 @@ pub fn backmux_msg_tool_def() -> Value {
             "properties": {
                 "target": {
                     "type": "string",
-                    "description": "Recipient process name, Backmux ID, or inbox."
+                    "description": "Use :user for the user's Backmux chat, or supply a process name, Backmux ID, or inbox."
                 },
                 "text": {
                     "type": "string",

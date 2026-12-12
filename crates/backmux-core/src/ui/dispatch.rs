@@ -18,19 +18,24 @@ pub(super) fn submit_input(
     ctx: &mut UiContext<'_>,
     terminal: &mut InlineTerminal,
 ) -> io::Result<bool> {
-    submit_input_with(ctx, terminal, false)
+    submit_input_with(ctx, terminal, None)
 }
 
 pub(super) fn submit_input_with(
     ctx: &mut UiContext<'_>,
     terminal: &mut InlineTerminal,
-    force_backmux: bool,
+    selected: Option<&super::menu::MenuItem>,
 ) -> io::Result<bool> {
+    let force_backmux = selected.is_some_and(|item| !item.is_harness);
     ctx.menu.close();
     ctx.complete.close();
     if let Some(submitted) = ctx.input.submit() {
         if let Some(store) = ctx.store_dir {
             let _ = history::save_folder_history(store, ctx.cwd, ctx.input.history());
+        }
+        let trimmed = submitted.trim();
+        if trimmed.eq_ignore_ascii_case("help") {
+            return show_help(ctx, terminal, super::commands::build_help_entries());
         }
         if let Some(entries) = ctx
             .status
@@ -41,7 +46,6 @@ pub(super) fn submit_input_with(
             print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             return Ok(false);
         }
-        let trimmed = submitted.trim();
         let is_plain = !force_backmux
             && !trimmed.starts_with('/')
             && !trimmed.starts_with('!')
@@ -65,16 +69,24 @@ pub(super) fn submit_input_with(
             .is_attached()
             .then_some(ctx.status.agent.as_ref())
             .flatten();
-        match handle_submission(
-            &submitted,
-            ctx.cwd,
-            attached,
-            ctx.menu.harness_commands(),
-            force_backmux,
-            ctx.term_width,
-        ) {
+        let action = if selected.is_some_and(|item| item.is_harness) {
+            CommandAction::Prompt(submitted.clone())
+        } else {
+            handle_submission(
+                &submitted,
+                ctx.cwd,
+                attached,
+                ctx.menu.harness_commands(),
+                force_backmux,
+                ctx.term_width,
+            )
+        };
+        match action {
             CommandAction::Exit => return Ok(true),
             CommandAction::Append(entries) => {
+                if matches!(trimmed.split_whitespace().next(), Some("/help" | ".help")) {
+                    return show_help(ctx, terminal, entries);
+                }
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
             CommandAction::RunInTerminal { input, cmd, args } => {
@@ -128,6 +140,22 @@ pub(super) fn submit_input_with(
                     }
                 }
             }
+            CommandAction::View(args) => {
+                let target = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
+                    Some("on") => ctx.agent.attached.as_ref().filter(|(s, _)| s.controlling())
+                        .map(|(s, _)| s.broker_id().to_string()),
+                    Some("off") => Some("off".to_string()),
+                    _ => None,
+                };
+                let entries = if let Some(id) = target {
+                    super::exec::run_backmux_cli(trimmed, "send",
+                        &["--mux".into(), "--share".into(), id], ctx.cwd, ctx.term_width)
+                } else {
+                    super::help_topics::build_topic_help(trimmed, &["view".into()], ctx.cwd, ctx.term_width)
+                };
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+            CommandAction::Changes => ctx.agent.list_changes(),
             CommandAction::Diff(input) => {
                 let entries = toggle_diff(ctx);
                 if !entries.is_empty() {
@@ -175,7 +203,7 @@ pub(super) fn toggle_diff(ctx: &mut UiContext<'_>) -> Vec<TranscriptEntry> {
         return Vec::new();
     }
     vec![TranscriptEntry::Notice(
-        "No changes in this session yet.".into(),
+        "No changes in this session yet. Use /changes to review other agents.".into(),
     )]
 }
 
@@ -253,5 +281,16 @@ pub(super) fn handle_reverse_search_key(
             super::sync_popups(ctx);
         }
     }
+    Ok(false)
+}
+
+fn show_help(
+    ctx: &mut UiContext<'_>,
+    terminal: &mut InlineTerminal,
+    entries: Vec<TranscriptEntry>,
+) -> io::Result<bool> {
+    let first = ctx.history.len();
+    ctx.history.extend(super::screen::render_entries(&entries, true, ctx.last_was_sep));
+    terminal.show_help(ctx.history, first)?;
     Ok(false)
 }

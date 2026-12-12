@@ -12,10 +12,12 @@ pub mod agent_picker;
 #[cfg(test)] mod agent_picker_tests;
 mod agent_popups;
 mod agent_tasks;
+mod changes;
 pub mod commands;
 pub mod complete;
 pub mod config_picker;
 #[cfg(test)] mod config_picker_tests;
+mod review;
 pub mod diff;
 pub mod diff_files;
 pub mod diff_panel;
@@ -251,9 +253,10 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut last_was_sep = true;
 
     let settings = resolve_home_dir().map(|h| UiSettings::load(&h)).unwrap_or_default();
+    let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
     let mut setup = SetupState::new(
         &settings, &cwd_path, cfg.store_dir.as_deref(), cfg.prefix_label,
-        cfg.sandbox_spawn, Some(wakeup.sender()),
+        cfg.sandbox_spawn, Some(wakeup.sender()), resuming,
     );
     status.agents_off = settings.agents_off;
     menu.set_hide_agent_commands(settings.agents_off);
@@ -271,7 +274,6 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
             .with_wake(wakeup.sender()),
     );
-    let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
     agent.configure_launch(cfg.session_name, cfg.model, cfg.permission_mode, cfg.add_dirs, cfg.initial_query, resuming);
     if settings.default_policy.is_some() { agent.set_launch_policy(settings.default_policy.clone()); }
     let welcome = WelcomeInfo { version: cfg.version, cwd: cfg.cwd };
@@ -283,7 +285,18 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     } else if cfg.resume_picker {
         agent.open_resume_picker()
     } else if !settings.agents_off && !setup.is_first_run_active() {
-        settings.default_agent.as_deref().map(|id| agent.start_or_ask_access(id)).unwrap_or_default()
+        // A pane opened with the prefix starts at the prompt. Ask for access
+        // when the first prompt needs an agent, before sending anything.
+        if std::env::var_os("BACKMUX_PREFIX_KEY").is_some()
+            && settings.default_policy.is_none() && !cfg.skip_permissions
+            && agent.initial_query.is_none() && settings.default_agent.is_some()
+        {
+            vec![TranscriptEntry::Notice(
+                "Type a prompt to choose agent access, or enter a Backmux command.".into(),
+            )]
+        } else {
+            settings.default_agent.as_deref().map(|id| agent.start_or_ask_access(id)).unwrap_or_default()
+        }
     } else {
         Vec::new()
     };
@@ -315,6 +328,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             setup_save::apply_completed_save(&mut ctx, &mut terminal)?;
             dirty = true;
         }
+        dirty |= agent.pump_changes(&mut diff);
         agent.set_width(last_w);
         if let Some(printed) = agent.pump() {
             print_session(&mut terminal, &mut history, &mut last_was_sep, &printed)?;
@@ -328,15 +342,15 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             force_redraw = false;
             dirty = true;
         }
-        if let Some(restored) = agent.take_restored_input() {
-            if input.is_empty() {
+        if input.is_empty() {
+            if let Some(restored) = agent.take_restored_input() {
                 input.set_text(&restored);
+                dirty = true;
             }
-            dirty = true;
         }
         if dirty {
             agent.sync(&mut status, &mut menu);
-            status.exit_hint = exit_confirm.hint().map(str::to_string);
+            status.exit_hint = terminal.reading_hint().or_else(|| exit_confirm.hint().map(str::to_string));
             let working = agent.working_line(cur_w);
             let popup = active_popup(
                 &menu, &complete, &setup, &agent, &diff, &reverse_search, &shortcuts, &input,
@@ -378,7 +392,12 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         }
         if ready.stdin || ready.interrupted {
             while event::poll(Duration::ZERO)? {
-                match event::read()? {
+                let ev = event::read()?;
+                if !diff.is_open() && !agent.changes.listing() && terminal.scroll_event(&ev, &history)? {
+                    dirty = true;
+                    continue;
+                }
+                match ev {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
                         dirty = true;
                         let mut ctx = ui_ctx!(
@@ -457,8 +476,10 @@ fn active_popup<'a>(
         InlinePopup::ConfigPicker(picker)
     } else if let Some(lines) = agent.picker_lines(width) {
         InlinePopup::Lines(lines)
+    } else if agent.changes.listing() {
+        InlinePopup::Lines(agent.changes.lines(height))
     } else if let Some(diffs) = diffs {
-        InlinePopup::Diff(diff, diffs, diff_view::diff_panel_rows_for(diffs, width, diff.wrap()))
+        InlinePopup::Diff(diff, diffs, usize::from(height))
     } else if reverse_search.is_active() {
         InlinePopup::Lines(reverse_search.render_lines(input.history(), width))
     } else if shortcuts.is_open() {

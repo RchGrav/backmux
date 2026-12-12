@@ -77,8 +77,8 @@ run_render_checks() {
     || fail "detach $pane failed"
   expect "$pane" 'idle · no agent'
   snap "$pane" "${tag}_0_start"
-  grep -q '\. for Backmux commands' "$SNAP_FILE" \
-    || fail "($tag) startup tip missing '. for Backmux commands':"$'\n'"$(cat "$SNAP_FILE")"
+  grep -q 'PgUp to scroll' "$SNAP_FILE" \
+    || fail "($tag) startup tip missing 'PgUp to scroll':"$'\n'"$(cat "$SNAP_FILE")"
 
   # Attach fake render agent.
   "$BM" send "$pane" "/agent renderfake -- python3 $FAKE" --enter \
@@ -256,20 +256,20 @@ PY
   grep -q 'renderfake:' "$SNAP_FILE" && fail "($tag) old harness:cmd prefix still shown:\n$(cat "$SNAP_FILE")"
   "$BM" send "$pane" -k C-u || true
 
-  # /help collision: agent's /help first, Backmux's /help second; [Backmux] never truncated; Enter runs agent's.
+  # /help collision: Enter opens interface help. Down selects the harness entry.
   "$BM" send "$pane" --text '/help' || fail "send /help ($tag) failed"
   expect "$pane" 'Agent help command' 4000
   snap "$pane" "${tag}_6b_help_collision"
   grep -q '\[Backmux\]' "$SNAP_FILE" || fail "($tag) [Backmux] source label truncated:\n$(cat "$SNAP_FILE")"
   "$BM" send "$pane" --enter || fail "send Enter on /help ($tag) failed"
-  expect "$pane" 'Render reply to /help.' 6000
+  expect "$pane" 'Interface help' 6000
   expect "$pane" 'idle · controller' 5000
 
-  # /help + Down + Enter runs Backmux's help!
+  # Down and Enter send /help to the attached agent.
   "$BM" send "$pane" --text '/help' || fail "send /help 2 ($tag) failed"
   expect "$pane" 'Agent help command' 4000
   "$BM" send "$pane" -k Down --enter || fail "send Down+Enter on /help ($tag) failed"
-  expect "$pane" 'Run a Backmux command (skips agent commands)' 5000
+  expect "$pane" 'Render reply to /help.' 5000
 
   # /review runs agent's /review directly (no /renderfake:review).
   "$BM" send "$pane" '/review src/a.c' --enter || fail "send /review ($tag) failed"

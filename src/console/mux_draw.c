@@ -451,6 +451,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     }
     char *buf = NULL;
     size_t len = 0, cap = 0;
+    if (m->pointer_on) comp_pointer(m->comp, m->pointer_x, m->pointer_y);
     if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);
     free(buf);
 }

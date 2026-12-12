@@ -356,10 +356,28 @@ enum group_liveness backmux_group_session_liveness(pid_t pgid, pid_t sid) {
     return g.any ? GROUP_ZOMBIE_ONLY : GROUP_EMPTY;
 }
 
+struct session_scan { pid_t sid, self; bool any, live; };
+
+static int session_liveness_cb(pid_t pid, pid_t pgid, pid_t sid, bool zombie, void *ctx) {
+    struct session_scan *s = ctx;
+    (void)pgid;
+    if (sid != s->sid || pid == s->self) return 0;
+    s->any = true;
+    if (!zombie) s->live = true;
+    return s->live ? 1 : 0;
+}
+
+enum group_liveness backmux_session_liveness(pid_t sid) {
+    if (sid <= 0) return GROUP_SCAN_ERROR;
+    struct session_scan s = {sid, getpid(), false, false};
+    if (for_each_process(session_liveness_cb, &s, NULL) < 0) return GROUP_SCAN_ERROR;
+    if (s.live) return GROUP_LIVE;
+    return s.any ? GROUP_ZOMBIE_ONLY : GROUP_EMPTY;
+}
+
 static int escapee_cb(pid_t pid, pid_t pgid, pid_t sid, bool zombie, void *ctx) {
     struct group_scan *g = ctx;
-    (void)pid;
-    if (sid == g->sid && pgid != g->pgid && !zombie) g->count++;
+    if (sid == g->sid && pgid != g->pgid && !zombie && pid != getpid()) g->count++;
     return 0;
 }
 
@@ -395,20 +413,28 @@ int backmux_for_each_session_process(pid_t sid, int (*cb)(pid_t, void *), void *
     return for_each_process(session_walk_cb, &g, denied) > 0 ? -1 : 0;
 }
 
-struct kill_session_ctx { pid_t self; int signaled; };
+struct signal_session_ctx { pid_t sid, skip_pgid, self; int sig, signaled, eperm; };
 
-static int kill_session_cb(pid_t pid, void *ctx) {
-    struct kill_session_ctx *k = ctx;
-    if (pid <= 1 || pid == k->self) return 0;
-    if (kill(pid, SIGKILL) == 0) k->signaled++;
+static int signal_session_cb(pid_t pid, pid_t pgid, pid_t sid, bool zombie, void *ctx) {
+    struct signal_session_ctx *k = ctx;
+    if (sid != k->sid || zombie || pid <= 1 || pid == k->self) return 0;
+    if (k->skip_pgid > 0 && pgid == k->skip_pgid) return 0;
+    if (kill(pid, k->sig) == 0) k->signaled++;
+    else if (errno == EPERM) k->eperm++;
     return 0;
 }
 
-int backmux_kill_session_remaining(pid_t sid) {
+int backmux_signal_session(pid_t sid, pid_t skip_pgid, int sig, int *eperm_out) {
+    if (eperm_out) *eperm_out = 0;
     if (sid <= 0) return 0;
-    struct kill_session_ctx k = {getpid(), 0};
-    (void)backmux_for_each_session_process(sid, kill_session_cb, &k, NULL);
+    struct signal_session_ctx k = {sid, skip_pgid, getpid(), sig, 0, 0};
+    (void)for_each_process(signal_session_cb, &k, NULL);
+    if (eperm_out) *eperm_out = k.eperm;
     return k.signaled;
+}
+
+int backmux_kill_session_remaining(pid_t sid) {
+    return backmux_signal_session(sid, 0, SIGKILL, NULL);
 }
 
 bool backmux_leader_present(pid_t pid) {

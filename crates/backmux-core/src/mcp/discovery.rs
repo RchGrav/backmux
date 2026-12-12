@@ -21,21 +21,14 @@ use crate::vault::mask::SecretMasker;
 use crate::vault::Vault;
 
 const BACKMUX_TASKS_CATALOG: &str = "\
-Debugging TUI
-  look      Inspect a live screen      backmux peek <name> --json
-  drive     Send keys / wait for text  backmux send <name> -k Enter | backmux wait <name> --match '<text>'
-  test      Start a terminal app       backmux detach --name <name> <cmd>
-
-Orchestrating Agents
-  delegate  Launch a subagent          backmux detach --name <name> <harness>
-  reply     Send message / check logs  backmux msg <name> \"...\" | backmux peek <name>
-  replies   Wait for one unread reply  backmux inbox --wait
-
-Process Management
-  job       Start background job       backmux run -d --name <name> <cmd>
-  serve     Start a service            backmux server --name <name> <cmd>
-  check     Read recent output         backmux logs <name> --tail 30
-  cleanup   Stop a process             backmux stop <name>";
+backmux_call target=backmux, args=[command, ...] within session access
+  Processes   list ps info inspect ports stats
+  Terminals   peek logs wait resize
+  Messages    msg inbox
+  Reference   help
+Agent tools   backmux_msg backmux_delegate
+Shell tasks   drive test job serve cleanup
+Describe a command or task with backmux_describe.";
 
 /// Returns the 5 compact discovery tool definitions for `tools/list`.
 pub fn discovery_tools() -> Vec<Value> {
@@ -77,7 +70,7 @@ pub fn discovery_tools() -> Vec<Value> {
         backmux_msg_tool_def(),
         json!({
             "name": "backmux_delegate",
-            "description": "Send a task to another agent or launch a subagent harness and assign work.",
+            "description": "Message an agent or start an ACP broker and open its interface in a pane.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -174,7 +167,7 @@ pub fn handle_describe(
     }
 
     let help = describe_backmux_task(target)
-        .ok_or_else(|| McpError::NotFound(format!("unknown task or MCP server: {target}")))?;
+        .ok_or_else(|| McpError::NotFound(format!("Unknown task or MCP server {target}. Use backmux_catalog to list targets.")))?;
     Ok(text_result(help))
 }
 
@@ -191,13 +184,13 @@ fn validate_backmux_call_args(args: &[String]) -> Result<(), McpError> {
     };
     if !ALLOWED_BACKMUX_SUBCOMMANDS.contains(&sub) {
         return Err(McpError::InvalidArg(format!(
-            "backmux subcommand '{sub}' is not allowed via backmux_call"
+            "backmux subcommand '{sub}' is not allowed via backmux_call. Use backmux_catalog for supported commands."
         )));
     }
     for arg in args {
         if arg == "--secret" || arg.starts_with("--secret=") {
             return Err(McpError::InvalidArg(
-                "--secret is not allowed via backmux_call".to_string(),
+                "--secret is not allowed via backmux_call. Use backmux_catalog for supported commands.".to_string(),
             ));
         }
     }
@@ -249,7 +242,7 @@ fn build_delegate_launch_args(
     harness_name: &str,
     caller_sandbox: &CallerSandboxPolicy,
 ) -> Vec<String> {
-    let mut launch_args = vec!["detach".to_string(), "--name".to_string(), agent.to_string()];
+    let mut launch_args = vec!["acp".into(), "--serve".into(), "--name".into(), agent.into()];
     if caller_sandbox.sandboxed {
         launch_args.push("--sandbox".to_string());
         if let Some(pol) = caller_sandbox.delegate_policy_name() {
@@ -257,7 +250,7 @@ fn build_delegate_launch_args(
             launch_args.push(pol);
         }
     }
-    launch_args.push("--".to_string());
+    launch_args.push("--agent".to_string());
     launch_args.push(harness_name.to_string());
     launch_args
 }
@@ -288,6 +281,7 @@ pub fn handle_delegate(
                 .to_string(),
         ));
     }
+    let mut launched = None;
     if let Some(h) = harness {
         if !h.trim().is_empty() {
             let spec = crate::acp::harnesses::find_harness(h).ok_or_else(|| {
@@ -311,25 +305,35 @@ pub fn handle_delegate(
                 .pointer("/content/0/text")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if let Some(started_id) = crate::mcp::bridge_guard::parse_started_id(out_txt) {
-                caller_sandbox.record_delegated_id(&started_id);
-            }
+            let id = crate::mcp::bridge_guard::parse_started_id(out_txt).ok_or_else(||
+                McpError::Io("Missing broker ID. Use /resume to check running sessions before launching again.".into()))?;
+            caller_sandbox.record_delegated_id(&id);
+            launched = Some(id);
         }
     }
-    let msg_args = vec![
-        "msg".to_string(),
-        "--".to_string(),
-        agent.to_string(),
-        message.to_string(),
-    ];
-    run_backmux_cli(
+    let send = |target: &str| crate::mcp::msg_tool::handle_msg(
+        &json!({"target":target,"text":message}), backmux_bin, session_id, masker, caller_sandbox);
+    let Some(id) = launched else { return send(agent) };
+    // The pane is a client of the new broker. Closing the pane leaves the
+    // delegated session available over its socket.
+    let pane = run_backmux_cli(
         backmux_bin,
-        &msg_args,
-        session_id,
-        masker,
-        DEFAULT_CALL_TIMEOUT,
-        caller_sandbox,
-    )
+        &["open".into(), "--".into(), backmux_bin.into(), "interface".into(), "-r".into(), id.clone()],
+        session_id, masker, DEFAULT_CALL_TIMEOUT, caller_sandbox,
+    );
+    let mut result = send(&id).map_err(|err| McpError::Io(format!(
+        "Started {id}. Check /resume {id} before resending the task. {err}"
+    )))?;
+    let detail = match pane {
+        Ok(v) if v["isError"] != true => format!("Opened an interface pane for broker {id}."),
+        Ok(v) => format!("Broker {id} started without a pane. Use /resume {id}. {}",
+            v.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("")),
+        Err(e) => format!("Broker {id} started without a pane. Use /resume {id}. {e}"),
+    };
+    if let Some(content) = result["content"].as_array_mut() {
+        content.insert(0, json!({"type":"text","text":detail}));
+    }
+    Ok(result)
 }
 
 /// Handles a direct tool call in scoped `--expose` passthrough mode
@@ -451,9 +455,16 @@ pub fn text_result(text: &str) -> Value {
 
 fn describe_backmux_task(task: &str) -> Option<&'static str> {
     match task {
-        "look" | "peek" => Some("Usage: backmux peek <name> [--json] [--scrollback N]\nInspect a live terminal screen."),
-        "drive" | "send" | "wait" => Some("Usage: backmux send <name> [-k Key | text] | backmux wait <name> [--match '<pattern>']\nDrive a terminal process or wait for output."),
-        "delegate" | "detach" => Some("Usage: backmux detach --name <agent> <harness|cmd>\nLaunch a background subagent or terminal app."),
+        "look" | "peek" => Some(r#"Inspect a terminal with backmux_call target=backmux args=["peek","<name>","--json"]."#),
+        "test" => Some("Shell: backmux detach --name <name> -- <cmd...>"),
+        "backmux_msg" => Some("Use backmux_msg with target and text. Target :user sends a message to the user's chat."),
+        "backmux_delegate" => Some("Use backmux_delegate with agent and message. Supply harness to start a new process."),
+        "drive" | "send" => Some("Shell: backmux send <name> -k Enter. Use backmux wait <name> --match <text> for output."),
+        "list" | "ps" => Some(r#"List processes with backmux_call target=backmux args=["list"] or ["ps"]."#),
+        "wait" => Some(r#"Use backmux_call target=backmux args=["wait","<name>","--match","<text>","--timeout","5000"]."#),
+        "info" | "inspect" | "ports" | "stats" | "resize" | "help" =>
+            Some(r#"Use backmux_call target=backmux args=["help","<command>"] for syntax, then args=["<command>", ...]."#),
+        "delegate" => Some("Use backmux_delegate with agent, message and harness to launch a broker and open a pane."),
         "reply" | "msg" => Some("Usage: backmux msg <agent> \"<message>\"\nSend a message to another agent or parent."),
         "replies" | "inbox" => Some("Usage: backmux inbox [--wait]\nRead or wait for unread agent messages."),
         "job" | "run" => Some("Usage: backmux run -d --name <name> <cmd...>\nStart a background job and inspect exit status via backmux wait."),

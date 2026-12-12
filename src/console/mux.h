@@ -69,6 +69,7 @@ struct pane {
     pid_t pid;
     char agent[AGENT_NAME_MAX];
     char program[64];
+    bool interface;
     uint64_t cpu_prev;
     int64_t cpu_at;
     int cpu_pct;  /* -1 not known */
@@ -112,13 +113,13 @@ struct pick {
     char working[BACKMUX_PATH_MAX];
     char started[64];
     char agent[AGENT_NAME_MAX];
-    bool tty, pipe, shell; /* how it ran: on a PTY, on pipes (-i), a backmux shell */
+    bool tty, pipe, shell, acp; /* how it ran: on a PTY, on pipes (-i), a backmux shell */
     int exit_code;         /* ended: how, -1 not known */
     bool lost;             /* from an earlier boot with no exit recorded: a restart took it */
 };
 
 /* A clickable stretch of the bar, as last drawn. */
-enum bar_act { BA_NONE, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_SIZE, BA_LOCK, BA_HELP,
+enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_SIZE, BA_LOCK, BA_HELP,
                BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
@@ -213,6 +214,15 @@ struct mux {
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
     int trows, tcols;
+    int pointer_x, pointer_y;
+    bool pointer_on;
+    struct pointer_motion {
+        int from_x, from_y, x, y, end_x, end_y, button, duration;
+        int64_t start, next;
+        bool active, drag, pressed;
+    } motion;
+    char view_session[13];
+    struct backmux_event_watch requests;
     bool dirty;
     int64_t now;
     bool lead;
@@ -476,6 +486,10 @@ int mux_text_cols(const char *s);
 void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title, const char *hint);
 void mux_key_label(unsigned char k, char out[16]);
 void mux_human_bytes(uint64_t b, char *out, size_t n);
+void mux_motion_tick(struct mux *m);
+void mux_motion_cancel(struct mux *m);
+void mux_answer(struct mux *m, int ok, const char *why);
+int mux_control(struct mux *m, const char *id, const char *action, char *why, size_t n);
 void mux_render(struct mux *m);
 void mux_compose_panes(struct mux *m, struct comp_want *want);
 void mux_finish_frame(struct mux *m, struct comp_want *want);

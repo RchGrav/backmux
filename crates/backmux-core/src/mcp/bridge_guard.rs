@@ -30,6 +30,10 @@ const INSPECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// `Started terminal worker (abcdef012345), PID 123.`.
 pub(crate) fn parse_started_id(text: &str) -> Option<String> {
     for line in text.lines() {
+        let line = line.trim();
+        if line.len() == 12 && line.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(line.to_string());
+        }
         let Some(open) = line.find('(') else { continue };
         let rest = &line[open + 1..];
         let Some(close) = rest.find(')') else { continue };
@@ -242,6 +246,7 @@ pub(crate) fn check_bridge_call_scope(
                 break;
             }
             let f = flag_name(a);
+            if f == "--mux" { return Err(McpError::InvalidArg("Use backmux_view for terminal access.".into())); }
             if f == "--image" || f == "-o" {
                 return Err(McpError::InvalidArg(
                     "file-writing options (--image, -o) are not allowed via the sandboxed MCP bridge"

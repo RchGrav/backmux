@@ -11,7 +11,7 @@ struct mux_link_row {
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
     char command[MUX_LINK_COMMAND_MAX];
     int kind; /* PK_TTY (a running terminal), PK_SCROLL (running, no terminal), PK_ENDED */
-    bool saved;
+    bool saved, acp;
 };
 /* The process records of the machines this one links, from
  * <store>/links/NAME.list: the rows into *out (free it), and their count. */

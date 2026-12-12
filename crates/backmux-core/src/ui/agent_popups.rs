@@ -169,7 +169,7 @@ impl AgentPane {
         };
         let Some(opt) = session.config_options().find(category) else {
             return vec![TranscriptEntry::Notice(format!(
-                "The agent offers no {label} option."
+                "The agent offers no {label} option. Use /options to see its settings."
             ))];
         };
         if args.is_empty() {

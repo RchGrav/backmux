@@ -310,7 +310,7 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
         return;
     }
     if (!f->fx_enabled) {
-        mux_notice(m, "Special effects are off");
+        mux_notice(m, "Special effects are off. Enable Special effects in the Effects menu.");
         return;
     }
     if (p->rows < 2 || p->cols < 4) return;
@@ -322,7 +322,7 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
     struct mux_fx *f = m->fx;
     if (!f || !f->fx_enabled) {
-        mux_notice(m, "Special effects are off");
+        mux_notice(m, "Special effects are off. Enable Special effects in the Effects menu.");
         return;
     }
     struct pane *p = m->active && m->active->visible ? m->active : NULL;

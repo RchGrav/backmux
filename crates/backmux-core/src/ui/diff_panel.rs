@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use ratatui::layout::Rect;
 
 use super::diff_files::SessionDiffs;
-use super::diff_view::diff_visual_layout;
+use super::review::{Cache, View};
 
 /// Rows or file items scrolled per mouse wheel notch.
 const WHEEL_STEP: usize = 3;
@@ -25,6 +25,8 @@ pub enum Focus {
 
 #[derive(Debug)]
 pub struct DiffPanel {
+    pub(super) cache: Cache,
+    pub(super) view: View,
     open: bool,
     selected: usize,
     focus: Focus,
@@ -47,6 +49,8 @@ pub struct DiffPanel {
 impl Default for DiffPanel {
     fn default() -> Self {
         Self {
+            cache: Cache::default(),
+            view: View::Diff,
             open: false,
             selected: 0,
             focus: Focus::List,
@@ -133,9 +137,20 @@ impl DiffPanel {
             return;
         }
         self.selected = self.selected.min(count - 1);
-        let diff = &files.files()[self.selected].diff;
+        let file = &files.files()[self.selected];
         let page = self.page.get().max(1);
-        let layout = diff_visual_layout(diff, self.diff_width.get(), self.wrap);
+        if !ctrl && matches!(key.code, KeyCode::Char('b' | 'a' | 'd')) {
+            self.view = match key.code {
+                KeyCode::Char('b') => View::Before,
+                KeyCode::Char('a') => View::After,
+                _ => View::Diff,
+            };
+            self.focus = Focus::Diff;
+            self.scroll = 0;
+            self.h_scroll = 0;
+            return;
+        }
+        let layout = self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll).layout.clone();
         let last = layout.total_rows.saturating_sub(page);
         match key.code {
             KeyCode::Esc => self.close(),
@@ -165,7 +180,7 @@ impl DiffPanel {
             KeyCode::Char('w') if !ctrl => {
                 self.wrap = !self.wrap;
                 self.h_scroll = 0;
-                let next_last = diff_visual_layout(diff, self.diff_width.get(), self.wrap)
+                let next_last = self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll).layout
                     .total_rows
                     .saturating_sub(page);
                 self.scroll = self.scroll.min(next_last);
@@ -193,6 +208,18 @@ impl DiffPanel {
     /// Handles mouse-wheel scrolling while the panel is open. Returns `true`
     /// when a scroll event was handled so the caller knows to redraw.
     pub fn mouse(&mut self, mouse: MouseEvent, files: &SessionDiffs) -> bool {
+        let list = self.list_rect.get();
+        if mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            && rect_contains(list, mouse.column, mouse.row)
+        {
+            let top = self.selected.saturating_sub(usize::from(list.height.saturating_sub(1)));
+            let index = top + usize::from(mouse.row - list.y);
+            if index < files.files().len() {
+                self.select(index);
+                self.focus = Focus::Diff;
+            }
+            return true;
+        }
         let up = match mouse.kind {
             MouseEventKind::ScrollUp => true,
             MouseEventKind::ScrollDown => false,
@@ -217,9 +244,9 @@ impl DiffPanel {
         }
         let unrendered = list_rect.width == 0 && diff_rect.width == 0;
         if rect_contains(diff_rect, mouse.column, mouse.row) || unrendered {
-            let diff = &files.files()[self.selected].diff;
+            let file = &files.files()[self.selected];
             let page = self.page.get().max(1);
-            let last = diff_visual_layout(diff, self.diff_width.get(), self.wrap)
+            let last = self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll).layout
                 .total_rows
                 .saturating_sub(page);
             if up {

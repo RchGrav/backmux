@@ -18,6 +18,9 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::{CompletedFrame, Frame, Terminal, TerminalOptions, Viewport};
 
+mod scroll;
+use scroll::Reading;
+
 use super::input_wrap::display_width;
 use super::screen::{prepare_transcript_lines, render_lines_into_buffer};
 
@@ -85,6 +88,7 @@ impl PinnedViewportState {
 pub(super) struct InlineTerminal<B: ScrollRegionBackend = CrosstermBackend<io::Stdout>> {
     terminal: Terminal<B>,
     state: PinnedViewportState,
+    reading: Option<Reading>,
 }
 
 impl InlineTerminal<CrosstermBackend<io::Stdout>> {
@@ -172,6 +176,7 @@ impl<B: ScrollRegionBackend> InlineTerminal<B> {
         let terminal = create_fixed_terminal_with(backend, area)?;
         Ok(Self {
             terminal,
+            reading: None,
             state: PinnedViewportState {
                 height: clamped,
                 term_w,
@@ -210,7 +215,7 @@ impl<B: ScrollRegionBackend> InlineTerminal<B> {
         history: &[Line<'static>],
     ) -> io::Result<()> {
         let scroll_rows = self.state.scroll_rows();
-        if new_lines.is_empty() || scroll_rows == 0 {
+        if self.reading.is_some() || new_lines.is_empty() || scroll_rows == 0 {
             return Ok(());
         }
         let w = self.state.term_w.max(1);
@@ -348,8 +353,12 @@ impl<B: ScrollRegionBackend> InlineTerminal<B> {
             clear_rows(backend, 0, scroll_rows)?;
         }
 
-        let visible_start = wrapped.len().saturating_sub(usize::from(scroll_rows));
-        let shown = &wrapped[visible_start..];
+        let end = wrapped.len().saturating_sub(usize::from(scroll_rows));
+        let visible_start = self.reading.as_mut().map_or(end, |view| {
+            view.reflow(history, w);
+            view.top.min(end)
+        });
+        let shown = &wrapped[visible_start..(visible_start + usize::from(scroll_rows)).min(wrapped.len())];
         let content_rows = shown.len() as u16;
         if content_rows > 0 {
             let mut buf = Buffer::empty(Rect::new(0, 0, w, content_rows));
@@ -380,8 +389,9 @@ impl<B: ScrollRegionBackend> InlineTerminal<B> {
     ) -> io::Result<()> {
         let w = self.state.term_w.max(1);
         let avail = usize::from(scroll_rows);
-        let start = wrapped.len().saturating_sub(avail);
-        let shown = &wrapped[start..];
+        let end = wrapped.len().saturating_sub(avail);
+        let start = self.reading.as_ref().map_or(end, |r| r.top.min(end));
+        let shown = &wrapped[start..(start + avail).min(wrapped.len())];
         let rows = shown.len() as u16;
         let backend = self.terminal.backend_mut();
         if rows > 0 {

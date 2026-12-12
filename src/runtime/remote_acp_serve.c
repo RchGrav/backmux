@@ -272,7 +272,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     bm_acp_serve_cfg_t cfg = {
         .id = id,
         .store_dir = store->base,
-        .backmux_bin = self,
+        .backmux_bin = host ? NULL : self,
         .host = host,
         .cwd = cwd,
         .harness = agent,

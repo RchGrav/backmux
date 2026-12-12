@@ -2,8 +2,24 @@ usage: backmux send <target> [<text>]... [--text <text>] [-k <key>]...
                  [--keys "K1 K2"] [--enter] [--paste <text>|-] [--stdin] [--seq]
                  [--mouse <action>,<col>,<row>[,<button>]]
                  [--wait <ms> [--timeout <ms>]]
+       backmux send --mux --mouse <action>,<col>,<row>[,<end-col>,<end-row>]
+       backmux send --mux --share <broker-id>|off
 
 Send text, keys, mouse input
+
+WHOLE TERMINAL
+  Use backmux peek --mux --image screen.png to locate the target.
+  Use zero-based columns and rows. The actions are move, click, scroll-up,
+  scroll-down and drag. A drag includes the destination column and row.
+  For example, backmux send --mux --mouse drag,59,20,46,20 drags to the left.
+  The inverted cell moves to the target and slows as it approaches.
+  Local input interrupts the action and hides the pointer. A drag can
+  leave the divider at an intermediate position.
+
+  --share grants the named operator broker access to the whole display
+  and pointer. Use its 12-character process ID. All visible text, including
+  secrets, can appear in the image. Use --share off or Ctrl-Space V to stop
+  sharing. The interface also offers /view on and /view off.
 
 Send input without attaching. Terminal processes and pipe-input processes
 (-i without -t) accept input; server processes do not.

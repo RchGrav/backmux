@@ -83,6 +83,8 @@ struct mux_fx {
 
     /* Effects menu (prefix + e) UI state. */
     int menu_sel;
+    int menu_left, menu_top, menu_width, menu_rows, menu_first, menu_value;
+    bool preview_pressed;
     int preview_idx;
 };
 
@@ -151,6 +153,7 @@ int mux_fx_active_pane_kind(const struct mux *m);
 /* Effects menu (prefix + e) and speed OSD (prefix + p) in mux_fx_menu.c. */
 void mux_fx_menu_open(struct mux *m);
 void mux_fx_menu_draw(struct mux *m);
+void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release);
 void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n);
 void mux_fx_osd_draw(struct mux *m);
 

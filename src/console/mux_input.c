@@ -87,6 +87,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         mux_manager_mouse(m, b, col, row, release);
         return;
     }
+    if (m->fl == FL_FX) {
+        mux_fx_menu_mouse(m, b, col, row, release);
+        return;
+    }
     if (m->fl == FL_JUMP) {
         /* a click anywhere puts the list away */
         if (!motion && !release) {
@@ -293,7 +297,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     for (size_t i = 0; i < total && !rc && !mux_fx_exiting(m);) {
         unsigned char b = all[i];
         if (b == 0x1b) {
-            size_t k = esc_len(all + i, total - i, true);
+            /* Esc and the next prefix can arrive in a single PTY read. */
+            bool followed_by_prefix = !m->panel && i + 1 < total && all[i + 1] == m->prefix &&
+                                      m->prefix < 0x20 && m->prefix != 0x1b;
+            size_t k = followed_by_prefix ? 1 : esc_len(all + i, total - i, true);
             if (k == 0) {
                 size_t left = total - i < sizeof(m->esc) ? total - i : sizeof(m->esc);
                 memcpy(m->esc, all + i, left);

@@ -15,3 +15,8 @@ _Noreturn void chat_send_helper(const char *sock, const char *self_id, bool op, 
  * name. */
 _Noreturn void chat_send_linked(const char *target, const char *self, bool person, const char *body, size_t body_len,
                                 int wfd);
+
+struct backmux_run_record;
+bool chat_record_live(const struct backmux_run_record *r);
+_Noreturn void chat_send_acp(const char *store, const char *target, const char *person, const char *run_id,
+                             const char *body, size_t len, int wfd);

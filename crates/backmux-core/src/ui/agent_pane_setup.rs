@@ -123,7 +123,7 @@ impl AgentPane {
             return prefix;
         }
         if args.is_empty() {
-            if let Some(s) = self.store.as_deref() {
+            if let Some(s) = self.store.as_deref().filter(|_| !self.is_attached()) {
                 match live_brokers(s, &self.cwd) {
                     Ok(live) => {
                         if let [rec] = live.as_slice() {
@@ -163,19 +163,6 @@ impl AgentPane {
             }
         };
         if args.is_empty() {
-            if let Some(s) = self.store.as_deref() {
-                match live_brokers(s, &self.cwd) {
-                    Ok(live) => {
-                        if let [rec] = live.as_slice() {
-                            return self.attach_broker_record(rec.clone());
-                        }
-                    }
-                    Err(msg) => {
-                        self.pending_first_run_save = None;
-                        return vec![TranscriptEntry::Notice(msg)];
-                    }
-                }
-            }
             self.pending_first_run_save = None;
             self.picker = Some(AgentPicker::new(
                 loaded.entries,
@@ -314,7 +301,7 @@ impl AgentPane {
 
     pub(super) fn attach_broker_record(&mut self, rec: BrokerRecord) -> Vec<TranscriptEntry> {
         if self.attached.as_ref().is_some_and(|(s, _)| s.broker_id() == rec.id) {
-            return vec![TranscriptEntry::Notice("Already attached to this session.".into())];
+            return vec![TranscriptEntry::Notice("Already attached to this session. Use /agent list to switch agents or /resume to switch sessions.".into())];
         }
         let Some(store) = self.store.clone() else {
             self.pending_first_run_save = None;

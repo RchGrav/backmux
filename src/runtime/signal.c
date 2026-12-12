@@ -74,12 +74,13 @@ static int validate_signal_target(const char *id,
      * group. Matching the recorded pgid+sid within the same boot is the
      * deliberate best effort SPEC.md states; the zombie-leader test pins it. */
     enum group_liveness gl = backmux_group_session_liveness(r->pgid, r->sid);
-    if (gl == GROUP_LIVE) {
+    enum group_liveness sl = (gl == GROUP_EMPTY || gl == GROUP_ZOMBIE_ONLY) ? backmux_session_liveness(r->sid) : gl;
+    if (gl == GROUP_LIVE || sl == GROUP_LIVE) {
         if (!have_identity_token)
             return refuse_signal(id, "has no recorded process identity token and cannot be signaled");
         return 0;
     }
-    if (gl == GROUP_EMPTY || gl == GROUP_ZOMBIE_ONLY) {
+    if ((gl == GROUP_EMPTY || gl == GROUP_ZOMBIE_ONLY) && sl != GROUP_SCAN_ERROR) {
         if (require_live)
             return refuse_signal(id, "is not running and cannot be printed as a signal command");
         if (state_out) *state_out = SIGNAL_TARGET_EXITED;
@@ -234,21 +235,17 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
         goto out;
     }
     if (state == SIGNAL_TARGET_EXITED) { *already_done = true; goto out; }
-    if (kill(-r.pgid, sig) != 0) {
-        if (errno == ESRCH) *already_done = true;
-        else rc = errno == EPERM ? 3 : 4;
-        goto out;
-    }
+    rc = backmux_deliver_session_signal(&r, sig, already_done);
+    if (rc != 0 || *already_done) goto out;
     if (backmux_after_signal(&r, sig, graceful, timeout)) goto out;
     state = SIGNAL_TARGET_RUNNING;
     rc = validate_signal_target(id, &r, false, &state);
     if (rc != 0) goto out;
     if (state == SIGNAL_TARGET_EXITED) { *already_done = true; goto out; }
-    if (kill(-r.pgid, SIGKILL) != 0 && errno != ESRCH) {
-        rc = errno == EPERM ? 3 : 4;
-        goto out;
-    }
-    if (backmux_after_signal(&r, SIGKILL, BACKMUX_SIGNAL_GRACE, 1000)) goto out;
+    bool kill_gone = false;
+    rc = backmux_deliver_session_signal(&r, SIGKILL, &kill_gone);
+    if (rc != 0) goto out;
+    if (kill_gone || backmux_after_signal(&r, SIGKILL, BACKMUX_SIGNAL_GRACE, 1000)) goto out;
     rc = 4;
 out:
     backmux_free_run_record(&r);

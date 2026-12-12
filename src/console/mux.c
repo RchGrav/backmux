@@ -129,6 +129,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     struct mux *m = calloc(1, sizeof(*m));
     if (!m) return 1;
     m->store = store;
+    backmux_event_watch_init(&m->requests);
     backmux_event_watch_init(&m->cfg_watch);
     snprintf(m->me, sizeof(m->me), "%s", chat_name ? chat_name : "");
     unsigned char keys[8];
@@ -235,9 +236,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
      * its shell joins the one in its zone. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
-    /* backmux shell on non-first starts opens with chat up but the keyboard on
-     * the shell: it is the person's shell they came to type in */
-    if (m->resident && m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    if (m->resident && m->chat) chat_put_away(m->chat);
     /* First start (setup pending): arm config watch BEFORE checking state so no
      * write between check and poll is missed, and show the name-bar hint. */
     if (m->resident) {
@@ -248,6 +247,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) goto detach;
     mux_fx_ask_colors(m);
+    char requests[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(requests, sizeof(requests), "%s/chat", store->base) == 0)
+        (void)backmux_event_watch_add_dir_create(&m->requests, requests);
+    bool request_pending = true;
     if (m->resident || !cmd) mux_fx_on_attach(m, first->machine[0] != '\0');
 
     for (;;) {
@@ -257,6 +260,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             break;
         }
         if (backmux_term_take_resized() && backmux_term_size(&ws) == 0 && ws.ws_row && ws.ws_col) {
+            mux_motion_cancel(m);
             m->trows = ws.ws_row;
             m->tcols = ws.ws_col;
             comp_set_size(m->comp, m->trows, m->tcols);
@@ -300,7 +304,13 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
                 break;
             }
         }
-        mux_serve_requests(m); /* backmux swap and backmux layout, from anywhere */
+        /* Fall back to the existing chat refresh on filesystems without
+         * directory events. Subscribe before the first request check. */
+        mux_motion_tick(m);
+        if (!m->motion.active && (request_pending || !m->requests.watching_path)) {
+            mux_serve_requests(m);
+            request_pending = false;
+        }
         mux_chat_look(m);
         mux_links_follow(m);
         if (!m->first_run_hint && m->cfg_watch.watch_fd >= 0) backmux_event_watch_close(&m->cfg_watch);
@@ -310,13 +320,18 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_share_sync(m);
         if (!hold) mux_render(m);
 
-        struct pollfd pfds[2 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
+        struct pollfd pfds[3 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
         int idx[MUX_SLOTS], write_idx[MUX_SLOTS];
         nfds_t nf = 0;
         int stdin_idx = -1;
         if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
             stdin_idx = (int)nf;
             pfds[nf++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
+        }
+        int request_idx = -1;
+        if (m->requests.watch_fd >= 0) {
+            request_idx = (int)nf;
+            pfds[nf++] = (struct pollfd){.fd = m->requests.watch_fd, .events = POLLIN};
         }
         int cfg_idx = -1;
         if (m->first_run_hint && m->cfg_watch.watch_fd >= 0) {
@@ -363,6 +378,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         if (appr_due >= 0 && appr_due < timeout) timeout = (int)appr_due + 1;
         int64_t fx_due = hold ? -1 : mux_fx_due_in(m);
         if (fx_due >= 0 && fx_due < timeout) timeout = (int)fx_due;
+        if (m->motion.active && m->motion.next - m->now < timeout)
+            timeout = m->motion.next > m->now ? (int)(m->motion.next - m->now) : 0;
         int pr = poll(pfds, nf, timeout);
         if (pr < 0 && errno != EINTR) {
             rc = 1;
@@ -370,6 +387,10 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         }
         m->now = mux_mono_ms();
         bus_poll_done(m->bus, pfds + bidx, pr > 0 ? bnf : 0, m->now);
+        if (pr > 0 && request_idx >= 0 && pfds[request_idx].revents) {
+            (void)backmux_event_watch_drain(&m->requests);
+            request_pending = true;
+        }
         if (pr > 0 && cfg_idx >= 0 && (pfds[cfg_idx].revents & (POLLIN | POLLERR | POLLHUP))) {
             if (backmux_event_watch_drain(&m->cfg_watch) & BACKMUX_EVENT_PATH) {
                 on_config_watch_event(m);
@@ -417,6 +438,8 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             unsigned char buf[4096];
             ssize_t k = read(STDIN_FILENO, buf, sizeof(buf));
             if (k > 0) {
+                mux_motion_cancel(m);
+                if (m->pointer_on) m->pointer_on = false, m->dirty = true;
                 if (mux_handle_input(m, buf, (size_t)k) == 1) goto detach;
             } else if (k == 0) {
                 goto detach;
@@ -435,6 +458,7 @@ detach:
         }
     rc = 0;
 out:
+    mux_motion_cancel(m);
     backmux_term_signals_restore(&sig);
     mux_play_leave(m);
     mux_manager_close(m);
@@ -447,10 +471,13 @@ out:
     mux_approval_free(m);
     mux_fx_free(m->fx);
     backmux_event_watch_close(&m->cfg_watch);
+    backmux_event_watch_close(&m->requests);
     mux_share_close(m);
     comp_free(m->comp);
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)
+        unlink(mux_path);
+    if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d.lock", store->base, (int)getpid()) == 0)
         unlink(mux_path);
     for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
     free(m);

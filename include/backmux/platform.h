@@ -21,6 +21,7 @@ struct backmux_passwd_entry {
 bool backmux_current_boot_id(char *buf, size_t n);
 const char *backmux_boot_id_or_null(char buf[128]);
 enum group_liveness backmux_group_session_liveness(pid_t pgid, pid_t sid);
+enum group_liveness backmux_session_liveness(pid_t sid);
 int backmux_count_session_escapees(pid_t sid, pid_t expected_pgid);
 int backmux_read_proc_stat_tokens(pid_t pid, char *state_out, uint64_t *starttime_out);
 /* A process's parent pid and short name (at most 15 characters). */
@@ -65,6 +66,11 @@ int backmux_for_each_group_process(pid_t pgid, pid_t sid, int (*cb)(pid_t pid, v
  * *denied is set when a candidate's ids were unreadable. */
 int backmux_for_each_session_process(pid_t sid, int (*cb)(pid_t pid, void *ctx), void *ctx,
                                      bool *denied);
+
+/* Send sig to every live process in session sid (skipping pid <= 1, getpid(),
+ * and processes in skip_pgid when skip_pgid > 0). Returns the number of
+ * processes signaled; *eperm_out (when non-NULL) counts EPERM failures. */
+int backmux_signal_session(pid_t sid, pid_t skip_pgid, int sig, int *eperm_out);
 
 /* Send SIGKILL to every remaining live process in session sid (skipping
  * getpid() and ignoring ESRCH). Returns the number of processes signaled. */

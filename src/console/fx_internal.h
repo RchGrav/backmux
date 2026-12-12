@@ -74,7 +74,7 @@ struct fx {
 };
 
 extern const struct fx_ops fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,
-    fx_decrypt_ops, fx_melt_ops;
+    fx_decrypt_ops, fx_melt_ops, fx_aurora_ops;
 
 /* The effect moves itself to another phase, for example storm to FX_OFF
  * when the last raindrop has fallen. FX_OFF frees the effect's state. */

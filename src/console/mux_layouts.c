@@ -378,7 +378,10 @@ void mux_serve_requests(struct mux *m) {
     const char *why = NULL;
     int ok = -1;
     if (sscanf(req, "%15s %95s %159s", verb, a, b) >= 2) {
-        if (!strcmp(verb, "swap") && b[0]) {
+        if (!strcmp(verb, "view") && b[0]) {
+            ok = mux_control(m, a, b, why2, sizeof(why2));
+            if (ok == 1) return; /* Reply after drawing the last frame. */
+        } else if (!strcmp(verb, "swap") && b[0]) {
             /* a place, a name or an id (mux_find.c); the second may be free */
             int sa = -1, sb = -1;
             const char *wa = NULL, *wb = NULL, *wsend = NULL;
@@ -409,10 +412,14 @@ void mux_serve_requests(struct mux *m) {
         }
     }
     if (ok != 0) mux_notice(m, "%s: %s", verb[0] ? verb : "request", why2);
-    mux_advertise(m); /* the pane list shows the change before the answer says it is made */
+    mux_answer(m, ok, ok == 0 && strcmp(verb, "layout") ? "" : why2);
+}
+
+void mux_answer(struct mux *m, int ok, const char *why) {
+    mux_advertise(m);
     char res_path[BACKMUX_PATH_MAX], res[4120];
     int rl = snprintf(res, sizeof(res), "%s%s\n", ok == 0 ? "ok " : "error ",
-                      ok == 0 && strcmp(verb, "layout") ? "" : why2);
+                      why);
     if (backmux_checked_snprintf(res_path, sizeof(res_path) - 8, "%s/chat/mux.%d.result", m->store->base, (int)getpid()) == 0)
         mux_write_small(res_path, res, (size_t)rl);
 }

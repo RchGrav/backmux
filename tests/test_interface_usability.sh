@@ -133,8 +133,8 @@ PY
   grep -q 'UPPER_MARK' <<<"$screen" || fail "($tag) visual Up edit missing: $screen"
   grep -q 'END_WRAP_VISIBLE' <<<"$screen" || fail "($tag) visual Up jumped to history instead of visual line: $screen"
 
-  # Clear, then bracketed paste of multi-line text wraps cleanly.
-  "$BM" send "$pane" -k C-u || fail "send C-u ($tag) failed"
+  # Ctrl-C clears the entire draft. Ctrl-U only deletes back to the line start.
+  "$BM" send "$pane" -k C-c || fail "send C-c ($tag) failed"
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
   "$BM" send "$pane" --paste $'PASTE_ONE\nPASTE_TWO_'"$(printf 'p%.0s' $(seq 1 $((cols + 10))))"$'_END' \
     || fail "send paste ($tag) failed"
@@ -142,7 +142,7 @@ PY
   snap "$pane" "${tag}_1b_paste"
   grep -q 'PASTE_ONE' "$SNAP_FILE" || fail "($tag) paste line 1 missing: $(cat "$SNAP_FILE")"
   grep -q '_END' "$SNAP_FILE" || fail "($tag) wrapped paste tail missing: $(cat "$SNAP_FILE")"
-  "$BM" send "$pane" -k C-u || fail "send C-u after paste ($tag) failed"
+  "$BM" send "$pane" -k C-c || fail "send C-c after paste ($tag) failed"
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
 
   # Attach fake ACP agent (U6: quiet startup with no raw broker IDs).

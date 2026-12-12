@@ -57,10 +57,15 @@ Read or change user defaults in ~/.config/backmux/config.
 
   default-agent <id>
     ACP registry agent ID started or attached when backmux interface
-    opens (with agent-features on), and started on the first prompt when
-    idle. Accepts lowercase letters, digits, and hyphens (1-64 characters),
+    starts an agent. With agent-features on and no saved policy,
+    Ctrl-Space / waits for the first prompt before asking for access.
+    Accepts lowercase letters, digits, and hyphens (1-64 characters),
     or an empty string to clear. Set in first-run setup, /wizard, or with
     /agent default <id>.
+
+  default-policy <name>
+    Apply this policy to future interface launches without asking for
+    access. Use backmux config unset default-policy to ask again.
 
   start shell|interface
     What bare backmux opens on a terminal: the shell (default when unset) or
@@ -109,8 +114,8 @@ Read or change user defaults in ~/.config/backmux/config.
   fx-speed slow|medium|fast
     Pane animation speed for the current terminal (saved for future
     terminals): slow (1200 ms), medium (600 ms, default), or fast (300 ms).
-    Applies to view slides, pane glides, zoom, chat step-aside, and visual
-    effects. Ctrl-Space p cycles this setting.
+    Applies to pane movement, zoom, chat movement, the agent pointer and
+    visual effects. Ctrl-Space p cycles this setting.
 
   fx-attach on|off
     Whether every pane attach plays crt-on for a local process and decrypt

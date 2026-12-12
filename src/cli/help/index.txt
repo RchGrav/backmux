@@ -13,7 +13,7 @@ LAUNCH                                    WATCH
   restart  Restart a managed process        ports    Show listening ports
 DRIVE                                       tail     Follow new output
   attach   Attach to a running process      exec     Execute in a managed shell
-  peek     Read a process's screen        STOP AND REMOVE
+  peek     Read a process or terminal     STOP AND REMOVE
   send     Send text, keys, mouse input
   wait     Wait for text, quiet, or exit    end      End: HUP or TERM, then KILL
   resize   Change a terminal's size         stop     Stop a managed process

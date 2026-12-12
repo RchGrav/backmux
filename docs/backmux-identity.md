@@ -125,9 +125,8 @@ Ctrl-Space r opens the Record Manager, which attaches a running process as
 a pane; Ctrl-Space then an arrow selects the adjacent pane; Ctrl-Space ]
 detaches.
 Ctrl-Space c opens the person's chat window over the attached process; it
-lists agent harnesses only. `backmux shell` starts with your shell, the bar
-along the bottom, and on non-first starts the floating chat window (hidden on
-first start while first-run setup is pending).
+lists terminal agents and running ACP brokers on local and linked machines.
+`backmux shell` opens with chat hidden. Press Ctrl-Space c to open it.
 Chat uses its own inbox name; it is not the shell process's message receiver.
 
 Ctrl-Space ? shows the command help. During playback or in the scrollback,

@@ -34,25 +34,38 @@ fn nav_code(key: KeyEvent) -> KeyCode {
     key.code
 }
 
+// Return to the prompt without applying the highlighted choice. Resume
+// filters and folder fields have their own text input.
+fn dismiss_for_edit(ctx: &mut UiContext<'_>) {
+    if ctx.agent.access_picker().is_some() {
+        ctx.agent.access_key(KeyCode::Esc);
+    }
+    if ctx.agent.picker().is_some() {
+        ctx.agent.picker = None;
+        ctx.agent.pending_first_run_save = None;
+    }
+    ctx.agent.config_picker = None;
+    ctx.agent.target_picker = None;
+}
+
 /// Processes a bracketed paste event (`Event::Paste`).
 pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
-    if ctx.agent.access_picker().is_some() {
+    if ctx.agent.access_picker().is_some_and(|p| p.editing_folder()) {
         ctx.agent.access_paste(text);
         return;
     }
-    if ctx.diff.is_open()
-        || ctx.agent.is_transcript_open()
+    if ctx.agent.is_transcript_open()
         || ctx.setup.first_run.is_some()
         || ctx.setup.wizard.is_some()
         || ctx.agent.install_prompt().is_some()
-        || ctx.agent.picker().is_some()
-        || ctx.agent.config_picker().is_some()
         || ctx.agent.resume_picker().is_some()
-        || ctx.agent.target_picker().is_some()
         || ctx.reverse_search.is_active()
     {
         return;
     }
+    ctx.diff.close();
+    ctx.agent.changes = Default::default();
+    dismiss_for_edit(ctx);
     ctx.shortcuts.close();
     ctx.exit_confirm.clear();
     ctx.input.insert_str(text);
@@ -74,12 +87,29 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
-    // The diff panel takes every key while it is open.
+    // Keep the first character when returning to the prompt from review.
+    if let KeyCode::Char(c) = key.code {
+        if !ctrl && !alt && (ctx.agent.changes.listing()
+            || (ctx.diff.is_open() && !"badjkgGwnp".contains(c)))
+        {
+            ctx.diff.close();
+            ctx.agent.changes = Default::default();
+        }
+    }
+    if ctx.agent.changes_key(key, ctx.diff) {
+        return Ok(false);
+    }
+    if ctx.diff.is_open() && key.code == KeyCode::Backspace {
+        ctx.diff.close();
+        ctx.agent.list_changes();
+        return Ok(false);
+    }
     if ctx.diff.is_open() {
         match ctx.agent.diffs() {
             Some(files) => ctx.diff.key(key, files),
             None => ctx.diff.close(),
         }
+        if !ctx.diff.is_open() { ctx.agent.changes.snapshot = None; }
         return Ok(false);
     }
 
@@ -102,14 +132,28 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
-    // The /agent registry selector takes every key while open.
+    if let Some(picker) = ctx.agent.access_picker() {
+        if !picker.editing_folder() && !ctrl && !alt {
+            match key.code {
+                KeyCode::Tab => {
+                    dismiss_for_edit(ctx);
+                    return Ok(false);
+                }
+                KeyCode::Char('j' | 'k' | '?' | 'f' | 'x') => {}
+                KeyCode::Char(c) if !c.is_control() => dismiss_for_edit(ctx),
+                _ => {}
+            }
+        }
+    } else if !ctrl && !alt && matches!(key.code, KeyCode::Char(c) if !c.is_control()) {
+        dismiss_for_edit(ctx);
+    }
+    // Navigation and confirmation stay with the open selector.
     if ctx.agent.picker().is_some() {
         let entries = ctx.agent.picker_key(nav_code(key));
         print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         return Ok(false);
     }
 
-    // The /model, /mode, /options, or /permissions picker takes every key while open.
     if ctx.agent.config_picker().is_some() {
         ctx.exit_confirm.clear();
         let entries = ctx.agent.config_picker_key(nav_code(key));
@@ -117,7 +161,7 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
-    // The access screen takes every key while open; Ctrl-C and Ctrl-D close it.
+    // Folder entry and access shortcuts stay with the access screen.
     if ctx.agent.access_picker().is_some() {
         ctx.exit_confirm.clear();
         let stop = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
@@ -129,7 +173,6 @@ pub(super) fn handle_key_event(
         return Ok(false);
     }
 
-    // The bare `<target>` slash command picker takes every key while open.
     if ctx.agent.target_picker().is_some() {
         super::dispatch::handle_target_picker_key(key, ctx, terminal)?;
         return Ok(false);
@@ -216,13 +259,16 @@ pub(super) fn handle_key_event(
                     if item.requires_args
                         && super::target_picker::target_picker_filter(&item.name).is_none()
                     {
+                        let hint = format!("Usage: {} {}. See /help {}.", item.slash_name, item.usage, item.name);
+                        print_entries(terminal, ctx.history, ctx.last_was_sep,
+                            &[super::commands::TranscriptEntry::Notice(hint)])?;
                         ctx.input.set_text(&item.completion_text());
                         ctx.menu.close();
                         sync_popups(ctx);
                         return Ok(false);
                     }
                     ctx.input.set_text(&item.slash_name);
-                    return submit_input_with(ctx, terminal, !item.is_harness);
+                    return submit_input_with(ctx, terminal, Some(&item));
                 }
             }
             KeyCode::Esc => {

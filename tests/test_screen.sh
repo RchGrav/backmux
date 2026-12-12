@@ -90,6 +90,8 @@ test_shell_is_the_persons_screen() {
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
   out_has '^─ 1A ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sterm --match 'Keyboard shortcuts' --timeout 5000 >/dev/null || return 1
+  out_has 'Enter  New shell' "$BACKMUX_TEST_BIN" peek sterm || return 1
   # the keyboard is the shell's
   "$BACKMUX_TEST_BIN" send sterm 'echo TYPED-IN-SHELL' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match 'TYPED-IN-SHELL' --timeout 5000 >/dev/null || { echo "keys did not reach the shell" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }

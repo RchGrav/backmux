@@ -44,7 +44,7 @@ static bool each_listed(const char *path, const char *machine, void *v) {
         if (sscanf(line, "p %12s %7s %d %64s %31s %n", row.id, kind, &saved, row.name, row.agent, &used) < 5 ||
             !backmux_valid_id(row.id))
             continue;
-        row.kind = !strcmp(kind, "tty") ? LINK_TERMINAL : !strcmp(kind, "run") ? LINK_RUNNING : LINK_ENDED;
+        row.kind = !strcmp(kind, "acp") ? LINK_ACP : !strcmp(kind, "tty") ? LINK_TERMINAL : !strcmp(kind, "run") ? LINK_RUNNING : LINK_ENDED;
         row.saved = saved == 1;
         if (!strcmp(row.name, "-")) row.name[0] = '\0';
         if (!strcmp(row.agent, "-")) row.agent[0] = '\0';

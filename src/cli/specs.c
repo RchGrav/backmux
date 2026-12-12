@@ -94,11 +94,14 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"ports", NULL, 1, 1, SPEC_STRICT, "usage: backmux ports <target>"},
     {"stats", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux stats [OPTIONS] [<target>...]"},
     {"peek", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux peek <target> [--json] [--ruler] [--last-alt]\n"
+     "usage: backmux peek --mux [--image FILE] [--ruler]\n"
+     "       backmux peek <target> [--json] [--ruler] [--last-alt]\n"
      "                 [--image FILE [--no-ruler] [--cursor-ring] [--scale N]\n"
      "                               [--no-footer] [--no-mouse-marker] [--text]]"},
     {"send", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux send <target> [TEXT]... [--text TEXT] [-k KEY]...\n"
+     "usage: backmux send --mux --mouse ACTION,COL,ROW[,END_COL,END_ROW]\n"
+     "       backmux send --mux --share BROKER_ID|off\n"
+     "       backmux send <target> [TEXT]... [--text TEXT] [-k KEY]...\n"
      "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin] [--seq]\n"
      "                 [--mouse ACTION,COL,ROW[,BUTTON]] [--wait MS [--timeout MS]]"},
     {"wait", NULL, 1, -1, SPEC_OWN_HELP,

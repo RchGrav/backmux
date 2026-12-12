@@ -233,6 +233,73 @@ run_matrix() {
   "$BM" wait "${tag}-z" --exit --timeout 5000 >/dev/null || fail "($tag) shell after fg did not exit"
 }
 
+# Route the pane shortcuts through the compositor to the interface.
+"$BM" detach --name host --size 120 32 -- "$BM" shell --name myshell /bin/sh
+expect host 'myshell'
+"$BM" send host -k C-Space /
+expect host 'idle · controller'
+"$BM" send host '/agent' -k Enter
+expect host 'Esc close'
+"$BM" send host -k Esc
+"$BM" send host '!seq 7000 7060' -k Enter
+expect host '7059'
+"$BM" send host --text 'draft' -k S-PageUp
+expect host 'Scrollback'
+"$BM" send host -k Home
+expect host '7001'
+"$BM" send host -k End
+expect host '7059'
+"$BM" send host --mouse scroll-up,80,24
+expect host 'Scrollback'
+"$BM" send host --text 'X'
+expect host 'draftX'
+expect host '7059'
+"$BM" send host -k C-Space -k PageUp
+expect host 'Scrollback'
+"$BM" send host -k End -k C-u '/help keys' -k Enter
+expect host 'Scrollback'
+expect host 'PgUp / PgDn'
+"$BM" send host -k End
+expect host 'Ctrl-D'
+# A broker can see the terminal only while the user shares it.
+"$BM" send host '/view on' -k Enter
+expect host 'can see all panes'
+if [ "$(uname -s)" = Linux ]; then
+  bridge="$(find "$HOME" -name mcp.sock -print -quit)"
+  [ -S "$bridge" ] || fail "no operator MCP bridge"
+  request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_view","arguments":{"mouse":"drag,59,20,46,20"}}}'
+  printf '%s\n' "$request" | "$BM" mcp --bridge "$bridge" >"$TMP/response"
+  "$BM" peek --mux >"$TMP/frame"
+  python3 - "$TMP/response" "$TMP/frame" <<'PY'
+import base64, json, sys
+reply = json.load(open(sys.argv[1]))
+assert "result" in reply, reply.get("error")
+image = reply["result"]["content"][0]
+assert image["mimeType"] == "image/png"
+assert base64.b64decode(image["data"], validate=True).startswith(b"\x89PNG\r\n\x1a\n")
+row = open(sys.argv[2]).read().splitlines()[20]
+assert row[46] == "│", row
+PY
+  "$BM" send host -k C-Space V
+  expect host 'Terminal access off'
+  printf '%s\n' "$request" | "$BM" mcp --bridge "$bridge" >"$TMP/response"
+  grep -q '/view on' "$TMP/response" || fail "revoked bridge still has access"
+  "$BM" send host '/view off' -k Enter
+  expect host '> /view off'
+  delegate='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"backmux_delegate","arguments":{"agent":"reviewer","message":"check-one","harness":"agy"}}}'
+  printf '%s\n' "$delegate" | "$BM" mcp --bridge "$bridge" >"$TMP/response"
+  grep -q 'Opened an interface pane' "$TMP/response" || fail "delegate: $(cat "$TMP/response")"
+  expect host 'check-one'
+  expect host 'Fake reply to [msg'
+  "$BM" send host '/exit' -k Enter
+  "$BM" wait host --idle 250 --timeout 3000 >/dev/null
+  "$BM" list | grep -Eq 'Running +reviewer$' || fail "closing a delegated pane stopped its broker"
+else
+  "$BM" send host '/view off' -k Enter
+  expect host '> /view off'
+  "$BM" send host '/exit' -k Enter
+fi
+
 run_matrix 80 24
 run_matrix 120 40
 

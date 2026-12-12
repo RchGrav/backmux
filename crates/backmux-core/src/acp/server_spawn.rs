@@ -102,9 +102,11 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         e
     };
     let event_log = EventLog::open_latest_segment(&log_path, Arc::clone(&masker)).map_err(remove_sock)?;
-    let effective_cwd = config.cwd.clone().unwrap_or_else(|| {
-        std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/".to_string())
-    });
+    let effective_cwd = match (&config.cwd, &config.host) {
+        (Some(dir), _) => dir.clone(),
+        (None, Some(host)) => super::transport::remote_directory(host).map_err(remove_sock)?,
+        _ => std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/".to_string()),
+    };
 
     let shared_policy = Arc::new(Mutex::new(config.policy.clone()));
     let mut mcp_bridge = if want_local_sandbox(config) && config.sandbox_spawn.is_some() {
@@ -118,6 +120,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         });
         let caller_sandbox = CallerSandboxPolicy {
             sandboxed: true,
+            operator: crate::acp::operator::is_operator_role(config.role.as_deref()),
             launch_policy_name,
             live_policy: Some(Arc::clone(&shared_policy)),
             cwd: Some(PathBuf::from(&effective_cwd)),

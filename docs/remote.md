@@ -276,7 +276,24 @@ For a machine without a shim, the broker runs the machine's command with
 command runs alone and opens the login shell there. The broker records the
 terminal as any other, and ssh can ask for a password in it.
 
+## Agent sessions
+
+For an agent already running under an ACP broker on a linked machine,
+press `Ctrl-Space c` and select `name@machine` to send a message.
+Press `Ctrl-Space r`, select the same broker and press Enter to open its
+interface. Backmux creates a terminal client on the remote machine and
+shows its screen here. Closing that client leaves the broker running.
+
+To run a local broker with a remote harness, use
+`backmux acp --serve --host NAME --agent HARNESS`. The broker uses the
+saved transport for NAME. Without a saved transport it uses SSH.
+Use `--cwd /path` to specify a directory on the remote machine.
+
 ## Building the shims
+
+Backmux checks the protocol banner in each compressed shim before embedding
+it. If the check fails, rebuild the named target on its operating system
+and copy the resulting file to `remote-builds/` before running `make`.
 
 `make` builds `backmux-shim` with the build's compiler and embeds it as
 `gen/shim/<os>-<arch>.gz`, named by the compiler's target

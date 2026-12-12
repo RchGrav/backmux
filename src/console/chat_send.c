@@ -6,6 +6,8 @@
 #include "backmux/console.h"
 #include "backmux/console_internal.h"
 #include "chat_send.h"
+#include "backmux/store.h"
+#include "backmux_core.h"
 
 static void hex_into(char *out, const char *s, size_t n) {
     static const char hx[] = "0123456789abcdef";
@@ -115,5 +117,39 @@ _Noreturn void chat_send_linked(const char *target, const char *self, bool perso
         else if (pid > 0) snprintf(line, sizeof(line), "error %.*s\n", (int)sizeof(line) - 8, last[0] ? last : "not delivered");
     }
     (void)backmux_write_all(wfd, line, strlen(line));
+    _exit(0);
+}
+
+/* ACP brokers are services. Their message endpoint is independent of a terminal console. */
+bool chat_record_live(const struct backmux_run_record *r) {
+    if (r->has_exit_code || r->has_ended_at || !r->has_state || strcmp(r->state, "running")) return false;
+    if (backmux_record_is_acp_broker(r)) {
+        char boot[128];
+        const char *now = backmux_boot_id_or_null(boot);
+        if (r->has_boot && now && strcmp(r->boot_id, now)) return false;
+        return r->pid > 1 && (kill(r->pid, 0) == 0 || errno == EPERM);
+    }
+    return r->has_console && backmux_path_exists(r->console_sock) && backmux_console_record_alive(r);
+}
+
+
+_Noreturn void chat_send_acp(const char *store, const char *target, const char *person, const char *run_id,
+                             const char *body, size_t len, int wfd) {
+    for (int fd = 3; fd < 1024; fd++)
+        if (fd != wfd) close(fd);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGPIPE, SIG_IGN);
+    bm_acp_msg_req_t req = {
+        .store_dir = store, .id = target, .text = body, .text_len = len,
+        .from = person ? person : run_id, .from_id = person ? NULL : run_id,
+        .is_operator = person != NULL, .want_reply = 1,
+    };
+    bm_acp_msg_res_t res = {0};
+    char err[CHAT_SEND_RESULT_MAX] = "";
+    int rc = bm_acp_msg_send(&req, &res, err, sizeof(err));
+    if (rc != BM_OK || res.status == BM_ACP_MSG_QUEUE_FULL)
+        dprintf(wfd, "error %.240s\n", err[0] ? err : "ACP message delivery failed");
+    else
+        dprintf(wfd, "ok %s\n", res.status == BM_ACP_MSG_SENT ? "delivered" : "queued");
     _exit(0);
 }

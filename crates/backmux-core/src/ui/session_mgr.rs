@@ -156,9 +156,9 @@ pub fn find_session_target(store: &Path, cwd: &Path, target: &str) -> Result<Fol
     match prefixes.len() {
         1 => Ok(prefixes[0].clone()),
         n if n > 1 => Err(format!(
-            "Session target '{needle}' is ambiguous ({n} matches in this folder)."
+            "Session target '{needle}' is ambiguous ({n} matches in this folder). Use /resume to select one."
         )),
-        _ => Err(format!("No session found matching '{needle}' in this folder.")),
+        _ => Err(format!("No session found matching '{needle}' in this folder. Use /resume to list sessions or /agent to start one.")),
     }
 }
 

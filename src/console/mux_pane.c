@@ -258,6 +258,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     char path[BACKMUX_PATH_MAX];
     if (!p->id[0] || backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) != 0) return;
     p->pid = r.pid;
+    p->interface = false;
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
     char fg[sizeof(p->program)];
@@ -266,6 +267,10 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     } else if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
         const char *b = strrchr(r.recipe.argv[0], '/');
         snprintf(p->program, sizeof(p->program), "%s", b ? b + 1 : r.recipe.argv[0]);
+        p->interface = !r.has_exit_code && r.recipe.argc > 1 &&
+            (!strcmp(p->program, "backmux") || !strcmp(p->program, "backmux-test") ||
+             !strcmp(r.recipe.argv[0], "/proc/self/exe")) &&
+            !strcmp(r.recipe.argv[1], "interface");
     }
     if (r.has_name && r.name[0]) snprintf(p->name, sizeof(p->name), "%s", r.name); /* renamed elsewhere */
     backmux_free_run_record(&r);

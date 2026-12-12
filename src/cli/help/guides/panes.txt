@@ -7,11 +7,10 @@ backmux help panes - panes, windows, zones, views and layouts
 
 A pane shows one attached terminal process; the process runs on whether
 or not a pane shows it. backmux shell starts with panes: a cleared screen,
-your shell in it, the bar along the bottom, and on non-first starts the
-floating chat window (hidden on first start while setup is pending). From
-any attach, Ctrl-Space Enter adds a shell pane, Ctrl-Space / adds a Backmux
-interface pane, and the Record Manager (Ctrl-Space r) attaches another
-process. Every key is in backmux help keys.
+your shell, a shortcut guide and the bar along the bottom. Ctrl-Space c
+opens chat. Ctrl-Space Enter adds a shell pane. Ctrl-Space / adds a
+Backmux interface pane. Ctrl-Space r opens the Record Manager.
+See backmux help keys for the keyboard controls.
 
 THE MAP: ZONES, WINDOWS AND QUADS
 Panes live on one map of nine zones. A zone has nine windows, numbered 1-9
@@ -199,7 +198,7 @@ last pane returns to your shell. backmux attach <target> reconnects; end
 and kill stop processes.
 
 CHAT
-Chat lists agent harnesses only (claude, codex, gemini, ...). Ctrl-Space c
+Chat lists terminal agents and running ACP brokers. Ctrl-Space c
 opens it or moves the keyboard into it (again: hides it); there, Tab picks
 the recipient, Enter sends, Ctrl-S ticks Assist, Esc hides it. Drag its
 title bar to move it. backmux help share brings an agent into your app.
@@ -211,7 +210,12 @@ Slow (1200 ms), showing the speed for 1500 ms. This speed scales view
 slides, pane glides, zoom, chat step-aside, and visual effects. Slide on
 the bar and backmux config set slide on|off toggle pane slides and moves.
 
-Ctrl-Space e opens the Effects menu. Special effects are off by default
+Ctrl-Space e opens the Effects menu. Use Up and Down to select a setting.
+Use Left and Right to change it. On Preview, press Enter to play the
+selected effect. Click a setting to change it or use the wheel to select
+a row. Click < or > to change the preview and its name to play it.
+Aurora sweeps two bands of color across the pane.
+Special effects are off by default
 (backmux config set fx on|off), render over a copy of the composed frame,
 and never alter recordings, output logs, or program input. Pane effects
 draw behind floating windows; full-screen transitions cover the terminal.

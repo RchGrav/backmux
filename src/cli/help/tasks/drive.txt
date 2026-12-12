@@ -13,6 +13,9 @@ backmux help drive - type into a terminal app and wait for it{!name}
   backmux wait app --idle 300            until 300 ms without output
   backmux wait app                       until it exits; prints its code
 
+For the whole terminal, use backmux send --mux --mouse drag,59,20,46,20.
+Read the starting and ending cells from backmux peek --mux --image frame.png.
+
 Text and keys go in the order given. --mouse exits 9 when the app has not
 turned the mouse on. wait gives up after 30 s, send --wait after 10 s
 (exit 7; --timeout changes either); exit 8: the app ended first; exit

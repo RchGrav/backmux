@@ -360,7 +360,8 @@ static void write_peek_json(const struct screen_target *t, const struct backmux_
 }
 
 static const char peek_usage[] =
-    "usage: backmux peek <target> [--json] [--ruler] [--last-alt]\n"
+    "usage: backmux peek --mux [--image FILE] [--ruler]\n"
+    "       backmux peek <target> [--json] [--ruler] [--last-alt]\n"
     "                 [--image FILE [--no-ruler] [--cursor-ring] [--scale N]\n"
     "                               [--no-footer] [--no-mouse-marker] [--text]]\n";
 
@@ -370,12 +371,14 @@ static int peek_action_impl(const struct backmux_invocation *inv,
                          int argc,
                          char **argv) {
     const char *token = NULL, *image = NULL;
+    bool mux = false;
     bool json = false, text_ruler = false, want_text = false, last_alt = false;
     struct backmux_render_options ro;
     backmux_render_options_init(&ro);
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--json")) json = true;
+        else if (!strcmp(a, "--mux")) mux = true;
         else if (!strcmp(a, "--text")) want_text = true;
         else if (!strcmp(a, "--last-alt")) last_alt = true;
         else if (!strcmp(a, "--ruler")) text_ruler = true, ro.ruler = true;
@@ -404,18 +407,24 @@ static int peek_action_impl(const struct backmux_invocation *inv,
             return 1;
         }
     }
-    if (!token) {
+    if (mux ? (token || json || last_alt) : !token) {
         fputs(peek_usage, stderr);
         return 1;
     }
-    struct screen_target t;
-    int rc = open_screen_target(inv, user_store, system_store, "peek", token, &t);
-    if (rc != 0) return rc;
+    struct screen_target t = {0};
     struct backmux_snapshot snap;
-    rc = load_snapshot(&t, &snap, last_alt);
-    if (rc != 0) {
-        close_screen_target(&t);
-        return rc;
+    int rc;
+    if (mux) {
+        rc = backmux_mux_snapshot(user_store, &snap);
+        if (rc) return rc;
+    } else {
+        rc = open_screen_target(inv, user_store, system_store, "peek", token, &t);
+        if (rc != 0) return rc;
+        rc = load_snapshot(&t, &snap, last_alt);
+        if (rc != 0) {
+            close_screen_target(&t);
+            return rc;
+        }
     }
     if (image) {
         FILE *f = !strcmp(image, "-") ? stdout : fopen(image, "wb");
@@ -457,7 +466,7 @@ static int peek_action_impl(const struct backmux_invocation *inv,
         }
     }
     backmux_snapshot_free(&snap);
-    close_screen_target(&t);
+    if (!mux) close_screen_target(&t);
     return rc;
 }
 
@@ -517,7 +526,9 @@ static int add_key(struct reqbuf *b, struct backmux_screen *probe, const char *n
 }
 
 static const char send_usage[] =
-    "usage: backmux send <target> [TEXT]... [--text TEXT] [-k KEY]...\n"
+    "usage: backmux send --mux --mouse ACTION,COL,ROW[,END_COL,END_ROW]\n"
+    "       backmux send --mux --share BROKER_ID|off\n"
+    "       backmux send <target> [TEXT]... [--text TEXT] [-k KEY]...\n"
     "                 [--keys \"K1 K2\"] [--enter] [--paste TEXT|-] [--stdin] [--seq]\n"
     "                 [--mouse ACTION,COL,ROW[,BUTTON]] [--wait MS [--timeout MS]]\n";
 
@@ -529,6 +540,7 @@ static int send_action_impl(const struct backmux_invocation *inv,
                          int argc,
                          char **argv) {
     const char *token = NULL;
+    if (argc && !strcmp(argv[0], "--mux")) return backmux_mux_pointer(user_store, argc, argv);
     long wait_ms = -1, timeout_ms = 10000;
     bool print_seq = false, literal = false, any_op = false, mouse_op = false;
     struct reqbuf b = {0};
@@ -1147,7 +1159,17 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         goto out;
     }
     off_t reply_from = opname[0] ? backmux_inbox_size(user_store, opname) : 0;
-    if (backmux_inbox_target(user_store, &token)) {
+    char person[ALIAS_MAX_LEN + 1];
+    bool to_person = !strcmp(token, ":user");
+    if (to_person) {
+        if (backmux_operator_name_peek(user_store, true, person, sizeof(person)) != 0 ||
+            !backmux_inbox_live(user_store, person)) {
+            fprintf(stderr, "backmux: the user has no active chat inbox\n");
+            goto out;
+        }
+        token = person;
+    }
+    if (to_person || backmux_inbox_target(user_store, &token)) {
         /* To an operator: no broker, straight into its inbox. From a process,
          * its name as the record has it now: BACKMUX_NAME in a running
          * program is the name it started with, and a rename (backmux set

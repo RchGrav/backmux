@@ -67,8 +67,7 @@ impl Drop for SetupState {
 }
 
 impl SetupState {
-    /// Starts first-run discovery and ACP probing when `wizard` is unset and
-    /// agent features are enabled.
+    /// An explicit resume opens the session without prompting for a default agent.
     pub fn new(
         settings: &UiSettings,
         cwd: &Path,
@@ -76,6 +75,7 @@ impl SetupState {
         prefix_label: String,
         sandbox_spawn: Option<SandboxSpawnFn>,
         wake: Option<WakeSender>,
+        resuming: bool,
     ) -> Self {
         let prefix = if prefix_label.is_empty() {
             "Ctrl-Space".to_string()
@@ -86,7 +86,7 @@ impl SetupState {
         state.prefix_label = prefix.clone();
         state.sandbox_spawn = sandbox_spawn.clone();
         state.wake = wake.clone();
-        if settings.wizard.is_some()
+        if resuming || settings.wizard.is_some()
             || settings.agents_off
             || settings
                 .default_agent

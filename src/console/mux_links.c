@@ -32,7 +32,8 @@ static bool as_row(const struct link_row *l, void *v) {
     memcpy(row.name, l->name, sizeof(row.name));
     memcpy(row.machine, l->machine, sizeof(row.machine));
     memcpy(row.command, l->command, sizeof(row.command));
-    row.kind = l->kind == LINK_TERMINAL ? PK_TTY : l->kind == LINK_RUNNING ? PK_SCROLL : PK_ENDED;
+    row.acp = l->kind == LINK_ACP;
+    row.kind = row.acp || l->kind == LINK_TERMINAL ? PK_TTY : l->kind == LINK_RUNNING ? PK_SCROLL : PK_ENDED;
     row.saved = l->saved;
     return a->fn(&row, a->ctx);
 }
@@ -173,6 +174,7 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
     snprintf(p->machine, sizeof(p->machine), "%s", machine);
     struct wanted w = {.id = id}; /* the name bar shows its program, from the command its machine listed */
     each_row(m, match, &w);
+    p->interface = w.found.acp;
     size_t first = strcspn(w.found.command, " ");
     w.found.command[first] = '\0';
     const char *base = strrchr(w.found.command, '/');

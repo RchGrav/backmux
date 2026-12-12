@@ -23,6 +23,7 @@ Arrange
 View
   z           Zoom
   Z           View size
+  V           Stop terminal sharing
   =           Toggle pure grid
   f           Toggle the bar
   i           Toggle name bars

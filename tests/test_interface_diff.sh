@@ -84,6 +84,15 @@ has "$screen" '│  4    −     name = "world"' "removed line with its old numb
 has "$screen" '│     4 \+     name = "Backmux"' "added line with its new number"
 has "$screen" '│  9 10   def helper' "context line with both numbers"
 
+"$BM" send ui-wide b
+expect ui-wide 'Before · 2 files'
+expect ui-wide 'name = "world"'
+"$BM" send ui-wide a
+expect ui-wide 'After · 2 files'
+expect ui-wide 'name = "Backmux"'
+"$BM" send ui-wide d -k Tab
+expect ui-wide 'Diff · 2 files'
+
 # 4. Down selects notes.md, a new file.
 "$BM" send ui-wide -k Down || fail "send Down failed"
 expect ui-wide '▸ notes.md'
@@ -103,6 +112,15 @@ has "$screen" '^idle · controller .*fake · opus' "status line"
 # 6. At 80x24 a watching pane replays the session; the list is above the diff.
 "$BM" detach --name ui-narrow --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-narrow failed"
 expect ui-narrow 'idle · no agent'
+"$BM" send ui-narrow '/changes' --enter
+expect ui-narrow '▸ fake'
+"$BM" send ui-narrow -k Enter
+expect ui-narrow 'Diff · 2 files'
+expect ui-narrow 'idle · no agent'
+"$BM" send ui-narrow -k Backspace
+expect ui-narrow '▸ fake'
+"$BM" send ui-narrow -k Escape
+"$BM" wait ui-narrow --idle 200 --timeout 3000 >/dev/null
 "$BM" send ui-narrow '/agent' --enter || fail "send /agent to ui-narrow failed"
 expect ui-narrow 'idle · watching'
 expect ui-narrow 'Edited two files.'

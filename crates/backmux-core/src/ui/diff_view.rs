@@ -132,22 +132,21 @@ pub fn render_diff_panel(frame: &mut Frame<'_>, area: Rect, panel: &DiffPanel, d
     };
     let file = &files[selected];
     let page = usize::from(diff.height);
-    let need_bar = diff.width >= 2
-        && diff_visual_layout(&file.diff, diff.width, panel.wrap()).total_rows > page;
-    let content_w = if need_bar { diff.width - 1 } else { diff.width };
+    // Reserve a gutter so the layout stays stable as the scrollbar appears.
+    let content_w = diff.width.saturating_sub(1).max(1);
     panel.set_layout(list, diff, content_w);
-
-    let all_rows = diff_visual_lines(&file.diff, content_w, panel.wrap(), panel.h_scroll());
-    let total = all_rows.len();
+    let review = panel.cache.get(file, panel.view, content_w, panel.wrap(), panel.h_scroll());
+    let total = review.rows.len();
+    let need_bar = diff.width >= 2 && total > page;
     let scroll = panel.scroll().min(total.saturating_sub(page));
 
     frame.render_widget(
-        Paragraph::new(title_line(diffs, scroll, page, total, panel.wrap(), panel.h_scroll())),
+        Paragraph::new(title_line(diffs, scroll, page, total, panel)),
         Rect { height: 1, ..area },
     );
     frame.render_widget(Paragraph::new(list_lines(files, selected, panel.focus(), list)), list);
     let content_area = Rect { width: content_w, ..diff };
-    let rows: Vec<Line> = all_rows.into_iter().skip(scroll).take(page).collect();
+    let rows: Vec<Line> = review.rows.iter().skip(scroll).take(page).cloned().collect();
     frame.render_widget(Paragraph::new(rows), content_area);
     if need_bar {
         let bar_area = Rect { x: diff.x + content_w, width: 1, ..diff };
@@ -161,8 +160,7 @@ fn title_line(
     scroll: usize,
     page: usize,
     total: usize,
-    wrap: bool,
-    h_scroll: usize,
+    panel: &DiffPanel,
 ) -> Line<'static> {
     let files = diffs.files();
     let added: usize = files.iter().map(|f| f.diff.added).sum();
@@ -177,19 +175,18 @@ fn title_line(
     } else {
         String::new()
     };
-    let wrap_hint = if wrap { "w wrap:on" } else { "w wrap:off · ←/→ pan" };
-    let h_hint = if !wrap && h_scroll > 0 { format!(" · col +{h_scroll}") } else { String::new() };
-    let tab_hint = if files.len() > 1 { " · Tab/Enter" } else { "" };
+    let wrap_hint = if panel.wrap() { "w wrap:on" } else { "w wrap:off · ←/→ pan" };
+    let h_hint = if panel.h_scroll() > 0 { format!(" · col +{}", panel.h_scroll()) } else { String::new() };
     Line::from(vec![
         Span::styled(
-            format!("Diff · {} {noun} · ", files.len()),
+            format!("{} · {} {noun} · ", panel.view.label(), files.len()),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!("+{added}"), Style::default().fg(Color::Green)),
         Span::raw(" "),
         Span::styled(format!("−{removed}"), Style::default().fg(Color::Red)),
         Span::styled(
-            format!("{shown}{h_hint} · ↑/↓ or wheel · g/G · {wrap_hint}{tab_hint} · Esc close"),
+            format!("{shown}{h_hint} · b Before  a After  d Diff  Backspace agents  Esc close · {wrap_hint}"),
             dim(),
         ),
     ])
@@ -342,7 +339,7 @@ pub fn diff_visual_lines(diff: &FileDiff, width: u16, wrap: bool, h_scroll: usiz
 
 /// Splits `text` into display-width-bounded slices, preferring spaces as break
 /// points and falling back to char boundaries for long tokens.
-fn wrap_text_chunks(text: &str, width: usize) -> Vec<&str> {
+pub(super) fn wrap_text_chunks(text: &str, width: usize) -> Vec<&str> {
     let width = width.max(1);
     if text.is_empty() || display_width(text) <= width {
         return vec![text];
@@ -389,7 +386,7 @@ fn wrap_text_chunks(text: &str, width: usize) -> Vec<&str> {
 }
 
 /// Returns the tail of `text` starting at display column `skip_cols`.
-fn slice_from_col(text: &str, skip_cols: usize) -> &str {
+pub(super) fn slice_from_col(text: &str, skip_cols: usize) -> &str {
     if skip_cols == 0 {
         return text;
     }

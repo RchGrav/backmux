@@ -281,11 +281,15 @@ impl CommandMenu {
         if q.is_empty() {
             matches.sort_by_key(|(exact_rank, group_order, idx, _)| (*exact_rank, *group_order, *idx));
         } else {
-            // Group colliding names adjacent with the agent's entry first.
+            // Keep interface navigation available when a harness uses the same names.
             matches.sort_by(|a, b| {
                 a.0.cmp(&b.0)
                     .then_with(|| a.3.name.to_ascii_lowercase().cmp(&b.3.name.to_ascii_lowercase()))
-                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| if matches!(a.3.name.as_str(), "help" | "agent" | "view" | "changes") {
+                        b.1.cmp(&a.1)
+                    } else {
+                        a.1.cmp(&b.1)
+                    })
                     .then_with(|| a.2.cmp(&b.2))
             });
         }
@@ -393,13 +397,13 @@ mod tests {
         ]);
         menu.sync_from_input(&["/help".to_string()]);
         assert_eq!(menu.items().len(), 2);
-        assert!(menu.items()[0].is_harness && menu.items()[0].source_label == "claude");
-        assert!(!menu.items()[1].is_harness && menu.items()[1].source_label == "Backmux");
+        assert!(menu.items()[1].is_harness && menu.items()[1].source_label == "claude");
+        assert!(!menu.items()[0].is_harness && menu.items()[0].source_label == "Backmux");
 
         menu.sync_from_input(&["/he".to_string()]);
-        let help_pos = menu.items().iter().position(|i| i.name == "help" && i.is_harness).unwrap();
+        let help_pos = menu.items().iter().position(|i| i.name == "help" && !i.is_harness).unwrap();
         assert_eq!(menu.items()[help_pos + 1].name, "help");
-        assert!(!menu.items()[help_pos + 1].is_harness);
+        assert!(menu.items()[help_pos + 1].is_harness);
     }
 
     #[test]

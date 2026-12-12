@@ -65,11 +65,11 @@ WAIT FOR A REPLY OR FOLLOW THE CONVERSATION
 UNDERSTAND WHERE A MESSAGE GOES
   Terminal and pipe-input processes receive a message as program input,
   behind a header naming the sender and how to reply, followed by Enter by
-  default. backmux send types text as it is. Address messages to a person
-  by their chat name; the messages appear in their chat window
-  (Ctrl-Space c).
-  server processes have no input console and refuse messages. Backmux delivers
-  input; it does not manage a harness's work queue.
+  default. backmux send types text as it is.
+  Use :user to reach the active chat inbox for this account. Ctrl-Space c
+  opens chat. Select a running ACP broker to send a prompt to its agent.
+  Backmux queues the prompt if the broker cannot accept it immediately.
+  Ordinary server processes have no input console and refuse messages.
 
   An outside inbox is created on first send, not by monitor. Its name
   expires after an hour without use; individual messages expire one hour

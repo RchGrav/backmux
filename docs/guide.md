@@ -327,8 +327,8 @@ A message addressed to `work` itself is typed into the shell.
 Press **Ctrl-Space c** again while chat has focus to hide it. Drag the title
 bar to move it, drag the lower-right corner to resize it, or click the close
 control. **Ctrl-S** includes the active pane's screen in the next message.
-The chat window is an overlay; it does not appear in `peek`, the program log,
-or saved program screens.
+Use `backmux peek --mux` to include visible chat in a terminal capture.
+A capture of an individual pane excludes the chat overlay.
 
 Use **Ctrl-Space r** to open the Record Manager and attach another running
 terminal process as a pane.

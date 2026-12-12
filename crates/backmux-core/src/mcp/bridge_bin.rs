@@ -130,6 +130,12 @@ pub(crate) fn resolve_safe_bridge_bin(
     configured: &str,
     caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<String, String> {
+    // Pin the running broker when a writable checkout and an older installed
+    // binary coexist. The agent cannot replace this inode by editing the checkout.
+    #[cfg(target_os = "linux")]
+    if caller_sandbox.sandboxed && std::env::current_exe().is_ok_and(|p| p == Path::new(configured)) {
+        return Ok("/proc/self/exe".into());
+    }
     let mut fallbacks = vec![
         PathBuf::from("/usr/local/bin/backmux"),
         PathBuf::from("/usr/bin/backmux"),

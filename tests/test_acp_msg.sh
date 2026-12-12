@@ -320,4 +320,36 @@ rc=0
 grep -q 'rate limit: 20 messages a minute to one process' "$TEST_ROOT/rate.err" ||
   fail "rate-limit error mismatch: $(cat "$TEST_ROOT/rate.err")"
 
+# A person can select a service broker in chat and receive its MCP reply.
+CHAT_LOG="$TEST_ROOT/chat.jsonl"
+CHAT_ID="$(FAKE_ACP_LOG="$CHAT_LOG" "$BM" acp --serve --no-sandbox --name chatagent -- python3 "$AGENT")"
+wait_broker_ready "$CHAT_ID" "$CHAT_LOG" 1
+"$BM" config set wizard skipped
+"$BM" config set chat-name chatuser
+"$BM" detach --name chathost --size 120 30 -- "$BM" shell /bin/sh >/dev/null
+chat_expect() {
+  "$BM" wait chathost --regex "$1" --timeout 8000 >/dev/null ||
+    { "$BM" peek chathost >&2; fail "chat did not show $1"; }
+}
+chat_expect 'Records'
+"$BM" send chathost -k C-Space -k c
+chat_expect 'chatagent +ACP'
+"$BM" send chathost chatagent --enter
+chat_expect 'chat -> chatagent'
+"$BM" send chathost "RUN_MCP_TEST :user $TEST_ROOT/chat-mcp.out" --enter
+chat_expect 'HOLD from mcp tool'
+chat_expect 'queued from mcp'
+grep -q 'reply with the backmux_msg tool to chatuser' "$CHAT_LOG" || fail "missing chat reply address"
+# Esc belongs to chat even when the Record Manager opens immediately.
+"$BM" send chathost -k Escape -k C-Space r
+chat_expect 'Record Manager'
+"$BM" send chathost /chatagent --enter
+chat_expect 'Attach agent'
+"$BM" send chathost -k Enter
+chat_expect 'idle · controller'
+"$BM" send chathost preserve-first-key --enter
+chat_expect 'ack: preserve-first-key'
+"$BM" send chathost /exit --enter
+"$BM" msg chatagent still-running >/dev/null
+"$BM" end chathost >/dev/null 2>&1 || true
 echo "test_acp_msg: PASS"

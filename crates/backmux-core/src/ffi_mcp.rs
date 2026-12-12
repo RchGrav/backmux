@@ -99,7 +99,10 @@ pub unsafe extern "C" fn bm_mcp_run_server(
             vault_path,
             expose,
             backmux_bin,
-            caller_sandbox: Default::default(),
+            caller_sandbox: crate::mcp::bridge::CallerSandboxPolicy {
+                operator: std::env::var("BACKMUX_ROLE").as_deref() == Ok("operator"),
+                ..Default::default()
+            },
         };
         let mut server = match McpServer::open(server_cfg) {
             Ok(s) => s,

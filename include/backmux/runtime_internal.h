@@ -110,6 +110,10 @@ int backmux_follow_launched_call(const struct backmux_invocation *inv, const str
                                  const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd);
 void backmux_rollback_spawned_group(pid_t pid, pid_t pgid);
 bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms);
+bool backmux_target_session_live(const struct backmux_run_record *r);
+int backmux_deliver_session_signal(const struct backmux_run_record *r, int sig, bool *already_done);
+bool backmux_wait_target_session_gone(const struct backmux_run_record *r, int timeout_ms);
+bool backmux_kill_target_session(const struct backmux_run_record *r, int timeout_ms);
 void backmux_wait_session_gone(pid_t sid, int timeout_ms);
 bool backmux_after_signal(const struct backmux_run_record *r, int sig, int graceful, int timeout_ms);
 /* Returns once the program and every other process of its group have exited
@@ -168,6 +172,9 @@ int backmux_linked_find(const struct backmux_store *store, const char *word, boo
  * redial finds it: 1 found (its ID in out), 0 none, -2 ambiguous (said on
  * stderr), -1 unreadable. */
 int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN]);
+struct backmux_snapshot;
+int backmux_mux_snapshot(const struct backmux_store *store, struct backmux_snapshot *snap);
+int backmux_mux_pointer(const struct backmux_store *store, int argc, char **argv);
 pid_t backmux_pick_target_terminal(const struct backmux_store *user_store, const char *verb);
 int backmux_ask_terminal_pid(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
                              char *answer, size_t an);

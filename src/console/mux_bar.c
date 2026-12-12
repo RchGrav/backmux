@@ -120,6 +120,11 @@ void mux_draw_bar(struct mux *m) {
     snprintf(b->brief, sizeof(b->brief), " ~ ");
     b = ITEM(2, 6, m->help ? &ST_BTN_ON : &ST_BTN_OFF, BA_HELP); /* highlighted while keyboard help is shown */
     snprintf(b->full, sizeof(b->full), " ? ");
+    if (m->view_session[0]) {
+        b = ITEM(2, 12, &ST_MODE, BA_STOP_VIEW);
+        snprintf(b->full, sizeof(b->full), " Stop sharing ");
+        snprintf(b->brief, sizeof(b->brief), " Stop share ");
+    }
     if (m->sys_cpu >= 0) {
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
         snprintf(b->full, sizeof(b->full), "CPU %2d%%", m->sys_cpu);
@@ -198,6 +203,7 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         if (m->chat && chat_visible(m->chat)) chat_put_away(m->chat);
         else mux_chat_key_pressed(m);
         return;
+    case BA_STOP_VIEW: (void)mux_command(m, 'V'); return;
     case BA_INFO: (void)mux_command(m, 'i'); return;
     case BA_MOVE:
         if (m->mode == MODE_MOVE) m->mode = MODE_NONE;

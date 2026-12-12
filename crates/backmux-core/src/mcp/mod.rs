@@ -5,6 +5,7 @@
 //! 4-tool discovery interface or scoped `--expose` passthrough, and masks all
 //! secret values in outputs.
 
+mod view;
 pub mod bridge;
 mod bridge_bin;
 mod bridge_guard;
@@ -182,7 +183,9 @@ impl McpServer {
             "ping" => JsonRpcResponse::ok(id, json!({})),
             "tools/list" => {
                 let tools_res = if self.config.expose.is_empty() {
-                    Ok(discovery_tools())
+                    let mut tools = discovery_tools();
+                    if self.config.caller_sandbox.operator { tools.push(view::definition()); }
+                    Ok(tools)
                 } else {
                     exposed_tools(
                         &self.config.expose,
@@ -234,9 +237,13 @@ impl McpServer {
         }
 
         match name {
+            "backmux_view" if self.config.caller_sandbox.operator => view::call(&self.config, &arguments),
             "backmux_catalog" => {
                 let tag = arguments.get("tag").and_then(Value::as_str);
-                let text = render_catalog(&self.config.session_id, &self.pool, tag);
+                let mut text = render_catalog(&self.config.session_id, &self.pool, tag);
+                if self.config.caller_sandbox.operator {
+                    text.push_str("\nTerminal PNG and pointer: backmux_view. The user enables access with /view on.");
+                }
                 Ok(text_result(&text))
             }
             "backmux_describe" => {
@@ -244,6 +251,14 @@ impl McpServer {
                     .get("target")
                     .and_then(Value::as_str)
                     .ok_or_else(|| McpError::InvalidArg("missing 'target'".to_string()))?;
+                if target == "backmux_view" && self.config.caller_sandbox.operator {
+                    return Ok(text_result(&view::definition().to_string()));
+                }
+                if target.starts_with("backmux_") {
+                    if let Some(schema) = discovery_tools().into_iter().find(|tool| tool["name"] == target) {
+                        return Ok(text_result(&schema.to_string()));
+                    }
+                }
                 handle_describe(target, &mut self.pool, self.vault.as_ref(), &self.masker)
             }
             "backmux_call" => {
@@ -303,7 +318,7 @@ impl McpServer {
                     &self.config.caller_sandbox,
                 )
             }
-            other => Err(McpError::NotFound(format!("unknown tool: {other}"))),
+            other => Err(McpError::NotFound(format!("Unknown tool {other}. Use tools/list to see available tools."))),
         }
     }
 }

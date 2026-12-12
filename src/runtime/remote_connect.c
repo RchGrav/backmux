@@ -207,6 +207,10 @@ int transport_preamble(struct transport *t, char *why, size_t wn, char *os, char
         line[n] = '\0';
         n = 0;
         if (!strncmp(line, SHIM_BANNER, strlen(SHIM_BANNER) - 1) && !line[strlen(SHIM_BANNER) - 1]) return 1;
+        if (!strncmp(line, "BACKMUX-SHIM ", 13)) {
+            snprintf(why, wn, "Remote shim protocol mismatch. Rebuild the remote shims and Backmux together.");
+            return -1;
+        }
         if (!strncmp(line, REMOTE_NEED_PREFIX, strlen(REMOTE_NEED_PREFIX)) &&
             sscanf(line + strlen(REMOTE_NEED_PREFIX), "%15s %15s", os, arch) == 2)
             return 0;

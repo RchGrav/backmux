@@ -1,8 +1,14 @@
 usage: backmux peek <target> [--json] [--ruler] [--last-alt]
                  [--image <file> [--no-ruler] [--cursor-ring] [--scale <n>]
                                [--no-footer] [--no-mouse-marker] [--text]]
+       backmux peek --mux [--image <file>] [--ruler]
 
-Read a process's screen
+Read a process or terminal
+
+Use --mux to capture the last frame the compositor displayed. It includes
+all visible panes, chat and open panels. Use --image - for PNG output.
+Images can contain visible secrets. Use backmux send --mux --mouse to
+move the pointer using the zero-based column and row on the image ruler.
 
 Read the visible screen as plain text, one line per row. Terminal processes
 and pipe-input processes (-i without -t) have a screen model; server

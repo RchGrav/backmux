@@ -18,6 +18,7 @@ static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_CRT_OFF] = &fx_crt_off_ops,
     [FX_DECRYPT] = &fx_decrypt_ops,
     [FX_MELT] = &fx_melt_ops,
+    [FX_AURORA] = &fx_aurora_ops,
 };
 
 struct fx *fx_new(enum fx_kind kind, uint32_t seed) {

@@ -238,3 +238,23 @@ fn unknown_slash_command_reports_error() {
     };
     assert!(matches!(&entries[1], TranscriptEntry::Notice(m) if m.contains("/bogus")));
 }
+
+#[test]
+fn command_errors_offer_recovery_without_executing_a_guess() {
+    let cwd = test_cwd();
+    for (input, hint) in [
+        ("/agnte", "/agent"),
+        ("/models", "/model"),
+        ("/scrollback", "PgUp"),
+        ("/exit now", "without arguments"),
+        ("/help agnet", "/agent"),
+        ("/agent --help", "/agent list"),
+    ] {
+        let CommandAction::Append(entries) = submit(input, &cwd, None, &[], false) else {
+            panic!("unexpected action for {input}");
+        };
+        assert!(entries.iter().any(|e| matches!(e,
+            TranscriptEntry::Notice(s) | TranscriptEntry::Plain(s) if s.contains(hint)
+        )), "{input}: {entries:?}");
+    }
+}

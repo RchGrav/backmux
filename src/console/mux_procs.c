@@ -40,6 +40,7 @@ static void fill_pick(struct pick *p, const char *id, const struct backmux_run_r
              r->recipe.has_working ? r->recipe.working : (r->has_observed ? r->observed_cwd : ""));
     if (r->has_started_at) snprintf(p->started, sizeof(p->started), "%s", r->started_at);
     (void)backmux_agent_of_record(r, p->agent, sizeof(p->agent));
+    p->acp = backmux_record_is_acp_broker(r);
     p->tty = r->recipe.mode_tty;
     p->pipe = r->has_console && !r->recipe.mode_tty;
     p->shell = r->recipe.mode_shell;
@@ -267,6 +268,16 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
         mux_pane_identify(m, np);
         return true;
     }
+    if (cat == PK_SCROLL && p->acp) {
+        if (backmux_open_agent_view(p->id, id, sizeof(id), err, sizeof(err)) != 0) {
+            mux_notice(m, "Cannot open %s. %s", p->name, err);
+            return false;
+        }
+        bool opened = take_id(m, id, p->name);
+        if (opened) mux_chat_avoid(m, m->active, false);
+        else backmux_close_agent_view(id);
+        return opened;
+    }
     if (cat == PK_SCROLL) {
         char self[BACKMUX_PATH_MAX];
         if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
@@ -360,5 +371,24 @@ void mux_new_interface(struct mux *m, int at) {
         mux_notice(m, "cannot start backmux interface: %s", err[0] ? err : "backmux failed");
         return;
     }
-    (void)open_pane_id(m, id, "interface", at);
+    if (open_pane_id(m, id, "interface", at)) mux_chat_avoid(m, m->active, false);
+}
+
+/* Each view is a disposable terminal client. The broker owns the session. */
+int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *err, size_t en) {
+    char self[BACKMUX_PATH_MAX];
+    if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
+        snprintf(err, en, "Cannot locate the Backmux executable.");
+        return -1;
+    }
+    char *args[] = {"-dt", "--rm", "--", self, "interface", "-r", (char *)broker, NULL};
+    if (mux_run_self(args, err, en, view, cap) == 0 && backmux_valid_id(view)) return 0;
+    if (!*err) snprintf(err, en, "Run backmux interface -r %s.", broker);
+    return -1;
+}
+
+void backmux_close_agent_view(char *view) {
+    if (!backmux_valid_id(view)) return;
+    char *args[] = {"end", view, NULL};
+    (void)mux_run_self(args, NULL, 0, NULL, 0);
 }

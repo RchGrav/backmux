@@ -126,7 +126,51 @@ pub(crate) fn build_remote_env_script(
     script
 }
 
-/// Builds `ssh -T -- <host> <script>` with optional stdin env handoff.
+/// Use the same saved transport for the harness and remote probes. Each
+/// script is a single argument, even when the transport includes options.
+fn transport_for(host: &str, saved: Option<&str>) -> Result<Command, AcpError> {
+    if host.is_empty() || host.starts_with('-') || host.contains(['\0', '\n', '\r']) {
+        return Err(AcpError::Protocol(format!("invalid SSH host '{host}'")));
+    }
+    if let Some(line) = saved {
+        let words = shlex::split(line).filter(|w| !w.is_empty() && !w[0].is_empty())
+            .ok_or_else(|| AcpError::Protocol(format!("Invalid transport for {host}. Use backmux remote add {host} -- ssh HOST.")))?;
+        let mut cmd = Command::new(&words[0]);
+        if Path::new(&words[0]).file_name().is_some_and(|n| n == "ssh") {
+            cmd.args(["-T", "-o", "BatchMode=yes"]);
+        }
+        cmd.args(&words[1..]);
+        return Ok(cmd);
+    }
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-T", "-o", "BatchMode=yes", "--", host]);
+    Ok(cmd)
+}
+
+fn remote_command(host: &str) -> Result<Command, AcpError> {
+    let home = super::home::resolve_home_dir().map_err(AcpError::Io)?;
+    let settings = match std::fs::read_to_string(crate::settings::settings_path(&home)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(AcpError::Io(format!("Cannot read remote settings: {e}"))),
+    };
+    let saved = crate::settings::setting_in(&settings, &format!("remote.{host}"));
+    transport_for(host, saved.as_deref())
+}
+
+pub(super) fn remote_directory(host: &str) -> Result<String, AcpError> {
+    let output = remote_command(host)?.arg("pwd -P").stdin(Stdio::null()).output()
+        .map_err(|e| AcpError::Io(format!("Cannot start the transport for {host}: {e}")))?;
+    if output.status.success() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(path) = text.lines().rev().find(|s| s.starts_with('/')) {
+            return Ok(path.to_owned());
+        }
+    }
+    Err(AcpError::Io(format!("Cannot determine the working directory on {host}. Check the connection or specify --cwd /path.")))
+}
+
+/// Launch the remote command with optional stdin environment handoff.
 pub(crate) fn build_ssh_env_command(
     host: &str,
     remote_argv: &[String],
@@ -134,13 +178,7 @@ pub(crate) fn build_ssh_env_command(
     env_count: usize,
     harness: Option<&str>,
 ) -> Result<Command, AcpError> {
-    if host.is_empty() || host.starts_with('-') {
-        return Err(AcpError::Protocol(format!(
-            "invalid SSH host '{host}': must be non-empty and must not start with '-'"
-        )));
-    }
-    let mut cmd = Command::new("ssh");
-    cmd.arg("-T").arg("--").arg(host);
+    let mut cmd = remote_command(host)?;
     cmd.arg(build_remote_env_script(remote_argv, cwd, env_count, harness));
     Ok(cmd)
 }
@@ -248,14 +286,13 @@ pub fn build_remote_probe_command(name: &str) -> String {
         shell_quote(name)
     };
     let inner = format!("PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v -- {arg}");
-    format!("sh -lc {}", shell_quote(&inner))
+    format!("sh -c {} || sh -lc {}", shell_quote(&inner), shell_quote(&inner))
 }
 
 /// Resolves `backmux_bin` to an absolute path on a remote SSH `--host`:
 /// - Explicit absolute paths (starting with `/`) are preserved as-is.
-/// - Otherwise probes the remote host with `build_remote_probe_command` over
-///   `ssh -T -o BatchMode=yes -- <host>` and returns the discovered absolute
-///   path, or `None` if not found (never guesses a path).
+/// - Probe through the saved transport or SSH. Check the original PATH
+///   before a login shell can replace it.
 pub fn resolve_remote_backmux_bin(configured: Option<&str>, host: &str) -> Option<String> {
     let trimmed = configured.map(str::trim).filter(|s| !s.is_empty());
     if let Some(p) = trimmed {
@@ -268,8 +305,8 @@ pub fn resolve_remote_backmux_bin(configured: Option<&str>, host: &str) -> Optio
         return None;
     }
     let probe_cmd = build_remote_probe_command(name);
-    let out = Command::new("ssh")
-        .args(["-T", "-o", "BatchMode=yes", "--", host, &probe_cmd])
+    let out = remote_command(host).ok()?
+        .arg(probe_cmd)
         .stdin(Stdio::null())
         .output()
         .ok()?;
@@ -298,6 +335,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_transport_preserves_argument_boundaries() {
+        let cmd = transport_for("dev", Some("boat ssh 'box name' --")).unwrap();
+        assert_eq!(cmd.get_program(), "boat");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["ssh", "box name", "--"]);
+        assert!(transport_for("dev", Some("ssh 'broken")).is_err());
+        let ssh = transport_for("dev", Some("ssh -p 2222 user@machine")).unwrap();
+        assert_eq!(ssh.get_args().collect::<Vec<_>>(),
+                   ["-T", "-o", "BatchMode=yes", "-p", "2222", "user@machine"]);
+    }
+
+    #[test]
     fn resolves_local_and_remote_backmux_bin_without_guessing() {
         let from_none = resolve_local_backmux_bin(None).unwrap();
         let from_bare = resolve_local_backmux_bin(Some("backmux")).unwrap();
@@ -319,7 +367,7 @@ mod tests {
 
         assert_eq!(
             build_remote_probe_command("backmux"),
-            "sh -lc 'PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v -- backmux'"
+            "sh -c 'PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v -- backmux' || sh -lc 'PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v -- backmux'"
         );
     }
 }

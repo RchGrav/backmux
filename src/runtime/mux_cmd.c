@@ -14,6 +14,7 @@
 #include "backmux/console.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include <sys/file.h>
 
 /* --agent: the program's name joins the person's list of agent harnesses
  * (the config's "agents"), so chat lists it - this time and every time it
@@ -267,7 +268,7 @@ static uint64_t ask_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
-int backmux_ask_terminal_pid(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
+static int ask_locked(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
                              char *answer, size_t an) {
     answer[0] = '\0';
     char dir[BACKMUX_PATH_MAX], req[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX + 8], res[BACKMUX_PATH_MAX];
@@ -321,6 +322,18 @@ int backmux_ask_terminal_pid(const struct backmux_store *user_store, pid_t targe
     backmux_event_watch_close(&w);
     snprintf(answer, an, "error the terminal did not answer");
     return 0;
+}
+
+/* Each terminal has one request and reply slot shared by all callers. */
+int backmux_ask_terminal_pid(const struct backmux_store *store, pid_t target, const char *body, int wait_ms,
+                             char *answer, size_t an) {
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/chat/mux.%d.lock", store->base, (int)target) != 0) return -1;
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -1;
+    int rc = flock(fd, LOCK_EX) == 0 ? ask_locked(store, target, body, wait_ms, answer, an) : -1;
+    close(fd);
+    return rc;
 }
 
 int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
