@@ -177,7 +177,7 @@ fn resolve_print_broker(
         UiError::Message("no default agent is set; run 'backmux config set default-agent <id>' first".into())
     })?;
     let cancel = AtomicBool::new(false);
-    let (target, started, _, alias_note) = resolve_default_start(
+    let (target, started, alias_note) = match resolve_default_start(
         store,
         home,
         cwd,
@@ -189,7 +189,20 @@ fn resolve_print_broker(
         None,
         &cancel,
     )
-    .map_err(UiError::Message)?;
+    .map_err(UiError::Message)?
+    {
+        super::agent_tasks::StartOutcome::Started {
+            target,
+            started,
+            alias_note,
+            ..
+        } => (target, started, alias_note),
+        super::agent_tasks::StartOutcome::NeedsInstall(_) => {
+            return Err(UiError::Message(format!(
+                "default agent '{default_id}' needs its ACP adapter installed; run 'backmux interface' to install it"
+            )));
+        }
+    };
     if let Some(note) = alias_note {
         eprintln!("backmux: {note}");
     }

@@ -72,7 +72,9 @@ impl AgentPane {
             PickerAction::Stay => Vec::new(),
             PickerAction::Close => {
                 self.pending_first_run_save = None;
-                Vec::new()
+                self.clear_deferred_prompts("Queued prompt restored to the input.")
+                    .into_iter()
+                    .collect()
             }
             PickerAction::Notice(msg) => {
                 self.pending_first_run_save = None;

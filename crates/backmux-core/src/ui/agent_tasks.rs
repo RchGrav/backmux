@@ -24,7 +24,17 @@ use crate::acp::registry::{
     detect_registry_agents, load_registry_env_cancellable, AgentAvailability, AgentEntry, Platform,
 };
 
-pub type PendingStartResult = Result<(SessionTarget, bool, bool, Option<String>), String>;
+pub enum StartOutcome {
+    Started {
+        target: SessionTarget,
+        started: bool,
+        registry_changed: bool,
+        alias_note: Option<String>,
+    },
+    NeedsInstall(PickerAction),
+}
+
+pub type PendingStartResult = Result<StartOutcome, String>;
 
 pub struct LoadedRegistry {
     pub entries: Vec<AgentEntry>,
@@ -298,8 +308,21 @@ pub fn resolve_registry_command(
                     });
                 if let Some(entry) = pos.map(|i| loaded.entries.swap_remove(i)) {
                     return match entry.availability {
-                        AgentAvailability::InstalledNeedsAdapter { method, .. }
-                        | AgentAvailability::Available(method) => RegistryResolution::PickerAction(
+                        AgentAvailability::InstalledNeedsAdapter { method, .. } => {
+                            let act = match prepare_install_action(
+                                &entry.agent,
+                                &method,
+                                home,
+                                loaded.allow_local_archive,
+                            ) {
+                                PickerAction::Prompt(prompt) => {
+                                    PickerAction::InstallBackground(prompt)
+                                }
+                                other => other,
+                            };
+                            RegistryResolution::PickerAction(act)
+                        }
+                        AgentAvailability::Available(method) => RegistryResolution::PickerAction(
                             prepare_install_action(&entry.agent, &method, home, loaded.allow_local_archive),
                         ),
                         AgentAvailability::Unsupported(why) => {
@@ -361,10 +384,16 @@ pub(super) fn resolve_default_start(
         .iter()
         .find(|e| e.agent.id.eq_ignore_ascii_case(agent_id))
         .or_else(|| entries.iter().find(|e| same_harness_or_id(&e.agent.id, agent_id)));
-    if entry.is_some_and(|e| e.needs_adapter()) {
-        return Err(format!(
-            "Default agent '{agent_id}' needs its ACP adapter installed. Run /agent to install it."
-        ));
+    if let Some(e) = entry {
+        if let AgentAvailability::InstalledNeedsAdapter { method, .. } = &e.availability {
+            let allow_local = std::env::var_os("BACKMUX_ALLOW_LOCAL_ARCHIVE").is_some();
+            return Ok(StartOutcome::NeedsInstall(prepare_install_action(
+                &e.agent,
+                method,
+                home,
+                allow_local,
+            )));
+        }
     }
     let installed = match entry {
         Some(e) => e.is_runnable(),
@@ -397,8 +426,8 @@ pub(super) fn resolve_default_start(
     if let Some(name) = session_name.filter(|s| !s.trim().is_empty()) {
         let _ = save_session_name(store, &started, name);
     }
-    Ok((
-        SessionTarget {
+    Ok(StartOutcome::Started {
+        target: SessionTarget {
             broker_id: started,
             harness: agent_id.to_string(),
             machine: None,
@@ -407,8 +436,8 @@ pub(super) fn resolve_default_start(
             client_name,
             desired_policy,
         },
-        true,
-        changed,
+        started: true,
+        registry_changed: changed,
         alias_note,
-    ))
+    })
 }
