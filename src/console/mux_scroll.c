@@ -1,13 +1,5 @@
-/* console/mux_scroll.c - the scrollback: the active pane's text, read from
- * its recording and laid out at the pane's width.
- *
- * What it shows: the lines of text the pane's broker recorded (record.c,
- * libth section 7), the newest at the bottom. Full-screen programs are not
- * in it: they were recorded as screens, and a screen is not lines. Why from
- * the recording and not from a buffer of rows: the recording is the one
- * record of what was shown (libth amendment A4), it holds every line since
- * the program started, and its lines reflow, so text that went by in a
- * narrow pane reads whole in a wide one.
+/* Reflow recorded lines at the pane width. For a screen span, reconstruct
+ * displaced rows from the spatial recording within the active region.
  *
  * How it is entered: the prefix then PgUp, or Shift-PgUp alone, a page up;
  * or the wheel over the active pane when its program has not asked for the
@@ -105,14 +97,15 @@ static bool refresh(struct mux_scroll *s) {
     /* Interactive PTY screen-mode apps (e.g. Gemini, Claude, Codex, TUIs) keep
      * scrollback strictly scoped to the active application's spatial history
      * and never transition into the parent shell's .thst text lines. */
-    if (s->moves.play) {
-        uint64_t m_origin = 0, m_end = 0;
+    {
+        uint64_t first, last;
+        th_seek_result where;
         struct backmux_screen_modes modes = {0};
         if (s->pane && s->pane->scr) backmux_screen_modes(s->pane->scr, &modes);
-        bool has_moves = th_play_range(s->moves.play, &m_origin, &m_end) == TH_OK && m_end > m_origin;
-        uint64_t f0 = 0, l0 = 0;
-        bool has_lines = s->r && th_reader_line_range(s->r, &f0, &l0) == TH_OK && f0 > 0 && l0 >= f0;
-        if (has_moves && (modes.alt_screen || !has_lines || m_end >= at)) {
+        if (modes.alt_screen || !s->r ||
+            (th_reader_time_range(s->r, &first, &last) == TH_OK &&
+             th_seek_time(s->r, last, &where) == TH_OK && where.representation == TH_REPR_SPATIAL)) {
+            if (!s->moves.play) return false;
             uint64_t count = 0;
             if (th_play_scrollback_count(s->moves.play, &count) == TH_OK) {
                 if (!s->spatial || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) {
@@ -125,6 +118,7 @@ static bool refresh(struct mux_scroll *s) {
                 s->end_rows = s->rows;
                 return true;
             }
+            return false;
         }
     }
     if (!s->r) return false;

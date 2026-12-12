@@ -283,7 +283,9 @@ static uint64_t screen_start(struct backmux_recorder *r, uint64_t now) {
  * from the span's first screen to its end, and not at all in between, so
  * lines of text cost the screen model nothing. */
 int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
-    static const struct backmux_screen_hooks hooks = {.moverows = record_moves_rows, .cells = record_moves_cells};
+    static const struct backmux_screen_hooks hooks = {
+        .cursor = record_moves_cursor, .moverows = record_moves_rows, .cells = record_moves_cells
+    };
     if (spatial == !r->text.active) return 0;
     if (spatial) {
         uint64_t start = screen_start(r, now);
@@ -293,6 +295,9 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
         if (r->pty) {
             record_moves_open_span(r, r->screen, now);
             backmux_screen_set_hooks(r->screen, &hooks, r);
+            /* A live export reads both files without asking the broker for
+             * a commit. Publish the span that selects the new moves. */
+            if (th_commit(r->w) != TH_OK) return -1;
         }
         return 0;
     }
@@ -305,6 +310,34 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
     }
     if (th_end_span(r->w, now) != TH_OK) return -1;
     return text_start(r, now);
+}
+
+/* A shell can hand the primary screen to another job without switching
+ * buffers. Observe the controlling group before applying that job's output. */
+void backmux_recorder_foreground(struct backmux_recorder **rp, int master, pid_t root,
+                                 bool (*agent)(int, pid_t, char *, size_t)) {
+    struct backmux_recorder *r = *rp;
+    if (!r || !r->pty) return;
+    pid_t fg = tcgetpgrp(master);
+    if (fg <= 0 || fg == r->foreground) return;
+    uint64_t now = record_now(r);
+    if (r->foreground && !r->text.active) {
+        record_moves_leave(r);
+        r->text.spatial = r->text.alternate = false;
+        if (record_change_mode(r, false, now) != 0) {
+            record_stop(rp);
+            return;
+        }
+    }
+    r->foreground = fg;
+    r->agent = agent && agent(master, root, NULL, 0);
+    r->scoped = fg != root || r->agent;
+    int col;
+    backmux_screen_cursor(r->screen, &r->inherited_rows, &col);
+    if (r->agent) {
+        r->text.spatial = true;
+        if (record_change_mode(r, true, now) != 0) record_stop(rp);
+    }
 }
 
 void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const char *buf, size_t len) {

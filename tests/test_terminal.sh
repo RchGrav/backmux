@@ -438,3 +438,29 @@ test_prefix_lf_opens_pane() {
     { echo "the prefix then LF opened no pane" >&2; "$BACKMUX_TEST_BIN" peek lf-ws >&2; return 1; }
   "$BACKMUX_TEST_BIN" end lf-ws lf-pane >/dev/null 2>&1 || true
 }
+
+test_primary_scrollback_wheel() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" -dt --size 80 18 --name wheel -- "$BACKMUX_TEST_REAL_BIN" shell --name primary bash --norc </dev/null >/dev/null || return 1
+  "$b" wait wheel --match primary --timeout 5000 || return 1
+  "$b" send wheel "seq -f PARENT%03g 60; python3 -c 'print(\"\\033[2J\\033[HREADY\"); input(); print(\"\\033[?2026h\" + \"\\n\".join(\"ROW%03d\" % i for i in range(60)) + \"\\033[?2026l\"); input()'" --enter || return 1
+  "$b" wait wheel --regex '^READY' --timeout 5000 || return 1
+  "$b" send wheel --mouse scroll-up,5,5 || return 1
+  out_has '^READY' "$b" peek wheel || return 1
+  "$b" send wheel -k Enter || return 1
+  "$b" wait wheel --match ROW059 --timeout 5000 || return 1
+  "$b" send wheel --mouse scroll-up,5,5 || return 1
+  "$b" wait wheel --match ROW043 --timeout 3000 || { "$b" peek wheel; return 1; }
+  "$b" send wheel -k Home || return 1
+  "$b" wait wheel --match ROW000 --timeout 5000 || return 1
+  if out_has PARENT "$b" peek wheel; then return 1; fi
+  "$b" send wheel -k End -k C-Space -k , || return 1
+  "$b" wait wheel --match PAUSED --timeout 5000 || return 1
+  "$b" send wheel -k End || return 1
+  "$b" wait wheel --match ROW059 --timeout 3000 || { "$b" peek wheel; return 1; }
+  "$b" send wheel --mouse scroll-up,5,5 || return 1
+  "$b" wait wheel --match ROW043 --timeout 5000 || { "$b" peek wheel; return 1; }
+  "$b" send wheel --mouse scroll-down,5,5 || return 1
+  "$b" wait wheel --match ROW059 --timeout 5000 || return 1
+  "$b" end wheel primary >/dev/null 2>&1 || true
+}

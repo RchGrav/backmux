@@ -47,8 +47,10 @@ struct backmux_recorder {
     int rows, cols;
     struct th_rec *moves;   /* record_moves.c: the screen as terminal moves, in NAME.th5; NULL when it failed */
     int moves_rows, moves_cols;
-    bool moves_alternate;
-    uint64_t moves_held_until_ns; /* nothing is recorded until the hold ends, or until this time (record_moves_hold, record_moves_clear) */
+    bool moves_alternate, agent, scoped;
+    pid_t foreground;
+    int inherited_rows;
+    uint64_t moves_held_until_ns, held_start_ns;
     bool moves_update_held;       /* the hold is a synchronized update: it ends when the program ends the update */
     uint64_t moves_output_ns;     /* when the program last wrote: a hold for a clear ends when it pauses */
     bool moves_held_drawn;        /* a hold for a clear: the program has drawn since the clear */
@@ -73,6 +75,7 @@ uint64_t record_now(struct backmux_recorder *r);
 /* record_moves.c */
 /* The screens go to th5; spooled for another machine (SPEC.md A21 in libth). */
 void record_moves_open(struct backmux_recorder *r, const char *th5, uint64_t now, bool spool);
+void record_moves_cursor(void *context, int row, int col, bool visible);
 void record_moves_cells(void *context, const struct backmux_screen_change *change);
 bool record_moves_rows(void *context, const struct backmux_screen_move *move);
 void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
@@ -82,6 +85,7 @@ void record_moves_leave(struct backmux_recorder *r);
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
 /* A synchronized update (DEC mode 2026) begins or ends. */
 void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held);
+void record_moves_reset_inherited(struct backmux_recorder *r);
 void record_moves_clear(struct backmux_recorder *r);
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms);
 void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish);

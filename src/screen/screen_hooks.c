@@ -105,6 +105,13 @@ void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCel
     color_rgb(s->vs, vc->bg, hc->bg);
 }
 
+static int cursor_cb(VTermPos pos, VTermPos old, int visible, void *user) {
+    (void)old;
+    struct backmux_screen *s = user;
+    s->hooks->cursor(s->hooks_ctx, pos.row, pos.col, visible != 0);
+    return 1;
+}
+
 /* Convert the evicted primary-screen row before libvterm moves the rows. */
 static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
     struct backmux_screen *s = user;
@@ -179,6 +186,7 @@ void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col) {
  * terminal's copy of each pane) would pay that for nothing. */
 void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx) {
     s->hooks_callbacks = backmux_screen_callbacks;
+    s->hooks_callbacks.movecursor = hooks && hooks->cursor ? cursor_cb : NULL;
     s->hooks_callbacks.sb_pushline = hooks && hooks->pushline ? pushline_cb : NULL;
     s->hooks_callbacks.moverect = hooks && hooks->moverows ? moverect_cb : NULL;
     s->hooks_callbacks.damage = hooks && hooks->cells ? damage_cb : NULL;

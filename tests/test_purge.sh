@@ -31,3 +31,16 @@ test_purge_all_waits_once() {
   [ "$("$BACKMUX_TEST_BIN" list all | tail -n +2 | wc -l)" -eq 0 ] ||
     { echo "purge all run inside a process left these" >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
 }
+
+test_purge_exited_shell_jobs() {
+  local job
+  "$BACKMUX_TEST_BIN" -dt --name jobowner -- bash --norc >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send jobowner "trap '' HUP; sleep 600 </dev/null >/dev/null 2>&1 & echo \$! >'$TEST_ROOT/job.pid'; disown; exit 17" --enter || return 1
+  [ "$("$BACKMUX_TEST_BIN" wait jobowner --exit --timeout 5000)" = 17 ] || return 1
+  job=$(cat "$TEST_ROOT/job.pid") || return 1
+  "$BACKMUX_TEST_BIN" purge || return 1
+  kill -0 "$job" && out_has jobowner "$BACKMUX_TEST_BIN" ps || return 1
+  "$BACKMUX_TEST_BIN" purge all || return 1
+  ! ps -p "$job" -o stat= | grep -q '^[^Z]' || return 1
+  ! out_has jobowner "$BACKMUX_TEST_BIN" ps -a
+}

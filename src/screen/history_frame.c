@@ -71,6 +71,11 @@ bool backmux_recording_snapshot(const th_state *s, struct backmux_snapshot *out)
             th_cell cell;
             if (th_state_get_cell(s, buf, r, c, &cell) == TH_OK) cell_to(&cell, &cells[(size_t)r * cols + c]);
         }
+    for (uint32_t r = 1; r < rows; r++) {
+        th_row_meta meta;
+        if (th_state_get_row_meta(s, buf, r - 1, &meta) == TH_OK && meta.ending == TH_ROW_SOFT_WRAP)
+            cells[(size_t)r * cols].flags |= BACKMUX_CELL_WRAPPED;
+    }
     free(out->cells);
     memset(out, 0, sizeof(*out));
     out->rows = (uint16_t)rows;

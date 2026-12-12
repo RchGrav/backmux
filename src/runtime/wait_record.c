@@ -42,9 +42,9 @@ void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms)
     (void)backmux_event_watch_wait(&rw->w, ms);
 }
 
-/* Returns once the program has exited and every other process of its group
+/* Returns once the program has exited and every other process of its session
  * has too. The program's exit comes first (it may have left its group), then
- * each member's (backmux_wait_target_group_gone); both are events. With no
+ * each member's (backmux_wait_target_session_gone); both are events. With no
  * watch for the program (Linux before 5.3 has no pidfd), it returns after
  * 200 ms for the caller to look again. */
 void backmux_wait_program_gone(const struct backmux_run_record *r) {
@@ -56,7 +56,7 @@ void backmux_wait_program_gone(const struct backmux_run_record *r) {
     if (watched) (void)backmux_event_watch_wait(&w, -1);
     backmux_event_watch_close(&w);
     if ((watched || gone) && r->pgid > 1 && r->sid > 0) {
-        (void)backmux_wait_target_group_gone(r, -1);
+        (void)backmux_wait_target_session_gone(r, -1);
         return;
     }
     struct timespec sl = {.tv_sec = 0, .tv_nsec = 200 * 1000000L};
@@ -97,7 +97,7 @@ int backmux_wait_record_exit(const struct backmux_store *store, const char *id, 
         bool records = backmux_call_records_exit(&cur);
         pid_t pid = backmux_record_watch_pid(&cur);
         backmux_free_run_record(&cur);
-        if (st != STATE_RUNNING && has) {
+        if (has) {
             printf("%d\n", code);
             rc = 0;
             break;

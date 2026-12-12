@@ -203,6 +203,8 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
     finish_utf8(t);
     if (t->source == TH_SOURCE_PTY && !intermed && leader && !strcmp(leader, "?") && (cmd == 'h' || cmd == 'l')) {
         for (int i = 0; i < n; i++) {
+            if (cmd == 'h' && (args[i] == 1000 || args[i] == 1002 || args[i] == 1003))
+                enter_spatial(t);
             if (args[i] == 2026) record_moves_hold(t->recorder, t->now, cmd == 'h');
             if (args[i] != 47 && args[i] != 1047 && args[i] != 1049) continue;
             if (cmd == 'h') enter_spatial(t);

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-
 # Never inherit BACKMUX_* identity from an enclosing process.
 unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT BACKMUX_ROLE
-
 # Only -DBACKMUX_TESTING builds honor BACKMUX_TEST_SYSTEM_STATE_DIR.
 BACKMUX_TEST_REAL_BIN="${BACKMUX_TEST_BIN:-./backmux-test}"
 case "$BACKMUX_TEST_REAL_BIN" in
@@ -7126,6 +7124,7 @@ run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_k
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
 run_test "backmux shell is a process: no chat, messages behind the header, never headless" test_shell_is_a_call
 run_test "settings: working, program, args, name; recall, delete, purge all" test_settings_recall_delete_purge_all
+run_test "purge all ends a job after its shell exits" test_purge_exited_shell_jobs
 run_test "purge all ends a board of shells at once, and finishes when run inside one" test_purge_all_waits_once
 run_test "a terminal is recorded from its start: each moment reads back" test_terminal_is_recorded
 run_test "a recording holds a resize and a full-screen program" test_recording_resize_and_full_screen
@@ -7155,6 +7154,7 @@ run_test "exec works in sh, leaves no hook in the shell's environment, and refus
 run_test "exec passes input larger than a pipe, and keys a foreground program reads do not mark the shell's line" test_exec_big_input_and_foreground_keys
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
+run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard

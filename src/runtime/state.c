@@ -14,7 +14,7 @@ void backmux_report_session_escapees(const struct backmux_run_record *r) {
     int escaped = backmux_count_session_escapees(r->sid, r->pgid);
     if (escaped > 0) {
         fprintf(stderr,
-                "backmux: warning: %d process(es) escaped process-group %ld but remain in session %ld\n",
+                "backmux: warning: %d process(es) outside process group %ld remain in session %ld\n",
                 escaped, (long)r->pgid, (long)r->sid);
     }
 }
@@ -23,7 +23,21 @@ static enum run_state eval_local_state(const struct backmux_run_record *r, const
     if ((r->has_state && strcmp(r->state, "failed") == 0) || (r->has_launch_error && r->launch_error[0] != '\0')) {
         return STATE_FAILED;
     }
-    if (r->has_exit_code || r->has_term_signal) return STATE_EXITED;
+    /* A shell can exit while jobs in other process groups keep its session alive.
+     * A new leader with the same PID cannot belong to the recorded session. */
+    if (r->has_exit_code || r->has_term_signal) {
+        if (r->sid <= 1 || r->pid != r->sid || r->recipe.has_host ||
+            !r->has_boot || !current_boot || strcmp(r->boot_id, current_boot) != 0)
+            return STATE_EXITED;
+        char state;
+        uint64_t ticks;
+        if (backmux_read_proc_stat_tokens(r->pid, &state, &ticks) == 0 &&
+            (!r->proc_starttime_ticks || ticks != r->proc_starttime_ticks))
+            return STATE_EXITED;
+        enum group_liveness jobs = backmux_session_liveness(r->sid);
+        if (jobs == GROUP_SCAN_ERROR) return STATE_UNKNOWN;
+        return jobs == GROUP_LIVE ? STATE_RUNNING : STATE_EXITED;
+    }
     if (r->pgid <= 1 || r->sid <= 0) {
         return STATE_UNKNOWN;
     }
@@ -35,7 +49,8 @@ static enum run_state eval_local_state(const struct backmux_run_record *r, const
     uint64_t now_starttime = 0;
     bool has_stat = backmux_read_proc_stat_tokens(r->pid, &state, &now_starttime) == 0;
     bool present = has_stat || backmux_leader_present(r->pid);
-    enum group_liveness gl = backmux_group_session_liveness(r->pgid, r->sid);
+    enum group_liveness gl = r->pid == r->sid ? backmux_session_liveness(r->sid)
+                                               : backmux_group_session_liveness(r->pgid, r->sid);
 
     if (has_stat && state == 'Z') {
         if (gl == GROUP_LIVE) {

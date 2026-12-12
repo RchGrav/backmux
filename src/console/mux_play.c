@@ -62,6 +62,7 @@ static bool take_position(struct mux_play *pl, const th_seek_result *where) {
     uint64_t at;
     if (th_reader_beat_time(pl->r, where->selected_time_ns, &at) != TH_OK) return false;
     if (where->representation == TH_REPR_LOGICAL) {
+        pl->moves.scroll_up = 0;
         int cols = pl->pane->cols, rows = content_rows(pl->pane);
         if (rows < 1) rows = 1;
         if (!pl->lines && th_state_create(&pl->lines, (uint32_t)cols, (uint32_t)rows) != TH_OK) return false;
@@ -72,7 +73,7 @@ static bool take_position(struct mux_play *pl, const th_seek_result *where) {
     }
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
     pl->cursor = (th_cursor){0};
-    (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
+    if (!pl->moves.scroll_up) (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
     pl->frame_cols = pl->pane->cols;
     pl->frame_rows = pl->pane->rows;
     pl->have_frame = true;
@@ -173,6 +174,7 @@ bool mux_play_moving(const struct mux *m) {
 }
 
 static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
+    pl->moves.scroll_up = 0;
     pl->at_ns = time_ns;
     if (pl->bar_end_ns < time_ns) pl->bar_end_ns = time_ns;
 }
@@ -273,7 +275,15 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool inside = p->visible && row >= p->row && row < p->row + p->rows &&
                   col >= p->col && col < p->col + p->cols;
     if (pl->pending.deadline) return inside;
-    if ((b & 64) != 0) return inside;
+    if ((b & 64) != 0) {
+        if (!inside || release) return inside;
+        if (backmux_moves_wheel(&pl->moves, pl->r, pl->at_ns, !(b & 1))) {
+            vcr_stop(&pl->vcr);
+            (void)take_frame(pl);
+            m->dirty = true;
+        }
+        return true;
+    }
     if (!pl->dragging) {
         if (!inside) return false;
         if (release || (b & 35) != 0 || row != pl->hit.row) return true;

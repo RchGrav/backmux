@@ -80,6 +80,7 @@ static void feed_screen(void *ctx, const char *buf, size_t n) {
 
 static void output(struct holder *h, const char *buf, size_t n) {
     (void)spool_append(&h->log, SHIM_REC_OUTPUT, NULL, 0, buf, n);
+    backmux_recorder_foreground(&h->rec, h->pty, h->pid, NULL);
     backmux_recorder_output(&h->rec, h->screen, feed_screen, h, BACKMUX_OUTPUT_TERMINAL, buf, n);
     /* The program's queries are answered by the broker on the relay's
      * machine, which shows the terminal; an answer from here too would

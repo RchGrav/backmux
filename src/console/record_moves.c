@@ -1,18 +1,13 @@
 /* console/record_moves.c - the screen as terminal moves.
  *
- * The screen of a terminal is recorded in libth's format 5 (th_rec.h), in
+ * The screen of a terminal is recorded in libth's Format 6 (th_rec.h), in
  * NAME.th5 beside the archive NAME.thst. The screen model reports each
  * change as the program makes it, and each goes to libth in that order.
  * libth drops a write that changes nothing and writes nothing while the
  * screen is still.
  *
- * Screens are recorded here only while the archive's span is a screen
- * (libth SPEC 1.1): from the moment the program places the cursor or takes
- * the alternate screen (record_change_mode, record.c) until it leaves the
- * alternate screen or resets the terminal. While it writes lines of text,
- * record_text.c records the lines in the archive and nothing is recorded
- * here: lines can be laid out again at another width, and a screen
- * cannot. */
+ * The foreground application and terminal controls select screen spans.
+ * record_text.c records logical lines separately so they can reflow. */
 #include "record_internal.h"
 #include "th_rec.h"
 
@@ -129,36 +124,67 @@ static bool cells_drawn(const struct backmux_screen_change *change) {
     return false;
 }
 
-/* The screen model's hook: cells changed, in the program's order. */
+static uint8_t cursor_flags(const struct backmux_screen *screen, bool visible) {
+    int style = backmux_screen_cursor_style(screen); /* DECSCUSR: 0-2 block, 3-4 underline, 5-6 bar; odd blinks */
+    return (uint8_t)((visible ? 1 : 0) | (style == 0 || (style & 1) ? 2 : 0) |
+                              ((style <= 2 ? 0 : style <= 4 ? 1 : 2) << 2));
+}
+
+/* Cursor-only operations between writes share the same stream. A held
+ * update publishes its final cursor with the completed screen. */
+void record_moves_cursor(void *context, int row, int col, bool visible) {
+    struct backmux_recorder *r = context;
+    if (!r->moves || r->moves_held_until_ns || row < 0 || row >= r->moves_rows ||
+        col < 0 || col > r->moves_cols) return;
+    uint64_t now = record_now(r);
+    uint8_t flags = cursor_flags(r->screen, visible);
+    if (th_rec_cursor(r->moves, now, (uint16_t)row, (uint16_t)col) != TH_OK ||
+        th_rec_cursor_flags(r->moves, now, flags) != TH_OK) moves_fail(r);
+}
+
+/* Stage damage at a single timestamp until the update is released.
+ * libth compares staged cells before each scroll and at the final draw. */
+static bool stage_held(struct backmux_recorder *r) {
+    if (!r->moves_held_until_ns || r->held_start_ns) return true;
+    r->held_start_ns = record_now(r);
+    if (th_rec_change_begin(r->moves) == TH_OK) return true;
+    moves_fail(r);
+    return false;
+}
+
 void record_moves_cells(void *context, const struct backmux_screen_change *change) {
     struct backmux_recorder *r = context;
     if (!r->moves) return;
     if (r->moves_held_until_ns) {
         if (!r->moves_update_held && !r->moves_held_drawn) r->moves_held_drawn = cells_drawn(change);
-        return;
+        if (!stage_held(r)) return;
     }
-    uint64_t now = record_now(r);
+    uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
     if (change->row >= change->rows || change->col + change->count > change->cols ||
         !moves_place(r, now, change->rows, change->cols, change->alternate) ||
         !moves_write(r, now, change->row, change->col, change->count, change->cells))
         moves_fail(r);
 }
 
-/* The screen model's hook: whole rows moved. libth records one scroll in
- * place of every cell of the rows, and the rows that open are empty in it.
- * True: the rows that moved need no cells. The hook for cells then comes
- * only for the rows that opened, as the program erases and writes them.
- * While nothing is recorded (an update held, or no recording) the move
- * is taken too: a held update records the whole screen when it ends. */
+/* A full-width move flushes the staged cells before the scroll. This
+ * retains rows that leave a partial region during a synchronized update. */
 bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     struct backmux_recorder *r = context;
     int dest = move->dest_top, source = move->src_top, count = move->count;
-    if (!r->moves || r->moves_held_until_ns || dest == source || count <= 0) return true;
+    if (!r->moves || dest == source || count <= 0) return true;
+    if (!stage_held(r)) return true;
     int top = dest < source ? dest : source, bottom = (dest > source ? dest : source) + count - 1;
     if (top < 0 || bottom >= move->rows) return false; /* not a move libth can take: the cells say it all */
-    uint64_t now = record_now(r);
+    uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
+    /* libvterm has moved the line metadata before this callback. The
+     * first surviving row tells whether the last displaced row wrapped. */
+    int up = source - dest;
+    if (top == 0 && up > 0 && !move->alternate)
+        r->inherited_rows = r->inherited_rows > up ? r->inherited_rows - up : 0;
+    uint64_t wraps = up > 0 && up <= 64 && backmux_screen_row_continues(r->screen, top)
+                         ? UINT64_C(1) << (up - 1) : 0;
     if (!moves_place(r, now, move->rows, move->cols, move->alternate) ||
-        th_rec_scroll(r->moves, now, (uint16_t)top, (uint16_t)bottom, source - dest) != TH_OK)
+        th_rec_scroll_rows(r->moves, now, (uint16_t)top, (uint16_t)bottom, up, wraps) != TH_OK)
         moves_fail(r);
     return true;
 }
@@ -177,8 +203,17 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
         moves_fail(r);
         return;
     }
+    if (th_rec_change_end(r->moves) != TH_OK) moves_fail(r);
     record_moves_settle(r, screen, now);
-    if (r->moves && th_rec_change_end(r->moves) != TH_OK) moves_fail(r);
+}
+
+void record_moves_reset_inherited(struct backmux_recorder *r) {
+    if (!r->inherited_rows) return;
+    r->inherited_rows = 0;
+    if (!r->moves || !r->scoped || r->text.active || r->moves_alternate) return;
+    uint8_t mark[] = {0, 'B', 'M', '6', 'A', 0, 0};
+    uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
+    if (th_rec_extra(r->moves, now, mark, sizeof(mark)) != TH_OK) moves_fail(r);
 }
 
 /* A screen span opens: the screen as it is now, recorded at the end of the
@@ -189,6 +224,11 @@ void record_moves_open_span(struct backmux_recorder *r, const struct backmux_scr
     uint64_t at = now;
     if (r->moves && th_rec_before_beat(r->moves, now, &at) != TH_OK) at = now;
     record_moves_sync(r, screen, at);
+    if (r->moves && r->scoped) {
+        unsigned skip = r->moves_alternate ? 0 : (unsigned)r->inherited_rows;
+        uint8_t mark[] = {0, 'B', 'M', '6', 'A', (uint8_t)skip, (uint8_t)(skip >> 8)};
+        if (th_rec_extra(r->moves, at, mark, sizeof(mark)) != TH_OK) moves_fail(r);
+    }
 }
 
 /* The start of the beat `now` falls in; `now` when that beat is the
@@ -206,7 +246,8 @@ static void moves_release(struct backmux_recorder *r, uint64_t at) {
     r->moves_held_until_ns = 0;
     r->moves_update_held = false;
     r->moves_held_drawn = false;
-    record_moves_sync(r, r->screen, at);
+    record_moves_sync(r, r->screen, r->held_start_ns ? r->held_start_ns : at);
+    r->held_start_ns = 0;
 }
 
 /* The program is about to leave the screen: an update it still holds is
@@ -231,22 +272,23 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
     backmux_screen_size(screen, &rows, &cols);
     backmux_screen_modes(screen, &modes);
     backmux_screen_cursor(screen, &row, &col);
-    int style = backmux_screen_cursor_style(screen); /* DECSCUSR: 0-2 block, 3-4 underline, 5-6 bar; odd blinks */
-    uint8_t flags = (uint8_t)((modes.cursor_visible ? 1 : 0) | (style == 0 || (style & 1) ? 2 : 0) |
-                              ((style <= 2 ? 0 : style <= 4 ? 1 : 2) << 2));
+    uint8_t flags = cursor_flags(screen, modes.cursor_visible);
     const char *title = backmux_screen_title(screen);
+    uint8_t extra[256 + 6] = {0, 'B', 'M', '6', 'T', (uint8_t)((r->agent ? 1 : 0) |
+                              (modes.mouse != BACKMUX_MOUSE_NONE ? 2 : 0) | (r->scoped ? 4 : 0))};
+    size_t len = strnlen(title, sizeof(extra) - 6);
+    memcpy(extra + 6, title, len);
     if (!moves_place(r, now, rows, cols, modes.alt_screen) ||
         th_rec_cursor(r->moves, now, (uint16_t)(row < rows ? row : rows - 1), (uint16_t)(col < cols ? col : cols)) != TH_OK ||
         th_rec_cursor_flags(r->moves, now, flags) != TH_OK ||
-        th_rec_extra(r->moves, now, (const uint8_t *)title, strlen(title)) != TH_OK ||
+        th_rec_extra(r->moves, now, extra, len + 6) != TH_OK ||
         th_rec_flush(r->moves) != TH_OK)
         moves_fail(r);
 }
 
 /* A program that draws a synchronized update (DEC mode 2026) asks that the
- * screen is not shown until the update ends. Nothing is recorded while it
- * draws; when it ends, the screen as it is then is recorded, at that
- * moment. A program that never ends its update is recorded again after a
+ * screen stays unchanged until the update ends. The recorder publishes
+ * displaced rows and the final screen together. A program that never ends its update is recorded again after a
  * second, as a terminal would show it again. */
 void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
     if (!r->moves || r->text.active) return; /* lines of text: no screen is recorded */
@@ -262,9 +304,7 @@ void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
  * it, or takes the alternate screen. Recorded as moves, the clear would
  * show as an empty screen while a player spreads the beat's moves across
  * the beat, and the picture after it would be drawn in again: a flicker.
- * So nothing is recorded from the clear until the program pauses, and
- * then the screen is recorded as the cells that differ from the screen
- * before the clear, as one change, as version 4 recorded every screen. A
+ * Stage the clear and subsequent drawing as one change. A
  * hold lasts at most a beat: a program that draws without a pause is
  * recorded once a beat. Another clear ends the hold first when the program
  * has drawn since the last one: each picture is its own change, also when

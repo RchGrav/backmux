@@ -51,7 +51,7 @@ int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_n
     } else if (!(state = backmux_moves_state(&recording->moves, at, spread))) return -1;
     if (!backmux_recording_snapshot(state, out)) return -1;
     *cursor = (th_cursor){0};
-    (void)th_state_get_cursor(state, out->modes.alt_screen, cursor);
+    if (state != recording->moves.history) (void)th_state_get_cursor(state, out->modes.alt_screen, cursor);
     out->cursor_row = cursor->row;
     out->cursor_col = cursor->column;
     out->modes.cursor_visible = cursor->visible != 0;

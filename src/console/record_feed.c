@@ -13,7 +13,8 @@ static bool private_mode(const char *arg, size_t len) {
             if (mode <= 2026) mode = mode * 10 + (unsigned)(*p - '0');
             p++;
         }
-        if (mode == 25 || mode == 47 || mode == 1047 || mode == 1049 || mode == 2026) return true;
+        if (mode == 25 || mode == 47 || mode == 1000 || mode == 1002 || mode == 1003 ||
+             mode == 1047 || mode == 1049 || mode == 2026) return true;
         if (p == end || *p++ != ';') return false;
     }
     return false;
@@ -94,7 +95,10 @@ static void apply(struct backmux_recorder **rp, struct backmux_screen *screen,
     if (*rp && leaves_screen(part, len)) record_moves_leave(*rp);
     /* A clear and the drawing after it are recorded as one change: see
      * record_moves_clear. */
-    if (*rp && replaces_screen(screen, part, len)) record_moves_clear(*rp);
+    if (*rp && replaces_screen(screen, part, len)) {
+        record_moves_reset_inherited(*rp);
+        record_moves_clear(*rp);
+    }
     feed(context, part, len);
     backmux_recorder_feed(rp, channel, part, len);
     backmux_recorder_read(rp, screen);

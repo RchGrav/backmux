@@ -50,6 +50,7 @@ static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
         uint64_t moves_end = backmux_moves_end(&p->recording.moves);
         if (moves_end > end) end = moves_end;
     }
+    p->recording.moves.scroll_up = 0;
     p->run = run;
     p->start = p->at = start;
     p->end = end;
@@ -177,6 +178,10 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     return true;
 }
 
+void recording_player_wheel(struct recording_player *p, bool up) {
+    if (backmux_moves_wheel(&p->recording.moves, p->recording.reader, p->at, up)) vcr_stop(&p->transport);
+}
+
 /* A press at a column of the playback bar's row. True when it began a
  * seek, which goes on (recording_player_seek) until the button is let go. */
 bool recording_player_press(struct recording_player *p, int row, int col, int64_t now) {
@@ -200,6 +205,7 @@ bool recording_player_press(struct recording_player *p, int row, int col, int64_
 }
 
 void recording_player_seek(struct recording_player *p, int col) {
+    p->recording.moves.scroll_up = 0;
     p->at = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
     vcr_stop(&p->transport);
     follow(p);

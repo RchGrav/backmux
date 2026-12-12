@@ -3,6 +3,7 @@ Scrollback
   v             Toggle selection
   Arrows        Extend the selection
   y Enter       Copy selected text to the system clipboard
+  Wheel       Scroll three rows
   PgUp PgDn   Scroll by a page
   Up Down     Scroll by a row
   Home        Show the first line

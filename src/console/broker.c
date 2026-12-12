@@ -1645,6 +1645,7 @@ static void broker_serve(struct broker *b) {
                                          &b->log_mask[stream], channel, buf, (size_t)n);
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
+                if (b->ep.pty) backmux_recorder_foreground(&b->rec, b->ep.in_fd, b->target, backmux_agent_in_foreground);
                 backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
                 char *clip = NULL;
                 size_t clip_len = 0;

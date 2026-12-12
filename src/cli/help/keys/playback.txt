@@ -8,6 +8,7 @@ Playback
   End         Pause at the end of the recording
   t           Toggle elapsed / remaining time
   /           Toggle large timecode
+  Wheel       Pause and scroll recorded screen history
   Click       Use a button, or seek on the bar
   ?           Show playback controls
   Enter Esc   Return to the live pane (also q)
