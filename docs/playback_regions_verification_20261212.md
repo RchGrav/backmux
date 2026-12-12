@@ -108,3 +108,38 @@ layouts or recordings in that workspace.
   A repaint alone does not establish a discard. CSI 3 J explicitly
   discards saved screen history. Older files and clips provide only
   the references and content they contain.
+
+## Follow-up verification of the full viewport
+
+Backmux `81e22432e603585dba39873aa1d2426a9f17465f` pins libth
+`3e9b553cfbe48d418de1286ae96c3d67719dcc80`. This build supersedes the
+installation above. The installed executable and the build had SHA-256
+`5e4ebbd6ee8403b29393b24d328dc53607de632035c842743c364d51e062552a`.
+The installed Record Manager player at PID 424144 matched device 2096
+and inode 209025.
+
+The earlier checks tracked the first visible row. A comparison farther
+down the terminal found that UP097 changed to UP110 while DOWN084 stayed
+first. The lower rows still came from the advancing frame. The revised
+players retain the exact operation and cell position of the wheel event.
+They read the lower rows from that position while the history grows.
+See libth amendment A28 for the behavior on reversal and resize.
+
+I reopened the same recording in the installed player and exported it
+again for Chromium. The native text in both regions matched across the
+output burst while READY changed to SECOND outside them. With mouse
+reporting off, all 30 rows in the 100 recorded columns matched before
+and after the burst and after seeking back. I ignored trailing spaces.
+Scrolling down to the edge restored the selected frame. Forward and
+reverse indicators remained active during wheel input.
+
+The browser test compared canvas pixel checksums. The first 27 rows
+including both regions matched at 12 and 16 seconds. The whole terminal
+matched at 30.42 and 265 seconds. The separate scrollbar thumb shrank
+from 16.67% to 13.76%. The comparison excluded the CRT overlay and
+cursor. The Rust and JavaScript regressions also checked a wheel event
+partway through a repeated write.
+
+All 110 libth tests and the 50 selected Backmux tests passed. The
+WebAssembly build and Backmux lint passed. Strict Clippy reported the
+same 23 diagnostics as the earlier build.
