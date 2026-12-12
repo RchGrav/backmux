@@ -36,6 +36,12 @@ void backmux_moves_refresh(struct backmux_moves *moves) {
     }
 }
 
+uint64_t backmux_moves_end(struct backmux_moves *moves) {
+    uint64_t start = 0, end = 0;
+    if (!moves || !moves->play || th_play_range(moves->play, &start, &end) != TH_OK) return 0;
+    return end;
+}
+
 const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_ns, bool spread) {
     if (!moves->play) return NULL;
     if (!moves->state && th_state_create(&moves->state, 1, 1) != TH_OK) return NULL;
