@@ -55,7 +55,11 @@ static void moves_cell(const struct backmux_cell *c, char *text, th_rec_cell *ou
     if (c->attrs & BACKMUX_ATTR_CONCEAL) out->attr |= 32;
     if (c->attrs & BACKMUX_ATTR_STRIKE) out->attr |= 64;
     if (c->attrs & BACKMUX_ATTR_UNDERLINE) out->attr |= TH_REC_ATTR_UNDERLINE(1);
-    out->attr |= TH_REC_ATTR_WIDTH(c->width == 2 ? 2 : 1);
+    /* Only width-2 cells need width bits set: Frame::new and MoveWriter start
+     * at 0, and every format 5 reader treats width 0 on a non-empty cell as 1
+     * column. Leaving 1-column cells at 0 avoids flipping L_ATTR between
+     * 0x1000 and 0 on every space or blank cell. */
+    if (c->width == 2) out->attr |= TH_REC_ATTR_WIDTH(2);
 }
 
 /* A failed recorder lets go: the terminal goes on, and what reached the

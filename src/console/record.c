@@ -130,7 +130,6 @@ static int size_state(struct backmux_recorder *r, const struct backmux_screen *s
 
 static void record_free(struct backmux_recorder *r) {
     backmux_screen_set_hooks(r->screen, NULL, NULL);
-    record_pushline_free(r);
     text_free(&r->text);
     text_free(&r->stderr_text);
     if (r->w) (void)th_writer_close(r->w);
@@ -284,11 +283,7 @@ static uint64_t screen_start(struct backmux_recorder *r, uint64_t now) {
  * from the span's first screen to its end, and not at all in between, so
  * lines of text cost the screen model nothing. */
 int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
-    static const struct backmux_screen_hooks hooks = {
-        .moverows = record_moves_rows,
-        .cells = record_moves_cells,
-        .pushline = record_pushline,
-    };
+    static const struct backmux_screen_hooks hooks = {.moverows = record_moves_rows, .cells = record_moves_cells};
     if (spatial == !r->text.active) return 0;
     if (spatial) {
         uint64_t start = screen_start(r, now);
@@ -308,11 +303,7 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
         r->moves_held_until_ns = 0;
         r->moves_update_held = false;
     }
-    if (r->pushed_len > 0) {
-        if (record_pushline_flush(r, now, false) != 0) return -1;
-    } else if (th_end_span(r->w, now) != TH_OK) {
-        return -1;
-    }
+    if (th_end_span(r->w, now) != TH_OK) return -1;
     return text_start(r, now);
 }
 
@@ -333,12 +324,6 @@ void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_sc
     r->moves_output_ns = now;
     record_moves_settle(r, screen, now);
     if (r->text.active) return;
-    if (r->pushed_len >= 256) {
-        if (record_pushline_flush(r, now, true) != 0 || th_commit(r->w) != TH_OK) {
-            record_stop(rp);
-            return;
-        }
-    }
     if (size_state(r, screen) != 0) {
         record_stop(rp);
         return;
@@ -348,13 +333,9 @@ void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_sc
 }
 
 static int publish_recording(struct backmux_recorder *r, uint64_t now) {
-    if (!r->text.active) {
-        if (r->pushed_len > 0) {
-            if (record_pushline_flush(r, now, true) != 0) return -1;
-        } else if (th_end_span(r->w, now) != TH_OK || th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK) {
-            return -1;
-        }
-    }
+    if (!r->text.active &&
+        (th_end_span(r->w, now) != TH_OK || th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK))
+        return -1;
     if (th_commit(r->w) != TH_OK) return -1;
     r->dirty_since = 0;
     r->lines_since_commit = 0;
@@ -406,15 +387,7 @@ uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backm
         kind = TH_EXIT_SIGNALLED;
         value = WTERMSIG(wait_status);
     }
-    int ended_span = 0;
-    if (r->text.active) {
-        ended_span = text_stop(r, now, TH_ENDING_RUN_EOF);
-    } else {
-        /* Flush evicted primary-screen scrollback rows and reopen/end the
-         * trailing spatial span so playback still ends on the spatial screen. */
-        if (r->pushed_len > 0) ended_span = record_pushline_flush(r, now, true);
-        if (ended_span == 0 && th_end_span(r->w, now) != TH_OK) ended_span = -1;
-    }
+    int ended_span = r->text.active ? text_stop(r, now, TH_ENDING_RUN_EOF) : (th_end_span(r->w, now) == TH_OK ? 0 : -1);
     if (ended_span == 0) (void)th_end_run(r->w, now, kind, value);
     uint64_t reached = r->last_ns > now ? r->last_ns : now;
     record_stop(rp);
@@ -426,7 +399,7 @@ void backmux_recorder_commit(struct backmux_recorder **rp) {
     struct backmux_recorder *r = *rp;
     if (!r) return;
     uint64_t now = record_now(r);
-    bool idle = r->text.active ? !r->dirty_since : (now >= r->settle_until_ns && r->pushed_len == 0);
+    bool idle = r->text.active ? !r->dirty_since : now >= r->settle_until_ns;
     if (idle) {
         if (th_publish_idle_time(r->w, now) != TH_OK) record_stop(rp);
         else if (r->text.active) r->lines_ns = now;
