@@ -94,3 +94,28 @@ One test run overlapped an executable rebuild. The playback test could
 not execute the test binary, and the linked session test lost its
 connection. With the build complete, all 103 selected tests passed.
 The layer and file size checks passed.
+
+## Divider ownership
+
+Build `f3e7d417b4ba67f33abdf99ba6ed8aafad123de3` supersedes the
+rounding results above. The previous calculation deducted all divider
+rows before dividing space between windows. Backmux now allocates space
+to windows first. The divider between 1A and 1D takes one row from
+window 1. Window 4 keeps its full allocation.
+
+I repeated the 252-column test with the installed executable. The build
+and installed SHA-256 matched at
+`060bd6784d069c944f80041497a9448cd7d4f627a48c3b1508c3881652fc927b`.
+I checked the executable identities of processes 718040 through 718042.
+
+| Terminal rows | 1A | 1D | 4D |
+| --- | ---: | ---: | ---: |
+| 70 | 22 | 22 | 22 |
+| 71 | 22 | 22 | 23 |
+| 72 | 22 | 23 | 23 |
+| 73 | 23 | 23 | 23 |
+
+The return trip produced the same sizes. The row weights stayed at
+336, 336, 164 and 164. The unequal split and layout reload checks
+produced the same results as before. All 103 selected tests and lint
+passed. I checked the installed pane help for the divider explanation.
