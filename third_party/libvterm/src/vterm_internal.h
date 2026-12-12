@@ -70,6 +70,8 @@ struct VTermState
   /* Current cursor position */
   VTermPos pos;
 
+  /* Backmux patch. Difference between old and reflowed input rows. */
+  int redraw_delta, redraw_cr;
   int at_phantom; /* True if we're on the "81st" phantom column to defer a wraparound */
 
   int scrollregion_top;

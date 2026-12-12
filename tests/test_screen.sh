@@ -499,3 +499,35 @@ test_name_bar_shows_the_foreground_program() {
   "$BACKMUX_TEST_BIN" send fgsh -k C-c && fgsh_bar_shows bash || return 1
   "$BACKMUX_TEST_BIN" end fgterm fgsh >/dev/null 2>&1 || true
 }
+
+# Send SGR mouse events to the divider and check the broker and interface.
+test_bash_divider_reflow() {
+  local b="$BACKMUX_TEST_BIN" before
+  "$b" -dt --name dragview --size 100 24 -- "$BACKMUX_TEST_REAL_BIN" shell --name dragsh bash --norc >/dev/null || return 1
+  "$b" wait dragview --match dragsh --timeout 5000 || return 1
+  "$b" send dragview -k C-Space -k Enter || return 1
+  "$b" wait dragview --match '┬' --timeout 5000 || return 1
+  "$b" send dragsh 'PS1="dragtest$ "; clear; for i in {01..17}; do echo "$i-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; done' --enter || return 1
+  "$b" wait dragview --match 17-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 --timeout 5000 || return 1
+  "$b" wait dragsh --idle 150 --timeout 5000 || return 1
+  before=$("$b" peek dragsh) || return 1
+  "$b" send dragview --text $'\033[<0;50;6M\033[<32;23;6M\033[<0;23;6m' || return 1
+  "$b" wait dragview --match '17-ABCDEFGHIJKLMNOPQRS│' --timeout 5000 || return 1
+  "$b" wait dragsh --regex '^TUVWXYZ0123456789$' --timeout 5000 || return 1
+  "$b" send dragview --text $'\033[<0;23;6M\033[<32;16;6M\033[<0;16;6m' || return 1
+  "$b" wait dragview --match '17-ABCDEFGHIJKL│' --timeout 5000 || return 1
+  "$b" send dragview --text $'\033[<0;16;6M\033[<32;50;6M\033[<0;50;6m' || return 1
+  "$b" wait dragview --match 01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 --timeout 5000 || return 1
+  "$b" wait dragsh --idle 150 --timeout 5000 || return 1
+  [ "$before" = "$("$b" peek dragsh)" ] || { "$b" peek dragsh >&2; return 1; }
+  "$b" send dragsh 'echo in-progress-1234567890ABCDEFGHijklmnopqrstuvwxyz' || return 1
+  "$b" wait dragview --match mnopqrstuvwxyz --timeout 5000 || return 1
+  "$b" send dragview --text $'\033[<0;50;6M\033[<32;23;6M\033[<0;23;6m' || return 1
+  "$b" wait dragview --match 'ress-1234567890ABCDEFG' --timeout 5000 || return 1
+  "$b" send dragview --text $'\033[<0;23;6M\033[<32;50;6M\033[<0;50;6m' || return 1
+  "$b" wait dragview --match 01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 --timeout 5000 || return 1
+  "$b" send dragsh --enter || return 1
+  "$b" wait dragsh --regex '^in-progress-1234567890ABCDEFGHijklmnopqrstuvwxyz$' --timeout 5000 || return 1
+  out_has '^17-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$' "$b" peek dragsh || return 1
+  "$b" end dragview dragsh >/dev/null 2>&1 || true
+}

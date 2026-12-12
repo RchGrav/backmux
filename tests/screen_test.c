@@ -479,6 +479,47 @@ static void test_clipboard_and_soft_wrap(void) {
     backmux_screen_free(s);
 }
 
+static void test_resize_reflow(void) {
+    struct backmux_screen *s = backmux_screen_new(4, 12);
+    char line[128];
+    feed(s, "first\r\n\033[1;31mabc中e\xcc\x81" "fg\033[0m\r\nthird\r\n$ ");
+    backmux_screen_resize(s, 4, 4);
+    backmux_screen_resize(s, 2, 3);
+    backmux_screen_resize(s, 4, 12);
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "first"), "restore hidden row: %s", line);
+    row_text(s, 1, line, sizeof(line));
+    CHECK(!strcmp(line, "abc中e\xcc\x81" "fg"), "restore wide glyph and combining mark: %s", line);
+    struct backmux_snapshot snap;
+    backmux_screen_snapshot(s, &snap);
+    CHECK(snap.cells[15].width == 2 && snap.cells[16].width == 0 &&
+          (snap.cells[15].attrs & BACKMUX_ATTR_BOLD), "wide character and style after reflow");
+    backmux_snapshot_free(&snap);
+    feed(s, "ok");
+    row_text(s, 3, line, sizeof(line));
+    CHECK(!strcmp(line, "$ ok"), "cursor after reflow: %s", line);
+    backmux_screen_resize(s, 3, 4);
+    feed(s, "\033[2J\033[Hnew");
+    backmux_screen_resize(s, 4, 12);
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "new"), "clear must discard hidden rows: %s", line);
+    backmux_screen_free(s);
+
+    s = backmux_screen_new(5, 16);
+    feed(s, "12345678");
+    backmux_screen_resize(s, 5, 4);
+    feed(s, "9");
+    row_text(s, 2, line, sizeof(line));
+    CHECK(!strcmp(line, "9") && backmux_screen_row_continues(s, 2), "wrap at resized edge: %s", line);
+    feed(s, "\033[?1049h\033[Habcdefgh\r\nmenu");
+    backmux_screen_resize(s, 5, 12);
+    row_text(s, 1, line, sizeof(line));
+    CHECK(!strcmp(line, "efgh"), "alternate screen keeps its grid: %s", line);
+    feed(s, "\033[?1049l");
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "123456789"), "primary screen behind alternate: %s", line);
+    backmux_screen_free(s);
+}
 int main(void) {
     test_text_and_cursor();
     test_dim_attribute();
@@ -487,6 +528,7 @@ int main(void) {
     test_query_reply();
     test_roundtrip_and_repaint();
     test_resize_and_text_ruler();
+    test_resize_reflow();
     test_compositor_frames();
     test_compositor_cursor_visibility();
     test_line_editor();

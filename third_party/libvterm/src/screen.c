@@ -81,7 +81,18 @@ struct VTermScreen
 
   /* backmux patch: the combining characters of the cells (src/marks.c) */
   VTermMarks *marks;
+
+  /* Backmux patch. Primary rows above the viewport during a resize. */
+  ScreenCell *prefix;
+  int prefix_len, prefix_cap, prefix_budget;
 };
+
+static void discard_prefix(VTermScreen *screen)
+{
+  if(screen->prefix) vterm_allocator_free(screen->vt, screen->prefix);
+  screen->prefix = NULL;
+  screen->prefix_len = screen->prefix_cap = screen->prefix_budget = 0;
+}
 
 static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
 {
@@ -107,11 +118,13 @@ static uint32_t intern_marks(VTermScreen *screen, const uint32_t *chars, size_t 
   VTermMarks *fresh = vterm_marks_new(SCREEN_MARK_CHARS);
   if(!fresh)
     return 0;
-  for(int b = 0; b < 2; b++) {
-    if(!screen->buffers[b])
+  for(int b = 0; b < 3; b++) {
+    ScreenCell *buffer = b == 2 ? screen->prefix : screen->buffers[b];
+    int count = b == 2 ? screen->prefix_len : screen->rows * screen->cols;
+    if(!buffer)
       continue;
-    for(int i = 0; i < screen->rows * screen->cols; i++) {
-      ScreenCell *cell = &screen->buffers[b][i];
+    for(int i = 0; i < count; i++) {
+      ScreenCell *cell = &buffer[i];
       const uint32_t *old = vterm_marks_get(screen->marks, cell->marks);
       size_t len = 0;
       while(old[len])
@@ -260,9 +273,19 @@ static void sb_pushline_from_row(VTermScreen *screen, int row)
   (screen->callbacks->sb_pushline)(screen->cols, screen->sb_buffer, screen->cbdata);
 }
 
+static void retain_scrolled_row(VTermScreen *screen);
+
 static int moverect_internal(VTermRect dest, VTermRect src, void *user)
 {
   VTermScreen *screen = user;
+
+  if(screen->prefix && screen->buffer == screen->buffers[0] &&
+     dest.start_row == 0 && dest.start_col == 0 && dest.end_col == screen->cols && src.start_row) {
+    if(src.start_row == 1 && src.end_row == screen->rows)
+      retain_scrolled_row(screen);
+    else
+      discard_prefix(screen);
+  }
 
   if(screen->callbacks && screen->callbacks->sb_pushline &&
      dest.start_row == 0 && dest.start_col == 0 &&        // starts top-left corner
@@ -316,6 +339,10 @@ static int moverect_user(VTermRect dest, VTermRect src, void *user)
 static int erase_internal(VTermRect rect, int selective, void *user)
 {
   VTermScreen *screen = user;
+
+  if(screen->prefix && screen->buffer == screen->buffers[0] &&
+     !rect.start_row && !rect.start_col && rect.end_row == screen->rows && rect.end_col == screen->cols)
+    discard_prefix(screen);
 
   for(int row = rect.start_row; row < screen->state->rows && row < rect.end_row; row++) {
     const VTermLineInfo *info = vterm_state_get_lineinfo(screen->state, row);
@@ -555,7 +582,10 @@ static int line_popcount(ScreenCell *buffer, int row, int rows, int cols)
   return col + 1;
 }
 
-#define REFLOW (screen->reflow)
+#include "reflow.inc"
+
+/* The alternate screen keeps its fixed grid. */
+#define REFLOW (screen->reflow && bufidx == BUFIDX_PRIMARY)
 
 static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new_cols, bool active, VTermStateFields *statefields)
 {
@@ -817,7 +847,10 @@ static int resize(int new_rows, int new_cols, VTermStateFields *fields, void *us
     screen->sb_buffer = vterm_allocator_malloc(screen->vt, sizeof(VTermScreenCell) * new_cols);
   }
 
-  resize_buffer(screen, 0, new_rows, new_cols, !altscreen_active, fields);
+  if(screen->reflow)
+    reflow_primary(screen, new_rows, new_cols, !altscreen_active, fields);
+  else
+    resize_buffer(screen, 0, new_rows, new_cols, !altscreen_active, fields);
   if(screen->buffers[BUFIDX_ALTSCREEN])
     resize_buffer(screen, 1, new_rows, new_cols, altscreen_active, fields);
   else if(new_rows != old_rows) {
@@ -887,6 +920,7 @@ static int setlineinfo(int row, const VTermLineInfo *newinfo, const VTermLineInf
 static int sb_clear(void *user) {
   VTermScreen *screen = user;
 
+  discard_prefix(screen);
   if(screen->callbacks && screen->callbacks->sb_clear)
     if((*screen->callbacks->sb_clear)(screen->cbdata))
       return 1;
@@ -954,6 +988,7 @@ INTERNAL void vterm_screen_free(VTermScreen *screen)
 
   vterm_allocator_free(screen->vt, screen->sb_buffer);
   vterm_marks_free(screen->marks);
+  discard_prefix(screen);
 
   vterm_allocator_free(screen->vt, screen);
 }

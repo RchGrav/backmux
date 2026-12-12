@@ -399,17 +399,16 @@ assert expected in sys.stdin.buffer.read(), "clipboard request missing or incorr
   "$BACKMUX_TEST_BIN" end copy-workspace copy-pane >/dev/null 2>&1 || true
 }
 
-# The scrollback: Shift-PgUp in a pane shows its earlier text, read from the
-# recording and laid out at the pane's width, so a line cut off at the edge
-# of the live screen reads whole; the wheel scrolls it, and scrolling down
-# past the newest line is the live pane again.
+# Both the live pane and its scrollback now wrap long lines. Check the
+# line numbers to distinguish the previous page from the live edge.
 test_scrollback_of_a_pane() {
   "$BACKMUX_TEST_BIN" detach --size 80 10 --name sb -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sb 'for i in $(seq 1 40); do echo "old-line-$i of a text long enough to wrap in a narrow pane"; done' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sb --regex '^old-line-40 ' --timeout 5000 >/dev/null || return 1
   start_term sbterm sb 40 10 || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k S-PageUp || return 1
-  "$BACKMUX_TEST_BIN" wait sbterm --regex '^p in a narrow pane' --timeout 5000 >/dev/null || { echo "Shift-PgUp did not show the text reflowed" >&2; "$BACKMUX_TEST_BIN" peek sbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-5] ' --timeout 5000 >/dev/null || { echo "Shift-PgUp did not show the text reflowed" >&2; "$BACKMUX_TEST_BIN" peek sbterm >&2; return 1; }
+  out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" peek sbterm || return 1
   "$BACKMUX_TEST_BIN" send sbterm '?' || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --match 'Copy selected text' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k Escape || return 1
@@ -417,24 +416,22 @@ test_scrollback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send sbterm --text $'\033[<0;40;5M\033[<32;40;1M\033[<0;40;1m' || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-1 of a text' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k End || return 1
-  wait_gone sbterm 'p in a narrow pane' || return 1
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-40 ' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k S-PageUp || return 1
-  "$BACKMUX_TEST_BIN" wait sbterm --regex '^p in a narrow pane' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-5] ' --timeout 5000 >/dev/null || return 1
   local i
-  # the compositor turns the mouse on just after its first frame
-  for i in $(seq 1 30); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek sbterm --json && break; sleep 0.1; done
   # a page up is three turns of the wheel down; at the end a lone pane is
   # plain attach again, which takes no mouse
   for i in 1 2 3 4 5 6; do "$BACKMUX_TEST_BIN" send sbterm --mouse scroll-down,5,5 >/dev/null 2>&1 || break; done
   "$BACKMUX_TEST_BIN" send sbterm -k S-PageUp || return 1
-  "$BACKMUX_TEST_BIN" wait sbterm --regex '^p in a narrow pane' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-5] ' --timeout 5000 >/dev/null || return 1
   # The first six characters of the first visible line are "old-li".
   "$BACKMUX_TEST_BIN" send sbterm -k v -k Right -k Right -k Right -k Right -k Right -k y || return 1
   # the copy goes to the system clipboard; End is the live pane again
   "$BACKMUX_TEST_BIN" wait sbterm --match 'Copied' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" logs --plain sbterm | python3 -c 'import base64, sys; assert b"\x1b]52;c;" + base64.b64encode(b"old-li") + b"\x07" in sys.stdin.buffer.read(), "no clipboard request"' || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k End || return 1
-  wait_gone sbterm 'p in a narrow pane' || { echo "End did not go back to the live pane" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-40 ' --timeout 5000 || { echo "End did not go back to the live pane" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end sbterm sb >/dev/null 2>&1 || true
 }
 

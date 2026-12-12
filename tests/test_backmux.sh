@@ -6886,7 +6886,6 @@ test_send_mouse_off_is_reported() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_remote.sh"
 # shellcheck source=tests/test_bus.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_bus.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_mcp.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_manager.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_link_chat.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_remote_signin.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_menu.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_view_size.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_pane_open.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_connect.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_shell_setting.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_editor_pages.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_presets.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_zone_swap.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_msg_sender.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_links.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_boot_reconcile.sh"; . "$(dirname "${BASH_SOURCE[0]}")/test_chat_aside.sh"
-
 run_test "--print spans --all and multiple explicit targets" test_print_over_all_and_multiple
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
 run_test "public-index write failure rolls back the start" test_public_index_write_rollback
@@ -7158,6 +7157,7 @@ run_test "primary screen history stays in the application during live and record
 run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
+run_test "Bash output reflows when a divider moves and returns when the pane widens" test_bash_divider_reflow
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52
 run_test "the prefix then LF (Enter before raw mode) opens a new pane, as Enter does" test_prefix_lf_opens_pane

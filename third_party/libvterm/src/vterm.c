@@ -115,7 +115,7 @@ void vterm_get_size(const VTerm *vt, int *rowsp, int *colsp)
 
 void vterm_set_size(VTerm *vt, int rows, int cols)
 {
-  if(rows < 1 || cols < 1)
+  if(rows < 1 || cols < 1 || (rows == vt->rows && cols == vt->cols))
     return;
 
   vt->rows = rows;

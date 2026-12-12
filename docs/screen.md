@@ -88,6 +88,11 @@ The broker opens the PTY and creates the headless screen at that size before
 it forks the program, so a TUI that asks for its dimensions the moment it
 starts gets the right answer. `--size` is where the process starts, not a lock:
 `backmux resize`, and an attached terminal's window, change it afterwards.
+When a pane changes width, the primary screen rewraps soft-wrapped lines
+and keeps explicit line breaks. The broker temporarily retains rows that
+move above the pane during a resize so they can return when the pane grows.
+Clearing the primary screen discards those rows. The alternate screen
+keeps a fixed grid.
 `--size` requires a terminal mode: `call`, `agent`, `detach`, `shell`, a
 bare terminal launch, or explicit `-t`. It does not turn a plain `-d` process into a terminal.
 A saved default never touches a process that is already

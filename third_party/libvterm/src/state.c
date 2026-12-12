@@ -272,6 +272,7 @@ static void set_lineinfo(VTermState *state, int row, int force, int dwl, int dhl
 static int on_text(const char bytes[], size_t len, void *user)
 {
   VTermState *state = user;
+  state->redraw_delta = state->redraw_cr = 0;
 
   VTermPos oldpos = state->pos;
 
@@ -454,6 +455,8 @@ static int on_text(const char bytes[], size_t len, void *user)
 static int on_control(unsigned char control, void *user)
 {
   VTermState *state = user;
+  state->redraw_cr = control == 0x0d;
+  if(!state->redraw_cr) state->redraw_delta = 0;
 
   VTermPos oldpos = state->pos;
 
@@ -967,6 +970,15 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
   }
 
   VTermPos oldpos = state->pos;
+
+  /* Backmux patch. Only adjust the first CR + EL of an input redraw.
+   * Programs that do not redraw keep the reflowed text and cursor. */
+  if(state->redraw_delta && state->redraw_cr && command == 'K' &&
+     !leader_byte && !intermed_byte && CSI_ARG_OR(args[0], 0) == 0) {
+    int row = state->pos.row + state->redraw_delta;
+    if(row >= 0 && row < state->rows) state->pos.row = row;
+  }
+  state->redraw_delta = state->redraw_cr = 0;
 
   // Some temporaries for later code
   int count, val;
@@ -2043,7 +2055,8 @@ static int on_resize(int rows, int cols, void *user)
   if(state->pos.col >= cols)
     state->pos.col = cols - 1;
 
-  updatecursor(state, &oldpos, 1);
+  /* Backmux patch. Reflow may leave a pending wrap at the new edge. */
+  updatecursor(state, &oldpos, 0);
 
   return 1;
 }

@@ -12,6 +12,11 @@ replace these files from a new release tarball and rerun `make check`.
 
 ## Local patches
 
+- Primary screen reflow in `src/screen.c` and `src/reflow.inc` retains
+  rows displaced by resizing and keeps wide glyphs together. The alternate
+  screen uses the fixed grid. `src/state.c` and `src/vterm_internal.h`
+  account for Readline erasing the previous prompt after a resize.
+  `src/vterm.c` skips redundant size changes.
 - SGR 2 (faint/dim) is tracked as a pen and cell attribute (`dim`,
   `VTERM_ATTR_DIM`, `VTERM_ATTR_DIM_MASK`); SGR 22 clears it with bold.
   Upstream 0.3.3 ignores SGR 2, so dim text (shell autosuggestions, hint

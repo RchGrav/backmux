@@ -76,14 +76,13 @@ struct backmux_screen *backmux_screen_new(int rows, int cols) {
     s->vs = vterm_obtain_screen(s->vt);
     s->state = vterm_obtain_state(s->vt);
     vterm_screen_enable_altscreen(s->vs, 1);
+    vterm_screen_enable_reflow(s->vs, true);
     vterm_screen_set_callbacks(s->vs, &backmux_screen_callbacks, s);
     vterm_screen_reset(s->vs, 1);
     s->live = true;
     backmux_screen_init_selection(s);
     backmux_screen_init_links(s);
-    /* Set the first 16 ANSI palette entries for screen rendering. Bright white
-     * is distinct from normal white; other indexed and truecolor values
-     * retain their existing values. */
+    /* Keep bright white distinct from normal white in the ANSI palette. */
     static const uint8_t palette[16][3] = {
         {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
         {0x24, 0x72, 0xc8}, {0xbc, 0x3f, 0xbc}, {0x11, 0xa8, 0xcd}, {0xe5, 0xe5, 0xe5},
