@@ -1,7 +1,7 @@
 /* console/mux_split.c - the divider ratios kept for each view
  * (docs/view-redesign.md, section 8).
  *
- * A view is its top-left quad in the zone, its width and its height. A
+ * A view records its position, size and visible window orientations. A
  * view that a drag has adjusted keeps a ratio for each of its quad columns
  * and rows, in thousandths that sum to 1000 on each axis; a view without
  * them has even ratios. Each zone keeps the list of the views adjusted in
@@ -20,9 +20,30 @@ static int view_y(const struct mux *m) {
     return m->vy % MUX_ZONE;
 }
 
-const struct mux_split *mux_split_find(const struct mux_splits *s, int x, int y, int w, int h) {
+/* A window outside the view cannot change the placement of its dividers. */
+static unsigned orientation(const struct mux_split *key, const bool *wide) {
+    unsigned mask = 0;
+    for (int y = key->y; y < key->y + key->h; y++)
+        for (int x = key->x; x < key->x + key->w; x++) {
+            int win = y / 2 * 3 + x / 2;
+            if (!wide || wide[win]) mask |= 1u << win;
+        }
+    return mask;
+}
+
+static struct mux_split current(const struct mux *m) {
+    struct mux_split key = {.x = view_x(m), .y = view_y(m), .w = mux_view_w(m), .h = mux_view_h(m)};
+    key.wide = orientation(&key, m->wide + mux_view_zone(m) * MUX_MAX_WINDOWS);
+    return key;
+}
+
+static bool same_view(const struct mux_split *a, const struct mux_split *b) {
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h && a->wide == b->wide;
+}
+
+const struct mux_split *mux_split_find(const struct mux_splits *s, const struct mux_split *key) {
     for (int i = 0; i < s->n; i++)
-        if (s->v[i].x == x && s->v[i].y == y && s->v[i].w == w && s->v[i].h == h) return &s->v[i];
+        if (same_view(&s->v[i], key)) return &s->v[i];
     return NULL;
 }
 
@@ -30,7 +51,8 @@ const struct mux_split *mux_split_find(const struct mux_splits *s, int x, int y,
  * none. */
 void mux_split_ratios(const struct mux *m, int *cw, int *rw) {
     int w = mux_view_w(m), h = mux_view_h(m);
-    const struct mux_split *s = mux_split_find(&m->splits[mux_view_zone(m)], view_x(m), view_y(m), w, h);
+    struct mux_split key = current(m);
+    const struct mux_split *s = mux_split_find(&m->splits[mux_view_zone(m)], &key);
     for (int k = 0; k < w; k++) cw[k] = s ? s->col[k] : PER_MILLE;
     for (int k = 0; k < h; k++) rw[k] = s ? s->row[k] : PER_MILLE;
 }
@@ -64,7 +86,7 @@ static void drop(struct mux_splits *s, const struct mux_split *at) {
 /* A view's ratios into the list, in place of any it had; a view whose
  * ratios are even leaves the list. False when there is no memory. */
 bool mux_split_put(struct mux_splits *s, const struct mux_split *in) {
-    const struct mux_split *old = mux_split_find(s, in->x, in->y, in->w, in->h);
+    const struct mux_split *old = mux_split_find(s, in);
     bool even = is_even(in->col, in->w) && is_even(in->row, in->h);
     if (old && even) drop(s, old);
     if (even) return true;
@@ -83,7 +105,7 @@ bool mux_split_put(struct mux_splits *s, const struct mux_split *in) {
 void mux_split_set(struct mux *m, bool cols, const long *v) {
     int w = mux_view_w(m), h = mux_view_h(m), cw[MUX_ZONE], rw[MUX_ZONE];
     long other[MUX_ZONE] = {0};
-    struct mux_split s = {(signed char)view_x(m), (signed char)view_y(m), (signed char)w, (signed char)h, {0}, {0}};
+    struct mux_split s = current(m);
     mux_split_ratios(m, cw, rw);
     for (int k = 0; k < (cols ? h : w); k++) other[k] = cols ? rw[k] : cw[k];
     per_mille(cols ? v : other, w, s.col);
@@ -127,7 +149,7 @@ bool mux_split_copy(struct mux_splits *to, const struct mux_splits *from) {
 }
 
 bool mux_split_same(const struct mux_split *a, const struct mux_split *b) {
-    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h &&
+    return same_view(a, b) &&
            !memcmp(a->col, b->col, sizeof(a->col)) && !memcmp(a->row, b->row, sizeof(a->row));
 }
 
@@ -138,6 +160,7 @@ int mux_split_format(const struct mux_split *s, char *out, size_t size) {
     for (int i = 0; i < s->w && k > 0 && (size_t)k < size; i++) k += snprintf(out + k, size - (size_t)k, " %d", s->col[i]);
     if (k > 0 && (size_t)k < size) k += snprintf(out + k, size - (size_t)k, " rows");
     for (int i = 0; i < s->h && k > 0 && (size_t)k < size; i++) k += snprintf(out + k, size - (size_t)k, " %d", s->row[i]);
+    if (k > 0 && (size_t)k < size) k += snprintf(out + k, size - (size_t)k, " wide %u", s->wide);
     return k;
 }
 
@@ -158,27 +181,40 @@ static bool numbers(const char **at, const char *word, int n, short *out) {
 }
 
 /* The text mux_split_format writes into s; false when it is not that. */
-bool mux_split_parse(const char *text, struct mux_split *s) {
+bool mux_split_parse(const char *text, struct mux_split *s, const bool *wide) {
     int x, y, w, h, used = 0;
     if (sscanf(text, "%d %d %d %d%n", &x, &y, &w, &h, &used) != 4 || w < 1 || h < 1 || w > MUX_ZONE || h > MUX_ZONE ||
-        x < 0 || y < 0 || x + w > MUX_ZONE || y + h > MUX_ZONE)
+        x < 0 || y < 0 || x > MUX_ZONE - w || y > MUX_ZONE - h)
         return false;
-    *s = (struct mux_split){(signed char)x, (signed char)y, (signed char)w, (signed char)h, {0}, {0}};
+    *s = (struct mux_split){(signed char)x, (signed char)y, (signed char)w, (signed char)h, {0}, {0}, 0};
     const char *at = text + used;
-    return numbers(&at, "cols", w, s->col) && numbers(&at, "rows", h, s->row);
+    if (!numbers(&at, "cols", w, s->col) || !numbers(&at, "rows", h, s->row)) return false;
+    while (*at == ' ') at++;
+    if (!*at) s->wide = orientation(s, wide);
+    else if (sscanf(at, "wide %u", &s->wide) != 1 || (s->wide & ~orientation(s, NULL))) return false;
+    return true;
 }
 
 /* Zone z's views, a "split" line each, for its layout file. */
 void mux_split_write(const struct mux *m, int z, FILE *file) {
     char line[160];
-    for (int i = 0; i < m->splits[z].n; i++)
-        if (mux_split_format(&m->splits[z].v[i], line, sizeof(line)) > 0) fprintf(file, "split %s\n", line);
+    /* The current arrangement goes last in the original layout 7 syntax
+     * so earlier readers retain the active divider positions. */
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < m->splits[z].n; i++) {
+            const struct mux_split *s = &m->splits[z].v[i];
+            bool active = s->wide == orientation(s, m->wide + z * MUX_MAX_WINDOWS);
+            if (active != (pass == 1) || mux_split_format(s, line, sizeof(line)) <= 0) continue;
+            char *tag = strstr(line, " wide ");
+            if (active && tag) *tag = 0;
+            fprintf(file, "split %s\n", line);
+        }
 }
 
 /* A layout's "split" line into s; false when the line is not one. */
-bool mux_split_read(const char *line, struct mux_splits *s) {
+bool mux_split_read(const char *line, struct mux_splits *s, const bool *wide) {
     struct mux_split v;
     if (strncmp(line, "split ", 6)) return false;
-    if (mux_split_parse(line + 6, &v)) (void)mux_split_put(s, &v);
+    if (mux_split_parse(line + 6, &v, wide)) (void)mux_split_put(s, &v);
     return true;
 }

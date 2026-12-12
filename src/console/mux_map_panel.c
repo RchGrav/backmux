@@ -280,7 +280,7 @@ static void show_window(struct mux *m, int w) {
 static void drop_on_quad(struct mux *m, int q) {
     if (m->pn.drag.pane) (void)mux_base_send(m, m->pn.drag.pane, q);
     else mux_windows_swap(m, m->pn.drag.win, mux_slot_window(q));
-    mux_relayout(m);
+    mux_move_layout(m);
     mux_focus_in_view(m);
 }
 

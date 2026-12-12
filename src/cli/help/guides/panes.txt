@@ -41,12 +41,16 @@ its window's [|] or [-] says; then each window in turn, from window 1, one
 row or column at a time. A screen with no pane on it says
 "No panes here".
 
-Each view keeps its own divider positions, and each band of panes has its
-own dividers. Drag a divider to change the sizes on its two sides, in this
-view only. Press it twice to even out the two sides. Ctrl-Space = gives
+Each view keeps separate divider positions for each combination of [|]
+and [-] settings. Each band of panes has its own dividers.
+Drag a divider to resize the panes on its two sides.
+Press the divider twice to even out the two sides. Ctrl-Space = gives
 all quads equal space. Press Ctrl-Space = again to restore the divider
-positions. With Slide on, programs resize as dividers move. A layout saves
-the view's size and the divider positions of each view.
+positions. With Slide on, programs resize as dividers move. When you
+switch between [|] and [-], the dividers first move to equal splits.
+Panes shrink together to make room, then expand into the free space.
+Backmux then restores any saved positions for the new settings.
+A layout saves the view size and the divider positions for each setting.
 
 NEW PANES AND ATTACHING
 Ctrl-Space Enter opens a new pane (your shell), and Ctrl-Space / opens a
@@ -69,7 +73,8 @@ that window.
 SELECTING AND MOVING PANES
 Alt-arrows select the adjacent pane, also with zoom on.
 Ctrl-Alt-arrows move the active pane one quad, into the next zone at a
-zone's edge; a pane in the way trades homes with it. With a layout saved or
+zone's edge. A pane in the way trades homes with it. With Slide on, the
+active pane passes in front of the other pane. With a layout saved or
 loaded, a pane that was only passed over goes back to its home. For
 terminals that do not send those keys, Ctrl-Space then an arrow selects the
 adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
@@ -208,7 +213,9 @@ EFFECTS AND ANIMATION SPEED
 Click Slide on the bar to switch between animated movement and immediate
 changes. Set the preference with backmux config set slide on|off.
 With Slide on, the view passes over running terminals and empty windows.
-Only after arrival do the destination panes adjust to the available space.
+Panes can shrink as they leave space they filled in the previous view.
+Panes along the way keep their sizes. After the view stops moving, the
+destination panes adjust to the available space.
 
 Ctrl-Space p cycles through Medium (600 ms, default), Fast (300 ms) and
 Slow (1200 ms). Backmux saves the choice as fx-speed. The time applies to

@@ -153,9 +153,9 @@ the only pane in its window.
 
 ## 8. Divider positions kept for each view
 
-Divider positions belong to the view, not to the zone. Each view (top-left
-quad, width, height) keeps its own ratios: one for each quad column and one
-for each quad row. A view that was never adjusted has even ratios.
+A view keeps divider positions by top-left quad, width, height and the
+combination of window orientations within the view. Each combination
+starts with equal ratios. Dragging a divider saves the adjusted ratios.
 
 1. **A pane's share comes from the columns it owns**, scaled to the space
    that its window grew into. Example: a 3 by 3 view with column ratios
@@ -172,7 +172,7 @@ for each quad row. A view that was never adjusted has even ratios.
    divider on a quad boundary. The adjusted ratios are kept and return
    with the next `prefix =`.
 5. **Layouts save the ratios** of every adjusted view in the zone, one line
-   for each view, in place of today's six column and six row weights:
+   for each adjusted combination of view and window orientations.
 
    ```
    split 0 0 1 2 cols 1000 rows 350 650
@@ -180,8 +180,10 @@ for each quad row. A view that was never adjusted has even ratios.
    ```
 
    The four numbers are the top-left quad's column and row within the
-   zone, then the width and height. A view without a line has even
-   ratios.
+   zone, then the width and height. Lines for other orientations end in
+   `wide MASK`. Each set bit marks a window using full-width rows.
+   Bit zero represents window 1. The current combination uses the original
+   layout 7 syntax and follows the other combinations.
 
 ## 9. The bar
 

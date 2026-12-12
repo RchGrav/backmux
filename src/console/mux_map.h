@@ -89,9 +89,9 @@ void mux_band_lay_out(struct mux *m, int rows, int cols);
 void mux_band_drag(struct mux *m, int d, int to); /* to -1: its two sides even */
 int mux_band_divider_at(const struct mux *m, bool across, int row, int col);
 /* mux_split.c: the divider ratios kept for each view, in thousandths */
-struct mux_split { signed char x, y, w, h; short col[MUX_ZONE], row[MUX_ZONE]; };
+struct mux_split { signed char x, y, w, h; short col[MUX_ZONE], row[MUX_ZONE]; unsigned wide; };
 struct mux_splits { struct mux_split *v; int n, cap; }; /* a zone's adjusted views */
-const struct mux_split *mux_split_find(const struct mux_splits *s, int x, int y, int w, int h);
+const struct mux_split *mux_split_find(const struct mux_splits *s, const struct mux_split *key);
 void mux_split_ratios(const struct mux *m, int *cw, int *rw);
 bool mux_split_put(struct mux_splits *s, const struct mux_split *in);
 void mux_split_set(struct mux *m, bool cols, const long *v);
@@ -100,9 +100,9 @@ void mux_split_clear(struct mux_splits *s);
 bool mux_split_copy(struct mux_splits *to, const struct mux_splits *from);
 bool mux_split_same(const struct mux_split *a, const struct mux_split *b);
 int mux_split_format(const struct mux_split *s, char *out, size_t size);
-bool mux_split_parse(const char *text, struct mux_split *s);
+bool mux_split_parse(const char *text, struct mux_split *s, const bool *wide);
 void mux_split_write(const struct mux *m, int z, FILE *file);
-bool mux_split_read(const char *line, struct mux_splits *s);
+bool mux_split_read(const char *line, struct mux_splits *s, const bool *wide);
 /* mux_adjust.c: the grid (the prefix then =) and dragging a divider */
 void mux_adjust_toggle(struct mux *m);
 bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release);

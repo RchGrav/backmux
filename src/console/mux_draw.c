@@ -333,6 +333,17 @@ static void draw_empty(struct mux *m) {
     }
 }
 
+static void draw_content(struct mux *m, struct pane *p) {
+    struct backmux_snapshot snap;
+    /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
+    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p))) return;
+    if (backmux_screen_snapshot(p->scr, &snap) == 0) {
+        mux_copy_highlight(m, p, &snap);
+        comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
+        backmux_snapshot_free(&snap);
+    }
+}
+
 /* The panes in view, their split lines and name bars, into the frame;
  * want gets the active pane's cursor and modes. What a slide moves. */
 void mux_compose_panes(struct mux *m, struct comp_want *want) {
@@ -348,17 +359,10 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         for (int k = 0; k < n; k++) seen = seen || vis[k] == p;
         if (p && !seen) vis[n++] = p;
     }
-    for (int k = 0; k < n; k++) {
-        struct pane *p = vis[k];
-        struct backmux_snapshot snap;
-        /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
-        if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p))) continue;
-        if (backmux_screen_snapshot(p->scr, &snap) == 0) {
-            mux_copy_highlight(m, p, &snap);
-            comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
-            backmux_snapshot_free(&snap);
-        }
-    }
+    /* The active pane crosses above the other panes and their name bars. */
+    bool front = m->edges.count && m->edges.kind == LAYOUT_MOVE && f && !m->dry;
+    for (int k = 0; k < n; k++)
+        if (!front || vis[k] != f) draw_content(m, vis[k]);
     if (!full && (!m->dry || n)) draw_separators(m);
     if (n > 0 && !full && !m->dry) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry) { /* nothing in this part of the grid */
@@ -405,7 +409,22 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         struct pane *p = vis[k];
         bool needed = (m->prompt != PROMPT_NONE && m->prompt_pane == p) ||
                       (p == f && m->now < m->notice_until && !mux_bar_on(m));
+        if (front && p == f) continue;
         if (info || needed) draw_name_bar(m, p, want);
+    }
+    if (front) {
+        /* Keep a visible boundary where the active pane covers another. */
+        int top = info ? f->brow : f->row, bottom = f->row + f->rows;
+        int left = f->col - 1, right = f->col + f->cols;
+        for (int r = top; r < bottom; r++) {
+            if (left >= 0) comp_put(m->comp, r, left, 0x2502, &ST_SEP_FOCUS);
+            if (right < m->tcols) comp_put(m->comp, r, right, 0x2502, &ST_SEP_FOCUS);
+        }
+        if (bottom < m->arows)
+            for (int c = left + 1; c < right; c++) comp_put(m->comp, bottom, c, 0x2500, &ST_SEP_FOCUS);
+        draw_content(m, f);
+        if (info || (m->prompt != PROMPT_NONE && m->prompt_pane == f) ||
+            (m->now < m->notice_until && !mux_bar_on(m))) draw_name_bar(m, f, want);
     }
 }
 
@@ -473,6 +492,7 @@ void mux_render(struct mux *m) {
     if (!m->dirty) return;
     m->dirty = false;
     struct comp_want want;
+    mux_depart_tick(m);
     if (mux_slide_frame(m, &want)) return; /* sliding: that drew the frame */
     mux_panes_fit(m);
     mux_compose_panes(m, &want);

@@ -196,7 +196,7 @@ static bool read_layout(char *text, struct layout_file *f) {
     if (!line || strcmp(line, "# Backmux layout 7") != 0) return false;
     while ((line = strsep(&text, "\n")) != NULL) {
         char place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2] = "";
-        if (sscanf(line, "view %d %d %d %d", &f->vx, &f->vy, &f->vw, &f->vh) >= 2 || mux_split_read(line, &f->splits)) continue;
+        if (sscanf(line, "view %d %d %d %d", &f->vx, &f->vy, &f->vw, &f->vh) >= 2 || mux_split_read(line, &f->splits, f->wide)) continue;
         if (!strncmp(line, "wide ", 5)) {
             for (char *at = line + 5, *end; *at; at = end) {
                 long w = strtol(at, &end, 10);
@@ -391,7 +391,7 @@ void mux_serve_requests(struct mux *m) {
             else if (sb < 0) snprintf(why2, sizeof(why2), "%s", wb ? wb : "no such pane or quad");
             else if ((wsend = mux_base_send(m, pa, sb)) != NULL) snprintf(why2, sizeof(why2), "%s", wsend);
             else {
-                mux_relayout(m);
+                mux_move_layout(m);
                 mux_focus_in_view(m);
                 ok = 0;
             }

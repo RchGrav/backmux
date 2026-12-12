@@ -102,11 +102,12 @@ bool mux_move_pane(struct mux *m, char dir) {
     nx = nx < zx ? zx : nx > zx + farx ? zx + farx : nx;
     ny = ny < zy ? zy : ny > zy + fary ? zy + fary : ny;
     mux_view_clamp(m, &nx, &ny);
-    if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
-    else if (!m->zoom) mux_glide_begin(m, f); /* zoomed, the pane fills the screen before and after */
+    bool travel = nx != m->vx || ny != m->vy;
+    if (travel) mux_slide_begin(m, nx, ny);
     (void)mux_base_step(m, f, dx, dy);
     m->vx = nx, m->vy = ny;
-    mux_relayout(m);
+    if (travel) mux_relayout(m);
+    else mux_move_layout(m);
     mux_set_focus(m, f);
     return true;
 }

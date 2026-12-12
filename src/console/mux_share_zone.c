@@ -14,7 +14,7 @@
  *                                      it keeps it (from the primary, to the taker)
  *   splits z=ZONE                      the zone's divider ratios are even in
  *                                      every view, before its split lines
- *   split z=ZONE v=X,Y,W,H,cols,C..,rows,R..
+ *   split z=ZONE v=X,Y,W,H,cols,C..,rows,R..,wide,MASK
  *                                      a view's divider ratios (mux_split.c);
  *                                      even ones take the view off the list
  *   zlayout z=ZONE print=N name=NAME   the layout last loaded or saved in ZONE */
@@ -29,7 +29,7 @@ static void say_split(struct mux *m, int peer, int z, const struct mux_split *s)
 
 /* A view off the list: its ratios, even. */
 static void say_even(struct mux *m, int peer, int z, const struct mux_split *s) {
-    struct mux_split even = {s->x, s->y, s->w, s->h, {0}, {0}};
+    struct mux_split even = *s;
     for (int k = 0; k < s->w; k++) even.col[k] = 1;
     for (int k = 0; k < s->h; k++) even.row[k] = 1;
     say_split(m, peer, z, &even);
@@ -46,12 +46,12 @@ static bool say_split_changes(struct mux *m, int z) {
     const struct mux_splits *now = &m->splits[z], *was = &m->share->synced_splits[z];
     bool any = false;
     for (int i = 0; i < now->n; i++) {
-        const struct mux_split *s = &now->v[i], *o = mux_split_find(was, s->x, s->y, s->w, s->h);
+        const struct mux_split *s = &now->v[i], *o = mux_split_find(was, s);
         if (!o || !mux_split_same(s, o)) say_split(m, -1, z, s), any = true;
     }
     for (int i = 0; i < was->n; i++) {
         const struct mux_split *o = &was->v[i];
-        if (!mux_split_find(now, o->x, o->y, o->w, o->h)) say_even(m, -1, z, o), any = true;
+        if (!mux_split_find(now, o)) say_even(m, -1, z, o), any = true;
     }
     return any;
 }
@@ -171,7 +171,7 @@ static void split_from(struct mux *m, int z, const char *v) {
     snprintf(text, sizeof(text), "%.*s", v ? (int)strcspn(v, " ") : 0, v ? v : "");
     for (char *c = text; *c; c++)
         if (*c == ',') *c = ' ';
-    if (!mux_split_parse(text, &s)) return;
+    if (!mux_split_parse(text, &s, m->wide + z * MUX_MAX_WINDOWS)) return;
     (void)mux_split_put(&m->splits[z], &s);
     (void)mux_split_put(&m->share->synced_splits[z], &s);
 }

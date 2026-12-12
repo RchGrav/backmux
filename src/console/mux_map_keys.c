@@ -71,7 +71,7 @@ static void paste(struct mux *m) {
         return;
     }
     m->pn.cut[0] = '\0';
-    mux_relayout(m);
+    mux_move_layout(m);
     mux_focus_in_view(m);
 }
 

@@ -63,7 +63,7 @@ void mux_view_size_set(struct mux *m, int w, int h) {
     mux_view_size_fit(m);
     if (m->active) mux_set_focus(m, m->active);
     else mux_relayout(m);
-    mux_animate_layout(m, old, n, false);
+    mux_animate_layout(m, old, n, LAYOUT_RESIZE);
     if (w > mux_view_w(m) || h > mux_view_h(m))
         mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_w(m), mux_view_h(m)); /* short: a narrow name bar shows it */
 }

@@ -6839,6 +6839,7 @@ test_send_mouse_off_is_reported() {
   "$BACKMUX_TEST_BIN" end nomouse >/dev/null 2>&1 || true
 }
 
+. "$(dirname "${BASH_SOURCE[0]}")/test_motion.sh"
 # shellcheck source=tests/test_screen.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
 # shellcheck source=tests/test_layouts.sh
@@ -7156,7 +7157,6 @@ run_test "primary screen history stays in the application during live and record
 run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
-run_test "Divider motion, diagonal travel and view resizing follow the pane geometry" test_motion_geometry
 run_test "Bash output reflows when a divider moves and returns when the pane widens" test_bash_divider_reflow
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52

@@ -274,6 +274,10 @@ test_windows_panel_cursor_keeps_names() {
 }
 
 register_view_size_tests() {
+  run_test "Divider motion, diagonal travel and view resizing follow the pane geometry" test_motion_geometry
+  run_test "A view keeps independent divider sizes for each combination of window orientations" test_motion_orientations
+  run_test "The active pane passes over its neighbor when they swap" test_motion_swap
+  run_test "Windows 1 and 5 keep their controls on their own name bars" test_motion_controls
   run_test "the windows panel's keys: the cursor, a label typed, cut and paste, Esc, Shift+arrows, Enter" test_windows_panel_keys
   run_test "the windows panel's cursor marks its quad without covering a pane's name" test_windows_panel_cursor_keeps_names
   run_test "the view's size: the zoom bar's width and height, capped by the terminal" test_view_size_capped

@@ -135,6 +135,16 @@ struct mux_copy_buffer {
     size_t len, cap;
 };
 
+/* All panes in a layout share one clock for each phase. */
+enum mux_layout_motion { LAYOUT_RESIZE, LAYOUT_ROTATE, LAYOUT_MOVE, LAYOUT_ARRIVE };
+struct mux_transition {
+    struct mux_part small[MUX_VIEW_CELLS], moved[MUX_VIEW_CELLS];
+    struct mux_part before[MUX_VIEW_CELLS], after[MUX_VIEW_CELLS];
+    double ms[5];
+    int phase;
+    int64_t start;
+};
+
 struct mux {
     struct mux_manager *manager;
     struct mux_export_job *export_job;
@@ -193,10 +203,15 @@ struct mux {
         struct mux_part from[MUX_VIEW_CELLS], to[MUX_VIEW_CELLS];
         struct mux_part shown[MUX_VIEW_CELLS];
         int count, target, rows, cols, shown_count;
-        bool landing;
-        double shrink, grow;
-        int64_t start;
+        enum mux_layout_motion kind;
+        struct mux_part clip[MUX_VIEW_CELLS];
+        struct mux_transition motion;
     } edges;
+    struct {
+        struct mux_part from[MUX_VIEW_CELLS], to[MUX_VIEW_CELLS], shown[MUX_VIEW_CELLS];
+        int count, rows, cols;
+        struct mux_transition motion;
+    } departure;
     bool slide_pending; /* the frame after is still to be composed */
     int slide_dx, slide_dy;
     int64_t slide_start;
@@ -435,12 +450,14 @@ void mux_layouts_read(struct mux *m);
 void mux_manager_name_layout(struct mux *m);
 void mux_serve_requests(struct mux *m);
 void mux_place_parts(struct mux *m);
-void mux_animate_layout(struct mux *m, const struct mux_part *old, int n, bool rotate);
+void mux_animate_layout(struct mux *m, const struct mux_part *old, int n, enum mux_layout_motion kind);
 void mux_change_edges(struct mux *m, int window);
+void mux_depart(struct mux *m);
+void mux_depart_tick(struct mux *m);
 void mux_arrive(struct mux *m);
 bool mux_edge_frame(struct mux *m, struct comp_want *want);
 void mux_slide_begin(struct mux *m, int nx, int ny);
-void mux_glide_begin(struct mux *m, struct pane *p);
+void mux_move_layout(struct mux *m);
 void mux_zoom_begin(struct mux *m);
 bool mux_slide_frame(struct mux *m, struct comp_want *want);
 bool mux_sliding(const struct mux *m);
