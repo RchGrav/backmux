@@ -108,6 +108,25 @@ int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
     return 0;
 }
 
+void comp_pointer(struct compositor *c, int x, int y) {
+    if (!c->frame || x < 0 || y < 0 || x >= c->cols || y >= c->rows) return;
+    struct backmux_cell *cell = &c->frame[(size_t)y * c->cols + x];
+    if (!cell->width && x) cell--;
+    cell->attrs ^= BACKMUX_ATTR_REVERSE;
+}
+
+int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {
+    if (!c->shown_valid || !c->term_known) return -1;
+    struct compositor shown = *c;
+    shown.frame = c->shown;
+    if (comp_take_frame(&shown, out) != 0) return -1;
+    out->cursor_row = (uint16_t)c->term.cursor_row;
+    out->cursor_col = (uint16_t)c->term.cursor_col;
+    out->modes.cursor_visible = c->term.cursor_visible;
+    out->meta.running = true;
+    return 0;
+}
+
 void comp_size(const struct compositor *c, int *rows, int *cols) {
     *rows = c->rows;
     *cols = c->cols;

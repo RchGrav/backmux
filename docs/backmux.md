@@ -11,12 +11,10 @@ and handle control requests.
 
 `backmux shell` is the exception to "one process, plain attach": it opens on
 a cleared screen of its own (the alternate screen, so the lines from before
-come back on leaving), with the bar, the shell's name bar, and on non-first
-starts the floating chat window (on first start, while setup is pending, chat
-stays hidden and the name bar hints `Ctrl-Space /` to open `backmux
-interface`). Reattaching to a shell brings that back.
-Why: the shell is the one launch meant for a person rather than a script,
-and the bar is how the mouse reaches everything the keys do.
+come back on leaving). The first shell shows a shortcut guide.
+Press `Ctrl-Space c` for chat, `Ctrl-Space /` for the agent interface,
+or `Ctrl-Space r` to select a running ACP broker and attach with Enter.
+These controls also work with brokers listed by linked machines.
 
 This reference describes the controls in `src/console/attach.c` and the
 compositor, `src/console/mux*.c` (`mux.h` says which file does what). The
@@ -55,7 +53,7 @@ sending either byte to the program.
 | Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
 | Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
 | Animation speed | Ctrl-Space p | Cycle pane animation speed for the current terminal and save `fx-speed` for future terminals (Medium 600 ms, Fast 300 ms, Slow 1200 ms), displaying the speed for 1500 ms. |
-| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), active-pane `ripple`/`storm`, or one-shot pane previews. |
+| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), active-pane `ripple`/`storm`, animation speed, or one-shot pane previews. Use the wheel to select a row. Click a setting to change it. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
 | tmux layouts | Ctrl-Space Alt-1 to Alt-5 | Arrange the active pane's window as tmux's preset layouts do, with the active pane as the main one: Alt-1 even-horizontal (2 panes side by side), Alt-2 even-vertical (2 stacked), Alt-3 main-horizontal (the main pane across the top, up to 2 below), Alt-4 main-vertical (the main pane on the left, up to 2 stacked on the right), Alt-5 tiled (up to 4). The window's dividers go to its middle. A pane stays in its window, so a window with more panes than the layout shows is left as it is, with a notice. Zoom turns off. |
@@ -220,7 +218,13 @@ controls. A cursor hidden by the program stays hidden. A blinking cursor
 switches phase every half-second of recording time. Its blink follows the
 playback speed and freezes when playback pauses.
 
-Press Ctrl-Space followed by PgUp to scroll back one page. Shift-PgUp also
+In an interface pane, enter `/help` for the interface guide.
+Use `/help keys` for shortcuts or `/help cli` for command-line help.
+PgUp and the mouse wheel scroll the interface transcript.
+Home moves to the beginning while reading. End or Esc returns to live output.
+Typing returns to the prompt and keeps any draft.
+
+In a shell pane, press Ctrl-Space followed by PgUp to scroll back one page. Shift-PgUp also
 works when pane lock is off. In the terminal, Shift-wheel scrolls back
 even if the program has enabled mouse reporting. Scrollback reflows logical
 lines at the current pane width. Drag the right edge while the scroll thumb
@@ -715,7 +719,7 @@ Lock, the machine's load), so what is left is always whole.
 ## Chat and display lifetime
 
 Ctrl-Space c opens chat over the panes; when the active pane is an agent
-harness, its conversation is the one shown. Chat lists agent harnesses only,
+harness, its conversation is the one shown. Chat lists terminal agents and running ACP brokers,
 with each harness's name beside the process's (`reviewer  codex`). Esc hides
 chat, as the prefix then c and its close button do. Chat is associated with
 the person's inbox identity. See [Shell and chat](shell.md) for how a

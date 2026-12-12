@@ -10,7 +10,7 @@
 
 #define LINK_COMMAND_MAX 256
 
-enum link_kind { LINK_TERMINAL, LINK_RUNNING, LINK_ENDED };
+enum link_kind { LINK_TERMINAL, LINK_ACP, LINK_RUNNING, LINK_ENDED };
 
 /* One process of a linked machine: "p ID KIND SAVED NAME AGENT COMMAND". */
 struct link_row {

@@ -15,4 +15,7 @@ menu's selected item, show only in --image (--image s.png --text gives
 both in one call). app is a name, an ID, or a label on screen (2C: window
 2, quad C; backmux help targets); backmux list shows the names.
 
+Use backmux peek --mux --image screen.png for the whole terminal.
+It includes all visible panes and overlays. Images can contain secrets.
+
 Next: backmux help drive (type into it), reply (report what it shows)

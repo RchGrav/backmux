@@ -65,15 +65,19 @@ int backmux_recording_copy(const struct backmux_recording *recording, FILE *out)
 #define BACKMUX_HTML_CTRL_ALL       0x7fu
 
 struct backmux_html_export_opts {
-    double initial_speed;   /* default 1.0, range [-1000, 1000] */
-    uint16_t initial_font;  /* 0 = Fit, else 8..128 */
-    uint16_t cols;          /* fallback terminal width in columns, or 0 */
-    uint32_t controls;      /* bitmask of BACKMUX_HTML_CTRL_* */
-    bool crt;               /* open with CRT view enabled */
-    bool autoplay;          /* start playback automatically */
-    bool loop;              /* loop playback when reaching start/end */
-    bool agent_harness;     /* data-agent-harness="yes"|"no" */
-    bool mouse_reporting;   /* data-mouse-reporting="on"|"off" */
+    double initial_speed;           /* default 1.0, range [-100, 100] */
+    uint16_t initial_font;          /* 0 = Fit, else 8..128 */
+    uint16_t cols;                  /* fallback terminal width in columns, or 0 */
+    uint32_t controls;              /* bitmask of BACKMUX_HTML_CTRL_* */
+    bool crt;                       /* open with CRT view enabled */
+    bool autoplay;                  /* start playback automatically */
+    bool loop;                      /* loop playback when reaching start/end */
+    bool agent_harness;             /* data-agent-harness="yes"|"no" */
+    bool mouse_reporting;           /* data-mouse-reporting="on"|"off" */
+    const char *crt_profile;        /* optional CRT profile id, or NULL */
+    const char *crt_params_json;    /* optional JSON overrides, or NULL */
+    const char *control_visibility; /* optional: always|button|on-complete|hidden */
+    const char *presentation_json;  /* optional JSON presentation timeline */
 };
 
 int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end,

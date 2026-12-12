@@ -161,6 +161,10 @@ impl AccessPicker {
         self.roles.get(self.sel)
     }
 
+    pub fn editing_folder(&self) -> bool {
+        self.typing.is_some()
+    }
+
     pub fn handle_paste(&mut self, text: &str) {
         if let Some(buf) = self.typing.as_mut() {
             for ch in text.chars() {
@@ -269,7 +273,7 @@ impl AccessPicker {
         }
         for hint in [
             "Enter start · Up/Down choose · ? what each role can do · Esc start no agent",
-            "f add a folder · x remove the last folder",
+            "f add a folder · x remove the last folder · Tab edit prompt",
         ] {
             lines.push(Line::from(Span::styled(fit(hint.to_string()), dim)));
         }

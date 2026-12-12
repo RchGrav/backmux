@@ -93,7 +93,7 @@ pub fn welcome_lines(info: &WelcomeInfo) -> Vec<Line<'static>> {
             Style::default().fg(Color::Cyan),
         )),
         Line::from(Span::styled(
-            "/ for commands · . for Backmux commands · ! to run a shell command",
+            "/help for interface help · PgUp to scroll · /agent to choose an agent",
             Style::default().fg(Color::DarkGray),
         )),
         Line::from(""),
@@ -421,9 +421,9 @@ mod tests {
             .join("\n");
         assert!(text.contains("Backmux 0.9.0"));
         assert!(text.contains("/tmp/proj"));
-        assert!(text.contains("/ for commands"));
-        assert!(text.contains(". for Backmux commands"));
-        assert!(text.contains("! to run a shell command"));
+        assert!(text.contains("/help for interface help"));
+        assert!(text.contains("PgUp to scroll"));
+        assert!(text.contains("/agent to choose an agent"));
     }
 
     #[test]

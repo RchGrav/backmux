@@ -26,6 +26,7 @@ const LEFT_ITEMS: &[(&str, &str)] = &[
 ];
 
 const RIGHT_ITEMS: &[(&str, &str)] = &[
+    ("PgUp / PgDn", "Scroll transcript"),
     ("Ctrl-L", "Redraw screen"),
     ("Ctrl-Z", "Suspend (fg to resume)"),
     ("Ctrl-O / Ctrl-G", "Transcript / diff panel"),

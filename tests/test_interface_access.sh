@@ -80,6 +80,27 @@ close_ui() {
 "$BM" config set wizard done >/dev/null
 "$BM" config set default-agent antigravity-acp >/dev/null
 
+# Ctrl-Space / passes the prefix to the new interface. No access choice
+# should consume the first command or apply a highlighted process action.
+for size in '80 24' '120 40'; do
+  read -r cols rows <<<"$size"
+  pane="prefix-$cols"
+  (cd "$WORK" && "$BM" detach --name "$pane" --size "$cols" "$rows" -e BACKMUX_PREFIX_KEY=Ctrl-Space -- "$BM" interface >/dev/null)
+  expect "$pane" 'Type a prompt'
+  "$BM" send "$pane" '/info' --enter
+  expect "$pane" 'Select a process for /info'
+  "$BM" send "$pane" '/peek' --enter
+  expect "$pane" 'Select a process for /peek'
+  "$BM" send "$pane" --paste 'first prompt' --enter
+  expect "$pane" 'Agent access for Google Antigravity'
+  "$BM" send "$pane" -k Tab --wait 100
+  "$BM" send "$pane" ' edited' --enter
+  expect "$pane" 'Agent access for Google Antigravity'
+  "$BM" send "$pane" -k Enter
+  expect "$pane" 'Fake reply to first prompt edited.' 20000
+  close_ui "$pane"
+done
+
 # 1. The screen lists the built-in roles; ? shows what each can and cannot do.
 open_ui acc-help
 screen="$("$BM" peek acc-help)"

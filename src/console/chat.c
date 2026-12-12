@@ -381,14 +381,8 @@ static int pick_record(const char *id, const char *path, struct backmux_run_reco
     (void)path;
     struct chat *c = ((struct pick_scan *)vctx)->c;
     if (!r || c->npicks >= CHAT_MAX_PICK || (c->host.run_id && !strcmp(id, c->host.run_id))) return 0;
-    /* A process that can be messaged: on a PTY, not known to have ended, its
-     * console still listening - and an agent harness (agents.c), since chat
-     * is for talking to agents. */
-    if (!r->has_console || r->has_exit_code || !r->has_state || strcmp(r->state, "running") != 0 ||
-        !backmux_path_exists(r->console_sock) || !backmux_console_record_alive(r))
-        return 0;
     char agent[AGENT_NAME_MAX];
-    if (!backmux_agent_of_record(r, agent, sizeof(agent))) return 0;
+    if (!chat_record_live(r) || !backmux_agent_of_record(r, agent, sizeof(agent))) return 0;
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
     snprintf(e->agent, sizeof(e->agent), "%s", agent);
@@ -405,7 +399,7 @@ static int pick_record(const char *id, const char *path, struct backmux_run_reco
 static bool pick_linked(const struct link_row *row, void *vctx) {
     struct chat *c = ((struct pick_scan *)vctx)->c;
     if (c->npicks >= CHAT_MAX_PICK) return true;
-    if (row->kind != LINK_TERMINAL || !row->agent[0]) return false;
+    if ((row->kind != LINK_TERMINAL && row->kind != LINK_ACP) || !row->agent[0]) return false;
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
     e->kind = TH_OPERATOR;
@@ -496,8 +490,7 @@ static bool thread_alive(const struct chat *c, const struct chat_thread *t) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0) return false;
-    bool alive = r.has_console && !r.has_exit_code && r.has_state && !strcmp(r.state, "running") &&
-                 backmux_path_exists(r.console_sock) && backmux_console_record_alive(&r);
+    bool alive = chat_record_live(&r);
     backmux_free_run_record(&r);
     return alive;
 }
@@ -715,15 +708,16 @@ static void send_message(struct chat *c) {
         free(body);
         return;
     }
-    bool reachable = linked;
+    bool reachable = linked, acp = false;
     if (!linked) {
         if (r.has_name && r.name[0]) snprintf(t->label, sizeof(t->label), "%s", r.name);
-        if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock)))
+        if ((acp = backmux_record_is_acp_broker(&r))) reachable = chat_record_live(&r);
+        else if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock)))
             snprintf(sock, sizeof(sock), "%s", r.console_sock);
         backmux_free_run_record(&r);
     }
     if (!reachable) {
-        fail_msg(c, m, "%s has no active console", t->label);
+        fail_msg(c, m, acp ? "%s is no longer running" : "%s has no active console", t->label);
         free(body);
         return;
     }
@@ -744,6 +738,9 @@ static void send_message(struct chat *c) {
     pid_t pid = fork();
     if (pid == 0) {
         close(fds[0]);
+        if (acp)
+            chat_send_acp(c->host.store->base, t->key, c->host.person, c->host.run_id,
+                          body ? body : m->text, body_len, fds[1]);
         if (linked)
             chat_send_linked(t->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
                              body ? body : m->text, body_len, fds[1]);
@@ -778,6 +775,7 @@ static void finish_send(struct chat *c, struct outbound *o, const char *forced) 
         char *nl = strchr(o->result, '\n');
         if (nl) *nl = '\0';
         if (forced) fail_msg(c, m, "%s", forced);
+        else if (!strcmp(o->result, "ok queued")) m->state = MSG_QUEUED;
         else if (!strncmp(o->result, "ok", 2)) m->state = MSG_SENT;
         else if (!strncmp(o->result, "error ", 6)) fail_msg(c, m, "%s", o->result + 6);
         else fail_msg(c, m, "%s", o->result[0] ? o->result : "message delivery interrupted");
@@ -1215,6 +1213,7 @@ static size_t consume(struct chat *c, const unsigned char *p, size_t n) {
         return k;
     }
     if (b == 0x1b) {
+        if (n == 1 && c->host.app && c->focused) { esc_key(c); return 1; } /* mux_input already parsed Esc */
         if (n < 2) return 0;
         if (p[1] == '[') {
             size_t k = 2;
@@ -1423,6 +1422,7 @@ static void draw_history(struct chat *c, const struct layout *L) {
                 used += put(c, row, c->x + 1 + used, width - used, " ", &ST_DIM);
                 used += put(c, row, c->x + 1 + used, width - used, when, &ST_DIM);
                 if (m->state == MSG_SENDING) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 sending...", &ST_DIM);
+                else if (m->state == MSG_QUEUED) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 queued", &ST_DIM);
                 else if (m->state == MSG_SENT) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 delivered", &ST_DIM);
                 else if (m->state == MSG_FAILED) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 NOT DELIVERED", &ST_BAD);
                 continue;

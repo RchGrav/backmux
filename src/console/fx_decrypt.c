@@ -3,16 +3,16 @@
  * Every cell with text starts as a churning cipher character in a dim
  * green. One by one, in a ragged sweep from left to right, each cell locks
  * onto its own character: it flashes white and cools to its own colors.
- * Blank cells stay blank. About 2 s; then the effect ends by itself.
+ * Blank cells stay blank. About 1.2 s; then the effect ends by itself.
  *
  * Each cell's lock time comes from a hash of its place, so the effect keeps
  * no state per cell and text that appears while it runs is decrypted too. */
 #include "fx_internal.h"
 
-#define START_S 0.35f /* nothing locks before this */
-#define SPREAD_S 1.2f /* the sweep's length */
-#define JITTER_S 0.45f /* how far a cell's lock strays from the sweep */
-#define FLASH_S 0.28f
+#define START_S 0.12f /* nothing locks before this */
+#define SPREAD_S 0.68f /* the sweep's length */
+#define JITTER_S 0.23f /* how far a cell's lock strays from the sweep */
+#define FLASH_S 0.19f
 #define END_S (START_S + SPREAD_S + JITTER_S + FLASH_S)
 
 static const struct fx_rgb CIPHER_DIM = {0x14, 0x5a, 0x40}, CIPHER = {0x46, 0xe0, 0x9c}, LOCK = {0xf2, 0xff, 0xf6};

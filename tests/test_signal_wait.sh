@@ -243,6 +243,84 @@ test_kill_kills_interactive_shell_job_control_children() {
   fi
 }
 
+# Ending an interactive shell pane signals the whole managed session,
+# terminating job-control children in their own process group without warnings.
+test_end_kills_interactive_shell_job_control_children() {
+  command -v bash >/dev/null 2>&1 || skip "bash is not installed"
+  local pidfile="$TEST_ROOT/end-sleep.pid" child_pid err_out
+  "$BACKMUX_TEST_BIN" detach --name endsh -- bash --norc --noprofile -i >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endsh --idle 150 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send endsh "sh -c 'echo \$\$ > \"$pidfile\"; echo END_READY; exec sleep 60'" --enter >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endsh --match END_READY --timeout 5000 >/dev/null || return 1
+  child_pid=$(cat "$pidfile" 2>/dev/null || true)
+  [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null || { echo "child sleep did not start (pid='$child_pid')" >&2; return 1; }
+  err_out=$("$BACKMUX_TEST_BIN" end endsh 2>&1 >/dev/null) || { echo "backmux end failed: $err_out" >&2; kill -9 "$child_pid" 2>/dev/null || true; return 1; }
+  if printf '%s\n' "$err_out" | grep -q 'escaped process-group'; then
+    echo "unexpected escaped process-group warning: $err_out" >&2
+    kill -9 "$child_pid" 2>/dev/null || true
+    return 1
+  fi
+  if kill -0 "$child_pid" 2>/dev/null; then
+    echo "job-control child pid $child_pid survived backmux end" >&2
+    kill -9 "$child_pid" 2>/dev/null || true
+    return 1
+  fi
+}
+
+# Ending an interactive shell pane whose job-control child ignores SIGHUP
+# escalates to SIGKILL across the managed session even after the shell exits.
+test_end_escalates_for_hup_ignoring_session_child() {
+  command -v bash >/dev/null 2>&1 || skip "bash is not installed"
+  local pidfile="$TEST_ROOT/hup-sleep.pid" child_pid err_out
+  "$BACKMUX_TEST_BIN" detach --name hupsh -- bash --norc --noprofile -i >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait hupsh --idle 150 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send hupsh "sh -c 'trap \"\" HUP; echo \$\$ > \"$pidfile\"; echo HUP_READY; exec sleep 60'" --enter >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait hupsh --match HUP_READY --timeout 5000 >/dev/null || return 1
+  child_pid=$(cat "$pidfile" 2>/dev/null || true)
+  [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null || { echo "hup-ignoring child did not start (pid='$child_pid')" >&2; return 1; }
+  err_out=$("$BACKMUX_TEST_BIN" end hupsh 2>&1 >/dev/null) || { echo "backmux end failed: $err_out" >&2; kill -9 "$child_pid" 2>/dev/null || true; return 1; }
+  if printf '%s\n' "$err_out" | grep -q 'escaped process-group'; then
+    echo "unexpected escaped process-group warning: $err_out" >&2
+    kill -9 "$child_pid" 2>/dev/null || true
+    return 1
+  fi
+  if kill -0 "$child_pid" 2>/dev/null; then
+    echo "hup-ignoring session child pid $child_pid survived backmux end" >&2
+    kill -9 "$child_pid" 2>/dev/null || true
+    return 1
+  fi
+}
+
+# Ending several interactive shell panes together kills all job-control
+# children across each managed session without escapee warnings.
+test_end_several_kills_session_children() {
+  command -v bash >/dev/null 2>&1 || skip "bash is not installed"
+  local p1="$TEST_ROOT/endm1.pid" p2="$TEST_ROOT/endm2.pid" pid1 pid2 err_out
+  "$BACKMUX_TEST_BIN" detach --name endm1 -- bash --norc --noprofile -i >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" detach --name endm2 -- bash --norc --noprofile -i >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endm1 --idle 150 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endm2 --idle 150 --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send endm1 "sh -c 'echo \$\$ > \"$p1\"; echo M1_READY; exec sleep 60'" --enter >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send endm2 "sh -c 'trap \"\" HUP; echo \$\$ > \"$p2\"; echo M2_READY; exec sleep 60'" --enter >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endm1 --match M1_READY --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endm2 --match M2_READY --timeout 5000 >/dev/null || return 1
+  pid1=$(cat "$p1" 2>/dev/null || true)
+  pid2=$(cat "$p2" 2>/dev/null || true)
+  [ -n "$pid1" ] && kill -0 "$pid1" 2>/dev/null || { echo "endm1 child did not start" >&2; kill -9 "$pid2" 2>/dev/null || true; return 1; }
+  [ -n "$pid2" ] && kill -0 "$pid2" 2>/dev/null || { echo "endm2 child did not start" >&2; kill -9 "$pid1" 2>/dev/null || true; return 1; }
+  err_out=$("$BACKMUX_TEST_BIN" end endm1 endm2 2>&1 >/dev/null) || { echo "backmux end failed: $err_out" >&2; kill -9 "$pid1" "$pid2" 2>/dev/null || true; return 1; }
+  if printf '%s\n' "$err_out" | grep -q 'escaped process-group'; then
+    echo "unexpected escaped process-group warning: $err_out" >&2
+    kill -9 "$pid1" "$pid2" 2>/dev/null || true
+    return 1
+  fi
+  if kill -0 "$pid1" 2>/dev/null || kill -0 "$pid2" 2>/dev/null; then
+    echo "session child survived multi-target backmux end (pid1=$pid1 pid2=$pid2)" >&2
+    kill -9 "$pid1" "$pid2" 2>/dev/null || true
+    return 1
+  fi
+}
+
 register_signal_wait_tests() {
   run_test "end waits for the program's exit on events, not a timer" test_end_waits_on_events
   run_test "wait --exit waits for the exit on events, not a timer, and removes an --rm process" test_wait_exit_waits_on_events
@@ -252,4 +330,7 @@ register_signal_wait_tests() {
   run_test "the watcher of a detached --rm process removes it once its whole process group has ended" test_rm_watcher_waits_for_the_group
   run_test "inbox --wait waits on events: no timer wakes with nothing unread, and a reply ends it at once" test_inbox_wait_on_events
   run_test "kill kills job-control children in an interactive shell's session without escapee warnings" test_kill_kills_interactive_shell_job_control_children
+  run_test "end kills job-control children in an interactive shell's session without escapee warnings" test_end_kills_interactive_shell_job_control_children
+  run_test "end escalates to SIGKILL for HUP-ignoring children in an interactive shell's session" test_end_escalates_for_hup_ignoring_session_child
+  run_test "end on several kills job-control children across each managed session" test_end_several_kills_session_children
 }

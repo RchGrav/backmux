@@ -192,7 +192,7 @@ static void start_scrolling(struct mux *m) {
     if (!refresh(s)) {
         if (s->pending.deadline) return;
         mux_scroll_leave(m);
-        mux_notice(m, "No scrollback is available for this pane.");
+        mux_notice(m, "No recorded text. Try prefix , for playback.");
         return;
     }
     s->top_line = s->initial_home ? s->first : s->end_line;
@@ -210,7 +210,7 @@ static void opened(struct mux *m) {
     if (!s->r && s->pending.deadline) return;
     if (!s->r) {
         mux_scroll_leave(m);
-        mux_notice(m, "No scrollback is available for this pane.");
+        mux_notice(m, "Cannot open recording. Check Records.");
         return;
     }
     start_scrolling(m);
@@ -220,6 +220,10 @@ static void opened(struct mux *m) {
 void mux_scroll_enter(struct mux *m, int rows_up) {
     struct pane *p = m->active;
     if (!p || m->scroll || mux_play_on(m, p)) return;
+    if (p->interface) {
+        mux_pane_send(p, "\033[5~", 4);
+        return;
+    }
     struct mux_scroll *s = calloc(1, sizeof(*s));
     if (!s) return;
     s->pane = p;
@@ -376,7 +380,12 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up) {
     if (p != m->active) return false;
     if (!m->scroll) {
-        if (up) mux_scroll_enter(m, SCROLL_WHEEL_ROWS);
+        /* The interface keeps its own transcript. Forward wheel events
+         * without enabling mouse capture, so dragging still selects text. */
+        if (p->interface) {
+            const char *key = up ? "\033[<64;1;1M" : "\033[<65;1;1M";
+            mux_pane_send(p, key, strlen(key));
+        } else if (up) mux_scroll_enter(m, SCROLL_WHEEL_ROWS);
         return true; /* down at the live end: nothing below */
     }
     scroll_by(m, up ? -SCROLL_WHEEL_ROWS : SCROLL_WHEEL_ROWS);

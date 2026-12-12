@@ -42,6 +42,7 @@ pub(super) fn client_name(chat_name: Option<&str>) -> String {
 
 /// The agent this pane is attached to, if any.
 pub struct AgentPane {
+    pub(super) changes: super::changes::Changes,
     pub(crate) store: Option<PathBuf>,
     pub(crate) cwd: PathBuf,
     pub(crate) attached: Option<(Session, Connection)>,
@@ -78,6 +79,7 @@ pub struct AgentPane {
 impl AgentPane {
     pub fn new(store: Option<PathBuf>, cwd: &Path, skip_permissions: bool) -> Self {
         Self {
+            changes: Default::default(),
             store,
             cwd: cwd.to_path_buf(),
             attached: None,
@@ -435,7 +437,7 @@ impl AgentPane {
 
     /// The files that the session changed, when an agent is attached.
     pub fn diffs(&self) -> Option<&SessionDiffs> {
-        self.attached.as_ref().map(|(s, _)| s.turn().diffs())
+        self.changes.snapshot.as_ref().or_else(|| self.attached.as_ref().map(|(s, _)| s.turn().diffs()))
     }
 
     /// True while a permission box waits for this pane's answer.

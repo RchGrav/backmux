@@ -31,6 +31,7 @@ static void test_names(void) {
         [FX_CRT_OFF] = "crt-off",
         [FX_DECRYPT] = "decrypt",
         [FX_MELT] = "melt",
+        [FX_AURORA] = "aurora",
     };
     for (int k = 0; k < FX_KINDS; k++) {
         const char *name = fx_kind_name((enum fx_kind)k);
@@ -59,7 +60,7 @@ static void test_self_ending(enum fx_kind kind) {
     fx_start(f, now);
     assert(fx_phase(f) == FX_RUNNING);
     assert(fx_due_in(f, now) == 0);
-    assert(!fx_cursor_shown(f));
+    assert(fx_cursor_shown(f) == (kind == FX_AURORA));
 
     int steps = 0;
     while (fx_phase(f) != FX_OFF && steps < 1200) {
@@ -401,6 +402,7 @@ int main(void) {
     test_names();
     test_self_ending(FX_CRT_ON);
     test_self_ending(FX_DECRYPT);
+    test_self_ending(FX_AURORA);
     test_transition(FX_CRT_OFF, false);
     test_transition(FX_MELT, false);
     test_transition(FX_BURN, false);
@@ -412,6 +414,6 @@ int main(void) {
     test_resize_behavior();
     test_small_sizes();
     test_wide_chars();
-    printf("fx_test: all 8 effects passed\n");
+    printf("fx_test: all %d effects passed\n", FX_KINDS);
     return 0;
 }

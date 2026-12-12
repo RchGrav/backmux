@@ -214,8 +214,12 @@ $(HOST_SHIM_GZ): backmux-shim
 	$(STRIP) -o $@.bin backmux-shim 2>/dev/null || cp backmux-shim $@.bin # this strip may not read a cross build
 	gzip -9 -n -c $@.bin > $@.tmp && mv $@.tmp $@ && rm -f $@.bin
 
-# Regenerated on every make, and replaced only when the list of builds changed.
-$(REMOTE_GEN): scripts/gen_remote_embed.sh FORCE
+gen/shim-check: $(REMOTE_BUILDS) scripts/check_shims.sh include/backmux/link.h
+	@mkdir -p $(dir $@)
+	@sh scripts/check_shims.sh $(REMOTE_BUILDS) && touch $@
+
+# Regenerate the table only when the list of builds changes.
+$(REMOTE_GEN): scripts/gen_remote_embed.sh gen/shim-check FORCE
 	@mkdir -p $(dir $@)
 	@sh scripts/gen_remote_embed.sh $(REMOTE_BUILDS) > $@.tmp && { cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@; }
 

@@ -39,6 +39,10 @@ With --serve, backmux acp starts the broker as a server record and prints the
 record's ID. The broker runs the harness that --agent names, or <command> when
 one is given. With both, <command> runs and --agent names the harness. Clients
 connect with backmux acp --attach <id> or /agent <id> in backmux interface.
+In the terminal, press Ctrl-Space r and select a running broker. Press
+Enter to open its interface. Ctrl-Space c lists agents in chat. Both
+lists include brokers on linked machines as name@machine.
+
 Messages sent with backmux msg arrive as ACP session/prompt requests, or wait
 in a durable on-disk queue while the broker is busy, starting, or stopped;
 queued messages survive restarts and backmux purge. list, logs, and end treat

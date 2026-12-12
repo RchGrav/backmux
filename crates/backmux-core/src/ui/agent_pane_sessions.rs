@@ -151,7 +151,7 @@ impl AgentPane {
         let sessions = list_folder_sessions(store, &self.cwd);
         if sessions.is_empty() {
             return vec![TranscriptEntry::Notice(
-                "No earlier sessions found in this folder.".into(),
+                "No earlier sessions found in this folder. Use /agent list to start one.".into(),
             )];
         }
         self.resume_picker = Some(ResumePicker::new(sessions));
@@ -168,7 +168,7 @@ impl AgentPane {
         let sessions = list_folder_sessions(store, &self.cwd);
         let Some(latest) = sessions.into_iter().next() else {
             return vec![TranscriptEntry::Notice(
-                "No earlier session found in this folder to continue.".into(),
+                "No earlier session found in this folder to continue. Use /agent list to start one.".into(),
             )];
         };
         self.resume_folder_session(latest)
@@ -206,7 +206,7 @@ impl AgentPane {
             .is_some_and(|(s, _)| s.broker_id() == session.broker_id)
         {
             return vec![TranscriptEntry::Notice(
-                "Already attached to this session.".into(),
+                "Already attached to this session. Use /agent list to switch agents or /resume to switch sessions.".into(),
             )];
         }
         let Some(store) = self.store.clone() else {
@@ -263,7 +263,7 @@ impl AgentPane {
     pub fn rename_command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
         let Some(broker_id) = self.attached.as_ref().map(|(s, _)| s.broker_id().to_string()) else {
             return vec![TranscriptEntry::Notice(
-                "No agent session is active. Usage: /rename <name>".into(),
+                "Use /resume or /agent to open a session before /rename <name>.".into(),
             )];
         };
         if args.is_empty() {
@@ -311,7 +311,7 @@ impl AgentPane {
                 effects.extend(session.set_config_option(&opt.id, &val.value, opt.is_legacy_mode));
             } else if session.config_options().find("model").is_some() {
                 effects.push(Effect::Print(vec![
-                    TranscriptEntry::Notice(format!("Unknown model '{model}'.")),
+                    TranscriptEntry::Notice(format!("Unknown model '{model}'. Use /model to list available models.")),
                     TranscriptEntry::Separator,
                 ]));
             } else {
@@ -326,7 +326,7 @@ impl AgentPane {
                 effects.extend(session.set_config_option(&opt.id, &val.value, opt.is_legacy_mode));
             } else if session.config_options().find("mode").is_some() {
                 effects.push(Effect::Print(vec![
-                    TranscriptEntry::Notice(format!("Unknown permission mode '{mode}'.")),
+                    TranscriptEntry::Notice(format!("Unknown permission mode '{mode}'. Use /permissions to review access.")),
                     TranscriptEntry::Separator,
                 ]));
             } else {

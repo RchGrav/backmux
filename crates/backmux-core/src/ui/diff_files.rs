@@ -9,6 +9,7 @@ use super::diff::{diff_text, FileDiff};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
     pub path: String,
+    pub(super) revision: u64,
     /// The text before the first change; `None` for a file the session
     /// created.
     pub old: Option<String>,
@@ -46,14 +47,18 @@ impl SessionDiffs {
     }
 
     fn change(&mut self, path: &str, old: Option<&str>, new: &str) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let revision = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match self.files.iter_mut().find(|f| f.path == path) {
             Some(file) => {
                 if file.new != new {
+                    file.revision = revision;
                     file.new = new.to_string();
                     file.diff = diff_text(file.old.as_deref(), new);
                 }
             }
             None => self.files.push(ChangedFile {
+                revision,
                 path: path.to_string(),
                 old: old.map(str::to_string),
                 new: new.to_string(),

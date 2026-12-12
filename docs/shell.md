@@ -25,15 +25,17 @@ Where there is no terminal it prints help, so a script or an agent that runs
 the bare command still gets help. Inside a backmux process it prints help
 too, because a terminal opened in a pane of another would nest.
 
-A shell opens on a cleared screen of its own - the alternate screen, so the
-person's lines from before come back when they leave - with the bar along the
-bottom and the shell's name bar ([Interactive controls](backmux.md)). On
-every non-first start (once `wizard` or `default-agent` is set, or
-`agent-features` is `off`), the floating chat window opens too (`Ctrl-Space c`
-hides or opens it; `Esc` hides it); on first start it stays hidden so the
-shell stays clear until setup finishes. Every other launch starts inline,
-where the cursor is. Why: the shell is the person's own screen from here; it
-is the one launch meant for a person rather than a script.
+The shell opens on the alternate screen. Leaving restores the previous
+screen. Backmux prints shortcuts above the first interactive shell prompt.
+The heading uses color when the terminal has at least 46 columns and 16
+rows and `NO_COLOR` is unset. Smaller terminals show a shorter guide.
+The guide is terminal output and can appear in logs and recordings.
+Press `Ctrl-Space c` to open chat or `Ctrl-Space /` to open the agent interface.
+
+To attach an agent, press `Ctrl-Space r` and select its running ACP broker.
+Press Enter to open the interface. For a linked machine, select
+`name@machine`. The interface runs on the broker's machine.
+Enter `/exit` to close the interface. A separately started broker keeps running.
 
 The default shell selection checks for an executable absolute path in
 `$SHELL`, then the account's login shell, then `/bin/sh`. An explicit shell
@@ -57,10 +59,12 @@ backmux detach --name helper -- claude
 This example requires an installed, configured `claude` executable. Inspect
 its screen for setup prompts before sending a task.
 
-Chat lists agent harnesses only, each with its harness's name beside it
-(`helper  claude`). Why: chat is for talking to agents; a shell, an editor
-or a server on the list was one more name to skip past. A process is an
-agent when the program it was started as, or the program in its terminal's
+Chat lists terminal agents and running ACP brokers. Select the broker by
+its process name to send a prompt to the agent. The agent can reply with
+`backmux_msg` using the target `:user` or run `backmux msg :user "…"`.
+The target resolves to the user's active chat inbox.
+
+Backmux recognizes a terminal agent when the program it was started as, or the program in its terminal's
 foreground now (a harness started from a shell), is one: `claude`, `codex`,
 `agy`, `antigravity`, `pi`, `hermes`, `crush`, `opencode`, `gemini`,
 `aider`, `goose`, `copilot`, or a name in the config's `agents`. A program

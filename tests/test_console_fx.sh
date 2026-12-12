@@ -72,6 +72,11 @@ seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
 "$BM" wait fxhost --since "$seq" --match 'Special effects' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Effects menu did not open"; }
 "$BM" peek fxhost | grep -q 'Special effects[[:space:]]*Off' || { "$BM" peek fxhost >&2; fail "Special effects should default Off"; }
 
+"$BM" wait fxhost --match 'aurora' --timeout 5000 >/dev/null || fail "missing aurora preview"
+seq="$("$BM" send fxhost --seq --keys "Up Right")"
+"$BM" wait fxhost --since "$seq" --regex 'Animation speed +Fast' --timeout 5000 >/dev/null || fail "speed menu"
+[ "$("$BM" config get fx-speed)" = fast ] || fail "speed menu did not save the change"
+"$BM" send fxhost --keys "Left Down"
 # Attempting to enable ripple while Special effects is Off must keep Active pane off.
 "$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
 if "$BM" peek fxhost | grep -q 'Active pane[[:space:]]*ripple'; then

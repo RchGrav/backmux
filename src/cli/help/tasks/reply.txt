@@ -11,8 +11,8 @@ starts a loop.
 Replies to your messages wait in your inbox: backmux help replies.
 [all]
 
-  backmux msg NAME "text"                to a person: shows in their chat
-                                         to a process: typed in, then Enter
+  backmux msg :user "text"               send to the user's active chat inbox
+  backmux msg NAME "text"                send to an inbox, terminal, or broker
   backmux msg NAME --no-enter "text"     typed in, without Enter
   backmux msg NAME --stdin < notes.txt   the text from a file
 [inside]
@@ -22,9 +22,9 @@ Replies to your messages wait in your inbox: backmux help replies.
 
 Control characters are stripped. To a program, line breaks become spaces
 unless it takes bracketed paste (Claude Code does); a person's chat keeps
-them. msg prints a delivery ID (backmux msg NAME --received ID shows that
-message). A process takes at most 20 messages a minute. Delivered means it
-reached the input, not that the work is done. Processes with no terminal
-(server) take no messages.
+them. ACP brokers accept messages as prompts and can queue them.
+For process and broker messages, msg prints a delivery ID. Use
+backmux msg NAME --received ID to read that message. Ordinary server
+processes refuse messages.
 
 Next: backmux help look (see what they see)

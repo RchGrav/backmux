@@ -11,12 +11,14 @@ usage: backmux interface [-c | -r [<target>]] [-n <name>] [--model <model>]
 
 Open the Backmux interface
 
-Open the Backmux interactive interface on the primary terminal screen. The
-terminal's scrollback keeps the transcript; Backmux does not switch to the
-alternate screen. In a Backmux terminal, Ctrl-Space / opens a new pane
-running backmux interface in the active pane's working directory. Opening the
-interface starts a fresh session with the default agent unless -c or -r is
-given.
+Ctrl-Space / opens the interface in a new pane in the active pane's working
+directory. If chat covers the pane, Backmux moves it to a free corner or
+hides it if there is no space. Ctrl-Space c reopens chat.
+Press PgUp to read earlier output. In this pane, the mouse wheel,
+Shift-PgUp and Ctrl-Space PgUp also scroll the interface transcript.
+Use Up, Down, PgUp, PgDn and Home to navigate. End or Esc returns to the
+latest output. Typing returns to the prompt and keeps your draft.
+The -c and -r options skip first-run setup for this invocation.
 
 Options:
   -c, --continue          Continue the most recent session in this folder
@@ -48,8 +50,8 @@ Options:
 The screen shows a welcome header with the Backmux version, the current
 working directory, and usage tips. The input area sits pinned at the bottom
 between two full-width horizontal rules with a status line beneath the lower
-rule. The transcript flows downward above the pinned footer and scrolls into
-the terminal's scrollback. Long input lines wrap at the box width and grow up
+rule. The interface keeps the transcript above the input box while it runs.
+Long input lines wrap at the box width and grow up
 to min(10, height/3) rows before scrolling internally.
 
 Keys:
@@ -90,9 +92,17 @@ Keys:
   Ctrl-D                  Delete forward, or press twice on empty input to
                           exit (within 800 ms)
 
-Access screen: before the interface starts its default agent (at start,
-after first-run setup, or on the first prompt with no agent), it asks what the
-agent may reach. Choose a role:
+Agent, configuration, and process selectors
+  Use Up and Down to select an item. Press Enter to confirm.
+  Typing or pasting closes the selector and returns to the prompt.
+  In the resume selector, typing filters the sessions.
+
+Agent access
+  With a default agent and no saved default-policy, Ctrl-Space / opens
+  the prompt. Enter /agent <id> to switch agents. Your first plain prompt
+  opens the access screen before Backmux sends it to the default agent.
+  Running backmux interface directly asks for access at startup.
+  Choose a role for the agent.
   default                 This folder and the added folders, the sites on the
                           default allow list, in a sandbox
   open-network            This folder and the added folders, any site, in a
@@ -111,7 +121,8 @@ Access screen keys:
   ?                       Show what each role can and cannot do
   f                       Add a folder (type its path, then Enter)
   x, Backspace            Remove the last added folder
-  Esc                     Start no agent
+  Tab                     Return to the prompt to edit it
+  Esc                     Cancel startup and restore the queued prompt
 
 Resume picker keys (while /resume or -r is open):
   Up / Down               Move selection
@@ -129,11 +140,17 @@ Diff panel keys (while the diff panel is open):
   Up / Down, j / k        Select a file; in the diff, scroll one line
   Tab                     Move between the file list and the diff
   PgUp / PgDn             Scroll the diff one page
+  b / a / d               Show the file before, after, or as a diff
+  Backspace               List agent sessions in this folder
   n / p                   Go to the next or previous hunk
   Esc, Ctrl-G, Ctrl-C     Close the panel
 
 Commands:
-  /help [topic]           Show interface keys or a Backmux help topic
+  /help                   Open interface help (also help or .help)
+  /help keys              Show interface keys
+  /help commands          List interface commands
+  /help <command>         Show help for a command
+  /help cli [topic]       Show command-line help
   /agent [--policy <name>] [--no-sandbox] [<harness>|list|default|<id>]
                           Browse, install, set default, start, or attach agent
   /resume [<name|id>]     Resume an earlier session in this folder (alias:
@@ -146,6 +163,12 @@ Commands:
   /permissions [ask|allow-all|<policy>]
                           Switch permission mode or policy for the attached
                           agent only (does not carry over to later launches)
+  /view                   Show terminal sharing controls
+  /view on                Let the operator agent see all panes and overlays,
+                          including visible secrets, and control the pointer
+  /view off               Revoke terminal access (also Ctrl-Space V or the
+                          Stop sharing button on the terminal bar)
+  /changes                Review file changes by agent in this folder
   /diff                   Show the files the agent changed in this session
   /clear                  Start a new session (aliases: /new, /reset)
   /<command> [args]       Run an agent or Backmux command (agent wins on ties)
@@ -212,8 +235,10 @@ an address; otherwise, when agents are on and a default agent is set, the
 interface starts it. backmux help config describes the agent-features,
 default-agent, start, and wizard settings.
 
-Agents: /agent opens the ACP registry selector when no single broker runs,
-listing agents as Installed (including built-in CLIs on PATH whose ACP
+Agents: While attached, /agent opens the agent selector. Esc closes it.
+When detached, /agent attaches to the only live broker for this directory
+or opens the selector if there are none or several. The selector lists
+agents as Installed (including built-in CLIs on PATH whose ACP
 adapter downloads when started), Available to install, or Unsupported (use
 /agent list to open it at any time). Choosing an available agent or an
 installed CLI without a cached adapter installs the adapter into
@@ -221,8 +246,8 @@ installed CLI without a cached adapter installs the adapter into
 digest is listed, and refusing any mismatched digest) and starts its ACP
 broker. /agent default [<id>|none] shows, sets, or clears the default-agent
 setting. With agent-features on and default-agent set, backmux interface
-starts a fresh session with that agent in the current directory (Esc cancels
-startup and leaves it idle). Use -c, -r, or /resume to continue or resume an
+starts a fresh session in the current directory after access selection.
+Press Esc to cancel startup. Use -c, -r, or /resume to continue or resume an
 earlier session. While idle with default-agent set, submitting a prompt starts
 the default agent and sends that prompt to it. /agent <harness> -- <command>
 runs <command> as the agent, and /agent <id> attaches to a running broker.
@@ -264,6 +289,11 @@ diffs render up to 12 balanced lines inline with line numbers and color,
 followed by "… +N lines (Ctrl-G)" when longer. Ctrl-O opens a scrollable
 detailed transcript on the alternate screen without disturbing scrollback.
 
+Use /changes to list sessions in this folder. Select a session with Up or
+Down. Enter opens its changes without attaching to the session. For other
+sessions, Backmux reads the latest log segment when you select the session.
+Backspace returns to the list. Esc closes the panel.
+
 Diff panel: Ctrl-G or /diff opens a panel above the input with every file
 that the session's ACP diff content changed, live or replayed. Each file
 shows its net change: from the first old text to the latest new text that
@@ -273,8 +303,8 @@ with 3 lines of context, the old and new line numbers, added lines in green
 with "+", and removed lines in red with "−". Line ends (LF or CRLF) are not
 compared. On a pane at least 100 columns wide the list is beside the diff;
 on a narrower pane the list is above it. While the panel is open it takes
-every key. A permission request hides the panel until it is answered. With
-no changes, /diff and Ctrl-G print "No changes in this session yet."
+navigation keys. Typing / closes the panel and starts a command. With
+no changes, /diff and Ctrl-G offer /changes to review other sessions.
 
 Plan: the agent's plan shows above the input as a checklist (☐ pending,
 ◐ in progress, ☑ completed). Each plan update replaces it. The checklist is
@@ -307,10 +337,11 @@ reported by the agent.
 Commands with / and .: both menus match command names by prefix only, with
 exact matches first. When an agent is attached, bare / lists agent commands
 first by plain name (no harness prefix), followed by interface commands and
-Backmux CLI commands. When filtering by a prefix that matches both the agent
-and Backmux (such as /he or /help), colliding entries appear together labeled
-by source with the agent's entry first; press Down then Enter to run
-Backmux's, or use .help. A leading . followed by a Backmux command name runs
+Backmux CLI commands. When names match, the menu labels both sources.
+For /help, /agent, /changes and /view, the interface command comes first.
+Press Down and Enter to use the agent command. Other matches list the agent
+first.
+A leading . followed by a Backmux command name runs
 that Backmux command directly (zero-argument commands like .exit and .clear
 match only when typed alone); any other text starting with . (such as
 ./configure, .env, or ". ps") is sent unchanged to the agent. /clear starts a

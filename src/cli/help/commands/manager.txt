@@ -51,7 +51,9 @@ Layouts and Remotes (the remote machines). Tab and Shift-Tab switch tabs.
 Left and Right select a cell, and Space toggles it. Space on the name tags
 the row, and a toggle on a tagged row applies to every tagged row. A toggle
 deletes nothing. Inside Backmux, Enter attaches a running terminal as a
-pane and opens a running process without a terminal in a pane; r launches
+pane. For a running ACP broker, Enter opens the agent interface on the
+broker's machine. This works for local and linked brokers. For other
+local processes without a terminal, Enter opens a viewer. Press r to launch
 the process and attaches its terminal, and Enter on an ended process does
 the same. A launch starts in the active pane's current directory, unless the
 record's working setting names a directory. With multi=on, each launch

@@ -15,6 +15,7 @@ pub mod ffi_vault;
 pub mod mcp;
 pub mod oauth;
 pub mod sandbox;
+mod settings;
 pub mod ui;
 pub mod vault;
 

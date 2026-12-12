@@ -22,6 +22,7 @@ NEW PANES AND ZONES
                     next zone no other terminal shows
   Ctrl-Space /      New pane running backmux interface, placed the same
                     way in the active pane's working directory
+  Ctrl-Space V      Stop sharing the terminal with the operator agent
   Ctrl-Space T      Open or close the terminal panel: arrows and 1-9 go
                     to a zone
   Ctrl-Space w      Open or close the windows panel

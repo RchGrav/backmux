@@ -287,3 +287,25 @@ fn reflow_on_resize_reprints_once_with_zero_scrollback_duplication_and_no_old_ru
     term.append_transcript(&tail, &history).unwrap();
     assert_eq!(shared.row_text(25), "AFTER_RESIZE");
 }
+
+#[test]
+fn scrollback_keeps_its_place_through_output_and_resize_then_returns_to_live_text() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let shared = SharedBackend::new(80, 24);
+    let mut term = InlineTerminal::new_with(shared.clone(), 4, 80, 24).unwrap();
+    let mut history = vec![Line::from("x".repeat(60))];
+    term.append_transcript(&history, &history).unwrap();
+    push_numbered(&mut term, &mut history, 60, "line");
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    assert!(term.scroll_event(&key(KeyCode::PageUp), &history).unwrap());
+    let first = shared.row_text(0);
+    assert_eq!(first, "line 21");
+    push_numbered(&mut term, &mut history, 5, "new");
+    assert_eq!(shared.row_text(0), first);
+    shared.resize(40, 18);
+    term.reflow_on_resize(40, 18, 4, &history, || shared.clone()).unwrap();
+    assert_eq!(shared.row_text(0), first);
+    assert!(!term.scroll_event(&key(KeyCode::Char('q')), &history).unwrap());
+    assert_eq!(shared.row_text(13), "new 04");
+    assert_eq!(term.reading_hint(), None);
+}

@@ -61,6 +61,7 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
 
     let sb = CallerSandboxPolicy {
         sandboxed: true,
+        operator: false,
         launch_policy_name: Some("default".into()),
         live_policy: None,
         cwd: None,
@@ -69,7 +70,7 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
     assert_eq!(
         build_delegate_launch_args("w1", "claude", &sb),
         vec![
-            "detach", "--name", "w1", "--sandbox", "--policy", "default", "--", "claude"
+            "acp", "--serve", "--name", "w1", "--sandbox", "--policy", "default", "--agent", "claude"
         ]
     );
 
@@ -77,6 +78,7 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
         crate::acp::policy::parse_policy_text("noexec", "permission execute deny\n").unwrap();
     let deny_sb = CallerSandboxPolicy {
         sandboxed: true,
+        operator: false,
         launch_policy_name: Some("noexec".into()),
         live_policy: Some(std::sync::Arc::new(std::sync::Mutex::new(
             crate::acp::policy::BrokerPolicy::Named(deny_spec),

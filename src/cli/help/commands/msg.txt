@@ -21,6 +21,11 @@ through the backmux_msg MCP tool.
 To type text into a program as it is, use backmux send. Messages to an
 outside sender or a person's chat name are stored in that inbox.
 
+Use :user as the target to send to the user's active Backmux chat inbox.
+If the inbox is unavailable, delivery fails. Example:
+
+  backmux msg :user "The build needs read access to the shared headers."
+
 SEND OPTIONS
   --stdin          append text read from stdin
   --no-enter       omit Enter after program input (refused for ACP brokers)

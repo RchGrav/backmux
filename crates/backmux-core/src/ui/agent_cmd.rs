@@ -159,14 +159,19 @@ pub fn running_brokers(store: &Path) -> Vec<String> {
     ids
 }
 
-/// Inspects candidate running brokers, keeping only those that are still live
-/// ACP brokers. Brokers that ended or vanished between socket discovery and
-/// Resolves running brokers in `store`, returning an error if the `backmux`
-/// binary changed since this interface started (so reinstalls surface a clear
-/// restart notice instead of silently emptying the broker list).
+/// Check live socket IDs against their records without launching one
+/// inspect process per broker. Explicit /agent <id> can cross folders.
 pub fn live_brokers(store: &Path, cwd: &Path) -> Result<Vec<BrokerRecord>, String> {
     check_self_binary_unchanged()?;
-    Ok(live_brokers_from(&running_brokers(store), |id| inspect_broker(id, cwd)))
+    let folder = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
+    Ok(live_brokers_from(&running_brokers(store), |id| {
+        let socket = store.join("console").join(format!("{id}.acp.sock"));
+        let (_, _, rec) = super::agent_conn_rec::read_broker_record_json(&socket)
+            .ok_or_else(|| "The broker record is unavailable.".to_owned())?;
+        broker_record(&rec).filter(|r| r.id == id && r.cwd.as_ref().is_some_and(|dir| {
+            std::fs::canonicalize(dir).is_ok_and(|p| p == folder)
+        })).ok_or_else(|| "No matching broker in this folder.".into())
+    }))
 }
 
 fn live_brokers_from<F>(ids: &[String], mut inspect: F) -> Vec<BrokerRecord>
@@ -349,12 +354,12 @@ pub fn start_broker(
 /// not a running ACP broker.
 pub fn inspect_broker(target: &str, cwd: &Path) -> Result<BrokerRecord, String> {
     let json = backmux_output(&["inspect", target], cwd)
-        .map_err(|e| format!("No harness or agent is named {target}: {e}"))?;
+        .map_err(|e| format!("Cannot find {target}. Use /agent list for harnesses or /resume for sessions. {e}"))?;
     let records: Value = serde_json::from_str(&json).map_err(|e| format!("cannot read backmux inspect: {e}"))?;
     let rec = &records[0];
-    let record = broker_record(rec).ok_or_else(|| format!("{target} is not an ACP broker."))?;
+    let record = broker_record(rec).ok_or_else(|| format!("{target} is not an ACP broker. Use /attach {target} for its console or /resume for agent sessions."))?;
     if rec["state"].as_str() != Some("running") {
-        return Err(format!("Agent {target} is not running."));
+        return Err(format!("Agent {target} is not running. Use /resume {target} in its folder."));
     }
     Ok(record)
 }

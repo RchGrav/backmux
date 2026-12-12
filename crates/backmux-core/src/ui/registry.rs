@@ -14,9 +14,15 @@ pub fn is_interface_command(name: &str) -> bool {
         name,
         "help"
             | "agent"
+            | "model"
+            | "mode"
+            | "permissions"
+            | "options"
             | "resume"
             | "continue"
             | "rename"
+            | "view"
+            | "changes"
             | "diff"
             | "clear"
             | "new"
@@ -123,13 +129,15 @@ const fn tty(
 pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Interface built-ins
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
-    cmd("agent", "Start an agent, or attach to a running one", "[--policy <name>] [--no-sandbox] [harness|id]", false),
+    cmd("agent", "Choose an agent or attach to a session", "[--policy <name>] [--no-sandbox] [harness|id]", false),
     cmd("resume", "Resume an earlier session in this folder", "[name|id]", false),
     cmd("continue", "Resume an earlier session (alias for /resume)", "[name|id]", false),
     cmd("model", "Show or switch the session model", "[name|value]", false),
     cmd("mode", "Show or switch the session mode", "[name|value]", false),
     cmd("options", "Browse or change session config options", "[option [value]]", false),
     cmd("permissions", "Switch permission mode or policy for the attached agent", "[ask|allow-all|<policy>]", false),
+    cmd("view", "Share the terminal and pointer with the attached agent", "on|off", false),
+    cmd("changes", "Review file changes by agent in this folder", "", false),
     cmd("diff", "Show the files the agent changed in this session", "", false),
     cmd("clear", "Start a new session with the attached agent", "", false),
     cmd("new", "Start a new session (alias for /clear)", "", false),

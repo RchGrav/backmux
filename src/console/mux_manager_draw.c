@@ -179,6 +179,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         pane_place(m, item->id, place);
         const char *enter = mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
                             : !mux_manager_enter_opens(m) ? (g->run_count ? "Play" : NULL)
+                            : kind == PK_SCROLL && g->detail.acp && !strcmp(g->detail.id, item->id) ? "Attach agent"
                             : kind == PK_SCROLL ? "Open output" : kind == PK_ENDED ? "Launch"
                             : !place[0] ? "Attach"
                             : m->active && !strcmp(m->active->id, item->id) ? "Select pane" : "Move here"; /* to the active pane's place */

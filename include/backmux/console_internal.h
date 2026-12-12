@@ -245,6 +245,10 @@ int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_m
                                       unsigned char **blob, size_t *len);
 char *backmux_broker_format_msg_line(struct bm_masker *masker, const char *id, bool from_call,
                                      const char *label, const char *text, size_t len, size_t *out_len);
+int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *err, size_t en);
+void backmux_close_agent_view(char *view);
+struct backmux_shell_child { struct bm_masker **masker; bool welcome; };
+int backmux_prepare_shell(void *ctx);
 int backmux_broker_child_clear_masker(void *ctx);
 void backmux_broker_unset_secret_env(const struct backmux_console_options *options);
 void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2]);

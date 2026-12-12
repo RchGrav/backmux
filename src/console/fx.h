@@ -18,6 +18,7 @@
  *   crt-on   attach: an old picture tube warming up into the frame.
  *   crt-off  detach: the picture collapses to a line, then a fading point.
  *   decrypt  attach: cipher characters lock onto the frame's text.
+ *   aurora   preview: curved bands of color pass across the pane.
  *   melt     switching views: the frame melts down in strips over under.
  *   burn     switching views: the frame burns like paper, showing under.
  *   vortex   switching views: a black hole swallows the frame; after
@@ -37,7 +38,7 @@
 
 #define FX_STEP_MS 16
 
-enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_KINDS };
+enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA, FX_KINDS };
 
 enum fx_phase {
     FX_OFF,     /* not running: fx_draw copies the frame unchanged */

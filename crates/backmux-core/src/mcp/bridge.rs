@@ -33,6 +33,7 @@ use crate::mcp::{McpServer, McpServerConfig};
 #[derive(Debug, Clone, Default)]
 pub struct CallerSandboxPolicy {
     pub sandboxed: bool,
+    pub operator: bool,
     pub launch_policy_name: Option<String>,
     pub live_policy: Option<Arc<Mutex<BrokerPolicy>>>,
     pub cwd: Option<PathBuf>,

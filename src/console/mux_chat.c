@@ -456,7 +456,10 @@ void mux_chat_avoid(struct mux *m, struct pane *p, bool always) {
         long d = (long)(kx - cx) * (kx - cx) + (long)(ky - cy) * (ky - cy);
         if (best < 0 || d < best) best = d, x = kx, y = ky;
     }
-    chat_step_aside(c, x, y, w, h, m->now); /* no corner clear (one pane): the top right */
+    /* Keep the interface readable even when a split is narrower than chat.
+     * Hiding chat keeps the draft. The prefix followed by c reopens it. */
+    if (best < 0 && p->interface) chat_put_away(c);
+    else chat_step_aside(c, x, y, w, h, m->now);
     m->dirty = true;
 }
 

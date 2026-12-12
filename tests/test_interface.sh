@@ -61,7 +61,7 @@ grep -q 'requires a terminal' "$TMP/notty.err" || fail "missing terminal error: 
 
 screen="$("$BM" peek ui-test)"
 grep -q 'Backmux' <<<"$screen" || fail "welcome missing Backmux title: $screen"
-grep -q '/ for commands' <<<"$screen" || fail "welcome missing tips: $screen"
+grep -q '/help for interface help' <<<"$screen" || fail "welcome missing tips: $screen"
 grep -q '────────' <<<"$screen" || fail "missing horizontal rules: $screen"
 grep -q 'idle · no agent' <<<"$screen" || fail "missing status line: $screen"
 

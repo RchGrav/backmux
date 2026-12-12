@@ -29,22 +29,38 @@ static bool still_running(const struct backmux_resolved_target *t) {
     return running;
 }
 
+static bool is_local_record(const struct backmux_run_record *r) {
+    uint64_t here = backmux_current_pid_ns();
+    return !r->recipe.has_host && !(r->pid_ns != 0 && here != 0 && r->pid_ns != here);
+}
+
+static bool target_still_live(const struct backmux_resolved_target *t, const struct backmux_run_record *before,
+                              bool have_before) {
+    if (have_before && is_local_record(before)) return backmux_target_session_live(before);
+    return still_running(t);
+}
+
 /* Waits until none of the marked targets is running, or ms have passed: on
- * each in turn, until every process of its group has exited, as for one
+ * each in turn, until every process of its session has exited, as for one
  * target (signal.c); each exit is an event. Returns how many still run. */
-static int wait_gone(const struct backmux_resolved_target *targets, int n, const bool *waiting, int ms) {
+static int wait_gone(const struct backmux_resolved_target *targets, const struct backmux_run_record *before,
+                     const bool *have, int n, const bool *waiting, int ms) {
     int64_t until = backmux_monotonic_ms() + ms;
     for (int i = 0; i < n; i++) {
-        struct backmux_run_record r;
-        char path[BACKMUX_PATH_MAX];
         int64_t left = until - backmux_monotonic_ms();
         if (!waiting[i] || left <= 0) continue;
+        if (have[i] && is_local_record(&before[i])) {
+            (void)backmux_wait_target_session_gone(&before[i], (int)left);
+            continue;
+        }
+        struct backmux_run_record r;
+        char path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(targets[i].store.record_dir, targets[i].id, &r, path, sizeof(path)) != 0) continue;
         (void)backmux_wait_target_group_gone(&r, (int)left);
         backmux_free_run_record(&r);
     }
     int left = 0;
-    for (int i = 0; i < n; i++) left += waiting[i] && still_running(&targets[i]);
+    for (int i = 0; i < n; i++) left += waiting[i] && target_still_live(&targets[i], &before[i], have[i]);
     return left;
 }
 
@@ -52,8 +68,8 @@ static int wait_gone(const struct backmux_resolved_target *targets, int n, const
  * backmux_signal_one gives them for one. */
 static void end_together(struct backmux_resolved_target *targets, int n, int sig, int *rcs, bool *done) {
     bool *waiting = calloc((size_t)n, sizeof(*waiting));
-    /* What each was before it was signalled: needed afterwards to say what
-     * it left behind, when its record may be gone. */
+    /* What each was before it was signalled: needed afterwards to wait on and
+     * clean up its session even after the leader's record is stamped or gone. */
     struct backmux_run_record *before = calloc((size_t)n, sizeof(*before));
     bool *have = calloc((size_t)n, sizeof(*have));
     if (!waiting || !before || !have) {
@@ -66,25 +82,36 @@ static void end_together(struct backmux_resolved_target *targets, int n, int sig
         rcs[i] = backmux_signal_one(&targets[i].store, targets[i].id, sig, BACKMUX_SIGNAL_ONLY, false, &done[i]);
         waiting[i] = rcs[i] == 0 && !done[i];
     }
-    bool escalated = false;
-    if (wait_gone(targets, n, waiting, STOP_TIMEOUT_MS) > 0) {
-        escalated = true;
+    if (wait_gone(targets, before, have, n, waiting, STOP_TIMEOUT_MS) > 0) {
         /* The escalation one target gets, for all that are left. Each is
          * validated again before it is killed, as any signal is. */
         for (int i = 0; i < n; i++) {
             bool gone = false;
-            if (!waiting[i] || !still_running(&targets[i])) continue;
+            if (!waiting[i] || !target_still_live(&targets[i], &before[i], have[i])) continue;
             int krc = backmux_signal_one(&targets[i].store, targets[i].id, SIGKILL, BACKMUX_SIGNAL_ONLY, false, &gone);
             if (krc != 0) rcs[i] = krc, waiting[i] = false;
         }
-        (void)wait_gone(targets, n, waiting, 1000);
+        int64_t until = backmux_monotonic_ms() + 1000;
+        for (int i = 0; i < n; i++) {
+            int64_t left = until - backmux_monotonic_ms();
+            if (!waiting[i] || left <= 0) continue;
+            if (have[i] && is_local_record(&before[i])) {
+                if (backmux_target_session_live(&before[i])) (void)backmux_kill_target_session(&before[i], (int)left);
+            } else {
+                struct backmux_run_record r;
+                char path[BACKMUX_PATH_MAX];
+                if (backmux_load_record_by_id(targets[i].store.record_dir, targets[i].id, &r, path, sizeof(path)) == 0) {
+                    (void)backmux_wait_target_group_gone(&r, (int)left);
+                    backmux_free_run_record(&r);
+                }
+            }
+        }
     }
     for (int i = 0; i < n; i++) {
         if (!waiting[i]) continue;
-        if (still_running(&targets[i])) rcs[i] = 4; /* still there after SIGKILL */
-        else if (have[i]) {
-            if (escalated && before[i].sid > 0) backmux_wait_session_gone(before[i].sid, 500);
-            backmux_report_session_escapees(&before[i]);
+        if (target_still_live(&targets[i], &before[i], have[i])) {
+            rcs[i] = 4; /* still there after SIGKILL */
+            if (have[i] && is_local_record(&before[i])) backmux_report_session_escapees(&before[i]);
         }
     }
 out:

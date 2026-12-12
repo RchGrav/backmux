@@ -14,6 +14,17 @@ non-terminal backmux commands as tools. For Claude Code, run:
 With --broker, --session <id>, or --expose <csv>, backmux mcp runs the
 discovery and secret-masking MCP broker bound to that session ID.
 
+Use backmux_catalog to list tasks and servers. Use backmux_describe for one
+task or tool. Use backmux_call to run an available command or server tool.
+Use backmux_msg to contact another agent or :user. With a harness specified,
+backmux_delegate starts a separate ACP broker and requests an interface pane.
+If the pane cannot open, use /resume with the returned broker ID.
+
+An operator session also offers backmux_view. In the interface, /view on
+shares all visible panes and overlays, including secrets, with that broker.
+The agent can move the pointer, click, scroll and drag. Use /view off or
+Ctrl-Space V to revoke access. See backmux help send for coordinates.
+
 With --bridge <socket>, backmux mcp relays stdio JSON-RPC over a host-side
 MCP bridge Unix socket (injected automatically inside sandboxed ACP brokers
 so the agent reaches MCP tools while the host store and vault stay hidden).

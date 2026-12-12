@@ -18,6 +18,10 @@ pub struct KeyHelpRow {
 /// Key bindings shown by `/help` (mirrors `docs/backmux-interface-plan.md`, section 2).
 pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     KeyHelpRow {
+        key: "PgUp / PgDn",
+        action: "Read earlier or later output. End or Esc returns to the prompt.",
+    },
+    KeyHelpRow {
         key: "Enter",
         action: "Send the input (or run/complete menu item)",
     },
@@ -136,6 +140,14 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Switch permission mode or policy for attached agent",
     },
     CommandHelpRow {
+        name: "/view on|off",
+        description: "Allow or stop terminal viewing and pointer control",
+    },
+    CommandHelpRow {
+        name: "/changes",
+        description: "Review file changes by agent in this folder",
+    },
+    CommandHelpRow {
         name: "/diff",
         description: "Show the files the agent changed in this session",
     },
@@ -145,7 +157,7 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
     },
     CommandHelpRow {
         name: "/<command> [args]",
-        description: "Run an agent or Backmux command (agent wins on ties)",
+        description: "Run the selected command. Check the source in the menu.",
     },
     CommandHelpRow {
         name: ".<command> [args]",
@@ -210,6 +222,8 @@ pub enum CommandAction {
     Prompt(String),
     /// `/diff`: opens or closes the diff panel; holds the submitted line.
     Diff(String),
+    Changes,
+    View(Vec<String>),
     /// `/clear` (aliases `/new`, `/reset`): starts a fresh ACP session.
     Clear(String),
     /// `/resume` (alias `/continue`): open resume picker or resume a session.
@@ -256,7 +270,7 @@ pub fn handle_submission(
     if let Some(rest) = trimmed.strip_prefix('/') {
         let first_word = rest.split_whitespace().next().unwrap_or("");
         if !force_backmux
-            && first_word != "help"
+            && !matches!(first_word, "help" | "agent" | "view" | "changes")
             && attached_agent.is_some()
             && harness_commands.iter().any(|c| c.name == first_word)
         {
@@ -265,10 +279,10 @@ pub fn handle_submission(
         return handle_slash_command(trimmed, trimmed, cwd, term_width, false);
     }
 
+    if trimmed.eq_ignore_ascii_case("help") {
+        return CommandAction::Append(build_help_entries());
+    }
     if attached_agent.is_none() {
-        if trimmed.eq_ignore_ascii_case("help") {
-            return CommandAction::Append(build_help_entries());
-        }
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(input.to_string()),
             TranscriptEntry::Notice(
@@ -303,11 +317,21 @@ fn handle_slash_command(
     let cmd = first.strip_prefix('/').unwrap_or(first.as_str());
     let args = &tokens[1..];
 
+    if args == ["--help"] || args == ["-h"] {
+        return CommandAction::Append(build_topic_help(echo_text, &[cmd.to_owned()], cwd, term_width));
+    }
     match cmd {
-        "exit" | "quit" => return CommandAction::Exit,
+        "exit" | "quit" if args.is_empty() => return CommandAction::Exit,
+        "exit" | "quit" | "clear" | "new" | "reset" | "diff" | "changes" | "wizard" if !args.is_empty() => {
+            return CommandAction::Append(vec![TranscriptEntry::Notice(format!(
+                "Use /{cmd} without arguments. See /help {cmd}."
+            ))]);
+        }
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "help" => return CommandAction::Append(build_topic_help(echo_text, args, cwd, term_width)),
         "wizard" if args.is_empty() => return CommandAction::Wizard(echo_text.to_string()),
+        "view" => return CommandAction::View(args.to_vec()),
+        "changes" if args.is_empty() => return CommandAction::Changes,
         "diff" => return CommandAction::Diff(echo_text.to_string()),
         "clear" | "new" | "reset" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
         "resume" | "continue" => {
@@ -358,9 +382,7 @@ fn handle_slash_command(
     if find_backmux_command(cmd).is_none() {
         return CommandAction::Append(vec![
             TranscriptEntry::UserMessage(echo_text.to_string()),
-            TranscriptEntry::Notice(format!(
-                "Unknown command '/{cmd}'. Type / to browse commands or run /help."
-            )),
+            TranscriptEntry::Notice(super::help_topics::unknown_command(cmd)),
         ]);
     }
 
@@ -410,17 +432,45 @@ fn protocol_command_guidance(cmd: &str, args: &[String]) -> Option<&'static str>
     }
 }
 
-/// Builds the `/help` transcript block containing the key table and commands.
+/// Keep the main index readable in a split pane.
 pub fn build_help_entries() -> Vec<TranscriptEntry> {
-    let mut out = Vec::new();
-    out.push(TranscriptEntry::Heading("Keys".to_string()));
+    use TranscriptEntry::{Heading, Plain};
+    vec![
+        Heading("Interface help".into()),
+        Plain("PgUp / PgDn   Scroll output".into()),
+        Plain("End or Esc    Return to live output".into()),
+        Plain("/agent        Choose an agent".into()),
+        Plain("/resume       Reopen a session".into()),
+        Plain("/model        Choose a model".into()),
+        Plain("/permissions  Change access".into()),
+        Plain("/changes      Review changes by agent".into()),
+        Plain("/clear        Start a new session".into()),
+        Plain("/wizard       Change setup".into()),
+        Plain("/exit         Leave the interface".into()),
+        Heading("Input".into()),
+        Plain("Enter sends. Use Tab to complete.".into()),
+        Plain("Ctrl-J / Shift-Enter inserts a line.".into()),
+        Plain("Esc cancels. Esc Esc clears input.".into()),
+        Plain("/ (at start) lists commands.".into()),
+        Plain(". (at start) lists built-in commands.".into()),
+        Plain("!<command> runs a shell command.".into()),
+        Plain("/help keys · /help commands · /help cli".into()),
+    ]
+}
+
+pub(super) fn key_reference() -> Vec<TranscriptEntry> {
+    let mut out = vec![TranscriptEntry::Heading("Keys".into())];
     for row in KEY_HELP_ROWS {
         out.push(TranscriptEntry::Plain(format!(
             "  {:<22} {}",
             row.key, row.action
         )));
     }
-    out.push(TranscriptEntry::Heading("Commands".to_string()));
+    out
+}
+
+pub(super) fn command_reference() -> Vec<TranscriptEntry> {
+    let mut out = vec![TranscriptEntry::Heading("Interface commands".into())];
     for row in COMMAND_HELP_ROWS {
         out.push(TranscriptEntry::Plain(format!(
             "  {:<22} {}",

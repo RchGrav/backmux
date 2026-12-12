@@ -297,6 +297,18 @@ bool backmux_agent_of_process(pid_t pid, char *out, size_t n) {
 
 bool backmux_agent_of_record(const struct backmux_run_record *r, char *out, size_t n) {
     if (!r) return false;
+    if (backmux_record_is_acp_broker(r)) {
+        const char *label = "ACP";
+        for (int i = 3; i + 1 < r->recipe.argc; i++) {
+            if (!strcmp(r->recipe.argv[i], "--")) break;
+            if (!strcmp(r->recipe.argv[i], "--agent") && backmux_valid_alias(r->recipe.argv[i + 1])) {
+                label = r->recipe.argv[i + 1];
+                break;
+            }
+        }
+        if (out) snprintf(out, n, "%s", label);
+        return true;
+    }
     if (backmux_agent_of_argv(r->recipe.argv, r->recipe.argc, out, n)) return true;
     return r->pid > 0 && !r->has_exit_code && backmux_agent_of_process(r->pid, out, n);
 }

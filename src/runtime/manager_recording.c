@@ -334,6 +334,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             .controls = BACKMUX_HTML_CTRL_ALL,
         };
         char *pos[8];
+        char *pres_buf = NULL;
         int pos_argc = 0;
         for (int i = 2; i < argc; i++) {
             if (!strcmp(argv[i], "--progress")) report = true;
@@ -345,14 +346,16 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             else if (!strcmp(argv[i], "--no-loop")) { html_opts.loop = false; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--speed")) {
                 if (i + 1 >= argc) {
-                    fputs("backmux: error: --speed requires a value (0, or 0.001..1000 with optional -)\n", stderr);
+                    free(pres_buf);
+                    fputs("backmux: error: --speed requires a value (0, or 0.01..100 with optional -)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 char *end = NULL;
                 double v = strtod(argv[++i], &end);
                 double mag = fabs(v);
-                if (!end || end == argv[i] || *end || !isfinite(v) || mag > 1000.0 || (v != 0.0 && mag < 0.001)) {
-                    fputs("backmux: error: --speed must be 0 or between 0.001 and 1000 (positive or negative)\n", stderr);
+                if (!end || end == argv[i] || *end || !isfinite(v) || mag > 100.0 || (v != 0.0 && mag < 0.01)) {
+                    free(pres_buf);
+                    fputs("backmux: error: --speed must be 0 or between 0.01 and 100 (positive or negative)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 html_opts.initial_speed = v;
@@ -377,13 +380,70 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
                 saw_html_opt = true;
             } else if (!strcmp(argv[i], "--controls")) {
                 if (i + 1 >= argc) {
+                    free(pres_buf);
                     fputs("backmux: error: --controls requires all, none, 0..127, or comma-separated names (playback,scrub,speed,jog,font-size,time,crt)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 if (!parse_html_controls(argv[++i], &html_opts.controls)) {
+                    free(pres_buf);
                     fputs("backmux: error: --controls must be all, none, 0..127, or comma-separated names (playback,scrub,speed,jog,font-size,time,crt)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--crt-profile")) {
+                if (i + 1 >= argc) {
+                    free(pres_buf);
+                    fputs("backmux: error: --crt-profile requires a profile name\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                html_opts.crt_profile = argv[++i];
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--controls-mode")) {
+                if (i + 1 >= argc) {
+                    free(pres_buf);
+                    fputs("backmux: error: --controls-mode requires always, button, on-complete, or hidden\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                const char *m = argv[++i];
+                if (strcmp(m, "always") && strcmp(m, "button") && strcmp(m, "on-complete") && strcmp(m, "hidden")) {
+                    free(pres_buf);
+                    fputs("backmux: error: --controls-mode must be always, button, on-complete, or hidden\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                html_opts.control_visibility = m;
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--presentation")) {
+                if (i + 1 >= argc) {
+                    free(pres_buf);
+                    fputs("backmux: error: --presentation requires a JSON file path\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                FILE *pf = fopen(argv[++i], "rb");
+                if (!pf) {
+                    free(pres_buf);
+                    fprintf(stderr, "backmux: error: cannot read presentation file: %s\n", strerror(errno));
+                    return 1;
+                }
+                fseek(pf, 0, SEEK_END);
+                long sz = ftell(pf);
+                rewind(pf);
+                if (sz <= 0 || sz > 4 * 1024 * 1024) {
+                    fclose(pf);
+                    free(pres_buf);
+                    fputs("backmux: error: presentation JSON file is empty or too large\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                free(pres_buf);
+                pres_buf = malloc((size_t)sz + 1);
+                if (!pres_buf || fread(pres_buf, 1, (size_t)sz, pf) != (size_t)sz) {
+                    free(pres_buf);
+                    fclose(pf);
+                    fputs("backmux: error: failed to read presentation JSON\n", stderr);
+                    return 1;
+                }
+                pres_buf[sz] = '\0';
+                fclose(pf);
+                html_opts.presentation_json = pres_buf;
                 saw_html_opt = true;
             } else if (pos_argc < (int)(sizeof(pos) / sizeof(pos[0]))) pos[pos_argc++] = argv[i];
             else return BACKMUX_EXIT_USAGE;
@@ -415,9 +475,11 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         if (home && home[0]) backmux_agents_set_home(home);
         if (report) { puts("000"); fflush(stdout); }
         if (export_file(store, item->id, format, path, &html_opts, pos_argc - 2, pos + 2, report ? stdout : NULL) == 0) {
+            free(pres_buf);
             if (report) puts("100");
             return 0;
         }
+        free(pres_buf);
         if (errno == EEXIST) {
             fputs("File exists. Choose another name.\n", stderr);
             return 1;

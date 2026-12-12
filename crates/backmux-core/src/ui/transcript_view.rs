@@ -384,7 +384,7 @@ pub(super) fn run_overlay(
             dirty = true;
         }
         if ready.stdin || ready.interrupted {
-            while event::poll(Duration::ZERO)? {
+            while agent.is_transcript_open() && event::poll(Duration::ZERO)? {
                 dirty = true;
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -400,6 +400,16 @@ pub(super) fn run_overlay(
                             let sz = term.size()?;
                             agent.transcript_key(key, sz.width, usize::from(sz.height));
                         }
+                    }
+                    Event::Mouse(mouse) => {
+                        let code = match mouse.kind {
+                            event::MouseEventKind::ScrollUp => KeyCode::Up,
+                            event::MouseEventKind::ScrollDown => KeyCode::Down,
+                            _ => continue,
+                        };
+                        let size = term.size()?;
+                        agent.transcript_key(KeyEvent::new(code, KeyModifiers::NONE),
+                            size.width, usize::from(size.height));
                     }
                     Event::Resize(_, _) => {
                         term.clear()?;

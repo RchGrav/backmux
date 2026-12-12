@@ -151,8 +151,9 @@ and sibling repositories stay hidden by default while ~/.local/bin (read-only)
 and toolchain data dirs (~/.local/share/uv, pipx, mise, pnpm) remain usable via
 read-only or ephemeral tmpfs overlays. Pass -v HOST:TARGET[:ro] to expose
 needed directories (for example -v ~/bin:~/bin:ro or a sibling repo) and
---secret ENV=NAME to inject vault credentials. Container images, -P/--publish-all, --privileged, and capability
-flags remain refused. Programs normally start in the current working
+--secret ENV=NAME to inject vault credentials. Container images,
+-P/--publish-all, --privileged, and capability flags remain refused.
+Programs normally start in the current working
 directory; launches under sudo start in /. Use a shell or program option to
 change directories when needed.
 

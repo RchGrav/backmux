@@ -236,24 +236,105 @@ void backmux_wait_session_gone(pid_t sid, int timeout_ms) {
     }
 }
 
-/* Complete delivery after kill(-r->pgid, sig): for SIGKILL, also signal any
- * remaining live processes in r->sid and wait briefly for them to exit before
- * reporting escapees. Returns true if the signal operation is complete. */
-bool backmux_after_signal(const struct backmux_run_record *r, int sig, int graceful, int timeout_ms) {
-    int killed = (sig == SIGKILL && r->sid > 0) ? backmux_kill_session_remaining(r->sid) : 0;
-    if (graceful == BACKMUX_SIGNAL_ONLY) return true;
-    if (graceful == BACKMUX_SIGNAL_NOW) {
-        if (sig == SIGKILL) {
-            (void)backmux_wait_target_group_gone(r, 500);
-            if (killed > 0) backmux_wait_session_gone(r->sid, 500);
+bool backmux_target_session_live(const struct backmux_run_record *r) {
+    if (!target_group_gone(r)) return true;
+    return r->sid > 0 && backmux_session_liveness(r->sid) == GROUP_LIVE;
+}
+
+static pid_t first_target_session_member(const struct backmux_run_record *r) {
+    pid_t member = 0;
+    if (r->sid > 0) (void)backmux_for_each_session_process(r->sid, first_other_pid_cb, &member, NULL);
+    if (member <= 0 && r->pgid > 1 && r->sid > 0)
+        (void)backmux_for_each_group_process(r->pgid, r->sid, first_member_cb, &member, NULL);
+    return member;
+}
+
+int backmux_deliver_session_signal(const struct backmux_run_record *r, int sig, bool *already_done) {
+    int eperm = 0;
+    bool pg_ok = r->pgid > 1 && kill(-r->pgid, sig) == 0;
+    int pg_err = pg_ok ? 0 : (r->pgid > 1 ? errno : ESRCH);
+    int sess = (r->sid > 0) ? backmux_signal_session(r->sid, sig == SIGKILL ? 0 : r->pgid, sig, &eperm) : 0;
+    if (!pg_ok && sess == 0) {
+        if (pg_err == ESRCH && eperm == 0) {
+            if (already_done) *already_done = true;
+            return 0;
         }
-        backmux_report_session_escapees(r);
-        return true;
+        return (pg_err == EPERM || eperm > 0) ? 3 : 4;
     }
-    if (!backmux_wait_target_group_gone(r, timeout_ms)) return false;
-    if (killed > 0) backmux_wait_session_gone(r->sid, 500);
-    backmux_report_session_escapees(r);
-    return true;
+    return 0;
+}
+
+/* Wait until every live process in the managed process group and session has
+ * exited, or timeout_ms expires. Each exit is awaited on a kernel event. */
+bool backmux_wait_target_session_gone(const struct backmux_run_record *r, int timeout_ms) {
+    int64_t until = backmux_monotonic_ms() + (timeout_ms > 0 ? timeout_ms : 0);
+    for (;;) {
+        pid_t member = first_target_session_member(r);
+        struct backmux_event_watch watch;
+        backmux_event_watch_init(&watch);
+        bool watching = member > 0 && backmux_event_watch_add_pid(&watch, member) &&
+                        ((r->sid > 0 && getsid(member) == r->sid) || getpgid(member) == r->pgid);
+        bool gone = !backmux_target_session_live(r);
+        int64_t left = timeout_ms < 0 ? -1 : until - backmux_monotonic_ms();
+        if (!gone && left != 0 && (timeout_ms < 0 || left > 0)) {
+            /* Fall back to POLL_SLEEP_MS only when the OS provides no event watch. */
+            int wait_ms = watching ? (int)left : left >= 0 && left < POLL_SLEEP_MS ? (int)left : POLL_SLEEP_MS;
+            (void)backmux_event_watch_wait(&watch, wait_ms);
+        }
+        backmux_event_watch_close(&watch);
+        if (gone) return true;
+        if (timeout_ms >= 0 && left <= 0) return false;
+    }
+}
+
+/* Repeatedly SIGKILL every live process in the managed process group and
+ * session (catching any child forked during a pass) until all exit or
+ * timeout_ms expires. */
+bool backmux_kill_target_session(const struct backmux_run_record *r, int timeout_ms) {
+    int64_t until = backmux_monotonic_ms() + (timeout_ms > 0 ? timeout_ms : 0);
+    for (;;) {
+        int eperm = 0;
+        bool pg_ok = r->pgid > 1 && kill(-r->pgid, SIGKILL) == 0;
+        int pg_err = pg_ok ? 0 : (r->pgid > 1 ? errno : ESRCH);
+        int sess = (r->sid > 0) ? backmux_signal_session(r->sid, 0, SIGKILL, &eperm) : 0;
+        pid_t member = first_target_session_member(r);
+        struct backmux_event_watch watch;
+        backmux_event_watch_init(&watch);
+        bool watching = member > 0 && backmux_event_watch_add_pid(&watch, member) &&
+                        ((r->sid > 0 && getsid(member) == r->sid) || getpgid(member) == r->pgid);
+        bool gone = !backmux_target_session_live(r);
+        if (gone) {
+            backmux_event_watch_close(&watch);
+            return true;
+        }
+        if (!pg_ok && sess == 0 && (pg_err == EPERM || eperm > 0)) {
+            backmux_event_watch_close(&watch);
+            return false;
+        }
+        int64_t left = until - backmux_monotonic_ms();
+        if (left <= 0) {
+            backmux_event_watch_close(&watch);
+            return false;
+        }
+        /* Fall back to POLL_SLEEP_MS only when the OS provides no event watch. */
+        int wait_ms = watching ? (int)left : left < POLL_SLEEP_MS ? (int)left : POLL_SLEEP_MS;
+        (void)backmux_event_watch_wait(&watch, wait_ms);
+        backmux_event_watch_close(&watch);
+    }
+}
+
+/* Complete delivery after backmux_deliver_session_signal: for SIGKILL, kill
+ * and await the full managed session; for graceful signals, await the full
+ * session before escalating. Returns true if the operation is complete. */
+bool backmux_after_signal(const struct backmux_run_record *r, int sig, int graceful, int timeout_ms) {
+    if (sig == SIGKILL) {
+        if (graceful == BACKMUX_SIGNAL_ONLY) return true;
+        bool gone = backmux_kill_target_session(r, graceful == BACKMUX_SIGNAL_NOW ? 500 : timeout_ms);
+        if (!gone) backmux_report_session_escapees(r);
+        return graceful == BACKMUX_SIGNAL_NOW ? true : gone;
+    }
+    if (graceful == BACKMUX_SIGNAL_ONLY || graceful == BACKMUX_SIGNAL_NOW) return true;
+    return backmux_wait_target_session_gone(r, timeout_ms);
 }
 
 const char *backmux_state_str(enum run_state s) {

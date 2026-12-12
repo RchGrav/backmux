@@ -32,7 +32,7 @@
 /* TH_OPERATOR: an agent outside any process; its replies go to its inbox under
  * that name (store/inbox.c), not to a broker. */
 enum thread_kind { TH_CALL, TH_OPERATOR, TH_OUTSIDE };
-enum msg_state { MSG_IN, MSG_SENDING, MSG_SENT, MSG_FAILED };
+enum msg_state { MSG_IN, MSG_SENDING, MSG_QUEUED, MSG_SENT, MSG_FAILED };
 
 struct chat_msg {
     enum msg_state state;

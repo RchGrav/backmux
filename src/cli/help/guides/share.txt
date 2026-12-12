@@ -21,7 +21,7 @@ BRING AN AGENT IN
   coder to answer, then Ctrl-Space ]. Then:
 
     Ctrl-Space c     open chat, or move the keyboard into it
-    Tab              pick the agent (chat lists agent harnesses only)
+    Tab              select a terminal agent or an ACP broker
     Ctrl-S           tick Assist, then type and press Enter
 
   Assist asks the agent to look at the app in the pane you were last in

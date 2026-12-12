@@ -123,29 +123,37 @@ Otherwise `validate_signal_target` checks the live process before any signal:
 1. If `pgid` ≤ 1 or `sid` ≤ 0, refuse (exit 5).
 2. If the boot ID changed, refuse (exit 2).
 3. If the leader is alive and not a zombie, its recorded starttime must match (or, when no starttime was recorded, its executable device and inode), and its current group and session must match the record. Otherwise refuse (exit 2).
-4. If the leader is gone, the group is checked:
-   - live members in the recorded group and session: proceed
+4. If the leader is gone, the group and session are checked:
+   - live members in the recorded group or session: proceed
    - empty or zombies only: the process has already exited
    - the table cannot be scanned: refuse (exit 2)
 5. Where step 3 or 4 would proceed, a record with no identity value at all (no starttime, no executable identity) is refused (exit 2).
 
-When the leader is gone but the group lives, nothing is left to compare the recorded identity against, and a process group cannot be checked and signaled in one atomic step. Matching the recorded `pgid` and `sid` within the same boot is the best available check.
+When the leader is gone but the group or session lives, nothing is left to compare the recorded identity against, and a process group cannot be checked and signaled in one atomic step. Matching the recorded `pgid` and `sid` within the same boot is the best available check.
 
-Backmux then sends the signal to the whole group with `kill(-pgid, sig)`. `ESRCH` means the process already exited; `EPERM` gives exit 3.
+Backmux then sends the signal to the recorded process group with `kill(-pgid, sig)` and to every other live process in the recorded session (`sid`). `ESRCH` with no live session members means the process already exited; `EPERM` gives exit 3.
 
 **`end`** escalates in steps (`stop` does the same, always with `SIGTERM`,
 as `docker stop` does):
 
 1. Send `SIGHUP` to a process that has a terminal, `SIGTERM` to one that has
-   none. A hang-up is what closing a terminal sends; an interactive shell
-   ignores `SIGTERM` and exits at once when hung up.
-2. Poll every 25 ms, for up to 5 seconds (`STOP_TIMEOUT_MS`), until the group is gone.
-3. If it remains, validate again and send `SIGKILL`.
-4. Wait up to 1 second more. A group that still remains gives exit 4.
+   none, across the recorded process group and managed session. A hang-up is
+   what closing a terminal sends; an interactive shell ignores `SIGTERM` and
+   exits at once when hung up.
+2. Wait on kernel exit events (`pidfd` on Linux, `kqueue` on macOS), for up to
+   5 seconds (`STOP_TIMEOUT_MS`), until every live process in the process group
+   and managed session has exited.
+3. If any process remains, validate again and send `SIGKILL` repeatedly across
+   the process group and managed session until all exit or 1 second passes.
+4. Any process that still remains after `SIGKILL` gives exit 4.
 
-**`kill`** sends `SIGKILL` at once to the process group and to remaining live processes in the managed session. It then waits up to 500 ms for them to exit. Escalation in `end` and `stop` also sends `SIGKILL` to remaining live processes in the session.
+**`kill`** sends the signal across the process group and managed session. For
+`SIGKILL`, it repeats delivery and waits up to 500 ms on exit events until every
+live process in the managed session exits.
 
-Afterwards, `backmux_report_session_escapees` warns if any live process remains in the session outside the process group, for example after a permission denial.
+After `SIGKILL` fails to clear the session, `backmux_report_session_escapees`
+warns if any live process remains in the session outside the process group, for
+example after a permission denial.
 
 **`--print`** runs the same validation and also requires the process to be live. It then prints `kill -TERM -- -<pgid>` or `kill -KILL -- -<pgid>` and signals nothing. Nothing is printed for a process that is stale, cannot be validated, has already exited, or runs in another PID namespace.
 
@@ -155,7 +163,7 @@ PID reuse is the core hazard. Backmux has no central daemon to keep live state, 
 
 ## Implementation map
 
-`backmux_eval_state`, `eval_local_state`, `probe_log_lock`, `backmux_call_elsewhere`, `backmux_report_session_escapees`, `backmux_wait_target_group_gone`, `backmux_wait_session_gone`, `backmux_after_signal` (src/runtime/state.c); `backmux_read_proc_stat_tokens`, `backmux_read_proc_exe`, `backmux_leader_present`, `backmux_group_exists`, `backmux_group_session_liveness`, `backmux_count_session_escapees`, `backmux_for_each_session_process`, `backmux_kill_session_remaining`, `backmux_current_pid_ns` (src/platform/process.c); `backmux_current_boot_id`, `backmux_boot_id_or_null` (src/platform/boot.c); `validate_signal_target`, `signal_through_broker`, `signal_one`, `backmux_cmd_signal_action` (src/runtime/signal.c).
+`backmux_eval_state`, `eval_local_state`, `probe_log_lock`, `backmux_call_elsewhere`, `backmux_report_session_escapees`, `backmux_wait_target_group_gone`, `backmux_target_session_live`, `backmux_deliver_session_signal`, `backmux_wait_target_session_gone`, `backmux_kill_target_session`, `backmux_wait_session_gone`, `backmux_after_signal` (src/runtime/state.c); `backmux_read_proc_stat_tokens`, `backmux_read_proc_exe`, `backmux_leader_present`, `backmux_group_exists`, `backmux_group_session_liveness`, `backmux_session_liveness`, `backmux_count_session_escapees`, `backmux_for_each_session_process`, `backmux_signal_session`, `backmux_kill_session_remaining`, `backmux_current_pid_ns` (src/platform/process.c); `backmux_current_boot_id`, `backmux_boot_id_or_null` (src/platform/boot.c); `validate_signal_target`, `signal_through_broker`, `signal_one`, `backmux_cmd_signal_action` (src/runtime/signal.c).
 
 ## Continue
 

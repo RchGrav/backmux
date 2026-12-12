@@ -127,12 +127,12 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     backmux_shell_exec_free(b->shell_exec);
-    if (b->target > 0) {
+    if (!b->target_done && b->target > 0) {
         int st = 0;
+        kill(-b->target, SIGKILL);
+        if (!b->relay) (void)backmux_kill_session_remaining(b->target);
         kill(b->target, SIGKILL);
-        while (waitpid(b->target, &st, 0) < 0 && errno == EINTR) {
-            continue;
-        }
+        while (waitpid(b->target, &st, 0) < 0 && errno == EINTR) continue;
     }
     if (b->parent_pipe >= 0) close(b->parent_pipe);
     if (b->fifo_writer >= 0) close(b->fifo_writer);
@@ -792,11 +792,10 @@ static void handle_signal(struct broker *b, struct control_client *c, const char
         control_replyf(c, "error unsupported signal\n"); return;
     }
     if (b->relay) sig = sig == SIGHUP ? SIGUSR1 : sig == SIGKILL ? SIGUSR2 : sig; /* backmux_console_options.relay */
-    if (b->target_done || b->target <= 0 || (kill(-b->target, sig) != 0 && errno == ESRCH)) {
-        control_replyf(c, "error the process has ended\n");
-        return;
-    }
-    if (!b->relay && sig == SIGKILL) (void)backmux_kill_session_remaining(b->target);
+    if (b->target <= 0) { control_replyf(c, "error the process has ended\n"); return; }
+    bool pg_ok = !b->target_done && kill(-b->target, sig) == 0;
+    int sess = !b->relay ? backmux_signal_session(b->target, sig == SIGKILL ? 0 : b->target, sig, NULL) : 0;
+    if (!pg_ok && sess == 0) { control_replyf(c, "error the process has ended\n"); return; }
     control_replyf(c, "ok\n");
 }
 
@@ -1820,10 +1819,10 @@ void backmux_run_console_broker(int parent_pipe,
      * was selected (our listener is a FIFO); the socket broker is untouched. */
     if (b.fifo_writer >= 0) backmux_supervisor_lock_log(log_path);
 
-    /* The spawn handshake sends setup and execution errors to the launcher. */
     char sb_err[512] = {0};
     struct backmux_term_spawn spawn = {
-        .prepare_child = backmux_broker_child_clear_masker, .context = &b.secret_masker,
+        .prepare_child = backmux_prepare_shell, .context = &(struct backmux_shell_child){&b.secret_masker,
+            options && !options->program && !options->pipe && backmux_argv_is_hosting_shell(argc, argv)},
         .argv = argv, .exec_path = exec_path, .rows = init_rows, .cols = init_cols,
         .sandbox = options ? options->sandbox : NULL, .sandbox_err = sb_err, .sandbox_err_cap = sizeof(sb_err),
     };

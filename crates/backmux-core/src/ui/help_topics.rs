@@ -26,8 +26,11 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         summary: "Start an agent, browse the registry, or attach to a running one.",
         usage: "/agent [--policy <name>] [--no-sandbox] [harness|id]",
         details: &[
-            "Run /agent by itself to browse installed and registry agents interactively.",
-            "Run /agent <name> (for example /agent claude or /agent codex) to start or attach directly.",
+            "Use /agent list to choose an agent. Esc closes the selector.",
+            "While attached, /agent opens the selector. Otherwise it attaches to the only running session in this folder, if there is one.",
+            "Use /agent codex-acp to start Codex. Use /resume to select a session.",
+            "Switching agents can stop a session this interface started if you are its last client.",
+            "Use /agent default <id> to change the default. Use /agent default none to clear it.",
         ],
         related: "/permissions, /resume, /model, /mode, /wizard",
     },
@@ -61,11 +64,34 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         related: "/agent, /permissions, /help",
     },
     InterfaceTopic {
+        name: "view",
+        summary: "Share the whole terminal with the attached operator agent.",
+        usage: "/view on | /view off",
+        details: &[
+            "Use /agent to attach and Ctrl-T to take control before enabling access.",
+            "The agent can see every visible pane and overlay, including secrets, and can click, drag or scroll.",
+            "Access lasts until you revoke it, replace it or close the terminal. Prefix V also revokes access.",
+        ],
+        related: "/agent, /permissions",
+    },
+    InterfaceTopic {
+        name: "changes",
+        summary: "Review changes by agent in this folder.",
+        usage: "/changes",
+        details: &[
+            "Select a session with Up or Down. Enter opens its reported changes without switching agents.",
+            "Backspace returns to the session list. Esc closes the panel.",
+        ],
+        related: "/diff, /resume",
+    },
+    InterfaceTopic {
         name: "diff",
         summary: "Show files changed by the attached agent in this session.",
         usage: "/diff   (shortcut: Ctrl-G)",
         details: &[
-            "Opens the inline diff panel above the input. Use Up/Down to pick a file and Tab to scroll its diff.",
+            "Use Up or Down to select a file. Tab moves between the list and file.",
+            "Press b for the earlier text, a for the latest text or d for the diff.",
+            "Backspace lists sessions in this folder. Esc closes the panel.",
         ],
         related: "/agent, /clear, /help",
     },
@@ -190,6 +216,12 @@ pub fn build_topic_help(
     }
     let raw = args.first().map(String::as_str).unwrap_or("");
     let topic = canonical_interface_topic(raw.trim_start_matches('/'));
+    match topic {
+        "keys" | "scroll" | "scrollback" => return super::commands::key_reference(),
+        "commands" => return super::commands::command_reference(),
+        "interface" | "harness" => return super::commands::build_help_entries(),
+        _ => {}
+    }
     if let Some(t) = INTERFACE_TOPICS.iter().find(|it| it.name == topic) {
         let mut out = vec![
             TranscriptEntry::UserMessage(echo_text.to_string()),
@@ -203,6 +235,9 @@ pub fn build_topic_help(
         return out;
     }
 
+    if super::registry::find_backmux_command(topic).is_none() {
+        return vec![TranscriptEntry::Notice(unknown_command(topic))];
+    }
     let mut cli_entries = run_backmux_cli(echo_text, "help", &[topic.to_string()], cwd, term_width);
     let mut out = Vec::with_capacity(cli_entries.len() + 3);
     let mut saw_related = false;
@@ -236,4 +271,38 @@ pub fn build_topic_help(
         )));
     }
     out
+}
+
+/// Suggest a correction without executing a guessed command.
+pub(super) fn unknown_command(cmd: &str) -> String {
+    let name = cmd.to_ascii_lowercase();
+    let suggested = match name.as_str() {
+        "agents" | "switch" | "harness" => Some("agent"),
+        "models" => Some("model"),
+        "session" | "sessions" => Some("resume"),
+        "files" => Some("changes"),
+        "scroll" | "scrollback" => return "Use PgUp to read earlier output. End or Esc returns to the prompt.".into(),
+        _ if name.len() <= 40 => super::registry::BACKMUX_COMMANDS.iter()
+            .map(|c| (distance(name.as_bytes(), c.name.as_bytes()), c.name))
+            .min().filter(|(d, _)| *d <= if name.len() >= 5 { 2 } else { 1 })
+            .map(|(_, n)| n),
+        _ => None,
+    };
+    match suggested {
+        Some(n) => format!("Unknown command '/{cmd}'. Did you mean /{n}? See /help {n}."),
+        None => format!("Unknown command '/{cmd}'. Use /help commands for interface commands or /help cli for command-line help."),
+    }
+}
+
+fn distance(a: &[u8], b: &[u8]) -> usize {
+    let mut row: Vec<_> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let next = (row[j].min(row[j + 1]) + 1).min(previous + usize::from(x != y));
+            previous = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    row[b.len()]
 }

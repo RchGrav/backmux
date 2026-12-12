@@ -21,11 +21,10 @@ Example: backmux shell zsh -l
 If no shell is specified, use an executable absolute $SHELL path, then the
 account's login shell if available, then /bin/sh.
 
-A shell opens on a cleared screen of its own (your lines come back when you
-leave), with the bar along the bottom and its name bar. On first start (when
-wizard and default-agent are unset and agent-features is not off), chat stays
-hidden and the name bar shows a hint for Ctrl-Space / to open backmux
-interface and first-run setup. On later starts, the floating chat window
-opens too (Esc hides it; Ctrl-Space c opens or hides it). Ctrl-Space r opens
-the Record Manager, which attaches another process as a pane. Reattaching to
-a shell brings all of it back. See backmux help panes for controls.
+The first interactive shell opens with chat hidden. Backmux prints a
+shortcut guide above the prompt. The guide is terminal output and can
+appear in logs and recordings. Set NO_COLOR to use a plain heading.
+
+Ctrl-Space c opens chat. Ctrl-Space / opens the agent interface.
+Ctrl-Space r opens the Record Manager. Select a process and press Enter.
+See backmux help panes for controls.
