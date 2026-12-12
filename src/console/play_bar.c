@@ -127,3 +127,12 @@ double play_bar_fraction(const struct play_bar_hit *hit, int col) {
     if (last < 1 || x >= last) return 1.0;
     return x <= 0 ? 0.0 : (double)x / (double)last;
 }
+
+/* Overlay the thumb at the right edge without changing the recorded grid. */
+void play_scrollbar(struct compositor *comp, int row, int col, int height, uint64_t count, uint64_t up) {
+    if (height <= 0 || !count || up > count) return;
+    int size = (int)((double)height * height / ((double)count + height));
+    if (size < 1) size = 1;
+    int start = (int)lround((double)(height - size) * (double)(count - up) / (double)count);
+    for (int i = 0; i < size; i++) comp_scroll_thumb(comp, row + start + i, col);
+}

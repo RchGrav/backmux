@@ -1,4 +1,4 @@
-/* Adapt libvterm's whole-row movement, eviction, and clipboard callbacks. */
+/* Adapt libvterm's vertical movement, eviction, and clipboard callbacks. */
 #include "screen_impl.h"
 
 #define SCREEN_CLIP_LIMIT (1024u * 1024u)
@@ -127,17 +127,17 @@ static int pushline_cb(int cols, const VTermScreenCell *cells, void *user) {
     return 1;
 }
 
-/* Rows moved, whole (a scroll, an insert or delete of lines). A move of
- * part of a row is a change of its cells and is seen as one. Returning 1
- * tells libvterm the move was taken: it then does not mark the rows that
- * moved changed, and damage_cb does not send each of their cells again.
- * The rows that open are erased, and damage_cb sends those. */
+/* A recorder that accepts the move suppresses duplicate cell damage.
+ * A partial-width scroll also needs the destination cells in the stream. */
 static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     struct backmux_screen *s = user;
     struct backmux_screen_move move = {.dest_top = dest.start_row, .src_top = src.start_row,
                                        .count = dest.end_row - dest.start_row};
     vterm_get_size(s->vt, &move.rows, &move.cols);
-    if (!s->hooks || !s->hooks->moverows || dest.start_col != 0 || dest.end_col != move.cols) return 0;
+    if (!s->hooks || !s->hooks->moverows || dest.start_col != src.start_col ||
+        dest.end_col != src.end_col || dest.start_row == src.start_row) return 0;
+    move.left = dest.start_col;
+    move.right = dest.end_col - 1;
     struct backmux_screen_modes modes;
     backmux_screen_modes(s, &modes);
     move.alternate = modes.alt_screen;

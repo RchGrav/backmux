@@ -217,6 +217,13 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
         return 1;
     }
     if (leader || intermed) return 1;
+    /* Erasing saved lines discards history. Erasing the visible screen
+     * alone also occurs during redraws and leaves scrollback intact. */
+    if (t->source == TH_SOURCE_PTY && cmd == 'J' && n == 1 && args[0] == 3) {
+        enter_spatial(t);
+        record_moves_discard(t->recorder);
+        return 1;
+    }
     if (cmd == 'm') {
         record_sgr(&t->style, args, n);
         return 1;

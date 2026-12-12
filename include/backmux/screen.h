@@ -113,10 +113,11 @@ const char *backmux_screen_link(const struct backmux_screen *s, unsigned id);
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row);
 /* For a recorder. All hooks come while bytes are fed, in the order things
  * happen. pushline gets the top row of the primary screen as it scrolls
- * off. moverows says whole rows moved, and cells says cells changed. */
+ * off. moverows reports vertical movement within column bounds. */
 struct backmux_screen_move {
     int rows, cols; /* the screen's size at this moment */
     bool alternate; /* the screen the rows moved on */
+    int left, right; /* inclusive column bounds */
     int dest_top, src_top, count; /* count rows from src_top to dest_top */
 };
 struct backmux_screen_change {

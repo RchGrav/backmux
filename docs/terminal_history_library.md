@@ -4,7 +4,7 @@ Backmux records terminal screen changes into its terminal history archive.
 A recording retains timestamps even when the screen is idle. Playback uses
 the recorded cursor position and visibility. While it plays, the changes
 recorded in each 62.5 ms beat are shown one after another across the beat,
-in the order the program made them; paused, it shows the whole beat. A
+in the order the program made them. Pausing keeps the selected step. A
 screen redrawn after a clear, or drawn in a synchronized update, is
 recorded as one change and shown at once.
 
@@ -15,8 +15,23 @@ recorded as one change and shown at once.
 3. Use the playback keys listed by `backmux help keys`. `[` and `]` change
    runs, and Enter or Esc closes playback.
 
-In the terminal, press **Ctrl-Space**, then **,** to open paused playback for
+In the terminal, press **Ctrl-Space**, then **,** to rewind the recording of
 the active pane. Drag on the progress bar to seek to a point in the recording.
+
+## Scroll during playback
+
+Use the wheel over the terminal to read earlier output. Playback continues
+at the selected speed and direction. Scroll down to the current frame to
+follow the output again.
+
+- When the program has mouse reporting enabled, the wheel scrolls the
+  recorded region under the pointer. Each region keeps its own position.
+- Otherwise the whole terminal scrolls, including any input bar. The
+  scrollbar at the right shows the available history and reading position.
+
+The same controls work in HTML playback. A seek can move before the
+output you were reading. Playback then shows the selected frame until
+that output is available again.
 
 ## Export
 

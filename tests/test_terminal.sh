@@ -464,3 +464,28 @@ test_primary_scrollback_wheel() {
   "$b" wait wheel --match ROW059 --timeout 5000 || return 1
   "$b" end wheel primary >/dev/null 2>&1 || true
 }
+
+test_playback_adjacent_regions() {
+  local b="$BACKMUX_TEST_BIN" page
+  page="$(actor_dir)/adjacent.html"
+  "$b" -dt --name sides --size 60 16 -- python3 "$PWD/tests/adjacent_regions.py" >/dev/null || return 1
+  "$b" wait sides --match DONE --timeout 5000 || return 1
+  "$b" send sides --enter || return 1
+  "$b" wait sides --exit --timeout 5000 || return 1
+  "$b" -dt --name sides-view --size 60 17 -- "$BACKMUX_TEST_REAL_BIN" manager play sides >/dev/null || return 1
+  "$b" wait sides-view --match PAUSED --timeout 5000 || return 1
+  "$b" send sides-view -k End || return 1
+  "$b" wait sides-view --regex 'L30 +R30' --timeout 5000 || return 1
+  "$b" send sides-view --mouse scroll-up,9,4 || return 1
+  "$b" wait sides-view --regex 'L27 +R30' --timeout 5000 || return 1
+  "$b" send sides-view --mouse scroll-up,35,4 || return 1
+  "$b" wait sides-view --regex 'L27 +R27' --timeout 5000 || return 1
+  "$b" send sides-view --mouse scroll-down,9,4 || return 1
+  "$b" wait sides-view --regex 'L30 +R27' --timeout 5000 || return 1
+  out_has 'LEFT .*RIGHT' "$b" peek sides-view || return 1
+  "$b" send sides-view q || return 1
+  "$b" manager export sides html "$page" --no-autoplay || return 1
+  if [ -n "${CHROMIUM:-}" ]; then
+    node tests/check_html_scrollback.cjs "$page" --adjacent || return 1
+  fi
+}

@@ -257,6 +257,19 @@ void comp_mark_blank(struct compositor *c, int row, int col, uint32_t cp, uint8_
     cell->attrs |= attrs;
 }
 
+/* Keep the glyph at the edge of a full row, including both cells of a
+ * wide character. Only an unused cell can hold the scrollbar glyph. */
+void comp_scroll_thumb(struct compositor *c, int row, int col) {
+    if (!c->frame || row < 0 || row >= c->rows || col < 0 || col >= c->cols) return;
+    struct backmux_cell *cell = c->frame + (size_t)row * c->cols + col;
+    if (cell->width == 1 && (!cell->ch || cell->ch == ' ') && !cell->marks) {
+        comp_put(c, row, col, 0x2590, &(struct comp_style){0, 243, 236});
+    } else {
+        if (!cell->width && col > 0 && cell[-1].width == 2) cell[-1].attrs ^= BACKMUX_ATTR_REVERSE;
+        cell->attrs ^= BACKMUX_ATTR_REVERSE;
+    }
+}
+
 void comp_fill(struct compositor *c, int row, int col, int n, const struct comp_style *st) {
     for (int i = 0; i < n; i++) comp_put(c, row, col + i, ' ', st);
 }

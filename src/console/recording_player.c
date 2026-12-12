@@ -50,7 +50,6 @@ static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
         uint64_t moves_end = backmux_moves_end(&p->recording.moves);
         if (moves_end > end) end = moves_end;
     }
-    p->recording.moves.scroll_up = 0;
     p->run = run;
     p->start = p->at = start;
     p->end = end;
@@ -178,8 +177,8 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     return true;
 }
 
-void recording_player_wheel(struct recording_player *p, bool up) {
-    if (backmux_moves_wheel(&p->recording.moves, p->recording.reader, p->at, up)) vcr_stop(&p->transport);
+void recording_player_wheel(struct recording_player *p, int row, int col, bool up) {
+    if (row < p->hit.row) (void)backmux_moves_wheel(&p->recording.moves, p->recording.reader, row, col, up);
 }
 
 /* A press at a column of the playback bar's row. True when it began a
@@ -205,7 +204,6 @@ bool recording_player_press(struct recording_player *p, int row, int col, int64_
 }
 
 void recording_player_seek(struct recording_player *p, int col) {
-    p->recording.moves.scroll_up = 0;
     p->at = p->start + (uint64_t)((double)(p->end - p->start) * play_bar_fraction(&p->hit, col));
     vcr_stop(&p->transport);
     follow(p);
@@ -226,10 +224,11 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     }
     p->painted = now;
     th_cursor cursor;
-    if (backmux_recording_frame(&p->recording, p->at, recording_player_moving(p), cols, rows - 1, &p->frame, &cursor) != 0)
+    if (backmux_recording_frame(&p->recording, p->at, p->at < p->end, cols, rows - 1, &p->frame, &cursor) != 0)
         return -1;
     comp_begin(comp, NULL);
     comp_blit(comp, &p->frame, 0, 0, rows - 1, cols);
+    play_scrollbar(comp, 0, cols - 1, rows - 1, p->recording.moves.history_rows, p->recording.moves.history_up);
     want->cursor_style = (cursor.shape + 1) * 2;
     want->cursor_row = cursor.row;
     want->cursor_col = cursor.column;

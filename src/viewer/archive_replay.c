@@ -45,13 +45,15 @@ int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_n
         th_reader_beat_time(recording->reader, position.selected_time_ns, &at) != TH_OK) return -1;
     const th_state *state;
     if (position.representation == TH_REPR_LOGICAL) {
+        recording->moves.spatial = false;
         if (!recording->layout && th_state_create(&recording->layout, cols, rows) != TH_OK) return -1;
-        if (th_layout_played(recording->reader, cols, rows, at, spread, recording->layout) != TH_OK) return -1;
+        if (th_layout_playback(recording->reader, cols, rows, at, spread, recording->layout,
+                               &recording->moves.history_rows, &recording->moves.history_up) != TH_OK) return -1;
         state = recording->layout;
     } else if (!(state = backmux_moves_state(&recording->moves, at, spread))) return -1;
     if (!backmux_recording_snapshot(state, out)) return -1;
     *cursor = (th_cursor){0};
-    if (state != recording->moves.history) (void)th_state_get_cursor(state, out->modes.alt_screen, cursor);
+    (void)th_state_get_cursor(state, out->modes.alt_screen, cursor);
     out->cursor_row = cursor->row;
     out->cursor_col = cursor->column;
     out->modes.cursor_visible = cursor->visible != 0;

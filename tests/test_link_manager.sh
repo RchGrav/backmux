@@ -191,7 +191,8 @@ link_recordings_steps() {
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k ',' || return 1
   wait_screen lrcws '◀◀  ▶   ▶▶' || { echo "playback of the pane from there did not start" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek lrcws | grep -q 'FAR-LINE-150' || { echo "playback does not show the pane's screen" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send lrcws -k End || return 1
+  wait_screen lrcws FAR-LINE-150 || { "$BACKMUX_TEST_BIN" peek lrcws >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
   # p plays an ended process's recording there
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
@@ -200,6 +201,8 @@ link_recordings_steps() {
   wait_screen lrcws 'farend@there' || return 1
   wait_screen lrcws 'p Play' || return 1
   "$BACKMUX_TEST_BIN" send lrcws p || return 1
+  wait_screen lrcws PAUSED || return 1
+  "$BACKMUX_TEST_BIN" send lrcws -k End || return 1
   wait_screen lrcws 'FAR-42-ENDED' || { echo "the Record Manager did not play the recording from there" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
   "$BACKMUX_TEST_BIN" send lrcws / -k C-u --text farsvc -k Enter || return 1

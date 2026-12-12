@@ -55,25 +55,26 @@ static const struct backmux_big_font *clock_font(const struct mux_play *pl, int 
  * a screen (a full-screen program) is that screen. The switch between the
  * two follows the recording. While playback plays, each beat's changes are
  * shown across the beat in the order they were made, as the page export
- * shows them; paused, all of the beat's (libth th_reader_beat_time). */
+ * shows them. Pausing a screen preserves the sub-beat position. */
 static bool take_position(struct mux_play *pl, const th_seek_result *where) {
     const th_state *s = NULL;
-    bool spread = pl->vcr.mode == VCR_PLAYING;
+    bool spread = pl->at_ns < pl->through_ns;
     uint64_t at;
     if (th_reader_beat_time(pl->r, where->selected_time_ns, &at) != TH_OK) return false;
     if (where->representation == TH_REPR_LOGICAL) {
-        pl->moves.scroll_up = 0;
+        pl->moves.spatial = false;
         int cols = pl->pane->cols, rows = content_rows(pl->pane);
         if (rows < 1) rows = 1;
         if (!pl->lines && th_state_create(&pl->lines, (uint32_t)cols, (uint32_t)rows) != TH_OK) return false;
-        if (th_layout_played(pl->r, (uint32_t)cols, (uint32_t)rows, at, spread, pl->lines) != TH_OK) return false;
+        if (th_layout_playback(pl->r, (uint32_t)cols, (uint32_t)rows, at, spread, pl->lines,
+                               &pl->moves.history_rows, &pl->moves.history_up) != TH_OK) return false;
         s = pl->lines;
     } else if (!(s = backmux_moves_state(&pl->moves, at, spread))) {
         return false;
     }
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
     pl->cursor = (th_cursor){0};
-    if (!pl->moves.scroll_up) (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
+    (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
     pl->frame_cols = pl->pane->cols;
     pl->frame_rows = pl->pane->rows;
     pl->have_frame = true;
@@ -174,7 +175,6 @@ bool mux_play_moving(const struct mux *m) {
 }
 
 static void set_playhead(struct mux_play *pl, uint64_t time_ns) {
-    pl->moves.scroll_up = 0;
     pl->at_ns = time_ns;
     if (pl->bar_end_ns < time_ns) pl->bar_end_ns = time_ns;
 }
@@ -277,8 +277,8 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (pl->pending.deadline) return inside;
     if ((b & 64) != 0) {
         if (!inside || release) return inside;
-        if (backmux_moves_wheel(&pl->moves, pl->r, pl->at_ns, !(b & 1))) {
-            vcr_stop(&pl->vcr);
+        if (row < p->row + content_rows(p) &&
+            backmux_moves_wheel(&pl->moves, pl->r, row - p->row, col - p->col, !(b & 1))) {
             (void)take_frame(pl);
             m->dirty = true;
         }
@@ -387,6 +387,7 @@ bool mux_play_blit(struct mux *m, const struct pane *p) {
     struct mux_play *pl = m->play;
     if (!pl || pl->pane != p || !pl->have_frame) return false;
     comp_blit(m->comp, &pl->frame, p->row, p->col, p->rows, p->cols);
+    play_scrollbar(m->comp, p->row, p->col + p->cols - 1, content_rows(p), pl->moves.history_rows, pl->moves.history_up);
     if (pl->big_clock) draw_big_clock(m, pl, p->row, p->col, p->rows, p->cols);
     struct play_bar bar = {.playing = pl->vcr.mode == VCR_PLAYING, .dir = pl->vcr.dir, .speed = pl->vcr.v,
                            .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->bar_end_ns - pl->first_ns,

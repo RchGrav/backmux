@@ -52,12 +52,12 @@ Another such clear after the program has drawn something ends the wait early: th
 The recording marks that change, and a synchronized update, as one change, which playback shows at once.
 Playback then never shows the empty screen between two pictures, or rows of two pictures at once.
 
-The screens are in `<id>.th5`, beside the archive `<id>.thst`, in libth's recording format 5.
-A beat is 62.5 ms. The file holds a keyframe every 15 seconds, and a chunk of 4 minutes is compressed once, when it closes.
+The screens are in `<id>.th5`, beside the archive `<id>.thst`, in libth's recording format 6.
+A beat is 62.5 ms. A chunk covers up to four minutes. The recorder can close it earlier to limit its size.
 A run's beats count from the start of the run, for its lines and its screens alike.
 While playback plays, the changes recorded in each beat are shown one after another across the beat, in the order the program made them: the states of lines, and the terminal moves of a screen.
 A change marked as one, such as the screen after a clear and its redraw, is shown at once.
-Paused, playback shows the whole beat.
+Pausing holds the selected step. At the end, playback shows the final state.
 In a beat that a switch between lines and a screen divides, each side's changes are shown across that side's part of the beat.
 A screen begins at the start of its beat when the lines recorded nothing in that beat and have no line still open: the beat is not divided, and its screen changes are shown across the whole beat.
 Pane playback, `backmux manager play`, and the HTML export play this way.

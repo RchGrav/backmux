@@ -22,12 +22,12 @@ th_reader *backmux_archive_open_io(const struct backmux_recording_io *io);
 struct backmux_moves {
     struct th_play *play; /* NULL: the recording holds no screens */
     th_state *state;      /* the screen of the last moment asked for */
-    th_state *history;
-    uint64_t scroll_up, selected_ns;
+    bool spatial;
+    uint64_t history_rows, history_up;
 };
 void backmux_moves_open(struct backmux_moves *moves, const char *archive_path);
 void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_recording_io *io);
-bool backmux_moves_wheel(struct backmux_moves *moves, th_reader *reader, uint64_t position, bool up);
+bool backmux_moves_wheel(struct backmux_moves *moves, th_reader *reader, int row, int col, bool up);
 void backmux_moves_close(struct backmux_moves *moves);
 /* Reads the file again: a recording still being made has grown. */
 void backmux_moves_refresh(struct backmux_moves *moves);

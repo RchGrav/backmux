@@ -26,7 +26,6 @@ void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_rec
 void backmux_moves_close(struct backmux_moves *moves) {
     if (moves->play) th_play_close(moves->play);
     if (moves->state) th_state_destroy(moves->state);
-    if (moves->history) th_state_destroy(moves->history);
     *moves = (struct backmux_moves){0};
 }
 
@@ -48,30 +47,15 @@ const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_n
     if (!moves->state && th_state_create(&moves->state, 1, 1) != TH_OK) return NULL;
     if (th_play_seek(moves->play, time_ns, spread) != TH_OK || th_play_fill_state(moves->play, moves->state) != TH_OK)
         return NULL;
-    if (spread || time_ns != moves->selected_ns) moves->scroll_up = 0;
-    if (!moves->scroll_up) return moves->state;
-    th_play_screen screen;
-    if (!moves->history && th_state_create(&moves->history, 1, 1) != TH_OK) return NULL;
-    if (th_play_get_screen(moves->play, &screen) != TH_OK ||
-        th_play_scrollback_at(moves->play, time_ns) != TH_OK ||
-        th_play_scrollback_view(moves->play, moves->scroll_up, screen.rows, screen.cols, moves->history) != TH_OK)
-        return NULL;
-    return moves->history;
+    if (th_play_scrollbar(moves->play, &moves->history_rows, &moves->history_up) != TH_OK) return NULL;
+    moves->spatial = true;
+    return moves->state;
 }
 
-bool backmux_moves_wheel(struct backmux_moves *moves, th_reader *reader, uint64_t position, bool up) {
-    th_seek_result where;
-    uint64_t at, count;
-    if (!moves->play || !reader || th_seek_time(reader, position, &where) != TH_OK ||
-        where.representation != TH_REPR_SPATIAL ||
-        th_reader_beat_time(reader, where.selected_time_ns, &at) != TH_OK ||
-        th_play_scrollback_at(moves->play, at) != TH_OK ||
-        th_play_scrollback_count(moves->play, &count) != TH_OK) return false;
-    uint64_t old = at == moves->selected_ns ? moves->scroll_up : 0;
-    uint64_t next = up ? old + 3 : (old > 3 ? old - 3 : 0);
-    if (next > count) next = count;
-    if (next == old) return false;
-    moves->selected_ns = at;
-    moves->scroll_up = next;
-    return true;
+bool backmux_moves_wheel(struct backmux_moves *moves, th_reader *reader, int row, int col, bool up) {
+    if (row < 0 || col < 0 || row > UINT16_MAX || col > UINT16_MAX)
+        return false;
+    bool changed = false;
+    if (!moves->spatial) return reader && th_play_lines_wheel(reader, up ? 3 : -3, &changed) == TH_OK && changed;
+    return moves->play && th_play_wheel(moves->play, (uint16_t)row, (uint16_t)col, up ? 3 : -3, &changed) == TH_OK && changed;
 }

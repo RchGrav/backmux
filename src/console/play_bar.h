@@ -27,6 +27,7 @@ struct play_bar_hit {
     int row, buttons_x, buttons_w, time_x, time_w, bar_x, bar_w;
 };
 
+void play_scrollbar(struct compositor *comp, int row, int col, int height, uint64_t count, uint64_t up);
 void play_bar_draw(struct compositor *comp, int row, int col, int width, const struct play_bar *bar, struct play_bar_hit *hit);
 /* The part at a column of the bar's row. */
 enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col);

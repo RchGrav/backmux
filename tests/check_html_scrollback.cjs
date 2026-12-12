@@ -36,6 +36,34 @@ async function check() {
             }, text, {timeout: 5000});
             await page.evaluate(() => { painted.length = 0; });
         }
+        if (process.argv[3] === '--adjacent') {
+            const frame = await page.locator('[data-frame]').boundingBox();
+            const wheel = async (column, delta, expected) => {
+                await page.mouse.move(frame.x + frame.width * (column + 0.5) / 60, frame.y + frame.height * 4.5 / 16);
+                await page.mouse.wheel(0, delta);
+                await expectText(expected);
+            };
+            await expectText('L30R30');
+            await wheel(9, -100, 'L27R30');
+            await wheel(35, -100, 'L27R27');
+            await wheel(9, 100, 'L30R27');
+            assert.equal(await page.locator('[data-history-track]').isVisible(), false);
+            // A short recording can end between two browser calls. Start
+            // reverse playback and dispatch the wheel in the same task.
+            const moving = await page.evaluate(() => {
+                const jog = document.querySelector('[data-jog]');
+                jog.value = -0.5;
+                jog.dispatchEvent(new Event('input'));
+                const frame = document.querySelector('[data-frame]');
+                const box = frame.getBoundingClientRect();
+                frame.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true,
+                    clientX: box.left + box.width / 6, clientY: box.top + box.height / 4, deltaY: -100}));
+                return document.querySelector('[data-playback]').textContent;
+            });
+            assert.equal(moving, 'Pause');
+            assert.deepEqual(errors, []);
+            return;
+        }
         await expectText(process.argv[3] || 'ROW059');
         await page.locator('figure').hover();
         await page.mouse.wheel(0, -100);

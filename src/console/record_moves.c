@@ -179,6 +179,13 @@ bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     /* libvterm has moved the line metadata before this callback. The
      * first surviving row tells whether the last displaced row wrapped. */
     int up = source - dest;
+    if (move->left != 0 || move->right + 1 != move->cols) {
+        th_region_change region = {.top = top, .bottom = bottom, .left = move->left,
+                                   .right = move->right, .rows_up = up};
+        if (!moves_place(r, now, move->rows, move->cols, move->alternate) ||
+            th_rec_region(r->moves, now, &region) != TH_OK) moves_fail(r);
+        return false; /* libvterm reports the destination as cell damage */
+    }
     if (top == 0 && up > 0 && !move->alternate)
         r->inherited_rows = r->inherited_rows > up ? r->inherited_rows - up : 0;
     uint64_t wraps = up > 0 && up <= 64 && backmux_screen_row_continues(r->screen, top)
@@ -187,6 +194,16 @@ bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
         th_rec_scroll_rows(r->moves, now, (uint16_t)top, (uint16_t)bottom, up, wraps) != TH_OK)
         moves_fail(r);
     return true;
+}
+
+static bool moves_metadata(struct backmux_recorder *r, const struct backmux_screen *screen,
+                           uint64_t now, bool mouse) {
+    const char *title = backmux_screen_title(screen);
+    uint8_t extra[256 + 6] = {0, 'B', 'M', '6', 'T', (uint8_t)((r->agent ? 1 : 0) |
+                              (mouse ? 2 : 0) | (r->scoped ? 4 : 0))};
+    size_t len = strnlen(title, sizeof(extra) - 6);
+    memcpy(extra + 6, title, len);
+    return th_rec_extra(r->moves, now, extra, len + 6) == TH_OK;
 }
 
 /* The whole screen as it is now, with the cursor and the title, as one
@@ -198,6 +215,8 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
     bool ok = th_rec_change_begin(r->moves) == TH_OK && moves_place(r, now, snap.rows, snap.cols, snap.modes.alt_screen);
     for (int row = 0; ok && row < snap.rows; row++)
         ok = moves_write(r, now, row, 0, snap.cols, snap.cells + (size_t)row * snap.cols);
+    /* The mouse mode belongs to the same change as the screen it controls. */
+    if (ok) ok = moves_metadata(r, screen, now, snap.modes.mouse != BACKMUX_MOUSE_NONE);
     backmux_snapshot_free(&snap);
     if (!ok) {
         moves_fail(r);
@@ -205,6 +224,13 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
     }
     if (th_rec_change_end(r->moves) != TH_OK) moves_fail(r);
     record_moves_settle(r, screen, now);
+}
+
+void record_moves_discard(struct backmux_recorder *r) {
+    if (!r->moves || r->text.active || !stage_held(r)) return;
+    uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
+    th_region_change clear = {.action = TH_REGION_CLEAR_ALL};
+    if (th_rec_region(r->moves, now, &clear) != TH_OK) moves_fail(r);
 }
 
 void record_moves_reset_inherited(struct backmux_recorder *r) {
@@ -273,15 +299,10 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
     backmux_screen_modes(screen, &modes);
     backmux_screen_cursor(screen, &row, &col);
     uint8_t flags = cursor_flags(screen, modes.cursor_visible);
-    const char *title = backmux_screen_title(screen);
-    uint8_t extra[256 + 6] = {0, 'B', 'M', '6', 'T', (uint8_t)((r->agent ? 1 : 0) |
-                              (modes.mouse != BACKMUX_MOUSE_NONE ? 2 : 0) | (r->scoped ? 4 : 0))};
-    size_t len = strnlen(title, sizeof(extra) - 6);
-    memcpy(extra + 6, title, len);
     if (!moves_place(r, now, rows, cols, modes.alt_screen) ||
         th_rec_cursor(r->moves, now, (uint16_t)(row < rows ? row : rows - 1), (uint16_t)(col < cols ? col : cols)) != TH_OK ||
         th_rec_cursor_flags(r->moves, now, flags) != TH_OK ||
-        th_rec_extra(r->moves, now, extra, len + 6) != TH_OK ||
+        !moves_metadata(r, screen, now, modes.mouse != BACKMUX_MOUSE_NONE) ||
         th_rec_flush(r->moves) != TH_OK)
         moves_fail(r);
 }

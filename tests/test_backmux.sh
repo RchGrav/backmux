@@ -7132,7 +7132,7 @@ run_test "a wide glyph with one half overwritten records as empty; later moments
 run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
 run_test "every step of a spinner plays, one after another, from one beat" test_recording_keeps_every_spinner_step
 run_test "every step of a spinner on a line of text plays, one after another, from one read" test_recording_keeps_every_spinner_step_on_a_line
-run_test "pane playback shows a beat's changes across the beat; paused, the whole beat" test_pane_playback_shows_a_beat_across_the_beat
+run_test "pane playback keeps the selected step when paused" test_pane_playback_shows_a_beat_across_the_beat
 run_test "a screen cleared and drawn again plays without the empty screen between pictures" test_page_plays_a_redrawn_screen_without_flicker
 run_test "a program that writes lines of text is recorded as lines, and the page lays them out at its terminal size" test_page_lays_out_lines_of_text
 run_test "a full-screen program that ends goes back to the lines, without the restored screen" test_page_leaves_a_screen_for_the_lines
@@ -7155,6 +7155,7 @@ run_test "exec passes input larger than a pipe, and keys a foreground program re
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
+run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
@@ -7218,7 +7219,6 @@ register_signal_wait_tests; register_event_wait_tests
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
 run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame
-
 finish_tests
 echo "----------------------------------------------------------------"
 echo "summary: $PASSES passed, $FAILS failed, $SKIPS skipped"

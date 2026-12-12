@@ -85,6 +85,7 @@ void record_moves_leave(struct backmux_recorder *r);
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now);
 /* A synchronized update (DEC mode 2026) begins or ends. */
 void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held);
+void record_moves_discard(struct backmux_recorder *r);
 void record_moves_reset_inherited(struct backmux_recorder *r);
 void record_moves_clear(struct backmux_recorder *r);
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms);

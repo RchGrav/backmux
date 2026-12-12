@@ -230,7 +230,7 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     bool busy = manager->player || manager->editing || manager->naming || manager->renaming;
     if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */
         if (manager->player && !release) {
-            recording_player_wheel(manager->player, !(b & 1));
+            recording_player_wheel(manager->player, row, col, !(b & 1));
             m->dirty = true;
         }
         if (!busy && !manager->filtering) (void)mux_manager_grid_key(m, (const unsigned char *)((b & 1) ? "\x1b[B" : "\x1b[A"), 3);

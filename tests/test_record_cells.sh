@@ -117,7 +117,7 @@ test_recording_keeps_every_spinner_step_on_a_line() {
 # Pane playback shows each beat's changes across the beat, in the order
 # they were made, as the page does: played slowly from the first moment, a
 # spinner's eight steps written in one read go by one after another, as
-# lines of text and as a screen. Paused, the pane shows the whole beat.
+# lines of text and as a screen. Pausing keeps the selected step.
 test_pane_playback_shows_a_beat_across_the_beat() {
   local mode name prefix
   for mode in lines screen; do
@@ -141,8 +141,9 @@ test_pane_playback_shows_a_beat_across_the_beat() {
       return 1
     }
     "$BACKMUX_TEST_BIN" send "$name-view" ' ' || return 1
-    "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠧' --timeout 5000 >/dev/null || {
-      echo "$mode: paused, playback did not show the whole beat" >&2
+    "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" peek "$name-view" | grep -q 'steps ⠸' || {
+      echo "$mode: pausing changed the selected step" >&2
       "$BACKMUX_TEST_BIN" peek "$name-view" >&2
       return 1
     }
