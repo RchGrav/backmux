@@ -167,10 +167,11 @@ starts with equal ratios. Dragging a divider saves the adjusted ratios.
    bottom band has no divider. Dragging a divider between windows scales
    both windows and preserves the split within each. For example, a view
    with panes at 1A, 1D and 4D can show three full-width panes.
-   Give window 1 two thirds of the available rows. If 1A and 1D share
-   that window equally, each pane gets one third of the available rows.
-   Backmux reserves the name bars before dividing those rows. With 67
-   available rows the panes receive 22, 22 and 23 rows respectively.
+   Backmux divides the space between windows first. Window 1 uses one
+   row of its share for the divider between 1A and 1D. Window 4 has
+   no internal divider. With 45 rows for window 1 and 22 for window 4,
+   each program gets 22 rows. With one extra row, the last window gets
+   that row. With two extra rows the programs get 22, 23 and 23 rows.
 3. **A column or row that drops out** (no pane in it) is left out of the
    shares; its ratio is kept for when a pane returns.
 4. **`prefix =` toggles the grid**: even quad columns and rows, with every

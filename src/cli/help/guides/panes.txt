@@ -46,6 +46,7 @@ and [-] settings. Each band of panes has its own dividers.
 Drag a divider inside a window to change the split between panes.
 Drag the divider between two windows to resize both windows.
 Each window keeps its internal proportions as its size changes.
+Each window uses part of its own space for its internal dividers.
 Press the divider twice to even out the two sides. Ctrl-Space = gives
 all quads equal space. Press Ctrl-Space = again to restore the divider
 positions. With Slide on, programs resize as dividers move. When you

@@ -51,7 +51,14 @@ static int cuts(const struct band *b, struct region r, bool across, int *k) {
 static int split_of(const struct band *b, struct region r, bool *across, int *k) {
     int n = cuts(b, r, false, k);
     *across = n == 0;
-    return n ? n : cuts(b, r, true, k);
+    if (!n) n = cuts(b, r, true, k);
+    /* Allocate each window its share before deducting its internal
+     * divider. The recursive pass splits only the space it received. */
+    int origin = *across ? b->m->vx : b->m->vy;
+    int windows = 0;
+    for (int i = 0; i < n; i++)
+        if ((origin + k[i]) % 2 == 0) k[windows++] = k[i];
+    return windows ? windows : n;
 }
 
 static struct region part_of(struct region r, bool across, const int *k, int n, int i) {
@@ -128,22 +135,24 @@ static void apportion(const long *weight, int count, long sum, int cells, int *s
     }
 }
 
-/* Keep equal halves together when a whole window can take the odd
- * cell instead. Equal thirds differ by one in a layout's thousandths. */
-static void balance_halves(int origin, const int *k, int n, const int *span,
-                           const long *w, int *sizes) {
-    for (int i = 0; i < n; i++) {
-        if ((origin + k[i]) % 2 == 0 || span[i] != 1 || span[i + 1] != 1 ||
-            w[i] != w[i + 1] || abs(sizes[i] - sizes[i + 1]) != 1) continue;
-        for (int j = n; j >= 0; j--) {
-            if (span[j] < 2 || labs(w[j] - w[i]) > 1) continue;
-            int unequal = sizes[j] == sizes[i] ? i + 1 : i;
-            if (sizes[j] != sizes[i] && sizes[j] != sizes[i + 1]) continue;
-            int tmp = sizes[unequal];
-            sizes[unequal] = sizes[j];
-            sizes[j] = tmp;
-            break;
-        }
+/* When the internal divider leaves an odd cell for two equal panes,
+ * give it to the last window if all three would otherwise tie except
+ * for that cell. Keep the saved proportions independent of rounding. */
+static void last_window_extra(const struct band *b, struct region r, bool across,
+                              const int *k, int n, int *sizes) {
+    if (!n || !single(b, part_of(r, across, k, n, n))) return;
+    for (int i = n - 1; i >= 0; i--) {
+        if (sizes[i] != 2 * (sizes[n] + 1)) continue;
+        struct region p = part_of(r, across, k, n, i);
+        int inner[MUX_ZONE];
+        bool axis;
+        if (split_of(b, p, &axis, inner) != 1 || axis != across) continue;
+        struct region a = part_of(p, across, inner, 1, 0);
+        struct region c = part_of(p, across, inner, 1, 1);
+        if (weight(b, p, a, across) != weight(b, p, c, across)) continue;
+        sizes[i]--;
+        sizes[n]++;
+        return;
     }
 }
 
@@ -153,17 +162,16 @@ static void balance_halves(int origin, const int *k, int n, const int *span,
 static void share(const struct band *b, struct region r, bool across, const int *k, int n, int s0, int s1, int *from,
                   int *to) {
     long w[MUX_ZONE + 1], sum = 0;
-    int sizes[MUX_ZONE + 1], span[MUX_ZONE + 1];
+    int sizes[MUX_ZONE + 1];
     int mn[MUX_ZONE + 1], need = 0, avail = s1 - s0 - n;
     for (int i = 0; i <= n; i++) {
         struct region p = part_of(r, across, k, n, i);
-        span[i] = across ? p.x1 - p.x0 : p.y1 - p.y0;
         w[i] = weight(b, r, p, across), sum += w[i];
         mn[i] = least(b, p, across), need += mn[i];
     }
     apportion(w, n + 1, sum, avail, sizes);
-    balance_halves(across ? b->m->vx : b->m->vy, k, n, span, w, sizes);
     if (!b->m->grid && avail >= need) {
+        last_window_extra(b, r, across, k, n, sizes);
         for (int i = 0; i <= n; i++) {
             if (sizes[i] >= mn[i]) continue;
             apportion(w, n + 1, sum, avail - need, sizes);
@@ -289,30 +297,22 @@ void mux_band_drag(struct mux *m, int d, int to) {
     while (i < n && k[i] != dv.cut) i++;
     if (i == n || across != dv.across) return;
     share(&b, r, across, k, n, dv.s0, dv.s1, from, ends);
-    /* A divider between windows scales both adjacent windows. A
-     * divider inside a window changes only that window's split. */
-    int first = i, last = i + 1;
-    int origin = across ? m->vx : m->vy;
-    if ((origin + dv.cut) % 2 == 0) {
-        if (i && k[i - 1] == dv.cut - 1) first--;
-        if (i + 1 < n && k[i + 1] == dv.cut + 1) last++;
-    }
     long side[2] = {0}, sum = 0, before = 0;
     int minimum[2] = {0};
     for (int j = 0; j <= n; j++) {
         struct region p = part_of(r, across, k, n, j);
         long w = weight(&b, r, p, across);
         sum += w;
-        if (j < first) before += w;
-        else if (j <= last) {
+        if (j < i) before += w;
+        else if (j <= i + 1) {
             side[j > i] += w;
             minimum[j > i] += least(&b, p, across);
         }
     }
     long pair = side[0] + side[1], a = pair / 2;
     if (to >= 0) {
-        int lo = from[first] + minimum[0] + i - first;
-        int hi = ends[last] - minimum[1] - (last - i);
+        int lo = from[i] + minimum[0];
+        int hi = ends[i + 1] - minimum[1] - 1;
         to = to > hi ? hi : to < lo ? lo : to;
         long avail = dv.s1 - dv.s0 - n;
         if (avail <= 0) return;
@@ -322,7 +322,7 @@ void mux_band_drag(struct mux *m, int d, int to) {
     long v[MUX_ZONE];
     int axis = !across;
     for (int c = 0; c < (across ? b.w : b.h); c++) v[c] = (long)b.ratio[axis][c] * 1000;
-    for (int j = first; j <= last; j++) {
+    for (int j = i; j <= i + 1; j++) {
         struct region p = part_of(r, across, k, n, j);
         int lo = across ? p.x0 : p.y0, hi = across ? p.x1 : p.y1;
         bool owns = false;

@@ -149,7 +149,7 @@ test_motion_ratios() {
   "$b" -dt --name motion --size 252 70 -- "$BACKMUX_TEST_REAL_BIN" shell --name first /bin/sh || return 1
   "$b" wait motion --match first --timeout 5000 || return 1
   "$b" layout load stack || return 1
-  check_motion_rows 16/17/33 || return 1
+  check_motion_rows 16/16/34 || return 1
   "$b" send motion -k C-Space -k = || return 1
   check_motion_rows 16/16/34 || return 1
   "$b" send motion --text $'\033[<0;20;35M\033[<32;20;39M\033[<32;20;43M\033[<32;20;47M\033[<0;20;47m' || return 1
@@ -158,7 +158,9 @@ test_motion_ratios() {
   "$b" resize motion 252 71 || return 1
   check_motion_rows 22/22/23 || return 1
   "$b" resize motion 252 72 || return 1
-  check_motion_rows 23/23/22 || return 1
+  check_motion_rows 22/23/23 || return 1
+  "$b" resize motion 252 73 || return 1
+  check_motion_rows 23/23/23 || return 1
   "$b" resize motion 252 70 || return 1
   check_motion_rows 22/22/22 || return 1
   "$b" resize motion 150 94 || return 1

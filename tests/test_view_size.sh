@@ -124,7 +124,7 @@ test_view_weights_in_proportion() {
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   [ "$(pane_cols vc)" = 19 ] && [ "$(pane_cols vb)" = 39 ] || { echo "the drag did not move the divider: vb $(pane_cols vb), vc $(pane_cols vc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save wv >/dev/null 2>&1 || return 1
-  grep -qx 'view 0 0 4 4' "$f" && grep -qx 'split 0 0 4 4 cols 333 333 167 167 rows 250 250 250 250' "$f" || { echo "the layout did not keep the size and the view's ratios" >&2; cat "$f" >&2; return 1; }
+  grep -qx 'view 0 0 4 4' "$f" && grep -qx 'split 0 0 4 4 cols 332 332 168 168 rows 250 250 250 250' "$f" || { echo "the layout did not keep the size and the view's ratios" >&2; cat "$f" >&2; return 1; }
   zoom_keys Left Left Up Up || return 1
   wait_viewsize "2 2" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
