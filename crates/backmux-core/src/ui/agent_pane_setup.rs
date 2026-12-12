@@ -406,6 +406,7 @@ mod tests {
     #[test]
     fn failed_start_clears_queued_prompt_and_pending_first_run_save() {
         let mut pane = AgentPane::new(None, Path::new("/tmp"), false);
+        pane.set_launch_policy(Some("system".into()));
         let (tx, rx) = mpsc::channel();
         pane.pending = Some(PendingTask::Start {
             agent_id: "agy".into(),
@@ -434,6 +435,11 @@ mod tests {
         assert!(pane.deferred_prompts.is_empty());
         assert_eq!(pane.take_restored_input().as_deref(), Some("do not leak me"));
         assert!(pane.pending_first_run_save.is_none());
+        assert_eq!(
+            pane.launch_policy.as_deref(),
+            Some("system"),
+            "chosen launch_policy must survive a failed default-agent start"
+        );
     }
 
     #[test]

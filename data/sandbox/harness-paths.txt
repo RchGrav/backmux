@@ -117,8 +117,19 @@ rw_entry auth.json
 rw_entry auth.lock
 rw_entry auth.json.lock
 rw_entry session_index.jsonl
+rw_entry session_index.jsonl.lock
 rw_entry slash_command_usage
+rw_entry slash_command_usage.json
+rw_entry slash_command_usage.lock
 rw_entry models_cache.json
+rw_entry version.json
+rw_entry installation_id
+rw_entry shell_snapshots
+rw_entry thread-writer-locks
+rw_entry tui-thread-reference-capabilities
+rw_entry mcp-oauth-locks
+rw_entry .sandbox_migration
+rw_entry .sqlite-maintenance.lock
 rw_entry *.sqlite*
 ro_placeholder_dir rules
 ro_placeholder_dir agents
@@ -133,6 +144,7 @@ tmpfs_entry app-server-control
 tmpfs_entry app-server-daemon
 tmpfs_entry cache
 tmpfs_entry tmp
+tmpfs_entry .tmp
 
 [harness:agy]
 # Antigravity agy and agy-acp-server (Google).

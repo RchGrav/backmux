@@ -141,7 +141,7 @@ impl AgentPane {
             }
         };
         match prepare_install_action(agent, method, &home, allow_local) {
-            PickerAction::Prompt(prompt) if prompt.confirm.has_sha256 => {
+            PickerAction::Prompt(prompt) => {
                 let name = agent.display_name().to_string();
                 self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
                 vec![TranscriptEntry::Notice(format!(

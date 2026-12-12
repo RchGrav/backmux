@@ -126,8 +126,18 @@ impl AgentPicker {
                         notice: registry_changed
                             .then(|| "registry changed; /agent to review".to_string()),
                     },
-                    AgentAvailability::InstalledNeedsAdapter { method, .. }
-                    | AgentAvailability::Available(method) => {
+                    AgentAvailability::InstalledNeedsAdapter { method, .. } => {
+                        match prepare_install_action(
+                            &entry.agent,
+                            &method,
+                            home,
+                            self.allow_local_archive,
+                        ) {
+                            PickerAction::Prompt(prompt) => PickerAction::InstallBackground(prompt),
+                            other => other,
+                        }
+                    }
+                    AgentAvailability::Available(method) => {
                         prepare_install_action(&entry.agent, &method, home, self.allow_local_archive)
                     }
                     AgentAvailability::Unsupported(why) => PickerAction::Notice(format!(

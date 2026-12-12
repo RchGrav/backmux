@@ -15,8 +15,8 @@ use ratatui::text::Line;
 use super::agent_conn::{ConnEvent, Connection};
 use super::agent_pane_setup::PendingFirstRunSave;
 use super::access_picker::AccessPicker;
-use super::agent_picker::{AgentPicker, InstallPrompt};
-use super::agent_tasks::{PendingTask, TaskFinished};
+use super::agent_picker::{AgentPicker, InstallPrompt, PickerAction};
+use super::agent_tasks::{PendingTask, StartOutcome, TaskFinished};
 use super::commands::TranscriptEntry;
 use super::config_picker::ConfigPicker;
 use super::diff_files::SessionDiffs;
@@ -152,7 +152,6 @@ impl AgentPane {
                 TaskFinished::Pending(t) => self.pending = Some(t),
                 TaskFinished::Disconnected(msg) => {
                     self.pending_first_run_save = None;
-                    self.launch_policy = None;
                     let mut out = vec![TranscriptEntry::Notice(msg.into())];
                     if let Some(note) = self.clear_deferred_prompts(
                         "Queued prompt could not be sent and was restored to the input.",
@@ -161,7 +160,12 @@ impl AgentPane {
                     }
                     return Some(out);
                 }
-                TaskFinished::Start(Ok((target, started, registry_changed, alias_note))) => {
+                TaskFinished::Start(Ok(StartOutcome::Started {
+                    target,
+                    started,
+                    registry_changed,
+                    alias_note,
+                })) => {
                     let mut entries = Vec::new();
                     if registry_changed {
                         entries.push(TranscriptEntry::Notice(
@@ -180,9 +184,15 @@ impl AgentPane {
                     }
                     return Some(entries);
                 }
+                TaskFinished::Start(Ok(StartOutcome::NeedsInstall(act))) => {
+                    let act = match act {
+                        PickerAction::Prompt(prompt) => PickerAction::InstallBackground(prompt),
+                        other => other,
+                    };
+                    return Some(self.finish_picker_action(act));
+                }
                 TaskFinished::Start(Err(msg)) => {
                     self.pending_first_run_save = None;
-                    self.launch_policy = None;
                     let mut out = vec![TranscriptEntry::Notice(msg)];
                     if let Some(note) = self.clear_deferred_prompts(
                         "Queued prompt could not be sent and was restored to the input.",
@@ -212,7 +222,6 @@ impl AgentPane {
                         }
                         Err(e) => {
                             self.pending_first_run_save = None;
-                            self.launch_policy = None;
                             vec![TranscriptEntry::Notice(format!("Install failed: {e}"))]
                         }
                     };
@@ -390,7 +399,6 @@ impl AgentPane {
     pub fn cancel(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {
             self.pending_first_run_save = None;
-            self.launch_policy = None;
             let mut out = vec![TranscriptEntry::Notice(task.cancel_and_notice().into())];
             if let Some(note) = self.clear_deferred_prompts(
                 "Queued prompt cancelled and restored to the input.",
@@ -409,7 +417,6 @@ impl AgentPane {
                 out.push(TranscriptEntry::Notice(note));
             }
             self.attached = None;
-            self.launch_policy = None;
             self.transcript_view.close();
             out.push(TranscriptEntry::Notice("Agent startup cancelled.".into()));
             if let Some(note) = self.clear_deferred_prompts(
