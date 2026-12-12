@@ -89,8 +89,8 @@ grep -q '<input type="range" data-scrub hidden ' "$TEST_ROOT/jog.html" || fail "
 grep -q '<output data-time hidden>' "$TEST_ROOT/jog.html" || fail "time should be hidden"
 grep -q '<label data-crt hidden ' "$TEST_ROOT/jog.html" || fail "crt should be hidden"
 grep -q 'function thJog(' "$TEST_ROOT/jog.html" || fail "missing thJog implementation"
-grep -q '−.001×' "$TEST_ROOT/jog.html" || fail "missing -.001x jog tick"
-grep -q 'Speed: +1.000×' "$TEST_ROOT/jog.html" || fail "missing jog speed readout"
+grep -q '−100×' "$TEST_ROOT/jog.html" || fail "missing -100x jog bound"
+grep -q '+1.00×' "$TEST_ROOT/jog.html" || fail "missing jog speed readout"
 
 # 7. Terminal behavior metadata: mouse reporting & agent harness.
 "$BM" manager export mouserec html "$TEST_ROOT/mouse.html" || fail "mouse html export"
