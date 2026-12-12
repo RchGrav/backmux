@@ -109,33 +109,71 @@ static long weight(const struct band *b, struct region r, struct region p, bool 
     return own ? own : all;
 }
 
-/* The n parts of a cut share s0 to s1 (one past), a line between two:
+/* Give each part its whole cells first. Award the remaining cells by
+ * fractional share, breaking ties by larger weight and then later pane. */
+static void apportion(const long *weight, int count, long sum, int cells, int *sizes) {
+    long rem[MUX_ZONE + 1];
+    int left = cells;
+    for (int i = 0; i < count; i++) {
+        sizes[i] = (int)(cells * weight[i] / sum);
+        rem[i] = cells * weight[i] % sum;
+        left -= sizes[i];
+    }
+    while (left-- > 0) {
+        int best = 0;
+        for (int i = 1; i < count; i++)
+            if (rem[i] > rem[best] || (rem[i] == rem[best] && weight[i] >= weight[best])) best = i;
+        sizes[best]++;
+        rem[best] = -1;
+    }
+}
+
+/* Keep equal halves together when a whole window can take the odd
+ * cell instead. Equal thirds differ by one in a layout's thousandths. */
+static void balance_halves(int origin, const int *k, int n, const int *span,
+                           const long *w, int *sizes) {
+    for (int i = 0; i < n; i++) {
+        if ((origin + k[i]) % 2 == 0 || span[i] != 1 || span[i + 1] != 1 ||
+            w[i] != w[i + 1] || abs(sizes[i] - sizes[i + 1]) != 1) continue;
+        for (int j = n; j >= 0; j--) {
+            if (span[j] < 2 || labs(w[j] - w[i]) > 1) continue;
+            int unequal = sizes[j] == sizes[i] ? i + 1 : i;
+            if (sizes[j] != sizes[i] && sizes[j] != sizes[i + 1]) continue;
+            int tmp = sizes[unequal];
+            sizes[unequal] = sizes[j];
+            sizes[j] = tmp;
+            break;
+        }
+    }
+}
+
+/* The parts of a cut share s0 to s1 (one past), a line between two:
  * each part's start and end (one past) into from and to. In the pure
  * grid they end on its quad boundaries. */
 static void share(const struct band *b, struct region r, bool across, const int *k, int n, int s0, int s1, int *from,
                   int *to) {
-    long w[MUX_ZONE + 1], sum = 0, cum = 0;
+    long w[MUX_ZONE + 1], sum = 0;
+    int sizes[MUX_ZONE + 1], span[MUX_ZONE + 1];
     int mn[MUX_ZONE + 1], need = 0, avail = s1 - s0 - n;
     for (int i = 0; i <= n; i++) {
         struct region p = part_of(r, across, k, n, i);
+        span[i] = across ? p.x1 - p.x0 : p.y1 - p.y0;
         w[i] = weight(b, r, p, across), sum += w[i];
         mn[i] = least(b, p, across), need += mn[i];
     }
-    bool fits = true;
-    for (int i = 0; i <= n; i++) { /* in proportion, so that two bands with the same ratios line up */
-        cum += w[i];
-        from[i] = i ? to[i - 1] + 1 : s0;
-        long near = (2 * avail * cum + sum - 1) / (2 * sum); /* rounded, half down */
-        to[i] = i == n ? s1 : b->m->grid ? b->grid[!across][k[i]] - 1 : s0 + (int)near + i;
-        fits = fits && to[i] - from[i] >= mn[i];
+    apportion(w, n + 1, sum, avail, sizes);
+    balance_halves(across ? b->m->vx : b->m->vy, k, n, span, w, sizes);
+    if (!b->m->grid && avail >= need) {
+        for (int i = 0; i <= n; i++) {
+            if (sizes[i] >= mn[i]) continue;
+            apportion(w, n + 1, sum, avail - need, sizes);
+            for (int j = 0; j <= n; j++) sizes[j] += mn[j];
+            break;
+        }
     }
-    if (fits || b->m->grid || avail < need) return;
-    cum = 0; /* each part its least, and what is left in proportion */
     for (int i = 0; i <= n; i++) {
-        int before = (int)((avail - need) * cum / sum);
-        cum += w[i];
         from[i] = i ? to[i - 1] + 1 : s0;
-        to[i] = i == n ? s1 : from[i] + mn[i] + (int)((avail - need) * cum / sum) - before;
+        to[i] = i == n ? s1 : b->m->grid ? b->grid[!across][k[i]] - 1 : from[i] + sizes[i];
     }
 }
 
@@ -189,7 +227,11 @@ static void lay(struct band *b, struct region r, int r0, int c0, int r1, int c1)
 /* The grid's quad starts on a screen of TOTAL cells: N quads at even size,
  * a line before each but the first; starts[N] one past the edge. */
 static void grid_starts(int total, int n, int *starts) {
-    for (int k = 0; k <= n; k++) starts[k] = (2 * (total - (n - 1)) * k + n - 1) / (2 * n) + k;
+    int avail = total - (n - 1);
+    for (int k = 0; k < n; k++) {
+        int extra = k - (n - avail % n);
+        starts[k] = (avail / n + 1) * k + (extra > 0 ? extra : 0);
+    }
     starts[n] = total + 1;
 }
 
@@ -198,7 +240,11 @@ static void band_init(struct band *b, struct mux *m, int rows, int cols) {
     mux_split_ratios(m, b->ratio[0], b->ratio[1]);
     for (int c = 0; c < b->w * b->h; c++) b->owned[c] = mux_view_place(m, m->vx + c % b->w, m->vy + c / b->w) != NULL;
     grid_starts(cols, b->w, b->grid[0]);
-    grid_starts(rows, b->h, b->grid[1]);
+    /* Every name bar below the first occupies a divider. Reserve the
+     * top bar before sharing content rows, including during a drag. */
+    int top = rows > 1 && mux_info_on(m);
+    grid_starts(rows - top, b->h, b->grid[1]);
+    for (int i = 0; i <= b->h; i++) b->grid[1][i] += top;
 }
 
 /* The screen of ROWS by COLS laid out from the quads in view (m->cell):
@@ -207,18 +253,35 @@ void mux_band_lay_out(struct mux *m, int rows, int cols) {
     struct band b;
     band_init(&b, m, rows, cols);
     m->nparts = m->ndiv = 0;
-    lay(&b, (struct region){0, 0, b.w, b.h}, 0, 0, rows, cols);
+    int top = b.grid[1][0];
+    lay(&b, (struct region){0, 0, b.w, b.h}, top, 0, rows, cols);
+    /* Include the top bar in the pane rectangles used by the compositor. */
+    if (top) {
+        for (int i = 0; i < m->nparts; i++)
+            if (m->part[i].r0 == top) m->part[i].r0 = 0;
+        for (int i = 0; i < m->ndiv; i++)
+            if (m->div[i].across && m->div[i].from == top) m->div[i].from = 0;
+    }
 }
 
 /* Divider d moved to screen column (or row) to: the ratios of the columns
  * (or rows) its two sides own change, their sum the same, so that it
- * lands there and no other divider of its cut moves; or evened out when
+ * lands there and preserves internal proportions; or evened out when
  * to is -1. Kept for the view in sight. */
 void mux_band_drag(struct mux *m, int d, int to) {
     if (d < 0 || d >= m->ndiv || m->grid) return;
     const struct mux_divider dv = m->div[d];
     struct band b;
     band_init(&b, m, m->arows, m->tcols);
+    /* Scale from the initial ratios throughout a drag. Repeatedly
+     * scaling rounded values shifts the dividers inside each window. */
+    if (m->adj_drag) {
+        int axis = !dv.across;
+        for (int c = 0; c < (dv.across ? b.w : b.h); c++) {
+            if (!m->adj_ratio[axis][c]) return;
+            b.ratio[axis][c] = m->adj_ratio[axis][c];
+        }
+    }
     struct region r = {dv.x0, dv.y0, dv.x1, dv.y1};
     int k[MUX_ZONE], n = 0, from[MUX_ZONE + 1], ends[MUX_ZONE + 1], i = 0;
     bool across;
@@ -226,30 +289,46 @@ void mux_band_drag(struct mux *m, int d, int to) {
     while (i < n && k[i] != dv.cut) i++;
     if (i == n || across != dv.across) return;
     share(&b, r, across, k, n, dv.s0, dv.s1, from, ends);
-    struct region L = part_of(r, across, k, n, i), R = part_of(r, across, k, n, i + 1);
-    long wl = weight(&b, r, L, across), wr = weight(&b, r, R, across), sum = 0, before = 0;
-    for (int j = 0; j <= n; j++) {
-        long w = weight(&b, r, part_of(r, across, k, n, j), across);
-        sum += w, before += j < i ? w : 0;
+    /* A divider between windows scales both adjacent windows. A
+     * divider inside a window changes only that window's split. */
+    int first = i, last = i + 1;
+    int origin = across ? m->vx : m->vy;
+    if ((origin + dv.cut) % 2 == 0) {
+        if (i && k[i - 1] == dv.cut - 1) first--;
+        if (i + 1 < n && k[i + 1] == dv.cut + 1) last++;
     }
-    long pair = wl + wr, a = pair / 2;
+    long side[2] = {0}, sum = 0, before = 0;
+    int minimum[2] = {0};
+    for (int j = 0; j <= n; j++) {
+        struct region p = part_of(r, across, k, n, j);
+        long w = weight(&b, r, p, across);
+        sum += w;
+        if (j < first) before += w;
+        else if (j <= last) {
+            side[j > i] += w;
+            minimum[j > i] += least(&b, p, across);
+        }
+    }
+    long pair = side[0] + side[1], a = pair / 2;
     if (to >= 0) {
-        int lo = from[i] + least(&b, L, across), hi = ends[i + 1] - least(&b, R, across) - 1;
+        int lo = from[first] + minimum[0] + i - first;
+        int hi = ends[last] - minimum[1] - (last - i);
         to = to > hi ? hi : to < lo ? lo : to;
         long avail = dv.s1 - dv.s0 - n;
+        if (avail <= 0) return;
         a = ((long)(to - dv.s0 - i) * sum * 2 + avail) / (2 * avail) - before;
     }
     a = a < 1 ? 1 : a > pair - 1 ? pair - 1 : a;
     long v[MUX_ZONE];
     int axis = !across;
     for (int c = 0; c < (across ? b.w : b.h); c++) v[c] = (long)b.ratio[axis][c] * 1000;
-    for (int side = 0; side < 2; side++) { /* the columns that make up each side's weight, scaled */
-        struct region p = side ? R : L;
+    for (int j = first; j <= last; j++) {
+        struct region p = part_of(r, across, k, n, j);
         int lo = across ? p.x0 : p.y0, hi = across ? p.x1 : p.y1;
         bool owns = false;
         for (int c = lo; c < hi; c++) owns = owns || live(&b, r, c, across);
         for (int c = lo; c < hi; c++)
-            if (!owns || live(&b, r, c, across)) v[c] = v[c] * (side ? pair - a : a) / (side ? wr : wl);
+            if (!owns || live(&b, r, c, across)) v[c] = v[c] * (j > i ? pair - a : a) / side[j > i];
     }
     mux_split_set(m, across, v);
 }

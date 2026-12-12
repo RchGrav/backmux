@@ -164,8 +164,13 @@ starts with equal ratios. Dragging a divider saves the adjusted ratios.
    0.25: two thirds and one third of the full width.
 2. **Each band of panes has its own dividers.** The divider in the example
    is at two thirds of the width, which is not a quad boundary, and the
-   bottom band has no divider. Dragging a divider changes the ratio of the
-   columns or rows on either side of it, in this view only.
+   bottom band has no divider. Dragging a divider between windows scales
+   both windows and preserves the split within each. For example, a view
+   with panes at 1A, 1D and 4D can show three full-width panes.
+   Give window 1 two thirds of the available rows. If 1A and 1D share
+   that window equally, each pane gets one third of the available rows.
+   Backmux reserves the name bars before dividing those rows. With 67
+   available rows the panes receive 22, 22 and 23 rows respectively.
 3. **A column or row that drops out** (no pane in it) is left out of the
    shares; its ratio is kept for when a pane returns.
 4. **`prefix =` toggles the grid**: even quad columns and rows, with every

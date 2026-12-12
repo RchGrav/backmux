@@ -7,7 +7,7 @@
  * succession give its two sides even shares again. The prefix then =
  * toggles the pure grid: every quad the same size and every divider on a
  * quad boundary; the ratios are kept and come back with the next prefix
- * then =. A press on a divider while the pure grid shows brings the
+ * then =. A drag on a divider while the pure grid shows brings the
  * ratios back first. */
 #include "mux.h"
 
@@ -29,6 +29,12 @@ static int dividers_at(const struct mux *m, int row, int col) {
 
 /* The dividers in hit to (row, col); to (-1, -1) evens them out. */
 static void move(struct mux *m, int hit, int row, int col) {
+    /* Restore on motion so the original press stays on the name bar.
+     * The divider index follows the same quad cuts in both layouts. */
+    if (m->grid) {
+        m->grid = false;
+        mux_relayout(m);
+    }
     if (hit & 0xff) mux_band_drag(m, (hit & 0xff) - 1, col);
     if (hit >> 8) {
         if (hit & 0xff) mux_relayout(m); /* the row line, from where the column line put things */
@@ -52,11 +58,7 @@ bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release) {
         struct pane *p = mux_pane_at(m, row, col);
         /* a name box is for typing a new name, not for dragging */
         if (hit && p && row == p->brow && col >= p->box_col && col < p->box_col + p->box_w) hit = 0;
-        if (hit && m->grid) {
-            m->grid = false;
-            mux_relayout(m);
-            hit = dividers_at(m, row, col);
-        }
+        if (hit) mux_split_ratios(m, m->adj_ratio[0], m->adj_ratio[1]);
         if (hit && hit == m->adj_last && m->now - m->adj_press_ms < ADJUST_DOUBLE_MS) {
             move(m, hit, -1, -1);
             hit = 0;

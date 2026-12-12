@@ -87,7 +87,7 @@ print(1 + min((i for i,x in enumerate(sys.stdin.readline()) if x=="│"), key=la
   "$b" layout save keep4 || return 1
   [ "$(grep -c '^split ' "$dir/keep4")" = 4 ] || { cat "$dir/keep4" >&2; return 1; }
   "$b" layout load start4 && "$b" layout load keep4 || return 1
-  for state in '0 24/12/62/62' '48 24/32/17/24' '32 41/41/32/25' '48 61/61/38/38' '32 24/12/62/62'; do
+  for state in '0 18/18/62/62' '48 28/28/20/21' '32 41/41/28/29' '48 61/61/38/38' '32 18/18/62/62'; do
     read -r x widths <<<"$state"
     if [ "$x" -ne 0 ]; then
       "$b" send motion --text "$(printf '\033[<0;%d;11M\033[<0;%d;11m' "$x" "$x")" || return 1
@@ -131,5 +131,45 @@ test_motion_controls() {
   "$b" wait motion --match '[-] ─ 5A' --timeout 5000 || return 1
   "$b" wait motion --match '[|] ─ 1A' --timeout 5000 || return 1
   [ "$(pane_cols gc)" = 120 ] || return 1
+  "$b" end motion ga gb gc first >/dev/null 2>&1 || true
+}
+
+check_motion_rows() {
+  local got
+  "$BACKMUX_TEST_BIN" wait motion --idle 160 --timeout 4000 || return 1
+  got="$(pane_rows ga)/$(pane_rows gb)/$(pane_rows gc)"
+  [ "$got" = "$1" ] || { echo "Expected $1 rows, got $got" >&2; return 1; }
+}
+
+test_motion_ratios() {
+  local b="$BACKMUX_TEST_BIN" dir="$HOME/.config/backmux/layouts"
+  mkdir -p "$dir" || return 1
+  printf '# Backmux layout 7\nview 0 0 2 4\nwide 1\npane 1A ga\npane 1D gb\npane 4D gc\n' >"$dir/stack" || return 1
+  actor_chown "$HOME/.config" || return 1
+  "$b" -dt --name motion --size 252 70 -- "$BACKMUX_TEST_REAL_BIN" shell --name first /bin/sh || return 1
+  "$b" wait motion --match first --timeout 5000 || return 1
+  "$b" layout load stack || return 1
+  check_motion_rows 16/17/33 || return 1
+  "$b" send motion -k C-Space -k = || return 1
+  check_motion_rows 16/16/34 || return 1
+  "$b" send motion --text $'\033[<0;20;35M\033[<32;20;39M\033[<32;20;43M\033[<32;20;47M\033[<0;20;47m' || return 1
+  check_motion_rows 22/22/22 || return 1
+  "$b" layout save thirds || return 1
+  "$b" resize motion 252 71 || return 1
+  check_motion_rows 22/22/23 || return 1
+  "$b" resize motion 252 72 || return 1
+  check_motion_rows 23/23/22 || return 1
+  "$b" resize motion 252 70 || return 1
+  check_motion_rows 22/22/22 || return 1
+  "$b" resize motion 150 94 || return 1
+  check_motion_rows 30/30/30 || return 1
+  "$b" send motion --text $'\033[<0;20;32M\033[<32;20;22M\033[<0;20;22m' || return 1
+  check_motion_rows 20/40/30 || return 1
+  "$b" send motion --text $'\033[<0;20;63M\033[<32;20;55M\033[<32;20;48M\033[<0;20;48m' || return 1
+  check_motion_rows 15/30/45 || return 1
+  "$b" resize motion 252 70 || return 1
+  check_motion_rows 11/22/33 || return 1
+  "$b" layout load thirds || return 1
+  check_motion_rows 22/22/22 || return 1
   "$b" end motion ga gb gc first >/dev/null 2>&1 || true
 }

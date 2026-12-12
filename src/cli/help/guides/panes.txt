@@ -43,7 +43,9 @@ row or column at a time. A screen with no pane on it says
 
 Each view keeps separate divider positions for each combination of [|]
 and [-] settings. Each band of panes has its own dividers.
-Drag a divider to resize the panes on its two sides.
+Drag a divider inside a window to change the split between panes.
+Drag the divider between two windows to resize both windows.
+Each window keeps its internal proportions as its size changes.
 Press the divider twice to even out the two sides. Ctrl-Space = gives
 all quads equal space. Press Ctrl-Space = again to restore the divider
 positions. With Slide on, programs resize as dividers move. When you

@@ -195,6 +195,7 @@ struct mux {
     struct mux_splits splits[MUX_ZONES];
     bool grid;
     int adj_drag, adj_last;
+    int adj_ratio[2][MUX_ZONE];
     int64_t adj_press_ms;
     /* the slide (mux_slide.c): the frame before the view moved, the one
      * after, how far it moved (quadrants) and since when */
