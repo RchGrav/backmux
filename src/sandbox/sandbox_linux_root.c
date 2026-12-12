@@ -158,7 +158,7 @@ static int mount_etc_and_run(const char *newroot, char *err, size_t err_cap) {
         goto out;
     }
     if (resolv_fd >= 0 && resolv_run_rel[0]) {
-        if (mount("tmpfs", dst_run, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=64k") != 0) {
+        if (mount("tmpfs", dst_run, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=1m") != 0) {
             backmux_sandbox_set_err(err, err_cap, "failed to mount /run tmpfs: %s", strerror(errno));
             rc = -1;
             goto out;

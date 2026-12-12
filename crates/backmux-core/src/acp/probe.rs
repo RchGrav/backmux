@@ -214,6 +214,10 @@ fn supports_auth_status(result: &Value) -> bool {
 
 /// Unified check for whether an ACP JSON-RPC error indicates sign-in is required.
 pub fn is_auth_required_rpc(code: Option<i64>, message: &str, data: Option<&Value>) -> bool {
+    let msg = message.to_ascii_lowercase();
+    if msg.starts_with("acp i/o error:") {
+        return false;
+    }
     if code == Some(ERR_AUTH_REQUIRED) {
         return true;
     }
@@ -227,7 +231,6 @@ pub fn is_auth_required_rpc(code: Option<i64>, message: &str, data: Option<&Valu
             }
         }
     }
-    let msg = message.to_ascii_lowercase();
     msg.contains("auth_required")
         || msg.contains("authentication required")
         || msg.contains("not authenticated")

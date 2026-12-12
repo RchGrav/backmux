@@ -3,6 +3,7 @@
 #include "sandbox_internal.h"
 
 #ifdef __linux__
+#include <sys/mount.h>
 
 static bool is_system_ro_path(const char *path) {
     static const char *const sys_dirs[] = {
@@ -64,20 +65,41 @@ static int ensure_symlink_in_newroot(const char *newroot, const char *abs_link,
     char parent[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(parent, sizeof(parent), "%s", dst) != 0) return -1;
     char *slash = strrchr(parent, '/');
+    char dst_run[BACKMUX_PATH_MAX] = "";
+    bool unlocked_run = false;
+    int rc = 0;
     if (slash && slash > parent) {
         *slash = '\0';
         if (backmux_sandbox_mkdir_p(parent, 0755) != 0) {
-            backmux_sandbox_set_err(err, err_cap, "failed to create program symlink parent '%s': %s",
-                                    parent, strerror(errno));
-            return -1;
+            if (errno == EROFS && backmux_sandbox_path_is_under(abs_link, "/run") &&
+                backmux_sandbox_join_newroot(newroot, "/run", dst_run, sizeof(dst_run)) == 0 &&
+                mount(NULL, dst_run, NULL, MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=1m,nr_inodes=64") == 0) {
+                unlocked_run = true;
+                if (backmux_sandbox_mkdir_p(parent, 0755) != 0) {
+                    backmux_sandbox_set_err(err, err_cap, "failed to create program symlink parent '%s': %s",
+                                            parent, strerror(errno));
+                    rc = -1;
+                }
+            } else {
+                backmux_sandbox_set_err(err, err_cap, "failed to create program symlink parent '%s': %s",
+                                        parent, strerror(errno));
+                return -1;
+            }
         }
     }
-    if (symlink(link_target, dst) != 0 && errno != EEXIST) {
+    if (rc == 0 && symlink(link_target, dst) != 0 && errno != EEXIST) {
         backmux_sandbox_set_err(err, err_cap, "failed to create program symlink '%s': %s",
                                 dst, strerror(errno));
-        return -1;
+        rc = -1;
     }
-    return 0;
+    if (unlocked_run) {
+        if (mount(NULL, dst_run, NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0 &&
+            rc == 0) {
+            backmux_sandbox_set_err(err, err_cap, "failed to re-lock /run read-only: %s", strerror(errno));
+            rc = -1;
+        }
+    }
+    return rc;
 }
 
 static int expose_one_executable(const struct backmux_sandbox_cfg *cfg,
