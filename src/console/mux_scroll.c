@@ -29,6 +29,7 @@
  * bar. */
 #include "mux_th.h"
 #include "backmux/recording.h"
+#include "th_rec.h"
 
 #define SCROLL_BAR_MS 1500 /* the bar hides this long after the last scroll */
 #define SCROLL_WHEEL_ROWS 3
@@ -37,6 +38,11 @@ struct mux_scroll {
     struct pane *pane;
     struct mux_th_src src;
     th_reader *r;
+    struct backmux_moves moves;
+    bool spatial;                 /* true: PTY screen-mode spatial scrollback (scoped to active app) */
+    uint64_t spatial_max;         /* evicted rows available within active app launch boundary */
+    uint64_t spatial_up;          /* current upward scroll offset in spatial mode (0 = live) */
+    uint64_t drawn_spatial_up;
     th_state *view;
     struct backmux_snapshot frame;
     uint64_t first, last;         /* the lines the recording holds */
@@ -92,7 +98,37 @@ static uint64_t row_of(struct mux_scroll *s, uint64_t line, uint64_t g) {
 /* Reads what the broker has written since, and where the end is now. */
 static bool refresh(struct mux_scroll *s) {
     uint64_t at = 0;
-    if (!s->r || !mux_th_refresh(&s->src, s->r, NULL) || th_reader_committed_end(s->r, &at) != TH_OK) return false;
+    if (s->moves.play) (void)mux_th_refresh(&s->src, s->r, &s->moves);
+    else if (!s->r || !mux_th_refresh(&s->src, s->r, NULL)) return false;
+    if (s->r) (void)th_reader_committed_end(s->r, &at);
+
+    /* Interactive PTY screen-mode apps (e.g. Gemini, Claude, Codex, TUIs) keep
+     * scrollback strictly scoped to the active application's spatial history
+     * and never transition into the parent shell's .thst text lines. */
+    if (s->moves.play) {
+        uint64_t m_origin = 0, m_end = 0;
+        struct backmux_screen_modes modes = {0};
+        if (s->pane && s->pane->scr) backmux_screen_modes(s->pane->scr, &modes);
+        bool has_moves = th_play_range(s->moves.play, &m_origin, &m_end) == TH_OK && m_end > m_origin;
+        uint64_t f0 = 0, l0 = 0;
+        bool has_lines = s->r && th_reader_line_range(s->r, &f0, &l0) == TH_OK && f0 > 0 && l0 >= f0;
+        if (has_moves && (modes.alt_screen || !has_lines || m_end >= at)) {
+            uint64_t count = 0;
+            if (th_play_scrollback_count(s->moves.play, &count) == TH_OK) {
+                if (!s->spatial || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) {
+                    s->drawn = false;
+                }
+                s->spatial = true;
+                s->spatial_max = count;
+                if (s->spatial_up > s->spatial_max) s->spatial_up = s->spatial_max;
+                s->end_cols = s->cols;
+                s->end_rows = s->rows;
+                return true;
+            }
+        }
+    }
+    if (!s->r) return false;
+    s->spatial = false;
     /* Nothing new and the same size: the end is where it was. Finding it
      * lays out a screen, the larger part of a wheel step's cost. */
     if (at && at == s->end_at && s->cols == s->end_cols && s->rows == s->end_rows) return true;
@@ -165,6 +201,21 @@ static void scroll_by(struct mux *m, int n) {
         return;
     }
     (void)refresh(s);
+    if (s->spatial) {
+        if (n < 0) {
+            uint64_t step = (uint64_t)(-n);
+            s->spatial_up = s->spatial_up + step > s->spatial_max ? s->spatial_max : s->spatial_up + step;
+        } else if (n > 0) {
+            if ((uint64_t)n >= s->spatial_up) {
+                mux_scroll_leave(m);
+                return;
+            }
+            s->spatial_up -= (uint64_t)n;
+        }
+        s->shown_ms = mux_mono_ms();
+        m->dirty = true;
+        return;
+    }
     for (int i = 0; i < -n && row_up(s); i++) {}
     for (int i = 0; i < n; i++)
         if (!row_down(s)) {
@@ -178,6 +229,7 @@ static void scroll_by(struct mux *m, int n) {
 void mux_scroll_leave(struct mux *m) {
     struct mux_scroll *s = m->scroll;
     if (!s) return;
+    backmux_moves_close(&s->moves);
     if (s->r) th_reader_close(s->r);
     mux_th_close(&s->src);
     th_state_destroy(s->view);
@@ -195,6 +247,21 @@ static void start_scrolling(struct mux *m) {
         mux_notice(m, "No recorded text. Try prefix , for playback.");
         return;
     }
+    if (s->spatial) {
+        if (s->spatial_max == 0) {
+            /* No scrollback history yet in this application: leave display unchanged. */
+            mux_scroll_leave(m);
+            return;
+        }
+        s->ready = true;
+        s->spatial_up = 0;
+        if (s->initial_home) {
+            s->spatial_up = s->spatial_max;
+            s->shown_ms = mux_mono_ms();
+            m->dirty = true;
+        } else scroll_by(m, s->initial_step);
+        return;
+    }
     s->top_line = s->initial_home ? s->first : s->end_line;
     s->top_glyph = s->initial_home ? 0 : s->end_glyph;
     s->ready = true;
@@ -207,8 +274,8 @@ static void start_scrolling(struct mux *m) {
 /* The reader, or the stream to the pane's machine connecting. */
 static void opened(struct mux *m) {
     struct mux_scroll *s = m->scroll;
-    if (!s->r && s->pending.deadline) return;
-    if (!s->r) {
+    if (!s->r && !s->moves.play && s->pending.deadline) return;
+    if (!s->r && !s->moves.play) {
         mux_scroll_leave(m);
         mux_notice(m, "Cannot open recording. Check Records.");
         return;
@@ -234,6 +301,7 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
     s->initial_step = -(rows_up < 0 ? (s->rows > 1 ? s->rows - 1 : 1) : rows_up);
     if (th_state_create(&s->view, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) s->view = NULL;
     s->r = s->view ? mux_th_open(m, p, &s->src, &s->pending) : NULL;
+    if (s->view && !s->pending.connecting) mux_th_moves(m, p, &s->src, &s->moves);
     opened(m);
     m->dirty = true;
 }
@@ -295,21 +363,21 @@ bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (!s->dragging && inside && !release && (b & 35) == 0 && col == p->col + p->cols - 1 &&
         m->now - s->shown_ms < SCROLL_BAR_MS) s->dragging_thumb = true;
     if (s->dragging_thumb) {
-        int height = p->rows - 1;
-        int y = row - p->row;
+        int height = p->rows - 1, y = row - p->row;
         if (y < 0) y = 0;
         if (y > height) y = height;
-        uint64_t span = s->end_line - s->first;
+        uint64_t span = s->spatial ? s->spatial_max : s->end_line - s->first;
         uint64_t offset = height ? span / (uint64_t)height * (uint64_t)y +
                                   span % (uint64_t)height * (uint64_t)y / (uint64_t)height : 0;
-        s->top_line = s->first + offset;
-        s->top_glyph = y == height ? s->end_glyph : 0;
+        if (s->spatial) s->spatial_up = s->spatial_max - offset;
+        else { s->top_line = s->first + offset; s->top_glyph = y == height ? s->end_glyph : 0; }
         s->shown_ms = m->now;
         s->dragging_thumb = !release;
         m->dirty = true;
-        if (release && at_end(s)) mux_scroll_leave(m);
+        if (release && (s->spatial ? s->spatial_up == 0 : at_end(s))) mux_scroll_leave(m);
         return true;
     }
+    if (s->spatial) return inside;
     if (!s->dragging && (!inside || (b & 35) != 0 || release)) return inside;
     if (position_selection(s, row - p->row, col - p->col) && !s->dragging) {
         s->anchor = s->cursor;
@@ -362,8 +430,12 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         s->initial_home = true;
     } else if (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~")) {
         (void)refresh(s);
-        s->top_line = s->first;
-        s->top_glyph = 0;
+        if (s->spatial) {
+            s->spatial_up = s->spatial_max;
+        } else {
+            s->top_line = s->first;
+            s->top_glyph = 0;
+        }
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
     } else if ((n == 1 && (k[0] == 0x1b || k[0] == 'q')) || seq_is(k, n, "\x1b[F") || seq_is(k, n, "\x1bOF") || seq_is(k, n, "\x1b[4~")) {
@@ -401,6 +473,8 @@ int64_t mux_scroll_due(struct mux *m) {
         if (mux_th_waiting(&m->scroll->pending, &m->scroll->src, m->scroll->r, m->now)) return 10;
         if (!m->scroll->r) { /* the stream is up, or failed */
             m->scroll->r = mux_th_open(m, m->scroll->pane, &m->scroll->src, &m->scroll->pending);
+            if (!m->scroll->moves.play && !m->scroll->pending.connecting)
+                mux_th_moves(m, m->scroll->pane, &m->scroll->src, &m->scroll->moves);
             opened(m);
             return m->scroll && m->scroll->pending.deadline ? 10 : 0;
         }
@@ -420,12 +494,14 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
     static const char *const eighth[9] = {"", "\xe2\x96\x81", "\xe2\x96\x82", "\xe2\x96\x83", "\xe2\x96\x84",
                                           "\xe2\x96\x85", "\xe2\x96\x86", "\xe2\x96\x87", "\xe2\x96\x88"};
     int h = p->rows, col = p->col + p->cols - 1;
-    uint64_t total = s->last - s->first + 1, span8 = (uint64_t)h * 8;
+    uint64_t total = s->spatial ? s->spatial_max + (uint64_t)h : s->last - s->first + 1;
+    uint64_t span8 = (uint64_t)h * 8;
     if (total < (uint64_t)h) total = (uint64_t)h;
     uint64_t len8 = span8 * (uint64_t)h / total;
     if (len8 < 8) len8 = 8;
     if (len8 > span8) len8 = span8;
-    uint64_t above = s->top_line - s->first, end = s->end_line - s->first;
+    uint64_t above = s->spatial ? s->spatial_max - s->spatial_up : s->top_line - s->first;
+    uint64_t end = s->spatial ? s->spatial_max : s->end_line - s->first;
     uint64_t top8 = end ? (span8 - len8) * (above < end ? above : end) / end : 0;
     for (int i = 0; i < h; i++) {
         uint64_t a = (uint64_t)i * 8, b = a + 8;
@@ -468,11 +544,24 @@ static void highlight(struct mux_scroll *s) {
 bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != p || !s->ready) return false;
-    if (p->cols != s->cols || p->rows != s->rows) { /* the pane was resized: the same text, reflowed */
+    if (p->cols != s->cols || p->rows != s->rows) {
         s->cols = p->cols;
         s->rows = p->rows;
-        s->top_glyph = row_of(s, s->top_line, s->top_glyph);
+        if (!s->spatial) s->top_glyph = row_of(s, s->top_line, s->top_glyph);
         (void)refresh(s);
+    }
+    if (s->spatial) {
+        if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
+            s->drawn = false;
+            if (th_play_scrollback_view(s->moves.play, s->spatial_up, (uint32_t)s->rows, (uint32_t)s->cols, s->view) != TH_OK ||
+                !backmux_recording_snapshot(s->view, &s->frame))
+                return false;
+            s->drawn_spatial_up = s->spatial_up;
+            s->drawn = true;
+        }
+        comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
+        if (m->now - s->shown_ms < SCROLL_BAR_MS) draw_bar(m, s, p);
+        return true;
     }
     struct mux_copy_point top = {s->top_line, s->top_glyph};
     if (!s->drawn || !s->frame.cells || memcmp(&top, &s->drawn_top, sizeof(top)) ||

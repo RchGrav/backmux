@@ -204,7 +204,7 @@ struct th_writer;
 int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through);
 /* The Zstandard level of a closed format-5 chunk (NAME.th5): high, since a
  * chunk is compressed once, on a thread of its own. */
-#define BACKMUX_MOVES_LEVEL 19
+#define BACKMUX_MOVES_LEVEL 12
 void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen *screen,
                           void (*feed)(void *, const char *, size_t), void *context,
                           unsigned channel, const char *buf, size_t len);
