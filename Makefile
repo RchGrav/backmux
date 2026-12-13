@@ -115,7 +115,7 @@ TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
 TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 TH_SRCS := $(wildcard crates/libth/src/*.rs crates/libth/src/rec/*.rs crates/libth/src/rec/*/*.rs crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux_core.a
-CORE_SRCS := crates/backmux-core/src/mcp/actions.json $(wildcard crates/backmux-core/src/*.rs crates/backmux-core/src/*/*.rs) crates/backmux-core/Cargo.toml Cargo.toml Cargo.lock
+CORE_SRCS := crates/backmux-core/src/mcp/actions.json $(wildcard crates/backmux-core/src/*.rs crates/backmux-core/src/*/*.rs crates/backmux-core/src/*/*/*.rs) crates/backmux-core/Cargo.toml Cargo.toml Cargo.lock
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(wildcard crates/backmux-app/src/*.rs) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # The linker drops what backmux never reaches. Why: the library carries all
