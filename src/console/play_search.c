@@ -1,0 +1,255 @@
+#include "mux.h"
+#include "play_search.h"
+#include "backmux/recording.h"
+
+void play_search_close(struct play_search *s) {
+    if (s->watching) backmux_event_watch_close(&s->watch);
+    th_search_close(s->worker);
+    th_state_destroy(s->exact);
+    free(s->map);
+    *s = (struct play_search){0};
+}
+
+static void edit(struct play_search *s, int action, const th_hit *hit) {
+    if (s->worker) th_search_edit(s->worker, s->query, action, hit, s->height > 0 ? (size_t)s->height : 20, ++s->generation);
+}
+
+void play_search_open(struct play_search *s, const char *path, th_scope scope) {
+    if (s->worker && scope.row < 0 && !s->open) {
+        s->open = true;
+        return;
+    }
+    play_search_close(s);
+    s->open = true;
+    s->scope = scope;
+    if (path && *path) {
+        backmux_event_watch_init(&s->watch);
+        s->watching = true;
+        (void)backmux_event_watch_add_file(&s->watch, -1, path);
+        s->worker = th_search_open(path, scope);
+    }
+    edit(s, scope.row < 0 && scope.center == scope.end ? 3 : 0, NULL);
+}
+
+bool play_search_key(struct play_search *s, const unsigned char *key, size_t n) {
+    if (!s->open || !n) return false;
+    if (s->help) { s->help = false; return true; }
+    if (key[0] == 6 && s->worker && s->scope.row >= 0) {
+        s->scope.row = s->scope.col = -1;
+        th_search_source(s->worker, s->scope);
+        edit(s, 0, NULL);
+        return true;
+    }
+    if (key[0] == 8) {s->help = true; return true;}
+    if (key[0] == 22) {s->quote = true; return true;}
+    bool literal = s->quote;
+    s->quote = false;
+    int action = 0;
+    if (key[0] == 27 && n > 1) {
+        switch (key[n - 1]) {
+        case 'A': action = -1; break;
+        case 'B': action = 1; break;
+        case 'H': action = -3; break;
+        case 'F': action = 3; break;
+        case '~': action = key[2] == '5' ? -2 : key[2] == '6' ? 2 : key[2] == '1' ? -3 : 3; break;
+        default: return true;
+        }
+    } else if (s->going) {
+        size_t len = strlen(s->number);
+        if (key[0] == 27) s->going = false;
+        else if (key[0] == 13) {
+            th_hit h = {.line = strtoull(s->number, NULL, 10)};
+            edit(s, 7, &h);
+            s->going = false;
+        } else if (key[0] == 127 && len) s->number[len - 1] = 0;
+        else if (key[0] >= '0' && key[0] <= '9' && len + 1 < sizeof(s->number)) {
+            s->number[len] = (char)key[0];
+            s->number[len + 1] = 0;
+        }
+        return true;
+    } else {
+        size_t len = strlen(s->query);
+        switch (key[0]) {
+        case 27: case 3: s->open = false; return true;
+        case 10: case 13:
+            if (s->worker && s->page.generation == s->generation &&
+                th_search_row(s->worker, s->page.selected, &s->hit)) {
+                s->open = false;
+                s->landed = true;
+            }
+            return true;
+        case 7: s->going = true; s->number[0] = 0; return true;
+        case 12: s->numbers = !s->numbers; return true;
+        case 20: s->stamp = (s->stamp + 1) % 3; return true;
+        case 21: s->zone = (s->zone + 1) % 3; return true;
+        case 23: s->wrap = !s->wrap; return true;
+        case 25: s->source = !s->source; return true;
+        case 26: action = 5; break;
+        case 18: action = 6; s->query[0] = 0; break;
+        case ' ':
+            if (!literal) action = 4;
+            else if (len + 1 < sizeof(s->query)) {s->query[len] = ' '; s->query[len + 1] = 0;}
+            break;
+        case 127:
+            if (len) {
+                do { --len; } while (len && (s->query[len] & 0xc0) == 0x80);
+                s->query[len] = 0;
+            }
+            break;
+        default:
+            if (key[0] < 32 || len + n >= sizeof(s->query)) return true;
+            memcpy(s->query + len, key, n);
+            s->query[len + n] = 0;
+        }
+    }
+    th_hit example;
+    const th_hit *selected = NULL;
+    if (action == 4 && s->worker && s->page.generation == s->generation &&
+        th_search_row(s->worker, s->page.selected, &example)) selected = &example;
+    edit(s, action, selected);
+    return true;
+}
+
+bool play_search_mouse(struct play_search *s, int b, int row, int col) {
+    if (!s->open || row < s->top || row >= s->top + s->height || col < s->left || col >= s->left + s->width)
+        return false;
+    if (b & 64) edit(s, b & 1 ? 1 : -1, NULL);
+    else if (!(b & 35) && s->worker && s->map) {
+        th_hit h;
+        if (th_search_row(s->worker, s->map[row - s->top], &h)) edit(s, 4, &h);
+    }
+    return true;
+}
+
+bool play_search_frame(struct play_search *s, th_reader *reader, th_play *play, struct backmux_snapshot *frame,
+                       int cols, int rows) {
+    if (!s->landed) return false;
+    if (!s->exact && th_state_create(&s->exact, 1, 1) != TH_OK) return false;
+    return th_search_frame(s->hit, reader, play, s->exact, cols, rows) == TH_OK &&
+           backmux_recording_snapshot(s->exact, frame);
+}
+
+static void prefix(struct play_search *s, th_hit h, char out[128]) {
+    char stamp[64] = "", number[32] = "";
+    if (s->stamp) {
+        if (s->zone == 2) snprintf(stamp, sizeof(stamp), "%.3fs ", (double)(h.at - s->scope.start) / 1e9);
+        else {
+            time_t t = (time_t)(h.at / 1000000000);
+            struct tm tm;
+            if (s->zone ? gmtime_r(&t, &tm) : localtime_r(&t, &tm))
+                strftime(stamp, sizeof(stamp), s->stamp == 1 ? "%T " : "%F %T ", &tm);
+        }
+    }
+    if (s->numbers) snprintf(number, sizeof(number), "%llu ", (unsigned long long)h.line);
+    snprintf(out, 128, "%s%s%s", stamp, number, s->source ? (h.logical ? "Line " : "Screen ") : "");
+}
+
+static size_t fit(const char *text, int width) {
+    size_t i = 0, len = strlen(text);
+    while (i < len) {
+        uint32_t cp;
+        size_t n = comp_utf8_next(text + i, len - i, &cp);
+        width -= cp < 128 ? 1 : backmux_char_width(cp);
+        if (width < 0) break;
+        i += n;
+    }
+    return i;
+}
+
+void play_search_draw(struct play_search *s, struct compositor *c, int y, int x, int rows, int cols,
+                      uint64_t at, uint64_t end) {
+    if (!s->open || rows < 2 || cols < 2) return;
+    if (s->worker) {
+        s->page = th_search_page(s->worker);
+        if (s->page.done && s->page.generation == s->generation &&
+            (s->scope.end != end || (s->scope.row >= 0 && s->scope.center != at && !s->landed))) {
+            s->scope.end = end;
+            s->scope.center = at;
+            th_search_source(s->worker, s->scope);
+            s->page.done = false;
+            edit(s, 0, NULL);
+        }
+    }
+    const struct comp_style normal = {0, 252, 234}, focus = {BACKMUX_ATTR_BOLD, 231, 24}, bar = {0, 159, 236};
+    uint16_t *b = s->page.bounds;
+    s->top = b[0]; s->left = b[1];
+    int bottom = b[2] < rows - 2 ? b[2] : rows - 2;
+    int right = b[3] < cols - 1 ? b[3] : cols - 1;
+    if (!s->page.generation) { bottom = rows - 2; right = cols - 1; }
+    bool absent = s->scope.row >= 0 && (!s->page.generation || b[0] == UINT16_MAX);
+    if (absent) {
+        s->top = 0;
+        bottom = -1;
+    }
+    int height = bottom - s->top + 1;
+    s->width = right - s->left + 1;
+    if (height < 0 || s->width < 1) height = 0;
+    if (height != s->height) {
+        free(s->map);
+        s->map = height ? calloc((size_t)height, sizeof(*s->map)) : NULL;
+        s->height = height;
+        edit(s, 0, NULL);
+    }
+    for (int i = 0; i < height; i++) {
+        if (s->map) s->map[i] = SIZE_MAX;
+        comp_fill(c, y + s->top + i, x + s->left, s->width, &normal);
+    }
+    if (s->help) {
+        const char *compact[] = {
+            "Search controls", "Type to refine", "Backspace to broaden", "Space or click to exclude",
+            "Ctrl-Z undo   Ctrl-R reset", "Ctrl-F whole recording", "Up Down Home End", "Enter seek   Esc close",
+            "f returns to results"
+        };
+        const char *help[] = {
+            "Search controls", "Type to refine   Backspace to broaden   Ctrl-V Space for a space",
+            "Space or click excludes similar rows   Ctrl-Z undoes the last exclusion",
+            "Ctrl-R resets the query and exclusions   Ctrl-G selects a line or row",
+            "Up Down PgUp PgDn move   Home selects the first match   End follows the newest",
+            "Ctrl-L numbers   Ctrl-T timestamp   Ctrl-U time zone or elapsed",
+            "Ctrl-W wrapping   Ctrl-Y source   Enter seeks   Esc closes   f returns",
+            "Ctrl-F switches from region history to the whole recording",
+            "Ctrl-P play or pause   Ctrl-B rewind   Ctrl-N forward"
+        };
+        const char **keys = s->width < 78 ? compact : help;
+        int count = s->width < 78 ? (int)(sizeof(compact) / sizeof(*compact)) : (int)(sizeof(help) / sizeof(*help));
+        for (int i = 0; i < height && i < count; i++)
+            comp_text(c, y + s->top + i, x + s->left, s->width, keys[i], strlen(keys[i]), &normal);
+    }
+    int line = s->help ? height : 0;
+    for (size_t i = s->wrap ? s->page.selected : 0; s->worker && line < height; i++) {
+        th_hit h;
+        const char *t = th_search_row(s->worker, i, &h);
+        if (!t) break;
+        char label[128];
+        prefix(s, h, label);
+        const struct comp_style *style = i == s->page.selected ? &focus : &normal;
+        do {
+            int row = y + s->top + line, col = x + s->left;
+            if (s->map) s->map[line] = i;
+            comp_fill(c, row, col, s->width, style);
+            int used = comp_text(c, row, col, s->width, label, strlen(label), style);
+            size_t n = fit(t, s->width - used);
+            const char *match = s->query[0] ? strstr(t, s->query) : NULL;
+            if (match && (size_t)(match - t) + strlen(s->query) <= n) {
+                const struct comp_style mark = {BACKMUX_ATTR_BOLD, 222, style->bg};
+                used += comp_text(c, row, col + used, s->width - used, t, (size_t)(match - t), style);
+                used += comp_text(c, row, col + used, s->width - used, match, strlen(s->query), &mark);
+                match += strlen(s->query);
+                comp_text(c, row, col + used, s->width - used, match, n - (size_t)(match - t), style);
+            } else comp_text(c, row, col + used, s->width - used, t, n, style);
+            line++;
+            t += n;
+            label[0] = 0;
+            if (!n) break;
+        } while (s->wrap && *t && line < height);
+    }
+    char msg[768];
+    const char *state = !s->worker ? "Unavailable" : s->page.failed ? "Read error" :
+        !s->page.done || s->page.generation != s->generation ? "Searching" : !s->page.count ? "No matches" : "Ready";
+    snprintf(msg, sizeof(msg), " %s %s  %s  Exclusions %zu  %s",
+             s->going ? "Line" : s->scope.row >= 0 ? "History" : "Find", s->going ? s->number : s->query,
+             state, s->page.examples, cols < 88 ? "Space exclude  Enter seek  Ctrl-H help" :
+             "Space exclude  Enter seek  Esc close  Ctrl-H help");
+    comp_fill(c, y + rows - 1, x, cols, &bar);
+    comp_text(c, y + rows - 1, x, cols, msg, strlen(msg), &bar);
+}

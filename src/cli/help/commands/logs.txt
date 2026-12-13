@@ -20,8 +20,10 @@ before this invocation such as 1h30m. Time filters require capture metadata.
 Type in the viewer to search the available output. Press Space to hide
 lines similar to the selected line. Press Ctrl-V then Space to add a
 space to the search. Backspace removes the last search character. Ctrl-R
-clears the search and exclusions. With --view --follow, this includes
-newer output in your next search. Press Ctrl-H for controls or Esc to close.
+clears the search and exclusions. With --view --follow, the viewer applies
+the filters to new output. In a logical recording, click a line to exclude
+similar lines. Press Enter to play the selected occurrence. Press Esc to
+return from playback. In the viewer, press Ctrl-H for controls or Esc to close.
 Use peek to inspect the rendered screen.
 [agent]
 Tasks: backmux help check

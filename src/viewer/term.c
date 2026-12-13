@@ -138,6 +138,7 @@ enum viewer_key viewer_read_key(unsigned char *printable, int timeout_ms, struct
     *printable = 0;
     if (timeout_ms >= 0 && !viewer_byte_ready(timeout_ms)) return VIEWER_KEY_NONE;
     if (read_byte(&c) != 0) return VIEWER_KEY_QUIT;
+    if (c == '\r' || c == '\n') *printable = c;
     if (c == ' ' || c == '\r' || c == '\n') return c == ' ' ? VIEWER_KEY_TOGGLE : VIEWER_KEY_DOWN;
     for (size_t i = 0; i < sizeof(viewer_ctrl_keys) / sizeof(viewer_ctrl_keys[0]); i++) {
         if (viewer_ctrl_keys[i].byte == c) return viewer_ctrl_keys[i].key;

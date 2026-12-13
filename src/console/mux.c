@@ -320,9 +320,13 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
         mux_share_sync(m);
         if (!hold) mux_render(m);
 
-        struct pollfd pfds[3 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
+        struct pollfd pfds[7 + 2 * MUX_MAX_PANES + CHAT_MAX_OUTBOUND + BUS_POLL_FDS];
         int idx[MUX_SLOTS], write_idx[MUX_SLOTS];
         nfds_t nf = 0;
+        pfds[nf++] = (struct pollfd){.fd = mux_play_search_fd(m), .events = POLLIN};
+        pfds[nf++] = (struct pollfd){.fd = mux_manager_search_fd(m), .events = POLLIN};
+        pfds[nf++] = (struct pollfd){.fd = mux_play_watch_fd(m), .events = POLLIN};
+        pfds[nf++] = (struct pollfd){.fd = mux_manager_watch_fd(m), .events = POLLIN};
         int stdin_idx = -1;
         if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
             stdin_idx = (int)nf;
@@ -386,6 +390,9 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
             break;
         }
         m->now = mux_mono_ms();
+        if (pr > 0 && pfds[2].revents) mux_play_growth(m);
+        if (pr > 0 && pfds[3].revents) mux_manager_growth(m);
+        if (pr > 0 && (pfds[0].revents || pfds[1].revents)) m->dirty = true;
         bus_poll_done(m->bus, pfds + bidx, pr > 0 ? bnf : 0, m->now);
         if (pr > 0 && request_idx >= 0 && pfds[request_idx].revents) {
             (void)backmux_event_watch_drain(&m->requests);

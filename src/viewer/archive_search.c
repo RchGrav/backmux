@@ -59,6 +59,12 @@ static int match_exclusions(struct archive_stage *stage, th_reader *reader, uint
     return TH_OK;
 }
 
+static void notify_viewer(struct archive_search *s) {
+    char byte = 1;
+    ssize_t rc;
+    do { rc = write(s->updates[1], &byte, 1); } while (rc < 0 && errno == EINTR);
+}
+
 static void *run_stage(void *arg) {
     struct archive_stage *stage = arg;
     struct archive_search *search = stage->search;
@@ -110,11 +116,13 @@ static void *run_stage(void *arg) {
         if (rc == TH_OK && match) {
             struct archive_hits *hits = ref <= search->origin ? &stage->before : &stage->after;
             if (!append_hit(hits, ref)) failed = true;
+            if (hits->count == 1 || hits->count % 128 == 0) notify_viewer(search);
             pthread_cond_broadcast(&search->changed);
         } else if (rc != TH_OK) failed = true;
     }
     stage->failed = failed;
     stage->done = true;
+    notify_viewer(search);
     pthread_cond_broadcast(&search->changed);
     pthread_mutex_unlock(&search->mutex);
     if (reader) th_reader_close(reader);
@@ -130,7 +138,18 @@ int archive_search_init(struct archive_search *search, const char *path) {
         pthread_mutex_destroy(&search->mutex);
         return -1;
     }
-    return 0;
+    if (pipe(search->updates) == 0) {
+        bool ready = true;
+        for (int i = 0; i < 2; i++)
+            if (fcntl(search->updates[i], F_SETFD, FD_CLOEXEC) < 0 ||
+                fcntl(search->updates[i], F_SETFL, O_NONBLOCK) < 0) ready = false;
+        if (ready) return 0;
+        close(search->updates[0]);
+        close(search->updates[1]);
+    }
+    pthread_cond_destroy(&search->changed);
+    pthread_mutex_destroy(&search->mutex);
+    return -1;
 }
 
 int archive_search_push(struct archive_search *search, const char *query, uint64_t selected) {
@@ -167,6 +186,8 @@ void archive_search_pop(struct archive_search *search) {
 
 void archive_search_close(struct archive_search *search) {
     while (search->stage) archive_search_pop(search);
+    close(search->updates[0]);
+    close(search->updates[1]);
     pthread_cond_destroy(&search->changed);
     pthread_mutex_destroy(&search->mutex);
 }

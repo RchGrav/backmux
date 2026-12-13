@@ -158,10 +158,6 @@ void viewer_reset_filter_navigation(struct viewer_state *state) {
         state->newer_scan_offset = state->newer_floor_offset = state->tail_anchor;
         if (preserve_browsed_page) {
             state->start_offset = browsed_anchor < 0 ? 0 : browsed_anchor;
-            if (state->next_offset > state->start_offset) {
-                state->local_scan_limit_active = true;
-                state->local_scan_limit_end = state->next_offset;
-            }
         } else {
             if (end >= 0) state->start_offset = end;
             state->scan_mode = VIEWER_SCAN_BACKWARD;

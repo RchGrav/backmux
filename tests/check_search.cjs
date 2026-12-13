@@ -1,0 +1,139 @@
+// Run after check_search.py with the same artifact directory.
+const {chromium} = require('playwright-core');
+const {pathToFileURL} = require('node:url');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const folder = path.resolve(process.argv[2]);
+const oracle = JSON.parse(fs.readFileSync(path.join(folder, 'oracle.json')));
+
+(async () => {
+    const browser = await chromium.launch({executablePath: process.env.CHROMIUM});
+    try {
+        const p = await browser.newPage({viewport: {width: 1080, height: 720}, offline: true});
+        const errors = [];
+        p.on('pageerror', e => errors.push(e.message));
+        p.on('console', c => { if (c.type() === 'error') errors.push(c.text()); });
+        await p.addInitScript(() => {
+            const original = CanvasRenderingContext2D.prototype.fillText;
+            window.painted = [];
+            CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+                painted.push(text);
+                return original.call(this, text, ...rest);
+            };
+        });
+        const open = async name => {
+            await p.goto(pathToFileURL(path.join(folder, name + '.html')).href);
+            await p.locator('[data-th-recording]').focus();
+        };
+        const press = key => p.keyboard.press(key);
+        const shot = name => p.screenshot({path: path.join(folder, name + '.png')});
+        const ready = async (query, exclusions, count) => {
+            const state = count ? 'Ready' : 'No matches';
+            await p.waitForSelector(`[data-search="${state}"][data-query="${query}"][data-exclusions="${exclusions}"][data-matches="${count}"]`,
+                {timeout: 8000});
+            console.log(state, query, exclusions, count);
+        };
+        const seek = async part => {
+            await p.locator('[data-scrub]').evaluate((e, part) => new Promise(resolve => {
+                e.value = part * e.max;
+                e.dispatchEvent(new Event('input'));
+                requestAnimationFrame(() => resolve());
+            }), part);
+        };
+        const click = async (x, y, button) => {
+            const box = await p.locator('[data-frame]').boundingBox();
+            await p.mouse.click(box.x + x * box.width, box.y + y * box.height, {button});
+        };
+        const clear = () => p.evaluate(() => {painted = [];});
+        const text = () => p.evaluate(() => painted.join(''));
+        const errorsInSource = oracle.filter(t => t.includes('error'));
+        const afterFirst = errorsInSource.filter(t => !t.includes('worker retry'));
+        for (const part of [0, 0.5, 1]) {
+            await open('audit');
+            await seek(part);
+            await press('f');
+            await p.keyboard.type('marker');
+            const markers = oracle.filter(t => t.includes('marker'));
+            await ready('marker', 0, markers.length);
+            const screen = await text();
+            for (const row of markers) assert.ok(screen.includes(row.replaceAll(' ', '')), row);
+            await press('Control+r');
+            await p.keyboard.type('errors');
+            await ready('errors', 0, 0);
+            await press('Backspace');
+            await press('Backspace');
+            await press('r');
+            await ready('error', 0, errorsInSource.length);
+            await press('Home');
+            await press('Space');
+            await ready('error', 1, afterFirst.length);
+            await click(.1, .02, 'left');
+            await ready('error', 2, 1);
+            await clear();
+            await press('Enter');
+            assert.ok((await text()).includes('comparingdestinationandsourceerror#2783checksummismatch'));
+            await press('f');
+            await ready('error', 2, 1);
+            await press('Control+z');
+            await ready('error', 1, afterFirst.length);
+            await press('Escape');
+        }
+        await open('audit');
+        await seek(1);
+        await click(.3,.35,'right');
+        await p.keyboard.type('complete');
+        await ready('complete',0,1);
+        await seek(0);
+        await ready('complete',0,0);
+        await seek(1);
+        await ready('complete',0,1);
+        await press('Control+f');
+        await seek(0);
+        await ready('complete',0,1);
+        await press('Escape');
+        await p.locator('[data-find]').click();
+        await ready('complete',0,1);
+        await open('side');
+        await press('f');
+        for (const prefix of ['L0','L1','L2','L3','R0','R1','R2','R3']) {
+            await press('Control+r');
+            await p.keyboard.type(prefix);
+            await ready(prefix,0,10);
+        }
+        await press('Escape');
+        await seek(1);
+        await click(.1, .25, 'right');
+        await ready('', 0, 40);
+        await clear();
+        await p.keyboard.type('L05');
+        await ready('L05', 0, 1);
+        assert.ok((await text()).includes('L05R30R31R32R33'));
+        await shot('web-region');
+        await clear();
+        await press('Enter');
+        assert.ok((await text()).includes('L05L06L07L08L09L10L11L12L13L14'));
+        await press('f');
+        await ready('L05', 0, 1);
+        await open('guide');
+        await ready('error', 0, errorsInSource.length);
+        await shot('web-results');
+        await ready('errors', 0, 0);
+        await ready('error', 1, afterFirst.length);
+        await ready('error', 2, 1);
+        await shot('web-filter');
+        await clear();
+        await p.waitForSelector('[data-search]', {state: 'detached', timeout: 6000});
+        assert.ok((await text()).includes('checksummismatch'));
+        await shot('web-seek');
+        await ready('error', 2, 1);
+        await p.locator('nav').waitFor({state:'visible', timeout: 5000});
+        await press('Control+z');
+        await ready('error', 1, afterFirst.length);
+        await press('Control+r');
+        await ready('', 0, oracle.length);
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

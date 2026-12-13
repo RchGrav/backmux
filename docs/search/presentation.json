@@ -1,0 +1,21 @@
+{
+  "autoplay": false,
+  "controlVisibility": "button",
+  "actions": [
+    {"at": 0, "action": "seek", "time": 0.015},
+    {"at": 1, "action": "search-open"},
+    {"at": 1.8, "action": "search-type", "text": "e"},
+    {"at": 2.2, "action": "search-type", "text": "r"},
+    {"at": 2.6, "action": "search-type", "text": "r"},
+    {"at": 3, "action": "search-type", "text": "o"},
+    {"at": 3.4, "action": "search-type", "text": "r"},
+    {"at": 4, "action": "search-type", "text": "s"},
+    {"at": 4.9, "action": "search-key", "key": "Backspace"},
+    {"at": 5.7, "action": "search-key", "key": "Home"},
+    {"at": 6.5, "action": "search-key", "key": " "},
+    {"at": 7.8, "action": "search-key", "key": " "},
+    {"at": 9.5, "action": "search-key", "key": "Enter"},
+    {"at": 12, "action": "search-open"},
+    {"at": 13, "action": "handoff"}
+  ]
+}

@@ -8,6 +8,11 @@ Playback
   End         Pause at the end of the recording
   t           Toggle elapsed / remaining time
   /           Toggle large timecode
+  f           Search the recording or return to results
+  Right-click  Filter history in the selected region
+  Search      Type to refine, Backspace to broaden, Space to exclude
+              Ctrl-Z undo exclusion, Ctrl-R reset, Enter seek, Esc close
+              Ctrl-H search controls, Ctrl-F whole recording
   Wheel       Scroll the terminal or region under the pointer
   Click       Use a button, or seek on the bar
   ?           Show playback controls

@@ -22,6 +22,7 @@ reports inventory and flags.
   play <target> [<run>]                  Open recording playback
   export <target> archive|log <path>      Copy a recording or raw log
   export <target> html <path> [--crt|--no-crt] [--speed <n>]
+                              [--presentation <file>]
                               [--font-size fit|8..128]
                               [--autoplay|--no-autoplay]
                               [--loop|--no-loop]
@@ -38,6 +39,10 @@ kept. For session, the setting is Keep Running: whether purge all leaves
 the running process running. It starts on for a process without a
 console and off for any other, and a relaunch starts with that default.
 Saving does not change it. Change them with p, l, and t in the manager.
+
+During local playback, press f to search the recording. Right-click a
+scrolling region to filter its history. Press Enter to seek to a match.
+Press f to return to the results. See backmux help keys for controls.
 
 For example, use backmux manager runs editor to list captured runs. Use
 backmux manager export editor archive editor.thst to copy the recording.

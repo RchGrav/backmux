@@ -147,8 +147,15 @@ int backmux_log_viewer_tty_fd(int fd,
                              const struct backmux_log_viewer_context *context,
                              bool debug_stats);
 
+struct backmux_view_events {
+    void *context;
+    int (*watch)(void *, int fd, const char *path);
+    void (*drain)(void *);
+    int (*play)(const char *, uint64_t, uint64_t);
+};
 /* 1 means no logical recording is available and the caller can use the log. */
-int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output);
+int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output,
+                            const struct backmux_view_events *events);
 
 /* Repaints a screen recording as of byte `end` of its log, by replaying the
  * raw bytes from the last screen clear before it (looked for within 256 KiB).

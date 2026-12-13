@@ -279,6 +279,19 @@ void mux_manager_close(struct mux *m) {
     m->manager = NULL;
 }
 
+int mux_manager_watch_fd(struct mux *m) {
+    return m->manager ? recording_player_watch_fd(m->manager->player) : -1;
+}
+
+void mux_manager_growth(struct mux *m) {
+    recording_player_growth(m->manager->player);
+    m->dirty = true;
+}
+
+int mux_manager_search_fd(struct mux *m) {
+    return m->fl == FL_MANAGER && m->manager ? recording_player_search_fd(m->manager->player) : -1;
+}
+
 bool mux_manager_moving(const struct mux *m) {
     return m->fl == FL_MANAGER && m->manager && (!m->manager->export_step || m->manager->export_step == EXPORT_RANGE) &&
            recording_player_moving(m->manager->player);

@@ -127,6 +127,15 @@ int backmux_follow_indexed_log(const struct backmux_store *store, const struct b
 
 /* backmux logs: the process's captured output as plain bytes. -n N starts at the
  * newest N lines; -f keeps following until the process ends (Ctrl-C stops). */
+static int watch_output(void *context, int fd, const char *path) {
+    struct backmux_event_watch *watch = context;
+    return backmux_event_watch_add_file(watch, fd, path) ? watch->watch_fd : -1;
+}
+
+static void drain_output(void *context) {
+    (void)backmux_event_watch_drain(context);
+}
+
 int backmux_cmd_view_action(const struct backmux_invocation *inv,
                          const struct backmux_store *user_store,
                          const struct backmux_store *system_store,
@@ -209,7 +218,11 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
     }
     struct indexed_follow indexed = {.store = &target.store, .record = &r, .boot = boot_id};
     if (view) {
-        rc = backmux_log_archive_tty(r.log_path, r.name, follow, !r.recipe.compressed_output);
+        struct backmux_event_watch watch;
+        backmux_event_watch_init(&watch);
+        const struct backmux_view_events events = {&watch, watch_output, drain_output, backmux_play_line};
+        rc = backmux_log_archive_tty(r.log_path, r.name, follow, !r.recipe.compressed_output, &events);
+        backmux_event_watch_close(&watch);
         if (rc == 1 && !r.recipe.compressed_output && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
             int fd = open(r.log_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
             struct stat st;

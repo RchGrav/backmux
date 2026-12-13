@@ -3,6 +3,7 @@
 #include "backmux/core.h"
 #include "backmux/log_viewer.h"
 #include "archive.h"
+#include <poll.h>
 #include "viewer.h"
 
 struct archive_view {
@@ -11,6 +12,8 @@ struct archive_view {
     struct archive_raw raw;
     const char *title;
     uint64_t selected;
+    size_t visible;
+    uint64_t *shown;
     char query[VIEWER_FILTER_MAX + 1];
     size_t query_len;
     bool following, timestamps, help, rejected, has_selection, quote_space;
@@ -76,6 +79,7 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
     size_t selected = nearest(v, count);
     v->has_selection = count > 0;
     if (count) {
+        if (v->following) selected = count - 1;
         if (key == VIEWER_KEY_TOP) selected = 0;
         else if (key == VIEWER_KEY_BOTTOM) selected = count - 1;
         else if (key == VIEWER_KEY_UP || key == VIEWER_KEY_WHEEL_UP) { if (selected) selected--; }
@@ -87,6 +91,9 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
     size_t top = selected > page / 2 ? selected - page / 2 : 0;
     if (count > page && top > count - page) top = count - page;
     size_t visible = count - top < page ? count - top : page;
+    free(v->shown);
+    v->shown = shown;
+    v->visible = visible;
     for (size_t i = 0; i < visible; i++) shown[i] = ref_at(v, top + i);
     pthread_mutex_unlock(&v->search.mutex);
 
@@ -102,7 +109,8 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
     if (v->help) {
         const char *const help[] = {
             "Type to filter. Backspace removes the last character.",
-            "Space excludes lines like the selected line.",
+            "Space or click excludes lines like the selected line.",
+            v->reader ? "Enter opens playback. Esc returns to the results." : "This log has no playback timeline.",
             "Ctrl-V then Space adds a space to the search.",
             "Up Down PgUp PgDn Home End move through matches.",
             v->reader ? "Ctrl-T toggles timestamps. Ctrl-R clears the filter." : "Ctrl-R clears the filter.",
@@ -151,7 +159,6 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
         viewer_put_capped(footer, cols);
     }
     viewer_puts("\033[0m");
-    free(shown);
     return viewer_frame_end();
 }
 
@@ -219,7 +226,28 @@ static void filter_key(struct archive_view *v, enum viewer_key key, unsigned cha
     }
 }
 
-int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output) {
+/* Raw offsets may move when the index grows. Stop the readers before
+ * changing the shared array and reconstruct their stages at the same row. */
+static void grow(struct archive_view *v) {
+    while (v->search.stage) archive_search_pop(&v->search);
+    if (!refresh(v)) { v->rejected = true; return; }
+    for (size_t i = 1; i <= v->query_len; i++) {
+        char saved = v->query[i];
+        v->query[i] = 0;
+        int rc = archive_search_push(&v->search, v->query, v->selected);
+        v->query[i] = saved;
+        if (rc != 0) {
+            v->query_len = i - 1;
+            v->query[i - 1] = 0;
+            v->rejected = true;
+            break;
+        }
+    }
+    resume_exclusions(v);
+}
+
+int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output,
+                            const struct backmux_view_events *events) {
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 1;
     struct archive_view v = {.title = title, .following = follow, .raw = {.fd = -1}};
     int fd;
@@ -235,18 +263,59 @@ int backmux_log_archive_tty(const char *path, const char *title, bool follow, bo
         }
         v.search.raw = &v.raw;
     } else if (!plain_output) (void)refresh(&v);
-    if (!follow) v.selected = v.search.first;
+    int watch_fd = -1;
+    char archive[BACKMUX_PATH_MAX] = "";
+    if (v.reader && strlen(path) > 4)
+        (void)backmux_checked_snprintf(archive, sizeof(archive), "%.*s.thst", (int)strlen(path) - 4, path);
+    if (follow) {
+        watch_fd = events->watch(events->context, v.reader ? fd : v.raw.fd, v.reader ? archive : path);
+        (void)refresh(&v);
+    } else v.selected = v.search.first;
     struct raw_terminal raw;
     if (viewer_raw_terminal_enter(&raw) == 0) {
         enum viewer_key key = VIEWER_KEY_NONE;
         struct viewer_state size = {0};
         do {
             (void)viewer_refresh_terminal_size(&size);
-            if (v.following && !v.search.stage) (void)refresh(&v);
+
             rc = draw(&v, key, size.rows ? size.rows : 24, size.cols ? size.cols : 80);
             if (rc != 0) break;
             unsigned char ch;
-            key = viewer_read_key(&ch, v.search.stage ? 100 : 250, NULL);
+            struct pollfd fds[] = {{.fd = STDIN_FILENO, .events = POLLIN},
+                                   {.fd = v.search.updates[0], .events = POLLIN},
+                                   {.fd = watch_fd, .events = POLLIN}};
+            key = VIEWER_KEY_NONE;
+            int ready = poll(fds, 3, -1);
+            if (ready < 0 && errno != EINTR) { rc = -1; break; }
+            if (ready <= 0) continue;
+            if (fds[1].revents) {
+                char signals[512];
+                while (read(fds[1].fd, signals, sizeof(signals)) > 0) {}
+            }
+            if (fds[2].revents) {
+                events->drain(events->context);
+                grow(&v);
+                continue;
+            }
+            if (!fds[0].revents) continue;
+            struct viewer_pointer pointer = {0};
+            key = viewer_read_key(&ch, -1, &pointer);
+            if (!v.help && key == VIEWER_KEY_POINTER && !pointer.motion && !pointer.release &&
+                pointer.row >= 3 && pointer.row - 3 < v.visible) {
+                v.selected = v.shown[pointer.row - 3];
+                v.following = false;
+                key = VIEWER_KEY_TOGGLE;
+            }
+            if (!v.help && key == VIEWER_KEY_DOWN && ch && v.reader && v.has_selection) {
+                th_line_info info;
+                if (th_get_line_version(v.reader, v.selected, TH_NO_TIME, &info) == TH_OK) {
+                    viewer_raw_terminal_leave(&raw);
+                    v.rejected = events->play(archive, info.run_id, v.selected) != 0;
+                    if (viewer_raw_terminal_enter(&raw) != 0) { rc = -1; break; }
+                }
+                key = VIEWER_KEY_NONE;
+                continue;
+            }
             if (v.help && key != VIEWER_KEY_NONE && key != VIEWER_KEY_QUIT) {
                 v.help = false;
                 key = VIEWER_KEY_NONE;
@@ -259,13 +328,14 @@ int backmux_log_archive_tty(const char *path, const char *title, bool follow, bo
             } else {
                 if (key == VIEWER_KEY_UP || key == VIEWER_KEY_WHEEL_UP || key == VIEWER_KEY_PAGE_UP || key == VIEWER_KEY_TOP)
                     v.following = false;
-                if (key == VIEWER_KEY_BOTTOM && !v.search.stage) v.following = follow;
+                if (key == VIEWER_KEY_BOTTOM) v.following = follow;
                 filter_key(&v, key, ch);
             }
         } while (key != VIEWER_KEY_QUIT);
     }
     viewer_raw_terminal_leave(&raw);
 close_search:
+    free(v.shown);
     archive_search_close(&v.search);
 close_reader:
     if (v.reader) th_reader_close(v.reader);

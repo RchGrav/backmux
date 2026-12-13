@@ -131,7 +131,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         return;
     }
     if (manager->player) {
-        if (!manager->playback_only && len == 1 && key[0] == 'x') {
+        if (!recording_player_searching(manager->player) && !manager->playback_only && len == 1 && key[0] == 'x') {
             if (manager->items[manager->selected].machine[0]) return; /* exported on its machine */
             if (recording_player_moving(manager->player))
                 (void)recording_player_key(manager->player, (const unsigned char *)" ", 1, m->now);
@@ -227,6 +227,11 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         return;
     }
     if (manager->export_step && manager->export_step != EXPORT_RANGE) return;
+    if (manager->player && !manager->export_step && !release && (b & 99) == 2) {
+        recording_player_find(manager->player, row, col);
+        m->dirty = true;
+        return;
+    }
     bool busy = manager->player || manager->editing || manager->naming || manager->renaming;
     if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */
         if (manager->player && !release) {

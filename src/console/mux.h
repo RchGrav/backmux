@@ -372,8 +372,15 @@ bool mux_open_link(struct mux *m, struct pane *p, int row, int col);
  * draws the pane from its recording, false when the pane is live. */
 struct mux_play;
 void mux_play_enter(struct mux *m);
+void mux_play_find(struct mux *m);
+int mux_play_watch_fd(struct mux *m);
+int mux_manager_watch_fd(struct mux *m);
+void mux_manager_growth(struct mux *m);
+void mux_play_growth(struct mux *m);
 void mux_play_leave(struct mux *m);
 bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release);
+int mux_play_search_fd(struct mux *m);
+int mux_manager_search_fd(struct mux *m);
 bool mux_play_key(struct mux *m, const unsigned char *k, size_t n);
 void mux_play_tick(struct mux *m);
 bool mux_play_blit(struct mux *m, const struct pane *p);

@@ -350,6 +350,9 @@ int mux_command(struct mux *m, unsigned char key) {
         if (f) m->mode = MODE_MOVE;
         else mux_notice(m, "no pane here to move");
         return 0;
+    case 'F':
+        if (f) mux_play_find(m);
+        return 0;
     case ',': /* open playback for the active pane, going back from the end */
         if (f) mux_play_enter(m);
         return 0;

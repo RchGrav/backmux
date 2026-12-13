@@ -36,6 +36,7 @@ This pane
   \           Toggle pane key passthrough
   Ctrl-Space  Second press sends Ctrl-Space
   ,           Playback Controls
+  F           Search the recording
   PgUp        Open scrollback
 
 Chat and help

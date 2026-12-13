@@ -41,6 +41,7 @@ struct archive_stage {
 struct archive_search {
     pthread_mutex_t mutex;
     pthread_cond_t changed;
+    int updates[2];
     struct archive_stage *stage;
     const char *path;
     const struct archive_raw *raw;

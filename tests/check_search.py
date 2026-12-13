@@ -1,0 +1,193 @@
+"""Exercise a Backmux executable in a disposable store and save verification artifacts."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from search_workload import workload
+
+binary = Path(shutil.which(sys.argv[1])).resolve()
+output = Path(sys.argv[2]).resolve()
+output.mkdir(exist_ok=True, parents=True)
+root = Path(__file__).resolve().parents[1]
+home = tempfile.TemporaryDirectory()
+env = {k: v for k, v in os.environ.items() if not k.startswith("BACKMUX_")}
+env.update(HOME=home.name, PATH=str(binary.parent) + ":" + env["PATH"])
+
+
+def bm(*args):
+    return subprocess.check_output([binary, *args], env=env, text=True, timeout=30).strip()
+
+
+def wait(name, text):
+    try:
+        bm("wait", name, "--match", text, "--timeout", "10000")
+    except subprocess.SubprocessError:
+        print(bm("peek", name))
+        raise
+
+
+def send(name, *args):
+    bm("send", name, *args)
+
+
+def capture(name, file):
+    bm("peek", name, "--image", output / (file + ".png"))
+    (output / (file + ".txt")).write_text(bm("peek", name))
+
+
+def start(name, *args, width=100):
+    return bm("-dit", "--name", name, "--size", str(width), "24", "--", *args)
+
+
+def play(name, target, width=100):
+    start(name, "bash", "--norc", width=width)
+    send(name, "backmux manager play " + target, "--enter")
+    wait(name, "PAUSED")
+
+
+def exercise():
+    start("audit", "python3", root / "tests/search_workload.py")
+    assert bm("wait", "audit", "--timeout", "10000") == "0"
+    data = list(workload())
+    (output / "oracle.json").write_text(json.dumps(data))
+    for kind in ("audit", "guide"):
+        cues = ["--presentation", root / "docs/search/presentation.json"] if kind == "guide" else []
+        bm("manager", "export", "audit", "html", output / (kind + ".html"), "--no-crt", *cues)
+    play("player", "audit")
+    for edge in ("Home", "End"):
+        send("player", "-k", edge, "f", "-k", "C-r", "marker")
+        wait("player", "marker  Ready")
+        rows = bm("peek", "player").splitlines()
+        assert [r for r in rows if r.startswith("marker")] == [r for r in data if "marker" in r], rows
+        send("player", "-k", "Escape")
+        wait("player", "PAUSED")
+    send("player", "f", "-k", "C-r")
+    for ch in "errors":
+        send("player", ch)
+    wait("player", "errors  No matches")
+    send("player", "-k", "Backspace", "-k", "Backspace", "r", "-k", "Home")
+    wait("player", "error  Ready")
+    wait("player", "#0000")
+    capture("player", "native-results")
+    send("player", "--mouse", "click,6,0,1")
+    wait("player", "Exclusions 1")
+    send("player", "-k", "Space")
+    wait("player", "Exclusions 2")
+    wait("player", "checksum mismatch")
+    capture("player", "native-filter")
+    send("player", "--enter")
+    wait("player", "PAUSED")
+    wait("player", "comparing destination")
+    capture("player", "native-seek")
+    send("player", "f")
+    wait("player", "Exclusions 2")
+    send("player", "-k", "C-z")
+    wait("player", "Exclusions 1")
+    send("player", "-k", "C-h")
+    wait("player", "Search controls")
+    capture("player", "help100")
+    send("player", "-k", "C-h", "-k", "Escape")
+    wait("player", "PAUSED")
+    send("player", "-k", "End")
+    wait("player", "transfer audit complete")
+    send("player", "--mouse", "click,6,5,3")
+    wait("player", "History")
+    send("player", "complete")
+    wait("player", "complete  Ready")
+    send("player", "-k", "C-b")
+    wait("player", "complete  No matches")
+    send("player", "-k", "C-p")
+    wait("player", "complete  Ready")
+    start("side", "python3", root / "tests/adjacent_regions.py", width=60)
+    wait("side", "DONE")
+    send("side", "--enter")
+    bm("wait", "side", "--timeout", "5000")
+    bm("manager", "export", "side", "html", output / "side.html", "--no-crt")
+    play("regions", "side", width=80)
+    send("regions", "fL0")
+    wait("regions", "L0  Ready")
+    assert bm("peek", "regions").splitlines()[:10] == [f"L{i:02d}" for i in range(10)]
+    assert bm("peek", "regions").count("L05") == 1
+    send("regions", "-k", "Escape")
+    wait("regions", "PAUSED")
+    send("regions", "-k", "End")
+    wait("regions", "R30")
+    send("regions", "--mouse", "click,4,5,3")
+    wait("regions", "History")
+    send("regions", "L05")
+    wait("regions", "L05  Ready")
+    for token in ("LEFT", "RIGHT", "L05", "R30", "R39", "DONE"):
+        assert token in bm("peek", "regions"), token
+    capture("regions", "native-region")
+    send("regions", "--enter")
+    wait("regions", "PAUSED")
+    wait("regions", "L14")
+    send("regions", "f")
+    wait("regions", "History L05")
+    send("regions", "-k", "C-h")
+    wait("regions", "Search controls")
+    capture("regions", "help80")
+    start("live", "bash", "--norc")
+    send("live", "echo FIRST_MARK", "--enter")
+    wait("live", "FIRST_MARK")
+    start("outer", "bash", "--norc")
+    send("outer", "backmux attach live", "--enter")
+    wait("outer", "FIRST_MARK")
+    send("outer", "-k", "C-Space", "F")
+    wait("outer", "Find ")
+    send("outer", "MARK")
+    wait("outer", "MARK  Ready")
+    send("live", "echo NEXT_MARK", "--enter")
+    wait("outer", "NEXT_MARK")
+    capture("outer", "native-live")
+    send("outer", "-k", "Home")
+    wait("outer", "MARK  Ready")
+    send("live", "for n in {1..50}; do echo ARRIVAL_MARK$n; done", "--enter")
+    wait("live", "ARRIVAL_MARK50")
+    wait("outer", "ARRIVAL_MARK10")
+    assert "FIRST_MARK" in bm("peek", "outer")
+    send("outer", "-k", "End")
+    wait("outer", "ARRIVAL_MARK50")
+    start("logterm", "bash", "--norc")
+    send("logterm", "backmux logs --view audit", "--enter")
+    wait("logterm", "Log viewer")
+    send("logterm", "checksum")
+    wait("logterm", "1 matches")
+    send("logterm", "--enter")
+    wait("logterm", "PAUSED")
+    wait("logterm", "checksum mismatch")
+    send("logterm", "-k", "Escape")
+    wait("logterm", "Filter: checksum")
+    start("following", "bash", "--norc")
+    send("following", "backmux logs --view --follow live", "--enter")
+    wait("following", "Log viewer")
+    send("following", "LATER")
+    wait("following", "Filter: LATER")
+    send("live", "echo LATER_RECORD", "--enter")
+    wait("following", "LATER_RECORD")
+    pids = []
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if f"HOME={home.name}".encode() not in (proc/"environ").read_bytes().split(b"\0"):
+                continue
+            exe = proc/"exe"
+            if "backmux" in str(exe.readlink()):
+                assert exe.samefile(binary), exe
+                pids.append(proc.name)
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+    assert pids
+    print(binary, bm("--version"), "verified PIDs", *pids)
+
+
+try:
+    exercise()
+finally:
+    for name in ("following", "logterm", "outer", "live", "regions", "side", "player", "audit"):
+        subprocess.run([binary, "end", name], env=env, capture_output=True, timeout=10)
+    home.cleanup()
