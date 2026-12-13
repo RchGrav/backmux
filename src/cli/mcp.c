@@ -14,6 +14,7 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/help_text.h"
+#include "backmux_core.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -24,7 +25,7 @@
 #define TIMEOUT_DEFAULT_MS 30000
 #define TIMEOUT_MAX_MS 600000
 
-static const char *const not_tools[] = {"attach", "shell", "interface", "manager", "top", "mcp", "acp", "secret", NULL};
+static const char *const not_tools[] = {"attach", "shell", "interface", "manager", "top", "mcp", "acp", "secret", "sandbox", "network", "connect", NULL};
 
 static bool is_tool(const char *name) {
     for (int i = 0; not_tools[i]; i++)
@@ -205,6 +206,9 @@ static int run(const char *self, char **argv, const char *in, size_t in_len, int
         dup2(in ? pi[0] : null, STDIN_FILENO);
         dup2(po[1], STDOUT_FILENO);
         dup2(pe[1], STDERR_FILENO);
+        if (!strcmp(argv[1], "peek")) setenv("BACKMUX_MCP_PEEK", "1", 1);
+        if (!strcmp(argv[1], "remote") && argv[2] && !strcmp(argv[2], "agent-auth"))
+            setenv("BACKMUX_MCP_AUTH", "1", 1);
         execv(self, argv);
         _exit(127);
     }
@@ -270,6 +274,19 @@ static char *string_at(const char *v) {
     return s;
 }
 
+static void put_png(FILE *f, const unsigned char *bytes, size_t n) {
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    fputs("{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"", f);
+    for (size_t i = 0; i < n; i += 3) {
+        unsigned bits = (unsigned)bytes[i] << 16;
+        if (i + 1 < n) bits |= (unsigned)bytes[i + 1] << 8;
+        if (i + 2 < n) bits |= bytes[i + 2];
+        for (size_t k = 0; k < 4; k++)
+            fputc(i + k <= n ? alphabet[(bits >> (18 - k * 6)) & 63] : '=', f);
+    }
+    fputs("\"}", f);
+}
+
 static void call_tool(const char *id, const char *params, const char *self) {
     char name[64] = "";
     const char *args = NULL, *v = NULL;
@@ -289,12 +306,11 @@ static void call_tool(const char *id, const char *params, const char *self) {
             return;
         }
     }
-    for (int i = 0; i < targc; i++) {
-        if (targv[i] && (!strcmp(targv[i], "--secret") || !strncmp(targv[i], "--secret=", 9))) {
-            backmux_free_argv_alloc(targv, targc);
-            send_error(id, -32602, "--secret is not allowed via mcp");
-            return;
-        }
+    char reason[256] = "";
+    if (bm_mcp_check_direct(name, (const char *const *)targv, (size_t)targc, reason, sizeof(reason)) != BM_OK) {
+        backmux_free_argv_alloc(targv, targc);
+        send_error(id, -32602, reason);
+        return;
     }
     if (backmux_json_find_key(args, "stdin", &v) == 0 && !(in = string_at(v))) {
         backmux_free_argv_alloc(targv, targc);
@@ -316,14 +332,20 @@ static void call_tool(const char *id, const char *params, const char *self) {
     FILE *f = open_memstream(&body, &n);
     if (f) {
         fputs("\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"", f);
-        if (out.len) put_text(f, out.buf, out.len);
+        bool png = !strcmp(name, "peek") && out.len >= 8 && !memcmp(out.buf, "\x89PNG\r\n\x1a\n", 8);
+        if (out.len && !png) put_text(f, out.buf, out.len);
         if (out.cut) fputs("\\n[output cut at 1 MiB]", f);
         if (err.len) fputs(out.len ? "\\nstderr:\\n" : "stderr:\\n", f), put_text(f, err.buf, err.len);
         if (err.cut) fputs("\\n[stderr cut at 1 MiB]", f);
         if (timed_out) fprintf(f, "%sstopped after %lld ms (timeout_ms)", out.len || err.len ? "\\n" : "", (long long)timeout);
         else if (code < 0) fputs("the command could not start", f);
         else if (code) fprintf(f, "%sexit code %d", out.len || err.len ? "\\n" : "", code);
-        fprintf(f, "\"}],\"isError\":%s}", timed_out || code != 0 ? "true" : "false");
+        fputs("\"}", f);
+        if (png && !out.cut && !timed_out && !code) {
+            fputc(',', f);
+            put_png(f, (const unsigned char *)out.buf, out.len);
+        }
+        fprintf(f, "],\"isError\":%s}", timed_out || code != 0 || (png && out.cut) ? "true" : "false");
         fclose(f);
         send_message(id, body, n);
     }
@@ -344,7 +366,9 @@ static void initialize(const char *id, const char *params, const char *version) 
     put_str(f, proto);
     fprintf(f, "\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"backmux\",\"version\":\"");
     put_str(f, version);
-    fputs("\"},\"instructions\":\"Each tool runs the backmux command of the same name and returns what it printed. "
+    fputs("\"},\"instructions\":\"", f);
+    put_str(f, bm_mcp_preference());
+    fputs("\\n\\nEach tool runs the backmux command of the same name and returns what it printed. "
           "Put the command's arguments in argv, as typed after `backmux NAME`. The help tool with no argv lists "
           "an agent's tasks.\"}",
           f);
@@ -354,8 +378,19 @@ static void initialize(const char *id, const char *params, const char *version) 
 }
 
 int backmux_cli_mcp(const char *version, int argc, char **argv) {
-    (void)argv;
-    if (argc) return backmux_cmd_mcp_action(argc, argv);
+    if (argc) {
+        const char *names[128];
+        size_t count = backmux_cli_verb_names(names, 128);
+        char verbs[2048] = "";
+        size_t used = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (strcmp(names[i], backmux_cli_command_canon(names[i]))) continue;
+            int n = snprintf(verbs + used, sizeof(verbs) - used, "%s%s", used ? "," : "", names[i]);
+            if (n < 0 || (size_t)n >= sizeof(verbs) - used) return 1;
+            used += (size_t)n;
+        }
+        return backmux_cmd_mcp_action(argc, argv, verbs);
+    }
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         fprintf(stderr, "backmux: error: cannot find the backmux executable\n");

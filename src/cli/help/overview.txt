@@ -48,5 +48,5 @@ HELP AND REFERENCE
   backmux help <command>                  One command: usage, options, details
   backmux help all                        Index: commands, guides, agent tasks
   backmux help install                    Install or update Backmux
-  backmux help panes                      Panes, windows, zones, layouts, chat
+  backmux help panes                      Window Panel, panes and subquads
   backmux help aliases                    Docker-style commands and options

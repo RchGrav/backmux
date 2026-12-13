@@ -1,28 +1,15 @@
-/* console/mux_map_panel.c - the windows panel, a floating window opened
- * from the left braille map on the bar (mux_panels.c; docs/map-spec.md,
- * section 10).
- *
- * The panel draws the zone in view as the screen shows it: its 3 by 3 windows,
- * each 2 by 2 quads of 2 rows by 7 columns, with a line wherever two panes
- * or two windows meet, and the view in heavy lines (while zoomed, the
- * zoomed pane). A window whose H or V
- * decides how it is divided has its [|] or [-] on its top border (a click
- * changes it). A click selects one quad. A pane dragged onto
- * a quad moves there, trading places with a pane already there; a window
- * dragged by its top border onto another window trades places with it.
- * Dragged into Terminal zones, or onto the zone map on the bar (which
- * opens Terminal zones), the pane or window goes to the
- * magnifier (mux_zone_panel.c), which sends it to a quad of any zone. The
- * view's lower-right corner is a handle (▟) that sets the view's size, and
- * the keys' cursor and cut pane (mux_map_keys.c) are drawn here. */
+/* The Window Panel shows nine panes, each with four subquads.
+ * Internal window indices identify numbered panes. struct pane holds
+ * an attached process or shell. The view rectangle outlines the window.
+ * See docs/map-spec.md, section 10. */
 #include "mux.h"
 #include "mux_agent_color.h"
 
-#define QW 7                     /* a quad's columns */
-#define QH 2                     /* a quad's rows */
-#define WCOLS (2 * (QW + 1))     /* a window's columns, with one line */
-#define WROWS (2 * (QH + 1))     /* a window's rows, with one line */
-#define WIN_W (3 * WCOLS + 1)    /* the windows panel: 3 windows across and the last line */
+#define QW 7                     /* a subquad's columns */
+#define QH 2                     /* a subquad's rows */
+#define WCOLS (2 * (QW + 1))     /* a pane's columns, with one line */
+#define WROWS (2 * (QH + 1))     /* a pane's rows, with one line */
+#define WIN_W (3 * WCOLS + 1)    /* the Window Panel: 3 panes across and the last line */
 #define WIN_H (3 * WROWS + 1)
 _Static_assert(WIN_W == WINDOWS_PANEL_W && WIN_H == WINDOWS_PANEL_H, "mux_panel.h gives the panel's size");
 
@@ -40,7 +27,7 @@ static int body_col(const struct mux *m) {
     return mux_panel_body_col(m, PANEL_WINDOWS);
 }
 
-/* ---- the windows panel: drawing ---------------------------------------- */
+/* ---- the Window Panel: drawing ---------------------------------------- */
 
 /* A pane's name in a box rows by cols: a generated name's two words one
  * over the other when it does not fit. */
@@ -71,16 +58,15 @@ static void put_centered(struct mux *m, int y, int tx0, int tx1, const char *t, 
     put_cut(m, body_row(m) + y, body_col(m) + (len < w ? tx0 + (w - len) / 2 : tx0), len < w ? len : w, t, st);
 }
 
-/* Use a header when the name fits below it. A compact pane uses the
- * application color on its name instead. */
-static void pane_box(struct mux *m, const struct pane *p, int y0, int rows, int x0, int cols, int ty0, int ty1,
-                     int tx0, int tx1) {
+/* Use a header when the name fits below it. Otherwise fill the clipped
+ * label area with the program color, including the padding. */
+static void pane_box(struct mux *m, const struct pane *p, int ty0, int ty1, int tx0, int tx1) {
     struct comp_style agent = mux_agent_style(p->agent, true);
     const char *runs = p->agent[0] ? p->agent : p->program;
     int h = ty1 - ty0;
     bool top = runs[0] && (h >= 3 || (h == 2 && mux_text_cols(p->name) <= tx1 - tx0));
     const struct comp_style *st = top ? &ST_BOX : &agent;
-    for (int y = 0; y < rows; y++) comp_fill(m->comp, body_row(m) + y0 + y, body_col(m) + x0, cols, st);
+    for (int y = ty0; y < ty1; y++) comp_fill(m->comp, body_row(m) + y, body_col(m) + tx0, tx1 - tx0, st);
     if (top) {
         comp_fill(m->comp, body_row(m) + ty0, body_col(m) + tx0, tx1 - tx0, &agent);
         put_centered(m, ty0, tx0, tx1, runs, &agent);
@@ -158,8 +144,36 @@ static void draw_homes(struct mux *m, int zx, int zy) {
                 struct comp_style st = {0, mux_agent_style(p->agent, true).bg, 236};
                 quad_block(m, qx, qy, 0x2591, &st);
             } else
-                pane_box(m, p, y0, QH, x0, QW, y0, y0 + QH, x0, x0 + QW);
+                pane_box(m, p, y0, y0 + QH, x0, x0 + QW);
         }
+}
+
+/* Drawing and hit testing share the same cells. Even a 1x1 window has
+ * nine columns along its top edge, enough for ██━███━██. */
+struct grip { int x, y, width, dx, dy; };
+
+static int window_grips(const struct mux *m, struct grip g[5]) {
+    if (m->zoom) return 0;
+    int l = m->vx % MUX_ZONE * (QW + 1), r = l + mux_view_w(m) * (QW + 1);
+    int t = m->vy % MUX_ZONE * (QH + 1), b = t + mux_view_h(m) * (QH + 1);
+    g[0] = (struct grip){l, t, 2, -1, -1};
+    g[1] = (struct grip){r - 1, t, 2, 1, -1};
+    g[2] = (struct grip){l, b, 2, -1, 1};
+    g[3] = (struct grip){r - 1, b, 2, 1, 1};
+    g[4] = (struct grip){(l + r) / 2 - 1, t, 3, 0, 0};
+    return 5;
+}
+
+/* Keep the split control on the pane's top border, clear of the grips. */
+static int split_col(const struct mux *m, int w) {
+    struct grip g[5];
+    int n = window_grips(m, g), start = (w % 3) * WCOLS, y = (w / 3) * WROWS;
+    for (int x = start + 2; x + 3 <= start + WCOLS; x++) {
+        int i = 0;
+        while (i < n && (g[i].y != y || x + 3 < g[i].x || x > g[i].x + g[i].width)) i++;
+        if (i == n) return x;
+    }
+    return start + 2;
 }
 
 void mux_windows_panel_draw(struct mux *m) {
@@ -223,7 +237,7 @@ void mux_windows_panel_draw(struct mux *m) {
         bool in = in_view(x0, x0 + cols, lx, lx + bw * (QW + 1), &tx0, &tx1);
         if (!(in_view(y0, y0 + rows, ly, ly + bh * (QH + 1), &ty0, &ty1) && in))
             tx0 = x0, tx1 = x0 + cols, ty0 = y0, ty1 = y0 + rows;
-        pane_box(m, p, y0, rows, x0, cols, ty0, ty1, tx0, tx1);
+        pane_box(m, p, ty0, ty1, tx0, tx1);
     }
     /* the pane cut (mux_map_keys.c): halftone blocks on its home, in its colors */
     struct pane *cut = mux_windows_panel_cut(m);
@@ -232,26 +246,26 @@ void mux_windows_panel_draw(struct mux *m) {
         struct comp_style st = {0, mux_agent_style(cut->agent, true).bg, 236};
         quad_block(m, cs % MUX_MAP - zx, cs / MUX_MAP - zy, 0x2592, &st);
     }
-    /* Draw the view over the pane backgrounds. Zoom hides both handles. */
     draw_lines(m, &l, true);
-    if (!m->zoom) {
-        comp_put(m->comp, r0 + by * (QH + 1), c0 + bx * (QW + 1), 0x259b, &ST_MAP_LINE);
-        comp_put(m->comp, r0 + (by + bh) * (QH + 1), c0 + (bx + bw) * (QW + 1), 0x259f, &ST_MAP_LINE);
-    }
+    struct grip g[5];
+    int count = window_grips(m, g);
+    for (int i = 0; i < count; i++)
+        for (int j = 0; j < g[i].width; j++)
+            comp_put(m->comp, r0 + g[i].y, c0 + g[i].x + j, 0x2588, &ST_MAP_LINE);
     int sel = mux_panel_selection(m);
     if (!dragging && sel >= 0 && mux_slot_rank(sel) / 36 == mux_view_zone(m)) {
         int cy = r0 + (sel / MUX_MAP - zy) * (QH + 1) + 1;
         int cx = c0 + (sel % MUX_MAP - zx) * (QW + 1) + 1;
-        for (int j = 0; j < QH; j++) comp_restyle(m->comp, cy + j, cx, QW, &ST_SEL);
+        for (int j = 0; j < QH; j++) comp_invert(m->comp, cy + j, cx, QW);
     }
     /* each window that its H or V divides: its [|] or [-] on its top border */
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) {
         int id = mux_view_zone(m) * 9 + w;
         if (!mux_window_hv_matters(m, id)) continue;
-        mux_put(m, r0 + (w / 3) * WROWS, c0 + (w % 3) * WCOLS + 2, 3, m->wide[id] ? "[-]" : "[|]", &ST_MAP_LINE);
+        mux_put(m, r0 + (w / 3) * WROWS, c0 + split_col(m, w), 3, m->wide[id] ? "[-]" : "[|]", &ST_MAP_LINE);
     }
     if (ty >= 0 && m->pn.drag.pane) { /* the pane carried, a block with its name, where it would land */
-        pane_box(m, m->pn.drag.pane, ty, trows, tx, tcols, ty, ty + trows, tx, tx + tcols);
+        pane_box(m, m->pn.drag.pane, ty, ty + trows, tx, tx + tcols);
     } else if (ty >= 0) { /* a window carried: the window it would land on */
         for (int y = 0; y < trows; y++) comp_fill(m->comp, r0 + ty + y, c0 + tx, tcols, &ST_MAP_DROP);
     }
@@ -279,9 +293,9 @@ static void windows_press(struct mux *m, int row, int col) {
     int zone = zone_origin(m, &zx, &zy);
     if (y < 0 || x < 0 || y >= WIN_H || x >= WIN_W) return;
     int w = (y / WROWS < 3 ? y / WROWS : 2) * 3 + (x / WCOLS < 3 ? x / WCOLS : 2);
-    int id = zone * 9 + w, wx = (w % 3) * WCOLS;
+    int id = zone * 9 + w, wx = split_col(m, w);
     bool top = y % WROWS == 0 && y < WIN_H - 1;
-    if (top && mux_window_hv_matters(m, id) && x >= wx + 2 && x < wx + 5) {
+    if (top && mux_window_hv_matters(m, id) && x >= wx && x < wx + 3) {
         mux_change_edges(m, id);
         return;
     }
@@ -290,6 +304,7 @@ static void windows_press(struct mux *m, int row, int col) {
     m->pn.cx = q % MUX_MAP - zx;
     m->pn.cy = q / MUX_MAP - zy;
     if (!p && !(top && mux_window_residents(m->base, id))) return;
+    m->pn.hover = 0;
     m->pn.drag.on = true;
     m->pn.drag.moved = false;
     m->pn.drag.pane = p;
@@ -297,7 +312,7 @@ static void windows_press(struct mux *m, int row, int col) {
     m->pn.drag.row = row, m->pn.drag.col = col;
 }
 
-/* The pointer is inside Terminal zones, and the windows panel is not
+/* The pointer is inside Terminal zones, and the Window Panel is not
  * drawn over it there: a drag goes on in Terminal zones. */
 static bool over_zone_panel(const struct mux *m, int row, int col) {
     if (float_part_at(&m->pn.f[PANEL_ZONES], row, col) != FP_BODY) return false;
@@ -313,39 +328,48 @@ static struct pane *pane_at(struct mux *m, int row, int col) {
     return mux_view_place(m, q % MUX_MAP, q / MUX_MAP);
 }
 
-/* The view's corner handle at panel cell (y, x): a press there holds it,
- * and the view's bottom-right corner follows the pointer to the nearest
- * quad boundary, the top-left corner staying. True when the event was the
- * handle's. */
+static int bounded(int value, int lo, int hi) {
+    return value < lo ? lo : value > hi ? hi : value;
+}
+
 static bool handle_mouse(struct mux *m, bool press, bool motion, bool release, int y, int x) {
-    int zx, zy, bx, by, bw, bh;
+    int zx, zy;
     zone_origin(m, &zx, &zy);
-    view_box(m, zx, zy, &bx, &by, &bw, &bh);
-    if (press && !m->zoom) {
-        m->pn.moving_view = y == by * (QH + 1) && x == bx * (QW + 1);
-        if (m->pn.moving_view) return m->pn.handle = true;
+    int bx = m->vx - zx, by = m->vy - zy, bw = mux_view_w(m), bh = mux_view_h(m);
+    if (press) {
+        struct grip g[5];
+        int count = window_grips(m, g);
+        for (int i = 0; i < count; i++) {
+            if (y != g[i].y || x < g[i].x || x >= g[i].x + g[i].width) continue;
+            m->pn.edge_x = g[i].dx;
+            m->pn.edge_y = g[i].dy;
+            m->pn.grip_x = x - (bx + (g[i].dx > 0 ? bw : 0)) * (QW + 1);
+            m->pn.grip_y = y - (by + (g[i].dy > 0 ? bh : 0)) * (QH + 1);
+            return m->pn.handle = true;
+        }
+        return false;
     }
-    if (press && !m->zoom && y == (by + bh) * (QH + 1) && x == (bx + bw) * (QW + 1)) return m->pn.handle = true;
     if (!m->pn.handle) return false;
     if (release) {
         m->pn.handle = false;
         return true;
     }
     if (!motion) return true;
-    if (m->pn.moving_view) {
-        int nx = (x + (QW + 1) / 2) / (QW + 1), ny = (y + (QH + 1) / 2) / (QH + 1);
-        nx = nx < 0 ? 0 : nx > MUX_ZONE - bw ? MUX_ZONE - bw : nx;
-        ny = ny < 0 ? 0 : ny > MUX_ZONE - bh ? MUX_ZONE - bh : ny;
+    int nx = (x - m->pn.grip_x + (QW + 1) / 2) / (QW + 1);
+    int ny = (y - m->pn.grip_y + (QH + 1) / 2) / (QH + 1);
+    if (!m->pn.edge_x) {
+        nx = bounded(nx, 0, MUX_ZONE - bw);
+        ny = bounded(ny, 0, MUX_ZONE - bh);
         if (nx != bx || ny != by) {
             mux_view_to(m, zx + nx, zy + ny);
             mux_focus_in_view(m);
         }
-        return true;
+    } else {
+        bool left = m->pn.edge_x < 0, top = m->pn.edge_y < 0;
+        int w = left ? bounded(bx + bw - nx, 1, bx + bw) : bounded(nx - bx, 1, MUX_ZONE - bx);
+        int h = top ? bounded(by + bh - ny, 1, by + bh) : bounded(ny - by, 1, MUX_ZONE - by);
+        mux_view_resize_corner(m, w, h, left, top);
     }
-    int w = (x + (QW + 1) / 2) / (QW + 1) - bx, h = (y + (QH + 1) / 2) / (QH + 1) - by;
-    w = w < 1 ? 1 : w > MUX_ZONE - bx ? MUX_ZONE - bx : w;
-    h = h < 1 ? 1 : h > MUX_ZONE - by ? MUX_ZONE - by : h;
-    mux_view_size_set(m, w, h);
     return true;
 }
 
@@ -367,17 +391,20 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
         m->pn.drag.moved = m->pn.drag.moved || row != m->pn.drag.row || col != m->pn.drag.col;
         m->pn.drag.row = row, m->pn.drag.col = col;
         if (over_zone_map(m, row, col) || over_zone_panel(m, row, col)) {
-            /* Terminal zones, opened if need be, carries it on in its
-             * magnifier, the button still held */
-            mux_panel_open(m, PANEL_ZONES);
-            m->pn.drag.on = false;
-            m->pn.held = PANEL_ZONES;
-            mux_magnifier_carry(m, m->pn.drag.pane, m->pn.drag.pane ? -1 : m->pn.drag.win);
-            mux_zone_panel_mouse(m, b, row, col, false);
+            if (m->pn.top != PANEL_ZONES) mux_panel_open(m, PANEL_ZONES);
+            mux_zone_drag(m, row, col, false);
+        } else {
+            m->pn.hover = 0;
         }
         return;
     }
     if (!release) return;
+    if (over_zone_panel(m, row, col)) {
+        mux_zone_drag(m, row, col, true);
+        m->pn.drag.on = false;
+        return;
+    }
+    m->pn.hover = 0;
     m->pn.drag.on = false;
     int y = row - body_row(m), x = col - body_col(m);
     if (!m->pn.drag.moved) return;

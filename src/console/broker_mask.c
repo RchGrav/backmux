@@ -172,7 +172,7 @@ static int mask_snapshot_title(struct backmux_snapshot *snap, struct bm_masker *
     return 0;
 }
 
-static int mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker) {
+int backmux_mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker) {
     if (!snap || !masker) return 0;
     if (mask_snapshot_title(snap, masker) != 0) return -1;
     if (!snap->cells || snap->rows == 0 || snap->cols == 0) return 0;
@@ -190,7 +190,7 @@ static int mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker
 
 int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker,
                                       unsigned char **blob, size_t *len) {
-    if (masker && mask_snapshot(snap, masker) != 0) {
+    if (masker && backmux_mask_snapshot(snap, masker) != 0) {
         backmux_snapshot_free(snap);
         return -1;
     }

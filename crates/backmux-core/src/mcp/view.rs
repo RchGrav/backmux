@@ -52,7 +52,7 @@ pub(super) fn call(cfg: &McpServerConfig, args: &Value) -> Result<Value, McpErro
     Ok(json!({"content":[{"type":"image","mimeType":"image/png","data":base64(&png)}]}))
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

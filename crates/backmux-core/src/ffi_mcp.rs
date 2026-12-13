@@ -20,6 +20,10 @@ pub struct bm_mcp_server_cfg_t {
     pub backmux_bin: *const c_char,
     /// Optional comma-separated list of server names for `--expose`.
     pub expose_csv: *const c_char,
+    pub verbs_csv: *const c_char,
+    pub control: c_int,
+    pub sandbox_admin: c_int,
+    pub store_dir: *const c_char,
 }
 
 fn mcp_status(err: &McpError) -> c_int {
@@ -93,13 +97,34 @@ pub unsafe extern "C" fn bm_mcp_run_server(
             }
         };
 
+        let verbs = match opt_cstr(cfg_ref.verbs_csv, "verbs_csv") {
+            Ok(names) => names
+                .unwrap_or_default()
+                .split(',')
+                .map(str::to_owned)
+                .collect(),
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
         let server_cfg = McpServerConfig {
+            verbs,
+            store_dir: match opt_cstr(cfg_ref.store_dir, "store_dir") {
+                Ok(Some(dir)) => PathBuf::from(dir),
+                _ => PathBuf::new(),
+            },
+            control: cfg_ref.control != 0,
+            sandbox_admin: cfg_ref.sandbox_admin != 0,
             session_id,
             registry_path,
             vault_path,
             expose,
             backmux_bin,
             caller_sandbox: crate::mcp::bridge::CallerSandboxPolicy {
+                launch_policy_name: (cfg_ref.sandbox_admin != 0
+                    && std::env::var_os("BACKMUX_MCP_BOUND").is_some())
+                .then(|| "system".to_string()),
                 operator: std::env::var("BACKMUX_ROLE").as_deref() == Ok("operator"),
                 ..Default::default()
             },
@@ -324,4 +349,54 @@ pub unsafe extern "C" fn bm_mcp_run_bridge(
             }
         }
     })
+}
+
+/// Apply the broker's command restrictions after the direct server selects a public verb.
+///
+/// # Safety
+/// The verb and each of the argc entries must be valid C strings.
+/// The error buffer must accept err_cap bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bm_mcp_check_direct(
+    verb: *const c_char,
+    args: *const *const c_char,
+    argc: usize,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if argc > 0 && args.is_null() {
+            return BM_ERR_INVALID_ARG;
+        }
+        let mut argv = Vec::new();
+        for i in 0..=argc {
+            let ptr = if i == 0 { verb } else { *args.add(i - 1) };
+            match cstr_to_str(ptr, "command argument") {
+                Ok(s) => argv.push(s.to_owned()),
+                Err(e) => {
+                    write_error(err, err_cap, &e.to_string());
+                    return status_of(&e);
+                }
+            }
+        }
+        let config = McpServerConfig {
+            verbs: vec![argv[0].clone()],
+            control: true,
+            ..Default::default()
+        };
+        if let Err(e) = config.check(&argv) {
+            write_error(err, err_cap, &e.to_string());
+            return BM_ERR_INVALID_ARG;
+        }
+        BM_OK
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn bm_mcp_preference() -> *const c_char {
+    use std::ffi::CString;
+    use std::sync::OnceLock;
+    static TEXT: OnceLock<CString> = OnceLock::new();
+    TEXT.get_or_init(|| CString::new(crate::acp::system_prompt::TOOL_PREFERENCE).unwrap()).as_ptr()
 }

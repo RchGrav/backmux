@@ -31,6 +31,7 @@
  * linked machine's layouts come in its list (link_lists.h), and a load of
  * one takes its running terminals. */
 #include "mux.h"
+#include "backmux/app.h"
 #include "link_lists.h"
 
 static const char *home_dir(void) {
@@ -131,8 +132,11 @@ static void write_pane(FILE *file, const struct mux *m, const struct pane *p, in
     if (record) backmux_free_run_record(&r);
 }
 
-/* Save the zone in view as NAME. */
 bool mux_layout_save(struct mux *m, const char *name, const char **why) {
+    return mux_layout_save_zone(m, name, mux_view_zone(m), why);
+}
+
+bool mux_layout_save_zone(struct mux *m, const char *name, int z, const char **why) {
     char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
     if (!backmux_valid_alias(name)) {
         *why = "a layout's name is letters, digits, - and _";
@@ -143,7 +147,7 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
         *why = "cannot reach ~/.config/backmux/layouts";
         return false;
     }
-    int z = mux_view_zone(m), panes = 0;
+    int panes = 0;
     struct pane *const *g = m->base;
     char *text = NULL;
     size_t size = 0;
@@ -154,7 +158,12 @@ bool mux_layout_save(struct mux *m, const char *name, const char **why) {
     }
     int vw, vh;
     mux_view_wanted(m, &vw, &vh);
-    fprintf(file, "# Backmux layout 7\nview %d %d %d %d\n", m->vx - (z % 3) * MUX_ZONE, m->vy - (z / 3) * MUX_ZONE, vw, vh);
+    int x = m->vx % MUX_ZONE, y = m->vy % MUX_ZONE;
+    if (z != mux_view_zone(m)) {
+        struct bm_zone_window w = bm_zone_window(m->windows, z);
+        if (w.width) x = w.x, y = w.y, vw = w.width, vh = w.height;
+    }
+    fprintf(file, "# Backmux layout 7\nview %d %d %d %d\n", x, y, vw, vh);
     const char *lead = "wide";
     for (int w = 0; w < MUX_MAX_WINDOWS; w++)
         if (m->wide[z * 9 + w] && mux_window_residents(g, z * 9 + w)) {
@@ -229,7 +238,6 @@ static void let_go(struct mux *m, int slot) {
     m->base[slot] = NULL;
     if (p->rfd >= 0) (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
     if (m->copying.pane == p) m->copying.pane = NULL;
-    if (m->pn.mag.pane == p) mux_magnifier_cancel(m);
     if (m->pn.drag.pane == p) m->pn.drag.on = false, m->pn.drag.pane = NULL;
     mux_pane_forget(m, p);
     mux_pane_free(p);
@@ -309,6 +317,10 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
         m->vx = (z % 3) * MUX_ZONE + x, m->vy = (z / 3) * MUX_ZONE + y;
         mux_view_clamp(m, &m->vx, &m->vy);
     }
+    if (z != mux_view_zone(m) && f.vw && f.vh) {
+        struct bm_zone_window window = {.x = f.vx, .y = f.vy, .width = f.vw, .height = f.vh, .pid = (int)getpid()};
+        bm_zone_remember(m->windows, z, window);
+    }
     if (keep && !keep_placed && keep_at >= 0) (void)mux_base_add(m, keep); /* the terminal's shell joins the layout */
     mux_settle(m);
     m->dirty = true;
@@ -369,11 +381,15 @@ int mux_layout_autoload_zone(const struct mux *m, const char *name) {
  * "layout load NAME[@MACHINE]", "open ID FROM [MACHINE NAME]" (mux_open.c) - and the
  * answer goes in chat/mux.<pid>.result. */
 void mux_serve_requests(struct mux *m) {
-    char req_path[BACKMUX_PATH_MAX], req[256];
+    char req_path[BACKMUX_PATH_MAX], req[4096];
     if (backmux_checked_snprintf(req_path, sizeof(req_path) - 8, "%s/chat/mux.%d.ask", m->store->base, (int)getpid()) != 0 ||
         !mux_read_small(req_path, req, sizeof(req)))
         return;
     unlink(req_path);
+    if (!strncmp(req, "workspace ", 10)) {
+        bm_workspace_request(m, m->workspace_started, req + 10);
+        return;
+    }
     char verb[16] = "", a[96] = "", b[160] = "", why2[4096] = "Invalid terminal request";
     const char *why = NULL;
     int ok = -1;
@@ -388,7 +404,7 @@ void mux_serve_requests(struct mux *m) {
             struct pane *pa = mux_find(m, a, &sa, &wa);
             (void)mux_find(m, b, &sb, &wb);
             if (!pa) snprintf(why2, sizeof(why2), "%s", wa ? wa : "no pane there");
-            else if (sb < 0) snprintf(why2, sizeof(why2), "%s", wb ? wb : "no such pane or quad");
+            else if (sb < 0) snprintf(why2, sizeof(why2), "%s", wb ? wb : "no such process or subquad");
             else if ((wsend = mux_base_send(m, pa, sb)) != NULL) snprintf(why2, sizeof(why2), "%s", wsend);
             else {
                 mux_move_layout(m);
@@ -417,9 +433,13 @@ void mux_serve_requests(struct mux *m) {
 
 void mux_answer(struct mux *m, int ok, const char *why) {
     mux_advertise(m);
-    char res_path[BACKMUX_PATH_MAX], res[4120];
-    int rl = snprintf(res, sizeof(res), "%s%s\n", ok == 0 ? "ok " : "error ",
+    char res_path[BACKMUX_PATH_MAX];
+    size_t capacity = strlen(why) + 10;
+    char *res = malloc(capacity);
+    if (!res) return;
+    int rl = snprintf(res, capacity, "%s%s\n", ok == 0 ? "ok " : "error ",
                       why);
     if (backmux_checked_snprintf(res_path, sizeof(res_path) - 8, "%s/chat/mux.%d.result", m->store->base, (int)getpid()) == 0)
         mux_write_small(res_path, res, (size_t)rl);
+    free(res);
 }

@@ -26,6 +26,8 @@ import sys
 import threading
 import time
 
+SESSION_LOG = sys.argv[sys.argv.index("--sessions") + 1] if "--sessions" in sys.argv else None
+
 OPTIONS = [
     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "opus",
      "options": [{"value": "opus", "name": "opus"}, {"value": "sonnet", "name": "sonnet"}]},
@@ -178,10 +180,16 @@ for line in sys.stdin:
     method, rid = msg.get("method"), msg.get("id")
     params = msg.get("params") or {}
     if method == "initialize":
+        caps = {"loadSession": True}
+        if "--system-prompts" in sys.argv:
+            caps["sessionCapabilities"] = {"systemPrompt": {}}
         send({"jsonrpc": "2.0", "id": rid, "result": {
-            "protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+            "protocolVersion": 1, "agentCapabilities": caps,
             "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}})
     elif method in ("session/new", "session/load", "session/resume"):
+        if SESSION_LOG:
+            with open(SESSION_LOG, "a") as log:
+                print(json.dumps(params.get("systemPrompt")), file=log)
         sid = params.get("sessionId") or SESSION
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid, "configOptions": OPTIONS}})
         update("available_commands_update", availableCommands=[

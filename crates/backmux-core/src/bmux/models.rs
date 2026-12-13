@@ -1,0 +1,320 @@
+use crate::vault::Vault;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{path::Path, time::Duration};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Venice,
+    OpenRouter,
+    Compatible,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Model {
+    pub provider: Provider,
+    pub provider_id:String,
+    pub name:String,
+    pub max_output:Option<u64>,
+    pub vision:Option<bool>,
+    pub reasoning:Option<bool>,
+    pub streaming:Option<bool>,
+    pub id: String,
+    pub tools: Option<bool>,
+    pub context: Option<u64>,
+    pub input_usd_per_million: Option<f64>,
+    pub output_usd_per_million: Option<f64>,
+}
+
+pub(super) fn http() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .into()
+}
+pub(super) fn failure(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::StatusCode(code) => format!("Provider returned HTTP {code}."),
+        _ => "Provider request failed. Check the connection.".into(),
+    }
+}
+impl Provider {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Venice => "Venice",
+            Self::OpenRouter => "OpenRouter",
+            Self::Compatible => "compatible",
+        }
+    }
+    pub fn secret(self) -> &'static str {
+        match self {
+            Self::Venice => "venice",
+            Self::OpenRouter => "openrouter",
+            Self::Compatible => "compatible",
+        }
+    }
+    pub(super) fn base(self) -> &'static str {
+        match self {
+            Self::Venice => "https://api.venice.ai/api/v1",
+            Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::Compatible => "compatible",
+        }
+    }
+    pub fn catalog(self) -> Result<Vec<Model>, String> {
+        let mut response = http()
+            .get(format!("{}/models", self.base()))
+            .call()
+            .map_err(failure)?;
+        let value: Value = response
+            .body_mut()
+            .with_config()
+            .limit(8 * 1024 * 1024)
+            .read_json()
+            .map_err(|_| "Invalid model catalog.")?;
+        self.parse(&value)
+    }
+    pub(super) fn parse(self, value: &Value) -> Result<Vec<Model>, String> {
+        let mut models: Vec<_> = value["data"]
+            .as_array()
+            .ok_or("Missing model list.")?
+            .iter()
+            .filter_map(|v| {
+                let id = v["id"].as_str()?;
+                if id.is_empty() || id.len() > 256 || !id.bytes().all(|c| c.is_ascii_graphic()) {
+                    return None;
+                }
+                let spec = &v["model_spec"];
+                let (tools, input, output) = match self {
+                    Self::Venice => {
+                        if v["type"] != "text" {
+                            return None;
+                        }
+                        let price =
+                            |key: &str| spec["pricing"][key]["usd"].as_f64().filter(|p| *p >= 0.);
+                        (
+                            spec["capabilities"]["supportsFunctionCalling"].as_bool(),
+                            price("input"),
+                            price("output"),
+                        )
+                    }
+                    Self::Compatible => (v["tools"].as_bool(),None,None),
+                    Self::OpenRouter => {
+                        if !v["architecture"]["output_modalities"]
+                            .as_array()?
+                            .iter()
+                            .any(|x| x == "text")
+                        {
+                            return None;
+                        }
+                        let price = |key: &str| {
+                            v["pricing"][key]
+                                .as_str()?
+                                .parse::<f64>()
+                                .ok()
+                                .map(|p| p * 1e6)
+                                .filter(|p| p.is_finite() && *p >= 0.)
+                        };
+                        (
+                            v["supported_parameters"]
+                                .as_array()
+                                .map(|a| a.iter().any(|x| x == "tools")),
+                            price("prompt"),
+                            price("completion"),
+                        )
+                    }
+                };
+                Some(Model {
+                    provider: self,
+                    provider_id:self.secret().into(),
+                    name:v["name"].as_str().unwrap_or(id).chars().filter(|c|!c.is_control()).take(160).collect(),
+                    max_output:spec["maxCompletionTokens"].as_u64().or_else(||v["top_provider"]["max_completion_tokens"].as_u64()),
+                    vision:spec["capabilities"]["supportsVision"].as_bool().or_else(||v["architecture"]["input_modalities"].as_array().map(|a|a.iter().any(|x|x=="image"))),
+                    reasoning:spec["capabilities"]["supportsReasoning"].as_bool().or_else(||v["supported_parameters"].as_array().map(|a|a.iter().any(|x|x=="reasoning"))),
+                    streaming:spec["capabilities"]["supportsStreaming"].as_bool(),
+                    id: id.into(),
+                    tools,
+                    context: v["context_length"]
+                        .as_u64()
+                        .or_else(|| spec["availableContextTokens"].as_u64()),
+                    input_usd_per_million: input,
+                    output_usd_per_million: output,
+                })
+            })
+            .collect();
+        if models.is_empty() {
+            return Err("No text models in the catalog.".into());
+        }
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        models.dedup_by(|a, b| a.id == b.id);
+        Ok(models)
+    }
+    pub fn filter<'a>(self, models: &'a [Model], search: &str, tools: bool) -> Vec<&'a Model> {
+        let q = search.trim().to_ascii_lowercase();
+        models
+            .iter()
+            .filter(|m| {
+                m.provider == self
+                    && (!tools || m.tools == Some(true))
+                    && m.id.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+}
+
+impl Model {
+    /// The host must obtain explicit approval for this billable request.
+    pub(crate) fn check(&self, store: &Path) -> Result<(), String> {
+        let name = self.provider.secret();
+        let missing = || format!("Run backmux secret set {name} first.");
+        let path = store.join("vault");
+        if !path.exists() {
+            return Err(missing());
+        }
+        let vault = Vault::open(path).map_err(|_| "Cannot open the Backmux vault.")?;
+        let key = vault
+            .get(name)
+            .filter(|k| !k.is_empty())
+            .ok_or_else(missing)?;
+        self.send_check(http(), self.provider.base(), key)
+    }
+
+    fn send_check(&self, client: ureq::Agent, base: &str, key: &str) -> Result<(), String> {
+        let request = json!({
+            "model":self.id,
+            "messages":[{"role":"user","content":"Reply with only OK."}],
+            "max_tokens":16,
+            "stream":false
+        });
+        let mut response = client
+            .post(format!("{base}/chat/completions"))
+            .header("Authorization", format!("Bearer {key}"))
+            .send_json(request)
+            .map_err(failure)?;
+        let body: Value = response
+            .body_mut()
+            .with_config()
+            .limit(128 * 1024)
+            .read_json()
+            .map_err(|_| "Invalid provider response.")?;
+        if body["choices"][0]["message"]["content"]
+            .as_str()
+            .is_some_and(|s| s.trim() == "OK")
+        {
+            Ok(())
+        } else {
+            Err("The provider did not return the expected reply.".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bmux::{Query, Snapshot};
+
+    #[test]
+    fn normalize_catalogs_and_limit_workflow_queries() {
+        let mut models=Provider::Venice.parse(&json!({"data":[
+            {"type":"image","id":"image"},
+            {"type":"text","id":"bad\nname"},
+            {"type":"text","id":"coder","model_spec":{"pricing":{"input":{"usd":0.35}},"capabilities":{"supportsFunctionCalling":true}}}
+        ]})).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].input_usd_per_million, Some(0.35));
+        models.extend(
+            Provider::OpenRouter
+                .parse(&json!({"data":[{
+                    "id":"test/code","architecture":{"output_modalities":["text"]},
+                    "pricing":{"prompt":"0.000001","completion":"-1"},"supported_parameters":[]
+                }]}))
+                .unwrap(),
+        );
+        assert_eq!(models[1].input_usd_per_million, Some(1.));
+        assert_eq!(models[1].output_usd_per_million, None);
+        let snapshot = Snapshot {
+            agents: &[],
+            models: &models,
+        };
+        let result=snapshot.query(serde_json::from_value(json!({"method":"bmux.models.list","provider":"venice","search":"CODE","tools":true})).unwrap()).unwrap();
+        assert_eq!(result.as_array().unwrap().len(), 1);
+        assert_eq!(result[0]["id"], "coder");
+        assert!(Provider::OpenRouter.filter(&models, "", true).is_empty());
+        assert!(serde_json::from_value::<Query>(
+            json!({"method":"bmux.models.list","provider":"venice","secret":"other"})
+        )
+        .is_err());
+        assert!(serde_json::from_value::<Query>(json!({"method":"bmux.models.test"})).is_err());
+    }
+
+    #[test]
+    fn check_sends_only_the_fixed_prompt_and_accepts_an_exact_reply() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let headers: Vec<_> = reader
+                .by_ref()
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            assert!(headers[0].starts_with("POST /chat/completions "));
+            assert!(headers
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case("authorization: bearer dummy")));
+            let size = headers
+                .iter()
+                .find_map(|h| {
+                    h.to_ascii_lowercase()
+                        .strip_prefix("content-length: ")?
+                        .parse::<usize>()
+                        .ok()
+                })
+                .unwrap();
+            let mut body = vec![0; size];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({
+                    "model":"example","messages":[{"role":"user","content":"Reply with only OK."}],"max_tokens":16,"stream":false
+                })
+            );
+            let response = r#"{"choices":[{"message":{"content":"OK"}}]}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{response}",
+                response.len()
+            )
+            .unwrap();
+        });
+        let model = Provider::Venice
+            .parse(&json!({"data":[{"type":"text","id":"example"}]}))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let client = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(Duration::from_secs(4)))
+            .build()
+            .into();
+        model.send_check(client, &base, "dummy").unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "contacts the public catalogs"]
+    fn public_catalogs() {
+        for provider in [Provider::Venice, Provider::OpenRouter] {
+            let models = provider.catalog().unwrap();
+            assert!(!provider.filter(&models, "", true).is_empty());
+            println!("{provider:?} {} text models", models.len());
+        }
+    }
+}

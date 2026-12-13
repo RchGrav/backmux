@@ -68,7 +68,7 @@ Use `backmux peek demo --image demo.png` to capture a color PNG snapshot with ze
 
 Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens one from inside a managed process). Press **Ctrl-Space**, then **Enter** to open another shell pane. Press **Ctrl-Space**, then **?** to see available controls.
 
-- **Panels and layouts:** Press **Ctrl-Space**, then **w** for the keyboard-driven windows panel, or **Ctrl-Space**, then **T** for the terminal panel across all 9 zones. Press **Ctrl-Space**, then **z** to zoom a pane, or **Ctrl-Space**, then **Z** to adjust view size from `1x1` to `6x6` quads.
+- **Window Panel** — Press **Ctrl-Space w** to move or resize the window within a zone. Press **Ctrl-Space T** to open Terminal zones.
 - **Playback and export:** Press **Ctrl-Space**, then **,** to open playback paused for the active pane. Drag on the progress bar to seek, trim an export range, or export standalone HTML (with reflowing Agent split-screen scrollback) or MP4 video (requires FFmpeg with `libx264`).
 - **Record Manager and logs:** Press **Ctrl-Space**, then **r**, or run `backmux manager`, to browse Running, Ended, Saved, Layouts, and Remotes tabs, edit records on live-validated editor pages, and play or export runs. Run `backmux logs --view TARGET` to filter logs interactively.
 - **Links:** Hold **Ctrl** and click a web address or OSC 8 link in a pane to open it in your browser (including Windows interop on WSL).
@@ -91,9 +91,9 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 
 | Feature | Details |
 | --- | --- |
-| Map of 9 zones | 9 zones of 9 windows of 4 quads (`18x18` quads) shared across terminals on the same machine. Each pane lives at a home quad; free quads fill by fixed rules. |
-| Views and dividers | Resize views from `1x1` to `6x6` quads with `Ctrl-Space Z`, zoom the active pane with `Ctrl-Space z`, apply tmux preset layouts (`Ctrl-Space Alt-1` to `Alt-5`), keep per-view divider ratios, or toggle a pure grid (`Ctrl-Space =`). |
-| Keyboard panels | Navigate quads, cut (`]`) and paste (`[`) panes across zones, resize views, and drag panes or windows from the windows panel (`Ctrl-Space w`) and terminal panel (`Ctrl-Space T`). |
+| Map of 9 zones | Each zone has 9 panes. Each pane has 4 subquads (A–D). A process or shell has one home subquad and can use additional space. |
+| Window and dividers | Resize the window from `1x1` to `6x6` subquads with `Ctrl-Space Z`, zoom the active process with `Ctrl-Space z`, apply tmux presets with `Ctrl-Space Alt-1` to `Alt-5`, or toggle the pure grid with `Ctrl-Space =`. |
+| Map panels | Select a subquad, cut (`]`) and paste (`[`) a process or shell across zones, or drag a pane from the Window Panel (`Ctrl-Space w`) into Terminal zones (`Ctrl-Space T`). |
 | Record Manager | `Ctrl-Space r` or `backmux manager` toggles Saved, Logs, Recordings, and Keep Running on single or tagged rows, edits process records, layouts, and remotes on validated editor pages, and launches or plays runs. |
 | Layouts and autoload | Save and load named layouts with each pane's launch recipe. Each zone reloads its last saved or loaded layout on startup. |
 
@@ -147,7 +147,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Play or export a recording | `backmux help manager` | [Record Manager](src/cli/help/commands/manager.txt) |
 | Run and link remote machines | `backmux help remote` | [Remote machines](docs/remote.md) |
 | Manage encrypted secrets | `backmux help secret` | [Secrets](docs/secrets.md) |
-| Bridge agents with MCP or ACP | `backmux help mcp` / `backmux help acp` | [MCP](src/cli/help/commands/mcp.txt) · [ACP](src/cli/help/commands/acp.txt) |
+| Bridge agents with MCP or ACP | `backmux help mcp` / `backmux help acp` | [MCP actions and access](docs/mcp.md) · [ACP](src/cli/help/commands/acp.txt) |
 
 Run `backmux help all` for the full command and topic index, or `backmux COMMAND --help` for one command's usage and options.
 

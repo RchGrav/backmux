@@ -1,180 +1,144 @@
 [agent]
-Panes, windows and keys are a person's view of backmux; an agent works
-through commands instead. Its tasks: backmux help.
+Use labels such as 2C to address a process or shell. See backmux help targets.
 The whole page: backmux help --full panes
 [person]
-backmux help panes - panes, windows, zones, views and layouts
+backmux help panes - the window, panes, subquads and zones
 
-A pane shows one attached terminal process; the process runs on whether
-or not a pane shows it. backmux shell starts with panes: a cleared screen,
-your shell, a shortcut guide and the bar along the bottom. Ctrl-Space c
-opens chat. Ctrl-Space Enter adds a shell pane. Ctrl-Space / adds a
-Backmux interface pane. Ctrl-Space r opens the Record Manager.
-See backmux help keys for the keyboard controls.
+THE MAP
+The window is the part of the map you see in your terminal. It shows
+part or all of one zone. Each of the nine zones has nine panes numbered
+1-9 in reading order. Each pane has four subquads.
 
-THE MAP: ZONES, WINDOWS AND QUADS
-Panes live on one map of nine zones. A zone has nine windows, numbered 1-9
-in reading order, and a window has four quads: A (top left), B (top
-right), C (bottom left) and D (bottom right). The screen shows one zone at
-a time, and no pane reaches into another zone. A pane's label is its
-window and its quad: 2C. z and a zone's number after it name another
-zone: 2Cz3. The name bars show it, and it names the process for every
-command: backmux peek 2C.
+    Panes in a zone       Subquads in a pane
+        1  2  3                  A  B
+        4  5  6                  C  D
+        7  8  9
 
-HOW PANES SHARE A WINDOW Each pane has one home quad, and the panes of a
-window cover all of it. A free quad goes to the pane beside it or the pane
-above or below it; when there are both, the window's setting decides, and
-when there is neither, the pane diagonal from it takes it. Each window has
-its own setting: [|] (V, the default) makes full-height columns, [-] (H)
-full-width rows. It shows on the name bar of the window's first pane on
-screen when a click on it changes the screen: when the window has two
-panes on a diagonal, or three, or when it decides how its panes grow in a
-larger view. A click
-switches it. The screen shows 2 by 2 quads at a time, or any width and
-height set with the zoom bar, and moves one quad, half a window: Alt-arrows
-past the screen's edge slide it, smoothly unless backmux config set slide
-off; at a zone's edge they go on to the window across the border. In a 2
-by 2 view half way into an empty window, the panes beside it fill the
-screen. In a larger view, the panes grow over the quads of empty windows:
-first each pane that covers only its home quad, in label order, the way
-its window's [|] or [-] says; then each window in turn, from window 1, one
-row or column at a time. A screen with no pane on it says
-"No panes here".
+Each attached process or shell has a home subquad. Its name bar shows
+the address. For example, 2C means pane 2, bottom left. Add z3 to select
+that position in zone 3. Commands accept these labels as targets.
 
-Each view keeps separate divider positions for each combination of [|]
-and [-] settings. Each band of panes has its own dividers.
-Drag a divider inside a window to change the split between panes.
-Drag the divider between two windows to resize both windows.
-Each window keeps its internal proportions as its size changes.
-Each window uses part of its own space for its internal dividers.
-Press the divider twice to even out the two sides. Ctrl-Space = gives
-all quads equal space. Press Ctrl-Space = again to restore the divider
-positions. With Slide on, programs resize as dividers move. When you
-switch between [|] and [-], the dividers first move to equal splits.
-Panes shrink together to make room, then expand into the free space.
-Backmux then restores any saved positions for the new settings.
-A layout saves the view size and the divider positions for each setting.
+    backmux peek 2C
+    backmux peek 2Cz3
 
-NEW PANES AND ATTACHING
-Ctrl-Space Enter opens a new pane (your shell), and Ctrl-Space / opens a
-new pane running backmux interface. From the command line or an operator
-agent, backmux open [--name <name>] [--cwd <dir>] <cmd...> launches a command
-in a new pane, and backmux open <target> attaches or relaunches a record into
-one (even outside a pane; see backmux help open). Both start in the active
-pane's working directory (or the caller's directory for backmux open) and
-take the active pane's window's first free quad in
-the order A, D, B, C. A, then D, puts the second pane on the diagonal, so
-the window's [|] or [-] decides at once whether the two stand side by side
-or one above the other. With the window full, the new pane goes to the
-next window by number; with the zone full, to the next zone that no other
-terminal shows. An attach or launch from the Record Manager takes the
-active pane's place: a shell waiting at its prompt there is ended, a pane
-already on screen trades places with it, and any other pane is detached
-and keeps running. With no pane on screen (an empty window), it goes into
-that window.
+HOW PROCESSES SHARE A PANE
+A single process or shell fills its pane. A free subquad goes to a
+neighbor in the same row or column. If both neighbors are available,
+[|] gives it to the column neighbor and [-] to the row neighbor.
+If neither is available, the diagonal neighbor takes it. Click [|] or
+[-] to switch. The control appears when it can change the arrangement.
 
-SELECTING AND MOVING PANES
-Alt-arrows select the adjacent pane, also with zoom on.
-Ctrl-Alt-arrows move the active pane one quad, into the next zone at a
-zone's edge. A pane in the way trades homes with it. With Slide on, the
-active pane passes in front of the other pane. With a layout saved or
-loaded, a pane that was only passed over goes back to its home. For
-terminals that do not send those keys, Ctrl-Space then an arrow selects the
-adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
-Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
-window of the zone on screen, and Ctrl-Space T toggles Terminal zones,
-where arrows and 1-9 go to a zone. Zoom (Ctrl-Space z) shows the active
-pane alone and stays on until you turn it off: selecting another pane zooms
-that pane.
-Ctrl-Space Z opens the zoom bar: Left and Right change the view's width,
-Up and Down its height, 1 to 6 quads each; 2 by 2 is the usual view. A
-change of size ends zoom. The size box at the left end of the bar shows
-the view's size, such as 2x2; click it to open the zoom bar.
+The default window covers two subquads across and two down. Processes
+fill their own pane first. Each pane then expands as a rectangle into
+empty panes. Panes with a home inside the window get first choice of
+empty space. [|] prefers vertical expansion and [-] prefers horizontal
+expansion. Equal splits divide the expanded space evenly within the pane.
 
-THE MAP PANELS
-The two braille maps on the bar open the windows panel (left) and the zone
-panel (right); a second click closes a panel. Both are floating windows
-with a title bar, as chat is, and both can be open at once, beside chat.
-Drag a title bar to move a panel, and click its x to close it. Clicks
-inside a panel leave it open. A press on a panel draws it on top and gives
-it the keyboard: 1-9 and Esc are then the panel's, and any other key goes
-to the active pane, which takes the keyboard back.
+Drag a divider to change a split. Press it twice to even out both sides.
+Click = on the bar or press Ctrl-Space = to switch between equal and
+custom splits. The button lights up for equal splits. Backmux remembers
+divider positions for each window position, size and combination of
+[|] and [-] settings. A layout saves these positions.
 
-The Windows panel outlines the view with heavy lines. The green cursor
-selects one quad. Program colors match the pane's name bar. Click a quad
-to select it. Press Enter to move the view there. Drag ▛ to move the view
-or ▟ to resize it. Drag a pane to another quad to move it. During a drag,
-each pane shows with its name on the quad it is placed at, and the dragged
-pane shows where it would land. Drag a window by its top border onto
-another window to trade them. Drag the view's lower-right corner to change
-its size. The panel's keys move a cursor over the quads: arrows, or a
-window number and then a quad letter, as a label reads (3d). Enter moves
-the view to the cursor, Shift-arrows change its size, / | \ and - set the
-window's control, ] cuts the pane under the cursor and [ pastes it, t or z
-goes to Terminal zones, Esc cancels a cut or closes the panel, and ?,
-or a click on (?) on the title bar, shows the panel's keys. While zoomed,
-the heavy box goes around the zoomed pane. With a view on, the panel shows
-the panes as the view arranges them, and a drop on a quad is refused.
+OPEN A SHELL OR PROCESS
+Ctrl-Space Enter opens a shell. Ctrl-Space / opens the Backmux interface.
+Both use the active process's working directory. Backmux checks for a
+free subquad in the current pane in the order A, D, B, C. When the pane
+is full, Backmux tries the next pane. When the zone is full, it tries
+the next zone that no other terminal shows.
 
-A right click on a pane in the windows panel opens its menu, for that pane
-whether it is active or not: Zoom (Zoom off on the zoomed pane), Info (the
-Record Manager on its row), Edit (the page of its launch record),
-Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
-SIGKILL at once with no question. Up, Down and Enter, or an item's first
-letter, also choose; Esc or a press off the menu closes it.
+Use backmux open to start a process or attach an existing one.
+See backmux help open. Ctrl-Space r opens the Record Manager.
+To bring back a process from another zone or machine, select its row
+and press Enter. Backmux tries visible free subquads first, then the
+rest of the zone. Each pass checks panes 1-9 and subquads A, D, B, C.
+An offscreen placement shows its address and leaves the window and
+keyboard focus in place. A full zone leaves the process where it was.
 
-Terminal zones shows one half block per quad. Program colors mark occupied
-homes. The green cursor matches the selection in the Windows panel.
-Heavy lines outline the current zone. A click on a window shows it,
-empty or not, and a double click also opens the windows panel. Arrows go
-to the zone beside at once; 1-9 goes to that zone and returns the keys to
-the windows panel, as Enter and w do. An empty zone shows empty:
-Ctrl-Space Enter or Ctrl-Space / starts a pane there, or [ on the windows
-panel pastes one.
-Ctrl-Space w and Ctrl-Space T turn a panel on and off, as its map does.
-A panel opened by a key on the other panel is temporary: its map on the
-bar stays dark, and it closes when the keys go back. A panel already open
-only takes the keys and stays. A click on a temporary panel, or on its map,
-keeps it open.
+An ordinary local attach replaces the active process. An idle shell
+closes, a process already on screen trades places with it, and other
+processes detach and keep running.
 
-THE MAGNIFIER
-Drag a pane, or a window by its top border, from the windows panel into
-Terminal zones, or onto the right map, which opens it. The magnifier shows
-the window under the pointer as four quads, A and B over C and D, and
-follows the pointer while the button is held. Let go over it and it stays.
-Left-click a free quad to move the pane there, or right-click to move it
-and follow it; then the magnifier closes. A click on a taken quad does
-nothing, and moving off the magnifier closes it with nothing moved.
+SELECT AND MOVE
+Alt-arrows select an adjacent process or shell. At the window edge,
+they move the window one subquad. At the zone edge, they switch zones.
+Ctrl-Alt-arrows move the active process or shell one subquad. An occupant
+at the destination trades places with it. With a saved or loaded layout,
+processes passed along the way return to their saved homes.
 
-THE BASE LAYOUT
-Where panes really are is the base layout. Attach, swap, move and a pane
-leaving change it. Layout changes never stop a process.
+Ctrl-Space followed by an arrow starts selection mode. Ctrl-Space m
+starts move mode. Use the arrows until Enter, Esc or another key ends
+the mode. Ctrl-Space 1-9 shows the numbered pane in the current zone.
+
+Ctrl-Space z zooms the active process or shell. Zoom follows selection.
+Ctrl-Space Z opens the zoom bar. Left and Right change the window width.
+Up and Down change its height. Each dimension ranges from one to six
+subquads. Resizing the window ends zoom. Click the size box on the bar
+to open or close the zoom bar.
+
+WINDOW PANEL
+Ctrl-Space w or the left map on the bar opens the Window Panel.
+The heavy outline marks the window. During zoom it marks the zoomed
+area. The selected subquad reverses the colors of the text and background
+inside it. A short label leaves the rest of the subquad highlighted.
+
+Click a subquad or select it with the arrows. You can also type a pane
+number and a subquad letter, such as 3d. Press Enter to move the window
+there. Drag the three blocks at the top center to move the window. Drag
+the two blocks at any corner to resize it. Shift-arrows also resize it.
+
+Drag a process or shell to a subquad to move it. During a drag, each
+name appears at its home. Drag a pane by its top border onto another
+pane to swap them. Use ] to cut a process or shell and [ to paste it.
+Press / to toggle the pane's split. Use | or \ for columns and - for rows.
+Press ? for panel keys. Esc cancels a cut or closes the panel.
+
+Right-click a process or shell for Zoom, Info, Edit, Save, Detach or
+Kill. Kill sends SIGKILL immediately. Info opens the Record Manager at
+the process record. Edit opens its launch settings.
+
+TERMINAL ZONES
+Ctrl-Space T or the right map opens Terminal zones. Each half block
+represents a subquad. Green marks the same selection as the Window Panel.
+Click a zone to switch. Clicking in the current zone moves the cursor.
+Double-click to open the Window Panel. Enter there moves the window.
+Arrows change zones. A digit selects a zone and opens the Window Panel.
+Enter and w also return to the Window Panel.
+
+Drag a process or shell from the Window Panel to a pane in Terminal
+zones. The first free subquad flashes in the program color, in order
+A, D, B, C. Release to move it. A full pane accepts no drop. Drag a
+whole pane by its top border to an empty pane to keep its arrangement.
+You can drag back into the Window Panel before releasing. Dropping
+keeps your terminal in its current zone.
+
+Both panels can stay open. Drag a title bar to move a panel. Click its
+x to close it. Press t or z in the Window Panel to open Terminal zones
+temporarily. Click the temporary panel to keep it open.
 
 SEVERAL TERMINALS
-A terminal that shows panes is backmux shell, or an attach
-after a Ctrl-Space key, until it is a plain attach again. The terminals on
-a machine share one map. A terminal that starts while another runs moves
-its panes to an empty zone and shows that zone. Two terminals never show
-the same zone: a move into a zone that another terminal shows takes it,
-and that terminal moves to the zone this one left, with a notice. A zone's
-panes, sizes and layout are the same in every terminal. Processes in a
-zone that no terminal shows keep running.
+Backmux terminals share a map on the same machine.
+Terminal zones asks before swapping with another terminal. Check both
+terminal sizes. Press Y to swap, N or Esc to cancel, or Enter to use
+the highlighted choice. Each zone keeps its pane layout, divider
+positions and window. An unvisited zone starts with your current window.
+Processes in a zone that no terminal shows keep running.
 When a terminal exits, another terminal can show its zone and connects to
-the panes there. If every zone is in use, a new terminal keeps a map of
+the processes there. If every zone is in use, a new terminal keeps a map of
 its own.
 
 LAYOUTS
-A layout holds one zone: each pane's place and name, and the ID of a saved
-process. Ctrl-Space S saves the zone in view under a name, as plain text in
+A layout stores the home, name and saved ID of each process or shell
+in a zone. Ctrl-Space S saves the current zone as plain text in
 ~/.config/backmux/layouts/<name>. Ctrl-Space s saves the zone over its
 layout; in a zone with no layout, it asks for a name. The Record Manager
 (Ctrl-Space r, or Records on the bar) lists the layouts on its Layouts tab.
 There, Enter loads one into the zone in view, and d or Delete, pressed
 twice, deletes it; no process is touched.
 
-A load takes each running process from wherever it is shown and never
-starts a second copy. Panes in the zone that are not in the layout detach
-and keep running, and other zones do not change. Each zone remembers the
+Loading a layout can move running processes from other zones.
+Processes in the current zone that are absent from the layout detach
+and keep running. Each zone remembers the
 layout last loaded or saved in it, and the machine's first terminal
 loads it there when it starts. See backmux help layout.
 
@@ -182,16 +146,16 @@ THE RECORD MANAGER, NAME BARS AND THE BAR
 The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
 process record, log, and recording, on its Running, Ended and Saved tabs;
 Tab and Shift-Tab switch tabs. Enter attaches a running terminal in the
-active pane's place, or opens a running process without a terminal (a
+active position, or opens a running process without a terminal (a
 server, a pipe-input process) in a viewer pane that leaves no record. r
 relaunches an ended process, and a comma plays a recording. With Info on,
-each name bar shows the pane label, state, process name and [x].
+each name bar shows the address, process name and [x].
 Click the name to rename the process. Click [x] to end it.
 An idle shell exits immediately. For running programs, Enter confirms
-and Esc cancels. Ctrl-Space k closes the active pane the same way. The
-bar shows the size box, the counters, your chat name, Info, the window and
-zone maps, the windows, view toggles, Move, Lock, Slide, ?, load and the
-clock; on a narrow terminal items shorten, then the least useful go.
+and Esc cancels. Ctrl-Space k does the same. The
+bar shows the size box, the counters, your chat name, Info, the pane and
+zone maps, Records, Move, Lock, Slide, =, ?, system load and the clock.
+On narrow terminals, Backmux shortens labels and hides some items.
 
 PROCESS RETENTION, LOCK, AND DETACH
 Ctrl-Space n renames the active process. Ctrl-Space ; saves the active
@@ -200,8 +164,8 @@ record at once (the shell's folder and what runs in it), with no prompt.
 Use layout save to retain the arrangement. Ctrl-Space \
 toggles pane lock. A locked pane passes Alt-arrows, Ctrl-Alt-arrows, and
 Shift-PgUp to its program. Prefix keys still work. Ctrl-Space ] detaches
-the active pane and leaves its process running; detaching the
-last pane returns to your shell. backmux attach <target> reconnects; end
+the active process and leaves it running. Detaching the
+last process returns to your shell. backmux attach <target> reconnects; end
 and kill stop processes.
 
 CHAT
@@ -213,16 +177,13 @@ title bar to move it. backmux help share brings an agent into your app.
 EFFECTS AND ANIMATION SPEED
 Click Slide on the bar to switch between animated movement and immediate
 changes. Set the preference with backmux config set slide on|off.
-With Slide on, the view passes over running terminals and empty windows.
-Panes can shrink as they leave space they filled in the previous view.
-Panes along the way keep their sizes. After the view stops moving, the
-destination panes adjust to the available space.
+With Slide on, Backmux sets each process's final size before moving it.
+This includes zoom. Hidden processes keep their last size.
+Switching zones is immediate.
 
-Ctrl-Space p cycles through Medium (600 ms, default), Fast (300 ms) and
-Slow (1200 ms). Backmux saves the choice as fx-speed. The time applies to
-travel by one terminal height. Two columns count as one row. Diagonal
-moves follow the straight-line distance. Pane edges move at half the
-view speed. The setting also affects zoom, chat and visual effects.
+Ctrl-Space p switches between Fast (default) and Slow. Backmux saves
+the choice as fx-speed. The setting also affects zoom, chat movement,
+the agent pointer and visual effects.
 
 Ctrl-Space e opens the Effects menu. Use Up and Down to select a setting.
 Use Left and Right to change it. On Preview, press Enter to play the

@@ -7,6 +7,7 @@
 #include "backmux/term.h"
 #include "backmux/sandbox.h"
 #include "backmux/runtime.h"
+#include "backmux/store.h"
 #include "backmux/runtime_internal.h"
 #include "remote_internal.h"
 #include "backmux_core.h"
@@ -325,7 +326,15 @@ int remote_acp_sandbox_spawn(void *vctx,
     }
 
     maybe_expose_backmux_bin(sb, ctx->backmux_bin);
-    maybe_expose_acp_target(sb, exec_path);
+    /* The model relay runs inside this sandbox and starts the adapter in argv[4]. */
+    if (argc >= 5 && !strcmp(argv[1], "_bmux_relay") && ctx->backmux_bin &&
+        !strcmp(argv[0], ctx->backmux_bin)) {
+        char adapter[BACKMUX_PATH_MAX];
+        if (backmux_find_binary_path(argv[4], adapter, sizeof(adapter)) == 0)
+            maybe_expose_acp_target(sb, adapter);
+    } else {
+        maybe_expose_acp_target(sb, exec_path);
+    }
     maybe_expose_mcp_bridge(sb, mcp_bridge_dir);
 
     char proxy_err[512] = {0};
@@ -462,6 +471,19 @@ int backmux_acp_sandbox_spawn(void *vctx,
                               bm_acp_sandbox_child_t *out,
                               char *err,
                               size_t err_cap) {
+    /* History probes can outlive a UI or MCP call. Build their context here
+     * so a worker never borrows the original caller's stack. */
+    struct backmux_store store = {0};
+    struct backmux_acp_sandbox_ctx probe = {.store = &store, .new_pgrp = true};
+    char home_buf[BACKMUX_PATH_MAX], self[BACKMUX_PATH_MAX];
+    if (!vctx) {
+        const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
+        if (!home || backmux_init_user_store_from_home(home, &store) != 0 ||
+            backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0)
+            return -1;
+        probe.backmux_bin = self;
+        vctx = &probe;
+    }
     return remote_acp_sandbox_spawn(vctx, id, cwd, policy_name, mcp_bridge_dir,
                                     argv, argc, env_pairs, env_count, out, err, err_cap);
 }

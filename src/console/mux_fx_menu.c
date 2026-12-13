@@ -4,6 +4,7 @@
  * Persists only the single setting that changed. */
 #include "mux.h"
 #include "mux_fx.h"
+#include "motion.h"
 
 enum fx_menu_row {
     FX_ROW_ENABLED,
@@ -73,7 +74,7 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
     case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
     case FX_ROW_WEATHER: snprintf(buf, n, "%s", f->fx_weather ? "On" : "Off"); break;
-    case FX_ROW_SPEED:   snprintf(buf, n, "%s", f->speed == 0 ? "Slow" : f->speed == 1 ? "Medium" : "Fast"); break;
+    case FX_ROW_SPEED:   snprintf(buf, n, "%s", g_motion_fast ? "Fast" : "Slow"); break;
     case FX_ROW_SKY:     sky_value(m, f, buf, n); break;
     case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
     case FX_ROW_PREVIEW: {
@@ -187,12 +188,9 @@ static void change_row(struct mux *m, int dir, bool activate) {
         mux_fx_start_pane_effect(m, next);
         break;
     }
-    case FX_ROW_SPEED: {
-        static const char *const speeds[] = {"slow", "medium", "fast"};
-        mux_fx_set_speed(f, (f->speed + dir + 3) % 3, m->now);
-        mux_fx_save_key("fx-speed", speeds[f->speed]);
+    case FX_ROW_SPEED:
+        mux_fx_toggle_speed(m, false);
         break;
-    }
     case FX_ROW_PREVIEW:
         if (activate && !f->fx_enabled) {
             f->menu_sel = FX_ROW_ENABLED;
@@ -284,12 +282,7 @@ void mux_fx_osd_draw(struct mux *m) {
         f->speed_osd_until = 0;
         return;
     }
-    static const char *const labels[3] = {
-        "Pane animation speed: Slow (1200 ms)",
-        "Pane animation speed: Medium (600 ms)",
-        "Pane animation speed: Fast (300 ms)",
-    };
-    const char *text = labels[f->speed >= 0 && f->speed <= 2 ? f->speed : 1];
+    const char *text = g_motion_fast ? "Pane animation speed: Fast" : "Pane animation speed: Slow";
     int len = (int)strlen(text);
     int w = len + 4;
     int h = 3;

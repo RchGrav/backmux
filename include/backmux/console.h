@@ -29,6 +29,9 @@ int backmux_console_set_detach_keys(const unsigned char *keys, size_t len);
 #define BACKMUX_DETACH_KEY_DEFAULT ']'
 #define BACKMUX_CHAT_KEY_DEFAULT 'c'    /* the prefix then c: chat */
 struct bm_masker;
+struct backmux_snapshot;
+/* Borrow both arguments for the call. Replace matching cells in place. */
+int backmux_mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker);
 struct backmux_console_options {
     unsigned short rows, cols;
     /* A fresh launch on the person's terminal starts inline: the screen

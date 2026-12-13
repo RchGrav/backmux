@@ -71,7 +71,7 @@ void mux_draw_bar(struct mux *m) {
     /* Where the view is, pinned next to Info so changing windows or load
      * never shifts it: two 3x3 braille maps, the windows in view on the left
      * and the zone on the right. A click on the left one opens or closes
-     * the windows panel, on the right one Terminal zones (mux_panels.c);
+     * the Window Panel, on the right one Terminal zones (mux_panels.c);
      * a map is lit while its panel is open. */
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
@@ -90,15 +90,16 @@ void mux_draw_bar(struct mux *m) {
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
         *o = '\0';
     }
-    /* middle: what is happening now */
-    /* the selected pane's address and name, while the name bars are off
-     * (with Info on each pane says its own) */
+    /* Fit the controls first so changing the active process or starting
+     * a recording cannot move the buttons. */
+    struct bar_item *active = NULL, *recording = NULL;
     if (!mux_info_on(m) && m->active) {
         char at[BACKMUX_LABEL_MAX];
         mux_position_label(m, m->active, at);
-        b = ITEM(1, 3, &ST_WIN_CUR, BA_NONE);
-        snprintf(b->full, sizeof(b->full), " %s %.24s ", at, m->active->name);
-        snprintf(b->brief, sizeof(b->brief), " %s ", at);
+        active = ITEM(0, 0, &ST_WIN_CUR, BA_NONE);
+        active->gone = true;
+        snprintf(active->full, sizeof(active->full), " %s %.24s ", at, m->active->name);
+        snprintf(active->brief, sizeof(active->brief), " %s ", at);
     }
     if (m->first_run_hint) {
         char key[16];
@@ -106,8 +107,15 @@ void mux_draw_bar(struct mux *m) {
         b = ITEM(1, 11, &ST_WIN_CUR, BA_NONE);
         snprintf(b->full, sizeof(b->full), "%s /: agents and setup", key);
     }
+    if (m->recording_bytes) {
+        char size[24];
+        mux_human_bytes(m->recording_bytes, size, sizeof(size));
+        recording = ITEM(2, 0, &ST_BAR_DIM, BA_NONE);
+        recording->gone = true;
+        snprintf(recording->full, sizeof(recording->full), "REC %s", size);
+    }
     /* the Record Manager: highlighted while it is open */
-    b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS);
+    b = ITEM(2, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS);
     snprintf(b->full, sizeof(b->full), " Records ");
     if (!m->first_run_hint) snprintf(b->brief, sizeof(b->brief), " R ");
     /* right: the toggles that act on the focused pane, help, the machine */
@@ -124,6 +132,8 @@ void mux_draw_bar(struct mux *m) {
     b = ITEM(2, 1, g_slide ? &ST_BTN_ON : &ST_BTN_OFF, BA_SLIDE);
     snprintf(b->full, sizeof(b->full), " Slide ");
     snprintf(b->brief, sizeof(b->brief), " ~ ");
+    b = ITEM(2, 5, m->grid ? &ST_BTN_ON : &ST_BTN_OFF, BA_EQUAL);
+    snprintf(b->full, sizeof(b->full), " = ");
     b = ITEM(2, 6, m->help ? &ST_BTN_ON : &ST_BTN_OFF, BA_HELP); /* highlighted while keyboard help is shown */
     snprintf(b->full, sizeof(b->full), " ? ");
     if (m->view_session[0]) {
@@ -131,18 +141,19 @@ void mux_draw_bar(struct mux *m) {
         snprintf(b->full, sizeof(b->full), " Stop sharing ");
         snprintf(b->brief, sizeof(b->brief), " Stop share ");
     }
-    if (!m->first_run_hint && m->sys_cpu >= 0) {
+    if (!m->first_run_hint && m->sys_total) {
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
-        snprintf(b->full, sizeof(b->full), "CPU %2d%%", m->sys_cpu);
-        snprintf(b->brief, sizeof(b->brief), "%d%%", m->sys_cpu);
+        if (m->sys_cpu >= 0) snprintf(b->brief, sizeof(b->brief), "%3d%%", m->sys_cpu);
+        else snprintf(b->brief, sizeof(b->brief), "  --");
+        snprintf(b->full, sizeof(b->full), "CPU %s", b->brief);
     }
     if (!m->first_run_hint && m->mem_total) {
         char used[16], total[16];
         mux_human_bytes(m->mem_used, used, sizeof(used));
         mux_human_bytes(m->mem_total, total, sizeof(total));
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
-        snprintf(b->full, sizeof(b->full), "MEM %s/%s", used, total);
-        snprintf(b->brief, sizeof(b->brief), "%s", used);
+        snprintf(b->full, sizeof(b->full), "MEM %4s/%s", used, total);
+        snprintf(b->brief, sizeof(b->brief), "%4s", used);
     }
     time_t now = time(NULL);
     struct tm tmv;
@@ -158,12 +169,14 @@ void mux_draw_bar(struct mux *m) {
     for (int rank = 0; rank <= 12 && bar_width(it, n) > m->tcols; rank++)
         for (int i = n - 1; i >= 0 && bar_width(it, n) > m->tcols; i--)
             if (it[i].rank == rank) it[i].gone = true;
-    if (m->recording_bytes && n < MUX_BAR_ITEMS) {
-        char size[24];
-        mux_human_bytes(m->recording_bytes, size, sizeof(size));
-        it[n] = (struct bar_item){.group = 2, .st = &ST_BAR_DIM};
-        snprintf(it[n].full, sizeof(it[n].full), "REC %s", size);
-        if (bar_width(it, n + 1) <= m->tcols) n++;
+    if (active) {
+        active->gone = false;
+        active->use_brief = bar_width(it, n) > m->tcols;
+        active->gone = bar_width(it, n) > m->tcols;
+    }
+    if (recording) {
+        recording->gone = false;
+        recording->gone = bar_width(it, n) > m->tcols;
     }
     /* left from the left edge, right against the right one, the middle
      * centered between them */
@@ -222,6 +235,7 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         if (m->fl == FL_MANAGER) m->fl = FL_NONE;
         else (void)mux_command(m, 'r');
         return;
+    case BA_EQUAL: (void)mux_command(m, '='); return;
     case BA_SLIDE: /* pane slides and movements on or off, kept in config */
         g_slide = !g_slide;
         if (!g_slide) mux_slide_stop(m);

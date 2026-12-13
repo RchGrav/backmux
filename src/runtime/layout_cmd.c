@@ -26,7 +26,7 @@ static int autoload_zone(const char *home, const char *name) {
 static void list_layouts(const char *dir, const char *home) {
     DIR *d = opendir(dir);
     struct dirent *e;
-    printf("%7s %5s %-20s %-8s %s\n", "WINDOWS", "PANES", "SAVED (UTC)", "AT START", "NAME");
+    printf("%5s %9s %-20s %-8s %s\n", "PANES", "PROCESSES", "SAVED (UTC)", "AT START", "NAME");
     while (d && (e = readdir(d))) {
         if (!backmux_valid_alias(e->d_name)) continue;
         char path[BACKMUX_PATH_MAX];
@@ -58,7 +58,7 @@ static void list_layouts(const char *dir, const char *home) {
         if (gmtime_r(&st.st_mtime, &saved)) strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &saved);
         int z = autoload_zone(home, e->d_name);
         if (z) snprintf(zone, sizeof(zone), "zone %d", z);
-        if (readable) printf("%7u %5u %-20s %-8s %s\n", windows, panes, when, zone, e->d_name);
+        if (readable) printf("%5u %9u %-20s %-8s %s\n", windows, panes, when, zone, e->d_name);
     }
     if (d) closedir(d);
 }
@@ -170,6 +170,19 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
         return BACKMUX_EXIT_USAGE;
     }
     const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
+    if (argc == 2 && !strcmp(verb, "_show") && backmux_valid_alias(name)) {
+        char path[BACKMUX_PATH_MAX], *body = NULL;
+        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0 ||
+            backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &body, NULL) != 0) return 1;
+        /* Embedded process records can contain launch environment values. */
+        char *save = NULL;
+        for (char *line = strtok_r(body, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+            if (!strncmp(line, "pane ", 5) || !strncmp(line, "from ", 5) ||
+                !strncmp(line, "view ", 5) || !strncmp(line, "wide ", 5) || !strncmp(line, "split ", 6))
+                puts(line);
+        free(body);
+        return ferror(stdout) ? 1 : 0;
+    }
     if ((argc == 2 || argc == 3) && !strcmp(verb, "_start"))
         return start_again(inv, user_store, home, dir, name, argc == 3 ? argv[2] : NULL);
     if (argc == 3 && !strcmp(verb, "rename")) return rename_layout(inv, home, dir, argv[1], argv[2]);

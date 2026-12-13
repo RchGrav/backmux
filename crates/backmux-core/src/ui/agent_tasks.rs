@@ -43,6 +43,10 @@ pub struct LoadedRegistry {
 }
 
 pub enum PendingTask {
+    History {
+        rx: Receiver<Result<super::project_history::ResultPage,String>>,
+        cancel: Arc<AtomicBool>,
+    },
     Start {
         agent_id: String,
         rx: Receiver<PendingStartResult>,
@@ -62,6 +66,7 @@ pub enum PendingTask {
 }
 
 pub enum TaskFinished {
+    History(Result<super::project_history::ResultPage,String>),
     Pending(PendingTask),
     Start(PendingStartResult),
     RegistryCommand { args: Vec<String>, loaded: LoadedRegistry },
@@ -183,6 +188,10 @@ impl PendingTask {
                 cancel.store(true, Ordering::Relaxed);
                 "Agent startup cancelled."
             }
+            Self::History { cancel, .. } => {
+                cancel.store(true, Ordering::Relaxed);
+                "History search cancelled."
+            }
             Self::RegistryCommand { cancel, .. } => {
                 cancel.store(true, Ordering::Relaxed);
                 "Agent registry load cancelled."
@@ -228,6 +237,11 @@ impl PendingTask {
                 Err(TryRecvError::Disconnected) => {
                     TaskFinished::Disconnected("Agent startup ended.")
                 }
+            },
+            Self::History { rx, cancel } => match rx.try_recv() {
+                Ok(page) => TaskFinished::History(page),
+                Err(TryRecvError::Empty) => TaskFinished::Pending(Self::History { rx, cancel }),
+                Err(TryRecvError::Disconnected) => TaskFinished::Disconnected("History search failed."),
             },
             Self::RegistryCommand { args, rx, cancel } => match rx.try_recv() {
                 Ok(loaded) => TaskFinished::RegistryCommand { args, loaded },

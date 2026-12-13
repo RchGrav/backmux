@@ -23,7 +23,7 @@
  * has room for MUX_SLOTS; 96 is the person's choice of the most one
  * terminal should hold. More panes need another terminal. */
 #define MUX_MAX_PANES 96
-#define MUX_PANES_FULL "all 96 panes are open: detach one (Ctrl-Space ]) to open another"
+#define MUX_PANES_FULL "all 96 processes are open: detach one (Ctrl-Space ]) to open another"
 #define MUX_ZONES_FULL "this zone and every zone no other terminal shows are full"
 _Static_assert(MUX_MAX_PANES <= MUX_SLOTS, "every pane needs a quad");
 
@@ -44,6 +44,7 @@ int mux_base_slot(const struct mux *m, const struct pane *p);
 void mux_position_label(const struct mux *m, const struct pane *p, char out[BACKMUX_LABEL_MAX]);
 void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n);
 int mux_parse_position(const struct mux *m, const char *w);
+int mux_free_in_pane(const struct mux *m, int pane);
 int mux_new_place(const struct mux *m, int zone);
 bool mux_base_add(struct mux *m, struct pane *p);
 void mux_base_put(struct mux *m, struct pane *p, int slot);
@@ -67,11 +68,11 @@ void mux_view_fit(const struct mux *m, int *w, int *h); /* the most the terminal
 void mux_view_wanted(const struct mux *m, int *w, int *h); /* the size chosen */
 void mux_view_size_fit(struct mux *m);                  /* the size shown: the chosen one where it fits */
 void mux_view_size_set(struct mux *m, int w, int h);
+void mux_view_resize_corner(struct mux *m, int w, int h, bool left, bool top);
 void mux_view_to(struct mux *m, int x, int y); /* mux_layout.c: the view's top-left place, clamped */
 int mux_base_cells(const struct mux *m, struct pane **cell); /* MUX_VIEW_CELLS of them */
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p);
-/* A view other than 2x2 filled by its panes (mux_view_fill.c): the view's
- * quads, and whether window w's H or V changes the screen. */
+/* Map each visible subquad to a process after whole panes expand. */
 int mux_view_fill(const struct mux *m, struct pane **cell);
 bool mux_window_hv_matters(const struct mux *m, int w);
 /* The screen as laid out (mux_band.c): its parts, each a pane's or an
@@ -128,10 +129,10 @@ struct pane *mux_pane_at(const struct mux *m, int row, int col);
 struct pane *mux_neighbor(const struct mux *m, char dir);
 bool mux_shift(struct mux *m, char dir);
 bool mux_move_pane(struct mux *m, char dir);
-/* mux_take.c: a pane attached or launched in the terminal takes the
- * active pane's place, or with no pane on screen goes into the window on
- * screen. np is opened and not placed; known is the pane that shows the
- * same process already, NULL when none. 0, or -1 with a notice. */
+/* A pull needs a free home. A normal attach can take the active
+ * process's place. np is a new attachment, known an existing one. */
+int mux_pull_slot(struct mux *m);
+int mux_pull_place(struct mux *m, struct pane *p, int slot);
 int mux_take_place(struct mux *m, struct pane *np, struct pane *known);
 /* Whether mux_take_place adds a pane rather than taking one's place. */
 bool mux_take_adds(const struct mux *m);

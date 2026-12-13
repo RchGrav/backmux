@@ -49,7 +49,7 @@ int mux_open_request(struct mux *m, const char *id, const char *from, const char
     }
     bool add = m->add_new;
     m->add_new = true; /* where a new pane goes, never the active pane's place */
-    bool ok = linked ? mux_links_attach(m, lm, id, ln) : mux_launch_pick(m, &pick, PK_TTY);
+    bool ok = linked ? mux_links_attach(m, lm, id, ln, false) : mux_launch_pick(m, &pick, PK_TTY);
     m->add_new = add;
     struct pane *np = ok ? pane_of(m, id) : NULL;
     if (!np && ok && linked) np = mux_link_waiting(m, id); /* on the map once its stream is up */

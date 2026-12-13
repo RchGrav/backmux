@@ -56,7 +56,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     if (!s->fx) return;
     if (s->stop_at_ms > 0 && m->now >= s->stop_at_ms) {
         s->stop_at_ms = 0;
-        fx_stop(s->fx, mux_fx_virt_now(f, s, m->now));
+        fx_stop(s->fx, mux_fx_virt_now(s, m->now));
     }
     struct backmux_snapshot sub_live = {0}, out;
     const struct backmux_snapshot full_live = *frame;
@@ -78,7 +78,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         }
     }
     const struct backmux_snapshot *live = scoped ? &sub_live : &full_live;
-    int64_t vnow = mux_fx_virt_now(f, s, m->now);
+    int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
     if (s->role == MUX_FX_DETACH) {

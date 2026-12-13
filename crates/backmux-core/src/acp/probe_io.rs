@@ -259,6 +259,13 @@ pub(crate) fn read_response_for_id(
     deadline: Instant,
     cancel: &CancelPipe,
 ) -> Result<Value, ReadErr> {
+    read_with_notifications(stdout_fd, buf, expected_id, deadline, cancel, |_| {})
+}
+
+pub(crate) fn read_with_notifications(
+    stdout_fd: RawFd, buf: &mut Vec<u8>, expected_id: u64, deadline: Instant,
+    cancel: &CancelPipe, mut notify: impl FnMut(&Value),
+) -> Result<Value, ReadErr> {
     let mut chunk = [0u8; 4096];
     loop {
         while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
@@ -274,6 +281,7 @@ pub(crate) fn read_response_for_id(
                 {
                     return Ok(val);
                 }
+                notify(&val);
             }
         }
         if buf.len() > MAX_LINE_BYTES {

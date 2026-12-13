@@ -1,45 +1,41 @@
 
 WITHOUT THE PREFIX
-  Alt-arrows       Select adjacent pane or move the view at an edge,
+  Alt-arrows       Select adjacent process or move the view at an edge,
                    into the next zone at a zone's edge
-  Ctrl-Alt-arrows  Move the pane one quad, across zones too; a pane in
-                   the way trades
+  Ctrl-Alt-arrows  Move one subquad, swapping with any occupant
   Shift-PgUp       Scroll back one page
   Paste            In a local Codex pane, an empty bracketed paste
                    sends Ctrl-V so Codex can read a clipboard image.
   With pane lock on (Ctrl-Space \), the pane's program receives these keys.
 
 SELECT AND MOVE WITH THE PREFIX
-  Ctrl-Space arrow  Select adjacent pane; arrows keep selecting
-  Ctrl-Space m      Move the active pane with the arrows
-  1-9               While moving: send the pane to that window
+  Ctrl-Space arrow  Select adjacent process; arrows keep selecting
+  Ctrl-Space m      Move the active process with the arrows
+  1-9               While moving: send the process to that pane
   Enter Esc         End selecting or moving
   Any other key ends selecting or moving and goes to the program.
-  Ctrl-Space z's zoom stays on while panes are selected or moved.
+  Zoom follows the selected process or shell.
 
-NEW PANES AND ZONES
-  Ctrl-Space Enter  New pane (your shell) in the active pane's window, at
-                    its first free quad in the order A, D, B, C; with the
-                    window full, the next window; with the zone full, the
-                    next zone no other terminal shows
-  Ctrl-Space /      New pane running backmux interface, placed the same
-                    way in the active pane's working directory
+SHELLS AND ZONES
+  Ctrl-Space Enter  Open a shell in the first free subquad (A, D, B, C).
+                    If the pane is full, try the next pane. If the zone
+                    is full, try the next available zone.
+  Ctrl-Space /      Open the interface in the same placement order.
   Ctrl-Space v      Send Ctrl-V to the active program. Programs with
                     image paste support read their own clipboard.
   Ctrl-Space V      Stop sharing the terminal with the operator agent
   Ctrl-Space T      Open or close Terminal zones: arrows and 1-9 go
                     to a zone
-  Ctrl-Space w      Open or close the windows panel
+  Ctrl-Space w      Open or close the Window Panel
   Ctrl-Space Alt-1 to Alt-5
-                    tmux's layouts for the active pane's window, the
-                    active pane as main: Alt-1 even-horizontal and Alt-2
-                    even-vertical (2 panes), Alt-3 main-horizontal and
-                    Alt-4 main-vertical (3), Alt-5 tiled (4)
-  Ctrl-Space =      The pure grid, every quad the same size; again for
-                    the divider positions set by dragging
-  Ctrl-Space z      Zoom: the active pane alone, and back
+                    Apply a tmux layout to the current pane. Alt-1 and
+                    Alt-2 split two processes horizontally or vertically.
+                    Alt-3 and Alt-4 use a main process and two neighbors.
+                    Alt-5 tiles four processes.
+  Ctrl-Space =      Switch between equal and custom splits
+  Ctrl-Space z      Zoom: the active process alone, and back
   Ctrl-Space Z      Open or close the zoom bar: Left and Right change the
-                    view's width, Up and Down its height, 1 to 6 quads;
+                    window width, Up and Down its height, 1 to 6 subquads;
                     Esc closes it; drag its title bar to move it
 
 THE RECORD MANAGER (Ctrl-Space r)
@@ -54,12 +50,9 @@ THE RECORD MANAGER (Ctrl-Space r)
   Ctrl-A          Tag every row shown; press again to untag them
   /               Filter the rows by name; @<machine> shows a linked
                   machine's; Esc clears the filter
-  Enter           Attach a running terminal in the active pane's place
-                  (a pane already shown moves there), open a running
-                  process without a terminal in a pane, or launch an
-                  ended process; on a tagged row, every tagged row: the
-                  first in the active pane's place, the rest where a new
-                  terminal goes
+  Enter           Attach a running process, open its viewer or launch
+                  an ended process. On a tagged row, open tagged rows.
+                  Pulls from outside the window use a free subquad.
   r               Launch; with multi=on, a new process each time
   e  p  x         Edit the launch recipe on its page, play the latest run,
                   export
@@ -88,8 +81,7 @@ THE RECORD MANAGER (Ctrl-Space r)
   cancels.
   n               Save the zone in view as a new layout (Ctrl-Space S)
   On a linked machine's row (backmux remote link; State shows the machine):
-  Enter           Attach it in the active pane's place; the pane there
-                  closes
+  Enter           Attach in the first free subquad, visible ones first
   p               Play its recording from that machine
   On a layout's row:
   Enter           Load the layout into the zone in view; a linked
@@ -145,27 +137,25 @@ MOUSE
   Press a divider twice   Even out its two sides
   Click a bar item        Act on the item; Records and the counters open
                           the Record Manager
-  Click [|] or [-]        Switch the window between columns (V) and rows
+  Click [|] or [-]        Switch the pane between columns (V) and rows
                           (H)
   Click [x]               Close an idle shell. For running programs,
                           press Enter to terminate or Esc to cancel.
   Click the size box      Open or close the zoom bar
-  Click the left map      Open or close the Windows panel
-  Click a quad            Select it. Enter moves the view there.
-  Drag ▛ or ▟             Move or resize the view
-  Right-click a pane in   Its menu: Zoom, Info (the Record Manager), Edit,
-  the windows panel       Save, Detach, Kill (SIGKILL at once)
-  Click the right map     Open or close Terminal zones: click a window
-                          to show it, double-click it to open the
-                          windows panel there. Ctrl-Space T also opens it
-  Drag into the zones     From the windows panel into Terminal zones, or
-                          onto the right map: in the magnifier,
-                          left-click a free quad to move the pane there;
-                          right-click to follow it
+  Click the left map      Open or close the Window Panel
+  Click a subquad         Select it. Enter moves the window there.
+  Drag ███ at top center  Move the window
+  Drag ██ at a corner     Resize the window
+  Right-click a process   Open its menu for Zoom, Info, Edit, Save,
+  in the Window Panel     Detach or Kill (SIGKILL at once)
+  Click the right map     Toggle Terminal zones. Click a zone to switch.
+                          Confirm a swap if another terminal uses it.
+  Drag into the zones     Release over a pane to use the flashing home.
+                          The window stays in the current zone.
   Drag a panel title bar  Move the panel; its x closes it
   Right-click chat name   Type a new chat name; Enter renames you at once
   Drag chat's title bar   Move chat; its lower-right corner resizes it
   Click while help shows  Close help. A click on a bar item also acts on
                           the item; a click on ? only closes help
 
-Next: backmux help panes (what panes, windows, zones and quads are).
+Next: backmux help panes (zones, panes, subquads and the window).

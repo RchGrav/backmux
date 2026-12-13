@@ -178,7 +178,12 @@ PY
   "$BACKMUX_TEST_BIN" kill mcpev >/dev/null 2>&1 || true
 }
 
+test_mcp_actions() {
+  python3 "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py" "$BACKMUX_TEST_BIN"
+}
+
 register_mcp_tests() {
+  run_test "MCP actions enforce session access and operate processes, terminals and ACP brokers" test_mcp_actions 2
   run_test "backmux acp: the harness runs on the remote machine; initialize offers none of the editor's files or terminals, --cwd names the folder there, the rest passes as it came, and the exit status comes back" test_acp
   run_test "backmux mcp: the commands that need no terminal are tools; a call passes stdin, returns the output and exit code, and stops at timeout_ms" test_mcp_tools
   run_test "backmux mcp: help walks past backmux mcp to detect a harness ancestor and still stops at a broker" test_mcp_help_reader

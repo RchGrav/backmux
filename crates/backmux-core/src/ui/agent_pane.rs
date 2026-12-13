@@ -63,6 +63,7 @@ pub struct AgentPane {
     pub(crate) launch_model: Option<String>,
     pub(crate) launch_permission_mode: Option<String>,
     pub(crate) add_dirs: Vec<String>,
+    pub(super) source_prompt: Option<String>,
     pub(crate) initial_query: Option<String>,
     /// Interface-wide `--dangerously-skip-permissions` flag (never mutated by `/permissions`).
     pub(crate) skip_permissions: bool,
@@ -96,6 +97,7 @@ impl AgentPane {
             launch_model: None,
             launch_permission_mode: None,
             add_dirs: Vec::new(),
+            source_prompt: None,
             initial_query: None,
             skip_permissions,
             deferred_prompts: VecDeque::new(),
@@ -140,6 +142,7 @@ impl AgentPane {
 
     /// Handles pending background tasks and what arrived on the connection.
     pub fn pump(&mut self) -> Option<Vec<TranscriptEntry>> {
+        if self.picker.as_mut().is_some_and(|p| p.browser.pump()) { return Some(Vec::new()); }
         if let Some(rx) = self.pending_save_rx.take() {
             match rx.try_recv() {
                 Ok(entry) => {
@@ -151,6 +154,7 @@ impl AgentPane {
         }
         if let Some(task) = self.pending.take() {
             match task.poll() {
+                TaskFinished::History(page) => return Some(self.history_ready(page)),
                 TaskFinished::Pending(t) => self.pending = Some(t),
                 TaskFinished::Disconnected(msg) => {
                     self.pending_first_run_save = None;
@@ -207,6 +211,9 @@ impl AgentPane {
                     return Some(self.complete_registry_command(&args, loaded));
                 }
                 TaskFinished::Install { agent_id, result } => {
+                    if !matches!(result, Ok(InstallOutcome::Installed { .. })) {
+                        self.source_prompt = None;
+                    }
                     let out = match result {
                         Ok(InstallOutcome::Installed { install_dir, .. }) => {
                             let mut v = vec![TranscriptEntry::Notice(format!(

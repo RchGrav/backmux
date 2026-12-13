@@ -144,6 +144,12 @@ fn cache_freshness_file_override_and_offline_fallback() {
     let offline_stale = load_registry_with(&home, None, Some("file:///nonexistent/reg.json"), Duration::ZERO);
     assert_eq!(offline_stale.version, "cached-v1");
 
+    for invalid in ["{}", r#"{"agents":[]}"#, r#"{"agents":[{"id":"a"},{"id":"a"}]}"#, "{"] {
+        fs::write(&src1, invalid).unwrap();
+        assert_eq!(load_registry_with(&home, None, Some(&url1), Duration::ZERO).version, "cached-v1");
+        assert_eq!(load_registry_with(&home, Some(&src1), None, Duration::ZERO).version, "cached-v1");
+    }
+
     // Neither cache nor network falls back to built-in minimal registry.
     let empty_home = tmp.join("empty-home");
     let fallback = load_registry_with(

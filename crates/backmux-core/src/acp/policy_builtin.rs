@@ -57,6 +57,7 @@ pub fn builtin_policy(name: &str) -> Option<PolicySpec> {
         "default" => {}
         "open-network" => spec.network = Some("host".to_string()),
         "system" => {
+            spec.builtin_system = true;
             spec.sandbox = Some(false);
             spec.network = None;
         }

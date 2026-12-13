@@ -41,6 +41,20 @@ errors, documentation, examples, tests, scripts, comments, and docstrings.
 
 The help-source organization is documented in [docs/help.md](docs/help.md).
 
+# Application ownership
+
+- Implement new application features, orchestration and long-lived state in
+  Rust by default. Start in `crates/backmux-app` for application control flow.
+  Keep reusable services in their owning Rust crate.
+- Limit C changes to existing subsystem maintenance, platform operations
+  and adapters. Explain any new C feature in the change description.
+- Declare the application interface in `include/backmux/app.h`. Keep existing
+  library interfaces separate. Pass batches of events and opaque handles.
+  Document who owns each buffer and when each borrow ends.
+- Give each piece of state one owner. When moving a responsibility to Rust,
+  remove its C implementation and test its existing behavior across the boundary.
+  Keep the executable entry point and compositor wait loop in Rust.
+
 # File size
 
 **Target 500 lines (hard upper limit 600).** Aim to keep every first-party

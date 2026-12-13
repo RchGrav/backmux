@@ -246,11 +246,11 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
     }
 }
 
-/* Recolor the selected quad without replacing the text underneath. */
-void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st) {
+/* Reverse the existing colors, including the padding around a short label. */
+void comp_invert(struct compositor *c, int row, int col, int width) {
     if (!c->frame || row < 0 || row >= c->rows) return;
     for (int x = col; x < col + width && x < c->cols; x++)
-        if (x >= 0) style_cell(c->frame + (size_t)row * c->cols + x, st);
+        if (x >= 0) c->frame[(size_t)row * c->cols + x].attrs ^= BACKMUX_ATTR_REVERSE;
 }
 
 /* Keep the glyph at the edge of a full row, including both cells of a

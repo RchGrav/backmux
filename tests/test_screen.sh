@@ -187,6 +187,12 @@ test_bar_counters_launch() {
   add_pane term mark-side w1B || return 1
   "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   line=$("$BACKMUX_TEST_BIN" peek term | tail -1)
+  read -r c r < <(screen_pos term 'Records   Move') || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$r" || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 || return 1
+  [ "$(screen_pos term 'Records   Move')" = "$c $r" ] || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$r" || return 1
+  wait_gone term 'Record Manager' || return 1
   # blue: the second counter
   c=$(printf '%s\n' "$line" | python3 -c 'import sys; l=sys.stdin.read(); i=l.index("]"); print(l.index("[", i))')
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),29" || return 1
@@ -245,7 +251,7 @@ test_places_name_panes_for_every_verb() {
   "$BACKMUX_TEST_BIN" wait pb --match 'to the place' --timeout 5000 >/dev/null || { echo "msg 1b did not reach pb" >&2; return 1; }
   # a bare window number names a pane only while it is alone in its window
   rc=0; "$BACKMUX_TEST_BIN" peek w1 >/dev/null 2>"$TEST_ROOT/win.err" || rc=$?
-  [ "$rc" -ne 0 ] && grep -q 'w1 has more than one pane: say 1A, 1B, 1C or 1D' "$TEST_ROOT/win.err" || { echo "peek w1 on a split window did not ask for the quad (rc=$rc)" >&2; cat "$TEST_ROOT/win.err" >&2; return 1; }
+  [ "$rc" -ne 0 ] && grep -q 'w1 has more than one process: say 1A, 1B, 1C or 1D' "$TEST_ROOT/win.err" || { echo "peek w1 on a split window did not ask for the quad (rc=$rc)" >&2; cat "$TEST_ROOT/win.err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" swap pb w2A >/dev/null 2>&1 || return 1
   out_has 'PB-UP' "$BACKMUX_TEST_BIN" peek w2 || { echo "peek w2 did not reach pb, alone in window 2" >&2; return 1; }
   out_has 'PA-UP' "$BACKMUX_TEST_BIN" peek w1 || { echo "peek w1 did not reach pa, alone in window 1" >&2; return 1; }
@@ -285,9 +291,9 @@ test_map_moves_and_zones() {
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "1 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "1 0" ] || { echo "Alt-Right at the screen's edge did not move the view one quad: $(mux_viewport)" >&2; return 1; }
   for i in $(seq 1 50); do [ "$("$BACKMUX_TEST_BIN" peek m2 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["cols"])')" = 120 ] && break; sleep 0.1; done
-  [ "$i" -lt 50 ] && ! out_has 'No panes here' "$BACKMUX_TEST_BIN" peek term || { echo "m2 does not fill the screen half way into empty window 2" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$i" -lt 50 ] && ! out_has 'No processes here' "$BACKMUX_TEST_BIN" peek term || { echo "m2 does not fill the screen half way into empty window 2" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'No panes here' --timeout 5000 >/dev/null || { echo "the empty window does not say it has no panes" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'No processes here' --timeout 5000 >/dev/null || { echo "the empty window does not say it has no panes" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   for k in M-Left M-Left M-Right; do "$BACKMUX_TEST_BIN" send term -k "$k" || return 1; sleep 0.3; done
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "0 0" ] || { echo "Alt-Left did not bring the view back: $(mux_viewport)" >&2; return 1; }
@@ -458,6 +464,14 @@ test_dragging_a_line_is_kept() {
   wait_for_cols 49 || { echo "Ctrl-Space = did not show the grid" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm -k C-Space -k = || return 1
   wait_for_cols 70 || { echo "Ctrl-Space = again did not show the divider positions" >&2; return 1; }
+  local col row
+  read -r col row < <(screen_pos dlterm ' =   ? ') || return 1
+  "$BACKMUX_TEST_BIN" send dlterm --mouse "click,$((col+1)),$row" || return 1
+  "$BACKMUX_TEST_BIN" wait dlterm --match 'Equal splits' --timeout 4000 || return 1
+  wait_for_cols 49 || return 1
+  "$BACKMUX_TEST_BIN" send dlterm --mouse "click,$((col+1)),$row" || return 1
+  "$BACKMUX_TEST_BIN" wait dlterm --match 'Custom splits' --timeout 4000 || return 1
+  wait_for_cols 70 || return 1
   "$BACKMUX_TEST_BIN" layout save dlk >/dev/null 2>&1 || return 1
   grep -q '^split 0 0 2 2 cols ' "$f" || { echo "the layout did not save the view's ratios" >&2; cat "$f" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dlterm --text $'\033[<0;71;6M\033[<0;71;6m\033[<0;71;6M\033[<0;71;6m' || return 1

@@ -5,10 +5,8 @@
  * it: the ratios of the columns (or rows) on either side change, in the
  * view in sight only (mux_split.c). Two presses on a divider in quick
  * succession give its two sides even shares again. The prefix then =
- * toggles the pure grid: every quad the same size and every divider on a
- * quad boundary; the ratios are kept and come back with the next prefix
- * then =. A drag on a divider while the pure grid shows brings the
- * ratios back first. */
+ * toggles equal splits. Dragging a divider restores the custom ratios
+ * before applying the drag. */
 #include "mux.h"
 
 #define ADJUST_DOUBLE_MS 400 /* two presses on a divider this close even it out */
@@ -62,7 +60,7 @@ bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release) {
         if (hit && hit == m->adj_last && m->now - m->adj_press_ms < ADJUST_DOUBLE_MS) {
             move(m, hit, -1, -1);
             hit = 0;
-            mux_relayout(m);
+            mux_move_layout(m);
         }
         m->adj_drag = m->adj_last = hit;
         m->adj_press_ms = m->now;

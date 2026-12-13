@@ -143,6 +143,15 @@ int mux_parse_position(const struct mux *m, const char *w) {
 
 /* ---- the base ----------------------------------------------------------- */
 
+int mux_free_in_pane(const struct mux *m, int pane) {
+    if (pane < 0 || pane >= MUX_WINDOWS) return -1;
+    unsigned occupied = 0;
+    for (int q = 0; q < 4; q++)
+        if (m->base[mux_rank_slot(pane * 4 + q)]) occupied |= 1u << q;
+    int q = bm_free_subquad(occupied);
+    return q < 0 ? -1 : mux_rank_slot(pane * 4 + q);
+}
+
 /* Where a new pane goes in zone z (0-8): the first free quad of the
  * selected window in the order A, D, B, C, then of the next windows by
  * number, round to window 1. The selected window is the active pane's when
@@ -152,14 +161,13 @@ int mux_parse_position(const struct mux *m, const char *w) {
  * one above the other; B before C keeps A the window's full height under
  * V, since screens are wider than tall (the person's design, 2026-12-08). */
 int mux_new_place(const struct mux *m, int zone) {
-    static const int order[4] = {0, 3, 1, 2}; /* A, D, B, C */
     if (zone < 0 || zone >= MUX_ZONES) return -1;
     int start = mux_view_zone(m) == zone ? mux_view_window(m) : 0, at = mux_base_slot(m, m->active);
     if (at >= 0 && mux_slot_window(at) / 9 == zone) start = mux_slot_window(at) % 9;
     for (int k = 0; k < 9; k++) {
         int w = zone * 9 + (start + k) % 9;
-        for (int q = 0; q < 4; q++)
-            if (!m->base[mux_rank_slot(w * 4 + order[q])]) return mux_rank_slot(w * 4 + order[q]);
+        int slot = mux_free_in_pane(m, w);
+        if (slot >= 0) return slot;
     }
     return -1;
 }
@@ -185,7 +193,6 @@ void mux_base_remove(struct mux *m, struct pane *p) {
     if (s < 0) return;
     m->base[s] = NULL;
     if (m->copying.pane == p) m->copying.pane = NULL;
-    if (m->pn.mag.pane == p) mux_magnifier_cancel(m);
     if (m->pn.drag.pane == p) m->pn.drag.on = false, m->pn.drag.pane = NULL;
 }
 
@@ -193,7 +200,7 @@ void mux_base_remove(struct mux *m, struct pane *p) {
  * Returns NULL, or why not. */
 const char *mux_base_send(struct mux *m, struct pane *p, int to) {
     int from = mux_base_slot(m, p);
-    if (from < 0 || to < 0 || to >= MUX_SLOTS) return "no such quad";
+    if (from < 0 || to < 0 || to >= MUX_SLOTS) return "no such subquad";
     if (from == to) return NULL;
     m->base[from] = m->base[to];
     m->base[to] = p;
@@ -234,14 +241,14 @@ const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy) {
  * to its first free quad. NULL, or why not. */
 const char *mux_base_to_window(struct mux *m, struct pane *p, int w) {
     int from = mux_base_slot(m, p);
-    if (from < 0 || w < 0 || w >= MUX_MAX_WINDOWS) return "no such window";
+    if (from < 0 || w < 0 || w >= MUX_MAX_WINDOWS) return "no such pane";
     int first = mux_view_zone(m) * 36 + w * 4, to = -1;
     for (int let = 0; let < 4; let++) {
         int s = mux_rank_slot(first + let);
         if (m->base[s] == p) return NULL; /* already there */
         if (!m->base[s] && to < 0) to = s;
     }
-    if (to < 0) return "that window is full";
+    if (to < 0) return "that pane is full";
     m->base[from] = NULL;
     m->base[to] = p;
     return NULL;
@@ -282,9 +289,9 @@ void mux_base_refresh(struct mux *m) {
  * panes: each to the same quad there, and w's H or V goes with them.
  * NULL, or why not. */
 const char *mux_window_send(struct mux *m, int w, int to) {
-    if (w < 0 || w >= MUX_WINDOWS || to < 0 || to >= MUX_WINDOWS) return "no such window";
+    if (w < 0 || w >= MUX_WINDOWS || to < 0 || to >= MUX_WINDOWS) return "no such pane";
     if (w == to || !mux_window_residents(m->base, w)) return NULL;
-    if (mux_window_residents(m->base, to)) return "that window is not empty";
+    if (mux_window_residents(m->base, to)) return "that pane is not empty";
     for (int q = 0; q < 4; q++) {
         int from = mux_rank_slot(w * 4 + q);
         m->base[mux_rank_slot(to * 4 + q)] = m->base[from];

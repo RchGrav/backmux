@@ -1,4 +1,5 @@
 usage: backmux mcp [--session <id>] [--expose <csv>] [--broker]
+       backmux mcp [--session <id>] --control [--policy system]
        backmux mcp --bridge <socket>
        backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]...
                        [--desc <text>] -- <cmd> [<args>...]
@@ -7,15 +8,40 @@ usage: backmux mcp [--session <id>] [--expose <csv>] [--broker]
 
 Serve commands to an agent
 
-backmux mcp with no arguments starts the built-in stdio MCP server exposing
-non-terminal backmux commands as tools. For Claude Code, run:
-  claude mcp add backmux -- backmux mcp
+Choose a server
 
-With --broker, --session <id>, or --expose <csv>, backmux mcp runs the
-discovery and secret-masking MCP broker bound to that session ID.
+With no arguments, backmux mcp exposes individual commands as tools.
+Those tools can run programs as your account. Only use trusted clients.
 
-Use backmux_catalog to list tasks and servers. Use backmux_describe for one
-task or tool. Use backmux_call to run an available command or server tool.
+With --broker or --session <id>, the broker offers discovery, messaging,
+delegation and a limited set of commands. With --expose <csv>, it serves
+only the selected upstream servers.
+
+Only give --control to a trusted client. It can run programs as your
+account, use vault credentials and change process records and panes.
+Add --policy system to manage sandbox policies and networks. This requires
+the built-in system policy. A file named system.txt overrides that policy.
+
+Find and run actions
+
+Use backmux_catalog with a group such as tui or workspace.
+Use backmux_describe with target backmux and an action such as step.
+Pass known actions directly to backmux_call. For example, with --control
+and a running terminal process named editor, send these arguments to
+backmux_call to press Enter and read the screen.
+
+  {"target":"backmux","action":"step","arguments":{"target":"editor",
+   "events":[{"key":"Enter"}],"observe":{"format":"json"}}}
+
+For native commands, use args instead of action and arguments.
+For example, use {"target":"backmux","args":["list","--json"]}.
+
+Coordinate agents
+
+Launch arguments can expose custom instructions. Omit secrets.
+With --control, set system_prompt on agent.start to provide instructions
+after the Backmux preference. The harness must support ACP system prompts.
+
 Use backmux_msg to contact another agent or :user. With a harness specified,
 backmux_delegate starts a separate ACP broker and requests an interface pane.
 If the pane cannot open, use /resume with the returned broker ID.

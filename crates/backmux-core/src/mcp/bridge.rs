@@ -140,6 +140,10 @@ impl McpBridgeHandle {
             registry_path,
             vault_path,
             expose: Vec::new(),
+            verbs: Vec::new(),
+            store_dir: store_dir.to_path_buf(),
+            control: false,
+            sandbox_admin:false,
             backmux_bin: safe_bin,
             caller_sandbox,
         };

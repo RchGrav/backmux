@@ -321,6 +321,18 @@ pub(crate) fn apply_pinned_adapter_versions(reg: &mut AcpRegistry) {
     }
 }
 
+// A syntactically valid error response or truncated inventory must never
+// replace the last usable registry.
+fn usable_registry(text: &str) -> Result<AcpRegistry, String> {
+    let reg = parse_registry(text)?;
+    let mut seen = std::collections::HashSet::new();
+    if reg.agents.is_empty() || reg.agents.iter().any(|a| !safe_path_segment(&a.id)
+        || !seen.insert(a.id.to_ascii_lowercase()) || (!a.version.is_empty() && !safe_path_segment(&a.version))) {
+        return Err("Invalid ACP registry inventory.".into());
+    }
+    Ok(reg)
+}
+
 /// Loads the ACP registry with explicit override file, URL, cache TTL, and cancel flag.
 pub fn load_registry_cancellable(
     home: &Path,
@@ -331,19 +343,19 @@ pub fn load_registry_cancellable(
 ) -> AcpRegistry {
     if let Some(file) = file_override {
         if let Ok(text) = fs::read_to_string(file) {
-            if let Ok(mut reg) = parse_registry(&text) {
+            if let Ok(mut reg) = usable_registry(&text) {
                 reg.source_is_local_file = true;
                 return reg;
             }
         }
-        return builtin_fallback_registry();
+        return load_registry_cached_only_with(home, None);
     }
 
     let cpath = home.is_absolute().then(|| cache_path(home));
     if let Some(ref cp) = cpath {
         if cache_is_fresh(cp, ttl) {
             if let Ok(text) = fs::read_to_string(cp) {
-                if let Ok(mut reg) = parse_registry(&text) {
+                if let Ok(mut reg) = usable_registry(&text) {
                     apply_pinned_adapter_versions(&mut reg);
                     return reg;
                 }
@@ -355,7 +367,7 @@ pub fn load_registry_cancellable(
         .filter(|u| !u.is_empty())
         .unwrap_or(DEFAULT_REGISTRY_URL);
     if let Ok((text, is_https)) = fetch_url_text(url, cancel) {
-        if let Ok(mut reg) = parse_registry(&text) {
+        if let Ok(mut reg) = usable_registry(&text) {
             if is_https {
                 if let Some(ref cp) = cpath {
                     let _ = write_cache_atomic(cp, &text);
@@ -368,7 +380,7 @@ pub fn load_registry_cancellable(
 
     if let Some(ref cp) = cpath {
         if let Ok(text) = fs::read_to_string(cp) {
-            if let Ok(mut reg) = parse_registry(&text) {
+            if let Ok(mut reg) = usable_registry(&text) {
                 apply_pinned_adapter_versions(&mut reg);
                 return reg;
             }
@@ -388,6 +400,17 @@ pub fn load_registry_with(
     load_registry_cancellable(home, file_override, url_override, ttl, &cancel)
 }
 
+/// A launch is a refresh opportunity, even if the user never opens /agent.
+/// History and agent requests also check the TTL in long-running interfaces.
+pub fn refresh_if_due(home: PathBuf) {
+    if std::env::var_os(ENV_REGISTRY_FILE).is_some() || cache_is_fresh(&cache_path(&home), REGISTRY_CACHE_TTL) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("registry-refresh".into()).spawn(move || {
+        load_registry(&home);
+    });
+}
+
 /// Loads the ACP registry using environment overrides and the 24-hour cache.
 pub fn load_registry(home: &Path) -> AcpRegistry {
     let cancel = AtomicBool::new(false);
@@ -401,17 +424,17 @@ pub fn load_registry(home: &Path) -> AcpRegistry {
 pub fn load_registry_cached_only_with(home: &Path, file_override: Option<&Path>) -> AcpRegistry {
     if let Some(file) = file_override {
         if let Ok(text) = fs::read_to_string(file) {
-            if let Ok(mut reg) = parse_registry(&text) {
+            if let Ok(mut reg) = usable_registry(&text) {
                 reg.source_is_local_file = true;
                 return reg;
             }
         }
-        return builtin_fallback_registry();
+        return load_registry_cached_only_with(home, None);
     }
     if home.is_absolute() {
         let cpath = cache_path(home);
         if let Ok(text) = fs::read_to_string(&cpath) {
-            if let Ok(mut reg) = parse_registry(&text) {
+            if let Ok(mut reg) = usable_registry(&text) {
                 apply_pinned_adapter_versions(&mut reg);
                 return reg;
             }

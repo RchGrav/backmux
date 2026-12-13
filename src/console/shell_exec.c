@@ -26,6 +26,7 @@
 #include "backmux/platform.h"
 #include "backmux/store.h"
 #include "backmux/term.h"
+#include "backmux/screen.h"
 #include "shell_exec.h"
 
 #define SHELL_OUTPUT_LIMIT (31u * 1024u * 1024u)
@@ -46,6 +47,7 @@ struct backmux_shell_exec {
     void *client;
     uint64_t generation;
     pid_t pid;
+    bool job_foreground;
     bool active, fetched, detached, report, overflow, dirty;
     uint64_t deadline, next_check;
     int status;
@@ -71,6 +73,45 @@ void backmux_shell_exec_free(struct backmux_shell_exec *shell) {
     free(shell->out.data);
     free(shell->err.data);
     free(shell);
+}
+
+/* A stopped or terminated job can leave mouse reporting active. Restore
+ * the terminal before feeding the shell's first output to the screen. */
+const char *backmux_shell_restore(struct backmux_shell_exec *shell, int master, pid_t pid,
+                                  const struct backmux_screen *screen) {
+    if (!shell || pid <= 1) return NULL;
+    pid_t group = tcgetpgrp(master);
+    if (group <= 0) return NULL;
+    bool returning = shell->job_foreground && group == pid;
+    shell->job_foreground = group != pid;
+    if (!returning) return NULL;
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(screen, &modes);
+    if (modes.mouse == BACKMUX_MOUSE_NONE) return NULL;
+    static const char reset[] = "\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1015l\033[?1004l\033[?25h";
+    return modes.alt_screen ? reset : reset + sizeof("\033[?1049l") - 1;
+}
+
+/* A pane can send a report before it receives the mode reset. Only
+ * discard complete mouse frames, never a key or a paste containing one. */
+bool backmux_shell_stale_mouse(const struct backmux_shell_exec *shell, int master, pid_t pid,
+                               const struct backmux_screen *screen, const unsigned char *data, size_t len) {
+    if (!shell || len < 6 || data[0] != 27 || data[1] != '[') return false;
+    size_t i = 0;
+    while (i < len) {
+        if (len - i < 6 || data[i++] != 27 || data[i++] != '[') return false;
+        if (data[i] == 'M') {
+            i += 4;
+            continue;
+        }
+        if (data[i++] != '<') return false;
+        while (i < len && (isdigit(data[i]) || data[i] == ';')) i++;
+        if (i == len || (data[i] != 'M' && data[i] != 'm')) return false;
+        i++;
+    }
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(screen, &modes);
+    return modes.mouse == BACKMUX_MOUSE_NONE || (shell->job_foreground && tcgetpgrp(master) == pid);
 }
 
 /* Keys sent to the shell: the line it reads is empty again after Enter,

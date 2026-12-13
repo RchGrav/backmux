@@ -1,25 +1,49 @@
-/* console/mux_take.c - a pane attached or launched in the terminal takes
- * the active pane's place (docs/map-spec.md, section 8). With no pane on
- * screen (an empty window shown from a map panel, or the view moved onto
- * one) it goes into the window on screen instead: the active pane is out
- * of sight there, and the person is looking at the empty window.
- *
- * What happens to the pane that was there depends on what it runs:
- *
- *   - a shell waiting at its prompt is ended (its launch record stays);
- *   - anything else stays running: it trades places with the incoming pane
- *     when that pane was on this terminal's map already, and otherwise it
- *     is detached from the terminal.
- *
- * Why: a shell with nothing running is the cheapest thing to replace, and
- * it is what prefix Enter leaves behind, so a new pane and then an
- * attach puts the process into the new pane's quad. Work that is
- * running is never lost.
- *
- * Several tagged rows opened at once: only the first takes the place
- * (m->add_new); the rest go where a new pane goes, so one does not
- * detach the one before it. */
+/* Record Manager placement. Pulling an offscreen process uses a free
+ * home. An ordinary local attach can replace an idle shell, detach a
+ * running process, or swap with another visible process. */
 #include "mux.h"
+
+static bool in_window(const struct mux *m, int slot) {
+    int x = slot % MUX_MAP - m->vx, y = slot / MUX_MAP - m->vy;
+    return x >= 0 && x < mux_view_w(m) && y >= 0 && y < mux_view_h(m);
+}
+
+/* Only home positions count as occupied. A process that expanded
+ * into an adjacent free subquad yields it when the pull arrives. */
+int mux_pull_slot(struct mux *m) {
+    uint64_t free_cells = 0, visible = 0;
+    int first = mux_view_zone(m) * 36;
+    for (int i = 0; i < 36; i++) {
+        int slot = mux_rank_slot(first + i);
+        if (m->base[slot]) continue;
+        free_cells |= UINT64_C(1) << i;
+        if (in_window(m, slot)) visible |= UINT64_C(1) << i;
+    }
+    int rank = bm_pull_home(free_cells, visible);
+    if (rank < 0) mux_notice(m, "Zone %d is full. All 36 subquads are occupied.", mux_view_zone(m) + 1);
+    return rank < 0 ? -1 : mux_rank_slot(first + rank);
+}
+
+/* An offscreen pull must leave the window and keyboard focus in place. */
+int mux_pull_place(struct mux *m, struct pane *p, int slot) {
+    if (slot < 0 || slot >= MUX_SLOTS || m->base[slot]) return -1;
+    bool visible = in_window(m, slot);
+    if (mux_base_slot(m, p) >= 0) {
+        if (mux_base_send(m, p, slot)) return -1;
+    } else if (visible) {
+        return mux_add_pane_at(m, p, slot);
+    } else {
+        mux_base_put(m, p, slot);
+    }
+    mux_relayout(m);
+    if (visible) mux_set_focus(m, p);
+    else {
+        char label[BACKMUX_LABEL_MAX];
+        mux_position_label(m, p, label);
+        mux_notice(m, "Placed at %s", label);
+    }
+    return 0;
+}
 
 /* With no pane on screen, the first of the view's places that is no pane's
  * home; -1 when a pane is on screen or every place is a home. */
@@ -44,8 +68,9 @@ int mux_take_place(struct mux *m, struct pane *np, struct pane *known) {
     struct pane *here = m->active;
     int slot = mux_base_slot(m, here), shown = m->add_new ? -1 : place_on_screen(m);
     if (known) {
+        if (!known->visible) return mux_pull_place(m, known, mux_pull_slot(m));
         if (known != here && shown >= 0) {
-            (void)mux_base_send(m, known, shown); /* into the window on screen */
+            (void)mux_base_send(m, known, shown);
         } else if (known != here && slot >= 0 && !m->add_new) {
             if (mux_pane_idle_shell(m, here)) mux_end_pane(m, here);
             (void)mux_base_send(m, known, slot); /* a trade, or into the place the shell left */

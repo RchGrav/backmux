@@ -104,6 +104,7 @@ impl PermissionDecision {
 /// Parsed permission and sandbox policy specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicySpec {
+    pub(crate) builtin_system: bool,
     pub name: String,
     pub sandbox: Option<bool>,
     pub network: Option<String>,
@@ -212,6 +213,7 @@ permission other allow
 /// Compiled-in `default` policy used when `default.txt` does not exist.
 pub fn default_policy() -> PolicySpec {
     PolicySpec {
+        builtin_system: false,
         name: "default".to_string(),
         sandbox: Some(true),
         network: Some("default".to_string()),
@@ -291,6 +293,7 @@ pub fn parse_policy_text(name: &str, text: &str) -> Result<PolicySpec, String> {
         return Err(format!("invalid policy name '{name}'"));
     }
     let mut spec = PolicySpec {
+        builtin_system: false,
         name: name.to_string(),
         sandbox: None,
         network: None,

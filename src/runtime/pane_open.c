@@ -229,6 +229,10 @@ static int pane_open_common(const struct backmux_invocation *inv, const struct b
         }
         snprintf(id, sizeof(id), "%s", hit.id);
     } else {
+        if (req->lone && getenv("BACKMUX_MCP_TERMINAL_PID")) {
+            fputs("The selected process is unavailable.\n", stderr);
+            return 1;
+        }
         const char *machine = req->lone ? backmux_lone_machine(req->cmd_argv[0]) : NULL;
         if (machine && req->cwd) {
             fprintf(stderr, "backmux: error: --cwd cannot be used when opening a remote machine\n");
@@ -338,7 +342,8 @@ int backmux_cmd_open_action(const struct backmux_invocation *inv, const struct b
     bool held = here && linked_held_by(user_store, here, by, sizeof(by));
     pid_t target_pid = 0;
     if (!held) {
-        target_pid = backmux_pick_target_terminal(user_store, "open");
+        const char *selected = getenv("BACKMUX_MCP_TERMINAL_PID");
+        target_pid = selected ? (pid_t)atoi(selected) : backmux_pick_target_terminal(user_store, "open");
         if (target_pid <= 0) return 1;
     }
     struct pane_open_req req = {

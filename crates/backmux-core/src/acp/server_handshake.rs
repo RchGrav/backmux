@@ -138,7 +138,11 @@ fn send_rpc<R: BufRead, W: Write>(
     *req_id += 1;
     let req = JsonRpcRequest::new(JsonRpcId::Number(id), method, Some(params));
     let val = serde_json::to_value(&req).map_err(|e| AcpError::Json(e.to_string()))?;
-    event_log.append(EventDir::C2a, val.clone())?;
+    let mut logged = val.clone();
+    if let Some(params) = logged["params"].as_object_mut() {
+        params.remove("systemPrompt");
+    }
+    event_log.append(EventDir::C2a, logged)?;
     write_line(agent_out, &val)?;
     wait_for_agent_response(agent_in, id, event_log, masker, log_agent_messages)
 }
@@ -155,7 +159,9 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     cwd: &str,
     sandboxed: bool,
     mcp_bridge_sock: Option<&str>,
+    custom: Option<&str>,
     role: Option<&str>,
+    system_binding: bool,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut next_id: i64 = 1;
@@ -184,9 +190,23 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let mcp_servers =
+    let mut mcp_servers =
         build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock, role);
+    if system_binding && host.is_none() && !sandboxed && mcp_bridge_sock.is_none() {
+        for server in &mut mcp_servers {
+            server.args.extend(["--control".into(), "--policy".into(), "system".into()]);
+            server.env.push(crate::acp::protocol::EnvVar {
+                name: "BACKMUX_MCP_BOUND".into(),
+                value: "1".into(),
+            });
+        }
+    }
     let has_backmux_mcp = !mcp_servers.is_empty();
+    let supported = super::system_prompt::supported(&init_result);
+    if !supported && custom.is_some() {
+        eprintln!("backmux: the harness did not advertise ACP system prompt support. Backmux omitted the custom prompt.");
+    }
+    let system_prompt = super::system_prompt::session(supported, has_backmux_mcp, custom);
 
     // Attempt restart recovery if a previous sessionId was recorded.
     if let Some(old_sid) = prev_session {
@@ -203,6 +223,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                 session_id: old_sid.clone(),
                 cwd: cwd.to_string(),
                 mcp_servers: mcp_servers.clone(),
+                system_prompt: system_prompt.clone(),
             };
             let params_val =
                 serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?;
@@ -239,6 +260,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         let new_params = SessionNewParams {
             cwd: cwd.to_string(),
             mcp_servers: mcp_servers.clone(),
+            system_prompt: system_prompt.clone(),
         };
         let session_result = send_rpc(
             agent_in,
@@ -276,6 +298,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     let new_params = SessionNewParams {
         cwd: cwd.to_string(),
         mcp_servers: mcp_servers.clone(),
+        system_prompt: system_prompt.clone(),
     };
     let session_result = send_rpc(
         agent_in,

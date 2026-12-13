@@ -161,7 +161,7 @@ static int window_of_digit(unsigned char c) {
  * becomes the active one. */
 static void go_to_window(struct mux *m, int w) {
     if (mux_window_count(m, w) == 0) {
-        mux_notice(m, "window %d is empty", mux_window_key(w));
+        mux_notice(m, "pane %d is empty", mux_window_key(w));
         return;
     }
     mux_align(m, w);
@@ -311,8 +311,8 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'e': /* Effects menu */
         mux_fx_menu_open(m);
         return 0;
-    case 'p': /* Rotate global pane animation speed (Medium -> Fast -> Slow) */
-        mux_fx_cycle_speed(m);
+    case 'p':
+        mux_fx_toggle_speed(m, true);
         return 0;
     case 'c':
         mux_chat_key_pressed(m);
@@ -338,7 +338,7 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     }
     case 'k': /* end the active pane's process: an idle shell at once, else asked first (mux_end.c) */
-        if (!f) mux_notice(m, "no pane on screen to end");
+        if (!f) mux_notice(m, "no process on screen to end");
         else mux_end_ask(m, f);
         return 0;
     case 'S': /* save under a name: the Record Manager asks for the name */
@@ -402,7 +402,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case '=': /* the pure grid, and back to the divider positions (mux_adjust.c) */
         mux_adjust_toggle(m);
         return 0;
-    case 'w': /* the windows panel on or off, as its map on the bar */
+    case 'w': /* the Window Panel on or off, as its map on the bar */
         mux_panel_toggle(m, PANEL_WINDOWS);
         return 0;
     default:

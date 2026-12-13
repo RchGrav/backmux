@@ -31,7 +31,7 @@ test_presets_arrange_the_window() {
   "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
   # three panes: the even layouts refuse them; the active pane (1B) is main
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-1 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'even-horizontal fits 2 panes, not 3' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'even-horizontal fits 2 processes, not 3' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   preset_wait "11A:pr" "11B:$b" "11D:$d" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k M-4 || return 1 # main-vertical
   preset_wait "11A:$b" "11B:pr" "11D:$d" || return 1

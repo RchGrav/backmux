@@ -60,12 +60,12 @@ impl BrokerGuard {
 }
 
 /// Runs `backmux interface -p/--print` non-interactively.
-pub fn run_print_mode(cfg: InterfaceConfig) -> Result<(), UiError> {
+pub fn run_print_mode(mut cfg: InterfaceConfig) -> Result<(), UiError> {
     capture_startup_self_bin();
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
-    let query = cfg
+    let mut query = cfg
         .initial_query
         .as_deref()
         .map(str::trim)
@@ -78,7 +78,14 @@ pub fn run_print_mode(cfg: InterfaceConfig) -> Result<(), UiError> {
         .ok_or_else(|| UiError::Message("cannot find Backmux store".into()))?;
     let cwd = PathBuf::from(&cfg.cwd);
     let home = resolve_home_dir().map_err(UiError::Message)?;
-    let settings = UiSettings::load(&home);
+    let mut settings = UiSettings::load(&home);
+    if let Some(id) = cfg.resume_target.as_deref().filter(|id|id.contains(':')) {
+        let (harness,prompt) = super::project_history::prepare(&store, &cwd, id, &AtomicBool::new(false))
+            .map_err(UiError::Message)?;
+        settings.default_agent = Some(harness);
+        cfg.resume_target = None;
+        query = format!("{prompt}\nCurrent user request\n{query}");
+    }
     let cname = client_name(settings.chat_name.as_deref());
     let desired_policy = cfg.skip_permissions.then_some(PolicyChoice::AllowAll);
 

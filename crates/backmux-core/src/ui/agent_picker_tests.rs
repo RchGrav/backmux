@@ -190,3 +190,23 @@ fn picker_and_install_prompt_sanitize_registry_fields() {
     let ptext: String = prompt.lines().iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
     assert!(!ptext.contains('\x1b') && !ptext.contains('\x07') && !ptext.contains("TITLE"), "{ptext:?}");
 }
+
+#[test]
+fn search_by_id_preserves_launch_and_hides_private_configuration() {
+    let entries = ["first","second"].into_iter().map(|id| AgentEntry {
+        agent: mk_agent(id, "Example"),
+        availability: AgentAvailability::Installed {
+            source: InstallSource::Path("/bin/private".into()),
+            argv: vec!["private".into()],
+            env: vec![("KEY".into(),"private".into())],
+            registry_changed: false,
+        },
+    }).collect::<Vec<_>>();
+    let result=serde_json::to_string(&crate::bmux::agents(&entries,"SEC")).unwrap();
+    assert!(result.contains("second") && !result.contains("private"));
+    let mut picker=AgentPicker::new(entries,None,false);
+    for c in "/SEC".chars(){picker.handle_key(KeyCode::Char(c), Path::new("/"));}
+    assert_eq!(picker.selected_entry().unwrap().agent.id,"second");
+    picker.handle_key(KeyCode::Enter,Path::new("/"));
+    assert!(matches!(picker.handle_key(KeyCode::Enter,Path::new("/")),PickerAction::Start{harness,..} if harness=="second"));
+}

@@ -9,6 +9,7 @@ mod agent_pane_setup;
 pub mod access_picker;
 mod agent_access;
 pub mod agent_picker;
+mod connection;
 #[cfg(test)] mod agent_picker_tests;
 mod agent_popups;
 mod agent_tasks;
@@ -46,6 +47,7 @@ pub mod permission;
 pub mod plan_view;
 pub mod print_mode;
 pub mod registry;
+mod project_history;
 pub mod resume_picker;
 pub mod reverse_search;
 pub mod screen;
@@ -253,6 +255,11 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut last_was_sep = true;
 
     let settings = resolve_home_dir().map(|h| UiSettings::load(&h)).unwrap_or_default();
+    if !settings.agents_off && !cfg.resume_picker && cfg.resume_target.is_none() {
+        if let Ok(home) = resolve_home_dir() {
+            crate::acp::registry::refresh_if_due(home);
+        }
+    }
     let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
     let mut setup = SetupState::new(
         &settings, &cwd_path, cfg.store_dir.as_deref(), cfg.prefix_label,
@@ -371,7 +378,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             dirty = false;
         }
 
-        let want_mouse = diff.is_open() && agent.diffs().is_some_and(|d| !d.is_empty());
+        let want_mouse = agent.picker().is_some() || diff.is_open() && agent.diffs().is_some_and(|d| !d.is_empty());
         if want_mouse != mouse_captured {
             if want_mouse {
                 let _ = crossterm::execute!(io::stdout(), event::EnableMouseCapture);
@@ -393,7 +400,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         if ready.stdin || ready.interrupted {
             while event::poll(Duration::ZERO)? {
                 let ev = event::read()?;
-                if !diff.is_open() && !agent.changes.listing() && terminal.scroll_event(&ev, &history)? {
+                if agent.picker().is_none() && !diff.is_open() && !agent.changes.listing() && terminal.scroll_event(&ev, &history)? {
                     dirty = true;
                     continue;
                 }
@@ -407,6 +414,13 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                         );
                         if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                             break 'main;
+                        }
+                    }
+                    Event::Mouse(mouse) if agent.picker().is_some() => {
+                        for key in agent.picker().unwrap().mouse(mouse) {
+                            let entries=agent.picker_key(key);
+                            print_entries(&mut terminal,&mut history,&mut last_was_sep,&entries)?;
+                            dirty=true;
                         }
                     }
                     Event::Mouse(mouse) if diff.is_open() => {

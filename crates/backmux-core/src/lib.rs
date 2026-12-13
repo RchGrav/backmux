@@ -2,6 +2,7 @@
 //! streaming secret masker, OAuth loopback relay, ACP broker, and MCP server.
 
 pub mod acp;
+pub mod bmux;
 pub mod ffi_acp;
 pub mod ffi_acp_msg;
 pub mod ffi_mask;
@@ -12,6 +13,7 @@ pub mod ffi_sandbox;
 pub mod ffi_ui;
 pub mod ffi_util;
 pub mod ffi_vault;
+mod history;
 pub mod mcp;
 pub mod oauth;
 pub mod sandbox;

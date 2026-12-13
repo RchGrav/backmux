@@ -34,8 +34,7 @@ export CARGO_PROFILE_RELEASE_CODEGEN_UNITS := 1
 endif
 
 # Every translation unit. wildcard is portable in GNU make; one glob per layer
-# directory (GNU make has no portable recursive **). main.c sits directly
-# under src/; the layers live in src/<layer>/.
+# directory (GNU make has no portable recursive **). Rust supplies main.
 SRCS := $(wildcard src/*.c) \
         $(wildcard src/core/*.c) \
         $(wildcard src/sandbox/*.c) \
@@ -116,7 +115,9 @@ TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
 TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 TH_SRCS := $(wildcard crates/libth/src/*.rs crates/libth/src/rec/*.rs crates/libth/src/rec/*/*.rs crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux_core.a
-CORE_SRCS := $(wildcard crates/backmux-core/src/*.rs crates/backmux-core/src/*/*.rs) crates/backmux-core/Cargo.toml Cargo.toml Cargo.lock
+CORE_SRCS := crates/backmux-core/src/mcp/actions.json $(wildcard crates/backmux-core/src/*.rs crates/backmux-core/src/*/*.rs) crates/backmux-core/Cargo.toml Cargo.toml Cargo.lock
+APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
+APP_SRCS := $(wildcard crates/backmux-app/src/*.rs) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # The linker drops what backmux never reaches. Why: the library carries all
 # of Rust's standard library; measured, a static backmux is 1.3 MB smaller
 # with this (10.1 MB, against 4.7 MB before the library). The static link
@@ -149,6 +150,9 @@ crates/libth/Cargo.toml:
 # Cargo's C dependencies also link into Rust tools, so keep Backmux's CFLAGS separate.
 $(TH_LIB): $(TH_SRCS)
 	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+
+$(APP_LIB): $(APP_SRCS)
+	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-app $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
 $(CORE_LIB): $(CORE_SRCS)
 	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-core $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
@@ -246,11 +250,11 @@ obj/platform/paths-static.o: src/platform/paths.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) -DBACKMUX_STATIC_LINK $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
-backmux: $(STATIC_OBJS) $(CORE_LIB) $(TH_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(STATIC_OBJS) $(CORE_LIB) $(TH_LIBS)
+backmux: $(STATIC_OBJS) $(APP_LIB) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(STATIC_OBJS) $(APP_LIB) $(TH_LIBS)
 
-backmux-dynamic: $(OBJS) $(CORE_LIB) $(TH_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o backmux-dynamic $(OBJS) $(CORE_LIB) $(TH_LIBS)
+backmux-dynamic: $(OBJS) $(APP_LIB) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o backmux-dynamic $(OBJS) $(APP_LIB) $(TH_LIBS)
 
 install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
@@ -277,8 +281,8 @@ obj-test/%.o: src/%.c Makefile
 # injection) and is linked dynamically, so it must not be left where the
 # release binary goes - nor be taken for it by a later `make`, which would
 # call the test build up to date.
-backmux-test: $(TEST_OBJS) $(CORE_LIB) $(TH_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o backmux-test $(TEST_OBJS) $(CORE_LIB) $(TH_LIBS)
+backmux-test: $(TEST_OBJS) $(APP_LIB) $(TH_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o backmux-test $(TEST_OBJS) $(APP_LIB) $(TH_LIBS)
 
 # The suite reads recordings back with this (tests/test_record.sh).
 THST_TEXT := target/release/examples/thst_text
@@ -286,6 +290,7 @@ $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 	env -u CFLAGS $(CARGO) build --locked --release -p libth --example thst_text
 
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
+	@env -u CFLAGS $(CARGO) test --locked -p backmux-app
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh

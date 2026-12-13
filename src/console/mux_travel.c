@@ -70,26 +70,17 @@ static void prepare(struct mux *m) {
     m->travel.ready = true;
 }
 
-static void fit(struct mux *m, struct mux_part a) {
-    int w = a.c1 - a.c0, h = a.r1 - a.r0 - (!a.r0 && mux_info_on(m) && a.r1 > 1);
-    if (w < 1 || h < 1) return;
-    int rows, cols;
-    backmux_screen_size(a.pane->scr, &rows, &cols);
-    if (w != cols || h != rows) mux_pane_resize(a.pane, h, w);
-}
-
 void mux_travel_finish(struct mux *m) {
-    if (m->travel.ready)
-        for (int i = 0; i < m->travel.count; i++) {
-            struct mux_part end = m->travel.to[i];
-            if (mux_base_slot(m, end.pane) >= 0 && !end.pane->visible) fit(m, end);
-        }
     m->travel.ready = false;
     m->travel.count = 0;
 }
 
-static int edge(int a, int b, double e) {
-    return (int)floor(a + (b - a) * e + 0.5);
+struct mux_part mux_translate(struct mux_part from, struct mux_part to, double e) {
+    int dx = (int)round((from.c0 - to.c0) * (1 - e));
+    int dy = (int)round((from.r0 - to.r0) * (1 - e));
+    to.c0 += dx, to.c1 += dx;
+    to.r0 += dy, to.r1 += dy;
+    return to;
 }
 
 bool mux_travel_frame(struct mux *m, double e, struct comp_want *want) {
@@ -99,10 +90,7 @@ bool mux_travel_frame(struct mux *m, double e, struct comp_want *want) {
     if (!m->travel.ready) prepare(m);
     for (int i = 0; i < m->travel.count; i++) {
         struct mux_part a = m->travel.from[i], b = m->travel.to[i];
-        struct mux_part part = {edge(a.r0, b.r0, e), edge(a.c0, b.c0, e),
-                                edge(a.r1, b.r1, e), edge(a.c1, b.c1, e), a.pane};
-        m->travel.shown[i] = part;
-        fit(m, part);
+        m->travel.shown[i] = mux_translate(a, b, e);
     }
     /* Longer trips also pass over windows outside both endpoint layouts. */
     if (abs(m->cam_tx - m->cam_fx) > mux_view_w(m) || abs(m->cam_ty - m->cam_fy) > mux_view_h(m))

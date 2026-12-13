@@ -172,14 +172,14 @@ static void show(struct mux *m, struct pane *p, const struct sky_pane *sp) {
         return;
     }
     if (s && s->kind == FX_STORM) {
-        if (!s->stop_at_ms && fx_phase(s->fx) == FX_RUNNING) fx_stop(s->fx, mux_fx_virt_now(f, s, m->now));
+        if (!s->stop_at_ms && fx_phase(s->fx) == FX_RUNNING) fx_stop(s->fx, mux_fx_virt_now(s, m->now));
         return; /* the last rain falls; ripples wait for it */
     }
     if (sky_ground(sp) == SKY_PUDDLED) {
         if (!s) s = weather_start(m, p, FX_RIPPLE);
         if (s) fx_set_level(s->fx, sp->puddle);
     } else if (s && s->kind == FX_RIPPLE && fx_phase(s->fx) == FX_RUNNING) {
-        fx_stop(s->fx, mux_fx_virt_now(f, s, m->now));
+        fx_stop(s->fx, mux_fx_virt_now(s, m->now));
     }
 }
 

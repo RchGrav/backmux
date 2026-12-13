@@ -11,8 +11,8 @@
  * split it had. Each part has room for its panes: MUX_QUAD_MIN_COLS by
  * MUX_QUAD_MIN_ROWS each, and a line between two.
  *
- * In the pure grid (the prefix then =) every quad has the same size, and every
- * divider is on a quad boundary. A region that no line crosses whole but
+ * Equal splits use the grid for pane boundaries and divide the expanded
+ * area within each pane. A region that no line crosses whole but
  * that holds more than one pane (panes that wind around each other) is
  * laid out as a grid of its quads. */
 #include "mux.h"
@@ -156,9 +156,16 @@ static void last_window_extra(const struct band *b, struct region r, bool across
     }
 }
 
-/* The parts of a cut share s0 to s1 (one past), a line between two:
- * each part's start and end (one past) into from and to. In the pure
- * grid they end on its quad boundaries. */
+/* A pane can span extra columns or rows after expansion. Its internal
+ * divider bisects that whole span, independent of which edge grew. */
+static int equal_divider(const struct band *b, struct region r, bool across, int cut, int s0, int s1) {
+    int origin = across ? b->m->vx : b->m->vy;
+    int span = across ? r.x1 - r.x0 : r.y1 - r.y0;
+    if (span > 2 && (origin + cut) % 2) return s0 + (s1 - s0 - 1) / 2;
+    return b->grid[!across][cut] - 1;
+}
+
+/* Each part occupies [from, to), with one cell between parts. */
 static void share(const struct band *b, struct region r, bool across, const int *k, int n, int s0, int s1, int *from,
                   int *to) {
     long w[MUX_ZONE + 1] = {0}, sum = 0;
@@ -181,7 +188,7 @@ static void share(const struct band *b, struct region r, bool across, const int 
     }
     for (int i = 0; i <= n; i++) {
         from[i] = i ? to[i - 1] + 1 : s0;
-        to[i] = i == n ? s1 : b->m->grid ? b->grid[!across][k[i]] - 1 : from[i] + sizes[i];
+        to[i] = i == n ? s1 : b->m->grid ? equal_divider(b, r, across, k[i], s0, s1) : from[i] + sizes[i];
     }
 }
 
@@ -235,11 +242,9 @@ static void lay(struct band *b, struct region r, int r0, int c0, int r1, int c1)
 /* The grid's quad starts on a screen of TOTAL cells: N quads at even size,
  * a line before each but the first; starts[N] one past the edge. */
 static void grid_starts(int total, int n, int *starts) {
-    int avail = total - (n - 1);
-    for (int k = 0; k < n; k++) {
-        int extra = k - (n - avail % n);
-        starts[k] = (avail / n + 1) * k + (extra > 0 ? extra : 0);
-    }
+    /* Round cumulative boundaries so extra cells do not collect in
+     * the last pane when each pane spans two subquads. */
+    for (int k = 0; k < n; k++) starts[k] = (total + 1) * k / n;
     starts[n] = total + 1;
 }
 

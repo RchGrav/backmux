@@ -19,6 +19,7 @@ static int show_reply(const char *token, unsigned char *reply, size_t len) {
                 body && !strncmp(header, "error ", 6) ? header + 6 : "invalid reply from console broker");
         return 1;
     }
+    if (getenv("BACKMUX_MCP_EXEC_RESULT") && backmux_write_all(STDOUT_FILENO, "exec", 5) != 0) return 1;
     if (backmux_write_all(STDOUT_FILENO, body, out) != 0 ||
         backmux_write_all(STDERR_FILENO, body + out, len - (size_t)(body - reply) - out) != 0)
         return 1;

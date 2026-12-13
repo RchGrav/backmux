@@ -118,17 +118,29 @@ pub(crate) fn wait_child_exit(
     child: &mut Child,
     timeout: Duration,
 ) -> io::Result<Option<std::process::ExitStatus>> {
-    if let Some(st) = child.try_wait()? {
+    wait_for_exit(child.id(), timeout, |block| {
+        if block { child.wait().map(Some) } else { child.try_wait() }
+    })
+}
+
+/// Keep the child accessible to a cancellation handler while waiting on
+/// the process event. Only the callback may reap the child.
+pub(crate) fn wait_for_exit(
+    id: u32,
+    timeout: Duration,
+    mut check: impl FnMut(bool) -> io::Result<Option<std::process::ExitStatus>>,
+) -> io::Result<Option<std::process::ExitStatus>> {
+    if let Some(st) = check(false)? {
         return Ok(Some(st));
     }
     #[cfg(unix)]
     {
-        let pid = child.id() as i32;
+        let pid = id as i32;
         let deadline = Instant::now() + timeout;
         loop {
             match wait_pid_event(pid, deadline) {
                 PidWaitOutcome::Ready => {
-                    if let Some(st) = child.try_wait()? {
+                    if let Some(st) = check(false)? {
                         return Ok(Some(st));
                     }
                     if Instant::now() >= deadline {
@@ -136,12 +148,12 @@ pub(crate) fn wait_child_exit(
                     }
                 }
                 PidWaitOutcome::TimedOut => {
-                    return child.try_wait();
+                    return check(false);
                 }
                 PidWaitOutcome::Unsupported => {
                     let now = Instant::now();
                     if now >= deadline {
-                        return child.try_wait();
+                        return check(false);
                     }
                     // Fallback only when the OS lacks pidfd_open / EVFILT_PROC support.
                     std::thread::sleep(
@@ -149,7 +161,7 @@ pub(crate) fn wait_child_exit(
                             .saturating_duration_since(now)
                             .min(Duration::from_millis(20)),
                     );
-                    if let Some(st) = child.try_wait()? {
+                    if let Some(st) = check(false)? {
                         return Ok(Some(st));
                     }
                 }
@@ -159,7 +171,7 @@ pub(crate) fn wait_child_exit(
     #[cfg(not(unix))]
     {
         let _ = timeout;
-        child.wait().map(Some)
+        check(true)
     }
 }
 

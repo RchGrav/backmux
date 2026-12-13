@@ -527,3 +527,30 @@ PY
     "$b" end "view-$name" "app-$name" >/dev/null 2>&1 || true
   done
 }
+
+# A foreground job can return control to Bash without restoring terminal modes.
+test_shell_mouse_return() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" -dt --name outer --size 100 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name inner bash --norc || return 1
+  "$b" wait outer --match inner --timeout 5000 || return 1
+  "$b" send inner "PS1='SHELL> '" --enter || return 1
+  "$b" wait inner --regex '^SHELL> *$' --timeout 5000 || return 1
+  cat >"$HOME/track.py" <<'PY'
+import os
+os.write(1, b"\033[?1049h\033[?1003h\033[?1006h\033[HTRACKING")
+with open(os.path.expanduser("~/tracking"), "w") as log:
+    log.write(input())
+PY
+  "$b" send inner 'python3 ~/track.py' --enter || return 1
+  "$b" wait outer --match TRACKING --timeout 5000 || return 1
+  out_has '"mouse": "move"' "$b" peek inner --json || return 1
+  "$b" send outer --text $'\033[<35;32;23M' --enter || return 1
+  "$b" wait outer --regex '^SHELL> *$' --timeout 5000 || return 1
+  grep -qF '35;32;22M' "$HOME/tracking" || return 1
+  out_has '"mouse": "none"' "$b" peek inner --json || return 1
+  out_has '"alt_screen": false' "$b" peek inner --json || return 1
+  "$b" send outer --text $'\033[<35;32;23M\033[<35;33;23M' || return 1
+  "$b" send outer 'echo NORMAL' --enter || return 1
+  "$b" wait inner --regex '^NORMAL *$' --timeout 5000 || { "$b" peek inner --ruler >&2; return 1; }
+  "$b" end outer inner >/dev/null 2>&1 || true
+}

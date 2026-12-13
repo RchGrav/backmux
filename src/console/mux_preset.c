@@ -51,7 +51,7 @@ void mux_preset(struct mux *m, int which) {
         if (o && o != f) panes[n++] = o;
     }
     if (n > p->fits) {
-        mux_notice(m, "%s fits %d panes, not %d", p->name, p->fits, n); /* in one window: a half-width name bar shows it */
+        mux_notice(m, "%s fits %d processes, not %d", p->name, p->fits, n); /* in one window: a half-width name bar shows it */
         return;
     }
     for (int q = 0; q < 4; q++) m->base[mux_rank_slot(w * 4 + q)] = NULL;

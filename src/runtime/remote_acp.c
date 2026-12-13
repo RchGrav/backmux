@@ -41,7 +41,7 @@
 
 static const char usage[] =
     "usage: backmux acp --attach <id>\n"
-    "       backmux acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--sandbox|--no-sandbox] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n"
+    "       backmux acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--sandbox|--no-sandbox] [--host <name>] [--cwd <dir>] [--vault] [--system-prompt <text>] [--secret ENV=NAME]... [--] [<command> [<args>...]]\n"
     "       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
     "       backmux acp [--agent <harness>] [--session <id>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n";
 
@@ -207,8 +207,11 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         return remote_acp_serve(store, argc - 1, argv + 1);
     }
     const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL, *policy = NULL, *role = NULL;
+    const char *system_prompt = NULL;
     const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
     int add_dir_count = 0;
+    const char *refs[ACP_MAX_SECRET_REFS];
+    int ref_count = 0;
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     bool use_vault = false, serve = false;
@@ -219,6 +222,22 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         if (!strcmp(argv[at], "--")) {
             at++;
             break;
+        }
+        if (!strcmp(argv[at], "--system-prompt")) {
+            if (system_prompt || at + 1 >= argc || !*argv[at + 1]) {
+                fputs("Provide one nonempty --system-prompt value.\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
+            system_prompt = argv[++at];
+            continue;
+        }
+        if (!strcmp(argv[at], "--secret")) {
+            if (++at == argc || !strchr(argv[at], '=') || ref_count == ACP_MAX_SECRET_REFS) {
+                fputs("Use up to 64 --secret ENV=NAME mappings.\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
+            refs[ref_count++] = argv[at];
+            continue;
         }
         if (!strcmp(argv[at], "--vault") || !strcmp(argv[at], "--serve") ||
             !strcmp(argv[at], "--sandbox") || !strcmp(argv[at], "--no-sandbox")) {
@@ -310,9 +329,9 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");
             return BACKMUX_EXIT_USAGE;
         }
-        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, role, sandbox_mode, use_vault, add_dirs, add_dir_count, argc - at, argv + at);
+        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, role, system_prompt, sandbox_mode, use_vault, refs, ref_count, add_dirs, add_dir_count, argc - at, argv + at);
     }
-    if (name || policy || sandbox_mode != -1 || add_dir_count > 0) {
+    if (system_prompt || ref_count || name || policy || sandbox_mode != -1 || add_dir_count > 0) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }

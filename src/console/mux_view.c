@@ -47,9 +47,9 @@ void mux_view_size_fit(struct mux *m) {
     mux_view_clamp(m, &m->vx, &m->vy);
 }
 
-/* Choose the view's size: the screen keeps its top-left place where the
- * size allows, and the active pane stays in view. */
-void mux_view_size_set(struct mux *m, int w, int h) {
+/* Fit the requested size before positioning the window so the opposite
+ * corner stays fixed even when the terminal limits the drag. */
+static void resize_window(struct mux *m, int w, int h, bool drag, bool left, bool top) {
     w = w < 1 ? 1 : w > MUX_ZONE ? MUX_ZONE : w;
     h = h < 1 ? 1 : h > MUX_ZONE ? MUX_ZONE : h;
     int ww, wh;
@@ -57,18 +57,29 @@ void mux_view_size_set(struct mux *m, int w, int h) {
     if (w == ww && h == wh && w == mux_view_w(m) && h == mux_view_h(m)) return;
     struct mux_part old[MUX_VIEW_CELLS];
     /* A second handle drag can arrive before the previous move ends. */
-    int n = m->edges.count ? m->edges.shown_count : m->nparts;
+    int n = m->edges.count ? m->edges.count : m->nparts;
     memcpy(old, m->edges.count ? m->edges.shown : m->part, sizeof(old));
+    int right = m->vx + mux_view_w(m), bottom = m->vy + mux_view_h(m);
     m->vw_want = w, m->vh_want = h;
     mux_view_size_fit(m);
-    if (m->active && m->active->visible) mux_set_focus(m, m->active);
+    if (left) m->vx = right - mux_view_w(m);
+    if (top) m->vy = bottom - mux_view_h(m);
+    if (!drag && m->active && m->active->visible) mux_set_focus(m, m->active);
     else {
         mux_relayout(m);
         mux_focus_in_view(m);
     }
-    mux_animate_layout(m, old, n, LAYOUT_RESIZE);
+    mux_animate_layout(m, old, n);
     if (w > mux_view_w(m) || h > mux_view_h(m))
         mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_w(m), mux_view_h(m));
+}
+
+void mux_view_size_set(struct mux *m, int w, int h) {
+    resize_window(m, w, h, false, false, false);
+}
+
+void mux_view_resize_corner(struct mux *m, int w, int h, bool left, bool top) {
+    resize_window(m, w, h, true, left, top);
 }
 
 /* A view's top-left quad, kept on the map and inside the zone that quad is
@@ -83,31 +94,12 @@ void mux_view_clamp(const struct mux *m, int *vx, int *vy) {
     }
 }
 
-/* The pane drawn on each quad of the view (row * vw + column). In a 2 by 2
- * view half way into an empty window, a quad over it goes to the pane
- * beside it on screen, as a free quad goes to its neighbour within a
- * window: across the line into the empty window first (above or below it
- * when the screen is half a window down or up, beside it when half a window
- * across), then the other way, then diagonally. A larger view is filled by
- * the fill rule (mux_view_fill.c). Returns how many quads went to a pane
- * beside them. */
+/* A motion preview shows the original cells until the window lands. */
 int mux_base_cells(const struct mux *m, struct pane **cell) {
-    int w = mux_view_w(m), given = 0;
+    if (!m->dry) return mux_view_fill(m, cell);
+    int w = mux_view_w(m);
     for (int c = 0; c < w * mux_view_h(m); c++) cell[c] = mux_view_place(m, m->vx + c % w, m->vy + c / w);
-    /* Empty windows stay empty until the view lands. */
-    if (m->dry) return 0;
-    if (w != 2 || mux_view_h(m) != 2) return mux_view_fill(m, cell);
-    struct pane *own[4];
-    memcpy(own, cell, sizeof(own));
-    bool across = (m->vx & 1) && !(m->vy & 1); /* the line into the empty window is upright */
-    for (int c = 0; c < 4; c++) {
-        if (own[c]) continue;
-        struct pane *above_below = own[c ^ 2], *beside = own[c ^ 1];
-        cell[c] = across ? (beside ? beside : above_below) : (above_below ? above_below : beside);
-        if (!cell[c]) cell[c] = own[c ^ 3];
-        given += cell[c] != NULL;
-    }
-    return given;
+    return 0;
 }
 
 bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p) {

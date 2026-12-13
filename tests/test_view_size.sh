@@ -54,7 +54,7 @@ four_panes() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Windows panel' --timeout 5000 >/dev/null
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null
 }
 
 # Until the active pane's name bar says ZOOM (1), or no name bar does (0).
@@ -154,15 +154,8 @@ pane_rows() {
   "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["rows"])'
 }
 
-# The person's case: in a 3 by 3 view, ga and gb in window 1 and gc at 5A,
-# windows 2 and 4 empty. gc has not grown, so it claims the free quads it
-# lines up with, as window 5's [|] or [-] says, and its name bar shows that
-# control: [|] (V) takes window 2 above it, and the three stand side by
-# side, each the full height; [-] (H) takes window 4 beside it, so gc lies
-# across the bottom third and window 1 grows into window 2, with ga and gb
-# half the width each. A layout keeps window 5's H. Two panes alone in
-# window 1 grow over the free quads and fill the screen. With gc at 5B it
-# has grown already, so window 1 takes window 4 instead.
+# Pane 5 chooses which empty neighbor to use. The two processes
+# in pane 1 keep equal widths when their pane expands.
 test_view_fill() {
   local f="$HOME/.config/backmux/layouts/gap" c r
   mkdir -p "${f%/*}" || return 1
@@ -182,17 +175,88 @@ test_view_fill() {
   "$BACKMUX_TEST_BIN" layout load gap2 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   [ "$(pane_cols ga)/$(pane_cols gb)" = 59/60 ] && [ "$(pane_rows ga)" = 34 ] || { echo "window 1 did not fill the screen: ga $(pane_cols ga)x$(pane_rows ga), gb $(pane_cols gb)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  ! out_has 'No panes here' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # gc at 5B, window 5 H: gc grew into 5A in step 1, so window 1 (V) takes
-  # window 4 on its turn and gc grows up into window 2. Window 5's H
-  # changes nothing there, so only window 1 shows a control: its H would
-  # take window 2 first.
+  ! out_has 'No processes here' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # The window clips out the home at 5B, so pane 1 chooses first.
   printf '# Backmux layout 7\nview 0 0 3 3\nwide 5\npane 1A ga\npane 1B gb\npane 5B gc\n' >"${f}3" && actor_chown "${f}3" || return 1
   "$BACKMUX_TEST_BIN" layout load gap3 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 39/39/40 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 34/34 ] || { echo "at 5B: window 1 did not take window 4: ga $(pane_cols ga)x$(pane_rows ga), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '\[[|-]\]')" = 1 ] && out_has '\[|\] ━ 1A ━' "$BACKMUX_TEST_BIN" peek term || { echo "at 5B: the control is not on window 1 alone" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
+}
+
+# Dragging the window into empty panes must preserve both internal
+# dividers. Check the sizes received by all four shells after each drag.
+test_view_four_equal() {
+  local b="$BACKMUX_TEST_BIN" d="$HOME/.config/backmux/layouts" c r n x y cols rows
+  mkdir -p "$d" || return 1
+  printf '# Backmux layout 7\nview 0 0 2 2\npane 1A qa\npane 1B qb\npane 1C qc\npane 1D qd\n' >"$d/four" || return 1
+  actor_chown "$HOME/.config" || return 1
+  "$b" config set slide off || return 1
+  "$b" -dt --size 252 59 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
+  "$b" wait term --match initial --timeout 5000 || return 1
+  "$b" layout load four || return 1
+  "$b" wait term --match '1D' --timeout 5000 || return 1
+  "$b" send term -k C-Space -k = -k C-Space -k w || return 1
+  "$b" wait term --match 'Window Panel' --timeout 5000 || return 1
+  read -r c r < <(screen_pos_last term 'Window Panel') || return 1
+  for n in 2 3 4 5 6; do
+    # The panel body begins one column left and one row below its title.
+    x=$((c - 1 + 8*n)) y=$((r + 1 + 3*n))
+    if [ "$n" -gt 2 ]; then
+      "$b" send term --mouse "press,$((x-8)),$((y-3))" --mouse "drag,$x,$y" --mouse "release,$x,$y" || return 1
+      "$b" wait term --match " ${n}x${n} " --timeout 5000 || return 1
+    fi
+    cols="$(pane_cols qa)/$(pane_cols qb)/$(pane_cols qc)/$(pane_cols qd)"
+    rows="$(pane_rows qa)/$(pane_rows qb)/$(pane_rows qc)/$(pane_rows qd)"
+    [ "$cols" = 125/126/125/126 ] && [ "$rows" = 28/28/28/28 ] ||
+      { echo "Window ${n}x${n} has widths $cols and heights $rows" >&2; "$b" peek term --ruler >&2; return 1; }
+  done
+  "$b" end term initial qa qb qc qd >/dev/null 2>&1 || true
+}
+
+# The three processes in pane 1 must share the expanded rectangle.
+# Pane 5 can take the right column or bottom row of panes.
+test_view_pane_expansion() {
+  local b="$BACKMUX_TEST_BIN" d="$HOME/.config/backmux/layouts" n x y
+  mkdir -p "$d" || return 1
+  for n in 3 4; do
+    printf '# Backmux layout 7\nview 0 0 %d %d\nwide 1\nwide 5\npane 1A ga\npane 1B gb\npane 1D gd\npane 5A ge\n' "$n" "$n" >"$d/expand$n"
+  done
+  actor_chown "$HOME/.config" || return 1
+  "$b" config set slide off || return 1
+  "$b" -dt --size 252 59 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
+  "$b" wait term --match initial --timeout 5000 || return 1
+  for n in 3 4; do
+    "$b" layout load "expand$n" || return 1
+    "$b" wait term --match 'ge ' --timeout 5000 || return 1
+    "$b" send term -k C-Space -k = || return 1
+    "$b" wait term --match 'Equal splits' --timeout 5000 || return 1
+    [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gd)/$(pane_cols ge)" = 125/126/252/252 ] || return 1
+    ! out_has 'No processes here' "$b" peek term || return 1
+    "$b" send term --mouse press,125,5 --mouse drag,150,5 --mouse release,150,5 || return 1
+    "$b" wait term --regex '^.{150}[│┃]' --timeout 5000 || return 1
+    [ "$(pane_cols ga)/$(pane_cols gb)" = 150/101 ] || return 1
+    read -r x y < <(screen_pos_last term ' =   ? ') || return 1
+    "$b" send term --mouse "click,$((x+1)),$y" || return 1
+    "$b" wait term --regex '^.{125}[│┃]' --timeout 5000 || return 1
+    [ "$(pane_cols ga)/$(pane_cols gb)" = 125/126 ] || return 1
+    "$b" send term --mouse "click,$((x+1)),$y" || return 1
+    "$b" wait term --match 'Custom splits' --timeout 5000 || return 1
+    [ "$(pane_cols ga)/$(pane_cols gb)" = 150/101 ] || return 1
+    "$b" send term --mouse "click,$((x+1)),$y" || return 1
+    "$b" wait term --match 'Equal splits' --timeout 5000 || return 1
+    "$b" send term -k C-Space -k w || return 1
+    "$b" wait term --match 'Window Panel' --timeout 5000 || return 1
+    read -r x y < <(screen_pos_last term '[-]') || return 1
+    "$b" send term --mouse "click,$((x+1)),$y" || return 1
+    "$b" wait term --match '[|]' --timeout 5000 || return 1
+    "$b" send term 1 '|' -k Escape || return 1
+    wait_gone term 'Window Panel' || return 1
+    [ "$(pane_rows ga)/$(pane_rows gb)/$(pane_rows gd)/$(pane_rows ge)" = 57/28/28/57 ] || return 1
+    ! out_has 'No processes here' "$b" peek term || return 1
+  done
+  "$b" end term ga gb gd ge initial >/dev/null 2>&1 || true
 }
 
 # The spec's example (docs/view-redesign.md, section 8, rule 1): a 3 by 3
@@ -212,7 +276,7 @@ test_view_bands() {
   "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
 }
 
-# The windows panel's keys (docs/view-redesign.md, section 5), with the
+# The Window Panel's keys (docs/view-redesign.md, section 5), with the
 # panel opened by four_panes: ? shows them, and the key that puts them
 # away leaves the panel open; 2b] cuts vd, 1c[ pastes it at 1C; Esc with a
 # cut held cancels it and leaves the panel open;
@@ -222,18 +286,18 @@ test_view_bands() {
 test_windows_panel_keys() {
   local i
   four_panes || return 1
-  out_has '(?) Help ×' "$BACKMUX_TEST_BIN" peek term || { echo "the windows panel's title bar has no (?) Help" >&2; return 1; }
+  out_has '(?) Help ×' "$BACKMUX_TEST_BIN" peek term || { echo "the Window Panel's title bar has no (?) Help" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term '?' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Paste the cut pane at the cursor' --timeout 5000 >/dev/null || { echo "? on the windows panel did not show its keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Paste it at the selected subquad' --timeout 5000 >/dev/null || { echo "? on the Window Panel did not show its keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek va | grep -qF '?'; then echo "? reached the pane" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
-  wait_gone term 'Paste the cut pane at the cursor' || return 1
-  out_has 'Windows panel' "$BACKMUX_TEST_BIN" peek term || { echo "closing the keys closed the panel" >&2; return 1; }
+  wait_gone term 'Paste it at the selected subquad' || return 1
+  out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term || { echo "closing the keys closed the panel" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 2 b ']' 1 c '[' || return 1
   wait_slots "11A:va 11B:vb 11C:vd 12A:vc " || { echo "2b] then 1c[ did not move vd to 1C" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 1 a ']' -k Escape || return 1
   sleep 0.3
-  out_has 'Windows panel' "$BACKMUX_TEST_BIN" peek term || { echo "Esc with a cut held closed the panel" >&2; return 1; }
+  out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term || { echo "Esc with a cut held closed the panel" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 2 a '[' || return 1
   sleep 0.3
   [ "$(mux_slots)" = "11A:va 11B:vb 11C:vd 12A:vc " ] || { echo "a cancelled cut was pasted: $(mux_slots)" >&2; return 1; }
@@ -245,12 +309,12 @@ test_windows_panel_keys() {
   # the corner handle: the view's box spans quads 2 to 4 across and 0 to 1
   # down, its corner at panel cell (40, 6); dragged to (48, 9): 4 by 3
   local c r x y
-  read -r c r < <(screen_pos_last term 'Windows panel') || return 1
+  read -r c r < <(screen_pos_last term 'Window Panel') || return 1
   x=$((c + 40)) y=$((r + 8)) # 1-based: the title is at (c, r) from 0, the body a row under it
   "$BACKMUX_TEST_BIN" send term --text $'\033[<0;'"$x;$y"$'M\033[<32;'"$((x + 4));$((y + 2))"$'M\033[<32;'"$((x + 8));$((y + 3))"$'M\033[<0;'"$((x + 8));$((y + 3))"'m' || return 1
   wait_viewsize "4 3" || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # Move the view one quad left by its upper-left handle.
-  read -r c r < <(screen_pos term '▛') || return 1
+  # Move the window one subquad left by the top center handle.
+  read -r c r < <(screen_pos term '███') || return 1
   x=$((c + 1)) y=$((r + 1))
   "$BACKMUX_TEST_BIN" send term --text "$(printf '\033[<0;%d;%dM\033[<32;%d;%dM\033[<0;%d;%dm' "$x" "$y" "$((x-8))" "$y" "$((x-8))" "$y")" || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 180 --timeout 5000 || return 1
@@ -262,35 +326,128 @@ test_windows_panel_keys() {
   for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek term | grep -qF '[-]' || break; sleep 0.1; done
   if "$BACKMUX_TEST_BIN" peek term | grep -qF '[-]'; then echo "1| did not set window 1 to [|]" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
-  for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek term | grep -q 'Windows panel' || break; sleep 0.1; done
-  if "$BACKMUX_TEST_BIN" peek term | grep -q 'Windows panel'; then echo "Esc did not close the panel" >&2; return 1; fi
+  for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek term | grep -q 'Window Panel' || break; sleep 0.1; done
+  if "$BACKMUX_TEST_BIN" peek term | grep -q 'Window Panel'; then echo "Esc did not close the panel" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
 }
 
-# The windows panel's cursor never covers a pane's name: its corners go on
-# blank cells only. A lone pane fills its window, so the program's name sits
-# where the cursor's top-right corner falls.
+# Reversing a subquad must preserve the foreground program name.
 test_windows_panel_cursor_keeps_names() {
   "$BACKMUX_TEST_BIN" detach --name solo -- sh -c 'echo SOLO-UP; exec cat' >/dev/null || return 1
   start_term term solo 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Windows panel' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┃ +(sh|cat) ' --timeout 5000 >/dev/null || { echo "no cursor, or its corners cover the program's name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┃ +(sh|cat) ' --timeout 5000 >/dev/null || { echo "missing program name in the selected subquad" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end solo term >/dev/null 2>&1 || true
 }
 
+# Coordinates are relative to the top left of the Window Panel grid.
+drag_window_handle() {
+  local c r x y tx ty got
+  read -r c r < <(screen_pos_last term 'Window Panel') || return 1
+  x=$((c + $1)) y=$((r + 2 + $2))
+  tx=$((x + $3)) ty=$((y + $4))
+  "$BACKMUX_TEST_BIN" send term --text "$(printf '\033[<0;%d;%dM\033[<32;%d;%dM\033[<0;%d;%dm' "$x" "$y" "$tx" "$ty" "$tx" "$ty")" || return 1
+  "$BACKMUX_TEST_BIN" wait term --idle 150 --timeout 5000 || return 1
+  got="$(mux_viewport) $(mux_viewsize)"
+  [ "$got" = "$5" ] || { echo "drag from $1,$2 gave x y width height $got, expected $5" >&2; "$BACKMUX_TEST_BIN" peek term --ruler >&2; return 1; }
+}
+
+test_windows_panel_handles() {
+  four_panes || return 1
+  # Shrink from the inner cell of the top left pair. Each gap must
+  # remain one cell wide at the minimum size.
+  drag_window_handle 1 0 8 3 '1 1 1 1' || return 1
+  out_has '██━███━██' "$BACKMUX_TEST_BIN" peek term || return 1
+  # Move from the leftmost cell of the center handle, then resize from
+  # the top right, bottom left and bottom right in turn.
+  drag_window_handle 11 3 8 3 '2 2 1 1' || return 1
+  drag_window_handle 23 6 8 -3 '2 1 2 2' || return 1
+  drag_window_handle 17 9 -8 3 '1 1 3 3' || return 1
+  drag_window_handle 31 12 -16 -6 '1 1 1 1' || return 1
+  drag_window_handle 13 3 -32 -12 '0 0 1 1' || return 1
+  "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
+}
+
+# The window starts at 1D. Pane 2 shows the process from 2A in its
+# lower half, but 4B has first choice of the empty area in pane 5.
+test_view_clipped_home() {
+  local b="$BACKMUX_TEST_BIN" d="$HOME/.config/backmux/layouts" mode top bottom left right
+  mkdir -p "$d" || return 1
+  printf '# Backmux layout 7\nview 1 1 3 3\npane 1D tuned_lizard\npane 2A urban_bronze\npane 3C ready_hatch\npane 4B quantum_giant\n' >"$d/clip" || return 1
+  actor_chown "$HOME/.config" || return 1
+  "$b" config set slide off || return 1
+  "$b" -dt --size 252 59 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
+  "$b" wait term --match initial --timeout 5000 || return 1
+  "$b" layout load clip || return 1
+  "$b" wait term --match quantum_giant --timeout 5000 || return 1
+  for mode in default equal; do
+    if [ "$mode" = equal ]; then
+      "$b" send term -k C-Space -k = || return 1
+      "$b" wait term --match 'Equal splits' --timeout 5000 || return 1
+    fi
+    top=$(pane_rows tuned_lizard) || return 1
+    bottom=$(pane_rows quantum_giant) || return 1
+    left=$(pane_cols tuned_lizard) || return 1
+    right=$(pane_cols urban_bronze) || return 1
+    [ "$(pane_rows urban_bronze)" = "$top" ] && [ "$(pane_cols quantum_giant)" = 252 ] || return 1
+    (( top + bottom == 56 && top >= 18 && top <= 19 )) || return 1
+    (( left + right == 251 && left >= 83 && left <= 84 )) || return 1
+  done
+  "$b" end term initial tuned_lizard urban_bronze ready_hatch quantum_giant >/dev/null 2>&1 || true
+}
+
+test_view_worker_stack() {
+  local b="$BACKMUX_TEST_BIN" d="$HOME/.config/backmux/layouts" n mode i rows sum low high
+  mkdir -p "$d" || return 1
+  cp "$(dirname "${BASH_SOURCE[0]}")"/../docs/layouts/team{5,6} "$d/" || return 1
+  actor_chown "$HOME/.config" || return 1
+  "$b" config set slide off || return 1
+  "$b" -dt --size 201 73 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/sh || return 1
+  "$b" wait term --match initial --timeout 5000 || return 1
+  for n in 5 6; do
+    "$b" layout load "team$n" || return 1
+    "$b" wait term --match "worker$n" --timeout 5000 || return 1
+    for mode in default equal; do
+      if [ "$mode" = equal ]; then
+        "$b" send term -k C-Space -k = || return 1
+        "$b" wait term --match 'Equal splits' --timeout 5000 || return 1
+      fi
+      [ "$(pane_cols lead)/$(pane_rows lead)" = 100/71 ] || return 1
+      sum=0 low=71 high=0
+      for ((i=1; i<=n; i++)); do
+        [ "$(pane_cols "worker$i")" = 100 ] || return 1
+        rows=$(pane_rows "worker$i") || return 1
+        sum=$((sum + rows))
+        if (( rows < low )); then low=$rows; fi
+        if (( rows > high )); then high=$rows; fi
+      done
+      (( high - low <= 1 && sum + n - 1 == 71 )) || { "$b" peek term --ruler >&2; return 1; }
+    done
+  done
+  "$b" end term initial lead worker{1..6} >/dev/null 2>&1 || true
+}
+
 register_view_size_tests() {
+  run_test "A visible home has priority over a clipped neighbor when panes expand" test_view_clipped_home
+  run_test "A full-height lead shares the window with five or six evenly stacked workers" test_view_worker_stack
+  run_test "Window Panel moves from the center and resizes from every corner" test_windows_panel_handles
+  run_test "Zoom sends one resize before the pane edges finish moving" test_motion_zoom
+  run_test "Switching zones skips the slide in both directions" test_motion_zone
+  run_test "Resizing an attached alternate screen preserves each row" test_motion_alt_resize
   run_test "Divider motion, diagonal travel and view resizing follow the pane geometry" test_motion_geometry
-  run_test "A pane expands during travel and the departing pane resumes its full width" test_motion_overlap
+  run_test "The incoming pane receives its final size and the hidden pane keeps its last size" test_motion_overlap
   run_test "A view keeps independent divider sizes for each combination of window orientations" test_motion_orientations
   run_test "The active pane passes over its neighbor when they swap" test_motion_swap
   run_test "Window dividers preserve the split inside each window across resizes" test_motion_ratios
   run_test "Windows 1 and 5 keep their controls on their own name bars" test_motion_controls
-  run_test "the windows panel's keys: the cursor, a label typed, cut and paste, Esc, Shift+arrows, Enter" test_windows_panel_keys
-  run_test "the windows panel's cursor marks its quad without covering a pane's name" test_windows_panel_cursor_keeps_names
+  run_test "the Window Panel's keys: the cursor, a label typed, cut and paste, Esc, Shift+arrows, Enter" test_windows_panel_keys
+  run_test "the Window Panel's cursor marks its subquad without covering a process's name" test_windows_panel_cursor_keeps_names
   run_test "the view's size: the zoom bar's width and height, capped by the terminal" test_view_size_capped
   run_test "the zoom bar sets width and height, the size box shows them; Ctrl-Space z zooms the active pane; a change of size ends zoom" test_zoom_bar_and_z
-  run_test "a view other than 2 by 2 is filled by its panes: a pane that has not grown claims free quads by its window's [|] or [-], shown where it matters; windows grow by turns; a layout keeps it" test_view_fill
+  run_test "Four shells in one pane retain equal splits as the window grows from 2x2 to 6x6" test_view_four_equal
+  run_test "Panes expand as rectangles and retain equal internal splits in 3x3 and 4x4 windows" test_view_pane_expansion
+  run_test "Pane orientation controls expansion when the home is visible" test_view_fill
   run_test "each band of panes has its own dividers: a window that grew keeps its split by the ratios of the columns its panes own" test_view_bands
   run_test "divider ratios belong to the view: a drag in the 4 by 4 view leaves the 2 by 2 view even; = shows the grid; a layout keeps them" test_view_weights_in_proportion
 }

@@ -31,11 +31,6 @@
 #define MUX_FRAME_MS 16      /* output is drawn at most this often */
 #define MUX_SYNC_MS 100      /* the longest a program's synchronized update holds the screen */
 #define MUX_LOOK_MS 250      /* how often chat looks at the inbox and its owner */
-/* How often a FIFO pane is read without poll saying so. Why: macOS's poll
- * never reports a FIFO's writer closing (Linux says POLLHUP), so a pane whose
- * process ended would stay on screen; a read returning 0 is the only sign.
- * The same interval as the attach client's probe. */
-#define MUX_FIFO_PROBE_MS 250
 #define MUX_STATS_MS 1000 /* how often the counts, the load and the panes' stats are read */
 #define MUX_BAR_ITEMS 40
 
@@ -120,7 +115,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_SIZE, BA_LOCK, BA_HELP,
-               BA_RECORDS, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
+               BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -135,18 +130,9 @@ struct mux_copy_buffer {
     size_t len, cap;
 };
 
-/* All panes in a layout share one clock for each phase. */
-enum mux_layout_motion { LAYOUT_RESIZE, LAYOUT_ROTATE, LAYOUT_MOVE };
-struct mux_transition {
-    struct mux_part small[MUX_VIEW_CELLS], moved[MUX_VIEW_CELLS];
-    struct mux_part before[MUX_VIEW_CELLS], after[MUX_VIEW_CELLS];
-    double ms[5];
-    int phase;
-    int64_t start;
-};
-
 struct mux {
     struct mux_manager *manager;
+    int64_t workspace_started;
     struct mux_export_job *export_job;
     const struct backmux_store *store;
     char me[ALIAS_MAX_LEN + 1];
@@ -204,9 +190,9 @@ struct mux {
     struct {
         struct mux_part from[MUX_VIEW_CELLS], to[MUX_VIEW_CELLS];
         struct mux_part shown[MUX_VIEW_CELLS];
-        int count, target, rows, cols, shown_count;
-        enum mux_layout_motion kind;
-        struct mux_transition motion;
+        int count;
+        int64_t start;
+        double duration;
     } edges;
     struct {
         struct mux_part from[2 * MUX_VIEW_CELLS], to[2 * MUX_VIEW_CELLS], shown[2 * MUX_VIEW_CELLS];
@@ -221,7 +207,7 @@ struct mux {
     int cam_fx, cam_fy, cam_tx, cam_ty;
     bool dry; /* laying a window out to draw it only: nothing is resized or told */
     struct pane *glide;
-    int glide_row, glide_col, glide_h, glide_w;
+    int glide_row, glide_col;
     int zooming; /* the pane in glide is zooming: 1 to the whole screen, -1 back to its place */
     enum mode mode;
     bool help;   /* keyboard help: the prefix commands, playback's keys, or the scrollback's */
@@ -233,7 +219,6 @@ struct mux {
     bool end_paste;
     char in[ALIAS_MAX_LEN + 1];
     size_t in_cur; /* where typing goes in in (mux_field.h) */
-    int64_t fifo_probe_at; /* the next read of FIFO panes poll said nothing of */
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
     int trows, tcols;
@@ -259,6 +244,7 @@ struct mux {
     /* the floating window that is not chat */
     enum floater fl;
     int pick_sel; /* the selected row of the pane list (FL_JUMP) */
+    struct bm_windows *windows; /* borrowed from the Rust compositor */
     struct mux_panels pn; /* the map panels (mux_panel.h) */
     bool panel;   /* the Record Manager alone on a terminal (backmux manager): no panes to attach to */
     /* backmux shell: the compositor from the start, for good (never handed
@@ -406,7 +392,8 @@ int mux_pane_frame(struct pane *p, unsigned char type, const void *payload, uint
 bool mux_pane_writing(const struct pane *p);
 void mux_pane_flush(struct pane *p);
 int mux_pane_send(struct pane *p, const void *bytes, size_t n);
-void mux_pane_resize(struct pane *p, int rows, int cols);
+void mux_pane_fit(struct pane *p, int rows, int cols);
+void mux_open_size(const struct mux *m, const char *id, int *rows, int *cols);
 void mux_pane_free(struct pane *p);
 void mux_pane_forget(struct mux *m, struct pane *p);
 struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why);
@@ -433,6 +420,7 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
  * view; load replaces zone z (-1: the zone in view), and keep, the
  * terminal's own shell, joins it. autoload loads each zone's marked layout
  * (backmux layout autoload) when the machine's first terminal starts. */
+bool mux_layout_save_zone(struct mux *m, const char *name, int zone, const char **why);
 bool mux_layout_save(struct mux *m, const char *name, const char **why);
 bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why);
 void mux_layout_autoload(struct mux *m, struct pane *first);
@@ -454,7 +442,8 @@ void mux_layouts_read(struct mux *m);
 void mux_manager_name_layout(struct mux *m);
 void mux_serve_requests(struct mux *m);
 void mux_place_parts(struct mux *m);
-void mux_animate_layout(struct mux *m, const struct mux_part *old, int n, enum mux_layout_motion kind);
+void mux_animate_layout(struct mux *m, const struct mux_part *old, int n);
+struct mux_part mux_translate(struct mux_part from, struct mux_part to, double e);
 void mux_change_edges(struct mux *m, int window);
 bool mux_edge_frame(struct mux *m, struct comp_want *want);
 void mux_travel_begin(struct mux *m);

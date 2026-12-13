@@ -1,7 +1,9 @@
 # Contributing to Backmux
 
-Backmux uses C11 for the command line and workspace, and Rust for terminal
-history. See [Build and install from source](docs/install.md#manual-build).
+Rust owns application startup and the compositor event loop. C11 implements
+the command parser, process runtime and console operations. Follow the
+[ownership rules](AGENTS.md#application-ownership) when adding features.
+See [Build and install from source](docs/install.md#manual-build).
 The terminal history library, libth, is its own repository
 ([RchGrav/libth](https://github.com/RchGrav/libth)), checked out at
 `crates/libth` as a git submodule. To change libth, commit and push the

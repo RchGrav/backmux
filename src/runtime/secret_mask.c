@@ -1,6 +1,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/console.h"
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
 
@@ -52,6 +53,15 @@ struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_st
     m->masker = masker;
     for (int i = 0; i < BACKMUX_MASK_MAX_CHANNELS; i++) m->stream_fds[i] = -1;
     return m;
+}
+
+int backmux_secret_mask_frame(const struct backmux_store *store, struct backmux_snapshot *snap) {
+    bool error = false;
+    struct backmux_secret_masker *m = backmux_secret_masker_open(store, &error);
+    if (!m) return error ? -1 : 0;
+    int rc = backmux_mask_snapshot(snap, m->masker);
+    backmux_secret_masker_close(m);
+    return rc;
 }
 
 int backmux_secret_mask_buf(struct backmux_secret_masker *m, const void *buf, size_t len,

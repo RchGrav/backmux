@@ -1,4 +1,5 @@
 # ACP agents and the Backmux interface
+See [Internal bmux API](bmux.md) for agent queries and provider tests.
 
 [Docs index](index.md) | [Glossary](glossary.md) | [Secrets](secrets.md) |
 [Remote machines](remote.md) | [Linked terminals](linked-workspaces.md)

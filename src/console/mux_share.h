@@ -33,7 +33,9 @@ bool mux_share_keeps_open(const struct mux *m);
 /* A plain attach takes its last pane back: the pane leaves the map, and
  * the other terminals hear of it before this one exits. */
 void mux_share_hand_back(struct mux *m, struct pane *p);
-/* Whether another terminal shows zone z (0-8). */
+void mux_remember_window(struct mux *m);
+/* A different terminal's local PID, or zero for this terminal or no owner. */
+int mux_share_zone_owner(const struct mux *m, int z);
 bool mux_share_zone_taken(const struct mux *m, int z);
 /* This terminal is the machine's first: it holds the bus, and its map
  * holds only its own pane. A terminal that joins another, or could not

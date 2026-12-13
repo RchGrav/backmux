@@ -103,6 +103,23 @@ pub unsafe extern "C" fn bm_vault_get(
 }
 
 /// # Safety
+/// The vault and name are borrowed for this call. Free the returned text with bm_secret_free.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_confirmation(
+    vault: *const bm_vault_t,
+    name: *const c_char,
+) -> *mut c_char {
+    ffi_catch_ptr(ptr::null_mut(), 0, || {
+        let Some(v) = vault.as_ref() else { return ptr::null_mut() };
+        let Ok(name) = cstr_to_str(name, "name") else { return ptr::null_mut() };
+        let Some(value) = v.inner.get(name) else { return ptr::null_mut() };
+        let (length, masked) = crate::vault::preview(value);
+        let unit = if length == 1 { "character" } else { "characters" };
+        alloc_cstring(&format!("Saved {length} {unit} · {masked}")).unwrap_or(ptr::null_mut())
+    })
+}
+
+/// # Safety
 /// `vault`, `name`, `value`, and `err` (if non-null) must be valid pointers per `backmux_core.h`.
 #[no_mangle]
 pub unsafe extern "C" fn bm_vault_set(
@@ -242,7 +259,7 @@ pub unsafe extern "C" fn bm_vault_list_free(names: *mut *mut c_char, count: usiz
 }
 
 /// # Safety
-/// `secret` must be NULL or a string returned by `bm_vault_get`, freed at most once.
+/// `secret` must be NULL or a string returned by `bm_vault_get` or `bm_vault_confirmation`, freed at most once.
 #[no_mangle]
 pub unsafe extern "C" fn bm_secret_free(secret: *mut c_char) {
     ffi_catch_void(|| {

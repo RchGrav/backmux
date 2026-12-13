@@ -5,12 +5,13 @@
 #include "backmux/platform.h"
 #include "backmux/runtime.h"
 #include "backmux_core.h"
+#include <signal.h>
 
 /* runtime/mcp_cmd.c - backmux mcp add|ls|rm and Rust MCP broker mode
  * (--broker / --session / --expose), delegating to backmux-core. */
 
 static const char mcp_usage[] =
-    "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker]\n"
+    "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control [--policy system]]\n"
     "       backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]... [--desc <text>] -- <cmd> [<args>...]\n"
     "       backmux mcp ls\n"
     "       backmux mcp rm <name>\n";
@@ -106,16 +107,21 @@ static int cmd_mcp_rm(int argc, char **argv) {
     return 0;
 }
 
-int backmux_cmd_mcp_action(int argc, char **argv) {
+int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     if (argc >= 1 && (!strcmp(argv[0], "-h") || !strcmp(argv[0], "--help"))) return BACKMUX_RC_SHOW_HELP;
     if (argc >= 1 && !strcmp(argv[0], "add")) return cmd_mcp_add(argc, argv);
     if (argc >= 1 && !strcmp(argv[0], "ls")) return cmd_mcp_ls(argc);
     if (argc >= 1 && !strcmp(argv[0], "rm")) return cmd_mcp_rm(argc, argv);
 
     const char *session_id = NULL, *expose_csv = NULL, *bridge_sock = NULL;
-    bool broker = false;
+    bool broker = false, control = false, admin = false;
     for (int i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "--broker")) {
+        if (!strcmp(argv[i], "--policy") && i + 1 < argc && !strcmp(argv[i + 1], "system")) {
+            admin = true;
+            i++;
+        } else if (!strcmp(argv[i], "--control")) {
+            control = broker = true;
+        } else if (!strcmp(argv[i], "--broker")) {
             broker = true;
         } else if (!strcmp(argv[i], "--bridge") && i + 1 < argc) {
             bridge_sock = argv[++i];
@@ -138,6 +144,10 @@ int backmux_cmd_mcp_action(int argc, char **argv) {
             return BACKMUX_EXIT_USAGE;
         }
     }
+    if ((admin && !control) || (control && expose_csv)) {
+        fputs(mcp_usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
     if (bridge_sock) {
         if (!bridge_sock[0] || broker) {
             fputs(mcp_usage, stderr);
@@ -159,7 +169,7 @@ int backmux_cmd_mcp_action(int argc, char **argv) {
     (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
     char vault_path[BACKMUX_PATH_MAX] = "", home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-    struct backmux_store store;
+    struct backmux_store store = {0};
     if (home && *home && backmux_init_user_store_from_home(home, &store) == 0) {
         char vp[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(vp, sizeof(vp), "%s/vault", store.base) == 0 && backmux_path_exists(vp))
@@ -172,8 +182,14 @@ int backmux_cmd_mcp_action(int argc, char **argv) {
         .vault_path = vault_path[0] ? vault_path : NULL,
         .backmux_bin = self,
         .expose_csv = expose_csv,
+        .verbs_csv = verbs,
+        .control = control,
+        .sandbox_admin = admin,
+        .store_dir = store.base,
     };
     char err[256] = {0};
+    /* An ACP history adapter may exit before reading its request. */
+    (void)signal(SIGPIPE, SIG_IGN);
     int rc = bm_mcp_run_server(&cfg, err, sizeof(err));
     if (rc != BM_OK) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "MCP server failed");

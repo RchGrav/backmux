@@ -186,7 +186,9 @@ struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_nam
         return NULL;
     }
     const char *why = NULL;
-    struct pane *np = mux_pane_open(id, name, sock, m->arows, m->tcols, &why);
+    int rows, cols;
+    mux_open_size(m, id, &rows, &cols);
+    struct pane *np = mux_pane_open(id, name, sock, rows, cols, &why);
     if (!np) mux_notice(m, "cannot attach %s: %s", name, why ? why : "console unavailable");
     return np;
 }
@@ -217,7 +219,7 @@ static bool open_pane_id(struct mux *m, const char *id, const char *fallback_nam
     if (!np) return false;
     if ((at >= 0 ? mux_add_pane_at(m, np, at) : mux_add_pane(m, np)) != 0) {
         mux_pane_free(np);
-        mux_notice(m, at >= 0 ? "that quad is taken" : MUX_ZONES_FULL);
+        mux_notice(m, at >= 0 ? "that subquad is taken" : MUX_ZONES_FULL);
         return false;
     }
     mux_pane_identify(m, np);
@@ -246,7 +248,7 @@ static bool take_id(struct mux *m, const char *id, const char *fallback_name) {
  * closed. An ended process is started again in the background, and shown
  * as a pane when it has a terminal. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
-    if (cat == PK_TTY) /* a pane here already: it comes to the active pane's place, or to the window on screen */
+    if (cat == PK_TTY)
         for (int s = 0; s < MUX_SLOTS; s++)
             if (m->base[s] && !strcmp(m->base[s]->id, p->id)) return mux_take_place(m, NULL, m->base[s]) == 0;
     if (mux_pane_total(m) >= MUX_MAX_PANES && (cat != PK_ENDED || p->tty) && mux_take_adds(m)) {
@@ -255,13 +257,21 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
     }
     char err[200], id[ID_STR_LEN + 8];
     if (cat == PK_TTY) {
+        char machine[ALIAS_MAX_LEN + 1], addr[64];
+        bool pull = mux_links_held(m, p->id, machine, sizeof(machine), addr, sizeof(addr), NULL);
+        if (pull && mux_pane_total(m) >= MUX_MAX_PANES) {
+            mux_notice(m, MUX_PANES_FULL);
+            return false;
+        }
+        int slot = pull ? mux_pull_slot(m) : -1;
+        if (pull && slot < 0) return false;
         const char *why = NULL;
         struct pane *np = mux_pane_open(p->id, p->name, p->sock, m->arows, m->tcols, &why);
         if (!np) {
             mux_notice(m, "cannot attach %s: %s", p->name, why ? why : "console unavailable");
             return false;
         }
-        if (mux_take_place(m, np, NULL) != 0) {
+        if ((pull ? mux_pull_place(m, np, slot) : mux_take_place(m, np, NULL)) != 0) {
             mux_pane_free(np);
             return false;
         }

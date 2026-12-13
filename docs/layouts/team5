@@ -1,0 +1,8 @@
+# Backmux layout 7
+view 0 0 4 5
+pane 1A lead
+pane 2A worker1
+pane 2C worker2
+pane 5A worker3
+pane 5C worker4
+pane 8A worker5

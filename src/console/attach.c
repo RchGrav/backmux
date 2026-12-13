@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
@@ -19,10 +20,8 @@ static size_t g_detach_key_count = 2;
 
 static char g_enclosing_sock[BACKMUX_PATH_MAX];
 
-/* The person's terminal, owned across a hand-off: plain attach and the
- * compositor (mux.c) take turns at it without leaving the alternate screen
- * in between, so going from one process to panes and back never flashes the
- * shell underneath. Restored once, by whoever has it last. */
+/* Plain attach and the compositor share the alternate screen so switching
+ * between them does not expose the shell. The last owner restores it. */
 struct backmux_console_term g_console_term = {.guard_fd = -1};
 
 /* What gives the person's terminal back: every mode a program inside (or

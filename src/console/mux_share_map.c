@@ -54,7 +54,6 @@ struct pane *share_unheld_pane(const char *id, const char *name) {
 
 void share_drop_pane(struct mux *m, struct pane *p) {
     if (m->copying.pane == p) m->copying.pane = NULL;
-    if (m->pn.mag.pane == p) mux_magnifier_cancel(m);
     if (m->pn.drag.pane == p) m->pn.drag.on = false, m->pn.drag.pane = NULL;
     mux_pane_forget(m, p);
     mux_pane_free(p);
@@ -138,7 +137,11 @@ static void apply_set(struct mux *m, const char *line) {
         struct pane *p = NULL;
         for (int k = 0; k < nloose && !p; k++)
             if (loose[k] && !strcmp(loose[k]->id, e[i].id)) p = loose[k], loose[k] = NULL;
-        if (!p && !(p = share_unheld_pane(e[i].id, e[i].name))) continue;
+        if (!p) {
+            p = share_unheld_pane(e[i].id, e[i].name);
+            if (!p) continue;
+            mux_pane_identify(m, p); /* show its color on the first shared frame */
+        }
         snprintf(p->name, sizeof(p->name), "%s", e[i].name);
         m->base[e[i].at] = p;
     }

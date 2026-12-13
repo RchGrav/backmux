@@ -444,7 +444,7 @@ pub fn probe_acp_command_with_sandbox(
     outcome
 }
 
-fn spawn_probe_with_policy(
+pub(crate) fn spawn_probe_with_policy(
     argv: &[String],
     env: &[(String, String)],
     cwd: &Path,

@@ -132,7 +132,7 @@ static bool marks_window(const struct mux *m, const struct pane *p) {
 }
 
 /* Borders are already joined. Only draw the labels and controls here. */
-static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want) {
+static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want, bool separate) {
     bool focus = p == m->active;
     int row = p->brow, col = p->col, w = p->cols;
     if (row < 0 || row >= m->arows || w < 4) return;
@@ -171,8 +171,8 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
     const struct comp_style *nst = editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT) : &title;
     if (bw >= 4) {
         /* A label below the active pane can meet a heavy arm on only one side. */
-        bool left = backmux_lines_arm(&m->borders, bx, row, BACKMUX_LINE_LEFT) == BACKMUX_LINE_HEAVY;
-        bool right = backmux_lines_arm(&m->borders, bx + bw - 1, row, BACKMUX_LINE_RIGHT) == BACKMUX_LINE_HEAVY;
+        bool left = separate ? focus : backmux_lines_arm(&m->borders, bx, row, BACKMUX_LINE_LEFT) == BACKMUX_LINE_HEAVY;
+        bool right = separate ? focus : backmux_lines_arm(&m->borders, bx + bw - 1, row, BACKMUX_LINE_RIGHT) == BACKMUX_LINE_HEAVY;
         comp_put(m->comp, row, bx, left ? 0x2525 : 0x2524, line);
         comp_fill(m->comp, row, bx + 1, bw - 2, editing ? &ST_NB_EDIT : nst);
         /* typing: a text field, its cursor allowed the cell before ├ */
@@ -219,7 +219,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want)
 /* The parts of the screen that no pane has (an empty window), each saying
  * so in its middle. */
 static void draw_empty(struct mux *m) {
-    static const char text[] = "No panes here";
+    static const char text[] = "No processes here";
     int tl = mux_text_cols(text);
     for (int i = 0; i < m->nparts; i++) {
         const struct mux_part *pt = &m->part[i];
@@ -240,30 +240,57 @@ static void draw_content(struct mux *m, struct pane *p) {
     }
 }
 
-/* Draw the moving rectangles without changing the layout used for input. */
-void mux_draw_travel(struct mux *m, struct mux_part *parts, int count, struct comp_want *want) {
-    comp_begin(m->comp, NULL);
-    m->dry = true;
-    for (int pass = 0; pass < 2; pass++) {
-        if (pass) {
-            draw_separators(m, parts, count);
-            if (!mux_info_on(m)) break;
-        }
-        for (int i = 0; i < count; i++) {
-            struct mux_part a = parts[i];
-            struct pane *p = a.pane;
-            if (!p || a.c1 <= 0 || a.c0 >= m->tcols || a.r1 <= 0 || a.r0 > m->arows) continue;
-            struct pane saved = *p;
-            p->brow = a.r0 == 0 ? 0 : a.r0 - 1;
-            p->row = a.r0 + (mux_info_on(m) && !a.r0 && a.r1 > 1);
-            p->col = a.c0;
-            p->cols = a.c1 - a.c0;
-            p->rows = a.r1 - p->row;
-            if (pass) draw_name_bar(m, p, want);
-            else draw_content(m, p);
-            *p = saved;
-        }
+/* Moving boxes overlap. Paint each outline with its contents so a pane
+ * behind it cannot add junctions or write a label across its border. */
+static void moving_outline(struct mux *m, const struct pane *p) {
+    int w = p == m->active ? BACKMUX_LINE_HEAVY : BACKMUX_LINE_LIGHT;
+    int left = p->col - 1, right = p->col + p->cols;
+    int top = p->row - 1, bottom = p->row + p->rows;
+    uint32_t h = backmux_line_piece(0, 0, w, w), v = backmux_line_piece(w, w, 0, 0);
+    for (int x = left + 1; x < right; x++) {
+        comp_put(m->comp, top, x, h, &ST_SEP);
+        comp_put(m->comp, bottom, x, h, &ST_SEP);
     }
+    for (int y = top + 1; y < bottom; y++) {
+        comp_put(m->comp, y, left, v, &ST_SEP);
+        comp_put(m->comp, y, right, v, &ST_SEP);
+    }
+    comp_put(m->comp, top, left, backmux_line_piece(0, w, 0, w), &ST_SEP);
+    comp_put(m->comp, top, right, backmux_line_piece(0, w, w, 0), &ST_SEP);
+    comp_put(m->comp, bottom, left, backmux_line_piece(w, 0, 0, w), &ST_SEP);
+    comp_put(m->comp, bottom, right, backmux_line_piece(w, 0, w, 0), &ST_SEP);
+}
+
+static void draw_moving(struct mux *m, struct mux_part a, struct comp_want *want) {
+    struct pane *p = a.pane;
+    int rows, cols;
+    backmux_screen_size(p->scr, &rows, &cols);
+    int row = a.r0 + (!a.r0 && mux_info_on(m) && a.r1 > 1);
+    if (a.c0 + cols < 0 || a.c0 > m->tcols || row + rows < 0 || row > m->arows) return;
+    struct pane saved = *p;
+    p->brow = row - 1;
+    p->row = row;
+    p->col = a.c0;
+    p->cols = cols;
+    p->rows = rows;
+    draw_content(m, p);
+    moving_outline(m, p);
+    if (mux_info_on(m)) draw_name_bar(m, p, want, true);
+    *p = saved;
+}
+
+void mux_draw_travel(struct mux *m, struct mux_part *parts, int count, struct comp_want *want) {
+    const struct backmux_snapshot *base = m->zooming > 0 ? &m->slide_from : m->zooming < 0 ? &m->slide_to : NULL;
+    comp_begin(m->comp, base);
+    m->dry = true;
+    *want = (struct comp_want){.mouse = BACKMUX_MOUSE_DRAG};
+    int front = -1;
+    for (int i = 0; i < count; i++) {
+        if (!parts[i].pane) continue;
+        if (parts[i].pane == m->active) front = i;
+        else draw_moving(m, parts[i], want);
+    }
+    if (front >= 0) draw_moving(m, parts[front], want);
     m->dry = false;
     want->cursor_visible = false;
     mux_finish_frame(m, want);
@@ -285,14 +312,14 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         for (int k = 0; k < n; k++) seen = seen || vis[k] == p;
         if (p && !seen) vis[n++] = p;
     }
-    /* The active pane crosses above the other panes and their name bars. */
-    bool front = m->edges.count && m->edges.kind == LAYOUT_MOVE && f && !m->dry;
+    /* The zoomed pane moves over this background. Draw it only once. */
+    struct pane *moving = m->zooming < 0 ? m->glide : NULL;
     for (int k = 0; k < n; k++)
-        if (!front || vis[k] != f) draw_content(m, vis[k]);
+        if (vis[k] != moving) draw_content(m, vis[k]);
     if (!m->dry || n) draw_separators(m, m->part, m->nparts);
     if (n > 0 && !full && !m->dry && !m->edges.count) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry && !m->edges.count) { /* nothing in this part of the grid */
-        static const char empty[] = "No panes here. Ctrl-Space r opens the Record Manager.";
+        static const char empty[] = "No processes here. Ctrl-Space r opens the Record Manager.";
         int el = mux_text_cols(empty);
         mux_put(m, m->arows / 2, el < m->tcols ? (m->tcols - el) / 2 : 0, m->tcols, empty, &ST_NB_STAT);
         int nl = mux_text_cols(m->notice);
@@ -305,10 +332,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     want->app_cursor_keys = modes.app_cursor_keys;
     want->app_keypad = modes.app_keypad;
     want->bracketed_paste = modes.bracketed_paste;
-    /* clicks and drags come here (click to move between panes, chat's
-     * window dragged); plain movement only when the focused program asked
-     * for it, which it then gets, or while the magnifier in Terminal zones is
-     * out, which goes away when the pointer leaves it */
+    /* The process and the open menu can request unpressed pointer motion. */
     want->mouse = modes.mouse == BACKMUX_MOUSE_MOVE || mux_panels_want_motion(m) ? BACKMUX_MOUSE_MOVE : BACKMUX_MOUSE_DRAG;
     want->cursor_visible = false;
     if (f) {
@@ -331,11 +355,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         struct pane *p = vis[k];
         bool editing = m->prompt_pane == p && (m->prompt == PROMPT_RENAME || m->prompt == PROMPT_SAVE);
         if (!info && !editing) continue;
-        if (!front || p != f) draw_name_bar(m, p, want);
-    }
-    if (front) {
-        draw_content(m, f);
-        if (info) draw_name_bar(m, f, want);
+        if (p != moving) draw_name_bar(m, p, want, false);
     }
 }
 
@@ -374,7 +394,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
-    if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the windows panel's menu, over all of them */
+    if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the Window Panel's menu, over all of them */
     if (m->fl == FL_JUMP) {
         draw_jump(m);
         want->cursor_visible = false;
@@ -410,8 +430,9 @@ void mux_render(struct mux *m) {
     if (!m->dirty) return;
     m->dirty = false;
     struct comp_want want;
-    if (mux_slide_frame(m, &want)) return; /* sliding: that drew the frame */
+    /* Only the destination layout sets program sizes. Motion clips the result. */
     mux_panes_fit(m);
+    if (mux_slide_frame(m, &want)) return;
     mux_compose_panes(m, &want);
     mux_finish_frame(m, &want);
 }

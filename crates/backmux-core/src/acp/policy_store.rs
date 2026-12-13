@@ -53,8 +53,8 @@ fn open_nofollow_regular(path: &Path) -> io::Result<File> {
 }
 
 /// Loads policy `name` from `<home>/.config/backmux/policies/<name>.txt`.
-/// Missing `default` returns the compiled-in default policy; any other missing
-/// policy returns an error. Rejects symlinks (`O_NOFOLLOW`) and group- or
+/// A missing override selects the built-in policy of the same name, if available.
+/// The loader rejects symlinks (`O_NOFOLLOW`) and group- or
 /// world-writable policy directories or files.
 pub fn load_policy(home: &Path, name: &str) -> Result<PolicySpec, String> {
     let path = policy_file_path(home, name)?;
@@ -183,4 +183,44 @@ pub fn list_policy_names(home: &Path) -> Vec<String> {
         }
     }
     names.into_iter().collect()
+}
+
+/// Replace a validated user override atomically. Removing the override
+/// lets the next policy lookup resolve the built-in definition again.
+pub(crate) fn write_override(home: &Path, name: &str, text: Option<&str>) -> Result<(), String> {
+    let path = policy_file_path(home, name)?;
+    let dir = policies_dir(home);
+    if let Some(text) = text {
+        if text.len() as u64 > MAX_POLICY_BYTES {
+            return Err("The policy exceeds 256 KiB.".into());
+        }
+        parse_policy_text(name, text)?;
+        let config = home.join(".config");
+        ensure_dir_0700(&config)?;
+        ensure_dir_0700(&config.join("backmux"))?;
+        ensure_dir_0700(&dir)?;
+    }
+    let meta = fs::symlink_metadata(&dir).map_err(|e| e.to_string())?;
+    if !meta.is_dir() || meta.permissions().mode() & 0o022 != 0 {
+        return Err("The policies directory must be private.".into());
+    }
+    if let Some(text) = text {
+        let temp = dir.join(format!(".{name}.{:016x}", rand::random::<u64>()));
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+            .map_err(|e| e.to_string())?;
+        let result = f
+            .write_all(text.as_bytes())
+            .and_then(|_| f.sync_all())
+            .and_then(|_| fs::rename(&temp, &path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result.map_err(|e| e.to_string())
+    } else {
+        fs::remove_file(path).map_err(|e| e.to_string())
+    }
 }

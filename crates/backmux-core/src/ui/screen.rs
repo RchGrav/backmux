@@ -220,6 +220,7 @@ pub fn desired_viewport_height(chrome: &ChromeView<'_>, term_width: u16) -> u16 
     // working (0..1) + top rule (1) + input_rows + bottom rule (1) + status (1)
     let base_rows = working_rows.saturating_add(input_rows).saturating_add(3);
     let max_popup = match chrome.popup {
+        InlinePopup::AgentPicker(_) => term_h.saturating_sub(base_rows),
         InlinePopup::Diff(..) => term_h.saturating_sub(base_rows.saturating_add(2)),
         InlinePopup::Lines(_) => term_h.saturating_sub(base_rows),
         _ => term_h.saturating_sub(base_rows).min(12),

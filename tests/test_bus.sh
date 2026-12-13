@@ -84,10 +84,12 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send term2 y || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
-  wait_gone term2 'Windows panel' || return 1
+  wait_gone term2 'Window Panel' || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1 # Terminal zones off
   wait_gone term2 'Terminal zones' || return 1
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1

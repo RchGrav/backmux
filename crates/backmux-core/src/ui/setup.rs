@@ -211,6 +211,7 @@ pub fn is_agent_command(name: &str) -> bool {
             | "clear"
             | "new"
             | "reset"
+            | "history"
             | "resume"
             | "continue"
             | "model"

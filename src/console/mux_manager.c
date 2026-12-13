@@ -361,7 +361,7 @@ static bool open_running(struct mux *m, const char *id, int kind) {
     char machine[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
     if (mux_links_find(m, id, machine, sizeof(machine), name, sizeof(name)) &&
         !local_record(m, id)) { /* a linked machine's */
-        if (mux_links_attach(m, machine, id, name)) return true;
+        if (mux_links_attach(m, machine, id, name, true)) return true;
         snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
         return false;
     }

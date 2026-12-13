@@ -144,7 +144,7 @@ pub(super) fn handle_key_event(
                 _ => {}
             }
         }
-    } else if !ctrl && !alt && matches!(key.code, KeyCode::Char(c) if !c.is_control()) {
+    } else if !ctrl && !alt && matches!(key.code, KeyCode::Char(c) if !c.is_control() && !ctx.agent.picker().is_some_and(|p| p.browser.captures(c))) {
         dismiss_for_edit(ctx);
     }
     // Navigation and confirmation stay with the open selector.

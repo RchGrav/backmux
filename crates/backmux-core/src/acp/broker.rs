@@ -56,7 +56,7 @@ pub fn rewrite_client_line(
     session_id: Option<&str>,
 ) -> String {
     let mut pending = false;
-    rewrite_stdio_client_line(line, backmux_bin, session_id, None, "", &mut pending)
+    rewrite_stdio_client_line(line, backmux_bin, session_id, None, "", &mut pending, &mut Default::default())
 }
 
 /// Masks all secret values in an agent-to-client line. Parses JSON-RPC lines
@@ -92,6 +92,8 @@ where
     AW: Write + Send + 'static,
 {
     let client_out = Arc::new(Mutex::new(client_out));
+    let negotiation = Arc::new(Mutex::new(super::system_prompt::Negotiation::default()));
+    let requests = Arc::clone(&negotiation);
     let client_out_c2a = Arc::clone(&client_out);
     let c2a = thread::spawn(move || -> Result<(), AcpError> {
         let mut reader = client_in;
@@ -122,6 +124,7 @@ where
                 role.as_deref(),
                 &location,
                 &mut primer_pending,
+                &mut requests.lock().unwrap_or_else(|e| e.into_inner()),
             );
             agent_out
                 .write_all(rewritten.as_bytes())
@@ -144,6 +147,7 @@ where
             };
             let trimmed = line.trim_end_matches(['\r', '\n']);
             let masked = mask_agent_line(trimmed, &masker);
+            negotiation.lock().unwrap_or_else(|e| e.into_inner()).response(trimmed);
             let mut out = client_out.lock().unwrap_or_else(|e| e.into_inner());
             out.write_all(masked.as_bytes())
                 .and_then(|_| out.write_all(b"\n"))

@@ -197,7 +197,7 @@ int backmux_msg_sender(const struct backmux_store *store, const char *as, char i
      * any running pane, and without it BACKMUX_ID stands. */
     int pick = as ? named(s, as, !traced) : -1;
     if (as && pick == -2) {
-        fprintf(stderr, "backmux: message not sent: --as %s names more than one pane\n", as);
+        fprintf(stderr, "backmux: message not sent: --as %s names more than one process\n", as);
         rc = -1;
     } else if (as && pick < 0) {
         fprintf(stderr, "backmux: message not sent: --as %s is not a pane this command runs for (%s)\n", as,

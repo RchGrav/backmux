@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise console visual effects and pane animation speed:
-# - config validation & defaults (fx, fx-speed slow|medium|fast, fx-attach/detach/kill/tui/weather)
-# - prefix + p rotating Medium (600 ms) -> Fast (300 ms) -> Slow (1200 ms) -> Medium with 1500 ms display
+# - config validation & defaults (fx, fx-speed slow|fast, fx-attach/detach/kill/tui/weather)
+# - Ctrl-Space p toggles between Fast and Slow
 # - prefix + e Effects menu (single-key persistence, never touching slide, Active pane gated by fx)
 # - pane-scoped ripple + resize + formatted output (printf, never matching command echo)
 # - separate altscreen enter (burn) and leave (melt) transitions
@@ -50,22 +50,23 @@ if "$BM" config set fx-weather storm >/dev/null 2>&1; then fail "fx-weather acce
 
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard skipped failed"
 
-# 2. Launch backmux shell and test prefix + p speed rotation + 1500 ms display.
+if "$BM" config set fx-speed medium >/dev/null 2>&1; then fail "fx-speed accepted medium"; fi
+printf 'fx-speed medium\n' >>"$HOME/.config/backmux/config"
+[ "$("$BM" config get fx-speed)" = slow ] || fail "Saved medium should read as slow"
+"$BM" config unset fx-speed >/dev/null || fail "Cannot clear the saved speed"
+
+# 2. Fast is the default. Verify both directions and the saved setting.
 "$BM" detach --name fxhost --size 100 30 -- "$BM" shell /bin/sh >/dev/null || fail "launch fxhost failed"
 "$BM" wait fxhost --match 'Records' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
 
-seq="$("$BM" send fxhost --seq -k C-Space p)" || fail "prefix + p (1) failed"
-"$BM" wait fxhost --since "$seq" --match 'Pane animation speed: Fast (300 ms)' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Fast (300 ms) display did not appear"; }
-[ "$("$BM" config get fx-speed)" = "fast" ] || fail "fx-speed not persisted as fast"
-if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + p unexpectedly wrote slide"; fi
-
-seq="$("$BM" send fxhost --seq -k C-Space p)" || fail "prefix + p (2) failed"
-"$BM" wait fxhost --since "$seq" --match 'Pane animation speed: Slow (1200 ms)' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Slow (1200 ms) display did not appear"; }
-[ "$("$BM" config get fx-speed)" = "slow" ] || fail "fx-speed not persisted as slow"
-
-seq="$("$BM" send fxhost --seq -k C-Space p)" || fail "prefix + p (3) failed"
-"$BM" wait fxhost --since "$seq" --match 'Pane animation speed: Medium (600 ms)' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Medium (600 ms) display did not appear"; }
-[ "$("$BM" config get fx-speed)" = "medium" ] || fail "fx-speed not persisted as medium"
+for speed in Slow Fast Slow; do
+  seq="$("$BM" send fxhost --seq -k C-Space p)" || fail "Ctrl-Space p failed"
+  "$BM" wait fxhost --since "$seq" --match "Pane animation speed: $speed" --timeout 5000 >/dev/null ||
+    { "$BM" peek fxhost >&2; fail "Missing speed label for $speed"; }
+  if "$BM" peek fxhost | grep -Eq 'Pane animation speed: .*ms'; then fail "Speed label includes a duration"; fi
+  [ "$("$BM" config get fx-speed)" = "$(printf %s "$speed" | tr '[:upper:]' '[:lower:]')" ] || fail "Cannot save $speed"
+done
+if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide"; fi
 
 # 3. Effects menu (prefix + e): Active pane gated by Special effects Off -> On.
 seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
@@ -107,12 +108,15 @@ seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" ||
 "$BM" send fxhost --text "printf '\033[?1049l%s_%s\n' FMT MELTDONE" -k Enter >/dev/null || fail "leave altscreen failed"
 "$BM" wait fxhost --match 'FMT_MELTDONE' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "altscreen leave (melt) did not render"; }
 
-# 5. Open a second pane (Ctrl-Space Enter) and kill it with Ctrl-Space k (vortex).
+# Ctrl-Space k closes an idle shell without displaying an exit notice.
+before=$("$BM" ps -q | sort)
 seq="$("$BM" send fxhost --seq -k C-Space -k Enter)" || fail "open second pane failed"
 "$BM" wait fxhost --since "$seq" --match '1D' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "second pane did not open"; }
 
-seq="$("$BM" send fxhost --seq -k C-Space k)" || fail "Ctrl-Space k failed"
-"$BM" wait fxhost --since "$seq" --match 'ended ' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "Ctrl-Space k did not end second pane"; }
+second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
+[ -n "$second" ] && [[ "$second" != *$'\n'* ]] || fail "expected one new process for the second pane"
+"$BM" send fxhost -k C-Space k >/dev/null || fail "Ctrl-Space k failed"
+"$BM" wait "$second" --exit --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "the second shell did not exit"; }
 
 "$BM" send fxhost --text 'exit' -k Enter >/dev/null || fail "exit fxhost failed"
 "$BM" wait fxhost --exit --timeout 8000 >/dev/null || fail "fxhost did not exit cleanly"

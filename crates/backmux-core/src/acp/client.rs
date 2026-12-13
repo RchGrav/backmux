@@ -72,6 +72,7 @@ pub struct AcpClient<R: BufRead, W: Write> {
     backmux_bin: String,
     permission_policy: PermissionPolicy,
     steering_supported: bool,
+    system_prompt_supported: bool,
     auth_status_supported: bool,
     auth_method_ids: Vec<String>,
     read_timeout: Option<Duration>,
@@ -87,6 +88,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             backmux_bin: "backmux".to_string(),
             permission_policy: PermissionPolicy::Ask,
             steering_supported: false,
+            system_prompt_supported: false,
             auth_status_supported: false,
             auth_method_ids: Vec::new(),
             read_timeout: None,
@@ -303,6 +305,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             |_| {},
             |_| None,
         )?;
+        self.system_prompt_supported = super::system_prompt::supported(&raw);
         let res: InitializeResult =
             serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))?;
         if res.protocol_version < 1 || res.protocol_version > ACP_MAX_PROTOCOL_VERSION {
@@ -378,7 +381,11 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
             extra_mcp_servers.push(bm_cfg);
         }
-        let params = SessionNewParams { cwd: cwd.to_string(), mcp_servers: extra_mcp_servers };
+        let params = SessionNewParams {
+            cwd: cwd.to_string(),
+            mcp_servers: extra_mcp_servers,
+            system_prompt: super::system_prompt::session(self.system_prompt_supported, true, None),
+        };
         let raw = self.call_simple("session/new", &params, None)?;
         serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))
     }
@@ -440,6 +447,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             session_id: session_id.to_string(),
             cwd: cwd.to_string(),
             mcp_servers: extra_mcp_servers,
+            system_prompt: super::system_prompt::session(self.system_prompt_supported, true, None),
         };
         self.call_simple("session/resume", &params, Some(session_id))
     }

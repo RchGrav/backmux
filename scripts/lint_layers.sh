@@ -25,6 +25,17 @@ viol "src/console include/backmux/console.h include/backmux/console_internal.h" 
 viol "src/access include/backmux/access.h"                                      'runtime|cli'
 viol "src/runtime include/backmux/runtime.h include/backmux/runtime_internal.h" 'cli'
 
+# The remote shim is a separate executable. Only the application uses Rust main.
+if grep -nE '^[[:space:]]*int[[:space:]]+main[[:space:]]*[(]' src/*.c src/*/*.c 2>/dev/null |
+   grep -v '^src/shim/'; then
+  echo "The Backmux entry point belongs in crates/backmux-app."
+  fail=1
+fi
+if grep -nE '(^|[^[:alnum:]_])(p?poll|p?select)[[:space:]]*[(]' src/console/mux.c; then
+  echo "The compositor waits for events in crates/backmux-app."
+  fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "layer dependency direction: VIOLATIONS found" >&2
   exit 1

@@ -25,6 +25,8 @@ fail() {
   exit 1
 }
 
+python3 "$ROOT/tests/test_secret_tty.py" "$BM"
+
 # 1. Help page renders cleanly.
 "$BM" secret --help >/dev/null || fail "secret --help failed"
 

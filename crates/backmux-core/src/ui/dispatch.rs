@@ -169,6 +169,11 @@ pub(super) fn submit_input_with(
                 entries.extend(ctx.agent.clear_session());
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
+            CommandAction::History {input,query} => {
+                let mut entries=vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.history_task(Some(query),None,None));
+                print_entries(terminal,ctx.history,ctx.last_was_sep,&entries)?;
+            }
             CommandAction::Resume { input, args } => {
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 entries.extend(ctx.agent.resume_command(&args));

@@ -107,6 +107,11 @@ impl ResumePicker {
             return;
         }
         let id = sel.broker_id.clone();
+        if id.contains(':') {
+            self.preview_lines = vec![id.clone(), sel.display_title(), "Enter starts a fresh continuation.".into()];
+            self.preview_broker_id = Some(id);
+            return;
+        }
         self.preview_lines = match store {
             Some(st) => load_session_preview(st, &id, 6),
             None => vec!["(Preview unavailable)".to_string()],
@@ -219,7 +224,7 @@ impl ResumePicker {
             let s = &self.all[idx];
             let is_sel = row_idx == self.selected;
             let marker = if is_sel { "▸ " } else { "  " };
-            let status = if s.running { "running" } else { "ended" };
+            let status = if s.broker_id.contains(':') { "continue" } else if s.running { "running" } else { "ended" };
             let age = format_relative_time(s.last_ts_ms, self.now);
             let meta = format!("  {} · {} · {}", s.harness, status, age);
             let meta_w = meta.chars().count();

@@ -61,6 +61,46 @@ bool linked_verb_forwarded(const char *verb, bool *terminal) {
     return false;
 }
 
+static int exec_machine(const struct backmux_remote *m, const char *machine, char *script, bool terminal) {
+    char **words = NULL;
+    int nw = 0;
+    if (backmux_split_words(m->command, &words, &nw) != 0 || nw == 0) {
+        fprintf(stderr, "backmux: error: cannot read the command of %s\n", machine);
+        return 1;
+    }
+    char **exec_argv = calloc((size_t)nw + 3, sizeof(*exec_argv));
+    if (!exec_argv) {
+        return 1;
+    }
+    int k = 0;
+    bool tty_added = !terminal || !isatty(STDIN_FILENO);
+    for (int i = 0; i < nw; i++) {
+        exec_argv[k++] = words[i];
+        const char *base = strrchr(words[i], '/');
+        if (!tty_added && !strcmp(base ? base + 1 : words[i], "ssh")) exec_argv[k++] = "-t", tty_added = true;
+    }
+    exec_argv[k++] = script;
+    fflush(NULL);
+    execvp(exec_argv[0], exec_argv);
+    fprintf(stderr, "backmux: error: cannot run %s: %s\n", exec_argv[0], strerror(errno));
+    free(exec_argv);
+    backmux_free_argv_alloc(words, nw);
+    return 127;
+}
+
+/* Pass the JSON-RPC request on stdin. The shell command contains no request data. */
+int backmux_mcp_peer(const char *machine) {
+    struct backmux_remote m;
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
+    if (!home || !backmux_valid_alias(machine) || backmux_remote_find(home, machine, &m) != 0) {
+        fputs("A registered machine command is required for remote MCP.\n", stderr);
+        return 1;
+    }
+    char script[] = REMOTE_FIND_BACKMUX "exec \"$b\" mcp --control";
+    return exec_machine(&m, machine, script, false);
+}
+
 bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc) {
     bool terminal = false, known = linked_verb_forwarded(verb, &terminal);
     int t = known ? target_at(verb, argc, argv) : -1;
@@ -101,32 +141,7 @@ bool backmux_remote_forward(const struct backmux_store *store, const char *verb,
         script[used++] = ' ';
         if (remote_put_quoted(script, sizeof(script), &used, i == t ? name : argv[i]) != 0) goto too_long;
     }
-    char **words = NULL;
-    int nw = 0;
-    if (backmux_split_words(m.command, &words, &nw) != 0 || nw == 0) {
-        fprintf(stderr, "backmux: error: cannot read the command of %s\n", machine);
-        *rc = 1;
-        return true;
-    }
-    char **exec_argv = calloc((size_t)nw + 3, sizeof(*exec_argv));
-    if (!exec_argv) {
-        *rc = 1;
-        return true;
-    }
-    int k = 0;
-    bool tty_added = !terminal || !isatty(STDIN_FILENO);
-    for (int i = 0; i < nw; i++) {
-        exec_argv[k++] = words[i];
-        const char *base = strrchr(words[i], '/');
-        if (!tty_added && !strcmp(base ? base + 1 : words[i], "ssh")) exec_argv[k++] = "-t", tty_added = true;
-    }
-    exec_argv[k++] = script;
-    fflush(NULL);
-    execvp(exec_argv[0], exec_argv);
-    fprintf(stderr, "backmux: error: cannot run %s: %s\n", exec_argv[0], strerror(errno));
-    free(exec_argv);
-    backmux_free_argv_alloc(words, nw);
-    *rc = 127;
+    *rc = exec_machine(&m, machine, script, terminal);
     return true;
 too_long:
     fprintf(stderr, "backmux: error: the command for %s is too long\n", machine);

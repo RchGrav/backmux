@@ -272,6 +272,8 @@ void backmux_child_secrets_free_masker(struct bm_masker *masker);
 void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
 struct backmux_secret_masker;
+struct backmux_snapshot;
+int backmux_secret_mask_frame(const struct backmux_store *store, struct backmux_snapshot *snap);
 struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store, bool *out_error);
 int backmux_secret_mask_buf(struct backmux_secret_masker *m, const void *buf, size_t len,
                             uint8_t **out, size_t *out_len);

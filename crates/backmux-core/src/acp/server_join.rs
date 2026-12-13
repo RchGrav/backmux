@@ -49,10 +49,20 @@ impl BrokerState {
             self.owner_claimed = true;
         }
         let mut result = self.cached_init_result.clone();
+        // Joining clients cannot replace the system prompt chosen at broker launch.
+        if let Some(caps) = result.pointer_mut("/agentCapabilities/sessionCapabilities")
+            .and_then(Value::as_object_mut)
+        {
+            caps.remove("systemPrompt");
+        }
         let meta = json!({
             "role": self.client_role(client_id).as_str(),
             "sessionId": self.session_id,
             "clientId": client_id,
+            "controllerId": self.controller_id,
+            "activeTurns": self.running_prompts.len(),
+            "mcpConfigured": self.has_backmux_mcp,
+            "builtinSystem": matches!(&self.policy, crate::acp::policy::BrokerPolicy::Named(p) if p.builtin_system),
             "policyMode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
             "sandboxed": self.sandboxed,
@@ -186,6 +196,11 @@ impl BrokerState {
             let new_params = SessionNewParams {
                 cwd: self.session_cwd.clone(),
                 mcp_servers: self.mcp_servers.clone(),
+                system_prompt: super::system_prompt::session(
+                    super::system_prompt::supported(&self.cached_init_result),
+                    self.has_backmux_mcp,
+                    self.system_prompt.as_deref(),
+                ),
             };
             let params_val = match serde_json::to_value(new_params) {
                 Ok(v) => v,

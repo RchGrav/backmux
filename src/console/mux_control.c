@@ -3,6 +3,7 @@
 #include "mux.h"
 #include "mux_approval.h"
 #include "mux_fx.h"
+#include "motion.h"
 
 static bool valid_id(const char *id) {
     return strlen(id) == 12 && strspn(id, "0123456789abcdef") == 12;
@@ -56,8 +57,7 @@ static void begin_motion(struct mux *m, int x, int y) {
     p->y = y;
     int distance = abs(x - p->from_x) + 2 * abs(y - p->from_y);
     p->duration = distance ? 80 + (distance > 90 ? 180 : distance * 2) : 0;
-    if (m->fx && m->fx->speed == 0) p->duration *= 2;
-    if (m->fx && m->fx->speed == 2) p->duration /= 2;
+    p->duration /= motion_rate();
     p->start = p->next = m->now;
     p->active = true;
 }

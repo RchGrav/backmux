@@ -187,6 +187,16 @@ static int check_machine(const char *home, const char *name) {
         fprintf(stderr, "backmux: error: %s\n", why); /* why names the machine */
         return 1;
     }
+    if (getenv("BACKMUX_MCP_PROBE")) {
+        printf("{\"machine\":\"%s\",\"system\":\"", name);
+        backmux_json_escape(stdout, sys.os);
+        fputs("\",\"arch\":\"", stdout);
+        backmux_json_escape(stdout, sys.arch);
+        printf("\",\"transport\":\"%s\",\"sign_in\":\"%s\",\"installed\":%s,\"protocol\":%u,\"linked\":%s}\n",
+               ssh ? "ssh" : "command", ssh ? "passwordless" : "unknown",
+               sys.kind == REMOTE_KIND_INSTALLED ? "true" : "false", sys.protocol, m.linked ? "true" : "false");
+        return 0;
+    }
     system_text(&sys, text, sizeof(text));
     printf("%s: %s%s\n", name, text, ssh ? "; signs in without a password" : "");
     return 0;

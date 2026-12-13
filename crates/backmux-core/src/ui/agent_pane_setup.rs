@@ -169,6 +169,7 @@ impl AgentPane {
                 loaded.default_agent,
                 loaded.allow_local_archive,
             ));
+            self.picker.as_mut().unwrap().browser.init(self.store.as_deref(), &self.cwd);
             return Vec::new();
         }
         match resolve_registry_command(args, loaded, &home) {
@@ -176,7 +177,8 @@ impl AgentPane {
                 self.pending_first_run_save = None;
                 entries
             }
-            RegistryResolution::OpenPicker(picker) => {
+            RegistryResolution::OpenPicker(mut picker) => {
+                picker.browser.init(self.store.as_deref(), &self.cwd);
                 self.pending_first_run_save = None;
                 self.picker = Some(picker);
                 Vec::new()
@@ -350,6 +352,15 @@ impl AgentPane {
             Ok(p) => p,
             Err(e) => return vec![TranscriptEntry::Notice(e.to_string())],
         };
+        if let Some(mut prompt) = self.source_prompt.take() {
+            if self.owned_broker.as_deref() == Some(&target.broker_id) {
+                if let Some(query) = self.initial_query.take() {
+                    prompt.push_str("\nCurrent user request\n");
+                    prompt.push_str(&query);
+                }
+                self.initial_query = Some(prompt);
+            }
+        }
         self.transcript_view.close();
         self.attached = Some((
             Session::new(target),

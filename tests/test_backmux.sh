@@ -6202,7 +6202,7 @@ test_panes_windows_and_swap() {
   [ "$(mux_view)" = 0 ] || { echo "the view followed the pane sent away" >&2; return 1; }
   # Ctrl-Space 1-9: an empty window says so; a window with panes is shown
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 7 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'window 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'pane 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 1 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 1 ] || { echo "Ctrl-Space 2 did not show window 2" >&2; return 1; }
@@ -7068,7 +7068,7 @@ register_layout_tests
 run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
 run_test "an attach takes the active pane's place: a waiting shell ends, a running pane detaches, a pane here trades" test_attach_takes_the_active_pane_place
 run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new pane goes" test_tagged_rows_open_beside_each_other
-run_test "with no pane on screen (an empty window from the windows panel), an attach goes into the window on screen" test_attach_into_the_window_on_screen
+run_test "attaching with an empty pane selected in the Window Panel places the process in that pane" test_attach_into_the_window_on_screen
 run_test "Close idle shells directly and confirm termination of running programs" test_end_a_pane
 register_map_tests
 run_test "a new pane still starts after an install replaced the running binary" test_new_terminal_after_reinstall
@@ -7082,7 +7082,7 @@ run_test "the log viewer: follows a growing log, leaves and returns to the tail,
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
 run_test "backmux shell: a cleared screen of its own, chat hidden, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
-run_test "Show foreground programs in the Windows panel and keep pane names stable" test_name_bar_and_foreground_program
+run_test "Show foreground programs in the Window Panel and keep pane names stable" test_name_bar_and_foreground_program
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch
 run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_key_commands_and_cancel
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
@@ -7145,6 +7145,7 @@ run_test "nested attach: the detach keys let go of the innermost first" test_nes
 run_test "a newer attach takes the process; leaving is quiet; names, not ids" test_attach_messages_say_what_happened
 run_test "peek shows the last screen after exit; delete removes it" test_peek_after_exit_and_purge
 run_test "a terminal's record follows its shell: directory, workload, pipeline, last observation" test_terminal_state_follows_the_shell
+run_test "Bash stops receiving mouse reports when a foreground job exits" test_shell_mouse_return
 run_test "a terminal's workload argv is kept whole: spaces, empty, 20000 characters" test_terminal_workload_argv_is_exact
 run_test "a terminal's program is read live: exec in place; background children" test_terminal_live_program_and_children
 run_test "save fails, and says so, when the terminal's state cannot be written" test_save_fails_when_terminal_state_cannot_be_written

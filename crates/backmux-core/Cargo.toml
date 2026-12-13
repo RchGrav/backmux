@@ -24,3 +24,11 @@ shlex = "2"
 sha2 = "0.10"
 signal-hook = "0.3"
 zeroize = { version = "1.8", features = ["derive"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+axum = { version = "0.8", default-features = false, features = ["http1","tokio","json"] }
+tokio = {version="1", features=["rt-multi-thread","net","io-util","sync","time","macros"]}
+reqwest = {version="0.13",default-features=false,features=["rustls","stream","json"]}
+futures-util = "0.3"
+async-stream = "0.3"
+tempfile = "3"

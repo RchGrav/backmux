@@ -112,6 +112,12 @@ impl Connection {
         }
     }
 
+    /// Give the MCP dispatcher the event receiver and a writer for turn cancellation.
+    /// The connection owner still closes the socket on drop.
+    pub(crate) fn split_events(&mut self) -> (Receiver<ConnEvent>,Sender<String>) {
+        (std::mem::replace(&mut self.events,mpsc::channel().1),self.out.clone())
+    }
+
     /// Queues one JSON-RPC line to send.
     pub fn send(&self, line: String) {
         let _ = self.out.send(line);

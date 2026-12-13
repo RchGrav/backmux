@@ -73,7 +73,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
     {"mcp", NULL, 0, -1, SPEC_OWN_HELP,
-     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] | --bridge <socket> | add <name> ... -- <cmd>... | ls | rm <name>"},
+     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control [--policy system]] | --bridge <socket> | add <name> ... -- <cmd>... | ls | rm <name>"},
     {"acp", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux acp --attach <id> | --serve [--name <name>] [options] [<command>...] | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
     {"interface", NULL, 0, -1, SPEC_OWN_HELP,
@@ -121,7 +121,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "settings: detach-size COLS ROWS, chat-name NAME, agents NAME...,\n"
      "          slide on|off, autokey on|off, agent-features on|off,\n"
      "          default-agent ID, start shell|interface, wizard done|skipped,\n"
-     "          export-crt on|off, fx on|off, fx-speed slow|medium|fast,\n"
+     "          export-crt on|off, fx on|off, fx-speed slow|fast,\n"
      "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
      "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,

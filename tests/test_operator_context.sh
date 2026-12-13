@@ -187,14 +187,14 @@ st="$("$BM" inspect --format '{{.State.Status}}' opened)"
 # 3. Role-aware `backmux help` (including agent identity header and `help operator`).
 op_panes="$(BACKMUX_ROLE=operator BACKMUX_TEST_HELP_READER=agent "$BM" help panes)" ||
   fail "operator help panes failed"
-grep -q 'THE MAP: ZONES, WINDOWS AND QUADS' <<<"$op_panes" || fail "operator help panes missing real content"
-if grep -q "person's view" <<<"$op_panes"; then
+grep -q 'Subquads in a pane' <<<"$op_panes" || fail "operator help panes missing real content"
+if grep -q "Use labels such as 2C" <<<"$op_panes"; then
   fail "operator help panes showed worker stub"
 fi
 
 op_swap="$(BACKMUX_ROLE=operator BACKMUX_TEST_HELP_READER=agent "$BM" help swap)" ||
   fail "operator help swap failed"
-grep -q "Exchange two panes' places" <<<"$op_swap" || fail "operator help swap missing real content"
+grep -q "Swap processes or shells" <<<"$op_swap" || fail "operator help swap missing real content"
 if grep -q "don't need this command" <<<"$op_swap"; then
   fail "operator help swap showed worker stub"
 fi
@@ -213,7 +213,7 @@ grep -q 'backmux operator help' <<<"$op_topic" || fail "help operator topic miss
 
 worker_panes="$(env -u BACKMUX_ROLE BACKMUX_TEST_HELP_READER=agent "$BM" help panes)" ||
   fail "worker help panes failed"
-grep -q "person's view" <<<"$worker_panes" || fail "worker help panes lost worker stub"
+grep -q "Use labels such as 2C" <<<"$worker_panes" || fail "worker help panes lost worker stub"
 
 worker_swap="$(env -u BACKMUX_ROLE BACKMUX_TEST_HELP_READER=agent "$BM" help swap)" ||
   fail "worker help swap failed"

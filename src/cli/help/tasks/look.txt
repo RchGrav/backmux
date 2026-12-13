@@ -12,8 +12,8 @@ attached, so a person's app can be read while they use it.
 
 Text and --json leave out color, bold and reverse video: pictures, and a
 menu's selected item, show only in --image (--image s.png --text gives
-both in one call). app is a name, an ID, or a label on screen (2C: window
-2, quad C; backmux help targets); backmux list shows the names.
+both in one call). app is a name, an ID, or a label on screen (2C: pane
+2, subquad C; backmux help targets); backmux list shows the names.
 
 Use backmux peek --mux --image screen.png for the whole terminal.
 It includes all visible panes and overlays. Images can contain secrets.

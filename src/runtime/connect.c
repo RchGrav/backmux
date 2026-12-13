@@ -14,7 +14,7 @@
  * One ssh connection signs in, reads the host name, and adds this
  * machine's public key to the machine's ~/.ssh/authorized_keys (unless the
  * autokey setting is off; -k adds it even then). ssh asks for the password on the terminal, or
- * with -p asks this program (SSH_ASKPASS: src/main.c answers). That
+ * with -p asks this program (SSH_ASKPASS: backmux-app answers). That
  * connection stays open for a minute as a shared one (ControlPersist), so
  * nothing asks for the password again meanwhile. The password is in a file
  * only this user can read, removed once the sign-in ends: the shared

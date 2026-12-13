@@ -49,9 +49,11 @@ pub fn build_operator_primer(self_name: &str, location: &str) -> String {
         "[Backmux operator context]\n\
          You operate Backmux for the user (self: {self_name}, {location}). A pane displays a process record in the active terminal.\n\
          Discover tasks and servers with backmux_catalog. Request one task or server/tool with backmux_describe. Use backmux_call for listed operations.\n\
+         {memory}\n\
          Message with backmux_msg. If blocked, tell :user which operation failed and what access it needs. If chat is unavailable, explain in your reply. Assign work with backmux_delegate.\n\
          For a shared terminal use backmux_view. The user grants access with /view on and revokes it with /view off.\n\
-         Shell: backmux open [--name N] [--cwd DIR] -- <cmd...> opens a visible pane. Use backmux help <topic> for open | panes | swap | layout | peek | send | acp | secret | messaging | remote."
+         Shell: backmux open [--name N] [--cwd DIR] -- <cmd...> opens a visible pane. Use backmux help <topic> for open | panes | swap | layout | peek | send | acp | secret | messaging | remote.",
+        memory = super::system_prompt::MEMORY,
     )
 }
 
@@ -77,15 +79,17 @@ pub fn prepend_operator_primer(msg: &Value, self_name: &str, location: &str) -> 
 
 /// Rewrites one client-to-agent JSON-RPC line in stdio broker mode: injects
 /// `backmux mcp --session <id>` (with `BACKMUX_ROLE` when set) on session setup
-/// and prepends the operator primer once on the first `session/prompt` of a new
+/// with the negotiated system prompt. Adds the operator primer on the first
+/// `session/prompt` of a new
 /// session.
-pub(crate) fn rewrite_stdio_client_line(
+pub(super) fn rewrite_stdio_client_line(
     line: &str,
     backmux_bin: Option<&str>,
     session_id: Option<&str>,
     role: Option<&str>,
     location: &str,
     primer_pending: &mut bool,
+    negotiation: &mut super::system_prompt::Negotiation,
 ) -> String {
     let stripped = line.trim_end_matches(['\r', '\n']);
     let trimmed = stripped.trim();
@@ -97,12 +101,17 @@ pub(crate) fn rewrite_stdio_client_line(
     };
     let method = val.get("method").and_then(Value::as_str).unwrap_or("");
     let mut changed = false;
-    if matches!(method, "session/new" | "session/load" | "session/resume") {
+    if method == "initialize" {
+        negotiation.request(val.get("id"));
+    } else if matches!(method, "session/new" | "session/load" | "session/resume") {
         *primer_pending = method == "session/new" && is_operator_role(role);
         if let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) {
             if let Some(params) = val.get_mut("params") {
                 let cfg = backmux_mcp_server_config_with_role(bin, sid, role);
                 inject_backmux_mcp_server(params, &cfg);
+                if negotiation.enabled {
+                    super::system_prompt::prepend(params);
+                }
                 changed = true;
             }
         }
@@ -197,6 +206,7 @@ mod tests {
             Some("operator"),
             "cwd: /tmp",
             &mut pending,
+            &mut Default::default(),
         );
         let parsed_new: Value = serde_json::from_str(&out_new).unwrap();
         assert_eq!(
@@ -206,13 +216,13 @@ mod tests {
         assert!(pending);
 
         let p1 = r#"{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"first"}]}}"#;
-        let out_p1 = rewrite_stdio_client_line(p1, None, Some("id1"), Some("operator"), "cwd: /tmp", &mut pending);
+        let out_p1 = rewrite_stdio_client_line(p1, None, Some("id1"), Some("operator"), "cwd: /tmp", &mut pending, &mut Default::default());
         let v1: Value = serde_json::from_str(&out_p1).unwrap();
         assert_eq!(v1["params"]["prompt"].as_array().unwrap().len(), 2);
         assert!(!pending);
 
         let p2 = r#"{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"second"}]}}"#;
-        let out_p2 = rewrite_stdio_client_line(p2, None, Some("id1"), Some("operator"), "cwd: /tmp", &mut pending);
+        let out_p2 = rewrite_stdio_client_line(p2, None, Some("id1"), Some("operator"), "cwd: /tmp", &mut pending, &mut Default::default());
         let v2: Value = serde_json::from_str(&out_p2).unwrap();
         assert_eq!(v2["params"]["prompt"].as_array().unwrap().len(), 1);
     }

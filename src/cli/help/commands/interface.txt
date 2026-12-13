@@ -235,6 +235,18 @@ an address; otherwise, when agents are on and a default agent is set, the
 interface starts it. backmux help config describes the agent-features,
 default-agent, start, and wizard settings.
 
+Provider tests
+  Open /agent list. Press Tab to browse Venice or OpenRouter text models.
+  Press / to search, then Enter to apply. Press t to filter for tool support.
+  Press r to refresh the current catalog. Esc clears a search or closes the
+  selector. Browsing requests public model data without sending a prompt.
+
+  A test can spend account credit. Store the key with backmux secret set
+  venice or backmux secret set openrouter. On a provider tab, press Enter
+  to review the test. Press y to send one fixed prompt or Esc to cancel.
+  The test requests at most 16 output tokens. It contacts the provider
+  directly. It does not change the agent's model or test the ACP adapter.
+
 Agents: While attached, /agent opens the agent selector. Esc closes it.
 When detached, /agent attaches to the only live broker for this directory
 or opens the selector if there are none or several. The selector lists

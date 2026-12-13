@@ -35,7 +35,9 @@
  * nothing there will answer the program's terminal queries (cursor
  * position, device attributes): the broker's screen answers them, as it
  * does with nobody attached. Without it a program that waits for a reply
- * stalls under `backmux <cmd>` from a script. Payload empty. */
+ * stalls under `backmux <cmd>` from a script. A pane sends CONSOLE_PANE
+ * to request the screen mode on repaint. Other clients send no payload. */
+#define CONSOLE_PANE 'P'
 #define CONSOLE_FRAME_NO_TERMINAL 'N'
 /* The workspace is about to read the recording (its scrollback, playback):
  * the broker commits what it holds, so the newest lines are there. Why not
@@ -157,14 +159,6 @@ bool backmux_console_is_resident(void);
 void backmux_console_set_attached_name(const char *name);
 const char *backmux_console_enclosing_sock(void);
 
-/* The compositor (mux.c): panes of TTY processes and one floating window over
- * them, drawn into the person's terminal. Starts on first_sock's process, as if
- * the lead key then command had been pressed there. Returns how it ended;
- * *handed_back with the console to show plainly when one pane is left and
- * nothing floats. */
-int backmux_mux_run(const struct backmux_store *store, const char *chat_name, const char *first_sock,
-                 unsigned char command, const unsigned char *rest, size_t rest_len, char *handback, size_t n,
-                 bool *handed_back);
 /* After an attach was refused with EBUSY over FIFOs: the pid that has the
  * console, 0 if the broker did not say. */
 pid_t backmux_fifo_busy_holder(void);

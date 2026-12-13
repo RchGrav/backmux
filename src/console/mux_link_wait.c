@@ -1,8 +1,7 @@
 /* console/mux_link_wait.c - an attach of a linked machine's process that
  * waits for its stream (docs/linked-workspaces.md, section 9, rule 4).
  * The pane stays off the map, and the bar says that it is connecting,
- * until the stream's first bytes come. Only then does it take the place
- * chosen at the attach, which ends an idle shell there (mux_take.c). A
+ * until the stream's first bytes arrive. Check placement again then. A
  * refusal, a stream that ends, or WAIT_MS without an answer leave the
  * terminal as it was, with a notice saying why. */
 #include "mux_links.h"
@@ -15,8 +14,7 @@
 struct mux_link_waits {
     struct attach_wait {
         struct pane *p;
-        struct pane *place; /* the active pane at the attach; NULL: none */
-        bool add_new;       /* where a new pane goes (mux_take.c) */
+        bool pull;
         int64_t until, noticed;
     } w[WAITS];
     int n;
@@ -29,12 +27,12 @@ static void say_connecting(struct mux *m, struct attach_wait *w) {
     w->noticed = m->now;
 }
 
-bool mux_link_wait(struct mux *m, struct pane *p) {
+bool mux_link_wait(struct mux *m, struct pane *p, bool pull) {
     if (!m->link_waits && !(m->link_waits = calloc(1, sizeof(*m->link_waits)))) return false;
     struct mux_link_waits *ws = m->link_waits;
     if (ws->n == WAITS) return false;
     struct attach_wait *w = &ws->w[ws->n++];
-    *w = (struct attach_wait){p, m->active, m->add_new, m->now + WAIT_MS, 0};
+    *w = (struct attach_wait){p, pull, m->now + WAIT_MS, 0};
     say_connecting(m, w);
     return true;
 }
@@ -45,19 +43,17 @@ struct pane *mux_link_waiting(const struct mux *m, const char *id) {
     return NULL;
 }
 
-/* The stream is up: the pane takes the place chosen at the attach, if that
- * pane is still on the map, and else the active pane's. */
+/* Another attach may have filled the original free home while the
+ * stream connected. Never displace an existing process on completion. */
 static void take(struct mux *m, const struct attach_wait *w) {
-    struct pane *active = m->active;
-    bool add_new = m->add_new, there = false;
-    for (int s = 0; s < MUX_SLOTS && w->place; s++) there = there || m->base[s] == w->place;
-    if (there) m->active = w->place;
-    m->add_new = w->add_new;
-    if (mux_take_place(m, w->p, NULL) != 0) {
-        m->active = active;
+    if (mux_pane_total(m) >= MUX_MAX_PANES) {
+        mux_notice(m, MUX_PANES_FULL);
         mux_pane_free(w->p);
+        return;
     }
-    m->add_new = add_new;
+    int slot = w->pull ? mux_pull_slot(m) : -1;
+    int result = w->pull ? mux_pull_place(m, w->p, slot) : mux_add_pane(m, w->p);
+    if (result < 0) mux_pane_free(w->p);
     m->dirty = true;
 }
 

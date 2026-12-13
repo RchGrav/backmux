@@ -18,6 +18,7 @@ pub fn is_interface_command(name: &str) -> bool {
             | "mode"
             | "permissions"
             | "options"
+            | "history"
             | "resume"
             | "continue"
             | "rename"
@@ -129,8 +130,9 @@ const fn tty(
 pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Interface built-ins
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
-    cmd("agent", "Choose an agent or attach to a session", "[--policy <name>] [--no-sandbox] [harness|id]", false),
-    cmd("resume", "Resume an earlier session in this folder", "[name|id]", false),
+    cmd("agent", "Choose an agent, attach to a session or test a provider", "[--policy <name>] [--no-sandbox] [harness|id]", false),
+    cmd("history", "Search project messages across harnesses", "[phrase]", false),
+    cmd("resume", "Reconnect or continue project work", "[--agent <harness>] [name|id]", false),
     cmd("continue", "Resume an earlier session (alias for /resume)", "[name|id]", false),
     cmd("model", "Show or switch the session model", "[name|value]", false),
     cmd("mode", "Show or switch the session mode", "[name|value]", false),

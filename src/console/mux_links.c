@@ -166,7 +166,9 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
     }
     const char *why = NULL;
     bool busy;
-    struct pane *p = mux_pane_over(id, name, "", from[0], to[1], m->arows, m->tcols, 0, &why, &busy);
+    int rows, cols;
+    mux_open_size(m, id, &rows, &cols);
+    struct pane *p = mux_pane_over(id, name, "", from[0], to[1], rows, cols, 0, &why, &busy);
     if (!p) {
         mux_notice(m, "cannot attach %s on %s: %s", name, machine, why ? why : "no console");
         return NULL;
@@ -182,20 +184,21 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
     return p;
 }
 
-bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name) {
-    for (int s = 0; s < MUX_SLOTS; s++) /* a pane here already: it comes to the active pane's place */
+bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name, bool pull) {
+    for (int s = 0; s < MUX_SLOTS; s++)
         if (m->base[s] && !strcmp(m->base[s]->id, id)) return mux_take_place(m, NULL, m->base[s]) == 0;
-    if (mux_pane_total(m) >= MUX_MAX_PANES && mux_take_adds(m)) {
+    if (mux_pane_total(m) >= MUX_MAX_PANES && (pull || mux_take_adds(m))) {
         mux_notice(m, MUX_PANES_FULL);
         return false;
     }
+    if (pull && mux_pull_slot(m) < 0) return false;
     if (mux_link_waiting(m, id)) { /* its stream is connecting already */
         mux_notice(m, "%s is connecting already.", name);
         return true;
     }
     struct pane *np = mux_links_open(m, machine, id, name);
     if (!np) return false;
-    if (!mux_link_wait(m, np)) {
+    if (!mux_link_wait(m, np, pull)) {
         mux_pane_free(np);
         mux_notice(m, "cannot attach %s: too many attaches are connecting", name);
         return false;

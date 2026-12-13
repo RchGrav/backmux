@@ -1,37 +1,37 @@
 Processes
-  Enter       New pane (shell)
-  /           New pane (interface)
+  Enter       Open a shell
+  /           Open the interface
   r           Open Record Manager
-  [           Attach a pane
+  [           Attach a process
   ]           Detach, keeps running
   v           Send Ctrl-V to program
   k           End process
   x           Exit and keep processes
 
 Select
-  arrows      Select adjacent pane
-  g           Select a pane by name
-  1-9         Show that window
-  w           Toggle windows panel
+  arrows      Select adjacent process
+  g           Select a process by name
+  1-9         Show that pane
+  w           Toggle Window Panel
   T           Toggle Terminal zones
 
 Arrange
-  m           Move pane with arrows
+  m           Move process with arrows
   s           Save this layout
   S           Save it under a name
   Alt-1 to 5  Apply tmux layout
 
 View
   z           Zoom
-  Z           View size
+  Z           Window size
   V           Stop terminal sharing
   =           Toggle equal or custom splits
   f           Toggle the bar
   i           Toggle name bars
-  p           Cycle pane animation speed
+  p           Switch between Fast and Slow
   e           Open Effects menu
 
-This pane
+Active process
   n           Rename process
   ;           Save, or update if saved
   \           Toggle pane key passthrough

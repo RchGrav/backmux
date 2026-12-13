@@ -127,9 +127,10 @@ name, there and on the name bar; until a color is set, the machine's
 place in the list picks it. A filter of @<name> shows only that machine's
 processes.
 
-Enter on a running terminal attaches it in the active pane's place. The
-bar says that it is connecting; the place is taken once the stream is up,
-and a stream that fails leaves the place as it was. The process keeps
+Enter on a linked terminal process starts its connection. When the
+stream opens, Backmux uses the first free home in your window or,
+if the window is full, elsewhere in the same zone. Your window stays
+in place. A failed connection leaves your layout intact. The process keeps
 running on its machine, and its pane there closes. Attaching
 it there again moves it back, and the pane here closes. On that machine,
 the Record Manager shows the name of the machine that holds the process.

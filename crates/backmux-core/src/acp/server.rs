@@ -180,6 +180,7 @@ pub struct BrokerStreamOptions {
     pub cwd: String,
     pub role: Option<String>,
     pub operator_location: String,
+    pub system_prompt: Option<String>,
     pub max_client_queue_bytes: usize,
     pub ready_tx: Option<Sender<Sender<BrokerEvent>>>,
     pub notify_ready_before_handshake: bool,
@@ -233,6 +234,9 @@ where
     let hs_cwd = opts.cwd.clone();
     let hs_mcp_bridge = opts.mcp_bridge_sock.clone();
     let hs_role = opts.role.clone();
+    let hs_prompt = opts.system_prompt.clone();
+    let system_binding = opts.host.is_none() && !opts.sandboxed
+        && matches!(&opts.policy, BrokerPolicy::Named(spec) if spec.builtin_system);
     let handshake_thread = thread::spawn(move || {
         match run_initial_handshake(
             &mut agent_in,
@@ -245,7 +249,9 @@ where
             &hs_cwd,
             opts.sandboxed,
             hs_mcp_bridge.as_deref(),
+            hs_prompt.as_deref(),
             hs_role.as_deref(),
+            system_binding,
         ) {
             Ok(hs) => {
                 *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -411,6 +417,7 @@ where
         },
     );
     state.configure_operator(opts.role, opts.operator_location, hs.is_new_session);
+    state.system_prompt = opts.system_prompt;
     state.owner_client_id = pre.owner_client_id;
     state.owner_claimed = pre.owner_claimed;
     for (cid, writer) in pre.clients {

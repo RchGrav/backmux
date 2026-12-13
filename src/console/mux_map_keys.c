@@ -1,4 +1,4 @@
-/* console/mux_map_keys.c - the windows panel's keys (docs/view-redesign.md,
+/* console/mux_map_keys.c - the Window Panel's keys (docs/view-redesign.md,
  * section 5).
  *
  * The panel has a cursor on a quad of the zone in view. Arrows move it;
@@ -30,7 +30,7 @@ static int cursor_slot(const struct mux *m) {
 
 /* Both maps select one placement, even when a pane spans several quads. */
 int mux_panel_selection(const struct mux *m) {
-    if (m->pn.keys == PANEL_WINDOWS) return cursor_slot(m);
+    if (m->pn.keys == PANEL_WINDOWS || m->pn.keys == PANEL_ZONES) return cursor_slot(m);
     return m->active ? mux_base_slot(m, m->active) : -1;
 }
 

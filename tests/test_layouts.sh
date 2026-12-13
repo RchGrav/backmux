@@ -67,17 +67,19 @@ test_layouts_one_zone_by_name() {
   # a pane in zone 2 is not the layout's
   "$BACKMUX_TEST_BIN" detach --name extra -- sh -c 'echo EXTRA-UP; exec cat' mark-extra >/dev/null || return 1
   add_pane term mark-extra || return 1
+  local before_zone_change
+  before_zone_change=$(mux_viewport)
   "$BACKMUX_TEST_BIN" swap extra w1Az2 2>/dev/null || return 1
   # the view followed extra: Terminal zones (Ctrl-Space T), then 1, goes
-  # back and opens a temporary windows panel; Esc closes that, and
+  # back and opens a temporary Window Panel; Esc closes that, and
   # Ctrl-Space T Terminal zones
   "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term 1 || return 1
-  for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
-  [ "$(mux_viewport)" = "0 0" ] || { echo "the view did not go back to zone 1: $(mux_viewport)" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel · zone 1' --timeout 5000 || return 1
+  [ "$(mux_viewport)" = "$before_zone_change" ] || { echo "zone 1 lost its window position" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
-  wait_gone term 'Windows panel' || return 1
+  wait_gone term 'Window Panel' || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
   wait_gone term 'Terminal zones' || return 1
   "$BACKMUX_TEST_BIN" end y2 ush uc >/dev/null || { echo "end failed" >&2; return 1; }
@@ -128,7 +130,7 @@ test_layouts_multi_copies() {
   "$BACKMUX_TEST_BIN" send term 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
-  wait_gone term 'Windows panel' || return 1
+  wait_gone term 'Window Panel' || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
   wait_gone term 'Terminal zones' || return 1
   out=$("$BACKMUX_TEST_BIN" layout load two 2>&1) || { echo "$out" >&2; return 1; }

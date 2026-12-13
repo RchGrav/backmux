@@ -1,7 +1,7 @@
 #pragma once
 /* console/mux_agent_color.h - a pane's colors, by the agent harness it runs
  * (docs/backmux.md, "Name bars and prompts"): what it runs on its name bar,
- * its name in the windows panel, and its block there during a drag. */
+ * its name in the Window Panel, and its block there during a drag. */
 #include "overlay.h"
 #include <stdbool.h>
 

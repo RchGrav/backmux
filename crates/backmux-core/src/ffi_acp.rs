@@ -7,7 +7,8 @@ use crate::acp::broker::{run_stdio_broker, AcpBrokerConfig};
 use crate::acp::deploy::{remote_install, DeployState};
 use crate::acp::harnesses::find_harness;
 use crate::acp::policy::{load_policy, BrokerPolicy};
-use crate::acp::server::{run_acp_server, AcpServerConfig};
+use crate::acp::server::AcpServerConfig;
+use crate::acp::server_spawn::run_with_credentials;
 use crate::acp::sock::{broker_socket_path, run_stdio_to_socket};
 use crate::ffi_policy::{wrap_c_sandbox_spawner, BmAcpSandboxSpawnFn};
 use crate::ffi_util::{
@@ -184,6 +185,9 @@ pub struct bm_acp_serve_cfg_t {
     pub sandbox_ctx: *mut c_void,
     pub command: *const *const c_char,
     pub command_argc: usize,
+    pub refs: *const *const c_char,
+    pub ref_count: usize,
+    pub system_prompt: *const c_char,
 }
 
 /// Runs the durable headless ACP broker server on
@@ -341,7 +345,28 @@ pub unsafe extern "C" fn bm_acp_serve(
             sandbox_spawn,
         };
 
-        match run_acp_server(&server_cfg, vault.as_ref()) {
+        let mut refs = Vec::new();
+        if cfg_ref.ref_count > 0 && cfg_ref.refs.is_null() {
+            write_error(err, err_cap, "Missing credential references.");
+            return BM_ERR_INVALID_ARG;
+        }
+        for i in 0..cfg_ref.ref_count {
+            match cstr_to_str(*cfg_ref.refs.add(i), "credential reference") {
+                Ok(s) => refs.push(s),
+                Err(e) => {
+                    write_error(err, err_cap, &e.to_string());
+                    return status_of(&e);
+                }
+            }
+        }
+        let system_prompt = match opt_cstr(cfg_ref.system_prompt, "system_prompt") {
+            Ok(v) => v,
+            Err((code, msg)) => {
+                write_error(err, err_cap, &msg);
+                return code;
+            }
+        };
+        match run_with_credentials(&server_cfg, vault.as_ref(), &refs, system_prompt) {
             Ok(code) => {
                 if !exit_code_out.is_null() {
                     // -1 signals unknown exit status instead of fabricating 0 or 1.

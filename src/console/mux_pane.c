@@ -106,12 +106,14 @@ int mux_pane_send(struct pane *p, const void *bytes, size_t n) {
     return p->ended ? -1 : 0;
 }
 
-void mux_pane_resize(struct pane *p, int rows, int cols) {
+void mux_pane_fit(struct pane *p, int rows, int cols) {
+    if (p->rfd < 0 || p->ended) return;
     if (rows < 1) rows = 1;
     if (cols < 1) cols = 1;
     int r0, c0;
     backmux_screen_size(p->scr, &r0, &c0);
-    if (r0 != rows || c0 != cols) backmux_screen_resize(p->scr, rows, cols);
+    if (r0 == rows && c0 == cols) return;
+    backmux_screen_resize(p->scr, rows, cols);
     unsigned char payload[4];
     console_store_be16(payload, (uint16_t)rows);
     console_store_be16(payload + 2, (uint16_t)cols);
@@ -165,16 +167,23 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
     snprintf(p->id, sizeof(p->id), "%s", id);
     snprintf(p->name, sizeof(p->name), "%s", name);
     snprintf(p->sock, sizeof(p->sock), "%s", sock);
-    /* NO_TERMINAL: the broker's own screen answers the program's
-     * queries; this side only mirrors. */
-    const unsigned char no_terminal[] = {CONSOLE_FRAME_NO_TERMINAL, 0, 0};
-    if (backmux_write_all(w, CONSOLE_ATTACH_MAGIC, CONSOLE_ATTACH_MAGIC_LEN) != 0 ||
-        backmux_console_write_wait(w, no_terminal, sizeof(no_terminal)) != 0) {
+    /* Send the pane role and initial size together. The broker needs
+     * both before it paints the first frame of a full-screen program. */
+    unsigned char hello[CONSOLE_ATTACH_MAGIC_LEN + 4 + 7] = CONSOLE_ATTACH_MAGIC;
+    unsigned char *mode = hello + CONSOLE_ATTACH_MAGIC_LEN;
+    mode[0] = CONSOLE_FRAME_NO_TERMINAL;
+    mode[2] = 1;
+    mode[3] = CONSOLE_PANE;
+    unsigned char *size = mode + 4;
+    size[0] = CONSOLE_FRAME_RESIZE;
+    size[2] = 4;
+    console_store_be16(size + 3, (uint16_t)rows);
+    console_store_be16(size + 5, (uint16_t)cols);
+    if (backmux_console_write_wait(w, hello, sizeof(hello)) != 0) {
         mux_pane_free(p);
         *why = "console handshake failed";
         return NULL;
     }
-    mux_pane_resize(p, rows, cols);
     /* A refusal comes as one line of text before the broker hangs up. */
     struct pollfd pf = {.fd = fd, .events = POLLIN};
     if (refusal_ms > 0 && poll(&pf, 1, refusal_ms) > 0) {
@@ -249,7 +258,7 @@ static bool foreground_program(pid_t pid, char *out, size_t n) {
     return named;
 }
 
-/* The Windows panel shows the foreground program or the launch name
+/* The Window Panel shows the foreground program or the launch name
  * when the terminal has no foreground job. */
 void mux_pane_identify(struct mux *m, struct pane *p) {
     struct backmux_run_record r;

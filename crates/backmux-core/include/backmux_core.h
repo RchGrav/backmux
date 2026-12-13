@@ -54,6 +54,10 @@ int bm_vault_get(const bm_vault_t *vault,
                  char *err,
                  size_t err_cap);
 
+/* Borrows vault and name for the call. Returns an owned masked confirmation
+ * or NULL on failure. Release the string with bm_secret_free. */
+char *bm_vault_confirmation(const bm_vault_t *vault, const char *name);
+
 /* Sets or updates the secret named `name` to `value` and atomically writes the
  * encrypted vault file with mode 0600. */
 int bm_vault_set(bm_vault_t *vault,
@@ -80,7 +84,7 @@ int bm_vault_list(const bm_vault_t *vault,
 /* Frees a list returned by `bm_vault_list`. */
 void bm_vault_list_free(char **names, size_t count);
 
-/* Zeroes and frees a secret string returned by `bm_vault_get`. */
+/* Zeroes and frees a string returned by bm_vault_get or bm_vault_confirmation. */
 void bm_secret_free(char *secret);
 
 /* Frees a byte buffer returned by `bm_masker_apply` or `bm_mask_stream_*`. */
@@ -208,6 +212,10 @@ typedef int (*bm_acp_sandbox_spawn_fn)(void *ctx,
                                        char *err,
                                        size_t err_cap);
 
+/* Process-lifetime callback. History probes pass NULL context and borrow
+ * argv and environment strings only for the duration of the call. */
+void bm_history_register_spawner(bm_acp_sandbox_spawn_fn spawn);
+
 typedef struct {
     const char *id;                 /* Backmux process/session ID (required) */
     const char *store_dir;          /* Backmux store base directory (required) */
@@ -223,6 +231,9 @@ typedef struct {
     void *sandbox_ctx;              /* Opaque context passed to sandbox_spawn */
     const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
     size_t command_argc;
+    const char *const *refs;        /* ENV=NAME references borrowed until bm_acp_serve returns. */
+    size_t ref_count;
+    const char *system_prompt;      /* Optional text borrowed until bm_acp_serve returns. */
 } bm_acp_serve_cfg_t;
 
 /* Runs the durable headless ACP broker server on `<store_dir>/console/<id>.acp.sock`
@@ -324,7 +335,16 @@ typedef struct {
     const char *vault_path;    /* Optional vault path for upstream secrets & masking */
     const char *backmux_bin;   /* NULL defaults to "backmux" */
     const char *expose_csv;    /* Optional comma-separated servers for --expose */
+    const char *verbs_csv; /* Borrowed canonical names for the duration of bm_mcp_run_server. */
+    int control, sandbox_admin;
+    const char *store_dir; /* Borrowed until bm_mcp_run_server returns. */
 } bm_mcp_server_cfg_t;
+
+/* Borrowed read-only text valid for the process lifetime. */
+const char *bm_mcp_preference(void);
+
+/* Validate the direct server's command. All buffers are borrowed until return. */
+int bm_mcp_check_direct(const char *verb, const char *const *args, size_t argc, char *err, size_t err_cap);
 
 /* Runs the Backmux MCP stdio server loop until stdin EOF. */
 int bm_mcp_run_server(const bm_mcp_server_cfg_t *cfg,

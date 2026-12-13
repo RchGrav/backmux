@@ -75,6 +75,13 @@ impl fmt::Debug for AcpServerConfig {
 /// enabled, falling back safely to unsandboxed + `Ask` if the sandbox cannot
 /// start, or over `--host`), and serves clients until the harness exits.
 pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result<Option<i32>, AcpError> {
+    run_with_credentials(config, vault, &[], None)
+}
+
+pub(crate) fn run_with_credentials(
+    config: &AcpServerConfig, vault: Option<&Vault>, refs: &[&str],
+    system_prompt: Option<String>,
+) -> Result<Option<i32>, AcpError> {
     validate_role(config.role.as_deref())?;
     let sock_path = broker_socket_path(&config.store_dir, &config.id)?;
     let log_path = broker_event_log_path(&config.store_dir, &config.id)?;
@@ -88,7 +95,31 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         role: config.role.clone(),
         command: config.command.clone(),
     };
-    let (argv, mut env_pairs) = resolve_target(&broker_cfg, vault)?;
+    let route = if config.command.first().is_some_and(|a| a == "@backmux-route") {
+        if config.host.is_some() || config.command.len()!=2 || !refs.is_empty() {
+            return Err(AcpError::Protocol("Routed sessions require a local harness without secret overrides.".into()));
+        }
+        Some(serde_json::from_str::<crate::bmux::gateway::Route>(&config.command[1])
+            .map_err(|_| AcpError::Protocol("Invalid model route.".into()))?)
+    } else { None };
+    let (mut argv, mut env_pairs) = if route.is_some() {
+        let home = crate::acp::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
+        crate::acp::registry::resolve_installed_agent(config.harness.as_deref().unwrap_or(""), &std::env::var("PATH").unwrap_or_default(), &home)
+            .ok_or_else(|| AcpError::Protocol("Install the selected ACP adapter first.".into()))?
+    } else { resolve_target(&broker_cfg, vault)? };
+    for mapping in refs {
+        let (key, name) = mapping.split_once('=')
+            .ok_or_else(|| AcpError::Protocol("Use ENV=NAME for a credential.".into()))?;
+        if key.is_empty() || key.starts_with("BACKMUX_") || !key.bytes().enumerate().all(|(i,b)| {
+            b == b'_' || b.is_ascii_alphabetic() || i > 0 && b.is_ascii_digit()
+        }) {
+            return Err(AcpError::Protocol("Invalid harness environment variable.".into()));
+        }
+        let value = vault.and_then(|v| v.get(name))
+            .ok_or_else(|| AcpError::Protocol(format!("No vault credential for {key}.")))?;
+        env_pairs.retain(|(var, _)| var != key);
+        env_pairs.push((key.to_owned(), value.to_owned()));
+    }
     if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) { env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string())); }
     let masker = match vault {
         Some(v) => Arc::new(v.masker().map_err(|e| AcpError::Protocol(e.to_string()))?),
@@ -144,6 +175,10 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         .as_ref()
         .map(|b| b.host_dir().to_string_lossy().into_owned());
 
+    let _gateway = route.map(|route| crate::bmux::gateway::harness::attach(
+        &config.store_dir, &config.id, config.harness.as_deref().unwrap_or(""),
+        bridge_dir_str.as_deref(), route, &mut argv, &mut env_pairs,
+    )).transpose().map_err(|e|remove_sock(AcpError::Protocol(e)))?;
     let spawned =
         spawn_agent_process(config, &argv, &env_pairs, bridge_dir_str.as_deref()).map_err(remove_sock)?;
     *shared_policy.lock().unwrap_or_else(|e| e.into_inner()) = spawned.effective_policy.clone();
@@ -233,6 +268,7 @@ pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result
         cwd: effective_cwd,
         role: config.role.clone(),
         operator_location: op_loc,
+        system_prompt,
         max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
         ready_tx: sig_ready_tx,
         notify_ready_before_handshake: true,
@@ -438,6 +474,7 @@ where
         cwd: cwd.clone(),
         role: None,
         operator_location: format_operator_location(None, Some(&cwd)),
+        system_prompt: None,
         max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
         ready_tx: Some(ready_tx),
         notify_ready_before_handshake: early_accept,

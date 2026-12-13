@@ -1,0 +1,194 @@
+//! History loads run off the input thread. Only a selected source can seed a
+//! new session. Never send its continuation to the currently attached broker.
+use super::{
+    agent_pane::AgentPane,
+    agent_tasks::PendingTask,
+    commands::TranscriptEntry,
+    resume_picker::ResumePicker,
+    session_mgr::{self, FolderSession},
+    wakeup::WakeSender,
+};
+use crate::history::{self, Catalog};
+use std::{
+    path::{Path, PathBuf},
+    sync::{atomic::AtomicBool, mpsc, Arc},
+    thread,
+};
+
+pub(crate) enum ResultPage {
+    Picker(Vec<FolderSession>, Vec<String>),
+    Start(String, String),
+}
+
+pub(super) fn prepare(
+    store: &Path,
+    cwd: &Path,
+    id: &str,
+    cancel: &AtomicBool,
+) -> Result<(String, String), String> {
+    let mut cat = Catalog::open(store, cwd, cancel, false)?;
+    cat.scan(store, None, Some(id));
+    let source = cat.sessions.first().ok_or_else(|| {
+        cat.warnings
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "No session found with that ID in this project.".into())
+    })?;
+    let turns = cat.read(source)?;
+    Ok((
+        source.harness.clone(),
+        history::continuation(source, &turns),
+    ))
+}
+
+fn rows(
+    store: &Path,
+    cwd: &Path,
+    query: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<ResultPage, String> {
+    let mut cat = Catalog::open(store, cwd, cancel, false)?;
+    cat.scan(store, None, None);
+    let mut rows = if query.is_none() {
+        session_mgr::list_folder_sessions(store, cwd)
+    } else {
+        Vec::new()
+    };
+    let mut skipped = 0;
+    for s in &cat.sessions {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("History search cancelled.".into());
+        }
+        if query.is_none()
+            && s.id.starts_with("backmux:")
+            && rows
+                .iter()
+                .any(|r| s.id.split(':').nth(1) == Some(&r.broker_id))
+        {
+            continue;
+        }
+        let mut title = s.title.clone();
+        if let Some(q) = query.filter(|q| !q.is_empty()) {
+            let hit = match cat.read(s) {
+                Ok(t) => t.iter().rev().find_map(|m| history::snippet(&m.text, q)),
+                Err(_) => {
+                    skipped += 1;
+                    None
+                }
+            };
+            if let Some(text) = hit {
+                title = text
+            } else if history::snippet(&s.title, q).is_none() {
+                continue;
+            }
+        }
+        rows.push(FolderSession {
+            broker_id: s.id.clone(),
+            harness: s.harness.clone(),
+            record_name: Some(s.title.clone()),
+            explicit_name: None,
+            host: None,
+            cwd: s.cwd.to_string_lossy().into_owned(),
+            running: false,
+            first_prompt: Some(title),
+            last_ts_ms: s.updated_ms,
+        });
+    }
+    if skipped > 0 {
+        cat.warnings
+            .push(format!("Could not read {skipped} conversations."))
+    }
+    rows.sort_by_key(|s| std::cmp::Reverse(s.last_ts_ms));
+    Ok(ResultPage::Picker(rows, cat.warnings))
+}
+
+impl PendingTask {
+    fn history(
+        store: PathBuf,
+        cwd: PathBuf,
+        query: Option<String>,
+        source: Option<String>,
+        agent: Option<String>,
+        wake: Option<WakeSender>,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        thread::spawn(move || {
+            let result = match source {
+                Some(id) => prepare(&store, &cwd, &id, &flag)
+                    .map(|(h, p)| ResultPage::Start(agent.unwrap_or(h), p)),
+                None => rows(&store, &cwd, query.as_deref(), &flag),
+            };
+            let _ = tx.send(result);
+            if let Some(w) = wake {
+                w.wake()
+            }
+        });
+        Self::History { rx, cancel }
+    }
+}
+
+impl AgentPane {
+    pub(super) fn history_task(
+        &mut self,
+        query: Option<String>,
+        source: Option<String>,
+        agent: Option<String>,
+    ) -> Vec<TranscriptEntry> {
+        let Some(store) = self.store.clone() else {
+            return vec![TranscriptEntry::Notice(
+                "Cannot find the Backmux store.".into(),
+            )];
+        };
+        if self.pending.is_some() || self.turn_running() {
+            return vec![TranscriptEntry::Notice(
+                "Finish or cancel the current task before opening history.".into(),
+            )];
+        }
+        self.pending = Some(PendingTask::history(
+            store,
+            self.cwd.clone(),
+            query,
+            source,
+            agent,
+            self.wake.clone(),
+        ));
+        vec![TranscriptEntry::Notice(
+            "Reading project history… (Esc to cancel)".into(),
+        )]
+    }
+    pub(super) fn history_ready(
+        &mut self,
+        page: Result<ResultPage, String>,
+    ) -> Vec<TranscriptEntry> {
+        match page {
+            Err(e) => vec![TranscriptEntry::Notice(e)],
+            Ok(ResultPage::Picker(rows, warnings)) => {
+                let mut out = warnings
+                    .into_iter()
+                    .take(4)
+                    .map(TranscriptEntry::Notice)
+                    .collect::<Vec<_>>();
+                if rows.is_empty() {
+                    out.push(TranscriptEntry::Notice(
+                        "No matching sessions in this project.".into(),
+                    ))
+                } else {
+                    self.resume_picker = Some(ResumePicker::new(rows))
+                }
+                out
+            }
+            Ok(ResultPage::Start(agent, prompt)) => {
+                if self.turn_running() {
+                    return vec![TranscriptEntry::Notice(
+                        "Finish the running turn before continuing another session.".into(),
+                    )];
+                }
+                self.session_name = None;
+                self.source_prompt = Some(prompt);
+                self.start_or_ask_access(&agent)
+            }
+        }
+    }
+}

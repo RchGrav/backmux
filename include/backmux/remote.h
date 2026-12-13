@@ -33,6 +33,7 @@ struct backmux_store;
  * machines (docs/linked-workspaces.md, section 11, rule 2): it runs there,
  * as backmux VERB with NAME, and true with its exit status in *rc. False
  * when the target names no machine, and nothing ran. */
+int backmux_mcp_peer(const char *machine);
 bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc);
 /* A message's sender from another machine (runtime/linked_msgs.c): when
  * BACKMUX_LINK_SENDER gives one, LABEL@NAME in out, NAME being that

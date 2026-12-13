@@ -25,7 +25,7 @@ MESSAGE                                     purge    Remove ended records
                                             recall   Restart an ended process
 PANES                                       save     Save a process for reuse
   open     Open a process in a new pane     rename   Rename a process
-  swap     Exchange two panes' places       set      Change a process setting
+  swap     Swap processes or shells         set      Change a process setting
   layout   Save and load pane layouts       unset    Clear a process setting
   manager  Manage sessions and recordings   config   Change your defaults
 AGENTS                                      remote   Configure remote machines
@@ -37,7 +37,7 @@ HELP                                        network  Manage sandbox networks
 
 GUIDES  backmux help <guide>
   install    Install or update Backmux
-  panes      Panes, windows, zones, views, layouts, chat
+  panes      Window Panel, zones, panes and subquads
   keys       Every key in an attached terminal
   tui        Inspect and control a terminal app
   share      Work with an agent on an app

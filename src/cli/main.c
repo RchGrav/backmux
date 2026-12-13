@@ -2,6 +2,8 @@
  * cli/specs.c defines command names, shared options, arity, usage, and help.
  * Commands with specialized arguments also parse them in runtime/. */
 #include "backmux/config.h"
+#include "backmux/app.h"
+#include "backmux_core.h"
 #include "backmux/types.h"
 #include "backmux/cli.h"
 #include "backmux/runtime.h"
@@ -17,6 +19,7 @@
 
 int backmux_cli_main(int argc, char **argv) {
     backmux_capture_self_exe_fd();
+    bm_history_register_spawner(backmux_acp_sandbox_spawn);
     int bare_rc = 0;
     if (cli_bare_argv(&argc, &argv, &bare_rc)) return bare_rc;
     if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
@@ -311,6 +314,14 @@ int backmux_cli_main(int argc, char **argv) {
         bool unset = !strcmp(canon, "unset");
         rc = !unset && cmd_argc >= 2 && !strncmp(cmd_argv[1], "name=", 5) ? cli_refuse_verb_name(cmd_argv[1] + 5) : 0;
         if (rc == 0) rc = backmux_cmd_set_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv, unset, NULL);
+    } else if (!strcmp(canon, "mcp") && cmd_argc == 3 && !strcmp(cmd_argv[0], "_workspace")) {
+        rc = backmux_workspace_request(&user_store, cmd_argv[1], cmd_argv[2]);
+    } else if (!strcmp(canon, "mcp") && cmd_argc == 2 && !strcmp(cmd_argv[0], "_peer")) {
+        rc = backmux_mcp_peer(cmd_argv[1]);
+    } else if (!strcmp(canon, "mcp") && cmd_argc == 5 && !strcmp(cmd_argv[0], "_recording")) {
+        rc = backmux_mcp_recording(&user_store, cmd_argv + 1);
+    } else if (!strcmp(canon, "mcp") && cmd_argc >= 4 && !strcmp(cmd_argv[0], "_filter")) {
+        rc = backmux_mcp_filter(cmd_argc - 1, cmd_argv + 1);
     } else if (!strcmp(canon, "remote") || !strcmp(canon, "mcp") || !strcmp(canon, "acp") || !strcmp(canon, "connect") || !strcmp(canon, "interface")) {
         /* Root's brokers are system-managed processes, so their sockets and queues are in the system store. */
         const struct backmux_store *acp_store = inv.euid_root && !inv.have_sudo_user ? &system_store : &user_store;

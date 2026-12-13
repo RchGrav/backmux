@@ -1,4 +1,4 @@
-/* console/mux_pane_menu.c - the windows panel's menu for a pane: a right
+/* console/mux_pane_menu.c - the Window Panel's menu for a pane: a right
  * click on a pane there opens it at the pointer (docs/map-spec.md, section
  * 10). Each item does what its key or the name bar does for the active
  * pane, for the pane clicked:
@@ -60,7 +60,7 @@ void mux_pane_menu_open(struct mux *m, struct pane *p, int row, int col) {
     m->pn.menu.pane = p;
     m->pn.menu.row = row, m->pn.menu.col = col;
     m->pn.menu.sel = MENU_ZOOM;
-    m->pn.keys = PANEL_WINDOWS; /* its keys come by the windows panel's */
+    m->pn.keys = PANEL_WINDOWS; /* its keys come by the Window Panel's */
     m->dirty = true;
 }
 

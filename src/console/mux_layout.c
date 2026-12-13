@@ -136,14 +136,27 @@ void mux_place_parts(struct mux *m) {
 }
 
 /* Tells each pane in view the size it has now, if that is not the size its
- * program has. During travel, mux_travel_frame fits the moving panes. */
+ * program has. Hidden panes keep their size until they return. */
 void mux_panes_fit(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
-        int rows, cols;
-        if (!p || !p->visible) continue;
-        backmux_screen_size(p->scr, &rows, &cols);
-        if (rows != p->rows || cols != p->cols) mux_pane_resize(p, p->rows, p->cols);
+        if (p && p->visible) mux_pane_fit(p, p->rows, p->cols);
+    }
+}
+
+/* On a zone handoff, the destination already knows each visible pane's
+ * rectangle. Opening at terminal size first would cause two resizes. */
+void mux_open_size(const struct mux *m, const char *id, int *rows, int *cols) {
+    *rows = m->arows;
+    *cols = m->tcols;
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        const struct pane *p = m->base[i];
+        if (!p || strcmp(p->id, id)) continue;
+        if (p->rows > 0 && p->cols > 0) {
+            *rows = p->rows;
+            *cols = p->cols;
+        }
+        break;
     }
 }
 
@@ -222,20 +235,20 @@ void mux_align_window(struct mux *m, int w) {
     mux_view_to(m, (zone % 3) * MUX_ZONE + (w % 3) * 2, (zone / 3) * MUX_ZONE + (w / 3) * 2);
 }
 
-/* Zone z (0-8): the view goes to its lowest-numbered window with a pane,
- * and that window's first pane becomes the active one; an empty zone shows
- * its window 1, empty. Why no new pane: only a launch or a split starts
- * one. */
+/* Restore the zone's last window. A first visit inherits the current
+ * window, including its offset. Fit once before laying out processes. */
 void mux_go_zone(struct mux *m, int zone) {
     if (zone < 0 || zone >= MUX_ZONES) return;
-    for (int r = zone * 36; r < zone * 36 + 36; r++) {
-        int s = mux_rank_slot(r);
-        if (!m->base[s]) continue;
-        mux_view_to(m, s % MUX_MAP & ~1, s / MUX_MAP & ~1);
-        mux_focus_in_view(m);
-        return;
+    if (zone != mux_view_zone(m)) mux_remember_window(m);
+    struct bm_zone_window w = bm_zone_window(m->windows, zone);
+    int x = m->vx % MUX_ZONE, y = m->vy % MUX_ZONE;
+    if (w.width) {
+        x = w.x, y = w.y;
+        m->vw_want = w.width, m->vh_want = w.height;
+        m->grid = w.grid;
+        mux_view_size_fit(m);
     }
-    mux_align_window(m, zone * 9);
+    mux_view_to(m, zone % 3 * MUX_ZONE + x, zone / 3 * MUX_ZONE + y);
     mux_focus_in_view(m);
 }
 

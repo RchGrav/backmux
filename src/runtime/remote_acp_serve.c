@@ -140,8 +140,11 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
 
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL, *policy = NULL, *role = NULL;
+    const char *system_prompt = NULL;
     const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
     int add_dir_count = 0;
+    const char *refs[ACP_MAX_SECRET_REFS];
+    int ref_count = 0;
     bool use_vault = false;
     int sandbox_mode = -1;
     int at = 0;
@@ -149,6 +152,22 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         if (!strcmp(argv[at], "--")) {
             at++;
             break;
+        }
+        if (!strcmp(argv[at], "--system-prompt")) {
+            if (system_prompt || at + 1 >= argc || !*argv[at + 1]) {
+                fputs("Provide one nonempty --system-prompt value.\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
+            system_prompt = argv[++at];
+            continue;
+        }
+        if (!strcmp(argv[at], "--secret")) {
+            if (++at == argc || !strchr(argv[at], '=') || ref_count == ACP_MAX_SECRET_REFS) {
+                fputs("Use up to 64 --secret ENV=NAME mappings.\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
+            refs[ref_count++] = argv[at];
+            continue;
         }
         if (!strcmp(argv[at], "--vault")) {
             use_vault = true;
@@ -235,8 +254,8 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         return BACKMUX_EXIT_USAGE;
     }
     if (backmux_console_fallback_selected()) {
-        if (policy || sandbox_mode == 1) {
-            fputs("backmux: error: --policy and --sandbox are not supported for ACP brokers when Unix sockets are unavailable\n",
+        if (system_prompt || ref_count || policy || sandbox_mode == 1) {
+            fputs("backmux: error: --system-prompt, --secret, --policy and --sandbox are not supported for ACP brokers when Unix sockets are unavailable\n",
                   stderr);
             return 1;
         }
@@ -282,6 +301,9 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         .sandbox_mode = sandbox_mode,
         .sandbox_spawn = remote_acp_sandbox_spawn,
         .sandbox_ctx = &sb_ctx,
+        .system_prompt = system_prompt,
+        .refs = refs,
+        .ref_count = (size_t)ref_count,
         .command = (argc - at) > 0 ? (const char *const *)(argv + at) : NULL,
         .command_argc = (argc - at) > 0 ? (size_t)(argc - at) : 0,
     };
@@ -305,7 +327,8 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
  * any server. backmux server prints the record's ID. */
 int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
                                const char *cwd, const char *agent, const char *policy, const char *role,
-                               int sandbox_mode, bool use_vault,
+                               const char *system_prompt,
+                               int sandbox_mode, bool use_vault, const char *const *refs, int ref_count,
                                const char *const *add_dirs, int add_dir_count,
                                int argc, char **argv) {
     if (backmux_console_fallback_selected()) {
@@ -405,7 +428,7 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         return 1;
     }
     char self[BACKMUX_PATH_MAX];
-    const char **args = calloc((size_t)argc + (size_t)add_dir_count * 2 + 28, sizeof(*args));
+    const char **args = calloc((size_t)argc + (size_t)(add_dir_count + ref_count) * 2 + 30, sizeof(*args));
     if (!args || backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         fputs("backmux: error: cannot find the backmux executable\n", stderr);
         for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
@@ -420,10 +443,12 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
     if (host) args[n++] = "--host", args[n++] = host;
     if (cwd) args[n++] = "--cwd", args[n++] = cwd;
     if (policy) args[n++] = "--policy", args[n++] = policy;
+    if (system_prompt) args[n++] = "--system-prompt", args[n++] = system_prompt;
     if (role) args[n++] = "--role", args[n++] = role;
     if (sandbox_mode == 1) args[n++] = "--sandbox";
     else if (sandbox_mode == 0) args[n++] = "--no-sandbox";
     if (use_vault) args[n++] = "--vault";
+    for (int i = 0; i < ref_count; i++) args[n++] = "--secret", args[n++] = refs[i];
     for (int i = 0; i < add_dir_count; i++) args[n++] = "--add-dir", args[n++] = resolved_dirs[i];
     if (argc > 0) args[n++] = "--";
     for (int i = 0; i < argc; i++) args[n++] = argv[i];

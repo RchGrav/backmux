@@ -9,6 +9,8 @@
 pub mod crypto;
 pub mod machine_id;
 pub mod mask;
+mod preview;
+pub(crate) use preview::preview;
 
 use std::collections::BTreeMap;
 use std::fmt;

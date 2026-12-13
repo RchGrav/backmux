@@ -93,7 +93,7 @@ pub fn format_relative_time(ts_ms: u64, now: u64) -> String {
 /// working directory matches `cwd`, newest first.
 pub fn list_folder_sessions(store: &Path, cwd: &Path) -> Vec<FolderSession> {
     let want_cwd = canonical_or_self(cwd);
-    let mut out = scan_store_sessions(store, &want_cwd);
+    let mut out = list_project_sessions(store, |p| canonical_or_self(p)==want_cwd);
     out.sort_by(|a, b| {
         b.last_ts_ms
             .cmp(&a.last_ts_ms)
@@ -166,7 +166,7 @@ fn canonical_or_self(p: &Path) -> PathBuf {
     fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn scan_store_sessions(store: &Path, want_cwd: &Path) -> Vec<FolderSession> {
+pub(crate) fn list_project_sessions(store: &Path, matches: impl Fn(&Path)->bool) -> Vec<FolderSession> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for dir in [store.join("runs"), store.to_path_buf()] {
@@ -184,7 +184,7 @@ fn scan_store_sessions(store: &Path, want_cwd: &Path) -> Vec<FolderSession> {
             let Ok(rec) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
-            let Some(session) = parse_broker_session(store, &rec, want_cwd) else {
+            let Some(session) = parse_broker_session(store, &rec, &matches) else {
                 continue;
             };
             if seen.insert(session.broker_id.clone()) {
@@ -195,7 +195,7 @@ fn scan_store_sessions(store: &Path, want_cwd: &Path) -> Vec<FolderSession> {
     out
 }
 
-fn parse_broker_session(store: &Path, rec: &Value, want_cwd: &Path) -> Option<FolderSession> {
+fn parse_broker_session(store: &Path, rec: &Value, matches: &impl Fn(&Path)->bool) -> Option<FolderSession> {
     let argv: Vec<&str> = rec["argv"]
         .as_array()?
         .iter()
@@ -220,7 +220,7 @@ fn parse_broker_session(store: &Path, rec: &Value, want_cwd: &Path) -> Option<Fo
         .or_else(|| rec["working"].as_str().map(str::to_string))
         .or_else(|| rec["initial_launch"]["cwd"].as_str().map(str::to_string))
         .or_else(|| rec["observed"]["cwd"].as_str().map(str::to_string))?;
-    if canonical_or_self(Path::new(&cwd)) != want_cwd {
+    if !matches(Path::new(&cwd)) {
         return None;
     }
     let running = broker_socket_path(store, &id)
@@ -280,7 +280,7 @@ fn parse_record_ts_ms(val: &Value) -> Option<u64> {
 /// Parses an RFC3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ` or fractional) into epoch ms.
 pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
     let b = s.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+    if !s.is_ascii() || b.len() < 20 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
         return None;
     }
     let y: i64 = s[0..4].parse().ok()?;
@@ -327,7 +327,7 @@ fn read_log_summary(path: &Path) -> (Option<String>, u64) {
     (first_prompt, last_ts)
 }
 
-fn extract_prompt_text(msg: &Value) -> Option<String> {
+pub(crate) fn extract_prompt_text(msg: &Value) -> Option<String> {
     if msg.get("method").and_then(Value::as_str) != Some("session/prompt") {
         return None;
     }

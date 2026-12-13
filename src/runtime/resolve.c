@@ -400,7 +400,7 @@ static int resolve_word(const struct backmux_invocation *inv,
         if (rc == 5 && report_missing) {
             char q[5][BACKMUX_LABEL_MAX];
             for (int i = 0; i < 5; i++) backmux_format_label(q[i], sizeof(q[i]), zone, win, i ? "ABCD"[i - 1] : 0);
-            fprintf(stderr, "backmux: error: %s has more than one pane: say %s, %s, %s or %s\n", token, q[1], q[2], q[3], q[4]);
+            fprintf(stderr, "backmux: error: %s has more than one process: say %s, %s, %s or %s\n", token, q[1], q[2], q[3], q[4]);
         }
         return rc;
     }

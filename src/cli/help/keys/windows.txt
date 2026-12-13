@@ -1,17 +1,17 @@
-Windows panel
-  Arrows        Select a quad
-  Click         Select a quad
-  Drag ▛        Move the view
-  Drag ▟        Resize the view
-  1-9 a-d       Move the cursor to a window, then a quad (3d)
-  Enter         Move the view's top-left corner to the cursor
-  Shift-arrows  Change the view's size
-  /             Toggle the window's [|] or [-]
-  | \           Set the window to [|]
-  -             Set the window to [-]
-  ]             Cut the pane under the cursor
-  [             Paste the cut pane at the cursor
+Window Panel
+  Arrows        Select a subquad
+  Click         Select a subquad
+  Drag top ███  Move the window
+  Drag ██       Resize from any corner
+  1-9 a-d       Select a pane, then a subquad (3d)
+  Enter         Move the window to the selection
+  Shift-arrows  Resize the window
+  /             Toggle the pane's [|] or [-]
+  | \           Set the pane to [|]
+  -             Set the pane to [-]
+  ]             Cut the selected process or shell
+  [             Paste it at the selected subquad
   t z           Go to Terminal zones
-  Esc           Cancel a cut, or close the panel
+  Esc           Cancel a cut or close the panel
   ?             Show these keys
 t or z opens a temporary panel.

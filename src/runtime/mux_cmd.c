@@ -374,3 +374,44 @@ int backmux_cmd_swap_action(const struct backmux_invocation *inv,
     fprintf(stderr, "backmux: %s\n", !strncmp(answer, "error ", 6) ? answer + 6 : answer);
     return 1;
 }
+
+/* Private MCP transport. The compositor verifies the terminal handle
+ * before applying a request. Only inventory can address several terminals. */
+int backmux_workspace_request(const struct backmux_store *store, const char *selector, const char *request) {
+    char dir[BACKMUX_PATH_MAX], body[4096];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", store->base) != 0) return 1;
+    struct mux_seen seen[16];
+    int n = scan_terminals(dir, seen);
+    bool list = !strcmp(selector, "all");
+    pid_t target = 0;
+    if (list) request = "{\"action\":\"terminal.list\",\"arguments\":{}}";
+    else if (!strcmp(selector, "current")) target = pick_target_terminal(store, dir, "mcp");
+    else {
+        long pid = strtol(selector, NULL, 10);
+        if (pid <= 1 || pid > INT_MAX) return 1;
+        target = (pid_t)pid;
+    }
+    if (backmux_checked_snprintf(body, sizeof(body), "workspace %s", request) != 0) return 1;
+    char *answer = malloc(131072);
+    if (!answer) return 1;
+    int rc = 10;
+    for (int i = 0; i < n; i++) {
+        if (!list && seen[i].pid != target) continue;
+        if (backmux_ask_terminal_pid(store, seen[i].pid, body, 15000, answer, 131072) != 0) {
+            rc = 10;
+            break;
+        }
+        if (strncmp(answer, "ok ", 3)) {
+            fprintf(stderr, "%s\n", answer);
+            rc = 1;
+            break;
+        }
+        puts(answer + 3);
+        rc = 0;
+        if (!list) break;
+    }
+    free(answer);
+    if (list && !n) return 0;
+    if (rc == 10) fputs("backmux: the selected terminal is unavailable\n", stderr);
+    return rc;
+}

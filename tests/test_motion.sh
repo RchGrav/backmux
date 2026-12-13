@@ -1,13 +1,15 @@
-# Measure the sizes received by the programs during each phase.
+# Compare the settled pane geometry with the size reported by the program.
 test_motion_geometry() {
   local b="$BACKMUX_TEST_BIN" child
   "$b" config set slide on || return 1
-  "$b" config set fx-speed medium || return 1
+  "$b" config set fx-speed slow || return 1
   cat >"$HOME/motion.py" <<'PY'
 import os, signal
 
 def draw(*args):
     cols, rows = os.get_terminal_size()
+    with open(os.path.expanduser("~/splits"), "a") as log:
+        print(cols, rows, file=log)
     print(f"\033[H\033[2JSize {cols}x{rows}", flush=True)
 
 signal.signal(signal.SIGWINCH, draw)
@@ -24,23 +26,22 @@ PY
   "$b" send moving --text $'\033[<0;50;6M\033[<32;71;6M\033[<0;71;6m' || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
   "$b" send moving -k C-Space -k = || return 1
-  "$b" wait moving --regex 'Size 6[0-8]x28' --timeout 4000 || return 1
-  "$b" wait moving --match 'Size 49x28' --timeout 4000 || return 1
+  "$b" wait moving --regex '^Size 49x28 +[┃│]' --timeout 4000 || return 1
+  "$b" wait moving --idle 200 --timeout 5000 || return 1
   "$b" send moving -k C-Space -k = || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 4000 || return 1
+  "$b" wait moving --idle 200 --timeout 5000 || return 1
+  [ "$(cat "$HOME/splits")" = $'49 28\n70 28\n49 28\n70 28' ] || { cat "$HOME/splits" >&2; return 1; }
   "$b" send moving --text $'\033[<0;4;1M' || return 1
   "$b" send moving --text $'\033[<0;4;1m' || return 1
-  "$b" wait moving --match 'Size 49x28' --timeout 4000 || return 1
-  "$b" wait moving --match 'Size 49x13' --timeout 4000 || return 1
-  "$b" wait moving --regex 'Size 8[0-9]x13' --timeout 4000 || return 1
   "$b" wait moving --match 'Size 100x13' --timeout 4000 || return 1
+  "$b" wait moving --idle 200 --timeout 5000 || return 1
   "$b" send moving --text $'\033[<0;15;15M\033[<32;15;10M\033[<0;15;10m' || return 1
   "$b" wait moving --match 'Size 100x8' --timeout 4000 || return 1
+  "$b" wait moving --idle 200 --timeout 5000 || return 1
   "$b" send moving --text $'\033[<0;4;1M\033[<0;4;1m' || return 1
-  "$b" wait moving --match 'Size 100x13' --timeout 4000 || return 1
-  "$b" wait moving --match 'Size 49x13' --timeout 4000 || return 1
-  "$b" wait moving --match 'Size 49x28' --timeout 4000 || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 4000 || return 1
+  "$b" wait moving --idle 200 --timeout 5000 || return 1
   "$b" send moving -k C-Space -k Enter || return 1
   "$b" send moving 'exec python3 ~/motion.py' --enter || return 1
   "$b" wait moving --regex '(│|┃)Size [0-9]+x1[0-9]' --timeout 4000 || { "$b" peek moving >&2; return 1; }
@@ -49,14 +50,13 @@ PY
   "$b" send moving -k C-Space -k 1 || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
   "$b" send moving -k C-Space -k 9 || return 1
-  "$b" wait moving --regex ' +Size [0-9]+x[0-9]+' --timeout 5000 || return 1
+  "$b" wait moving --regex '[│┃]Size 100x28' --timeout 5000 || return 1
   "$b" wait moving --match 'Size 100x28' --timeout 5000 || return 1
   "$b" send moving -k C-Space -k 1 || return 1
-  "$b" wait moving --regex '^[^S]*70x28' --timeout 5000 || return 1
   "$b" wait moving --match 'Size 70x28' --timeout 5000 || return 1
   "$b" swap "$child" w2A || return 1
   "$b" send moving -k C-Space -k Z -k Right || return 1
-  "$b" wait moving --regex '^Size 5[0-9]x28' --timeout 5000 || return 1
+  "$b" wait moving --regex '^Size 32x28 .*Size 33x28' --timeout 5000 || return 1
   "$b" end moving left "$child" >/dev/null 2>&1 || true
 }
 
@@ -70,7 +70,7 @@ test_motion_orientations() {
   "$b" wait motion --match first --timeout 5000 || return 1
   "$b" layout load start4 || return 1
   "$b" send motion -k C-Space -k w || return 1
-  "$b" wait motion --match 'Windows panel' --timeout 5000 || return 1
+  "$b" wait motion --match 'Window Panel' --timeout 5000 || return 1
   "$b" wait motion --regex '\[\|\].*\[\|\]' --timeout 5000 || return 1
   for state in '0 58' '32 42' '48 62' '32 38'; do
     read -r x c <<<"$state"
@@ -101,7 +101,7 @@ print(1 + min((i for i,x in enumerate(sys.stdin.readline()) if x in "│┃"), k
 test_motion_swap() {
   local b="$BACKMUX_TEST_BIN" right
   "$b" config set slide on || return 1
-  "$b" -dt --name switch --size 101 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name front bash --norc || return 1
+  "$b" -dt --name switch --size 101 30 -- env BACKMUX_TEST_SLIDE_MS=900 "$BACKMUX_TEST_REAL_BIN" shell --name front bash --norc || return 1
   "$b" wait switch --match front --timeout 5000 || return 1
   "$b" send switch -k C-Space -k Enter || return 1
   "$b" wait switch --regex '[┲┱]' --timeout 5000 || return 1
@@ -111,8 +111,9 @@ test_motion_swap() {
   "$b" send "$right" 'clear; echo BACKGROUND; exec cat' --enter || return 1
   "$b" wait switch --regex '^FOREGROUND +(│|┃)BACKGROUND' --timeout 4000 || { "$b" peek switch >&2; return 1; }
   "$b" send switch --text $'\033[<0;5;4M\033[<0;5;4m\033[1;7C' || return 1
-  "$b" wait switch --regex '^ +(│|┃)FOREGROUND +(│|┃)' --timeout 4000 || { "$b" peek switch >&2; return 1; }
-  "$b" wait switch --regex '^BACKGROUND +(│|┃)FOREGROUND' --timeout 4000 || return 1
+  "$b" wait switch --regex '┏.*┓' --timeout 4000 || { "$b" peek switch --ruler >&2; return 1; }
+  "$b" wait switch --regex '┃FOREGROUND {40}┃' --timeout 4000 || { "$b" peek switch >&2; return 1; }
+  "$b" wait switch --regex '^BACKGROUND {40}(│|┃)FOREGROUND *$' --timeout 4000 || return 1
   "$b" end switch front "$right" >/dev/null 2>&1 || true
 }
 
@@ -176,7 +177,7 @@ test_motion_ratios() {
 }
 
 # Both jobs report the size the kernel gives them. The incoming pane must
-# grow while its left edge is still moving across the terminal.
+# report its final size while its left edge is still moving.
 test_motion_overlap() {
   local b="$BACKMUX_TEST_BIN" dir="$HOME/.config/backmux/layouts" name
   export BACKMUX_TEST_SLIDE_MS=1000
@@ -202,10 +203,91 @@ PY
   done
   "$b" wait moving --match 'west 101' --timeout 5000 || return 1
   "$b" send moving -k M-Right || return 1
-  "$b" wait moving --regex '^west 50 +┃east 50' --timeout 5000 || { "$b" peek moving >&2; return 1; }
+  "$b" wait moving --regex '^west 50 {43}┃east 50' --timeout 5000 || { "$b" peek moving >&2; return 1; }
   "$b" send moving -k M-Right || return 1
-  "$b" wait moving --regex '^ +┃east [6-9][0-9]' --timeout 5000 || { "$b" peek moving >&2; return 1; }
+  "$b" wait moving --regex '^ +┃east 101' --timeout 5000 || { "$b" peek moving >&2; return 1; }
   "$b" wait moving --regex '^east 101' --timeout 5000 || return 1
-  "$b" wait west --regex '^west 101' --timeout 5000 || return 1
+  "$b" wait west --regex '^west 50' --timeout 5000 || return 1
   "$b" end moving west east first >/dev/null 2>&1 || true
+}
+
+test_motion_zoom() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" config set slide on || return 1
+  "$b" -dt --name moving --size 101 30 -- env BACKMUX_TEST_SLIDE_MS=600 "$BACKMUX_TEST_REAL_BIN" shell --name left /bin/sh || return 1
+  "$b" wait moving --match left --timeout 5000 || return 1
+  "$b" send moving -k C-Space -k Enter || return 1
+  "$b" wait moving --regex '[┲┱]' --timeout 5000 || return 1
+  cat >"$HOME/zoom.py" <<'PY'
+import os, signal
+
+def draw(*args):
+    cols, rows = os.get_terminal_size()
+    with open(os.path.expanduser("~/sizes"), "a") as log:
+        print(cols, rows, file=log)
+    os.write(1, f"\033[H\033[2JZoomSize {cols}x{rows}".encode())
+
+os.write(1, b"\033[?1049h")
+signal.signal(signal.SIGWINCH, draw)
+draw()
+while True:
+    signal.pause()
+PY
+  "$b" send moving 'exec python3 ~/zoom.py' --enter || return 1
+  "$b" wait moving --match 'ZoomSize 50x28' --timeout 5000 || return 1
+  local width
+  for width in 101 50; do
+    "$b" send moving -k C-Space -k z || return 1
+    "$b" wait moving --regex "^.{4,45}[┃│]ZoomSize ${width}x28" --timeout 4000 || return 1
+    "$b" wait moving --idle 250 --timeout 5000 || return 1
+  done
+  [ "$(cat "$HOME/sizes")" = $'50 28\n101 28\n50 28' ] || { cat "$HOME/sizes" >&2; return 1; }
+}
+
+test_motion_zone() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" config set slide on || return 1
+  # A slide would take longer than either deadline.
+  "$b" -dt --name host --size 150 50 -- env BACKMUX_TEST_SLIDE_MS=10000 \
+    "$BACKMUX_TEST_REAL_BIN" shell --name first /bin/sh || return 1
+  "$b" wait host --match first --timeout 5000 || return 1
+  "$b" send first "echo ZONE'_READY'" --enter || return 1
+  "$b" wait host --match ZONE_READY --timeout 5000 || return 1
+  "$b" send host -k C-Space -k T || return 1
+  "$b" wait host --match 'Terminal zones' --timeout 5000 || return 1
+  "$b" send host -k Right || return 1
+  "$b" wait host --match 'No processes here' --timeout 2000 || { "$b" peek host >&2; return 1; }
+  "$b" send host -k Left || return 1
+  "$b" wait host --match ZONE_READY --timeout 2000 || { "$b" peek host >&2; return 1; }
+}
+
+test_motion_alt_resize() {
+  local b="$BACKMUX_TEST_BIN" dir="$HOME/.config/backmux/layouts" width
+  "$b" config set slide off || return 1
+  mkdir -p "$dir" || return 1
+  printf '# Backmux layout 7\nview 0 0 2 2\npane 1A grid\n' >"$dir/gridlayout" || return 1
+  actor_chown "$HOME/.config" || return 1
+  # Enter the alternate screen before attaching. Leave the grid unchanged
+  # on SIGWINCH so a delayed redraw cannot hide a wrapped row.
+  "$b" -dt --name grid --size 100 18 -- python3 -c '
+import os, signal
+digits = "".join(str(j % 10) for j in range(4, 100))
+grid = "".join(f"\033[{i};1HR{i:02d}:{digits}" for i in range(1, 14))
+os.write(1, ("\033[?1049h" + grid + "\033[14;1HREADY").encode())
+signal.pause()' || return 1
+  "$b" wait grid --match READY --timeout 4000 || return 1
+  "$b" -dt --name host --size 100 20 -- "$BACKMUX_TEST_REAL_BIN" shell --name first /bin/sh || return 1
+  "$b" wait host --match first --timeout 4000 || return 1
+  "$b" layout load gridlayout || return 1
+  "$b" wait host --match READY --timeout 4000 || return 1
+  for width in 99 97 96; do
+    "$b" resize host "$width" 20 || return 1
+    "$b" wait host --regex "^R01:[0-9]{$((width - 4))}$" --timeout 4000 || return 1
+    "$b" peek host --json | python3 -c '
+import json, sys
+digits = "".join(str(j % 10) for j in range(4, int(sys.argv[1])))
+rows = json.load(sys.stdin)["lines"][1:14]
+assert rows == [f"R{i:02d}:{digits}" for i in range(1, 14)], rows
+' "$width" || return 1
+  done
 }

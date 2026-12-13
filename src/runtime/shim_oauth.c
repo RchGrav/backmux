@@ -130,7 +130,13 @@ static void cb_on_close(void *ctx, uint32_t conn_id) {
     (void)enqueue_frame(st, SHIM_TCP_CLOSE, conn_id, NULL, 0);
 }
 
+/* Only fixed event names may enter the MCP response. */
+static void login_event(const char *event) {
+    if (getenv("BACKMUX_MCP_AUTH")) (void)!write(STDOUT_FILENO, event, strlen(event));
+}
+
 static void cb_on_complete(void *ctx) {
+    login_event("relay_completed\n");
     struct shim_oauth_state *st = ctx;
     unsigned char b = 2;
     (void)!write(st->wake[1], &b, 1);
@@ -221,7 +227,9 @@ static void start_relay_and_open(struct shim_oauth *o, struct remote_link *link,
     if (st->relay) {
         st->opened_once = true;
         snprintf(st->active_url, sizeof(st->active_url), "%s", url);
-        if (launch) (void)backmux_open_url(url);
+        if (!launch) login_event("browser_suppressed\n");
+        else if (backmux_open_url(url) != 0) login_event("opener_failed\n");
+        else login_event("opener_started\n");
     }
 }
 
@@ -265,6 +273,7 @@ static void maybe_start_url(struct shim_oauth *o, struct remote_link *link, cons
             return;
         }
         if (dec == SHIM_OAUTH_PENDING) {
+            login_event("waiting_user\n");
             st->pending_approval = true;
             memcpy(st->pending_url, cand, len + 1);
             return;

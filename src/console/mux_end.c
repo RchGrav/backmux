@@ -64,7 +64,7 @@ void mux_end_pane(struct mux *m, struct pane *p) {
     if (id[0]) run_apart("end", id);
 }
 
-/* The windows panel menu's Kill: the pane leaves, and backmux kill sends
+/* The Window Panel menu's Kill: the pane leaves, and backmux kill sends
  * SIGKILL at once (mux_pane_menu.c). */
 void mux_kill_pane(struct mux *m, struct pane *p) {
     char id[ID_STR_LEN + ALIAS_MAX_LEN + 2];

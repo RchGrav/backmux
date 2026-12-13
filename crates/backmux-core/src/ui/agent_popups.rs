@@ -48,7 +48,7 @@ impl AgentPane {
                 return vec![TranscriptEntry::Notice(e)];
             }
         };
-        let act = picker.handle_key(code, &home);
+        let act = picker.key(code, &home, self.store.as_deref(), self.wake.clone());
         if !matches!(act, PickerAction::Stay) {
             self.picker = None;
         }
@@ -69,6 +69,8 @@ impl AgentPane {
 
     pub(crate) fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
         match act {
+            PickerAction::Routed(id,route) => self.launch_broker(&id,&route.command(),None,false),
+            PickerAction::Resume => self.open_resume_picker(),
             PickerAction::Stay => Vec::new(),
             PickerAction::Close => {
                 self.pending_first_run_save = None;
@@ -77,6 +79,7 @@ impl AgentPane {
                     .collect()
             }
             PickerAction::Notice(msg) => {
+                self.source_prompt = None;
                 self.pending_first_run_save = None;
                 vec![TranscriptEntry::Notice(msg)]
             }

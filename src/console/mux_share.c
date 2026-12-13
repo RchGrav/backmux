@@ -50,20 +50,12 @@ void share_list_drop(char (*l)[ID_STR_LEN], int *n, const char *id) {
         }
 }
 
-/* A change from another terminal never moves this one's view to another
- * zone (docs/linked-workspaces.md, section 6, rule 4). The active pane
- * stays active while it is in the zone on screen; otherwise a pane in view
- * takes its place, else another pane of the zone. With no pane left in the
- * zone, mux_settle goes to a zone that no other terminal shows. */
+/* A map update can leave the window empty. Following a hidden process
+ * here would move the receiving terminal when someone drops a process. */
 void share_settle(struct mux *m) {
-    int z = mux_view_zone(m), at = m->active ? mux_base_slot(m, m->active) : -1;
-    if (at < 0 || zone_of(at) != z) {
-        m->active = NULL;
-        mux_relayout(m);
-        for (int c = 0; c < mux_view_w(m) * mux_view_h(m) && !m->active; c++) m->active = m->cell[c];
-        for (int r = z * 36; r < z * 36 + 36 && !m->active; r++) m->active = m->base[mux_rank_slot(r)];
-    }
-    mux_settle(m);
+    if (m->active && mux_base_slot(m, m->active) < 0) m->active = NULL;
+    mux_relayout(m);
+    mux_focus_in_view(m);
 }
 
 void share_say(struct mux *m, int peer, const char *fmt, ...) {
@@ -175,7 +167,10 @@ static void from_primary(struct mux *m, const char *line) {
         m->wide[atoi(z)] = sh->synced_wide[atoi(z)] = strstr(line, " v=1") != NULL;
         m->dirty = true;
     } else if (!strncmp(line, "shown ", 6) && word(line, "z", z, sizeof(z)) && word(line, "pid", pid, sizeof(pid))) {
-        if (atoi(z) >= 0 && atoi(z) < MUX_ZONES) sh->zone_pid[atoi(z)] = atoi(pid);
+        if (atoi(z) >= 0 && atoi(z) < MUX_ZONES) {
+            sh->zone_pid[atoi(z)] = atoi(pid);
+            m->dirty = true;
+        }
     } else if (!strncmp(line, "release ", 8) && id[0]) {
         share_on_release(m, id);
     } else if (!strncmp(line, "take ", 5) && id[0]) {
@@ -388,8 +383,14 @@ bool mux_share_first(const struct mux *m) {
     return backmux_console_fallback_selected() && !other_workspace_runs(m);
 }
 
+int mux_share_zone_owner(const struct mux *m, int z) {
+    if (!m->share || !m->bus || z < 0 || z >= MUX_ZONES) return 0;
+    int pid = m->share->zone_pid[z];
+    return pid == (int)getpid() ? 0 : pid;
+}
+
 bool mux_share_zone_taken(const struct mux *m, int z) {
-    return m->share && m->bus && z >= 0 && z < MUX_ZONES && m->share->zone_pid[z] && m->share->zone_pid[z] != (int)getpid();
+    return mux_share_zone_owner(m, z) != 0;
 }
 
 void mux_share_broadcast(struct mux *m, const char *line) {
@@ -432,15 +433,17 @@ void mux_share_sync(struct mux *m) {
             sh->synced_wide[w] = m->wide[w];
             share_say(m, -1, "wide w=%d v=%d", w, m->wide[w]);
         }
+    mux_remember_window(m);
     share_zone_send_changes(m);
     /* Connections: let go of a pane in a zone another terminal shows;
-     * want one in the zone shown here; say which are held. */
+     * attach only visible processes so hidden ones keep their recording
+     * dimensions. Report which connections are held. */
     for (int s = 0; s < MUX_SLOTS; s++) {
         struct pane *p = m->base[s];
         if (!p || p->ended) continue;
         if (connected(p) && mux_share_zone_taken(m, zone_of(s))) {
             share_on_release(m, p->id);
-        } else if (!connected(p) && zone_of(s) == z && !share_in_list(sh->wanting, sh->nwanting, p->id)) {
+        } else if (!connected(p) && zone_of(s) == z && p->visible && !share_in_list(sh->wanting, sh->nwanting, p->id)) {
             share_list_add(sh->wanting, &sh->nwanting, p->id);
             if (primary(m)) share_prim_want(m, SELF, p->id);
             else share_say(m, -1, "want id=%s", p->id);

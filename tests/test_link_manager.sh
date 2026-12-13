@@ -219,7 +219,7 @@ link_recordings_steps() {
   "$BACKMUX_TEST_BIN" send lrcws -k Escape || return 1 # the filter goes, then the list
   wait_gone lrcws 'filter farsvc' || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k Escape || return 1
-  wait_gone lrcws 'Record Manager' || return 1
+  wait_screen lrcws '┥ farsh@there ┝' || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k S-PageUp -k Home || return 1 # the scrollback reads from there again
   "$BACKMUX_TEST_BIN" wait lrcws --regex 'FAR-LINE-1( |$)' --timeout 10000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send lrcws q || return 1

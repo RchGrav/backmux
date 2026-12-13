@@ -140,14 +140,10 @@ Step 3 (linking machines) is partly built:
   the process's broker, marks it as held, and runs
   `backmux remote serve --accept TOKEN` on the other machine over its
   command; that connects to the waiting socket.
-- The attach waits for its stream (section 9, rule 4): Enter on another
-  machine's terminal keeps the new pane off the map, and the bar says
-  "Connecting to NAME@MACHINE." **(filled in: the notice says it; there is
-  no pane until the stream is up)**. When the stream's first bytes come,
-  the pane takes the place that was active at Enter, which ends an idle
-  shell there (`src/console/mux_link_wait.c`). A refusal, a stream that
-  ends, or 20 seconds without an answer leave the terminal as it was,
-  with a notice saying why.
+- The Record Manager checks for room before starting a linked attach.
+  When the stream opens, it checks again and uses the first free visible
+  home, then any free home in the current zone. A failed connection
+  leaves the existing processes in place (`src/console/mux_link_wait.c`).
 - Generations and the grace period (section 9, rules 1, 3, 5, and 6):
   each attach chooses a generation, 16 random hex digits, and the pane's
   console is `backmux remote _console NAME ID GEN`
@@ -457,27 +453,21 @@ when they are built.
 2. Every secondary terminal shows a zone of its own. One machine can show
    up to nine terminals.
 3. Any terminal can attach any running process.
-4. **(filled in)** A terminal shows one zone at a time, and connects only
-   to the panes of the zone it shows. A primary with no screen connects to
-   no pane.
-5. A terminal claims the zone it moves to through the primary, which
-   grants it. A move into a zone that another terminal shows takes it:
-   the primary gives that terminal the zone the taker showed, else a zone
-   that no terminal shows, and the two swap (the person's design,
-   2026-12-08). When no zone is left for it, the move is refused, with a
-   notice. When a terminal leaves a zone, it closes its connections to
-   the zone's panes and keeps the panes on the map. A zone's divider
-   ratios (each adjusted view's) and the layout last loaded or saved there
-   are the same in every terminal
-   (`src/console/mux_share_zone.c`).
+4. A terminal displays one zone. Newly visible processes connect after
+   the previous terminal releases them. A hidden process can retain its
+   existing connection while its zone is unused.
+5. Terminal zones asks before exchanging zones. The primary assigns each
+   terminal its new zone. The map shares home positions, divider ratios,
+   window position, requested and displayed size, terminal dimensions
+   and grid setting. A `zwindow` bus message updates the Rust window table
+   (`src/console/mux_share_zone.c`, `crates/backmux-app/src/zones.rs`).
 6. **(filled in)** A pane moved between zones that two terminals show
    moves in order: the primary tells the terminal that shows the pane to
    let it go, and the other terminal connects after that one has closed
    its connection. A connection that closes in any other way means the
    process has left: another terminal attached it, or it ended. The
    terminal removes the pane, as it does today.
-7. **(filled in)** A zone that no terminal shows keeps its panes, with no
-   connections. The primary checks whether their processes still run, as
+7. **(filled in)** A zone that no terminal shows keeps its processes. The primary checks whether their processes still run, as
    the Record Manager does, and removes the pane of a process that has
    ended. A plain attach of a process on the map tells the primary, which
    removes the pane from the map.
@@ -520,10 +510,9 @@ when they are built.
 3. **(filled in)** Each request carries an identifier and the sequence
    number it was based on. The primary refuses a move when the pane has
    moved since, or when another pane has taken the destination since.
-4. **(filled in)** The layout is shared: where every pane is, and each
-   window's H or V. The view stays with each terminal: the active pane,
-   zoom, scrolling, and the zone it shows. A change made from one terminal
-   never takes another terminal's keyboard or changes the zone it shows.
+4. Pane arrangement and window geometry follow the zone. Focus and
+   scrolling belong to each terminal. Moving a process to another zone
+   leaves each terminal in its current zone.
 5. **(filled in)** `backmux swap` and the other commands that ask a
    terminal ask the primary instead. A label with a zone, such as
    `w2Cz3`, works from any terminal. A label without a zone, such as
@@ -611,9 +600,8 @@ when they are built.
    `serve --console` holds a bus connection to the owning primary. It
    connects again after a handover, and exits when the primary refuses it
    or the link ends.
-4. The attach opens without blocking the terminal. The pane says that it
-   is connecting, and the place is taken only when the stream is up. An
-   idle shell in that place is ended only then.
+4. A linked attach waits for the stream before occupying a free subquad.
+   Existing shells keep their homes.
 5. The link belongs to the machine, not to the copy that is its primary.
    When a link drops, both machines start a grace period. A new primary, or
    the same one after a network fault, connects again within it, and the
@@ -741,10 +729,10 @@ Decided by the owner:
 1. **Three or more machines.** Each machine keeps its own zones
    (section 8, rule 4), so machines link two at a time, as many as are
    added. Nothing limits a group.
-2. **The pane limit.** 96 panes on each machine's map, for all its
-   terminals; a process from another machine counts on the map where it
-   is shown. At 96 panes, a new pane is refused with "all 96 panes are
-   open: detach one (Ctrl-Space ]) to open another" (`MUX_PANES_FULL`).
+2. **Attached process limit.** A machine’s terminals share a limit of 96
+   attached processes. A remote process counts on the map where it appears.
+   At the limit, detach a process with Ctrl-Space ] before attaching another
+   (`MUX_PANES_FULL`).
 3. **One person on two machines** (decided 2026-12-07). The default chat
    name comes from the user ID, which differs between machines (for
    example 1000 on Linux and 501 on macOS). Linked machines are one

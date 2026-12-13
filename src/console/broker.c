@@ -377,7 +377,7 @@ struct attach_client {
     bool framed;
     bool needs_repaint;
     bool stream;       /* not a terminal: output as a stream, never a repaint */
-    bool no_terminal;  /* nothing on the client's side answers terminal queries */
+    bool pane, pane_start, no_terminal;  /* nothing on the client's side answers terminal queries */
     bool split_output;
     unsigned char pending[16384];
     size_t pending_len;
@@ -422,13 +422,15 @@ static int process_framed(struct broker *b, struct attach_client *c) {
         const unsigned char *payload = c->pending + CONSOLE_FRAME_HEADER_LEN;
         if (type == CONSOLE_FRAME_DATA) {
             if (len > 0) b->last_attach_ms = now_ms();
-            if (len > 0 && attach_input(b, payload, len) != 0) {
-                return -1;
-            }
+            bool stale = c->pane && backmux_shell_stale_mouse(b->shell_exec, b->ep.in_fd, b->target, b->screen, payload, len);
+            if (len && !stale && attach_input(b, payload, len) != 0) return -1;
         } else if (type == CONSOLE_FRAME_RESIZE) {
+            c->pane_start = false;
             if (len == 4) (void)apply_size(b, console_load_be16(payload), console_load_be16(payload + 2), false);
         } else if (type == CONSOLE_FRAME_STREAM || type == CONSOLE_FRAME_NO_TERMINAL) {
             *(type == CONSOLE_FRAME_STREAM ? &c->stream : &c->no_terminal) = true;
+            if (type == CONSOLE_FRAME_NO_TERMINAL && len == 1 && *payload == CONSOLE_PANE)
+                c->pane = c->pane_start = c->needs_repaint = true;
         } else if (type == CONSOLE_FRAME_COMMIT) {
             backmux_recorder_commit(&b->rec);
         } else if (type == CONSOLE_FRAME_EOF) {
@@ -503,9 +505,7 @@ static int process_attach_input(struct broker *b, struct attach_client *c, const
     return process_framed(b, c);
 }
 
-/* A backmux shell's display: one composed frame (what changed since the last)
- * to the attach client. Only a failed write is an error; a frame that could
- * not be built is simply tried again. */
+/* Send changed cells from the shell display. */
 static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
@@ -516,12 +516,7 @@ static int send_frame(struct broker *b, struct attach_client *c, int64_t now) {
     return rc;
 }
 
-/* A new attach client sees the live screen, not a byte replay. */
-/* A program on pipes has no screen to repaint for a client that keeps its
- * terminal in line mode: the first client (the launcher, attaching as its
- * program starts) gets this run's output so far from the log, so nothing
- * printed before it connected is lost; a client attaching later gets what
- * comes next, as docker attach does. */
+/* Only the first pipe client receives output logged before it attached. */
 static int replay_attach(struct broker *b, struct attach_client *c) {
     if (b->replayed) return 0;
     b->replayed = true;
@@ -544,6 +539,9 @@ static int repaint_raw(struct broker *b, struct attach_client *c) {
 
 static int repaint_attach(struct broker *b, struct attach_client *c) {
     if (!b->ep.pty || c->stream) return replay_attach(b, c);
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(b->screen, &modes);
+    if (c->pane && modes.alt_screen && backmux_console_write_wait(c->output, "\033[?1049h", 8) != 0) return -1;
     if (b->chat) {
         int rows = 0, cols = 0;
         int64_t now = now_ms();
@@ -1628,7 +1626,7 @@ static void broker_serve(struct broker *b) {
                 drop_attach(b, &cl);
             }
         }
-        if (cl.fd >= 0 && cl.needs_repaint && cl.decided) {
+        if (cl.fd >= 0 && cl.needs_repaint && cl.decided && !cl.pane_start) {
             cl.needs_repaint = false;
             if (repaint_attach(b, &cl) != 0) drop_attach(b, &cl);
         }
@@ -1646,6 +1644,8 @@ static void broker_serve(struct broker *b) {
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
                 if (b->ep.pty) backmux_recorder_foreground(&b->rec, b->ep.in_fd, b->target, backmux_agent_in_foreground);
+                const char *reset = backmux_shell_restore(b->shell_exec, b->ep.in_fd, b->target, b->screen);
+                if (reset) backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, reset, strlen(reset));
                 backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
                 char *clip = NULL;
                 size_t clip_len = 0;
@@ -1662,11 +1662,9 @@ static void broker_serve(struct broker *b) {
                     if (backmux_screen_take_clipboard(b->screen, &clip, &clip_len)) free(clip);
                     if (cl.fd >= 0 && !cl.no_terminal) backmux_screen_discard_output(b->screen);
                     else flush_screen_output(b);
-                    /* Before the repaint, the client gets nothing: the repaint
-                     * already includes these bytes. */
-                    if (cl.fd >= 0 && !cl.needs_repaint &&
-                        backmux_console_emit_output(cl.output, cl.split_output, channel, buf, (size_t)n) != 0) {
-                        drop_attach(b, &cl);
+                    if (cl.fd >= 0 && !cl.needs_repaint) {
+                        if ((reset && !cl.stream && backmux_console_emit_output(cl.output, cl.split_output, channel, reset, strlen(reset))) ||
+                            backmux_console_emit_output(cl.output, cl.split_output, channel, buf, (size_t)n)) drop_attach(b, &cl);
                     }
                 }
             } else if (n == 0) {
@@ -1691,7 +1689,7 @@ static void broker_serve(struct broker *b) {
                 drop_control(&ctl[i]);
             arriving = arriving || (ctl[i].fd >= 0 && (ctl[i].phase == CTL_SNIFF || ctl[i].phase == CTL_READING));
         }
-        if (cl.fd >= 0 && cl.needs_repaint && cl.decided) {
+        if (cl.fd >= 0 && cl.needs_repaint && cl.decided && !cl.pane_start) {
             cl.needs_repaint = false;
             if (repaint_attach(b, &cl) != 0) drop_attach(b, &cl);
         }

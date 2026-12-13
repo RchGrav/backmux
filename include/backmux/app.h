@@ -1,0 +1,91 @@
+#pragma once
+/* Application ABI. Rust owns the compositor session and the wait buffers.
+ * C borrows the buffers for one call. Only the opaque console retains the
+ * store pointer, which the caller keeps valid until backmux_mux_run returns. */
+#include <poll.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct backmux_store;
+struct bm_console;
+struct bm_windows;
+/* Rust owns the table. The console borrows it on the compositor thread
+ * through bm_console_close. Snapshots cross the boundary by value. */
+struct bm_zone_window {
+    int x, y, width, height, cols, rows, pid, shown_w, shown_h;
+    bool grid;
+};
+struct bm_zone_window bm_zone_window(const struct bm_windows *table, int zone);
+bool bm_zone_remember(struct bm_windows *table, int zone, struct bm_zone_window window);
+
+/* Each mask uses one bit per pane in zone order. An occupied pane can
+ * intersect the window without a home inside it. The result maps each
+ * window cell to its source cell in row order. All data passes by value. */
+struct bm_fill_input { uint32_t occupied, homes, solo, horizontal; };
+struct bm_fill { uint8_t source[36]; };
+struct bm_fill bm_fill_panes(uint32_t x, uint32_t y, uint32_t width, uint32_t height, struct bm_fill_input panes);
+
+int backmux_cli_main(int argc, char **argv);
+
+/* The last pane can return to plain attach. In that case Rust sets
+ * handed_back and the console writes its socket path to handback. */
+int backmux_mux_run(const struct backmux_store *store, const char *chat_name, const char *first_sock,
+                    unsigned char command, const unsigned char *rest, size_t rest_len, char *handback, size_t n,
+                    bool *handed_back);
+
+/* Negative results direct the loop. Other results are exit statuses. */
+enum { BM_WAIT = -1, BM_DETACH = -2, BM_HANDBACK = -3 };
+
+struct bm_pane_io {
+    int slot, read_fd, write_fd; /* write_fd is -1 when no write is pending */
+    bool readable, writable;
+};
+
+struct bm_wait {
+    size_t fd_count, pane_count;
+    /* Relative delays in milliseconds. Negative values disable a deadline. */
+    int64_t refresh, scroll, link, flash, chat, hold, bus, approval, effect, motion;
+    bool request_pending;
+};
+
+/* A non-null output transfers one close obligation, including on early detach.
+ * Caps give the required lengths of the two caller-owned arrays. */
+int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap,
+                    const struct backmux_store *store, const char *chat_name, const char *first_sock,
+                    unsigned char cmd, const unsigned char *rest, size_t rest_len);
+int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct pollfd *fds,
+                       struct bm_pane_io *panes, char *handback, size_t hn);
+int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct pollfd *fds,
+                        const struct bm_pane_io *panes, bool ready, int64_t now, bool probe);
+void bm_console_close(struct bm_console *console, int result);
+
+/* Zone selection is passed by value. The console retains the returned
+ * decision until the next panel event. A nonzero owner requires consent.
+ * owner is the terminal PID reported on the map bus, zero if unoccupied. */
+struct bm_zone_choice {
+    int source, target, owner, pane; /* zero-based indices, -1 for no pane */
+    bool open_panel, yes, apply;
+};
+enum bm_zone_event { BM_ZONE_SELECT, BM_ZONE_TOGGLE, BM_ZONE_ACCEPT, BM_ZONE_YES, BM_ZONE_CANCEL };
+struct bm_zone_choice bm_zone_decide(struct bm_zone_choice choice, int event, int current, int owner, bool local);
+/* A through D occupy bits 0 through 3. Returns a subquad index or -1. */
+int bm_free_subquad(unsigned occupied);
+/* One bit per home in pane order, A through D within each pane.
+ * Returns a zone-relative index, or -1 when all 36 homes are taken. */
+int bm_pull_home(uint64_t free_homes, uint64_t visible);
+
+/* Workspace requests run on the compositor thread. Rust borrows the mux
+ * and request for this call. C copies the reply before returning. */
+struct mux;
+void bm_workspace_request(struct mux *m, int64_t started, const char *request);
+void bm_workspace_reply(struct mux *m, int status, const char *text);
+/* The compositor borrows the strings through bm_workspace_apply. */
+struct bm_workspace_change {
+    const char *action, *target, *other;
+    int zone, window, from, to, left, top, width, height, grid, divider, cell;
+    bool on;
+};
+int bm_workspace_apply(struct mux *m, const struct bm_workspace_change *change, char *why, size_t capacity);
+/* The caller releases the returned JSON with free(). */
+char *bm_workspace_state(struct mux *m);

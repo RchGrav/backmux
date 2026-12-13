@@ -1,9 +1,11 @@
 Terminal zones
-  Arrows        Go to the zone beside
-  1-9           Go to that zone; back to the windows panel
-  Enter w       Back to the windows panel
-  Click         Show that window
-  Double-click  Show that window; open the windows panel there
-  Esc           Close the panel
+  Arrows        Go to the adjacent zone
+  1-9           Go to a zone and return to the Window Panel
+  Enter w       Return to the Window Panel
+  Click         Select a zone and place the cursor
+  Double-click  Also open the Window Panel
+  Drop          Move to the flashing home and stay here
+  Y N           Confirm or cancel a zone swap
+  Esc           Cancel a swap or close the panel
   ?             Show these keys
-1-9, Enter or w open a temporary panel.
+Move or resize the window in the Window Panel.

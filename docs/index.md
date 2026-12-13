@@ -55,7 +55,7 @@ is available without a network connection or separate documentation files.
 - [Store](store.md): user-local and root-managed records and logs.
 - [Remote machines](remote.md): processes started on other computers with `--host`, the shim, and its protocol.
 - [Linked terminals](linked-workspaces.md): one map shared by a machine's terminals, linked machines, and the MCP and ACP adapters.
-- [The view redesign](view-redesign.md): one new-pane key, a keyboard-driven windows panel, views of any size, the fill rule, and divider positions kept for each view.
+- [The view redesign](view-redesign.md): one new-pane key, a keyboard-driven Window Panel, views of any size, the fill rule, and divider positions kept for each view.
 - [ACP agents and the Backmux interface](acp-interface.md): the design and build status for brokered ACP agents, the Backmux interface, first-run setup, workflows, CI, and sandboxes (partly built on `dev`).
 - [Events, not polling](events-not-polling.md): the places where code still wakes on a timer or sleeps and retries, and the order in which to replace them with events (proposed).
 - [Backmux interface plan](backmux-interface-plan.md): how the interface looks (transcript, input between rules, status line, diff panel), its keys and commands, and its build branches.
@@ -69,8 +69,14 @@ is available without a network connection or separate documentation files.
 
 ## Find the implementation
 
-Public headers live under `include/backmux/`; implementation is layered under
-`src/`, with `src/main.c` as the entry point. In dependency order:
+[backmux-app](../crates/backmux-app/src/lib.rs) supplies the executable entry
+point and owns the [compositor event loop](../crates/backmux-app/src/compositor.rs).
+[app.h](../include/backmux/app.h) defines the application interface between Rust and C.
+The C command parser dispatches commands. When plain attach needs the compositor,
+it calls the Rust loop. Rust owns the session and wait buffers. The C console
+owns the pane objects, terminal modes and renderer.
+
+The C headers live under `include/backmux/`. The C layers under `src/` appear here in dependency order.
 
 - `core/`: file I/O, JSON, SHA-256, IDs, names, and shared utilities
 - `screen/`: the headless terminal, snapshots, and PNG rendering

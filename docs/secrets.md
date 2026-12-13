@@ -33,8 +33,12 @@ tokens, and gives them to the programs that use them.
 
 ## 3. Commands
 
-1. `backmux secret set NAME` reads the value from a hidden prompt, or from
-   standard input when that is not a terminal. The value is never taken
+1. `backmux secret set NAME` shows one asterisk per character typed or
+   pasted at the terminal. Backspace deletes a character. Ctrl-U clears the
+   input. Press Enter to save or Ctrl-C to cancel. After a successful save,
+   the terminal shows the character count and the masked value. The last
+   five characters remain visible for values longer than five characters.
+   Piped input produces no preview. The value is never taken
    from the command line, where it would be kept in the shell's history and
    shown in the process list.
 2. `backmux secret ls` lists the names. It never shows a value.

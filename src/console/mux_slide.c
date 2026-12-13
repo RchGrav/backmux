@@ -1,5 +1,5 @@
-/* Nearby views interpolate pane rectangles. Distant views also draw
- * intermediate windows. Zoom uses the composed start and end frames. */
+/* Nearby views interpolate pane positions. Distant views also draw
+ * intermediate windows. Zoom draws the live pane over the other panes. */
 #include "mux.h"
 #include "motion.h"
 
@@ -24,6 +24,11 @@ void mux_slide_stop(struct mux *m) {
 /* Called before the view moves to (nx, ny): the frame it leaves. */
 void mux_slide_begin(struct mux *m, int nx, int ny) {
     int dx = nx - m->vx, dy = ny - m->vy;
+    /* Zones have independent layouts and may change terminal owners. */
+    if (nx / MUX_ZONE != m->vx / MUX_ZONE || ny / MUX_ZONE != m->vy / MUX_ZONE) {
+        mux_slide_stop(m);
+        return;
+    }
     if (m->cam && m->travel.ready && !m->zoom && (dx || dy)) {
         /* Retarget from the last displayed rectangles, including a reversal. */
         memcpy(m->travel.from, m->travel.shown, sizeof(m->travel.from));
@@ -63,10 +68,8 @@ void mux_zoom_begin(struct mux *m) {
     m->slide_dx = m->slide_dy = 0;
     m->glide = p;
     m->zooming = m->zoom ? -1 : 1;
-    m->glide_row = mux_info_on(m) ? p->brow : p->row;
+    m->glide_row = p->row;
     m->glide_col = p->col;
-    m->glide_h = p->row + p->rows - m->glide_row;
-    m->glide_w = p->cols;
     m->dirty = true;
 }
 
@@ -79,43 +82,17 @@ static void blank_cell(struct backmux_cell *cell) {
     cell->ch = ' ', cell->width = 1, cell->flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT;
 }
 
-static void edge_cell(struct backmux_cell *cell, uint32_t line) {
-    blank_cell(cell);
-    cell->ch = line;
-    cell->flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_DEFAULT;
-    cell->fg_idx = ST_SEP.fg;
-}
-
-/* Zoom at e (0 to 1) of the way: the pane's rectangle between its place
- * and the whole screen, showing the zoomed pane from its top-left corner;
- * around it, the screen with every pane. */
-static void zoom_frame(struct mux *m, struct backmux_snapshot *frame, double e) {
-    const struct pane *g = m->glide;
-    int rows = frame->rows, cols = frame->cols;
-    bool in = m->zooming > 0;
-    const struct backmux_snapshot *whole = in ? &m->slide_to : &m->slide_from, *all = in ? &m->slide_from : &m->slide_to;
-    /* the pane's place: recorded when zooming in, where it is now when out */
-    int pr = in ? m->glide_row : (mux_info_on(m) ? g->brow : g->row), pc = in ? m->glide_col : g->col;
-    int ph = in ? m->glide_h : g->row + g->rows - pr, pw = in ? m->glide_w : g->cols;
-    double k = in ? e : 1.0 - e; /* how much of the screen it has */
-    int r0 = pr - (int)(pr * k), c0 = pc - (int)(pc * k);
-    int h = ph + (int)((rows - ph) * k), w = pw + (int)((cols - pw) * k);
-    for (int r = 0; r < rows; r++)
-        for (int c = 0; c < cols; c++) {
-            bool inside = r >= r0 && r < r0 + h && c >= c0 && c < c0 + w;
-            frame->cells[(size_t)r * cols + (size_t)c] = inside ? *cell_at(whole, r - r0, c - c0) : *cell_at(all, r, c);
-        }
-    /* its edges, where they are not the screen's: the lines that travel */
-    for (int r = r0; r < r0 + h && r < rows; r++) {
-        if (c0 > 0) edge_cell(&frame->cells[(size_t)r * cols + (size_t)(c0 - 1)], 0x2503);
-        if (c0 + w < cols) edge_cell(&frame->cells[(size_t)r * cols + (size_t)(c0 + w)], 0x2503);
-    }
-    for (int c = c0; c < c0 + w && c < cols && r0 + h < rows; c++)
-        edge_cell(&frame->cells[(size_t)(r0 + h) * cols + (size_t)c], 0x2501);
+static void zoom_frame(struct mux *m, struct comp_want *want, double e) {
+    struct pane *p = m->glide;
+    struct mux_part from = {.r0 = m->glide_row, .c0 = m->glide_col};
+    struct mux_part to = {p->row, p->col, p->row + p->rows, p->col + p->cols, p};
+    struct mux_part part = mux_translate(from, to, e);
+    mux_draw_travel(m, &part, 1, want);
 }
 
 /* Draw a live section of the map without sending resize events. */
-static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *tile) {
+static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *tile,
+                        struct backmux_lines *seam, int offset) {
     struct geometry {
         bool visible;
         int row, col, rows, cols, brow, box_col, box_w, mark_col, close_col;
@@ -138,6 +115,15 @@ static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *
     mux_relayout(m);
     struct comp_want want;
     mux_compose_panes(m, &want);
+    /* Only one shared column can enter the view. Resolve its junctions
+     * from both tiles while their pane rectangles are available. */
+    for (int i = 0; i < m->nparts; i++) {
+        const struct mux_part *a = &m->part[i];
+        if (!a->pane) continue;
+        int top = !a->r0 && mux_info_on(m) ? 0 : a->r0 - 1;
+        int weight = a->pane == m->active ? BACKMUX_LINE_HEAVY : BACKMUX_LINE_LIGHT;
+        backmux_lines_rect(seam, offset + a->c0 - 1, top, a->c1 - a->c0 + 2, a->r1 - top + 1, weight);
+    }
     bool taken = comp_take_frame(m->comp, tile) == 0;
     m->vx = vx, m->vy = vy, m->zoom = zoom, m->nparts = nparts, m->ndiv = ndiv;
     memcpy(m->part, part, sizeof(part));
@@ -173,31 +159,48 @@ static struct strip strip_at(int position, int cells, int span) {
     return (struct strip){base, start, cells - start};
 }
 
+/* The column between two full-width views belongs to their shared border. */
+static struct backmux_cell border_cell(uint32_t ch) {
+    return (struct backmux_cell){
+        .ch = ch, .width = 1, .flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_DEFAULT, .fg_idx = ST_SEP.fg,
+    };
+}
+
 static bool travel_frame(struct mux *m, struct backmux_snapshot *frame, double e) {
     int rows = frame->rows, cols = frame->cols;
     int w = mux_view_w(m), h = mux_view_h(m);
-    int fx = origin(m->cam_fx, cols, w), fy = origin(m->cam_fy, rows, h);
-    int x0 = fx + (int)round((origin(m->cam_tx, cols, w) - fx) * e);
+    int fx = origin(m->cam_fx, cols + 1, w), fy = origin(m->cam_fy, rows, h);
+    int x0 = fx + (int)round((origin(m->cam_tx, cols + 1, w) - fx) * e);
     int y0 = fy + (int)round((origin(m->cam_ty, rows, h) - fy) * e);
     for (int r = 0; r < rows;) {
         struct strip y = strip_at(y0 + r, rows, h);
         if (y.length <= 0) return false;
+        struct backmux_lines seam;
+        backmux_lines_init(&seam, (uint8_t *)(frame->cells + (size_t)rows * cols), 1, rows);
+        int border = -1;
         for (int c = 0; c < cols;) {
-            struct strip x = strip_at(x0 + c, cols, w);
+            struct strip x = strip_at(x0 + c, cols + 1, w);
             if (x.length <= 0) return false;
             struct backmux_snapshot tile;
-            if (!window_tile(m, x.quad, y.quad, &tile)) return false;
+            if (!window_tile(m, x.quad, y.quad, &tile, &seam, c ? 1 : -cols)) return false;
             if (tile.rows < rows || tile.cols < cols) {
                 free(tile.cells);
                 return false;
             }
             int width = x.length < cols - c ? x.length : cols - c;
-            for (int j = 0; j < y.length && r + j < rows; j++)
+            int content = width;
+            if (width == x.length) border = c + --content;
+            for (int j = 0; content && j < y.length && r + j < rows; j++)
                 memcpy(frame->cells + (size_t)(r+j) * cols + c, cell_at(&tile, y.start+j, x.start),
-                       (size_t)width * sizeof(*frame->cells));
+                       (size_t)content * sizeof(*frame->cells));
             free(tile.cells);
             c += width;
         }
+        if (border >= 0)
+            for (int j = 0; j < y.length && r + j < rows; j++) {
+                uint32_t ch = backmux_lines_piece(&seam, 0, y.start + j);
+                frame->cells[(size_t)(r+j) * cols + border] = border_cell(ch ? ch : ' ');
+            }
         r += y.length;
     }
     return true;
@@ -205,17 +208,12 @@ static bool travel_frame(struct mux *m, struct backmux_snapshot *frame, double e
 
 static double travel_ms(const struct mux *m) {
     int w = mux_view_w(m), h = mux_view_h(m);
-    int dx = origin(m->cam_tx, m->tcols, w) - origin(m->cam_fx, m->tcols, w);
+    int dx = origin(m->cam_tx, m->tcols + 1, w) - origin(m->cam_fx, m->tcols + 1, w);
     int dy = origin(m->cam_ty, m->arows, h) - origin(m->cam_fy, m->arows, h);
     if (m->glide) {
         const struct pane *p = m->glide;
-        int row = mux_info_on(m) ? p->brow : p->row;
         dx = p->col - m->glide_col;
-        dy = row - m->glide_row;
-        if (m->zooming) {
-            dx = (int)fmax(abs(dx), abs(p->col + p->cols - m->glide_col - m->glide_w));
-            dy = (int)fmax(abs(dy), abs(p->row + p->rows - m->glide_row - m->glide_h));
-        }
+        dy = p->row - m->glide_row;
     }
     return fmax(1, motion_travel_ms(dx, dy, m->trows, m->glide != NULL));
 }
@@ -225,7 +223,7 @@ static double travel_ms(const struct mux *m) {
 bool mux_slide_frame(struct mux *m, struct comp_want *want) {
     if (!mux_sliding(m)) return false;
     if (m->edges.count) return mux_edge_frame(m, want);
-    if (m->glide && (mux_base_slot(m, m->glide) < 0 || !m->glide->visible)) {
+    if (m->zooming && (!m->glide || mux_base_slot(m, m->glide) < 0 || !m->glide->visible)) {
         mux_slide_stop(m);
         return false;
     }
@@ -251,17 +249,25 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
         mux_slide_stop(m);
         return false;
     }
+    if (m->zooming) {
+        if (m->slide_from.rows != m->trows || m->slide_from.cols != m->tcols) {
+            mux_slide_stop(m);
+            return false;
+        }
+        zoom_frame(m, want, motion_ease(t));
+        return true;
+    }
     if (m->cam && mux_travel_frame(m, motion_ease(t), want)) return true;
     int rows = m->cam || m->arows < m->slide_from.rows ? m->arows : m->slide_from.rows, cols = m->cam ? m->tcols : m->slide_from.cols;
     /* how far the content travels on each axis: half the screen for one
      * place, a whole screen for more */
     int dx = m->slide_dx, dy = m->slide_dy;
-    int tx = !dx ? 0 : (dx > 0 ? 1 : -1) * (abs(dx) >= 2 ? cols : (cols + 1) / 2);
+    int tx = !dx ? 0 : (dx > 0 ? 1 : -1) * (abs(dx) >= 2 ? cols + 1 : (cols + 1) / 2);
     int ty = !dy ? 0 : (dy > 0 ? 1 : -1) * (abs(dy) >= 2 ? rows : (rows + 1) / 2);
     int sx = (int)(motion_ease(t) * tx + (tx < 0 ? -0.5 : 0.5)), sy = (int)(motion_ease(t) * ty + (ty < 0 ? -0.5 : 0.5));
-    struct pane *g = m->glide;
     struct backmux_snapshot frame = {.rows = (uint16_t)rows, .cols = (uint16_t)cols};
-    frame.cells = malloc((size_t)rows * (size_t)cols * sizeof(*frame.cells));
+    /* The final byte per row stores the shared border between tiles. */
+    frame.cells = malloc((size_t)rows * ((size_t)cols * sizeof(*frame.cells) + 1));
     if (!frame.cells) {
         mux_slide_stop(m);
         return false;
@@ -272,18 +278,21 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
             mux_slide_stop(m);
             return false;
         }
-    } else if (g && m->zooming) {
-        zoom_frame(m, &frame, motion_ease(t));
     }
     /* the slide: the frame left is at the origin and the frame arrived at
      * is (tx, ty) from it; the screen looks at (sx, sy). Where neither is,
      * the map has nothing to show. */
-    for (int r = 0; r < rows && !g && !m->cam; r++)
+    for (int r = 0; r < rows && !m->cam; r++)
         for (int c = 0; c < cols; c++) {
             int x = c + sx, y = r + sy;
             struct backmux_cell *out = &frame.cells[(size_t)r * cols + (size_t)c];
             if (x - tx >= 0 && x - tx < cols && y - ty >= 0 && y - ty < rows) *out = *cell_at(&m->slide_to, y - ty, x - tx);
-            else if (x >= 0 && x < cols && y >= 0 && y < rows) *out = *cell_at(&m->slide_from, y, x);
+            else if (tx && (x - tx == -1 || x - tx == cols) && y >= ty && y < ty + rows) {
+                bool top = y == ty && mux_info_on(m);
+                int arm = top ? BACKMUX_LINE_HEAVY : 0;
+                *out = border_cell(backmux_line_piece(top ? 0 : BACKMUX_LINE_HEAVY, BACKMUX_LINE_HEAVY,
+                                                      tx < 0 ? arm : 0, tx > 0 ? arm : 0));
+            } else if (x >= 0 && x < cols && y >= 0 && y < rows) *out = *cell_at(&m->slide_from, y, x);
             else blank_cell(out);
         }
     /* a wide character cut at the seam cannot be drawn: blanks there */

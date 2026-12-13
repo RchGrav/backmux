@@ -1,25 +1,22 @@
 usage: backmux swap <target>,<target>
        backmux swap <target> <target>
 
-Exchange two panes' places
+Swap processes or shells
 
-Exchange two panes' places, or send a pane to a free quad. A target is a
-pane's label, as its name bar shows it (2C: window 2, quad C; w2: the
-only pane in window 2; 2Cz3: in zone 3), a process name, or a Backmux ID,
-each by the shortest prefix that is unique; anything that could mean two
-things is refused. A pane sent to a free quad makes it its home (see
-backmux help panes).
+Swap two processes or shells, or move one to a free subquad.
+Use a label, process name, Backmux ID or unique prefix. For example,
+2C means pane 2, subquad C. Use w2 for the only process in pane 2.
+Use 2Cz3 for pane 2, subquad C in zone 3.
 
-From inside a pane, swap acts on the terminal that pane is in. Otherwise,
-it acts on the only terminal or, with several, on the primary: the
-terminal that has run longest. The terminals on a machine share one map,
-so the swap shows in each of them. Outside every terminal, with several
-running, a label must name its zone (w2Cz3).
-Example: backmux swap editor,reviewer
+    backmux swap editor,reviewer
+    backmux swap editor w2C
 
-On the screen, Ctrl-Alt-arrows move the active pane and trade places with a
-pane in the way, and the windows panel (a click on the left braille map on
-the bar) moves panes and whole windows by dragging. See backmux help panes
-and backmux help open.
+Inside Backmux, swap uses the current terminal. Outside Backmux, it uses
+the only terminal or the primary terminal when several are running.
+With several terminals, include the zone in each label, such as w2Cz3.
+
+Ctrl-Alt-arrows move the active process or shell. In the Window Panel,
+drag a process to a subquad or drag a pane by its top border.
+See backmux help panes and backmux help open.
 [agent]
 An agent's tasks don't need this command; backmux help lists them.

@@ -67,29 +67,29 @@ test_tagged_rows_open_beside_each_other() {
   "$BACKMUX_TEST_BIN" end ua ub uc term >/dev/null 2>&1 || true
 }
 
-# With no pane on screen (an empty window shown from the windows panel), an
-# attach goes into that window, and the active pane, out of sight, stays.
+# Moving the window to an empty pane before attaching leaves the
+# previously visible processes in place.
 test_attach_into_the_window_on_screen() {
   local i ac ar shell
   "$BACKMUX_TEST_BIN" detach --name ewone -- sh -c 'echo EWONE-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name ewtwo -- sh -c 'echo EWTWO-UP; exec cat' mark-ewtwo >/dev/null || return 1
   start_term term ewone 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # the terminal starts with a second pane
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # the terminal adds a second shell
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   shell=$(slot_name 11D)
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
   for i in $(seq 1 30); do panel_rows term | grep -q ewone && break; sleep 0.1; done
-  read -r ac ar < <(screen_pos_last term ewone) || { echo "the windows panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # window 2, 16 columns right of window 1's quad A
+  read -r ac ar < <(screen_pos_last term ewone) || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # pane 2, 16 columns right of pane 1's subquad A
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((ac + 16)),$((ar - 1))" || return 1
   [ "$(mux_viewport)" = "0 0" ] || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
-  [ "$(mux_viewport)" = "2 0" ] || { echo "Enter on empty window 2 did not show it: $(mux_viewport)" >&2; return 1; }
+  [ "$(mux_viewport)" = "2 0" ] || { echo "Enter on empty pane 2 did not show it: $(mux_viewport)" >&2; return 1; }
   pick_pane term mark-ewtwo || return 1
-  wait_slots "11A:ewone 11D:$shell 12A:ewtwo " || { echo "the attach did not go into window 2 on screen" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  [ "$(mux_viewport)" = "2 0" ] || { echo "the screen left window 2: $(mux_viewport)" >&2; return 1; }
+  wait_slots "11A:ewone 11D:$shell 12A:ewtwo " || { echo "the attach did not go into pane 2 on screen" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(mux_viewport)" = "2 0" ] || { echo "the screen left pane 2: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ewone ewtwo term "$shell" >/dev/null 2>&1 || true
 }
 

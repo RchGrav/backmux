@@ -33,6 +33,15 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send term2 n || return 1
+  wait_gone term2 'currently in use' || return 1
+  out_has 'ZS2-UP' "$BACKMUX_TEST_BIN" peek term2 || return 1
+  "$BACKMUX_TEST_BIN" send term2 1 || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
+  local x y
+  read -r x y < <(screen_pos term2 '[ YES ]') || return 1
+  "$BACKMUX_TEST_BIN" send term2 --mouse "click,$((x + 3)),$y" || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not go to zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'took zone 1' --timeout 5000 >/dev/null || { echo "no notice in the first terminal" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
@@ -45,6 +54,8 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k T || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term1 1 || return 1
+  "$BACKMUX_TEST_BIN" wait term1 --match 'currently in use' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send term1 y || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not take zone 1 back" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term2 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not go back to zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term1 -k Escape || return 1
@@ -67,7 +78,7 @@ test_terminal_on_an_empty_zone_stays() {
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k T || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term1 3 || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'Windows panel · zone 3' --timeout 5000 >/dev/null || { echo "the first terminal did not show empty zone 3" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'Window Panel · zone 3' --timeout 5000 >/dev/null || { echo "the first terminal did not show empty zone 3" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   start_term term2 ez2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
@@ -80,7 +91,111 @@ test_terminal_on_an_empty_zone_stays() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
+# Keep both panels open. Verify the occupied half block on both screens
+# before touching the receiving terminal.
+test_zone_panel_live_drop() {
+  socket_console_only || return $?
+  local b=$BACKMUX_TEST_BIN f="$HOME/.config/backmux/layouts/positions" p1 p2 x y c r zc zr t
+  mkdir -p "${f%/*}" || return 1
+  printf '# Backmux layout 7\nview 1 0 3 2\npane 1A anchor\npane 2A pullme\n' >"$f" || return 1
+  actor_chown "$HOME/.config" || return 1
+  "$b" -dt --name term1 --size 104 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name starterone /bin/sh || return 1
+  "$b" wait term1 --match starterone --timeout 5000 || { "$b" peek term1 --ruler; return 1; }
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  "$b" layout load positions || return 1
+  "$b" -dt --name term2 --size 120 32 -- "$BACKMUX_TEST_REAL_BIN" shell --name other /bin/sh || return 1
+  "$b" wait term2 --match other --timeout 5000 || return 1
+  p2=$(wait_new_mux "$p1") || return 1
+  for t in term1 term2; do
+    "$b" send "$t" -k C-Space -k w -k C-Space -k T || return 1
+    "$b" wait "$t" --match 'Terminal zones' --timeout 5000 || return 1
+  done
+  read -r c r < <(screen_pos_last term1 pullme) || return 1
+  read -r zc zr < <(zone_panel_pos term1) || return 1
+  read -r x y < <(zone_cell 2 1 "$zc" "$zr")
+  "$b" send term1 --mouse "press,$c,$r" --mouse "drag,$x,$y" --mouse "release,$x,$y" || return 1
+  "$b" wait term2 --match pullme --timeout 5000 || return 1
+  for t in term1 term2; do
+    read -r zc zr < <(zone_panel_pos "$t") || return 1
+    read -r x y < <(zone_cell 2 1 "$zc" "$zr")
+    "$b" peek "$t" --json | python3 -c '
+import sys,json
+x,y=map(int,sys.argv[1:])
+line=json.load(sys.stdin)["lines"][y]
+assert line[x:x+2]=="▀▀", line' "$x" "$y" || return 1
+  done
+  [ "$(mux_map_of "$p1")" = "11A:anchor 21A:other 21D:pullme " ] || return 1
+  [ "$(mux_map_of "$p2")" = "$(mux_map_of "$p1")" ] || return 1
+  grep -qx 'viewport 1 0' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
+  grep -qx 'viewport 6 0' "$HOME/.local/state/backmux/chat/mux.$p2" || return 1
+
+  # The first pane is clipped to B and D. D comes first in split order.
+  "$b" send term1 -k C-Space -k r || return 1
+  "$b" wait term1 --match 'Record Manager' --timeout 5000 || return 1
+  "$b" send term1 --text /pullme -k Enter -k Enter || return 1
+  "$b" wait term1 --match '┥ pullme ┝' --timeout 5000 || return 1
+  "$b" wait term2 --idle 200 --timeout 5000 || return 1
+  [ "$(mux_map_of "$p1")" = "11A:anchor 11D:pullme 21A:other " ] || return 1
+  [ "$(mux_map_of "$p2")" = "$(mux_map_of "$p1")" ] || return 1
+
+  "$b" send term2 1 || return 1
+  "$b" wait term2 --match 'There 104x30' --timeout 5000 || return 1
+  "$b" send term2 -k Enter || return 1
+  "$b" wait term2 --match 'Window Panel · zone 1' --timeout 5000 || return 1
+  "$b" wait term1 --match 'other' --timeout 5000 || return 1
+  grep -qx 'viewport 1 0' "$HOME/.local/state/backmux/chat/mux.$p2" || return 1
+  grep -qx 'viewsize 3 2' "$HOME/.local/state/backmux/chat/mux.$p2" || return 1
+  grep -qx 'viewport 6 0' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
+  grep -qx 'viewsize 2 2' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
+  "$b" end term1 term2 anchor other pullme >/dev/null 2>&1 || true
+}
+
+# When the window has no free home, a pull can use another pane in
+# this zone. Refuse only when the last free home is occupied.
+test_zone_panel_pull_fallback() {
+  socket_console_only || return $?
+  local b=$BACKMUX_TEST_BIN f="$HOME/.config/backmux/layouts/almostfull" p1 p2 i q
+  mkdir -p "${f%/*}" || return 1
+  {
+    printf '# Backmux layout 7\nview 0 0 2 2\n'
+    for i in {1..9}; do
+      for q in A B C D; do
+        [ "$i$q" = 2A ] || printf 'pane %s%s cell%s%s\n' "$i" "$q" "$i" "$q"
+      done
+    done
+  } >"$f"
+  actor_chown "$HOME/.config" || return 1
+  "$b" -dt --name term1 --size 120 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name zoneone /bin/sh || return 1
+  "$b" wait term1 --match zoneone --timeout 5000 || return 1
+  p1=$(wait_new_mux) || return 1
+  wait_bus_holder "$p1" || return 1
+  "$b" layout load almostfull || return 1
+  "$b" -dt --name term2 --size 120 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name bringback /bin/sh || return 1
+  "$b" wait term2 --match bringback --timeout 5000 || return 1
+  p2=$(wait_new_mux "$p1") || return 1
+  "$b" send term2 -k C-Space -k Enter || return 1
+  "$b" wait term2 --match '1D' --timeout 5000 || return 1
+  "$b" send term1 --text 'focusbefore' || return 1
+  "$b" wait term1 --match 'focusbefore' --timeout 5000 || return 1
+  "$b" send term1 -k C-Space -k r --text /bringback -k Enter -k Enter || return 1
+  "$b" wait term1 --match 'Placed at 2A' --timeout 5000 || { "$b" peek term1 --ruler; return 1; }
+  grep -qx 'viewport 0 0' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
+  grep -q '^12A .* bringback' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
+  "$b" send term1 --text 'after' || return 1
+  "$b" wait term1 --match 'focusbeforeafter' --timeout 5000 || return 1
+  local remaining
+  remaining=$(awk '$1 == "21D" {print $3}' "$HOME/.local/state/backmux/chat/mux.$p2")
+  [ -n "$remaining" ] || return 1
+  "$b" send term1 -k C-Space -k r --text "/$remaining" -k Enter -k Enter || return 1
+  "$b" wait term1 --match 'Zone 1 is full' --timeout 5000 || { "$b" peek term1 --ruler; return 1; }
+  grep -q "^21D .* $remaining here" "$HOME/.local/state/backmux/chat/mux.$p2" || return 1
+  "$b" ps -q | xargs -r "$b" kill >/dev/null 2>&1 || true
+}
+
 register_zone_swap_tests() {
+  run_test "Record Manager uses the last free home outside the window and reports a full zone" test_zone_panel_pull_fallback
+  run_test "Terminal zones updates both maps on drop, Record Manager pulls back and swaps restore window geometry" test_zone_panel_live_drop
   run_test "zones: showing a zone another terminal shows takes it, and the two swap; its sizes and layout come with it" test_zone_swap_keeps_sizes_and_layout
   run_test "zones: a terminal showing an empty zone stays open when another takes its panes' zone" test_terminal_on_an_empty_zone_stays
 }

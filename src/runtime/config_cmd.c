@@ -20,7 +20,7 @@ static const char config_usage[] =
     "          wizard done|skipped, export-crt on|off, export-dest DIR,\n"
     "          export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off,\n"
-    "          export-controls 0..127, fx on|off, fx-speed slow|medium|fast,\n"
+    "          export-controls 0..127, fx on|off, fx-speed slow|fast,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB\n";
 
@@ -214,27 +214,12 @@ static int parse_export_controls_value(int argc, char **argv, char *out, size_t 
     return 0;
 }
 
-static int parse_one_of_list(const char *name, const char *const *vals, size_t count, const char *desc,
-                             int argc, char **argv, char *out, size_t n) {
-    if (argc == 1) {
-        for (size_t i = 0; i < count; i++) {
-            if (!strcmp(argv[0], vals[i])) {
-                snprintf(out, n, "%s", argv[0]);
-                return 0;
-            }
-        }
-    }
-    fprintf(stderr, "backmux: error: %s is %s\n", name, desc);
-    return -1;
-}
-
 static int parse_fx_value(int argc, char **argv, char *out, size_t n) {
     return parse_one_of("fx", "on", "off", argc, argv, out, n);
 }
 
 static int parse_fx_speed_value(int argc, char **argv, char *out, size_t n) {
-    static const char *const vals[] = {"slow", "medium", "fast"};
-    return parse_one_of_list("fx-speed", vals, 3, "slow, medium, or fast", argc, argv, out, n);
+    return parse_one_of("fx-speed", "slow", "fast", argc, argv, out, n);
 }
 
 static int parse_fx_attach_value(int argc, char **argv, char *out, size_t n) {
@@ -338,7 +323,7 @@ static const struct setting {
     {"export-loop", parse_export_loop_value, "export-loop is unset: Save Export starts with loop off"},
     {"export-controls", parse_export_controls_value, "export-controls is unset: all 7 HTML player controls are shown (127)"},
     {"fx", parse_fx_value, "fx is unset: special visual effects are off"},
-    {"fx-speed", parse_fx_speed_value, "fx-speed is unset: pane animation speed is medium (600 ms)"},
+    {"fx-speed", parse_fx_speed_value, "fx-speed is unset: pane animation speed is fast"},
     {"fx-attach", parse_fx_attach_value, "fx-attach is unset: attach effects (crt-on/decrypt) run when fx is on"},
     {"fx-detach", parse_fx_detach_value, "fx-detach is unset: detach effect (crt-off) runs when fx is on"},
     {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
@@ -414,6 +399,8 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
             backmux_sig_note(inv, "backmux: %s\n", s->unset_note);
             return 1;
         }
+        /* The former Medium setting has the same duration as Slow. */
+        if (!strcmp(s->name, "fx-speed") && !strcmp(value, "medium")) strcpy(value, "slow");
         if (!strcmp(s->name, "export-controls")) {
             char *end = NULL;
             errno = 0;

@@ -5,7 +5,7 @@
 #include "backmux_core.h"
 
 /* runtime/secret_cmd.c - backmux secret set|ls|rm|get (docs/secrets.md).
- * Values are read from a hidden terminal prompt or stdin, never from argv. */
+ * Values are read from a masked terminal prompt or stdin, never from argv. */
 
 #define SECRET_MAX_BYTES 65536
 
@@ -36,8 +36,11 @@ static int read_secret_tty(const char *name, char **out) {
     struct termios oldt, newt;
     if (tcgetattr(STDIN_FILENO, &oldt) != 0) return -1;
     newt = oldt;
-    newt.c_lflag &= ~(tcflag_t)ECHO;
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &newt) != 0) return -1;
+    /* Read each key immediately. Keep signal handling and newline translation. */
+    newt.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | IEXTEN);
+    newt.c_cc[VMIN] = 1;
+    newt.c_cc[VTIME] = 0;
+    bool show_mask = isatty(STDERR_FILENO);
 
     g_secret_intr = 0;
     struct sigaction sa = {.sa_handler = on_secret_sig}, old_int, old_term;
@@ -45,20 +48,20 @@ static int read_secret_tty(const char *name, char **out) {
     (void)sigaction(SIGINT, &sa, &old_int);
     (void)sigaction(SIGTERM, &sa, &old_term);
 
-    fprintf(stderr, "Enter value for %s: ", name);
-    fflush(stderr);
-
     char *buf = malloc(SECRET_MAX_BYTES + 1);
-    if (!buf) {
-        (void)tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+    if (!buf || tcsetattr(STDIN_FILENO, TCSANOW, &newt) != 0) {
+        free(buf);
         (void)sigaction(SIGINT, &old_int, NULL);
         (void)sigaction(SIGTERM, &old_term, NULL);
         return -1;
     }
+    fprintf(stderr, "Enter value for %s: ", name);
+    fflush(stderr);
+
     size_t len = 0;
     int rc = 0;
     const char *err_msg = NULL;
-    for (;;) {
+    while (!g_secret_intr) {
         unsigned char c;
         ssize_t n = read(STDIN_FILENO, &c, 1);
         if (g_secret_intr) {
@@ -66,7 +69,32 @@ static int read_secret_tty(const char *name, char **out) {
             break;
         }
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0 || c == '\n') break;
+        if (n <= 0 || c == 3 || c == 4) {
+            rc = -1;
+            break;
+        }
+        if (c == '\n' || c == '\r') break;
+        bool erase = c == 127 || c == 8 || (c != 0 && c == oldt.c_cc[VERASE]);
+        bool clear = c == 21 || (c != 0 && c == oldt.c_cc[VKILL]);
+        if (erase || clear || c == 23) {
+            /* Ctrl-W removes trailing spaces and then the preceding word. */
+            bool word = false;
+            while (len) {
+                if (c == 23) {
+                    if (buf[len - 1] != ' ' && buf[len - 1] != '\t') word = true;
+                    else if (word) break;
+                }
+                unsigned char byte;
+                do {
+                    byte = (unsigned char)buf[--len];
+                    buf[len] = 0;
+                } while (len && (byte & 0xc0) == 0x80);
+                if (show_mask) fputs("\b \b", stderr);
+                if (erase) break;
+            }
+            fflush(stderr);
+            continue;
+        }
         if (c == '\0') {
             err_msg = "backmux: secret value cannot contain NUL bytes\n";
             rc = -1;
@@ -78,8 +106,13 @@ static int read_secret_tty(const char *name, char **out) {
             break;
         }
         buf[len++] = (char)c;
+        if (show_mask && (c & 0xc0) != 0x80) {
+            fputc('*', stderr);
+            fflush(stderr);
+        }
     }
-    (void)tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+    if (g_secret_intr) rc = -1;
+    if (tcsetattr(STDIN_FILENO, rc ? TCSAFLUSH : TCSANOW, &oldt) != 0) rc = -1;
     (void)sigaction(SIGINT, &old_int, NULL);
     (void)sigaction(SIGTERM, &old_term, NULL);
     fputc('\n', stderr);
@@ -140,7 +173,8 @@ static int cmd_set(const char *path, int argc, char **argv) {
         return BACKMUX_EXIT_USAGE;
     }
     char *val = NULL;
-    int rrc = isatty(STDIN_FILENO) ? read_secret_tty(argv[1], &val) : read_secret_stdin(&val);
+    bool interactive = isatty(STDIN_FILENO);
+    int rrc = interactive ? read_secret_tty(argv[1], &val) : read_secret_stdin(&val);
     if (rrc != 0 || !val) return 1;
 
     char err[256] = {0};
@@ -155,6 +189,13 @@ static int cmd_set(const char *path, int argc, char **argv) {
     size_t vlen = strlen(val);
     zero_mem(val, vlen);
     free(val);
+    if (rc == BM_OK && interactive && isatty(STDERR_FILENO)) {
+        char *confirmation = bm_vault_confirmation(v, argv[1]);
+        if (confirmation) {
+            fprintf(stderr, "%s\n", confirmation);
+            bm_secret_free(confirmation);
+        }
+    }
     bm_vault_close(v);
     if (rc != BM_OK) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to save secret");

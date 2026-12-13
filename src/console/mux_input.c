@@ -253,7 +253,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
             flush_keys(m);
             (void)mux_move_pane(m, dir); /* says why when it cannot */
         } else if (!m->active || !m->active->visible) {
-            mux_notice(m, "no pane on screen");
+            mux_notice(m, "no process on screen");
         } else if (n == 1 && k[0] == '\t' && mux_chat_quick_keys(m)) {
             flush_keys(m);
             chat_toggle(m->chat);
@@ -323,7 +323,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (k == 6 && !memcmp(s, "\033[201~", 6)) m->end_paste = false;
                 continue;
             }
-            if (m->prompt == PROMPT_END && k == 6 && !memcmp(s, "\033[200~", 6)) {
+            if ((m->prompt == PROMPT_END || m->pn.choice.owner) && k == 6 && !memcmp(s, "\033[200~", 6)) {
                 m->end_paste = true;
                 continue;
             }
@@ -360,6 +360,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                         mux_handle_mouse(m, mb, mx, my, release);
                     }
                 }
+                continue;
+            }
+            if (m->pn.choice.owner) {
+                mux_zone_panel_key(m, s, k);
                 continue;
             }
             if (m->prompt == PROMPT_END) {
@@ -445,6 +449,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
         }
         const unsigned char *s = all + i;
         i += k;
+        if (m->pn.choice.owner) {
+            mux_zone_panel_key(m, s, k);
+            continue;
+        }
         if (m->prompt == PROMPT_END) {
             mux_prompt_key(m, s, k);
             continue;

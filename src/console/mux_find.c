@@ -33,7 +33,7 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
     if (place < 0 && backmux_parse_label(word, &zone, &win, &quad) && !quad) {
         char q[5][BACKMUX_LABEL_MAX];
         for (int i = 0; i < 5; i++) backmux_format_label(q[i], sizeof(q[i]), zone, win, i ? "ABCD"[i - 1] : 0);
-        snprintf(msg, sizeof(msg), "%.16s has more than one pane: say %s, %s, %s or %s", word, q[1], q[2], q[3], q[4]);
+        snprintf(msg, sizeof(msg), "%.16s has more than one process: say %s, %s, %s or %s", word, q[1], q[2], q[3], q[4]);
         *why = msg;
         return NULL;
     }
@@ -52,7 +52,7 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
     if (place >= 0 && hits > 0) {
         char at[BACKMUX_LABEL_MAX];
         mux_quad_label(place, at);
-        snprintf(msg, sizeof(msg), "'%s' is both quad %s and %s: give more of the name", word, at, first);
+        snprintf(msg, sizeof(msg), "'%s' is both subquad %s and %s: give more of the name", word, at, first);
         *why = msg;
         return NULL;
     }

@@ -1,49 +1,11 @@
-/* console/mux_zone_panel.c - Terminal zones, a floating window opened
- * from the right braille map on the bar or with the prefix then T
- * (mux_panels.c; docs/map-spec.md, section 10), and its magnifier. Each
- * zone it shows is owned by a terminal, so the panel is named for them.
- *
- * The panel draws the 9 zones, 3 by 3, between light lines, with the zone
- * on screen in heavy lines. A zone is 6 columns by 3 rows: a column per
- * quad across, a row per window down, each cell's top half and bottom half
- * its two quads. Occupied homes use the program colors from the Windows
- * panel. Both panels mark the same selected quad. A click on a
- * zone's window shows that window, empty or not. Arrows go to the zone
- * beside, and 1-9 to that zone and back to the windows panel.
- *
- * The magnifier is out only while it carries a pane or window dragged from
- * the windows panel. It shows one window's four quads, A B over C D, each
- * 2 cells by 1, side by side inside heavy lines. While the button is held
- * it follows the pointer, which is on the D quad's left cell, and shows the
- * window under it. Let go over it and it stays; let go off it and the drag
- * ends. A click on a free quad then moves the terminal there: the left
- * button moves it, the right button moves it and the screen follows. Then
- * the magnifier goes away. A free quad flashes while the pointer is on it,
- * and a click on a taken one does nothing. Moving off the magnifier with
- * no button held puts it away, the terminal where it was; a press on it
- * and a drag carry it on.
- *
- * A window goes only to an empty window. The magnifier shows homes, which
- * are what it moves.
- *
- * The magnifier's lines join the panel's where they cross (src/screen/
- * lines.c), so it reads as part of the panel. It can reach 2 columns past
- * the panel's left side, 1 past its right side, and up over its title
- * bar. */
+/* Terminal zones. A cell holds two subquads. Each pane spans two cells.
+ * The Window Panel owns a drag until release, even across panel borders. */
 #include "mux.h"
 #include "mux_agent_color.h"
+#include "mux_share.h"
 
-#define ZW 6                   /* a zone's columns: one per quad across */
-#define ZH 3                   /* a zone's rows: one per window down */
-#define ZP_W (3 * (ZW + 1) + 1) /* the panel: 3 zones across and the last line */
-#define ZP_H (3 * (ZH + 1) + 1)
-_Static_assert(ZP_W == ZONE_PANEL_W && ZP_H == ZONE_PANEL_H, "mux_panel.h gives the panel's size");
-#define MG 2                   /* the line grid's margin around the panel: room for the magnifier */
-#define CV_W (ZP_W + 2 * MG)
-#define CV_H (ZP_H + 2 * MG)
-#define FLASH_MS 250           /* a free quad under the pointer: on and off this long */
-
-enum { Q_FREE = 236, Q_FREE_SEEN = 239 };
+enum { ZW = 6, ZH = 3, FLASH_MS = 250, Q_FREE = 236, Q_FREE_SEEN = 239 };
+enum { ASK_W = 20, ASK_H = 11, BUTTON_ROW = 9, YES_X = 2, NO_X = 12 };
 
 static int body_row(const struct mux *m) {
     return mux_panel_body_row(m, PANEL_ZONES);
@@ -53,221 +15,182 @@ static int body_col(const struct mux *m) {
     return mux_panel_body_col(m, PANEL_ZONES);
 }
 
-/* The window (zone * 9 + window) at body cell (y, x); -1 on a line or off
- * the zones. */
-static int window_at(int y, int x) {
-    if (x <= 0 || y <= 0 || x >= ZP_W - 1 || y >= ZP_H - 1 || x % (ZW + 1) == 0 || y % (ZH + 1) == 0) return -1;
+static int pane_at(const struct mux *m, int row, int col) {
+    int y = row - body_row(m), x = col - body_col(m);
+    if (x <= 0 || y <= 0 || x >= ZONE_PANEL_W - 1 || y >= ZONE_PANEL_H - 1 ||
+        x % (ZW + 1) == 0 || y % (ZH + 1) == 0) return -1;
     int zone = (y / (ZH + 1)) * 3 + x / (ZW + 1);
     return zone * 9 + ((y - 1) % (ZH + 1)) * 3 + ((x - 1) % (ZW + 1)) / 2;
 }
 
-/* The magnifier: 6 cells by 4 with its lines, the pointer cell (its row,
- * col) the second row from the bottom and the fourth column. */
-bool mux_magnifier_covers(const struct mux *m, int row, int col) {
-    int dy = row - (body_row(m) + m->pn.mag.row), dx = col - (body_col(m) + m->pn.mag.col);
-    return m->pn.mag.on && dy >= -2 && dy <= 1 && dx >= -3 && dx <= 2;
+/* A process uses the split order. A whole pane keeps all its homes. */
+static int destination(const struct mux *m, int pane) {
+    if (!m->pn.drag.on || pane < 0 || pane >= MUX_WINDOWS) return -1;
+    if (m->pn.drag.pane) {
+        int from = mux_base_slot(m, m->pn.drag.pane);
+        if (from < 0 || mux_slot_window(from) == pane) return -1;
+        return mux_free_in_pane(m, pane);
+    }
+    if (mux_window_residents(m->base, pane) || !mux_window_residents(m->base, m->pn.drag.win)) return -1;
+    return mux_rank_slot(pane * 4);
 }
 
-/* The magnifier's quad at a screen cell, 0-3 for A B C D; -1 for none. */
-static int box_at(const struct mux *m, int row, int col) {
-    int dy = row - (body_row(m) + m->pn.mag.row), dx = col - (body_col(m) + m->pn.mag.col);
-    if (!m->pn.mag.on || dy < -1 || dy > 0 || dx < -2 || dx > 1) return -1;
-    return (dy == 0 ? 2 : 0) + (dx >= 0 ? 1 : 0);
-}
-
-/* Whether the terminal can go to quad q of the window the magnifier shows. */
-static bool droppable(const struct mux *m, int q) {
-    if (q < 0) return false;
-    if (m->pn.mag.pane) return !m->base[mux_rank_slot(m->pn.mag.at * 4 + q)];
-    return m->pn.mag.win >= 0 && m->pn.mag.win != m->pn.mag.at && !mux_window_residents(m->base, m->pn.mag.at);
-}
-
-/* The quad under the pointer that flashes, or -1. A window flashes whole. */
-static int flashing(const struct mux *m) {
-    int q = m->pn.mag.on && !m->pn.mag.held ? box_at(m, m->pn.mag.prow, m->pn.mag.pcol) : -1;
-    return droppable(m, q) ? q : -1;
-}
-
-void mux_magnifier_carry(struct mux *m, struct pane *pane, int win) {
-    memset(&m->pn.mag, 0, sizeof(m->pn.mag));
-    m->pn.mag.pane = pane;
-    m->pn.mag.win = pane ? -1 : win;
-    m->pn.mag.held = m->pn.mag.moved = true; /* a drag: it follows the pointer at once */
-    m->pn.mag.pbox = -1;
-    m->dirty = true;
-}
-
-void mux_magnifier_cancel(struct mux *m) {
-    m->pn.mag.on = m->pn.mag.held = false;
-    m->pn.mag.pane = NULL;
-    m->pn.mag.win = -1;
-    m->dirty = true;
+void mux_zone_drag(struct mux *m, int row, int col, bool release) {
+    int pane = pane_at(m, row, col);
+    if (!release) {
+        if (m->pn.hover != pane + 1) m->pn.hover_start = m->now;
+        m->pn.hover = pane + 1;
+        return;
+    }
+    m->pn.hover = 0;
+    int to = destination(m, pane);
+    if (to < 0) return;
+    const char *why = m->pn.drag.pane ? mux_base_send(m, m->pn.drag.pane, to)
+                                      : mux_window_send(m, m->pn.drag.win, pane);
+    if (why) mux_notice(m, "%s", why);
+    else {
+        mux_relayout(m);
+        mux_focus_in_view(m);
+    }
 }
 
 int64_t mux_zone_panel_due(const struct mux *m) {
-    if (!mux_panel_is_open(m, PANEL_ZONES) || m->fl != FL_NONE || flashing(m) < 0) return -1;
-    return FLASH_MS - m->now % FLASH_MS;
+    if (m->fl != FL_NONE || !mux_panel_is_open(m, PANEL_ZONES) || destination(m, m->pn.hover - 1) < 0) return -1;
+    return FLASH_MS - (m->now - m->pn.hover_start) % FLASH_MS;
 }
 
-/* ---- drawing ------------------------------------------------------------- */
-
-static void put_cell(struct mux *m, int row, int col, uint32_t cp, const struct comp_style *st) {
-    if (row >= 0 && col >= 0 && row < m->trows && col < m->tcols) comp_put(m->comp, row, col, cp, st);
-}
-
-/* The color of the quad at place (x, y), as the screen arranges it. */
-static int quad_color(const struct mux *m, int x, int y) {
-    const struct pane *p = m->base[y * MUX_MAP + x];
-    bool seen = x >= m->vx && x < m->vx + mux_view_w(m) && y >= m->vy && y < m->vy + mux_view_h(m);
-    if (y * MUX_MAP + x == mux_panel_selection(m)) return ST_SEL.bg;
+static int color(const struct mux *m, int slot, int to, struct bm_zone_window w) {
+    const struct pane *p = m->base[slot];
+    int x = slot % MUX_MAP % MUX_ZONE, y = slot / MUX_MAP % MUX_ZONE;
+    bool seen = x >= w.x && x < w.x + w.shown_w && y >= w.y && y < w.y + w.shown_h;
+    if (to >= 0 && mux_slot_window(slot) == mux_slot_window(to)) {
+        const struct pane *preview = m->pn.drag.pane;
+        if (!preview) preview = m->base[mux_rank_slot(m->pn.drag.win * 4 + mux_slot_rank(slot) % 4)];
+        if (preview && (!m->pn.drag.pane || slot == to)) {
+            if (((m->now - m->pn.hover_start) / FLASH_MS) % 2 == 0) return mux_agent_style(preview->agent, true).bg;
+            return seen ? Q_FREE_SEEN : Q_FREE;
+        }
+    }
+    if (slot == mux_panel_selection(m) && !m->pn.drag.on) return ST_SEL.bg;
     if (p) return mux_agent_style(p->agent, true).bg;
     return seen ? Q_FREE_SEEN : Q_FREE;
 }
 
-/* A cell of two quads: blank in one color, else the top half over the bottom. */
-static void put_halves(struct mux *m, int row, int col, int top, int bottom) {
-    struct comp_style st = {0, top, bottom};
-    put_cell(m, row, col, top == bottom ? ' ' : 0x2580, &st);
-}
+static int ask_x(const struct mux *m) { return body_col(m) + (ZONE_PANEL_W - ASK_W) / 2; }
+static int ask_y(const struct mux *m) { return body_row(m) + (ZONE_PANEL_H - ASK_H) / 2; }
 
-/* The magnifier's quad q, at its row and first column. */
-static void draw_box(struct mux *m, int row, int col, int q) {
-    int f = flashing(m);
-    bool lit = f >= 0 && (m->pn.mag.pane ? f == q : true) && (m->now / FLASH_MS) % 2 == 0;
-    const struct pane *p = m->base[mux_rank_slot(m->pn.mag.at * 4 + q)];
-    struct comp_style st = {0, 16, p && p == m->pn.mag.pane ? ST_SEL.bg : p ? mux_agent_style(p->agent, true).bg : Q_FREE};
-    for (int i = 0; i < 2; i++) put_cell(m, row, col + i, ' ', lit ? &ST_MAP_DROP : &st);
+static void draw_question(struct mux *m) {
+    int x = ask_x(m), y = ask_y(m);
+    struct bm_zone_window w = bm_zone_window(m->windows, m->pn.choice.target);
+    char zone[24], other[32], here[32];
+    snprintf(zone, sizeof(zone), "Zone %d", m->pn.choice.target + 1);
+    snprintf(here, sizeof(here), "Here %dx%d", m->tcols, m->trows);
+    if (w.pid == m->pn.choice.owner) snprintf(other, sizeof(other), "There %dx%d", w.cols, w.rows);
+    else snprintf(other, sizeof(other), "Size unavailable");
+    const char *lines[] = {"This zone is", "currently in use.", "", here, other, "", "Swap zones?"};
+    mux_draw_frame(m, y, x, ASK_H, ASK_W, zone, NULL);
+    for (int i = 0; i < 7; i++)
+        mux_put(m, y + 1 + i, x + (ASK_W - (int)strlen(lines[i])) / 2, ASK_W - 2, lines[i], &ST_BOX);
+    mux_put(m, y + BUTTON_ROW, x + YES_X, 7, "[ YES ]", m->pn.choice.yes ? &ST_SEL : &ST_BOX);
+    mux_put(m, y + BUTTON_ROW, x + NO_X, 6, "[ NO ]", m->pn.choice.yes ? &ST_BOX : &ST_SEL);
 }
 
 void mux_zone_panel_draw(struct mux *m) {
     int r0 = body_row(m), c0 = body_col(m), here = mux_view_zone(m);
-    int my = m->pn.mag.row + MG, mx = m->pn.mag.col + MG; /* the pointer cell on the line grid */
-    uint8_t cells[CV_W * CV_H];
+    uint8_t cells[ZONE_PANEL_W * ZONE_PANEL_H];
     struct backmux_lines l;
-    backmux_lines_init(&l, cells, CV_W, CV_H);
+    backmux_lines_init(&l, cells, ZONE_PANEL_W, ZONE_PANEL_H);
     for (int i = 0; i <= 3; i++) {
-        backmux_lines_hline(&l, MG + i * (ZH + 1), MG, MG + ZP_W - 1, BACKMUX_LINE_LIGHT);
-        backmux_lines_vline(&l, MG + i * (ZW + 1), MG, MG + ZP_H - 1, BACKMUX_LINE_LIGHT);
+        backmux_lines_hline(&l, i * (ZH + 1), 0, ZONE_PANEL_W - 1, BACKMUX_LINE_LIGHT);
+        backmux_lines_vline(&l, i * (ZW + 1), 0, ZONE_PANEL_H - 1, BACKMUX_LINE_LIGHT);
     }
-    backmux_lines_rect(&l, MG + (here % 3) * (ZW + 1), MG + (here / 3) * (ZH + 1), ZW + 2, ZH + 2, BACKMUX_LINE_HEAVY);
-    if (m->pn.mag.on) { /* over the lines: only those that reach its edge stay, joined to it */
-        backmux_lines_cut(&l, mx - 3, my - 2, 6, 4);
-        backmux_lines_rect(&l, mx - 3, my - 2, 6, 4, BACKMUX_LINE_HEAVY);
-    }
-    for (int y = 0; y < ZP_H; y++) comp_fill(m->comp, r0 + y, c0, ZP_W, &ST_MAP_LINE);
-    for (int y = 0; y < CV_H; y++)
-        for (int x = 0; x < CV_W; x++) {
-            int w = backmux_lines_weight(&l, x, y);
-            if (w) put_cell(m, r0 + y - MG, c0 + x - MG, backmux_lines_piece(&l, x, y), &ST_MAP_LINE);
-        }
+    backmux_lines_rect(&l, (here % 3) * (ZW + 1), (here / 3) * (ZH + 1), ZW + 2, ZH + 2, BACKMUX_LINE_HEAVY);
+    for (int y = 0; y < ZONE_PANEL_H; y++)
+        for (int x = 0; x < ZONE_PANEL_W; x++)
+            if (backmux_lines_weight(&l, x, y))
+                comp_put(m->comp, r0 + y, c0 + x, backmux_lines_piece(&l, x, y), &ST_MAP_LINE);
+    int to = destination(m, m->pn.hover - 1);
     for (int z = 0; z < MUX_ZONES; z++) {
-        int zy = (z / 3) * (ZH + 1), zx = (z % 3) * (ZW + 1), px = (z % 3) * MUX_ZONE, py = (z / 3) * MUX_ZONE;
+        struct bm_zone_window w = bm_zone_window(m->windows, z);
+        if (z == here) {
+            w.x = m->vx % MUX_ZONE, w.y = m->vy % MUX_ZONE;
+            w.shown_w = mux_view_w(m), w.shown_h = mux_view_h(m);
+        } else if (!w.pid || w.pid != mux_share_zone_owner(m, z)) {
+            w.shown_w = w.shown_h = 0;
+        }
+        int zy = (z / 3) * (ZH + 1), zx = (z % 3) * (ZW + 1);
         for (int y = 0; y < ZH; y++)
             for (int x = 0; x < ZW; x++) {
-                int row = r0 + zy + 1 + y, col = c0 + zx + 1 + x;
-                if (!mux_magnifier_covers(m, row, col))
-                    put_halves(m, row, col, quad_color(m, px + x, py + 2 * y), quad_color(m, px + x, py + 2 * y + 1));
+                int s = (z / 3 * MUX_ZONE + 2 * y) * MUX_MAP + z % 3 * MUX_ZONE + x;
+                int top = color(m, s, to, w), bottom = color(m, s + MUX_MAP, to, w);
+                struct comp_style st = {0, top, bottom};
+                comp_put(m->comp, r0 + zy + y + 1, c0 + zx + x + 1, top == bottom ? ' ' : 0x2580, &st);
             }
     }
-    if (m->pn.mag.on)
-        for (int q = 0; q < 4; q++) draw_box(m, r0 + m->pn.mag.row - (q < 2), c0 + m->pn.mag.col + (q % 2 ? 0 : -2), q);
+    if (m->pn.choice.owner) draw_question(m);
 }
 
-/* ---- keys and the pointer ------------------------------------------------ */
+static void decide(struct mux *m, int event) {
+    struct bm_zone_choice c = m->pn.choice;
+    int owner = mux_share_zone_owner(m, c.target);
+    struct bm_zone_window w = bm_zone_window(m->windows, c.target);
+    c = bm_zone_decide(c, event, mux_view_zone(m), owner, owner > 0 && owner == w.pid);
+    m->pn.choice = c;
+    m->dirty = true;
+    if (!c.apply) return;
+    if (c.target != c.source) mux_go_zone(m, c.target);
+    if (c.open_panel) mux_panel_switch(m, PANEL_ZONES, PANEL_WINDOWS);
+    if (c.pane >= 0) {
+        m->pn.cx = (c.pane % 3) * 2;
+        m->pn.cy = (c.pane % 9 / 3) * 2;
+    }
+}
 
-/* Arrows go to the zone beside the one in view, at once; 1-9 goes to
- * that zone and returns to the windows panel, as Enter and w do
- * (mux_panel_switch: this panel closes only if a key on the windows panel
- * opened it; docs/view-redesign.md, section 6). */
+static void select_zone(struct mux *m, int target, int pane, bool open_panel) {
+    m->pn.choice = (struct bm_zone_choice){mux_view_zone(m), target, 0, pane, open_panel, false, false};
+    decide(m, BM_ZONE_SELECT);
+    if (m->pn.choice.owner) {
+        m->pn.held = PANEL_NONE;
+        m->pn.zclick.win = -1;
+    }
+}
+
 bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     int mod, z = mux_view_zone(m);
     char arrow = mux_arrow_of(k, n, &mod, false);
+    if (m->pn.choice.owner) {
+        if (arrow || (n == 1 && *k == '\t')) decide(m, BM_ZONE_TOGGLE);
+        else if (n == 1 && (*k == 'y' || *k == 'Y')) decide(m, BM_ZONE_YES);
+        else if (n == 1 && (*k == '\r' || *k == '\n')) decide(m, BM_ZONE_ACCEPT);
+        else if (n == 1 && (*k == 27 || *k == 'n' || *k == 'N')) decide(m, BM_ZONE_CANCEL);
+        return true;
+    }
     if (arrow && mod == 1) {
         int x = z % 3 + (arrow == 'C') - (arrow == 'D'), y = z / 3 + (arrow == 'B') - (arrow == 'A');
-        if (x >= 0 && x < 3 && y >= 0 && y < 3 && y * 3 + x != z) mux_go_zone(m, y * 3 + x);
+        if (x >= 0 && x < 3 && y >= 0 && y < 3 && y * 3 + x != z) select_zone(m, y * 3 + x, -1, false);
         return true;
     }
     if (n != 1) return false;
-    if (k[0] >= '1' && k[0] <= '9') mux_go_zone(m, k[0] - '1');
-    else if (k[0] != '\r' && k[0] != '\n' && k[0] != 'w') return false;
-    mux_panel_switch(m, PANEL_ZONES, PANEL_WINDOWS);
+    if (*k >= '1' && *k <= '9') select_zone(m, *k - '1', -1, true);
+    else if (*k == '\r' || *k == '\n' || *k == 'w') mux_panel_switch(m, PANEL_ZONES, PANEL_WINDOWS);
+    else return false;
     return true;
 }
 
-#define DOUBLE_MS 400 /* two clicks this close are a double click */
-
-/* A click on a zone's window: that window on screen, empty or not. */
-static void show_at(struct mux *m, int row, int col) {
-    int w = window_at(row - body_row(m), col - body_col(m));
-    if (w < 0) return;
-    mux_align_window(m, w);
-    mux_focus_in_view(m);
-}
-
-/* The magnifier to the pointer, showing the window under it. On a line or
- * off the zones it stays where it is. Kept on screen. */
-static void follow(struct mux *m, int row, int col) {
-    int w = window_at(row - body_row(m), col - body_col(m));
-    if (w < 0) return;
-    if (col < 3) col = 3;
-    if (col > m->tcols - 3) col = m->tcols - 3;
-    if (row < 2) row = 2;
-    if (row > m->trows - 2) row = m->trows - 2;
-    m->pn.mag.on = true;
-    m->pn.mag.at = w;
-    m->pn.mag.row = row - body_row(m), m->pn.mag.col = col - body_col(m);
-}
-
-/* The terminal to quad q; with follow, the screen goes with it. One move:
- * then the magnifier goes away. */
-static void drop(struct mux *m, int q, bool follow_it) {
-    if (!droppable(m, q)) return; /* a taken quad: nothing */
-    struct pane *p = m->pn.mag.pane;
-    int to = mux_rank_slot(m->pn.mag.at * 4 + q);
-    const char *why = p ? mux_base_send(m, p, to) : mux_window_send(m, m->pn.mag.win, m->pn.mag.at);
-    if (why) {
-        mux_notice(m, "%s", why);
-        return;
-    }
-    for (int i = 0; i < 4 && !p; i++) p = m->base[mux_rank_slot(m->pn.mag.at * 4 + i)]; /* a window: its first pane leads */
-    mux_magnifier_cancel(m);
-    mux_relayout(m);
-    if (follow_it && p) mux_set_focus(m, p);
-    else mux_focus_in_view(m);
-}
-
 void mux_zone_panel_mouse(struct mux *m, int b, int row, int col, bool release) {
-    bool motion = (b & 32) != 0;
-    if (b & 64) return; /* the wheel: nothing */
-    m->pn.mag.prow = row, m->pn.mag.pcol = col;
-    if (m->pn.mag.held) { /* carrying it: it follows the pointer */
-        if (motion) {
-            int q = box_at(m, row, col); /* in the quad pressed it is still a click */
-            if (q != m->pn.mag.pbox || q < 0) m->pn.mag.moved = true;
-            if (m->pn.mag.moved) follow(m, row, col);
-        } else if (release) {
-            bool click = !m->pn.mag.moved && m->pn.mag.pbox >= 0 && box_at(m, row, col) == m->pn.mag.pbox;
-            m->pn.mag.held = false;
-            if (click) drop(m, m->pn.mag.pbox, m->pn.mag.button == 2);
-            else if (!mux_magnifier_covers(m, row, col)) mux_magnifier_cancel(m); /* let go off it: the drag ends */
-        }
+    if (release || (b & 99)) return;
+    if (m->pn.choice.owner) {
+        int x = col - ask_x(m);
+        if (row != ask_y(m) + BUTTON_ROW) return;
+        if (x >= YES_X && x < YES_X + 7) decide(m, BM_ZONE_YES);
+        if (x >= NO_X && x < NO_X + 6) decide(m, BM_ZONE_CANCEL);
         return;
     }
-    if (m->pn.mag.on) { /* at rest: a press on it picks a quad or carries it (a press off it: mux_panels_first) */
-        if (motion && !mux_magnifier_covers(m, row, col)) mux_magnifier_cancel(m);
-        if (motion || release) return;
-        m->pn.mag.held = true;
-        m->pn.mag.moved = false;
-        m->pn.mag.button = b & 3;
-        m->pn.mag.pbox = box_at(m, row, col);
-        return;
-    }
-    if (motion || release) return;
-    /* a click shows the window; a second left click on it, as soon as a
-     * line's double press (mux_adjust.c), opens the windows panel there too */
-    int w = window_at(row - body_row(m), col - body_col(m));
-    bool twice = w >= 0 && (b & 3) == 0 && w == m->pn.zclick.win && m->now - m->pn.zclick.ms < DOUBLE_MS;
-    show_at(m, row, col);
-    m->pn.zclick.win = twice ? -1 : w, m->pn.zclick.ms = m->now;
-    if (twice) mux_panel_open(m, PANEL_WINDOWS);
+    int w = pane_at(m, row, col);
+    if (w < 0) return;
+    bool twice = w == m->pn.zclick.win && m->pn.zclick.ms && m->now - m->pn.zclick.ms < 400;
+    m->pn.zclick.win = twice ? -1 : w;
+    m->pn.zclick.ms = m->now;
+    select_zone(m, w / 9, w, false);
+    if (twice && !m->pn.choice.owner) mux_panel_open(m, PANEL_WINDOWS);
 }

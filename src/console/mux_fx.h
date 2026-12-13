@@ -51,7 +51,6 @@ struct mux_fx_pre_feed {
 
 struct mux_fx {
     /* Persisted preferences (loaded from ~/.config/backmux/config). */
-    int speed;       /* fx-speed: 0 = slow (1200ms), 1 = medium (600ms), 2 = fast (300ms) */
     bool fx_enabled; /* fx: on|off (default off) */
     bool fx_attach;  /* fx-attach: on|off (default on when fx is on) */
     bool fx_detach;  /* fx-detach: on|off (default on when fx is on) */
@@ -141,9 +140,8 @@ void mux_fx_slot_clear(struct mux_fx_slot *s);
 struct mux_fx_slot *mux_fx_slot_for_pane(struct mux_fx *f, const char *pane_id);
 struct mux_fx_slot *mux_fx_slot_alloc(struct mux_fx *f, const char *pane_id);
 bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, enum mux_fx_role role);
-int64_t mux_fx_virt_now(const struct mux_fx *f, const struct mux_fx_slot *s, int64_t real_now);
-void mux_fx_set_speed(struct mux_fx *f, int speed, int64_t now);
-void mux_fx_cycle_speed(struct mux *m);
+int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now);
+void mux_fx_toggle_speed(struct mux *m, bool show);
 void mux_fx_start_pane_effect(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);

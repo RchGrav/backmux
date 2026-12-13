@@ -26,6 +26,7 @@ impl AgentPane {
     /// Pressing Esc cancels startup and leaves the interface idle.
     pub fn auto_start_default(&mut self, default_agent: &str) -> Vec<TranscriptEntry> {
         let Some(store) = self.store.clone() else {
+            self.source_prompt = None;
             self.pending_first_run_save = None;
             return Vec::new();
         };
@@ -85,6 +86,7 @@ impl AgentPane {
     }
 
     pub(super) fn clear_deferred_prompts(&mut self, reason: &str) -> Option<TranscriptEntry> {
+        self.source_prompt = None;
         if self.deferred_prompts.is_empty() {
             return None;
         }
@@ -143,19 +145,7 @@ impl AgentPane {
 
     /// Opens the `/resume` picker for the current folder.
     pub fn open_resume_picker(&mut self) -> Vec<TranscriptEntry> {
-        let Some(store) = self.store.as_deref() else {
-            return vec![TranscriptEntry::Notice(
-                "The Backmux store cannot be found, so no sessions can be listed.".into(),
-            )];
-        };
-        let sessions = list_folder_sessions(store, &self.cwd);
-        if sessions.is_empty() {
-            return vec![TranscriptEntry::Notice(
-                "No earlier sessions found in this folder. Use /agent list to start one.".into(),
-            )];
-        }
-        self.resume_picker = Some(ResumePicker::new(sessions));
-        Vec::new()
+        self.history_task(None, None, None)
     }
 
     /// `-c` / `--continue`: resumes the most recent session in the current folder.
@@ -179,6 +169,12 @@ impl AgentPane {
         if args.is_empty() {
             return self.open_resume_picker();
         }
+        if args.first().is_some_and(|s| s == "--agent") {
+            if args.len() != 3 || !args[2].contains(':') {
+                return vec![TranscriptEntry::Notice("Use /resume --agent <harness> <source:id>.".into())];
+            }
+            return self.history_task(None, Some(args[2].clone()), Some(args[1].clone()));
+        }
         let target = args.join(" ");
         self.resume_by_target(&target)
     }
@@ -190,6 +186,9 @@ impl AgentPane {
                 "The Backmux store cannot be found, so no session can be resumed.".into(),
             )];
         };
+        if target.contains(':') {
+            return self.history_task(None, Some(target.into()), None);
+        }
         match find_session_target(store, &self.cwd, target) {
             Ok(session) => self.resume_folder_session(session),
             Err(msg) => vec![TranscriptEntry::Notice(msg)],
@@ -200,6 +199,9 @@ impl AgentPane {
     /// of someone else's broker), or restarts an ended broker via `backmux start`
     /// so the broker reloads its event log via `session/resume` or `session/load`.
     pub fn resume_folder_session(&mut self, session: FolderSession) -> Vec<TranscriptEntry> {
+        if session.broker_id.contains(':') {
+            return self.history_task(None, Some(session.broker_id), None);
+        }
         if self
             .attached
             .as_ref()

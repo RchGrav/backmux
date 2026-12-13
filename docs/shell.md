@@ -211,7 +211,7 @@ starts: with one pane on screen, the top right corner where it starts;
 with two side by side, the other side. The focus moving to a pane the
 window covers, by keys too, moves it the same way. A click on the window,
 or Ctrl-Space c, moves it back to the place and size that the person gave
-it. Both moves slide over about 600 ms (Medium; Ctrl-Space p cycles Medium, Fast, Slow). Dragging or
+it. Ctrl-Space p switches both moves between Fast and Slow. Dragging or
 resizing the window while it is moved makes that its place. Closing the
 window, or a change in the terminal's size, returns it to its own place. Resizing the terminal
 or changing a pane's layout resizes the corresponding PTY and screen;

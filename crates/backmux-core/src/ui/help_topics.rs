@@ -45,11 +45,23 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         related: "/agent, /wizard, /mode, /options",
     },
     InterfaceTopic {
+        name: "history",
+        summary: "Search project messages across harnesses.",
+        usage: "/history [phrase]",
+        details: &[
+            "Use a case-insensitive phrase to search user and agent messages.",
+            "Press Tab to see the source ID. Enter starts a fresh continuation.",
+        ],
+        related: "/resume, /agent",
+    },
+    InterfaceTopic {
         name: "resume",
         summary: "Resume a previous agent session in this folder.",
         usage: "/resume [name|id]   (alias: /continue)",
         details: &[
-            "Run /resume by itself to pick from saved sessions in this folder.",
+            "Run /resume to select a Backmux session or a project conversation.",
+            "Rows marked continue start a fresh session with recent messages and a reference to the original.",
+            "Use /resume --agent <harness> <source:id> to continue with another harness.",
             "Pass a session name or Backmux ID to reconnect directly.",
         ],
         related: "/agent, /clear, /rename, /list",

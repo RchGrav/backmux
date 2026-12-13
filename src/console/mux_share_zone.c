@@ -12,12 +12,45 @@
  *                                      showed it gets PID's zone (to the primary)
  *   kept z=ZONE                        no zone for the terminal that shows ZONE:
  *                                      it keeps it (from the primary, to the taker)
+ *   zwindow z=ZONE pid=PID box=X,Y,W,H,COLS,ROWS,GRID,SHOWN_W,SHOWN_H
  *   splits z=ZONE                      the zone's divider ratios are even in
  *                                      every view, before its split lines
  *   split z=ZONE v=X,Y,W,H,cols,C..,rows,R..,wide,MASK
  *                                      a view's divider ratios (mux_split.c);
  *                                      even ones take the view off the list
  *   zlayout z=ZONE print=N name=NAME   the layout last loaded or saved in ZONE */
+
+/* A window belongs to the zone currently displayed. Send its requested
+ * size so a smaller terminal can fit it without losing the original size. */
+static void send_window(struct mux *m, int peer, int z, struct bm_zone_window w) {
+    if (w.width)
+        share_say(m, peer, "zwindow z=%d pid=%d box=%d,%d,%d,%d,%d,%d,%d,%d,%d", z, w.pid,
+                  w.x, w.y, w.width, w.height, w.cols, w.rows, w.grid, w.shown_w, w.shown_h);
+}
+
+void mux_remember_window(struct mux *m) {
+    int z = mux_view_zone(m);
+    if (m->dry || mux_share_zone_taken(m, z)) return;
+    struct bm_zone_window w = {.x = m->vx % MUX_ZONE, .y = m->vy % MUX_ZONE,
+                               .cols = m->tcols, .rows = m->trows, .pid = (int)getpid(), .grid = m->grid};
+    w.shown_w = mux_view_w(m), w.shown_h = mux_view_h(m);
+    mux_view_wanted(m, &w.width, &w.height);
+    if (bm_zone_remember(m->windows, z, w) && m->share && m->bus && m->share->joined)
+        send_window(m, -1, z, w);
+}
+
+static void receive_window(struct mux *m, int peer, int z, const char *line) {
+    struct bm_zone_window w = {0};
+    int grid;
+    if (sscanf(line, "zwindow z=%*d pid=%d box=%d,%d,%d,%d,%d,%d,%d,%d,%d", &w.pid, &w.x, &w.y,
+               &w.width, &w.height, &w.cols, &w.rows, &grid, &w.shown_w, &w.shown_h) != 10 || w.pid <= 0) return;
+    if (peer >= 0 && (m->share->peer_pid[peer] != w.pid || m->share->zone_pid[z] != w.pid)) return;
+    if (peer < 0 && w.pid == (int)getpid()) return;
+    w.grid = grid != 0;
+    if (!bm_zone_remember(m->windows, z, w)) return;
+    if (peer >= 0) send_window(m, -1, z, w);
+    if (mux_panel_is_open(m, PANEL_ZONES)) m->dirty = true;
+}
 
 static void say_split(struct mux *m, int peer, int z, const struct mux_split *s) {
     char v[160];
@@ -70,7 +103,11 @@ void share_zone_agreed(struct mux *m) {
 }
 
 void share_zone_send_all(struct mux *m, int peer) {
-    for (int z = 0; z < MUX_ZONES; z++) say_splits(m, peer, z), say_layout(m, peer, z);
+    for (int z = 0; z < MUX_ZONES; z++) {
+        say_splits(m, peer, z);
+        say_layout(m, peer, z);
+        send_window(m, peer, z, bm_zone_window(m->windows, z));
+    }
 }
 
 /* The sizes and layouts changed here since they were last agreed. */
@@ -184,6 +221,10 @@ bool share_zone_line(struct mux *m, int peer, const char *line) {
     int z = zv ? atoi(zv) : -1;
     bool takes = !strncmp(line, "takes ", 6), kept = !strncmp(line, "kept ", 5);
     bool clear = !strncmp(line, "splits ", 7), split = !strncmp(line, "split ", 6), layout = !strncmp(line, "zlayout ", 8);
+    if (!strncmp(line, "zwindow ", 8)) {
+        if (z >= 0 && z < MUX_ZONES) receive_window(m, peer, z, line);
+        return true;
+    }
     if (!takes && !kept && !clear && !split && !layout) return false;
     if (z < 0 || z >= MUX_ZONES) return true;
     if (takes) {

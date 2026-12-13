@@ -464,8 +464,8 @@ link_connecting_steps() {
   "$BACKMUX_TEST_BIN" peek lcws | grep -q '┥ lcsh ┝' || { echo "the shell left its place before the stream was up" >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
   wait_screen lcws '┥ farsh@there ┝' || return 1
   wait_screen lcws 'FAR-UP' || return 1
-  for _ in $(seq 1 50); do [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || break; sleep 0.1; done
-  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" != running ] || { echo "the idle shell was not ended once the stream was up" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || return 1
+  [ "$(slot_name 11A)" = lcsh ] && [ "$(slot_name 11D)" = farsh ] || return 1
 }
 
 test_link_connecting() {

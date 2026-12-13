@@ -169,7 +169,8 @@ static int auth_apply_log(struct auth_log_state *s, struct shim_oauth *oauth, st
         const unsigned char *rp = s->rec + SHIM_REC_HEAD;
         if (rtype == SHIM_REC_OUTPUT && rlen > 0) {
             if (s->live_run) shim_oauth_scan_output(oauth, link, rp, rlen);
-            (void)backmux_write_all(STDOUT_FILENO, rp, rlen);
+            /* Login transcripts can contain callback parameters and credentials. */
+            if (!getenv("BACKMUX_MCP_AUTH")) (void)backmux_write_all(STDOUT_FILENO, rp, rlen);
         } else if (rtype == SHIM_REC_EXIT && rlen >= 4) {
             if (s->live_run) shim_oauth_scan_flush(oauth, link);
             s->exited = true;
@@ -309,6 +310,7 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         return 1;
     }
 
+    if (getenv("BACKMUX_MCP_AUTH")) (void)backmux_write_all(STDOUT_FILENO, "starting\n", 9);
     struct termios saved_tty;
     bool tty_raw = false;
     if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &saved_tty) == 0) {

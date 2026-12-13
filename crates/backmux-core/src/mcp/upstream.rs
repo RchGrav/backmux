@@ -473,6 +473,10 @@ mod tests {
                 registry_path: reg_path.clone(),
                 vault_path: Some(vault_path.clone()),
                 expose: Vec::new(),
+            verbs: Vec::new(),
+            store_dir:Default::default(),
+            control: false,
+            sandbox_admin:false,
                 backmux_bin: "backmux".to_string(),
                 caller_sandbox: Default::default(),
             })

@@ -116,6 +116,10 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Browse, install, set default, start, or attach agent",
     },
     CommandHelpRow {
+        name: "/history [phrase]",
+        description: "Search project messages across agent harnesses",
+    },
+    CommandHelpRow {
         name: "/resume [name|id]",
         description: "Resume a session in this folder (alias: /continue)",
     },
@@ -228,6 +232,7 @@ pub enum CommandAction {
     Clear(String),
     /// `/resume` (alias `/continue`): open resume picker or resume a session.
     Resume { input: String, args: Vec<String> },
+    History { input: String, query: String },
     /// `/rename [name]`: rename the current session.
     Rename { input: String, args: Vec<String> },
     /// Bare `<target>` command (e.g. `/attach`, `/peek`, `/logs`): open inline target picker.
@@ -334,6 +339,7 @@ fn handle_slash_command(
         "changes" if args.is_empty() => return CommandAction::Changes,
         "diff" => return CommandAction::Diff(echo_text.to_string()),
         "clear" | "new" | "reset" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
+        "history" => return CommandAction::History {input:echo_text.to_string(),query:args.join(" ")},
         "resume" | "continue" => {
             return CommandAction::Resume {
                 input: echo_text.to_string(),
@@ -439,7 +445,7 @@ pub fn build_help_entries() -> Vec<TranscriptEntry> {
         Heading("Interface help".into()),
         Plain("PgUp / PgDn   Scroll output".into()),
         Plain("End or Esc    Return to live output".into()),
-        Plain("/agent        Choose an agent".into()),
+        Plain("/agent        Choose an agent or test a provider".into()),
         Plain("/resume       Reopen a session".into()),
         Plain("/model        Choose a model".into()),
         Plain("/permissions  Change access".into()),

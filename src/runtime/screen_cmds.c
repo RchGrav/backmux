@@ -43,6 +43,12 @@ static int open_screen_target(const struct backmux_invocation *inv,
     char path[BACKMUX_PATH_MAX];
     rc = backmux_load_target_record(&t->target, false, &t->r, path, sizeof(path), &ok);
     if (!ok) return rc;
+    const char *expected = getenv("BACKMUX_MCP_CONSOLE_PID");
+    if (expected && t->r.broker_pid != (pid_t)atol(expected)) {
+        backmux_free_run_record(&t->r);
+        fputs("backmux: the console changed during the operation\n", stderr);
+        return 11;
+    }
     char boot[128];
     t->st = backmux_eval_state(&t->r, backmux_boot_id_or_null(boot));
     if (t->r.has_name && t->r.name[0]) snprintf(t->label, sizeof(t->label), "%s", t->r.name);
@@ -426,6 +432,16 @@ static int peek_action_impl(const struct backmux_invocation *inv,
             return rc;
         }
     }
+    if (!mux && getenv("BACKMUX_MCP_PEEK") && backmux_secret_mask_frame(user_store, &snap) != 0) {
+        backmux_snapshot_free(&snap);
+        close_screen_target(&t);
+        fputs("backmux: cannot mask the screen for MCP\n", stderr);
+        return 3;
+    }
+    if (!mux && getenv("BACKMUX_MCP_FRAME")) {
+        write_peek_json(&t, &snap, NULL, stdout);
+        fputc(0, stdout);
+    }
     if (image) {
         FILE *f = !strcmp(image, "-") ? stdout : fopen(image, "wb");
         if (!f || backmux_snapshot_write_png(&snap, &ro, f) != 0 || (f != stdout && fclose(f) != 0)) {
@@ -717,6 +733,9 @@ static int run_wait(const struct screen_target *t, const char *args, bool after_
         free(reply);
         return WAIT_CONSOLE_CLOSED;
     }
+    if (!after_send && getenv("BACKMUX_MCP_WAIT_RESULT") &&
+        (!strncmp(r, "ok ", 3) || !strncmp(r, "timeout ", 8) || !strncmp(r, "ended ", 6)))
+        fputs(r, stdout);
     const char *ec = strstr(r, "exit_code=");
     int code = ec ? atoi(ec + 10) : 0;
     if (!strncmp(r, "timeout", 7)) {

@@ -7,13 +7,13 @@ Last message from {last_from} at {last_at}
 Reply: backmux msg {last_from_raw} "..."
 [all]
 
-Panes, windows, and recovery
+Window Panel and recovery
   open      Open a command or record in a pane   backmux open [--name N] CMD
             Reopen a running or ended record     backmux open <target>
   ps -a     List running and ended records       backmux ps -a
-  swap      Exchange two panes or move a pane    backmux swap 1A,2B
+  swap      Swap or move processes and shells   backmux swap 1A,2B
   layout    Save or load a zone layout           backmux layout load dev
-  guide     Panes, windows, zones, views         backmux help panes
+  guide     Window Panel and subquads            backmux help panes
 
 Launch, sandbox, and secrets
   run       Run a managed host program           backmux run -d --name a CMD

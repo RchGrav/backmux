@@ -5,6 +5,13 @@
  * idle shell, and the helper it starts (backmux _run) fetches the request
  * and returns the program's output and status (shell_exec.c). */
 struct backmux_shell_exec;
+struct backmux_screen;
+
+/* Borrow the screen for this call. The returned reset sequence is static. */
+const char *backmux_shell_restore(struct backmux_shell_exec *shell, int master, pid_t pid,
+                                  const struct backmux_screen *screen);
+bool backmux_shell_stale_mouse(const struct backmux_shell_exec *shell, int master, pid_t pid,
+                               const struct backmux_screen *screen, const unsigned char *data, size_t len);
 
 struct backmux_shell_result {
     void *client;

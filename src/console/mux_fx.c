@@ -1,8 +1,7 @@
 /* console/mux_fx.c - console visual effects wiring for the compositor.
  *
  * Manages persisted effect preferences (fx, fx-speed, fx-attach, fx-detach,
- * fx-kill, fx-tui, fx-weather), global pane animation speed (prefix + p,
- * slow=1200ms / medium=600ms / fast=300ms, shared via g_motion_scale),
+ * fx-kill, fx-tui, fx-weather), motion speed (prefix + p),
  * concurrent per-pane effect slots (so closing pane B never interrupts an
  * effect on pane A), full-screen attach/detach/last-pane transitions, and
  * strictly event-driven poll scheduling (fx_due_in == -1 when idle). */
@@ -22,18 +21,10 @@ static void prepare_exit_stdin(void) {
     }
 }
 
-static double speed_scale(int speed) {
-    if (speed == 0) return 2.0; /* slow: 1200 ms */
-    if (speed == 2) return 0.5; /* fast: 300 ms */
-    return 1.0;                 /* medium: 600 ms */
-}
-
-int64_t mux_fx_virt_now(const struct mux_fx *f, const struct mux_fx_slot *s, int64_t real_now) {
+int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now) {
     int64_t dt = real_now - s->real_anchor;
     if (dt < 0) dt = 0;
-    if (f->speed == 0) return s->virt_anchor + dt / 2;
-    if (f->speed == 2) return s->virt_anchor + dt * 2;
-    return s->virt_anchor + dt;
+    return s->virt_anchor + dt * motion_rate();
 }
 
 void mux_fx_slot_clear(struct mux_fx_slot *s) {
@@ -92,22 +83,17 @@ static bool read_on_off(const char *home, const char *key, bool def_val) {
 }
 
 void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
-    f->speed = 1; /* medium (600 ms) */
+    g_motion_fast = true;
     f->fx_enabled = false;
     f->fx_attach = true;
     f->fx_detach = true;
     f->fx_kill = true;
     f->fx_tui = true;
     f->fx_weather = true;
-    g_motion_scale = 1.0;
     if (!home || !*home) return;
     char val[64];
-    if (backmux_settings_get(home, "fx-speed", val, sizeof(val)) == 0) {
-        if (!strcmp(val, "slow")) f->speed = 0;
-        else if (!strcmp(val, "fast")) f->speed = 2;
-        else f->speed = 1;
-        g_motion_scale = speed_scale(f->speed);
-    }
+    if (backmux_settings_get(home, "fx-speed", val, sizeof(val)) == 0)
+        g_motion_fast = strcmp(val, "slow") && strcmp(val, "medium");
     f->fx_enabled = read_on_off(home, "fx", false);
     f->fx_attach = read_on_off(home, "fx-attach", true);
     f->fx_detach = read_on_off(home, "fx-detach", true);
@@ -139,31 +125,22 @@ void mux_fx_free(struct mux_fx *f) {
     free(f);
 }
 
-void mux_fx_set_speed(struct mux_fx *f, int speed, int64_t now) {
-    if (!f || speed < 0 || speed > 2) return;
+void mux_fx_toggle_speed(struct mux *m, bool show) {
+    struct mux_fx *f = m->fx;
+    if (!f) return;
+    int64_t now = m->now;
     for (int i = 0; i < MUX_FX_SLOTS; i++) {
         if (!f->panes[i].fx) continue;
-        f->panes[i].virt_anchor = mux_fx_virt_now(f, &f->panes[i], now);
+        f->panes[i].virt_anchor = mux_fx_virt_now(&f->panes[i], now);
         f->panes[i].real_anchor = now;
     }
     if (f->screen.fx) {
-        f->screen.virt_anchor = mux_fx_virt_now(f, &f->screen, now);
+        f->screen.virt_anchor = mux_fx_virt_now(&f->screen, now);
         f->screen.real_anchor = now;
     }
-    f->speed = speed;
-    g_motion_scale = speed_scale(speed);
-}
-
-void mux_fx_cycle_speed(struct mux *m) {
-    struct mux_fx *f = m->fx;
-    if (!f) return;
-    /* Medium (1) -> Fast (2) -> Slow (0) -> Medium (1). */
-    static const int next_speed[3] = {1, 2, 0};
-    static const char *const names[3] = {"slow", "medium", "fast"};
-    int next = next_speed[f->speed >= 0 && f->speed <= 2 ? f->speed : 1];
-    mux_fx_set_speed(f, next, m->now);
-    mux_fx_save_key("fx-speed", names[next]);
-    f->speed_osd_until = m->now + MUX_FX_OSD_MS;
+    g_motion_fast = !g_motion_fast;
+    mux_fx_save_key("fx-speed", g_motion_fast ? "fast" : "slow");
+    f->speed_osd_until = show ? now + MUX_FX_OSD_MS : 0;
     m->dirty = true;
 }
 
@@ -304,7 +281,7 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
     struct mux_fx_slot *cur = mux_fx_slot_for_pane(f, p->id);
     if (kind < 0) {
         if (cur && cur->role == MUX_FX_PANE) {
-            fx_stop(cur->fx, mux_fx_virt_now(f, cur, m->now));
+            fx_stop(cur->fx, mux_fx_virt_now(cur, m->now));
             m->dirty = true;
         }
         return;
@@ -396,15 +373,12 @@ bool mux_fx_keeps_mux(const struct mux *m) {
     return false;
 }
 
-static int64_t slot_due(const struct mux_fx *f, const struct mux_fx_slot *s, int64_t now) {
+static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
     if (!s->fx) return -1;
-    int64_t due = fx_due_in(s->fx, mux_fx_virt_now(f, s, now));
-    if (due > 0) {
-        if (f->speed == 0) due *= 2;
-        else if (f->speed == 2) {
-            due = (due + 1) / 2;
-            if (due < MUX_FRAME_MS) due = MUX_FRAME_MS; /* cap at 60 fps */
-        }
+    int64_t due = fx_due_in(s->fx, mux_fx_virt_now(s, now));
+    if (due > 0 && motion_rate() > 1) {
+        due = (due + motion_rate() - 1) / motion_rate();
+        if (due < MUX_FRAME_MS) due = MUX_FRAME_MS;
     }
     if (s->stop_at_ms > 0) {
         int64_t rem = s->stop_at_ms - now;
@@ -418,10 +392,10 @@ static int64_t slot_due(const struct mux_fx *f, const struct mux_fx_slot *s, int
 static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
-    int64_t best = slot_due(f, &f->screen, m->now);
+    int64_t best = slot_due(&f->screen, m->now);
     if (!mux_sliding(m)) { /* pane effects pause during a view slide: never spin at 0 */
         for (int i = 0; i < MUX_FX_SLOTS; i++) {
-            int64_t d = slot_due(f, &f->panes[i], m->now);
+            int64_t d = slot_due(&f->panes[i], m->now);
             if (d >= 0 && (best < 0 || d < best)) best = d;
         }
     }

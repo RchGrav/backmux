@@ -17,7 +17,7 @@ _Static_assert(ZOOM_PANEL_W >= 1 + 5 + 2 + 21 + 1, "mux_panel.h gives the zoom b
 void mux_zoom_toggle(struct mux *m) {
     bool zoom = !m->zoom && m->active && m->active->visible && mux_pane_here(m) > 1;
     if (zoom == m->zoom) return;
-    mux_zoom_begin(m); /* its edges travel (mux_slide.c) */
+    mux_zoom_begin(m);
     m->zoom = zoom;
     mux_relayout(m);
 }

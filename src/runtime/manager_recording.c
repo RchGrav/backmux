@@ -4,6 +4,7 @@
 #include "backmux/platform.h"
 #include "backmux/recording.h"
 #include "backmux/runtime_internal.h"
+#include "backmux/log_viewer.h"
 #include "backmux/store.h"
 #include <math.h>
 #include "indexed_log.h"
@@ -507,4 +508,76 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
     }
     fprintf(stderr, "backmux: could not %s %s: %s\n", argv[0], argv[1], strerror(errno));
     return 1;
+}
+
+int backmux_mcp_recording(const struct backmux_store *store, char **args) {
+    struct backmux_recording recording;
+    uint64_t run = parse_run(args[1]), ms = parse_run(args[2]), start, end;
+    if (!backmux_valid_id(args[0]) || !run || (!ms && strcmp(args[2], "0")) ||
+        open_recording(store, args[0], &recording) != 0) return 1;
+    struct backmux_snapshot frame = {0};
+    th_cursor cursor;
+    th_seek_result position;
+    int rc = 1;
+    char *range[] = {args[1]};
+    if (export_range(&recording, 1, range, &start, &start, &end) &&
+        ms <= (end - start) / 1000000 &&
+        th_seek_time(recording.reader, start + ms * 1000000, &position) == TH_OK &&
+        position.selected_time_ns >= start && position.selected_time_ns <= end &&
+        backmux_recording_frame(&recording, start + ms * 1000000, false, 80, 24, &frame, &cursor) == 0 &&
+        backmux_secret_mask_frame(store, &frame) == 0) {
+        printf("{\"at_ms\":%" PRIu64 ",\"rows\":%u,\"cols\":%u}%c",
+               (position.selected_time_ns - start) / 1000000, frame.rows, frame.cols, 0);
+        if (!strcmp(args[3], "png")) {
+            struct backmux_render_options opts;
+            backmux_render_options_init(&opts);
+            rc = backmux_snapshot_write_png(&frame, &opts, stdout) != 0;
+        } else rc = backmux_snapshot_write_text(&frame, stdout, !strcmp(args[3], "ruler")) != 0;
+    }
+    backmux_snapshot_free(&frame);
+    backmux_recording_close(&recording);
+    return rc;
+}
+
+/* The broker supplies the masked output of a scope-checked logs command. */
+int backmux_mcp_filter(int argc, char **args) {
+    struct backmux_log_filter_options opts;
+    backmux_log_filter_options_init(&opts);
+    opts.literal = args[0];
+    uint64_t offset = parse_run(args[1]), count = parse_run(args[2]);
+    if (argc > BACKMUX_LOG_VIEWER_MAX_EXAMPLES + 3 || !count || count > 500 || offset > INT64_MAX) return 1;
+    opts.visible_capacity = opts.max_results = count;
+    FILE *file = tmpfile();
+    if (!file) return 1;
+    char *examples[BACKMUX_LOG_VIEWER_MAX_EXAMPLES] = {0};
+    int rc = 1;
+    char buf[16384];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), stdin)))
+        if (fwrite(buf, 1, n, file) != n) goto done;
+    if (ferror(stdin) || fflush(file)) goto done;
+    for (int i = 3; i < argc; i++) {
+        size_t cap = 0;
+        if (fseeko(file, (off_t)parse_run(args[i]), SEEK_SET) ||
+            getline(&examples[i-3], &cap, file) < 0) goto done;
+        examples[i-3][strcspn(examples[i-3], "\r\n")] = 0;
+        opts.exclude_examples[opts.exclude_example_count++] = examples[i-3];
+    }
+    struct backmux_log_filter_result page = {0};
+    if (lseek(fileno(file), (off_t)offset, SEEK_SET) < 0 ||
+        backmux_log_filter_fd(fileno(file), &opts, &page) != 0) goto done;
+    printf("{\"cursor\":\"%jd\",\"eof\":%s,\"lines\":[", (intmax_t)page.next_offset,
+           page.reached_eof ? "true" : "false");
+    for (size_t i = 0; i < page.line_count; i++) {
+        printf("%s{\"id\":\"line-%jd\",\"text\":\"", i ? "," : "", (intmax_t)page.line_offsets[i]);
+        backmux_json_escape(stdout, page.lines[i]);
+        printf("\"}");
+    }
+    puts("]}");
+    backmux_log_filter_result_free(&page);
+    rc = ferror(stdout) ? 1 : 0;
+done:
+    for (int i = 3; i < argc; i++) free(examples[i-3]);
+    fclose(file);
+    return rc;
 }

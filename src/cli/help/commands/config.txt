@@ -7,7 +7,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           wizard done|skipped, export-crt on|off, export-dest <dir>,
           export-speed <n>, export-font-size fit|8..128,
           export-autoplay on|off, export-loop on|off,
-          export-controls 0..127, fx on|off, fx-speed slow|medium|fast,
+          export-controls 0..127, fx on|off, fx-speed slow|fast,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB
 
@@ -40,8 +40,8 @@ Read or change user defaults in ~/.config/backmux/config.
     adds its program's name; set replaces the list.
 
   slide on|off
-    Animate view movement and pane resizing (on by default). Turn it off
-    for immediate changes. Click Slide on the bar to switch modes.
+    Animate pane and view movement within a zone (on by default).
+    Zone switches are immediate. Click Slide on the bar to switch modes.
 
   autokey on|off
     Automatic SSH public key setup: whether backmux connect adds this
@@ -110,12 +110,11 @@ Read or change user defaults in ~/.config/backmux/config.
     Ctrl-Space e opens the Effects menu to toggle fx, its triggers, active
     pane effects, and previews.
 
-  fx-speed slow|medium|fast
-    Pane animation speed for the current terminal (saved for future
-    terminals): slow (1200 ms), medium (600 ms, default), or fast (300 ms).
-    The time covers one terminal height of view travel. Pane edges move
-    at half that speed. This setting also affects zoom, chat movement,
-    the agent pointer and visual effects. Ctrl-Space p cycles the speed.
+  fx-speed slow|fast
+    Choose Fast (default) or Slow for future terminals. Ctrl-Space p
+    changes the speed in the current terminal and saves the choice.
+    The setting affects pane and view movement, zoom, chat movement,
+    the agent pointer and visual effects.
 
   fx-attach on|off
     Whether every pane attach plays crt-on for a local process and decrypt
