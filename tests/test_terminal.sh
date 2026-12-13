@@ -489,3 +489,41 @@ test_playback_adjacent_regions() {
     node tests/check_html_scrollback.cjs "$page" --adjacent || return 1
   fi
 }
+
+# Report the bytes delivered to a foreground program without reading the clipboard.
+test_codex_empty_paste() {
+  local b="$BACKMUX_TEST_BIN" name expected begin=$'\033[200~' end=$'\033[201~'
+  local empty=1b5b3230307e1b5b3230317e text=1b5b3230307e48691b5b3230317e
+  cat >"$HOME/readpaste.py" <<'PY'
+import os, tty
+tty.setraw(0)
+print("\033[?2004hREADY", flush=True)
+line = bytearray()
+while True:
+    byte = os.read(0, 1)
+    if not byte:
+        break
+    if byte == b"\r":
+        print("\r\nDATA " + line.hex() + " END", flush=True)
+        line.clear()
+    else:
+        line.extend(byte)
+PY
+  for name in codex claude; do
+    "$b" -dt --name "view-$name" --size 100 24 -- "$BACKMUX_TEST_REAL_BIN" shell --name "app-$name" bash --norc || return 1
+    "$b" wait "view-$name" --match "app-$name" --timeout 5000 || return 1
+    "$b" send "app-$name" "exec -a $name python3 ~/readpaste.py" --enter || return 1
+    "$b" wait "view-$name" --match READY --timeout 5000 || return 1
+    expected=$empty
+    if [ "$name" = codex ]; then expected=16; fi
+    "$b" send "view-$name" --text "$begin$end" --enter || return 1
+    "$b" wait "app-$name" --match "DATA $expected END" --timeout 5000 || return 1
+    "$b" send "view-$name" --text "$begin" || return 1
+    "$b" send "view-$name" --text "$end${begin}Hi$end" --enter || return 1
+    "$b" wait "app-$name" --match "DATA $expected$text END" --timeout 5000 || return 1
+    "$b" send "view-$name" --text "$begin" || return 1
+    "$b" send "view-$name" --text "Hi$end"$'\026' --enter || return 1
+    "$b" wait "app-$name" --match "DATA ${text}16 END" --timeout 5000 || return 1
+    "$b" end "view-$name" "app-$name" >/dev/null 2>&1 || true
+  done
+}

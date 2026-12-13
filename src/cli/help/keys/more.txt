@@ -5,6 +5,8 @@ WITHOUT THE PREFIX
   Ctrl-Alt-arrows  Move the pane one quad, across zones too; a pane in
                    the way trades
   Shift-PgUp       Scroll back one page
+  Paste            In a local Codex pane, an empty bracketed paste
+                   sends Ctrl-V so Codex can read a clipboard image.
   With pane lock on (Ctrl-Space \), the pane's program receives these keys.
 
 SELECT AND MOVE WITH THE PREFIX

@@ -270,6 +270,21 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     }
 }
 
+/* Windows Terminal can report an image-only clipboard as an empty bracketed
+ * paste. Codex reads the clipboard on Ctrl-V. Check the foreground group
+ * at paste time so a background agent cannot change the shell's input. */
+static bool codex_paste(struct mux *m) {
+    struct pane *p = m->active;
+    if (!p || !p->visible || p->machine[0] || m->prompt != PROMPT_NONE || m->fl != FL_NONE ||
+        m->mode != MODE_NONE || m->help || m->pn.keys != PANEL_NONE || m->copying.pane ||
+        mux_play_on(m, p) || mux_scroll_on(m, p) || (m->chat && chat_has_keyboard(m->chat))) return false;
+    struct backmux_screen_modes modes;
+    backmux_screen_modes(p->scr, &modes);
+    char agent[AGENT_NAME_MAX];
+    return modes.bracketed_paste && backmux_agent_in_foreground(-1, p->pid, agent, sizeof(agent)) &&
+           !strcmp(agent, "codex");
+}
+
 /* Returns 1 to detach. */
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     /* Why not for an OSC: the terminal answering mux_fx_ask_colors is not a
@@ -401,6 +416,21 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     if (mux_scroll_on(m, m->active)) (void)mux_scroll_key(m, s, k);
                     else mux_scroll_enter(m, -1);
                 }
+                continue;
+            }
+            static const char empty[] = "\033[200~\033[201~";
+            size_t available = total - i + k;
+            size_t compare = available < sizeof(empty) - 1 ? available : sizeof(empty) - 1;
+            if (k == 6 && !memcmp(s, empty, compare) && codex_paste(m)) {
+                /* Keep a possible closing delimiter across PTY reads. A
+                 * nonempty paste goes through the normal parser unchanged. */
+                if (available < sizeof(empty) - 1) {
+                    memcpy(m->esc, s, available);
+                    m->esc_len = available;
+                    break;
+                }
+                i += sizeof(empty) - 1 - k;
+                mux_to_pane(m, (const unsigned char *)"\026", 1);
                 continue;
             }
             key_in(m, s, k);

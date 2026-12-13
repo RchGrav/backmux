@@ -242,7 +242,17 @@ terminal, and writes to `pbcopy`, `wl-copy`, `xclip`, or `xsel` when
 available. Backmux keeps no copy of its own. It also forwards `OSC 52`
 clipboard writes emitted by programs inside a pane.
 
-Paste with your terminal's paste shortcut.
+Paste with your terminal's paste shortcut. In Windows Terminal, use Ctrl-V
+if it is bound to Paste. For an image without text, Windows Terminal can
+[send an empty bracketed paste](https://github.com/microsoft/terminal/blob/main/src/cascadia/TerminalApp/TerminalPage.cpp).
+
+In a local `backmux shell` pane, Backmux converts an empty bracketed paste
+to Ctrl-V when Codex has the foreground and has enabled bracketed paste.
+Codex then reads the clipboard. An empty clipboard produces the same event.
+Text pastes keep their contents. Claude handles its own paste events.
+
+If your terminal sends no paste event, press Ctrl-Space v to send Ctrl-V
+to the active program.
 
 ## Open links
 
