@@ -66,3 +66,5 @@ Each action runs at its scheduled presentation time in seconds. Seeking in the r
 | `search-select` | Select a discovered result by its `line` number. |
 | `search-close` | Close the results. |
 | `handoff` | Give the viewer control with the current results and filters intact. |
+
+See the [implementation and verification report](verification.md) for test results and known limits.
