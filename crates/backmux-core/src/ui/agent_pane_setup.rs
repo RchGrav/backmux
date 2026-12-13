@@ -144,9 +144,6 @@ impl AgentPane {
             settings.default_agent,
             self.wake.clone(),
         ));
-        prefix.push(TranscriptEntry::Notice(
-            "Loading ACP agent registry… (Esc to cancel)".into(),
-        ));
         prefix
     }
 

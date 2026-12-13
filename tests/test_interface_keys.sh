@@ -278,7 +278,7 @@ image = reply["result"]["content"][0]
 assert image["mimeType"] == "image/png"
 assert base64.b64decode(image["data"], validate=True).startswith(b"\x89PNG\r\n\x1a\n")
 row = open(sys.argv[2]).read().splitlines()[20]
-assert row[46] == "│", row
+assert row[46] == "┃", row
 PY
   "$BM" send host -k C-Space V
   expect host 'Terminal access off'

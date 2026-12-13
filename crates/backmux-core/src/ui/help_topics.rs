@@ -26,7 +26,9 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         summary: "Start an agent, browse the registry, or attach to a running one.",
         usage: "/agent [--policy <name>] [--no-sandbox] [harness|id]",
         details: &[
-            "Use /agent list to choose an agent. Esc closes the selector.",
+            "Use /agent list to choose an agent. Enter starts it with native settings.",
+            "Press Tab to browse models or c to review the last model. Press ? for connection controls.",
+            "In connection review, t tests offline. The live test and live sessions can spend provider credit.",
             "While attached, /agent opens the selector. Otherwise it attaches to the only running session in this folder, if there is one.",
             "Use /agent codex-acp to start Codex. Use /resume to select a session.",
             "Switching agents can stop a session this interface started if you are its last client.",

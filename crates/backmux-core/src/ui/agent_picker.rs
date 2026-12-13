@@ -299,7 +299,7 @@ impl AgentPicker {
         self.browser.mouse(event,self.selected)
     }
     pub fn desired_height(&self, max_rows: u16) -> u16 {
-        max_rows.min(23)
+        max_rows.min(self.browser.height())
     }
 }
 

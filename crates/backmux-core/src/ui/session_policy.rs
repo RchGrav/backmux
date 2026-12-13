@@ -64,7 +64,7 @@ impl Session {
     pub fn agent_status(&self) -> super::status::AgentStatus {
         super::status::AgentStatus {
             harness: self.target.harness.clone(),
-            model: self.config.current_name("model"),
+            model: self.routed_model.clone().or_else(|| self.config.current_name("model")),
             thinking: self.config.current_name("thought_level"),
             mode: self.config.current_name("mode"),
             speed: self.config.current_name("speed"),

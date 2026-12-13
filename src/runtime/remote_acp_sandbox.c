@@ -116,7 +116,8 @@ static void maybe_expose_acp_target(struct backmux_sandbox_cfg *sb, const char *
     char home[BACKMUX_PATH_MAX] = "";
     if (backmux_resolve_env_or_passwd_home(home, sizeof(home)) == 0 && home[0] == '/') {
         char root[BACKMUX_PATH_MAX], root_res[PATH_MAX], exec_res[PATH_MAX];
-        if (backmux_checked_snprintf(root, sizeof(root), "%s/.cache/backmux/agents", home) == 0 &&
+        for (int i = 0; i < 2; ++i)
+        if (backmux_checked_snprintf(root, sizeof(root), "%s/.cache/backmux/%s", home, i ? "eval" : "agents") == 0 &&
             realpath(root, root_res) && realpath(exec_path, exec_res) && path_under(exec_res, root_res)) {
             const char *rel = exec_res + strlen(root_res);
             while (*rel == '/') rel++;
@@ -332,6 +333,10 @@ int remote_acp_sandbox_spawn(void *vctx,
         char adapter[BACKMUX_PATH_MAX];
         if (backmux_find_binary_path(argv[4], adapter, sizeof(adapter)) == 0)
             maybe_expose_acp_target(sb, adapter);
+        char node[BACKMUX_PATH_MAX], resolved[PATH_MAX];
+        if (strstr(argv[4], "/.npm/_npx/") && backmux_find_binary_path("node", node, sizeof(node)) == 0 &&
+            realpath(node, resolved))
+            maybe_expose_ro_path(sb, resolved, false);
     } else {
         maybe_expose_acp_target(sb, exec_path);
     }

@@ -18,7 +18,7 @@ pub(super) fn strings(a: &Value) -> Vec<String> {
 }
 
 impl McpServer {
-    pub(super) fn local_call(&mut self, call: &Value) -> Result<Value, McpError> {
+    pub(crate) fn local_call(&mut self, call: &Value) -> Result<Value, McpError> {
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         let background = call["background"].as_bool();
         let args = call.get("arguments").cloned().unwrap_or_else(|| json!({}));

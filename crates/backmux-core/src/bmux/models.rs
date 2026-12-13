@@ -14,12 +14,12 @@ pub enum Provider {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Model {
     pub provider: Provider,
-    pub provider_id:String,
-    pub name:String,
-    pub max_output:Option<u64>,
-    pub vision:Option<bool>,
-    pub reasoning:Option<bool>,
-    pub streaming:Option<bool>,
+    pub provider_id: String,
+    pub name: String,
+    pub max_output: Option<u64>,
+    pub vision: Option<bool>,
+    pub reasoning: Option<bool>,
+    pub streaming: Option<bool>,
     pub id: String,
     pub tools: Option<bool>,
     pub context: Option<u64>,
@@ -99,7 +99,7 @@ impl Provider {
                             price("output"),
                         )
                     }
-                    Self::Compatible => (v["tools"].as_bool(),None,None),
+                    Self::Compatible => (v["tools"].as_bool(), None, None),
                     Self::OpenRouter => {
                         if !v["architecture"]["output_modalities"]
                             .as_array()?
@@ -127,12 +127,33 @@ impl Provider {
                 };
                 Some(Model {
                     provider: self,
-                    provider_id:self.secret().into(),
-                    name:v["name"].as_str().unwrap_or(id).chars().filter(|c|!c.is_control()).take(160).collect(),
-                    max_output:spec["maxCompletionTokens"].as_u64().or_else(||v["top_provider"]["max_completion_tokens"].as_u64()),
-                    vision:spec["capabilities"]["supportsVision"].as_bool().or_else(||v["architecture"]["input_modalities"].as_array().map(|a|a.iter().any(|x|x=="image"))),
-                    reasoning:spec["capabilities"]["supportsReasoning"].as_bool().or_else(||v["supported_parameters"].as_array().map(|a|a.iter().any(|x|x=="reasoning"))),
-                    streaming:spec["capabilities"]["supportsStreaming"].as_bool(),
+                    provider_id: self.secret().into(),
+                    name: spec["name"]
+                        .as_str()
+                        .or_else(|| v["name"].as_str())
+                        .unwrap_or(id)
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(160)
+                        .collect(),
+                    max_output: spec["maxCompletionTokens"]
+                        .as_u64()
+                        .or_else(|| v["top_provider"]["max_completion_tokens"].as_u64()),
+                    vision: spec["capabilities"]["supportsVision"]
+                        .as_bool()
+                        .or_else(|| {
+                            v["architecture"]["input_modalities"]
+                                .as_array()
+                                .map(|a| a.iter().any(|x| x == "image"))
+                        }),
+                    reasoning: spec["capabilities"]["supportsReasoning"]
+                        .as_bool()
+                        .or_else(|| {
+                            v["supported_parameters"]
+                                .as_array()
+                                .map(|a| a.iter().any(|x| x == "reasoning"))
+                        }),
+                    streaming: spec["capabilities"]["supportsStreaming"].as_bool(),
                     id: id.into(),
                     tools,
                     context: v["context_length"]

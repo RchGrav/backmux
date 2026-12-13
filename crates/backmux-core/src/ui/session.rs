@@ -49,6 +49,7 @@ pub(crate) enum Pending {
 #[derive(Debug)]
 pub struct Session {
     pub(crate) target: SessionTarget,
+    pub(crate) routed_model: Option<String>,
     pub(super) protocol: u64,
     pub(crate) session_id: String,
     pub(super) client_id: Option<u64>,
@@ -92,6 +93,7 @@ impl Session {
             );
         }
         Self {
+            routed_model: crate::bmux::gateway::model_label(&target.broker_id),
             target,
             protocol: 1,
             session_id: String::new(),

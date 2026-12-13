@@ -3,11 +3,13 @@
 use crate::acp::registry::{AgentAvailability, AgentEntry};
 use serde::{Deserialize, Serialize};
 
-mod models;
-pub mod gateway;
-pub mod providers;
+pub mod api;
 pub mod evaluation;
+pub mod gateway;
+mod models;
 pub mod operations;
+pub mod package;
+pub mod providers;
 pub use models::{Model, Provider};
 
 #[derive(Debug, Serialize, PartialEq, Eq)]

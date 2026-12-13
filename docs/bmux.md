@@ -1,40 +1,121 @@
-# Internal bmux API
+# Connect an agent to a model
 
-The Rust module `backmux_core::bmux` provides read-only queries for a local workflow host.
-The interface shares its agent search and provider model filters.
-The module does not run scripts or expose an external listener.
+Open `backmux interface` in the project directory. Use `/agent list` to choose an agent.
+Enter on the Agents tab uses the agent's native configuration.
 
-## Query a snapshot
+## Select a provider
 
-The host constructs a `Snapshot` from registry entries and provider models.
-Deserialize a request as `bmux::Query` and call `Snapshot::query`.
-Both operations return JSON arrays. An empty result can mean the host has no data for that provider.
+1. Store a credential with `backmux secret set venice` or `backmux secret set openrouter`.
+2. Open `/agent list`. Select an installed agent with the arrow keys.
+3. Press Tab to browse provider models. Press t to filter for advertised tool support.
+4. Press s to sort by input price. Use / to search and Enter to apply the search.
+5. Press Enter on a model. Check the agent, provider, credential and project directory.
+6. Press k to cycle through vault names. Only the final five characters of a longer key are visible.
+7. For an approved package missing from the local cache, press i to prepare its dependencies.
+8. Press t to run a simulated test, or o to start a simulated session.
 
-| Method | Required fields | Optional fields |
-| --- | --- | --- |
-| `bmux.agents.list` | None | `search` matches a name or registry ID |
-| `bmux.models.list` | `provider` accepts `venice` or `openrouter` | `search` matches a model ID. Set `tools` to true to require advertised tool support. |
+A live test can spend account credit. Press b to edit its USD budget. Press l to review the test and y to start.
+Backmux sends several prompts. The test asks the agent to read and edit files in a disposable project.
+Press Esc during the test to cancel it. Requests already sent to the provider can incur charges.
 
-```json
-{"method":"bmux.models.list","provider":"venice","tools":true,"search":"coder"}
+A live conversation has no test budget. Press Enter on the review screen and y to connect.
+If Claude Code reports that its Auto classifier is unavailable, open `/mode` and select Manual.
+Review each permission request. The isolated Claude Code evaluation selects Manual when the adapter offers that mode.
+
+To compare another agent, reopen `/agent list`, select it and press c.
+Backmux remembers the model and credential reference. Switching can stop a broker if this interface owns its last connection.
+Press h for session history. A routed session uses a temporary home. Native history may be unavailable after the broker exits.
+
+Press v for the latest live results. Press t in the matrix to switch between live and simulated results.
+A dash means no observation. Enter opens connection review. Press u for recent usage.
+Catalog capabilities describe provider claims. Only a test result records what an adapter did.
+
+## Configure another endpoint
+
+Press p in the selector and a in the provider list. Enter an ID, the API base URL and an optional vault name.
+Only configure a service you trust with the selected credential and conversation.
+The gateway allows HTTPS and loopback HTTP. Generic endpoints use Chat Completions by default.
+The CLI also accepts `--responses` and `--messages` for endpoints that support those protocols.
+
+```sh
+backmux provider list
+backmux provider add local --base-url http://127.0.0.1:11434/v1
+backmux models --provider venice --tools --sort price
+backmux models --provider openrouter --refresh
+backmux acp test --all --offline
 ```
 
-Agent results include the registry version and local availability.
-The version of a program on PATH can differ.
-The host retains launch arguments, environment variables and vault access.
-A query cannot install an adapter, contact a provider or spend credits.
+The following live test can spend credit. The budget covers all adapters in this command.
 
-## Check a provider in the interface
+```sh
+backmux acp test claude-acp codex-acp --live --provider venice \
+  --model deepseek-v4-1-flash-uncensored --budget 1
+```
 
-1. Enter `/agent list` in `backmux interface`.
-2. Press Tab to select Venice or OpenRouter. Each tab loads the public text model catalog on first use.
-3. Press / to search by model ID. Press Enter to apply the search.
-4. Press t to filter for tool support. Use the arrow keys to inspect model prices and context limits.
-5. Press r to refresh the current catalog. A failed refresh retains the previous results until the selector closes.
+The gateway reserves estimated input and output cost before sending a budgeted request.
+It counts serialized bytes plus 4,096 as input tokens and caps the requested output at 1,024 tokens.
+Unused reservations remain unavailable for the rest of the run.
+This estimate can stop a run early. Provider billing can differ. Unknown prices prevent budgeted tests.
+The evaluation also limits each adapter to 18 inference requests. Each adapter produces a separate JSON line.
 
-**A provider test can spend credit.** Store the key with `backmux secret set venice` or `backmux secret set openrouter`.
-Press Enter on a model to review the request. Press y to send it once or Esc to cancel.
-The provider receives the selected model ID and the fixed prompt `Reply with only OK.` with a 16-token output limit.
-Backmux checks the reply after trimming whitespace. A different reply can still incur a charge.
+## Internal bmux API
 
-This check bypasses ACP. It does not configure a harness, test tool calling or change any running session.
+Run `backmux bmux` to list operations and descriptions. Pass one JSON object after the operation name.
+The CLI prints JSON. A Rust host can reuse `bmux::api::Host` across calls.
+Call `Host::new(store)` with the Backmux state directory. Call `host.call(method, arguments)` with a JSON value.
+Invalid requests return an error string. Session operations also return the underlying action status and data.
+The typed `Snapshot::query` supports agent and model searches without network access.
+
+| Operations under `bmux.` | Arguments and effect |
+| --- | --- |
+| `agents.list`, `agents.inspect` | Optional `search` for list. Inspect requires `id`. |
+| `agents.install`, `agents.prepare` | Install by `id`. Review any confirmation request before setting `confirmed`. Prepare downloads approved package dependencies on Linux. |
+| `providers.list`, `providers.inspect`, `providers.configure` | Inspect by `provider`. Configure takes an `endpoint` with `id`, `name`, `base` and optional `credential`, `responses`, `messages`. |
+| `providers.test` | Send a billable direct check to a built-in `provider` and `model` with `confirmed`. Uses the default vault name. |
+| `models.list`, `models.refresh`, `models.inspect` | Supply `provider`. Filter with `search`, `tools` and `sort` set to `price`. Inspect requires `model`. |
+| `credentials.list` | List vault names and masked previews. |
+| `connections.list`, `connections.inspect` | Read saved route records, including past brokers. Inspect requires `broker`. |
+| `connections.create`, `compatibility.test` | Supply agent `id` and `route`. Live requests require `confirmed`. Create accepts `directory`. Live tests require `route.budget`. |
+| `compatibility.list`, `usage.list`, `usage.summary` | Read results, usage records or live token totals and known USD estimates. |
+| `sessions.list`, `sessions.inspect`, `sessions.attach`, `sessions.load` | List live brokers or supply `broker`. Load also requires `session`. |
+| `sessions.prompt`, `sessions.events`, `sessions.cancel`, `sessions.close` | Supply `broker`. Prompt requires `text`. Events accepts `cursor` and `limit`. Close ends the ACP session. |
+
+### Example with simulated inference
+
+Run these commands with the Codex adapter installed. Substitute the returned broker ID for BROKER.
+A broker can take time to initialize. Inspect the broker before sending work.
+
+```sh
+backmux bmux bmux.agents.inspect '{"id":"codex-acp"}'
+backmux bmux bmux.connections.create '{"id":"codex-acp","route":{"provider":"venice","model":"offline-test","offline":true}}'
+backmux bmux bmux.sessions.inspect '{"broker":"BROKER"}'
+backmux bmux bmux.sessions.prompt '{"broker":"BROKER","text":"Hello"}'
+backmux bmux bmux.sessions.events '{"broker":"BROKER","limit":80}'
+backmux bmux bmux.sessions.close '{"broker":"BROKER"}'
+backmux end BROKER
+```
+
+Creation returns an object such as `{"broker":"c558d768d5a7"}`.
+A completed prompt returns `status` equal to `ok` and a stop reason in `data.result.stopReason`.
+An event page includes `cursor` and `data.events`. Each event carries a direction and an ACP message.
+Use `session/update` events for text and tool activity. A prompt call waits for completion.
+Use separate workers for concurrent calls. The interactive interface runs tests on a worker and signals cancellation through a pipe.
+The API currently has no general job scheduler. See [MCP operations](mcp.md) for asynchronous agent actions.
+
+## Gateway lifecycle
+
+The Rust ACP broker owns a Unix listener for each routed session.
+A relay inside the sandbox exposes a loopback address and a random session credential.
+The broker reads the upstream key from the vault. Route records store vault names.
+The C sandbox adapter mounts the selected package cache and Node executable read-only when required.
+
+The gateway replaces the model ID and forwards Chat Completions.
+It forwards Responses and Messages when configured. Otherwise it converts requests to Chat Completions.
+Gemini requests use that conversion. Translated streams deliver text incrementally and assemble tool arguments before emitting completed calls.
+Hosted tools, hidden reasoning and continuation IDs do not translate across all protocols.
+The gateway rejects translated Responses requests that reference a previous response ID.
+
+Provider definitions, model catalogs, preferences, route records, usage and compatibility results live under the state directory in `inference/`.
+Catalog requests reuse entries for 24 hours. A failed refresh retains the preceding catalog for the same base URL.
+Closing a broker drops its listener. A saved route record does not restart an agent.
+Registry evaluation requires Linux, bubblewrap and the adapter runtimes. See [compatibility results](acp-compatibility.md).

@@ -66,3 +66,14 @@ broker starts: backmux acp runs the agent directly, without sharing or
 replay, and says so on standard error. --attach and --serve then fail.
 
 See backmux help mcp and backmux help secret.
+
+Test installed registry agents on Linux
+  backmux acp test <id>...|--all --offline
+  backmux acp test <id>...|--all --live --provider <id> --model <id>
+                   --budget <USD> [--secret <vault-name>]
+
+Backmux runs each adapter in a disposable project with bubblewrap.
+Offline tests simulate inference. Live tests can spend provider credit.
+Backmux reserves estimated costs against one budget for the command.
+Each JSON line reports one adapter. An absent field means no observation.
+Use backmux bmux to list the internal operations.
